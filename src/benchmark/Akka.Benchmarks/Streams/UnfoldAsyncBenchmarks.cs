@@ -164,7 +164,7 @@ public class UnfoldAsyncBenchmarks
         for (int i = 0; i < 100; i++)
         {
             asyncYieldCh.Writer.TryWrite(new IntOrCompletion(i, null));
-            await Task.Delay(1);
+            await Task.Yield();
         }
 
         asyncYieldCh.Writer.TryWrite(new IntOrCompletion(0, completion));
@@ -181,7 +181,7 @@ public class UnfoldAsyncBenchmarks
         for (int i = 0; i < 100; i++)
         {
             vtAsyncYieldCh.Writer.TryWrite(new IntOrCompletion(i, null));
-            await Task.Delay(1);
+            await Task.Yield();
         }
 
         vtAsyncYieldCh.Writer.TryWrite(new IntOrCompletion(0, completion));
