@@ -258,6 +258,7 @@ namespace Akka.Streams.Implementation.Stages
         /// Provides the default stage attribute named `unfoldAsync`.
         /// </summary>
         public static readonly Attributes UnfoldAsync = Attributes.CreateName("unfoldAsync");
+        public static readonly Attributes UnfoldValueTaskAsync = Attributes.CreateName("unfoldValueTaskAsync");
         /// <summary>
         /// Provides the default stage attribute named `unfoldInf`.
         /// </summary>
