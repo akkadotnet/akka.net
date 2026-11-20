@@ -38,7 +38,7 @@ namespace Akka.Remote.Artery
     /// </summary>
     internal sealed class ArteryBatchEncodeStage : GraphStage<FlowShape<IOutboundEnvelope, ReadOnlySequence<byte>>>
     {
-        private readonly Akka.Serialization.Serialization _serialization;
+        private readonly Func<Akka.Serialization.Serialization> _serializationProvider;
         private readonly long _originUid;
         private readonly int _maxFrames;
         private readonly long _maxBytes;
@@ -61,8 +61,34 @@ namespace Akka.Remote.Artery
             ArrayPool<byte>? pool,
             Action<Queue<IOutboundEnvelope>> onStopHolding,
             Akka.Actor.Address localAddress)
+            : this(
+                serialization is null
+                    ? throw new ArgumentNullException(nameof(serialization))
+                    : () => serialization,
+                originUid,
+                maxFrames,
+                maxBytes,
+                pool,
+                onStopHolding,
+                localAddress)
         {
-            _serialization = serialization;
+        }
+
+        /// <summary>
+        /// Creates the stage with a <see cref="Akka.Serialization.Serialization"/> provider, read on
+        /// every encode, so an already-open stream picks up the instance that
+        /// <c>Settings.InjectTopLevelFallback</c> rebuilds.
+        /// </summary>
+        public ArteryBatchEncodeStage(
+            Func<Akka.Serialization.Serialization> serializationProvider,
+            long originUid,
+            int maxFrames,
+            long maxBytes,
+            ArrayPool<byte>? pool,
+            Action<Queue<IOutboundEnvelope>> onStopHolding,
+            Akka.Actor.Address localAddress)
+        {
+            _serializationProvider = serializationProvider ?? throw new ArgumentNullException(nameof(serializationProvider));
             _originUid = originUid;
             _maxFrames = maxFrames;
             _maxBytes = maxBytes;
@@ -189,7 +215,7 @@ namespace Akka.Remote.Artery
             private void Encode(IOutboundEnvelope envelope, bool append)
             {
                 _writer = ArteryEnvelopeCodec.Encode(
-                    _stage._serialization, _stage._originUid, envelope.SenderPath, envelope.RecipientPath,
+                    _stage._serializationProvider(), _stage._originUid, envelope.SenderPath, envelope.RecipientPath,
                     envelope.Message, _stage._pool, envelope.SenderId, envelope.RecipientId, envelope.RecipientPathUtf8,
                     _writer, envelope.SenderActorPath, _stage._localAddress, append);
             }
