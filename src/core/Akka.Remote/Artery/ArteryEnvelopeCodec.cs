@@ -303,7 +303,7 @@ namespace Akka.Remote.Artery
         /// 48-byte header (plus, if present, the metadata-section length prefix) is read; the
         /// payload is exposed as a lazy <see cref="ReadOnlySequence{T}"/> slice, and sender/recipient/
         /// manifest literals are resolved lazily on demand. Decoding the fixed header itself never
-        /// allocates (single-segment fast path; stackalloc copy fallback for a header split across
+        /// allocates (first-segment fast path; stackalloc copy fallback for a header split across
         /// segments).
         /// </summary>
         /// <exception cref="ArteryEnvelopeException">
@@ -318,17 +318,13 @@ namespace Akka.Remote.Artery
                 throw new ArteryEnvelopeException(
                     $"Envelope frame body ({frameBody.Length} bytes) is shorter than the fixed header ({ArteryEnvelopeHeader.HeaderLength} bytes).");
 
-            var headerSeq = frameBody.Slice(0, ArteryEnvelopeHeader.HeaderLength);
-            Span<byte> tmp = stackalloc byte[ArteryEnvelopeHeader.HeaderLength];
-            scoped ReadOnlySpan<byte> h;
-            if (headerSeq.IsSingleSegment)
+            scoped ReadOnlySpan<byte> h = frameBody.FirstSpan;
+            scoped Span<byte> splitHeader;
+            if (h.Length < ArteryEnvelopeHeader.HeaderLength)
             {
-                h = headerSeq.First.Span;
-            }
-            else
-            {
-                headerSeq.CopyTo(tmp);
-                h = tmp;
+                splitHeader = stackalloc byte[ArteryEnvelopeHeader.HeaderLength];
+                frameBody.Slice(0, ArteryEnvelopeHeader.HeaderLength).CopyTo(splitHeader);
+                h = splitHeader;
             }
 
             var version = h[ArteryEnvelopeHeader.VersionOffset];
