@@ -793,6 +793,8 @@ public sealed partial class AkkaSerializerGenerator
                 .Any(message => message.Fields.Any(field => ContainsEnvelopePayload(field.Mapping))));
             GenerateSerializeDirect(w, resolved.TopLevelMessages, serializer.CompilationAssemblyName);
             GenerateDeserialize(w, resolved.TopLevelMessages);
+            if (serializer.CanGenerateUtf8Deserialize)
+                GenerateUtf8Deserialize(w, resolved.TopLevelMessages);
             GenerateSizeHint(w, resolved.TopLevelMessages);
             GenerateCountingBufferWriter(w);
 
@@ -1051,6 +1053,91 @@ public sealed partial class AkkaSerializerGenerator
         }
 
         w.BlankLine();
+    }
+
+    // Bounded compile-time constants, not a runtime manifest cache. At most eight candidates
+    // of at most 128 bytes are compared for one length; crowded/long groups use existing dispatch.
+    private static void GenerateUtf8Deserialize(CodeWriter w, ClosedSet messages)
+    {
+        // A malformed UTF-16 literal can replacement-encode to another, valid manifest.
+        // Preserve string decoding for every alias in such a group, not just the invalid literal.
+        var aliases = messages.Members
+            .GroupBy(message => Convert.ToBase64String(Encoding.UTF8.GetBytes(message.Manifest)), StringComparer.Ordinal)
+            .Where(group => group.Count() > 1)
+            .SelectMany(group => group.Select(message => message.Manifest))
+            .ToImmutableHashSet(StringComparer.Ordinal);
+        var groups = messages.Members.GroupBy(message => message.Manifest, StringComparer.Ordinal)
+            .Where(group => group.Count() == 1 && !aliases.Contains(group.Key))
+            .Select(group => (Message: group.Single(), Bytes: SafeUtf8Manifest(group.Key)))
+            .Where(candidate => candidate.Bytes is not null)
+            .GroupBy(candidate => candidate.Bytes!.Length)
+            .Where(group => group.Count() <= 8)
+            .OrderBy(group => group.Key)
+            .ToArray();
+        if (groups.Length == 0)
+            return;
+
+        w.Line("public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)");
+        using (w.Block())
+        {
+            w.Line("if (manifest.IsSingleSegment)");
+            using (w.Block())
+            {
+                w.Line("var manifestBytes = manifest.FirstSpan;");
+                w.Line("switch (manifestBytes.Length)");
+                using (w.Block())
+                {
+                    foreach (var group in groups)
+                    {
+                        w.Raw("case ").Number(group.Key).Line(":");
+                        using (w.Block())
+                        {
+                            foreach (var candidate in group)
+                            {
+                                // stackalloc uses the consumer's existing Span support, without a C# 11
+                                // UTF-8 literal requirement, helper members, static arrays, or heap allocation.
+                                w.Raw("if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[] ");
+                                using (w.InlineBraces())
+                                {
+                                    var bytes = candidate.Bytes!;
+                                    for (var i = 0; i < bytes.Length; i++)
+                                    {
+                                        if (i != 0) w.Raw(", ");
+                                        w.Number(bytes[i]);
+                                    }
+                                }
+                                w.Line("))");
+                                using (w.Block())
+                                {
+                                    w.Line("var reader = new global::MessagePack.MessagePackReader(bytes);");
+                                    w.Raw("return Read").Identifier(candidate.Message.MethodName).Line("(ref reader);");
+                                }
+                            }
+                            w.Line("break;");
+                        }
+                    }
+                }
+            }
+            // Retain UTF-8 replacement fallback, unknown-manifest errors and segmented-input behavior.
+            w.Line("return base.Deserialize(bytes, manifest);");
+        }
+        w.BlankLine();
+    }
+
+    private static byte[]? SafeUtf8Manifest(string manifest)
+    {
+        if (manifest.Length == 0 || manifest.Length > 128)
+            return null;
+        try
+        {
+            var bytes = new UTF8Encoding(false, true).GetBytes(manifest);
+            return bytes.Length <= 128 ? bytes : null;
+        }
+        catch (EncoderFallbackException)
+        {
+            // Invalid UTF-16 literals cannot safely be mapped back from replacement-decoded UTF-8.
+            return null;
+        }
     }
 
     private static void GenerateSizeHint(CodeWriter w, ClosedSet messages)

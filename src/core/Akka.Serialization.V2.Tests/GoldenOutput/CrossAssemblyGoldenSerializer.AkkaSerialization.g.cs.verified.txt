@@ -95,6 +95,54 @@ public sealed partial class CrossAssemblyGoldenSerializer
         };
     }
 
+    public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            switch (manifestBytes.Length)
+            {
+                case 6:
+                {
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[]  { 112, 97, 121, 45, 118, 49 }))
+                    {
+                        var reader = new global::MessagePack.MessagePackReader(bytes);
+                        return ReadPay_384df7fd858f6f7f(ref reader);
+                    }
+                    break;
+                }
+                case 9:
+                {
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[]  { 104, 111, 108, 100, 101, 114, 45, 118, 49 }))
+                    {
+                        var reader = new global::MessagePack.MessagePackReader(bytes);
+                        return ReadHolder_cb3017c4c200fc62(ref reader);
+                    }
+                    break;
+                }
+                case 14:
+                {
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[]  { 119, 114, 97, 112, 112, 101, 114, 45, 105, 110, 116, 45, 118, 49 }))
+                    {
+                        var reader = new global::MessagePack.MessagePackReader(bytes);
+                        return ReadWrapperInt_caa436395c8a15b6(ref reader);
+                    }
+                    break;
+                }
+                case 15:
+                {
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[]  { 111, 114, 100, 101, 114, 45, 110, 111, 116, 105, 99, 101, 45, 118, 49 }))
+                    {
+                        var reader = new global::MessagePack.MessagePackReader(bytes);
+                        return ReadOrderNotice_3def97761e06e807(ref reader);
+                    }
+                    break;
+                }
+            }
+        }
+        return base.Deserialize(bytes, manifest);
+    }
+
     public override int SizeHint(object obj)
     {
         return obj switch

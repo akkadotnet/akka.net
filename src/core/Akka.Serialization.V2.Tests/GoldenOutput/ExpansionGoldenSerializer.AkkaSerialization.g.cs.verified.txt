@@ -114,6 +114,81 @@ public sealed partial class ExpansionGoldenSerializer
         };
     }
 
+    public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            switch (manifestBytes.Length)
+            {
+                case 7:
+                {
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[]  { 101, 110, 118, 45, 97, 110, 121 }))
+                    {
+                        var reader = new global::MessagePack.MessagePackReader(bytes);
+                        return ReadEnvelopeIComms_e248a202263adb26(ref reader);
+                    }
+                    break;
+                }
+                case 9:
+                {
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[]  { 110, 111, 116, 105, 99, 101, 45, 118, 49 }))
+                    {
+                        var reader = new global::MessagePack.MessagePackReader(bytes);
+                        return ReadNotice_f843c0b53d323017(ref reader);
+                    }
+                    break;
+                }
+                case 11:
+                {
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[]  { 99, 97, 115, 115, 101, 116, 116, 101, 45, 118, 49 }))
+                    {
+                        var reader = new global::MessagePack.MessagePackReader(bytes);
+                        return ReadCassette_4bdc6a9e228a3ee8(ref reader);
+                    }
+                    break;
+                }
+                case 13:
+                {
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[]  { 101, 110, 118, 47, 110, 111, 116, 105, 99, 101, 45, 118, 49 }))
+                    {
+                        var reader = new global::MessagePack.MessagePackReader(bytes);
+                        return ReadEnvelopeNotice_475b77b9a42b5388(ref reader);
+                    }
+                    break;
+                }
+                case 15:
+                {
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[]  { 101, 110, 118, 45, 99, 97, 115, 115, 101, 116, 116, 101, 45, 118, 49 }))
+                    {
+                        var reader = new global::MessagePack.MessagePackReader(bytes);
+                        return ReadEnvelopeCassette_08f82fc0022c9673(ref reader);
+                    }
+                    break;
+                }
+                case 30:
+                {
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[]  { 112, 97, 105, 114, 47, 110, 111, 116, 105, 99, 101, 45, 118, 49, 47, 101, 110, 118, 45, 99, 97, 115, 115, 101, 116, 116, 101, 45, 118, 49 }))
+                    {
+                        var reader = new global::MessagePack.MessagePackReader(bytes);
+                        return ReadPairNoticeEnvelopeCassette_d58f37ca5fd78c52(ref reader);
+                    }
+                    break;
+                }
+                case 32:
+                {
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[]  { 112, 97, 105, 114, 47, 99, 97, 115, 115, 101, 116, 116, 101, 45, 118, 49, 47, 101, 110, 118, 45, 99, 97, 115, 115, 101, 116, 116, 101, 45, 118, 49 }))
+                    {
+                        var reader = new global::MessagePack.MessagePackReader(bytes);
+                        return ReadPairCassetteEnvelopeCassette_8cd1964eb419015a(ref reader);
+                    }
+                    break;
+                }
+            }
+        }
+        return base.Deserialize(bytes, manifest);
+    }
+
     public override int SizeHint(object obj)
     {
         return obj switch

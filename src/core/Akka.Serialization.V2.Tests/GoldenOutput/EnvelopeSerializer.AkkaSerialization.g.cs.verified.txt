@@ -79,6 +79,27 @@ public sealed partial class EnvelopeSerializer
         };
     }
 
+    public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            switch (manifestBytes.Length)
+            {
+                case 11:
+                {
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[]  { 101, 110, 118, 101, 108, 111, 112, 101, 45, 118, 49 }))
+                    {
+                        var reader = new global::MessagePack.MessagePackReader(bytes);
+                        return ReadEnvelope_7bca714b00b3d3cd(ref reader);
+                    }
+                    break;
+                }
+            }
+        }
+        return base.Deserialize(bytes, manifest);
+    }
+
     public override int SizeHint(object obj)
     {
         return obj switch

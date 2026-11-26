@@ -79,6 +79,27 @@ internal sealed partial class MiniSerializer
         };
     }
 
+    public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            switch (manifestBytes.Length)
+            {
+                case 7:
+                {
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[]  { 109, 105, 110, 105, 45, 118, 49 }))
+                    {
+                        var reader = new global::MessagePack.MessagePackReader(bytes);
+                        return ReadMiniMessage_3541da1b354a69dd(ref reader);
+                    }
+                    break;
+                }
+            }
+        }
+        return base.Deserialize(bytes, manifest);
+    }
+
     public override int SizeHint(object obj)
     {
         return obj switch
