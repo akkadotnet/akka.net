@@ -5,9 +5,12 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
 using System.Buffers;
 using System.Linq;
+using System.Runtime.InteropServices;
 using Akka.Remote.Artery;
 using FluentAssertions;
 using Xunit;
@@ -177,6 +180,36 @@ namespace Akka.Remote.Tests.Artery
             frame3.Length.Should().Be(0);
 
             parser.TryReadFrame(out _).Should().BeFalse();
+        }
+
+        [Fact(DisplayName = "ArteryFrameParser should retain contiguous frame memory while crossing into a split prefix")]
+        public void ArteryFrameParser_should_retain_contiguous_memory_before_split_prefix()
+        {
+            var parser = new ArteryFrameParser(1024);
+            var firstBody = Bytes("retained body");
+            var nextBody = Bytes("split prefix body");
+            var nextFrame = Encode(nextBody);
+            var chunk = new byte[] { 255 }.Concat(Encode(firstBody))
+                .Concat(Encode(Array.Empty<byte>())).Concat(nextFrame.Take(2)).ToArray();
+            parser.Append(chunk.AsMemory(1));
+
+            parser.TryReadFrame(out var first).Should().BeTrue();
+            first.IsSingleSegment.Should().BeTrue();
+            MemoryMarshal.TryGetArray(first.First, out var memory).Should().BeTrue();
+            memory.Array.Should().BeSameAs(chunk);
+            memory.Offset.Should().Be(1 + ArteryFrameParser.LengthFieldSize);
+            memory.Count.Should().Be(firstBody.Length);
+            parser.TryReadFrame(out var empty).Should().BeTrue();
+            empty.IsEmpty.Should().BeTrue();
+            parser.TryReadFrame(out _).Should().BeFalse();
+            parser.HasBufferedBytes.Should().BeTrue();
+
+            parser.Append(nextFrame.AsMemory(2));
+            parser.TryReadFrame(out var next).Should().BeTrue();
+            next.ToArray().Should().Equal(nextBody);
+            parser.HasBufferedBytes.Should().BeFalse();
+            parser.TryReadFrame(out _).Should().BeFalse();
+            first.ToArray().Should().Equal(firstBody);
         }
 
         [Fact(DisplayName = "ArteryFrameParser should parse a frame spanning three or more appended chunks")]
