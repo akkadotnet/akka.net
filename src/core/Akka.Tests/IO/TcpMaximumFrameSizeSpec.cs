@@ -5,6 +5,8 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
 using System.Linq;
 using System.Threading.Tasks;
@@ -17,7 +19,7 @@ using Xunit;
 namespace Akka.Tests.IO
 {
     /// <summary>
-    /// #8657: maximum-frame-size bounds the bytes per socket send, as it did in v1.5.
+    /// #8657: ordinary TCP keeps its frame-sized sends; Artery can opt into larger output segments.
     /// </summary>
     public sealed class TcpMaximumFrameSizeSpec : AkkaSpec
     {
@@ -27,10 +29,12 @@ namespace Akka.Tests.IO
         {
         }
 
-        [Theory(DisplayName = "Should_split_a_write_into_maximum_frame_size_sends_When_the_write_is_larger")]
-        [InlineData(4 * 1024, 16)]
-        [InlineData(64 * 1024, 1)]
-        public async Task Should_split_a_write_into_maximum_frame_size_sends_When_the_write_is_larger(int maxFrameSize, int sends)
+        [Theory(DisplayName = "Should_preserve_default_sends_and_apply_an_internal_output_segment_floor")]
+        [InlineData(4 * 1024, 16, 0)]
+        [InlineData(64 * 1024, 1, 0)]
+        [InlineData(4 * 1024, 1, 64 * 1024)]
+        [InlineData(128 * 1024, 1, 64 * 1024)]
+        public async Task Should_preserve_default_sends_and_apply_an_internal_output_segment_floor(int maxFrameSize, int sends, int minimumWriteSegmentSize)
         {
             using var pair = await ConnectedSocketPair.CreateAsync();
             await using var stream = new BlockingWriteStream();
@@ -41,15 +45,19 @@ namespace Akka.Tests.IO
                 MaxFrameSizeBytes = maxFrameSize, SendBufferSize = maxFrameSize, ReceiveBufferSize = maxFrameSize
             };
 
+            var options = minimumWriteSegmentSize == 0
+                ? Array.Empty<Inet.SocketOption>()
+                : new Inet.SocketOption[] { new Inet.SO.PipeBufferSize(1024 * 1024, minimumWriteSegmentSize: minimumWriteSegmentSize) };
+
             var connection = Sys.ActorOf(Props.Create(() => new TcpIncomingConnection(
-                settings, pair.Server, bindHandler.Ref, Array.Empty<Inet.SocketOption>(), false, stream)));
+                settings, pair.Server, bindHandler.Ref, options, false, stream)));
             await bindHandler.ExpectMsgAsync<Tcp.Connected>();
             bindHandler.Send(connection, new Tcp.Register(handler.Ref));
 
             handler.Send(connection, Tcp.Write.Create(new byte[WriteSize]));
             stream.ReleaseFirstWrite();
 
-            await AwaitAssertAsync(() => stream.WriteSizes.Should().Equal(Enumerable.Repeat(maxFrameSize, sends)));
+            await AwaitAssertAsync(() => stream.WriteSizes.Should().Equal(Enumerable.Repeat(WriteSize / sends, sends)));
 
             await WatchAsync(connection);
             handler.Send(connection, Tcp.Abort.Instance);

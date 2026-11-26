@@ -297,7 +297,7 @@ namespace Akka.Remote.Artery
             ImmutableList.Create<Inet.SocketOption>(
                 new Inet.SO.ReceiveBufferSize(1024 * 1024),
                 new Inet.SO.SendBufferSize(1024 * 1024),
-                new Inet.SO.PipeBufferSize(settings.TcpPipeBufferSize));
+                new Inet.SO.PipeBufferSize(settings.TcpPipeBufferSize, minimumWriteSegmentSize: 64 * 1024, minimumReadSegmentSize: 32 * 1024));
 
         private Flow<ReadOnlySequence<byte>, ReadOnlySequence<byte>, Task<Tcp.OutgoingConnection>>
             CreateOutgoingConnection(EndPoint remoteEndpoint)

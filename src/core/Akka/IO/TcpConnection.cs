@@ -595,14 +595,23 @@ namespace Akka.IO
         }
 
         /// <summary>
+        /// Applies an internal input-segment floor without reducing the configured frame-size floor.
+        /// </summary>
+        internal static int ResolveInputPipeSegmentSize(TcpSettings settings, IEnumerable<Inet.SocketOption> options) =>
+            Math.Max(settings.MaxFrameSizeBytes,
+                options.OfType<Inet.SO.PipeBufferSize>().LastOrDefault()?.MinimumReadSegmentSize ?? 0);
+
+        /// <summary>
         /// Output pipe options: watermarks from <see cref="Inet.SO.PipeBufferSize"/> when set (pause at 2x,
-        /// resume at 1x), else pause at 64 KB and resume at 32 KB; segments sized by <see cref="TcpSettings.MaxFrameSizeBytes"/>.
+        /// resume at 1x), else pause at 64 KB and resume at 32 KB; an internal opt-in can raise the frame-size segment floor.
         /// </summary>
         internal static PipeOptions ResolveOutputPipeOptions(TcpSettings settings, IEnumerable<Inet.SocketOption> options)
         {
-            var s = options.OfType<Inet.SO.PipeBufferSize>().LastOrDefault()?.Size ?? 32 * 1024;
+            var option = options.OfType<Inet.SO.PipeBufferSize>().LastOrDefault();
+            var s = option?.Size ?? 32 * 1024;
             return new PipeOptions(pauseWriterThreshold: s * 2L, resumeWriterThreshold: s,
-                minimumSegmentSize: settings.MaxFrameSizeBytes, useSynchronizationContext: false);
+                minimumSegmentSize: Math.Max(settings.MaxFrameSizeBytes, option?.MinimumWriteSegmentSize ?? 0),
+                useSynchronizationContext: false);
         }
 
         /* ================================================================= */
