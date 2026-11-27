@@ -197,6 +197,22 @@ namespace Akka.Serialization
             return span.Length > remaining ? span.Slice(0, remaining) : span;
         }
 
+        // Internal fit-only reservation. Never rents or advances, and never exposes bytes beyond
+        // maxCapacity even when the pool returned a larger array. A miss leaves the caller free to
+        // use its original GetSpan/Advance sequence, including that sequence's failure order.
+        internal bool TryGetReservedSpan(int length, out Span<byte> span)
+        {
+            var buffer = _buffer;
+            if (buffer is not null && (uint)length <= (uint)Math.Min(buffer.Length - _written, _maxCapacity - _written))
+            {
+                span = buffer.AsSpan(_written, length);
+                return true;
+            }
+
+            span = default;
+            return false;
+        }
+
         /// <summary>
         /// Returns a mutable view over an already-written absolute byte range, so a caller can
         /// back-patch a field (a frame length, a fixed header) whose value is only known after
