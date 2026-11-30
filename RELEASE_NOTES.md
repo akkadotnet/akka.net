@@ -1,3 +1,31 @@
+#### 1.5.76 November 30th, 2026 ####
+
+Akka.NET v1.5.76 adds opt-in retry-until-acknowledged delivery for Akka.Reminders, makes the split-brain resolver down a node that a cluster member has quarantined, and fixes two cluster bugs where a restarted node's new incarnation could be dropped by its peers.
+
+**Akka.Reminders**
+* [Add opt-in retry-until-acknowledged delivery](https://github.com/akkadotnet/akka.net/pull/8977) - One-off reminders can now retry until they are acknowledged instead of stopping after the scheduler's configured attempt limit. Pass `ReminderRetryPolicy.UntilAcknowledged` to `ScheduleSingleReminderAsync`; the default stays `UseConfiguredAttemptLimit`, so existing calls keep bounded delivery. The policy is stored per reminder in a new `retry_policy` column. With `AutoInitialize = true` the provider adds the column itself. With `AutoInitialize = false` an existing database keeps working with bounded delivery, logs a warning, and rejects an explicit `UntilAcknowledged` request rather than silently downgrading it. Migration scripts for SQL Server, PostgreSQL and SQLite ship in `src/contrib/reminders/docs/migrations/retry-policy/`. **Upgrade note:** an older scheduler ignores the policy column and can exhaust delivery attempts for opted-in reminders, so upgrade every node that can host the scheduler before enabling the feature.
+
+**Akka.Cluster**
+* [SBR downs this node when a cluster member quarantines it](https://github.com/akkadotnet/akka.net/pull/9003) - A node that the rest of the cluster downed and removed while it was frozen or paused never learned it was removed: its peers quarantined it and stopped talking to it, and it never saw itself as Down. With lease-majority it could even take the released lease, down everyone else, and run on as a cluster of one that new nodes could join. The split-brain resolver now downs this node as soon as a current cluster member quarantines it, without waiting for `stable-after`. Quarantines from non-members, unknown UIDs, and members that are leaving, exiting or down are ignored, as are quarantines while this node is leaving. Controlled by the new setting `akka.cluster.split-brain-resolver.down-self-when-quarantined-by-member`, on by default. `ThisActorSystemQuarantinedEvent` gains a `RemoteUid` property and constructor; the old constructor is kept.
+* [Publish `MemberRemoved` before member additions in `DiffMemberEvents`](https://github.com/akkadotnet/akka.net/pull/8995) - When one gossip diff replaced an incarnation at the same host:port, the new member's event was emitted before `MemberRemoved` for the old one. Subscribers that track members by `Address` — the DistributedData replicator, `ClusterRemoteWatcher`, `ClusterReceptionist`, and user code — added the new address and then removed it, dropping the live incarnation. Removals are now emitted first, matching Apache Pekko. Fixes [#8993](https://github.com/akkadotnet/akka.net/issues/8993).
+
+**Akka.DistributedData**
+* [Track replicas by `UniqueAddress` in the `Replicator`](https://github.com/akkadotnet/akka.net/pull/8997) - The replicator kept its member sets and unreachable set keyed by `Address`, so it could not tell two incarnations of one host:port apart. When a node restarted on the same address, the removal deleted the address the new incarnation had just added, and the replicator then dropped every `Read` and `Write` from the new incarnation as coming from an unknown node. Member tracking is now keyed by `UniqueAddress`, and one address never counts twice toward a majority. No wire-format or public API change. Fixes [#8994](https://github.com/akkadotnet/akka.net/issues/8994) and [#8991](https://github.com/akkadotnet/akka.net/issues/8991).
+
+**Akka.TestKit**
+* [Make `TestScheduler.Advance` safe when two threads call it at once](https://github.com/akkadotnet/akka.net/pull/8992) - Two threads calling `Advance` could pick the same slot, so one threw `ArgumentNullException`, both delivered the same items, and the unsynchronized clock update could lose time. `Advance`, `AdvanceTo` and scheduling now share one lock, and `Advance` claims each due slot before running its items, so a nested `Advance` from inside an action cannot run them again.
+
+**Akka.Remote / TLS**
+* [Avoid duplicate TLS certificate warnings after concurrent callbacks](https://github.com/akkadotnet/akka.net/pull/9016) - Concurrent certificate callbacks can finish in reverse start order. Each caller read the clock before its callback ran, so a delayed caller looked like the clock had gone backwards to the warning limiter, and the same fallback warning was logged twice inside the 5-minute suppression window. The clock is now read inside the limiter's lock. Affects DotNetty TLS with a certificate callback (`TlsCertificateSource.FromCallback`).
+
+1 contributor since release 1.5.75
+
+| COMMITS | LOC+ | LOC- | AUTHOR |
+| --- | --- | --- | --- |
+| 9 | 3025 | 500 | Aaron Stannard |
+
+To see the full set of changes in Akka.NET v1.5.76, [click here](https://github.com/akkadotnet/akka.net/milestone/159?closed=1).
+
 #### 1.5.75 November 16th, 2026 ####
 
 Akka.NET v1.5.75 adds restart-free TLS certificate rotation for the DotNetty transport, fixes two certificate-validation gaps that silently disabled security checks, backports two Akka.Persistence ordering fixes, and brings Akka.Reminders to the 1.5 line as `Akka.Reminders.*` packages.
