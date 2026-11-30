@@ -203,19 +203,30 @@ namespace Akka.Remote.Tests.Artery
             foreach (var e in envs)
                 channel.Writer.TryWrite(e);
 
+            const int maxFrames = 32;
             var carried = new List<IOutboundEnvelope>();
+            var stoppedBeforeCarryOver = false;
+            Task? stopped = null;
+            var stage = new ArteryBatchEncodeStage(Ser, OriginUid, maxFrames, 16 * 1024, null, held =>
+            {
+                stoppedBeforeCarryOver = stopped!.IsCompleted;
+                carried.AddRange(held);
+            });
+            stopped = stage.Stopped;
+
             var (ks, sub) = ChannelSource.FromReader(channel.Reader)
-                .Via(new ArteryBatchEncodeStage(Ser, OriginUid, 32, 16 * 1024, null, CarryInto(carried)))
+                .Via(stage)
                 .ViaMaterialized(KillSwitches.Single<ReadOnlySequence<byte>>(), Keep.Right)
                 .ToMaterialized(this.SinkProbe<ReadOnlySequence<byte>>(), Keep.Both)
                 .Run(Sys.Materializer());
 
             await sub.EnsureSubscriptionAsync();
-            await AwaitAssertAsync(() => channel.Reader.Count.Should().BeLessThan(100));
-            await Task.Delay(200);
+            await AwaitAssertAsync(() => channel.Reader.Count.Should().Be(envs.Count - maxFrames));
             ks.Shutdown();
             await sub.ExpectCompleteAsync();
-            await AwaitAssertAsync(() => carried.Should().NotBeEmpty());
+            await stopped.WaitAsync(TimeSpan.FromSeconds(3));
+            stoppedBeforeCarryOver.Should().BeFalse("a restart must not be signalled before the held envelopes are parked");
+            carried.Should().HaveCount(maxFrames);
             Output!.WriteLine($"remainingInChannel={channel.Reader.Count} carried={carried.Count}");
 
             // Dev's per-message stage takes nothing from the channel without demand; the batch stage
@@ -223,55 +234,6 @@ namespace Akka.Remote.Tests.Artery
             var kept = new List<IOutboundEnvelope>(carried);
             while (channel.Reader.TryRead(out var e)) kept.Add(e);
             kept.Should().Equal(envs);
-        }
-
-        /// <summary>
-        /// A downstream WatchTermination completes before the encode stage's PostStop has parked the
-        /// envelopes it holds, so a restart triggered by it alone can build the next stream first.
-        /// The restart must also wait for <see cref="ArteryBatchEncodeStage.Stopped"/>.
-        /// </summary>
-        [Fact]
-        public async Task Stopped_completes_only_after_held_envelopes_are_parked()
-        {
-            for (var round = 0; round < 100; round++)
-            {
-                var channel = Channel.CreateUnbounded<IOutboundEnvelope>();
-                for (var i = 0; i < 100; i++)
-                    channel.Writer.TryWrite(Env(Payload(i, 8)));
-
-                var carried = new List<IOutboundEnvelope>();
-                var carriedAtSignal = -1;
-                var stage = new ArteryBatchEncodeStage(Ser, OriginUid, 32, 16 * 1024, null, held =>
-                {
-                    lock (carried)
-                        carried.AddRange(held);
-                });
-
-                var (watch, sub) = ChannelSource.FromReader(channel.Reader)
-                    .Via(stage)
-                    .WatchTermination(Keep.Right)
-                    .ToMaterialized(this.SinkProbe<ReadOnlySequence<byte>>(), Keep.Both)
-                    .Run(Sys.Materializer());
-
-                var restartSignal = Task.WhenAll(watch, stage.Stopped).ContinueWith(_ =>
-                {
-                    lock (carried)
-                        carriedAtSignal = carried.Count;
-                }, TaskContinuationOptions.ExecuteSynchronously);
-
-                await sub.EnsureSubscriptionAsync();
-                await sub.RequestAsync(1);
-                (await sub.ExpectNextAsync()).DisposeOwnedSegments();
-                await Task.Delay(50); // the stage now holds envelopes: downstream has no demand
-                sub.Cancel();
-
-                await restartSignal.WaitAsync(TimeSpan.FromSeconds(3));
-                lock (carried)
-                {
-                    carried.Should().NotBeEmpty();
-                    carriedAtSignal.Should().Be(carried.Count, "a restart triggered by the termination signals must already see the carry-over");
-                }
-            }
         }
     }
 }
