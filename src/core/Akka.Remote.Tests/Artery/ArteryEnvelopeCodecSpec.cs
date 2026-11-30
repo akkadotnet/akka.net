@@ -606,13 +606,13 @@ namespace Akka.Remote.Tests.Artery
                 "non-ascii" => (root / "user" / "s\u00e9nder-\u4e2d").WithUid(3),
                 _ => (root / "user" / new string('x', 600) / "child").WithUid(5),
             };
-            const string recipientPath = "akka://Sys@host:1/user/recipient";
+            const string recipientPath = "akka://Sys@host:1/user/récepteur";
             const string message = "payload";
 
             using var fromString = ArteryEnvelopeCodec.Encode(Sys.Serialization, 1L,
                 path.ToSerializationFormatWithAddress(localAddress), recipientPath, message);
-            using var fromPath = ArteryEnvelopeCodec.Encode(Sys.Serialization, 1L, null, recipientPath, message,
-                senderActorPath: path, senderAddress: localAddress);
+            using var fromPath = ArteryEnvelopeCodec.Encode(Sys.Serialization, 1L, null, null, message,
+                recipientPathUtf8: Encoding.UTF8.GetBytes(recipientPath), senderActorPath: path, senderAddress: localAddress);
 
             Assert.Equal(fromString.WrittenSpan.ToArray(), fromPath.WrittenSpan.ToArray());
             var decoded = ArteryEnvelopeCodec.Decode(new ReadOnlySequence<byte>(fromPath.WrittenMemory.Slice(4)));
