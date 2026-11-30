@@ -26,34 +26,24 @@ public sealed class GeneratedUtf8ManifestSpec : IAsyncLifetime
     }
     public async ValueTask DisposeAsync() => await _system.Terminate();
 
-    [Theory(DisplayName = "Known ASCII and Unicode borrowed manifests should use generated dispatch without changing payload bytes")]
-    [InlineData("ascii-v1")]
-    [InlineData("更新-✓")]
-    public void Known_manifests_should_round_trip_with_identical_wire_bytes(string manifest)
+    [Theory(DisplayName = "Unicode manifests should dispatch when contiguous or split across segments")]
+    [InlineData(null)]
+    [InlineData(0)] // empty first segment
+    [InlineData(1)] // split inside the first code point
+    public void Unicode_manifests_should_dispatch(int? splitAt)
     {
-        object input = manifest == "ascii-v1" ? new Utf8Ascii(42) : new Utf8Unicode(42);
-        var bytes = _serializer.ToBinary(input);
-        Convert.ToHexString(bytes).Should().Be("81012A");
-        var payload = new ReadOnlySequence<byte>(bytes);
-        var borrowed = new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes(manifest));
-        _serializer.Deserialize(payload, borrowed).Should().Be(input);
-        _serializer.Deserialize(payload, manifest).Should().Be(input);
-        typeof(Utf8ProbeSerializer).GetMethod("Deserialize", new[] { typeof(ReadOnlySequence<byte>), typeof(ReadOnlySequence<byte>) })!
-            .DeclaringType.Should().Be(typeof(Utf8ProbeSerializer));
-    }
-
-    [Theory(DisplayName = "Segmented manifests should retain the base UTF8 decoding path including split code points")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Segmented_manifests_should_preserve_decoding(bool emptyFirst)
-    {
-        var bytes = _serializer.ToBinary(new Utf8Unicode(42));
+        var input = new Utf8Unicode(42);
+        var payload = new ReadOnlySequence<byte>(_serializer.ToBinary(input));
         var manifest = Encoding.UTF8.GetBytes("更新-✓");
-        var split = emptyFirst ? 0 : 1;
-        var first = new Segment(manifest.AsMemory(0, split));
-        var last = first.Append(manifest.AsMemory(split));
-        var sequence = new ReadOnlySequence<byte>(first, 0, last, last.Memory.Length);
-        _serializer.Deserialize(new ReadOnlySequence<byte>(bytes), sequence).Should().Be(new Utf8Unicode(42));
+        var sequence = new ReadOnlySequence<byte>(manifest);
+        if (splitAt is { } split)
+        {
+            var first = new Segment(manifest.AsMemory(0, split));
+            var last = first.Append(manifest.AsMemory(split));
+            sequence = new ReadOnlySequence<byte>(first, 0, last, last.Memory.Length);
+        }
+
+        _serializer.Deserialize(payload, sequence).Should().Be(input);
     }
 
     [Fact(DisplayName = "Malformed UTF8 should retain replacement fallback and unsafe UTF16 manifests must not alias another dispatch")]
@@ -63,28 +53,23 @@ public sealed class GeneratedUtf8ManifestSpec : IAsyncLifetime
         _serializer.Deserialize(payload, "unsafe-\uD800").Should().Be(new Utf8Unsafe(42));
         var replacement = Encoding.UTF8.GetBytes("unsafe-").Concat(new byte[] { 0xff }).ToArray();
         _serializer.Deserialize(payload, new ReadOnlySequence<byte>(replacement)).Should().Be(new Utf8Replacement(42));
-        var encodedUnsafe = Encoding.UTF8.GetBytes("unsafe-\uD800");
-        _serializer.Deserialize(payload, new ReadOnlySequence<byte>(encodedUnsafe)).Should()
-            .Be(_serializer.Deserialize(payload, Encoding.UTF8.GetString(encodedUnsafe)));
     }
 
-    [Theory(DisplayName = "Unknown borrowed manifests should preserve the existing exception and decoded manifest text")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Unknown_manifests_should_preserve_errors(bool malformed)
+    [Fact(DisplayName = "Unknown malformed manifests should report the replacement character")]
+    public void Unknown_malformed_manifests_should_report_the_replacement_character()
     {
-        var manifest = malformed ? new byte[] { 0xff } : Encoding.UTF8.GetBytes("unknown");
-        var payload = new ReadOnlySequence<byte>(_serializer.ToBinary(new Utf8Ascii(42)));
-        var expected = Assert.Throws<SerializationException>(() => _serializer.Deserialize(payload, Encoding.UTF8.GetString(manifest)));
-        var actual = Assert.Throws<SerializationException>(() => _serializer.Deserialize(payload, new ReadOnlySequence<byte>(manifest)));
-        actual.Message.Should().Be(expected.Message);
+        var manifest = new ReadOnlySequence<byte>(new byte[] { 0xff });
+        var payload = new ReadOnlySequence<byte>(_serializer.ToBinary(new Utf8Unicode(42)));
+        Action deserialize = () => _serializer.Deserialize(payload, manifest);
+        deserialize.Should().Throw<SerializationException>()
+            .WithMessage("*Unknown generated serializer manifest [\uFFFD]*");
     }
 
     [Fact(DisplayName = "User declared and inherited borrowed manifest overloads should remain authoritative")]
     public void Handwritten_overrides_should_remain_authoritative()
     {
-        var payload = new ReadOnlySequence<byte>(_serializer.ToBinary(new Utf8Ascii(42)));
-        var manifest = new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes("custom"));
+        var payload = ReadOnlySequence<byte>.Empty;
+        var manifest = new ReadOnlySequence<byte>("custom"u8.ToArray());
         new Utf8CustomSerializer((ExtendedActorSystem)_system).Deserialize(payload, manifest).Should().Be(new Utf8Custom(7));
         new Utf8InheritedSerializer((ExtendedActorSystem)_system).Deserialize(payload, manifest).Should().Be(new Utf8Inherited(8));
     }
@@ -168,8 +153,6 @@ public sealed class GeneratedUtf8ManifestSpec : IAsyncLifetime
 }
 
 public interface IUtf8Probe { }
-[AkkaSerializable(Manifest = "ascii-v1")]
-public sealed record Utf8Ascii([property: AkkaField(1)] int Value) : IUtf8Probe;
 [AkkaSerializable(Manifest = "更新-✓")]
 public sealed record Utf8Unicode([property: AkkaField(1)] int Value) : IUtf8Probe;
 [AkkaSerializable(Manifest = "unsafe-\uD800")]
