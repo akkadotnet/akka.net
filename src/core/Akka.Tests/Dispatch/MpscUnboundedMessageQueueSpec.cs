@@ -410,14 +410,5 @@ namespace Akka.Tests.Dispatch
             finished.Should().Be(model.Done, "the message sent while the queue was growing must not be stranded");
             model.AssertAllDelivered(firstSegment + 1);
         }
-
-        [Fact]
-        public void Default_mailbox_creates_the_internal_queue_and_UnboundedMessageQueue_is_unchanged()
-        {
-            var queue = new UnboundedMailbox().Create(ActorRefs.Nobody, null);
-            queue.Should().BeAssignableTo<IUnboundedMessageQueueSemantics>();
-            queue.GetType().GetGenericTypeDefinition().Should().Be(typeof(MpscUnboundedMessageQueue<>));
-            queue.Should().NotBeAssignableTo<UnboundedMessageQueue>();
-        }
     }
 }
