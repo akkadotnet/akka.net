@@ -80,7 +80,7 @@ namespace Akka.IO
             var inputPipeOptions = new PipeOptions(
                 pauseWriterThreshold: pipeBufferSize * 2,
                 resumeWriterThreshold: pipeBufferSize,
-                minimumSegmentSize: Settings.MaxFrameSizeBytes,
+                minimumSegmentSize: ResolveInputPipeSegmentSize(Settings, _connect.Options),
                 useSynchronizationContext: false);
 
             var outputPipeOptions = ResolveOutputPipeOptions(Settings, _connect.Options);

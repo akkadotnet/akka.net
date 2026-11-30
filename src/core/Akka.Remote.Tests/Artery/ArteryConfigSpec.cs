@@ -157,6 +157,8 @@ namespace Akka.Remote.Tests.Artery
 
             var pipeBufferSize = options.OfType<Akka.IO.Inet.SO.PipeBufferSize>().Should().ContainSingle().Subject;
             pipeBufferSize.Size.Should().Be(2 * 1024 * 1024);
+            pipeBufferSize.MinimumWriteSegmentSize.Should().Be(64 * 1024);
+            pipeBufferSize.MinimumReadSegmentSize.Should().Be(32 * 1024);
 
             // The 1 MiB OS socket buffers are unaffected by this change.
             options.OfType<Akka.IO.Inet.SO.ReceiveBufferSize>().Should().ContainSingle();
