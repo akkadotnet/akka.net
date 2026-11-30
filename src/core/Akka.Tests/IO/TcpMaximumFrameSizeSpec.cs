@@ -5,9 +5,6 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-#nullable enable
-
-using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Akka.Actor;
@@ -23,18 +20,19 @@ namespace Akka.Tests.IO
     /// </summary>
     public sealed class TcpMaximumFrameSizeSpec : AkkaSpec
     {
-        private const int WriteSize = 64 * 1024;
+        private const int WriteSize = 128 * 1024;
 
         public TcpMaximumFrameSizeSpec(ITestOutputHelper output) : base(output)
         {
         }
 
-        [Theory(DisplayName = "Should_preserve_default_sends_and_apply_an_internal_output_segment_floor")]
-        [InlineData(4 * 1024, 16, 0)]
-        [InlineData(64 * 1024, 1, 0)]
-        [InlineData(4 * 1024, 1, 64 * 1024)]
-        [InlineData(128 * 1024, 1, 64 * 1024)]
-        public async Task Should_preserve_default_sends_and_apply_an_internal_output_segment_floor(int maxFrameSize, int sends, int minimumWriteSegmentSize)
+        [Theory(DisplayName = "TCP should honor the frame size and the independent pipe segment floors")]
+        [InlineData(4 * 1024, false, 4 * 1024, 4 * 1024)]
+        [InlineData(64 * 1024, false, 64 * 1024, 64 * 1024)]
+        [InlineData(4 * 1024, true, 32 * 1024, 64 * 1024)]
+        [InlineData(128 * 1024, true, 128 * 1024, 128 * 1024)]
+        public async Task Read_and_write_segments_should_honor_the_floors(
+            int frameSize, bool useSegmentFloors, int expectedReadSize, int expectedWriteSize)
         {
             using var pair = await ConnectedSocketPair.CreateAsync();
             await using var stream = new BlockingWriteStream();
@@ -42,22 +40,27 @@ namespace Akka.Tests.IO
             var handler = CreateTestProbe();
             var settings = TcpSettings.Create(Sys) with
             {
-                MaxFrameSizeBytes = maxFrameSize, SendBufferSize = maxFrameSize, ReceiveBufferSize = maxFrameSize
+                MaxFrameSizeBytes = frameSize, SendBufferSize = frameSize, ReceiveBufferSize = frameSize
             };
 
-            var options = minimumWriteSegmentSize == 0
-                ? Array.Empty<Inet.SocketOption>()
-                : new Inet.SocketOption[] { new Inet.SO.PipeBufferSize(1024 * 1024, minimumWriteSegmentSize: minimumWriteSegmentSize) };
+            var pipeBuffer = useSegmentFloors
+                ? new Inet.SO.PipeBufferSize(1024 * 1024,
+                    minimumReadSegmentSize: 32 * 1024, minimumWriteSegmentSize: 64 * 1024)
+                : new Inet.SO.PipeBufferSize(1024 * 1024);
+            var options = new Inet.SocketOption[] { pipeBuffer };
 
             var connection = Sys.ActorOf(Props.Create(() => new TcpIncomingConnection(
                 settings, pair.Server, bindHandler.Ref, options, false, stream)));
             await bindHandler.ExpectMsgAsync<Tcp.Connected>();
             bindHandler.Send(connection, new Tcp.Register(handler.Ref));
 
+            (await stream.FirstReadBufferSize.WaitAsync(RemainingOrDefault)).Should().Be(expectedReadSize);
+
             handler.Send(connection, Tcp.Write.Create(new byte[WriteSize]));
             stream.ReleaseFirstWrite();
 
-            await AwaitAssertAsync(() => stream.WriteSizes.Should().Equal(Enumerable.Repeat(WriteSize / sends, sends)));
+            await AwaitAssertAsync(() => stream.WriteSizes.Should()
+                .Equal(Enumerable.Repeat(expectedWriteSize, WriteSize / expectedWriteSize)));
 
             await WatchAsync(connection);
             handler.Send(connection, Tcp.Abort.Instance);

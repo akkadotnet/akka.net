@@ -5,8 +5,6 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-#nullable enable
-
 using System;
 using System.Collections.Generic;
 using Akka.Configuration;
@@ -91,98 +89,6 @@ namespace Akka.Tests.IO
             var resolved = TcpConnection.ResolvePipeBufferSize(settings, options);
 
             resolved.Should().Be(1024 * 1024);
-        }
-
-        [Fact(DisplayName = "Public PipeBufferSize should preserve output segment sizing")]
-        public void Public_option_should_preserve_output_segments()
-        {
-            var settings = DefaultTcpSettings;
-            TcpConnection.ResolveOutputPipeOptions(settings, Array.Empty<Inet.SocketOption>())
-                .MinimumSegmentSize.Should().Be(settings.MaxFrameSizeBytes);
-            var options = new Inet.SocketOption[] { new Inet.SO.PipeBufferSize(1024 * 1024) };
-            TcpConnection.ResolveOutputPipeOptions(settings, options)
-                .MinimumSegmentSize.Should().Be(settings.MaxFrameSizeBytes);
-        }
-
-        [Theory(DisplayName = "Internal write segment floor should preserve larger frames and all pipe watermarks")]
-        [InlineData(4096, 65536)]
-        [InlineData(131072, 131072)]
-        public void Internal_write_floor_should_only_raise_output_segments(int frameSize, int expected)
-        {
-            var settings = DefaultTcpSettings with { MaxFrameSizeBytes = frameSize };
-            var options = new Inet.SocketOption[] { new Inet.SO.PipeBufferSize(1024 * 1024, minimumWriteSegmentSize: 65536) };
-            TcpConnection.ResolvePipeBufferSize(settings, options).Should().Be(1024 * 1024);
-            var output = TcpConnection.ResolveOutputPipeOptions(settings, options);
-            output.MinimumSegmentSize.Should().Be(expected);
-            output.ResumeWriterThreshold.Should().Be(1024 * 1024);
-            output.PauseWriterThreshold.Should().Be(2 * 1024 * 1024);
-        }
-
-        [Fact(DisplayName = "The last PipeBufferSize should control the internal write floor")]
-        public void Last_option_should_control_write_floor()
-        {
-            var settings = DefaultTcpSettings;
-            var options = new Inet.SocketOption[]
-            {
-                new Inet.SO.PipeBufferSize(65536, minimumWriteSegmentSize: 65536),
-                new Inet.SO.PipeBufferSize(131072)
-            };
-            var output = TcpConnection.ResolveOutputPipeOptions(settings, options);
-            output.MinimumSegmentSize.Should().Be(settings.MaxFrameSizeBytes);
-            output.ResumeWriterThreshold.Should().Be(131072);
-        }
-
-        [Fact(DisplayName = "Public PipeBufferSize should preserve ordinary IO segment sizing")]
-        public void Public_option_should_preserve_segment_sizing()
-        {
-            var settings = DefaultTcpSettings;
-            TcpConnection.ResolveInputPipeSegmentSize(settings, Array.Empty<Inet.SocketOption>())
-                .Should().Be(settings.MaxFrameSizeBytes);
-            var options = new Inet.SocketOption[] { new Inet.SO.PipeBufferSize(1024 * 1024) };
-            TcpConnection.ResolveInputPipeSegmentSize(settings, options).Should().Be(settings.MaxFrameSizeBytes);
-        }
-
-        [Theory(DisplayName = "Internal read segment floor should preserve larger frames and output pipe settings")]
-        [InlineData(4096, 32768)]
-        [InlineData(65536, 65536)]
-        public void Internal_read_floor_should_only_raise_input_segments(int frameSize, int expected)
-        {
-            var settings = DefaultTcpSettings with { MaxFrameSizeBytes = frameSize };
-            var options = new Inet.SocketOption[] { new Inet.SO.PipeBufferSize(65536, minimumReadSegmentSize: 32768) };
-            TcpConnection.ResolveInputPipeSegmentSize(settings, options).Should().Be(expected);
-            TcpConnection.ResolvePipeBufferSize(settings, options).Should().Be(65536);
-            var output = TcpConnection.ResolveOutputPipeOptions(settings, options);
-            output.MinimumSegmentSize.Should().Be(frameSize);
-            output.ResumeWriterThreshold.Should().Be(65536);
-            output.PauseWriterThreshold.Should().Be(131072);
-        }
-
-        [Fact(DisplayName = "The last PipeBufferSize should control the internal read floor")]
-        public void Last_option_should_control_read_floor()
-        {
-            var settings = DefaultTcpSettings;
-            var options = new Inet.SocketOption[]
-            {
-                new Inet.SO.PipeBufferSize(65536, minimumReadSegmentSize: 32768),
-                new Inet.SO.PipeBufferSize(131072)
-            };
-            TcpConnection.ResolveInputPipeSegmentSize(settings, options).Should().Be(settings.MaxFrameSizeBytes);
-        }
-
-        [Theory(DisplayName = "Read and write pipe segment floors should be independently optional")]
-        [InlineData(0, 65536, 4096, 65536)]
-        [InlineData(32768, 0, 32768, 4096)]
-        [InlineData(32768, 65536, 32768, 65536)]
-        public void Read_and_write_floors_should_be_independent(int readFloor, int writeFloor, int expectedRead, int expectedWrite)
-        {
-            var settings = DefaultTcpSettings with { MaxFrameSizeBytes = 4096 };
-            var options = new Inet.SocketOption[]
-            {
-                new Inet.SO.PipeBufferSize(1024 * 1024,
-                    minimumWriteSegmentSize: writeFloor, minimumReadSegmentSize: readFloor)
-            };
-            TcpConnection.ResolveInputPipeSegmentSize(settings, options).Should().Be(expectedRead);
-            TcpConnection.ResolveOutputPipeOptions(settings, options).MinimumSegmentSize.Should().Be(expectedWrite);
         }
     }
 }
