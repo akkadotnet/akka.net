@@ -303,7 +303,7 @@ namespace Akka.Remote.Artery
         /// 48-byte header (plus, if present, the metadata-section length prefix) is read; the
         /// payload is exposed as a lazy <see cref="ReadOnlySequence{T}"/> slice, and sender/recipient/
         /// manifest literals are resolved lazily on demand. Decoding the fixed header itself never
-        /// allocates (single-segment fast path; stackalloc copy fallback for a header split across
+        /// allocates (first-segment fast path; stackalloc copy fallback for a header split across
         /// segments).
         /// </summary>
         /// <exception cref="ArteryEnvelopeException">
@@ -318,17 +318,13 @@ namespace Akka.Remote.Artery
                 throw new ArteryEnvelopeException(
                     $"Envelope frame body ({frameBody.Length} bytes) is shorter than the fixed header ({ArteryEnvelopeHeader.HeaderLength} bytes).");
 
-            var headerSeq = frameBody.Slice(0, ArteryEnvelopeHeader.HeaderLength);
-            Span<byte> tmp = stackalloc byte[ArteryEnvelopeHeader.HeaderLength];
-            scoped ReadOnlySpan<byte> h;
-            if (headerSeq.IsSingleSegment)
+            scoped ReadOnlySpan<byte> h = frameBody.FirstSpan;
+            scoped Span<byte> splitHeader;
+            if (h.Length < ArteryEnvelopeHeader.HeaderLength)
             {
-                h = headerSeq.First.Span;
-            }
-            else
-            {
-                headerSeq.CopyTo(tmp);
-                h = tmp;
+                splitHeader = stackalloc byte[ArteryEnvelopeHeader.HeaderLength];
+                frameBody.Slice(0, ArteryEnvelopeHeader.HeaderLength).CopyTo(splitHeader);
+                h = splitHeader;
             }
 
             var version = h[ArteryEnvelopeHeader.VersionOffset];
@@ -446,6 +442,14 @@ namespace Akka.Remote.Artery
                 throw new ArteryEnvelopeException(
                     $"Literal exceeds the maximum encodable length of {ArteryEnvelopeHeader.MaxLiteralByteLength} UTF-8 bytes (was {byteCount}).");
             var tagOffset = writer.WrittenCount - bodyStart;
+            var literalLength = ArteryEnvelopeHeader.LiteralLengthPrefixSize + byteCount;
+            if (writer.TryGetReservedSpan(literalLength, out var literal))
+            {
+                BinaryPrimitives.WriteUInt16LittleEndian(literal, (ushort)byteCount);
+                Encoding.UTF8.GetBytes(value, literal.Slice(ArteryEnvelopeHeader.LiteralLengthPrefixSize));
+                writer.Advance(literalLength);
+                return (uint)tagOffset;
+            }
 
             var lengthSpan = writer.GetSpan(ArteryEnvelopeHeader.LiteralLengthPrefixSize);
             BinaryPrimitives.WriteUInt16LittleEndian(lengthSpan, (ushort)byteCount);
@@ -467,6 +471,14 @@ namespace Akka.Remote.Artery
                 throw new ArteryEnvelopeException(
                     $"Literal exceeds the maximum encodable length of {ArteryEnvelopeHeader.MaxLiteralByteLength} UTF-8 bytes (was {utf8.Length}).");
             var tagOffset = writer.WrittenCount - bodyStart;
+            var literalLength = ArteryEnvelopeHeader.LiteralLengthPrefixSize + utf8.Length;
+            if (utf8.Length > 0 && writer.TryGetReservedSpan(literalLength, out var literal))
+            {
+                BinaryPrimitives.WriteUInt16LittleEndian(literal, (ushort)utf8.Length);
+                utf8.CopyTo(literal.Slice(ArteryEnvelopeHeader.LiteralLengthPrefixSize));
+                writer.Advance(literalLength);
+                return (uint)tagOffset;
+            }
 
             BinaryPrimitives.WriteUInt16LittleEndian(writer.GetSpan(ArteryEnvelopeHeader.LiteralLengthPrefixSize), (ushort)utf8.Length);
             writer.Advance(ArteryEnvelopeHeader.LiteralLengthPrefixSize);
