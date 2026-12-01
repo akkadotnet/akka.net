@@ -73,7 +73,13 @@ public interface IOrderBenchmarkProtocol
 ### A Message
 
 Mark a message type with `[AkkaSerializable]`. Give it a `Manifest`: a stable, serializer-owned
-string that identifies the type on the wire. Index every field with `[AkkaField(n)]`:
+string that identifies the type on the wire. Index every field with `[AkkaField(n)]`. Both
+attributes are defined in the core `Akka` assembly, so a project that only declares message
+contracts needs no reference to `Akka.Serialization.V2`. The serializer-level attributes
+(`[AkkaSerializer<T>]`, `[AkkaSerializerIncludes<T>]` and `[AkkaSerializerFormatter<T, TFormatter>]`) live in
+`Akka.Serialization.V2`.
+
+For example:
 
 ```csharp
 [AkkaSerializable(Manifest = "submit-order-v1")]
@@ -390,7 +396,7 @@ each value is written as its own manifest plus its fields. No runtime serializer
 
 | Property type | Members |
 | --- | --- |
-| An interface or abstract class | Every `[AkkaSerializable]` type that implements or derives from it, in this compilation or in a referenced assembly that references `Akka.Serialization.V2` |
+| An interface or abstract class | Every `[AkkaSerializable]` type that implements or derives from it, in this compilation or in a referenced assembly that references `Akka` or `Akka.Serialization.V2` |
 | A [closed hierarchy](#closed-hierarchies) | Its `[AkkaSerializable]` cases |
 | A [C# 15 union](#c-15-union-types) | The union's cases |
 | The serializer's own protocol interface | The protocol's messages (see [A Protocol-Interface Field Is an Implicit Union](#a-protocol-interface-field-is-an-implicit-union)) |
@@ -828,7 +834,7 @@ definition can all live in a **referenced assembly** instead of the
 serializer's own compilation.
 
 **Top-level protocol implementors.** The generator walks every referenced assembly that itself
-references `Akka.Serialization.V2`, from that assembly's compiled metadata, and adopts every
+references `Akka` or `Akka.Serialization.V2`, from that assembly's compiled metadata, and adopts every
 `[AkkaSerializable]` implementor of the protocol interface it finds. No attribute opts an assembly
 in. No runtime type scanning happens; the walk runs once, at build time, inside the generator.
 
