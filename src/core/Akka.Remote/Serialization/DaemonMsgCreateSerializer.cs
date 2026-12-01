@@ -6,9 +6,11 @@
 //-----------------------------------------------------------------------
 
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.Serialization;
 using Akka.Actor;
 using Akka.Configuration;
+using Akka.Event;
 using Akka.Routing;
 using Akka.Serialization;
 using Akka.Util;
@@ -62,6 +64,20 @@ namespace Akka.Remote.Serialization
         {
             var proto = Proto.Msg.DaemonMsgCreateData.Parser.ParseFrom(bytes);
 
+            // Resolving the actor type and its constructor arguments needs reflection, so refuse before touching them.
+            if (!AkkaFeatures.IsDynamicTypeLoadingSupported)
+            {
+                var message = AkkaFeatures.RemoteDeploymentUnsupported(PeerText.ForLog(proto.Path));
+                system.Log.Error("{0}", message);
+                throw new SerializationException(message);
+            }
+
+            return FromProtoReflecting(proto);
+        }
+
+        [RequiresUnreferencedCode("Resolves the actor type by name and constructs it by reflection.")]
+        private DaemonMsgCreate FromProtoReflecting(Proto.Msg.DaemonMsgCreateData proto)
+        {
             return new DaemonMsgCreate(
                 PropsFromProto(proto.Props),
                 DeployFromProto(proto.Deploy),

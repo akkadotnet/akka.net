@@ -20,6 +20,7 @@ using Akka.Remote.Artery;
 using Akka.Remote.Configuration;
 using Akka.Remote.Serialization;
 using Akka.Serialization;
+using Akka.Util;
 using Akka.Util.Internal;
 using Akka.Configuration;
 
@@ -412,6 +413,10 @@ namespace Akka.Remote
                 {
                     throw new ConfigurationException($"configuration requested remote deployment for local-only Props at {path}");
                 }
+
+                // the receiving node would have to resolve the actor type by name and construct it by reflection
+                if (!AkkaFeatures.IsDynamicTypeLoadingSupported)
+                    throw new ConfigurationException(AkkaFeatures.RemoteDeploymentUnsupported(path.ToString()));
 
                 try
                 {

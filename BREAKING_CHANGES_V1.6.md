@@ -88,6 +88,11 @@ add `Wire` when the bytes on the wire change.
 
 ### Not breaking, for the record
 
+* **Remote deployment with `Akka.DynamicTypeLoading` off:** deploying to another node
+  now throws a `ConfigurationException`, and a node that still receives such a request logs an
+  error and drops it, instead of failing obscurely or silently. The switch defaults to on and
+  nothing changes on the JIT default.
+
 * **Proposed, Artery inbound EOF validation:** natural EOF after a partial connection
   preamble, frame length or frame body now fails that connection with a framing error
   instead of silently completing it. Empty connections and complete frame boundaries
