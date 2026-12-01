@@ -9,9 +9,12 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
 using Akka.Actor;
+using Akka.Actor.Setup;
+using Akka.Serialization;
 using Akka.Serialization.V2.Tests.Harness;
 using Akka.Util;
 using FluentAssertions;
@@ -190,9 +193,166 @@ public sealed class AkkaOptionFieldSpec : IAsyncLifetime
     [InlineData("Akka.Util.Option<object>")]
     [InlineData("List<Akka.Util.Option<int>>")]
     [InlineData("Dictionary<string, Akka.Util.Option<int>>")]
+    [InlineData("Akka.Util.Option<ImmutableArray<int>>")]
     public void Should_ReportAKKASG003_When_TheOptionShapeCannotBeAnOptionalValue(string fieldType)
     {
         var run = Run(string.Empty, $"[property: AkkaField(1)] {fieldType} Value");
+
+        run.Errors.Should().ContainSingle(d => d.Id == "AKKASG003");
+    }
+
+    [Fact(DisplayName = "Should_PreserveSomeOfDefaultValues_When_OptionsHoldZeroEmptyStringOrFalse")]
+    public void Should_PreserveSomeOfDefaultValues_When_OptionsHoldZeroEmptyStringOrFalse()
+    {
+        var recovered = RoundTrip(new OptionDefaults(0, string.Empty, false));
+
+        recovered.Zero.HasValue.Should().BeTrue();
+        recovered.Zero.Value.Should().Be(0);
+        recovered.Empty.HasValue.Should().BeTrue();
+        recovered.Empty.Value.Should().Be(string.Empty);
+        recovered.False.HasValue.Should().BeTrue();
+        recovered.False.Value.Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "Should_RoundTripSomeAndNone_When_OptionHoldsAnInferredInterfaceUnion")]
+    public void Should_RoundTripSomeAndNone_When_OptionHoldsAnInferredInterfaceUnion()
+    {
+        RoundTrip(new OptionShape(new OptCircle(1.5))).Shape.Should().Be(Option<IOptShape>.Create(new OptCircle(1.5)));
+        RoundTrip(new OptionShape(new OptSquare(2))).Shape.Should().Be(Option<IOptShape>.Create(new OptSquare(2)));
+        RoundTrip(new OptionShape(Option<IOptShape>.None)).Shape.HasValue.Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "Should_RoundTripLiveActorRef_When_OptionIsSomeOrNone")]
+    public async Task Should_RoundTripLiveActorRef_When_OptionIsSomeOrNone()
+    {
+        var setup = ActorSystemSetup.Create(SerializationSetup.Create(system =>
+            ImmutableHashSet.Create(OptionFieldSerializer.CreateSerializerDetails(system))));
+        var system = ActorSystem.Create("akka-option-live-ref-spec", setup);
+        try
+        {
+            var actorRef = system.ActorOf(Props.Empty, "option-live-ref-target");
+
+            foreach (var message in new[] { new OptionActorRef(Option<IActorRef>.Create(actorRef)), new OptionActorRef(Option<IActorRef>.None) })
+            {
+                var serializer = system.Serialization.FindSerializerFor(message);
+                var bytes = system.Serialization.Serialize(message);
+                var manifest = Serialization.ManifestFor(serializer, message);
+                var recovered = system.Serialization.Deserialize(bytes, serializer.Identifier, manifest)
+                    .Should().BeOfType<OptionActorRef>().Subject;
+
+                recovered.ReplyTo.HasValue.Should().Be(message.ReplyTo.HasValue);
+                if (message.ReplyTo.HasValue)
+                    recovered.ReplyTo.Value.Should().Be(actorRef);
+            }
+        }
+        finally
+        {
+            await system.Terminate();
+        }
+    }
+
+    [Fact(DisplayName = "Should_RoundTripOptionField_When_ClosedGenericMessageIsRegistered")]
+    public void Should_RoundTripOptionField_When_ClosedGenericMessageIsRegistered()
+    {
+        var some = new OptWrapper<int>(7);
+        var none = new OptWrapper<int>(Option<int>.None);
+
+        var recoveredSome = _serializer.FromBinary(_serializer.ToBinary(some), _serializer.Manifest(some))
+            .Should().BeOfType<OptWrapper<int>>().Subject;
+        var recoveredNone = _serializer.FromBinary(_serializer.ToBinary(none), _serializer.Manifest(none))
+            .Should().BeOfType<OptWrapper<int>>().Subject;
+
+        recoveredSome.Value.Should().Be(Option<int>.Create(7));
+        recoveredNone.Value.HasValue.Should().BeFalse();
+    }
+
+    private static RunOutcomeOf RunSources(params string[] sources)
+    {
+        var files = sources.Select((text, i) => new SourceFile($"Source{i}.cs", text)).ToList();
+        var result = GeneratorTestHarness.Run(files, GeneratorTestHarness.PreviewParseOptions);
+        return new RunOutcomeOf(result.GeneratorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToArray());
+    }
+
+    private readonly record struct RunOutcomeOf(Diagnostic[] Errors);
+
+    private const string UserOptionLibrary = """
+        #nullable enable
+        namespace MyLib
+        {
+            public readonly struct Option<T>
+            {
+                public Option(T value) { Value = value; HasValue = true; }
+                public T Value { get; }
+                public bool HasValue { get; }
+            }
+        }
+        """;
+
+    private const string CSharpUnionPolyfills = """
+        namespace System.Runtime.CompilerServices
+        {
+            [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, AllowMultiple = false)]
+            internal sealed class UnionAttribute : Attribute { }
+
+            internal interface IUnion { object? Value { get; } }
+
+            [AttributeUsage(AttributeTargets.Class)]
+            internal sealed class IsClosedTypeAttribute : Attribute { }
+        }
+        """;
+
+    private static string OuterSource(string extraDeclarations, string fieldType) => """
+        #nullable enable
+        using System;
+        using Akka.Serialization.V2;
+
+        namespace OptionSample;
+
+        public interface IProtocol { }
+
+        """ + extraDeclarations + $$"""
+
+        [AkkaSerializer<IProtocol>("sample", 199002)]
+        public sealed partial class SampleSerializer : AkkaSerializer
+        {
+            public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
+        }
+
+        [AkkaSerializable(Manifest = "outer-v1")]
+        public sealed record Outer([property: AkkaField(1)] {{fieldType}} Value) : IProtocol;
+        """;
+
+    [Fact(DisplayName = "Should_ReportAKKASG003_When_OptionOverACSharpUnionIsAField")]
+    public void Should_ReportAKKASG003_When_OptionOverACSharpUnionIsAField()
+    {
+        const string declarations = """
+            [AkkaSerializable(Manifest = "case-a")]
+            public sealed record CaseA([property: AkkaField(1)] int X);
+
+            [AkkaSerializable(Manifest = "case-b")]
+            public sealed record CaseB([property: AkkaField(1)] int Y);
+
+            public union Either(CaseA, CaseB);
+
+            """;
+
+        var run = RunSources(OuterSource(declarations, "Akka.Util.Option<Either>"), CSharpUnionPolyfills);
+
+        run.Errors.Should().ContainSingle(d => d.Id == "AKKASG003");
+    }
+
+    [Fact(DisplayName = "Should_ReportAKKASG003_When_AUserDefinedOptionTypeIsAField")]
+    public void Should_ReportAKKASG003_When_AUserDefinedOptionTypeIsAField()
+    {
+        var run = RunSources(OuterSource(string.Empty, "MyLib.Option<int>"), UserOptionLibrary);
+
+        run.Errors.Should().ContainSingle(d => d.Id == "AKKASG003");
+    }
+
+    [Fact(DisplayName = "Should_ReportAKKASG003_When_OptionIsWrappedInNullable")]
+    public void Should_ReportAKKASG003_When_OptionIsWrappedInNullable()
+    {
+        var run = Run(string.Empty, "[property: AkkaField(1)] Akka.Util.Option<int>? Value");
 
         run.Errors.Should().ContainSingle(d => d.Id == "AKKASG003");
     }
@@ -205,7 +365,7 @@ public sealed class AkkaOptionFieldSpec : IAsyncLifetime
             "[property: AkkaField(1)] Akka.Util.Option<string> A, [property: AkkaField(2)] Akka.Util.Option<int> B, " +
             "[property: AkkaField(3)] Akka.Util.Option<Foreign> C, [property: AkkaField(4)] Akka.Util.Option<IActorRef> D, " +
             "[property: AkkaField(5)] Akka.Util.Option<List<string>> E, [property: AkkaField(6)] Akka.Util.Option<Guid> F, " +
-            "[property: AkkaField(7)] Akka.Util.Option<ImmutableArray<int>> G, [property: AkkaField(8)] Akka.Util.Option<byte[]> H");
+            "[property: AkkaField(8)] Akka.Util.Option<byte[]> H");
 
         run.Errors.Should().BeEmpty();
         run.Result.CompileDiagnostics
@@ -291,8 +451,37 @@ public sealed class OptionDomain : IOptionProtocol
     public Option<int> Number { get; }
 }
 
+[AkkaSerializable(Manifest = "opt-defaults-v1")]
+public sealed record OptionDefaults(
+    [property: AkkaField(1)] Option<int> Zero,
+    [property: AkkaField(2)] Option<string> Empty,
+    [property: AkkaField(3)] Option<bool> False) : IOptionProtocol;
+
+public interface IOptShape
+{
+}
+
+[AkkaSerializable(Manifest = "opt-circle-v1")]
+public sealed record OptCircle([property: AkkaField(1)] double Radius) : IOptShape;
+
+[AkkaSerializable(Manifest = "opt-square-v1")]
+public sealed record OptSquare([property: AkkaField(1)] int Side) : IOptShape;
+
+[AkkaSerializable(Manifest = "opt-shape-v1")]
+public sealed record OptionShape(
+    [property: AkkaField(1)] Option<IOptShape> Shape) : IOptionProtocol;
+
+[AkkaSerializable(Manifest = "opt-actor-ref-v1")]
+public sealed record OptionActorRef(
+    [property: AkkaField(1)] Option<IActorRef> ReplyTo) : IOptionProtocol;
+
+[AkkaSerializable]
+public sealed record OptWrapper<T>(
+    [property: AkkaField(1)] Option<T> Value);
+
 [AkkaSerializer<IOptionProtocol>("option-fields", 120850)]
 [AkkaSerializerFormatter<OptForeign, OptForeignFormatter>]
+[AkkaSerializerIncludes<OptWrapper<int>>(Manifest = "opt-wrapper-int-v1")]
 public sealed partial class OptionFieldSerializer : AkkaSerializer
 {
     public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);

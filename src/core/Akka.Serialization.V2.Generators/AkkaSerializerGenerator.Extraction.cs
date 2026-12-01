@@ -1674,8 +1674,9 @@ public sealed partial class AkkaSerializerGenerator
     /// <summary>
     /// The inner <c>T</c> of an <c>Akka.Util.Option&lt;T&gt;</c>, or null when <paramref name="type"/>
     /// is not an option or its <c>T</c> cannot be written as an optional value: another option, a
-    /// <c>Nullable&lt;T&gt;</c>, a nullable-annotated reference type, or <c>object</c> (the envelope
-    /// boundary, which has its own nil handling).
+    /// <c>Nullable&lt;T&gt;</c>, a nullable-annotated reference type, <c>object</c> (the envelope
+    /// boundary, which has its own nil handling), an <c>ImmutableArray&lt;T&gt;</c>, or a C# union struct
+    /// (the last two write nil for their default state, which would make Some(default) read as None).
     /// </summary>
     private static ITypeSymbol? TryGetOptionInnerType(ITypeSymbol type, KnownTypes knownTypes)
     {
@@ -1690,6 +1691,14 @@ public sealed partial class AkkaSerializerGenerator
             || IsNullableValueType(inner)
             || (inner is INamedTypeSymbol { IsGenericType: true } innerNamed
                 && SymbolEqualityComparer.Default.Equals(innerNamed.OriginalDefinition, knownTypes.OptionOfT)))
+            return null;
+
+        // Some(default(T)) must stay distinguishable from None. A struct collection (ImmutableArray<T>)
+        // writes nil for its default state and a C# union struct writes nil for default(TUnion), so
+        // Some(default) would read back as None; both are rejected instead (AKKASG003).
+        if (inner is INamedTypeSymbol { IsValueType: true } innerStruct
+            && ((knownTypes.ImmutableArrayOfT != null && SymbolEqualityComparer.Default.Equals(innerStruct.OriginalDefinition, knownTypes.ImmutableArrayOfT))
+                || IsCSharpUnionStruct(innerStruct, knownTypes)))
             return null;
 
         return inner;

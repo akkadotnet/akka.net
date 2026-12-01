@@ -209,6 +209,8 @@ byte-identical on the wire to a `T?` field with the same indexes. `T` can be any
 supports as a field, including a nested message, a collection, or a type served by a registered
 formatter. Nil reads back as `None`. `Option<Option<T>>`, `Option<T?>`, `Option<object>`, and an
 `Option<T>` as a collection element, key, or value are not supported and fail with **AKKASG003**.
+So do `Option<ImmutableArray<T>>` and an `Option` over a C# 15 `union`: both write nil for their
+default value, so `Some(default)` would be indistinguishable from `None` on the wire.
 
 ### Records and Init-only Properties
 
