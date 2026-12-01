@@ -88,8 +88,10 @@ namespace Akka.Remote.Tests.Artery
                 ActorRefs.Nobody, Props.None, Deploy.None);
         }
 
+        // The line breaks check that the warning escapes them: the peer picks the path, so raw ones
+        // would let it forge log lines.
         private ActorPath MalformedRecipientPath() =>
-            new ChildActorPath(new RootActorPath(ReceiverAddress), "bad#uid", 0);
+            new ChildActorPath(new RootActorPath(ReceiverAddress), "bad\r\n\u2028forged#uid", 0);
 
         private async Task<IActorRef> ForwardToTestActor(ActorSystem sender, string name)
         {
@@ -140,7 +142,7 @@ namespace Akka.Remote.Tests.Artery
 
         [Fact(DisplayName = "Should_KeepConnectionAndDeliverOtherMessages_When_RecipientPathIsMalformed")]
         public Task Should_KeepConnectionAndDeliverOtherMessages_When_RecipientPathIsMalformed() =>
-            BurstWithOneBadMessage("cannot resolve recipient path", (sender, _) =>
+            BurstWithOneBadMessage(@"bad\u000D\u000A\u2028forged#uid", (sender, _) =>
             {
                 var recipient = RemoteRefOn(sender, MalformedRecipientPath());
                 return msg => recipient.Tell(msg);

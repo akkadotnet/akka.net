@@ -282,7 +282,7 @@ namespace Akka.Remote
             }
             catch (FormatException ex)
             {
-                Log.Warning("Ignoring DaemonMsgCreate with malformed path [{0}]: {1}", message.Path, ex.Message);
+                Log.Warning("Ignoring DaemonMsgCreate with malformed path [{0}]: {1}", PeerText.ForLog(message.Path), PeerText.ForLog(ex.Message));
                 return;
             }
 
@@ -340,7 +340,7 @@ namespace Akka.Remote
                 catch (FormatException ex)
                 {
                     // A malformed name can match no child, like an unknown one.
-                    Log.Warning("Ignoring malformed child name [{0}]: {1}", path, ex.Message);
+                    Log.Warning("Ignoring malformed child name [{0}]: {1}", PeerText.ForLog(path), PeerText.ForLog(ex.Message));
                     return Nobody.Instance;
                 }
 

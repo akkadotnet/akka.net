@@ -1019,7 +1019,7 @@ namespace Akka.Remote.Artery
             // below; any (should never happen) control-classified frame on that same connection,
             // and everything on every Control/Large connection, still flows through them unchanged.
             var processingStage = new ArteryInboundProcessingStage(
-                _settings.MaximumFrameSize, _settings.MaximumLargeFrameSize, System.Serialization, System.Scheduler,
+                _settings.MaximumFrameSize, _settings.MaximumLargeFrameSize, () => System.Serialization, System.Scheduler,
                 _settings.InboundLanes, _settings.InboundLaneBufferSize, _inboundContext!, DispatchOrdinaryMessage,
                 _onInboundLanesInitialized, _testState);
 
@@ -1324,10 +1324,10 @@ namespace Akka.Remote.Artery
         /// unparseable path (the path cache throws, for example, <see cref="FormatException"/> on a
         /// bad uid fragment) must not fail the inbound stream and abort the TCP connection for every
         /// other message on it. The failure is logged as one warning line (message type, origin,
-        /// role, path and reason, the last two truncated because they are peer-controlled) with the
-        /// stack trace at debug level, and the caller drops the message. The callers' try blocks
-        /// cover ONLY the resolve call: the recipient's Tell / SendSystemMessage stay outside, and
-        /// fatal exceptions are never caught. Kept out of line so the success path carries no
+        /// role, path and reason, the last two passed through <see cref="PeerText.ForLog"/> because
+        /// they are peer-controlled) with the stack trace at debug level, and the caller drops the
+        /// message. The callers' try blocks cover ONLY the resolve call: the recipient's Tell /
+        /// SendSystemMessage stay outside, and fatal exceptions are never caught. Kept out of line so the success path carries no
         /// logging code.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -1338,16 +1338,13 @@ namespace Akka.Remote.Artery
                 new object?[]
                 {
                     message.GetType(), _inboundContext?.TryResolveOriginAddress(originUid), originUid, role,
-                    Truncate(path), ex.GetType().Name, Truncate(ex.Message)
+                    PeerText.ForLog(path), ex.GetType().Name, PeerText.ForLog(ex.Message)
                 });
+            // The stack trace only: the exception's message repeats the peer's text in full.
             if (_log.IsDebugEnabled)
-                _log.Debug(ex, "Cannot resolve inbound {0} path of a [{1}] message.", role, message.GetType());
+                _log.Debug("Cannot resolve inbound {0} path of a [{1}] message. {2} at:{3}{4}",
+                    role, message.GetType(), ex.GetType().Name, Environment.NewLine, ex.StackTrace);
         }
-
-        private const int MaxLoggedTextLength = 256;
-
-        private static string Truncate(string text) =>
-            text.Length <= MaxLoggedTextLength ? text : text.Substring(0, MaxLoggedTextLength) + "...";
 
         /// <summary>
         /// Pekko <c>Decoder.resolveRecipient</c> parity: an <see cref="EmptyLocalActorRef"/> whose
@@ -2231,7 +2228,7 @@ namespace Akka.Remote.Artery
                         timeProvider: System.Scheduler);
 
                     var encodeStage = new ArteryBatchEncodeStage(
-                        System.Serialization, _localUniqueAddress.Uid, OrdinaryEncodeBatchMaxFrames,
+                        () => System.Serialization, _localUniqueAddress.Uid, OrdinaryEncodeBatchMaxFrames,
                         LaneWriteBatchMaxBytes, _laneEncodeBufferPools![i],
                         held => CarryOverHeldEnvelopes(remoteAddress, association, lane, held), DefaultAddress);
 
@@ -2490,11 +2487,11 @@ namespace Akka.Remote.Artery
             // ArteryBatchEncodeStage); control and large streams encode one frame per element.
             var encodeStage = streamId == ArteryStreamId.Ordinary
                 ? (IGraph<FlowShape<IOutboundEnvelope, ReadOnlySequence<byte>>, NotUsed>)new ArteryBatchEncodeStage(
-                    System.Serialization, _localUniqueAddress.Uid, OrdinaryEncodeBatchMaxFrames,
+                    () => System.Serialization, _localUniqueAddress.Uid, OrdinaryEncodeBatchMaxFrames,
                     LaneWriteBatchMaxBytes, _encodeBufferPool,
                     held => CarryOverHeldEnvelopes(remoteAddress, association, 0, held), DefaultAddress)
                 : new ArteryEncodeStage(
-                    System.Serialization, _localUniqueAddress.Uid, DefaultAddress,
+                    () => System.Serialization, _localUniqueAddress.Uid, DefaultAddress,
                     isLargeStream ? _largeEncodeBufferPool : _encodeBufferPool);
 
             var source = streamId == ArteryStreamId.Ordinary

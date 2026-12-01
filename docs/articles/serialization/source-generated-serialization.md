@@ -73,7 +73,13 @@ public interface IOrderBenchmarkProtocol
 ### A Message
 
 Mark a message type with `[AkkaSerializable]`. Give it a `Manifest`: a stable, serializer-owned
-string that identifies the type on the wire. Index every field with `[AkkaField(n)]`:
+string that identifies the type on the wire. Index every field with `[AkkaField(n)]`. Both
+attributes are defined in the core `Akka` assembly, so a project that only declares message
+contracts needs no reference to `Akka.Serialization.V2`. The serializer-level attributes
+(`[AkkaSerializer<T>]`, `[AkkaSerializerIncludes<T>]` and `[AkkaSerializerFormatter<T, TFormatter>]`) live in
+`Akka.Serialization.V2`.
+
+For example:
 
 ```csharp
 [AkkaSerializable(Manifest = "submit-order-v1")]
@@ -350,6 +356,7 @@ public sealed record ShippingAddress(
 | Dictionaries | `Dictionary<TKey,TValue>`, `IReadOnlyDictionary<TKey,TValue>` | Key type is not restricted to `string`. |
 | Read-only collections | `IReadOnlyCollection<T>` (for example a `ReadOnlyCollection<T>`) | |
 | Immutable collections | `ImmutableArray<T>`, `ImmutableList<T>`, `ImmutableHashSet<T>`, `ImmutableDictionary<TKey,TValue>` | Every collection shape shares identical wire framing; only the in-memory construction on deserialize differs. |
+| Immutable collection interfaces | `IImmutableList<T>`, `IImmutableSet<T>`, `IImmutableDictionary<TKey,TValue>` | Same wire bytes as `ImmutableList<T>`, `ImmutableHashSet<T>` and `ImmutableDictionary<TKey,TValue>`, so a field can switch between the interface and the concrete type. A read always builds the concrete default with default comparers, so a sorted set or a custom-comparer instance on the writer side comes back as a plain `ImmutableHashSet<T>` (or `ImmutableList<T>` / `ImmutableDictionary<TKey,TValue>`). The elements still round-trip. |
 | Actor references | `IActorRef` | Native support via `Serialization.SerializedActorPath` and `Provider.ResolveActorRef`. No formatter needed. |
 | Addresses and paths | `Akka.Actor.Address`, `Akka.Actor.ActorPath` | Via the built-in `AddressFormatter` and `ActorPathFormatter`, as fields or inside any collection above. See [Hand-written formatters](#hand-written-formatters). Not native, since `Akka.Actor` cannot reference `Akka.Serialization.V2`. |
 | Nested messages | Any `[AkkaSerializable]` class or struct | See [Nested value objects](#nested-akkaserializable-value-objects). |
@@ -357,7 +364,7 @@ public sealed record ShippingAddress(
 | Unions | A closed, explicitly enumerated set of concrete types | See [Unions](#unions). |
 | Envelope payloads | A property typed `object` or `object?`, resolved through Akka's own serializer lookup at runtime | See [Envelope payloads](#envelope-payloads). |
 
-**Not supported:** a mutable `HashSet<T>` or `ISet<T>`. Use `ImmutableHashSet<T>` instead. Also not
+**Not supported:** a mutable `HashSet<T>` or `ISet<T>`. Use `ImmutableHashSet<T>` or `IImmutableSet<T>` instead. Also not
 supported: a dictionary whose key type is `object`. Any of these fails compilation with
 **AKKASG003**, naming the offending property and type. So does a collection of a type that neither
 the generator nor a registered [formatter](#hand-written-formatters) handles. A foreign type that
@@ -390,7 +397,7 @@ each value is written as its own manifest plus its fields. No runtime serializer
 
 | Property type | Members |
 | --- | --- |
-| An interface or abstract class | Every `[AkkaSerializable]` type that implements or derives from it, in this compilation or in a referenced assembly that references `Akka.Serialization.V2` |
+| An interface or abstract class | Every `[AkkaSerializable]` type that implements or derives from it, in this compilation or in a referenced assembly that references `Akka` or `Akka.Serialization.V2` |
 | A [closed hierarchy](#closed-hierarchies) | Its `[AkkaSerializable]` cases |
 | A [C# 15 union](#c-15-union-types) | The union's cases |
 | The serializer's own protocol interface | The protocol's messages (see [A Protocol-Interface Field Is an Implicit Union](#a-protocol-interface-field-is-an-implicit-union)) |
@@ -628,7 +635,7 @@ implement the protocol the serializer is bound to.
 
 Three rules apply, checked at build time:
 
-* The included type must be `[AkkaSerializable]`, with its field schema readable from here,
+* The included type must be `[AkkaSerializable]` (or have a registered formatter, see below), with its field schema readable from here,
   wherever it lives (including a referenced assembly).
 * A non-generic type's manifest comes from its own `[AkkaSerializable(Manifest = ...)]`, the one
   place it is declared. Setting `Manifest` on `[AkkaSerializerIncludes<T>]` for a non-generic
@@ -637,6 +644,26 @@ Three rules apply, checked at build time:
   [Closed Generic Registrations](#closed-generic-registrations)).
 * One type, one owner. A message type belongs to only one serializer's closed set in a compilation.
   See [The One-Owner Rule](#the-one-owner-rule).
+
+### Including a Type You Don't Own
+
+A type with no `[AkkaSerializable]` can be included too, if the same serializer registers an
+`[AkkaSerializerFormatter<T, TFormatter>]` for exactly that type. The formatter decides the bytes,
+so the generator infers nothing from the type's shape:
+
+```csharp
+[AkkaSerializer<IOrderProtocol>("orders", 1001)]
+[AkkaSerializerIncludes<ThirdParty.Money>(Manifest = "money")]
+[AkkaSerializerFormatter<ThirdParty.Money, MoneyFormatter>]
+public sealed partial class OrdersSerializer : AkkaSerializer;
+```
+
+`Money` becomes a top-level message like any other: it is dispatched by its manifest, bound in
+`CreateSerializerDetails(system)`, and written, read and sized by `MoneyFormatter`. The payload is
+exactly what the formatter writes, with no map header around it. `Manifest` is required on the
+include, since the type has no `[AkkaSerializable]` to declare one; leaving it out is **AKKASG006**.
+Without the formatter the include is **AKKASG020**. A field of type `Money` elsewhere in the same
+serializer uses the same formatter.
 
 ## Closed Generic Registrations
 
@@ -828,7 +855,7 @@ definition can all live in a **referenced assembly** instead of the
 serializer's own compilation.
 
 **Top-level protocol implementors.** The generator walks every referenced assembly that itself
-references `Akka.Serialization.V2`, from that assembly's compiled metadata, and adopts every
+references `Akka` or `Akka.Serialization.V2`, from that assembly's compiled metadata, and adopts every
 `[AkkaSerializable]` implementor of the protocol interface it finds. No attribute opts an assembly
 in. No runtime type scanning happens; the walk runs once, at build time, inside the generator.
 
@@ -1095,7 +1122,7 @@ public sealed partial class ControlMirrorSerializer : AkkaSerializer
 
 A registered formatter applies at every position a `TTarget` can sit, in every collection shape the
 generator supports: `T[]`, `List<T>`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>`,
-`ImmutableArray<T>`, `ImmutableList<T>`, `ImmutableHashSet<T>`, the three dictionary shapes (as key
+`ImmutableArray<T>`, `ImmutableList<T>`, `ImmutableHashSet<T>`, `IImmutableList<T>`, `IImmutableSet<T>`, the dictionary shapes including `IImmutableDictionary<TKey,TValue>` (as key
 or as value), and nested combinations such as `Dictionary<string, List<Address>>`. With
 `[AkkaSerializerFormatter<Address, AddressFormatter>]` registered, these all work:
 
@@ -1234,7 +1261,7 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG003 | Error | Unsupported field type | An `[AkkaField]` property's type isn't one the generator can encode, or it is a collection with an element, key, or value that neither the generator nor a registered formatter can encode. On a framework interface or abstract class, a collection element, or a type parameter, the message adds a hint: only a property's own interface or abstract class type is a [union](#unions); type the property as `object` for an envelope payload. |
 | AKKASG004 | Error | No serializable fields | An `[AkkaSerializable]` type has no `[AkkaField]` properties and didn't opt in with `AllowEmpty`. Reports at the type declaration even without a serializer. |
 | AKKASG005 | Error | Duplicate field index | Two `[AkkaField]` properties on the same type share an index. |
-| AKKASG006 | Error | Top-level message manifest is required | A type implementing the serializer's protocol has no `Manifest`. |
+| AKKASG006 | Error | Top-level message manifest is required | A top-level message has no `Manifest`: a type implementing the serializer's protocol, or an unannotated type included with a registered formatter. |
 | AKKASG007 | Error | Nested value object serialization definition is required | A field's type isn't `[AkkaSerializable]` with its own `[AkkaField]`s and has no registered formatter. For a type declared in another assembly (including the BCL), the message names the assembly and offers a formatter, or `[AkkaSerializable]` in the type's own assembly. |
 | AKKASG008 | Error | Formatter type must not be abstract | A registered `TFormatter` is abstract and can't be instantiated. |
 | AKKASG009 | Error | Duplicate formatter registration | A serializer registers more than one formatter for the same target type. |
@@ -1247,7 +1274,7 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG016 | Error | Union member manifest is required | A union member has no `Manifest`, so it can't act as the union's discriminator. |
 | AKKASG017 | Error | Union member manifests must be unique | Two members of the same union share a manifest. |
 | AKKASG019 | Error | Union member set is invalid | The union has no members: no `[AkkaSerializable]` type implements or derives from the property's interface or abstract class. Mark its implementations, or type the property as `object`. |
-| AKKASG020 | Error | Closed generic registration is invalid | An `[AkkaSerializerIncludes<T>]` registration's target isn't a closed type (generic or not) whose definition is `[AkkaSerializable]`. |
+| AKKASG020 | Error | Closed generic registration is invalid | An `[AkkaSerializerIncludes<T>]` registration's target isn't a closed type (generic or not) whose definition is `[AkkaSerializable]`, and the serializer registers no `[AkkaSerializerFormatter<T, TFormatter>]` for it. See [Including a Type You Don't Own](#including-a-type-you-dont-own). |
 | AKKASG021 | Error | Duplicate closed generic registration | The same closed construction is registered more than once on one serializer. |
 | AKKASG022 | Error | Generic serializable type requires closed generic registrations | A generic `[AkkaSerializable]` type implements the protocol but has no closed registrations. |
 | AKKASG023 | Error | Closed generic field type is not registered | A field uses a closed generic construction that was never registered with `[AkkaSerializerIncludes<T>]`. |
