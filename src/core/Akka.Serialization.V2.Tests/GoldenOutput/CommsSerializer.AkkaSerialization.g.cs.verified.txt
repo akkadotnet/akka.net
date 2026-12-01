@@ -96,6 +96,35 @@ public sealed partial class CommsSerializer
         };
     }
 
+    public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            var reader = new global::MessagePack.MessagePackReader(bytes);
+            switch (manifestBytes.Length)
+            {
+                case 9:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "placed-v1"u8))
+                        return ReadOrderPlaced_3f74bbb2f9ee3eba(ref reader);
+                    break;
+                case 12:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "cancelled-v1"u8))
+                        return ReadOrderCancelled_f92c83bfc7963b08(ref reader);
+                    break;
+                case 13:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env/placed-v1"u8))
+                        return ReadEnvelopeOrderPlaced_ef3b3e33e2e67dab(ref reader);
+                    break;
+                case 16:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env/cancelled-v1"u8))
+                        return ReadEnvelopeOrderCancelled_d8dee4acb149c5d8(ref reader);
+                    break;
+            }
+        }
+        return base.Deserialize(bytes, manifest);
+    }
+
     public override int SizeHint(object obj)
     {
         return obj switch

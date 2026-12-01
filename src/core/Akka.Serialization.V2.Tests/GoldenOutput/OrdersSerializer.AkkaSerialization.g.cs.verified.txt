@@ -84,6 +84,27 @@ public sealed partial class OrdersSerializer
         };
     }
 
+    public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            var reader = new global::MessagePack.MessagePackReader(bytes);
+            switch (manifestBytes.Length)
+            {
+                case 9:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "placed-v1"u8))
+                        return ReadOrderPlaced_895260b19dd97303(ref reader);
+                    break;
+                case 12:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "cancelled-v1"u8))
+                        return ReadOrderCancelled_62f3666a0e7cf58b(ref reader);
+                    break;
+            }
+        }
+        return base.Deserialize(bytes, manifest);
+    }
+
     public override int SizeHint(object obj)
     {
         return obj switch

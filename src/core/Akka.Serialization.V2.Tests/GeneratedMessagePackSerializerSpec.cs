@@ -292,10 +292,15 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
     {
         var message = new RequiredMessage("order-1", 42);
         var bytes = _serializer.ToBinary(message);
+        var payload = new ReadOnlySequence<byte>(bytes);
 
         _serializer.Manifest(message).Should().Be(RequiredMessage.ManifestName);
+        _serializer.Deserialize(payload, new ReadOnlySequence<byte>("required-v1"u8.ToArray())).Should().Be(message);
         Action deserialize = () => _serializer.FromBinary(bytes, "unknown-v1");
         deserialize.Should().Throw<SerializationException>()
+            .WithMessage("*Unknown generated serializer manifest [unknown-v1]*");
+        Action deserializeBorrowed = () => _serializer.Deserialize(payload, new ReadOnlySequence<byte>("unknown-v1"u8.ToArray()));
+        deserializeBorrowed.Should().Throw<SerializationException>()
             .WithMessage("*Unknown generated serializer manifest [unknown-v1]*");
     }
 

@@ -139,7 +139,31 @@ public sealed partial class AkkaSerializerGenerator
             DerivesFromAkkaSerializerBase(symbol, compilation),
             compilationAssemblyName: compilation.AssemblyName ?? string.Empty,
             prefixExpansions: prefixExpansions,
-            explicitManifestsByTarget: explicitManifestsByTarget);
+            explicitManifestsByTarget: explicitManifestsByTarget,
+            canGenerateUtf8Deserialize: CanGenerateUtf8Deserialize(symbol, compilation));
+    }
+
+    // Never bypass user dispatch. Requiring an explicitly sealed input also keeps a future
+    // unsealed generated serializer's inherited byte overload from bypassing a derived string override.
+    private static bool CanGenerateUtf8Deserialize(INamedTypeSymbol symbol, Compilation compilation)
+    {
+        if (!symbol.IsSealed)
+            return false;
+
+        var sequence = compilation.GetTypeByMetadataName("System.Buffers.ReadOnlySequence`1");
+        var defaultBase = compilation.GetTypeByMetadataName("Akka.Serialization.SerializerV2");
+        if (sequence is null || defaultBase is null)
+            return false;
+        var bytes = sequence.Construct(compilation.GetSpecialType(SpecialType.System_Byte));
+        for (var type = symbol; type is not null && !SymbolEqualityComparer.Default.Equals(type, defaultBase); type = type.BaseType)
+        {
+            foreach (var method in type.GetMembers("Deserialize").OfType<IMethodSymbol>())
+                if (method.Parameters.Length == 2 &&
+                    SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, bytes) &&
+                    SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, bytes))
+                    return false;
+        }
+        return true;
     }
 
     /// <summary>
