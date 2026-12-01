@@ -17,7 +17,7 @@ using Xunit;
 namespace Akka.Tests.Serialization
 {
     /// <summary>
-    /// Pins the contract of <see cref="SerializerV2.ToBinary"/>, which writes into a reusable per-thread
+    /// Pins the contract of <see cref="SerializerV2.ToBinary"/>, which writes into a pooled
     /// writer: exact bytes out, no state leaking between calls, re-entrancy, failure and concurrency safety.
     /// </summary>
     public sealed class SerializerV2ToBinarySpec
