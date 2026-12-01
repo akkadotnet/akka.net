@@ -2222,14 +2222,12 @@ public sealed partial class AkkaSerializerGenerator
         {
             if (IsMapLikeKind(mapping.Kind))
             {
-                var kvp = alloc.Next("kvp");
                 w.Raw("writer.WriteMapHeader(").Value(value).Line(".Count);");
-                w.Raw("foreach (var ").Local(kvp).Raw(" in ").Value(value).Line(")");
-                using (w.Block())
+                EmitMapEntries(w, mapping, value, alloc, kvp =>
                 {
                     EmitWriteElement(w, mapping.TypeArguments[0], ((ValueExpr)kvp).Member("Key"), alloc);
                     EmitWriteElement(w, mapping.TypeArguments[1], ((ValueExpr)kvp).Member("Value"), alloc);
-                }
+                });
             }
             else
             {
@@ -2241,12 +2239,68 @@ public sealed partial class AkkaSerializerGenerator
     }
 
     /// <summary>
+    /// The concrete default type an <c>IImmutable*</c> interface kind materializes on read, used as the
+    /// write-side type-test fast path (interface enumeration boxes the struct enumerator; the concrete
+    /// type's own struct enumerator does not). Null for every other kind.
+    /// </summary>
+    private static string? ImmutableInterfaceConcreteType(FieldKind kind) => kind switch
+    {
+        FieldKind.IImmutableSet => "global::System.Collections.Immutable.ImmutableHashSet<",
+        FieldKind.IImmutableList => "global::System.Collections.Immutable.ImmutableList<",
+        FieldKind.IImmutableDictionary => "global::System.Collections.Immutable.ImmutableDictionary<",
+        _ => null
+    };
+
+    /// <summary>
+    /// Emits the traversal of a map-like collection's entries. For <see cref="FieldKind.IImmutableDictionary"/>
+    /// whose values are not themselves collections, the runtime ImmutableDictionary default is tested for
+    /// first so the common case enumerates without boxing; otherwise a single interface foreach is emitted.
+    /// </summary>
+    private static void EmitMapEntries(CodeWriter w, TypeMapping mapping, ValueExpr value, NameAlloc alloc, Action<Local> emitEntry)
+    {
+        var concrete = ImmutableInterfaceConcreteType(mapping.Kind);
+        if (concrete == null || IsCollectionKind(mapping.TypeArguments[0].Kind) || IsCollectionKind(mapping.TypeArguments[1].Kind))
+        {
+            EmitCollectionForeach(w, value, alloc, emitEntry, "kvp");
+            return;
+        }
+
+        var typed = alloc.Next("concrete");
+        w.Raw("if (").Value(value).Raw(" is ").Raw(concrete)
+            .Type(TypeName.Global(mapping.TypeArguments[0].DeclaredTypeName)).Raw(", ")
+            .Type(TypeName.Global(mapping.TypeArguments[1].DeclaredTypeName)).Raw("> ").Local(typed).Line(")");
+        using (w.Block())
+            EmitCollectionForeach(w, typed, alloc, emitEntry, "kvp");
+        w.Line("else");
+        using (w.Block())
+            EmitCollectionForeach(w, value, alloc, emitEntry, "kvp");
+    }
+
+    /// <summary>
     /// Emits a list-like traversal, specializing IReadOnlyList's common runtime representations
     /// without boxing their enumerators. Other implementations retain interface enumeration.
     /// </summary>
     private static void EmitCollectionElements(CodeWriter w, TypeMapping mapping, ValueExpr value,
         NameAlloc alloc, Action<Local> emitElement)
     {
+        // IImmutableSet/IImmutableList: type-test the concrete default (what the reader materializes and
+        // what virtually every writer assigns) so its struct enumerator is used; any other implementation
+        // keeps interface enumeration. Elements that are themselves collections skip the split, for the
+        // same duplication reason as below.
+        var immutableConcrete = ImmutableInterfaceConcreteType(mapping.Kind);
+        if (immutableConcrete != null && !IsCollectionKind(mapping.TypeArguments[0].Kind))
+        {
+            var typed = alloc.Next("concrete");
+            w.Raw("if (").Value(value).Raw(" is ").Raw(immutableConcrete)
+                .Type(TypeName.Global(mapping.TypeArguments[0].DeclaredTypeName)).Raw("> ").Local(typed).Line(")");
+            using (w.Block())
+                EmitCollectionForeach(w, typed, alloc, emitElement);
+            w.Line("else");
+            using (w.Block())
+                EmitCollectionForeach(w, value, alloc, emitElement);
+            return;
+        }
+
         // Native collection element bodies are emitted inline. Specializing their outer traversal
         // would multiply nested branches by three at every level; specialize only leaf traversals.
         if (mapping.Kind != FieldKind.ReadOnlyList || IsCollectionKind(mapping.TypeArguments[0].Kind))
@@ -2277,9 +2331,9 @@ public sealed partial class AkkaSerializerGenerator
     }
 
     private static void EmitCollectionForeach(CodeWriter w, ValueExpr collection, NameAlloc alloc,
-        Action<Local> emitElement)
+        Action<Local> emitElement, string loopVariablePrefix = "item")
     {
-        var item = alloc.Next("item");
+        var item = alloc.Next(loopVariablePrefix);
         w.Raw("foreach (var ").Local(item).Raw(" in ").Value(collection).Line(")");
         using (w.Block())
             emitElement(item);
@@ -2502,9 +2556,11 @@ public sealed partial class AkkaSerializerGenerator
                 w.Raw("var ").Local(collectionVar).Raw(" = global::System.Collections.Immutable.ImmutableArray.CreateBuilder<").Type(TypeName.Global(elementTypeName)).Raw(">(").Local(lengthVar).Line(");");
                 break;
             case FieldKind.ImmutableList:
+            case FieldKind.IImmutableList:
                 w.Raw("var ").Local(collectionVar).Raw(" = global::System.Collections.Immutable.ImmutableList.CreateBuilder<").Type(TypeName.Global(elementTypeName)).Line(">();");
                 break;
             case FieldKind.ImmutableHashSet:
+            case FieldKind.IImmutableSet:
                 w.Raw("var ").Local(collectionVar).Raw(" = global::System.Collections.Immutable.ImmutableHashSet.CreateBuilder<").Type(TypeName.Global(elementTypeName)).Line(">();");
                 break;
             default:
@@ -2522,7 +2578,7 @@ public sealed partial class AkkaSerializerGenerator
     /// </summary>
     private static void EmitMapLikeAllocation(CodeWriter w, FieldKind kind, string keyTypeName, string valueTypeName, Local collectionVar, Local lengthVar)
     {
-        if (kind == FieldKind.ImmutableDictionary)
+        if (kind is FieldKind.ImmutableDictionary or FieldKind.IImmutableDictionary)
         {
             w.Raw("var ").Local(collectionVar).Raw(" = global::System.Collections.Immutable.ImmutableDictionary.CreateBuilder<")
                 .Type(TypeName.Global(keyTypeName)).Raw(", ").Type(TypeName.Global(valueTypeName)).Line(">();");
@@ -2554,6 +2610,9 @@ public sealed partial class AkkaSerializerGenerator
             case FieldKind.ImmutableList:
             case FieldKind.ImmutableHashSet:
             case FieldKind.ImmutableDictionary:
+            case FieldKind.IImmutableList:
+            case FieldKind.IImmutableSet:
+            case FieldKind.IImmutableDictionary:
                 w.Local(collectionVar).Raw(".ToImmutable()");
                 break;
             default:
@@ -2767,14 +2826,12 @@ public sealed partial class AkkaSerializerGenerator
         {
             if (IsMapLikeKind(mapping.Kind))
             {
-                var kvp = alloc.Next("kvp");
                 w.Local(sizeVar).Raw(" = SizeOfMapHeader(").Value(value).Line(".Count);");
-                w.Raw("foreach (var ").Local(kvp).Raw(" in ").Value(value).Line(")");
-                using (w.Block())
+                EmitMapEntries(w, mapping, value, alloc, kvp =>
                 {
                     EmitSizeElement(w, mapping.TypeArguments[0], ((ValueExpr)kvp).Member("Key"), sizeVar, alloc);
                     EmitSizeElement(w, mapping.TypeArguments[1], ((ValueExpr)kvp).Member("Value"), sizeVar, alloc);
-                }
+                });
             }
             else
             {
@@ -2875,11 +2932,12 @@ public sealed partial class AkkaSerializerGenerator
     private static bool IsCollectionKind(FieldKind kind)
         => kind is FieldKind.Array or FieldKind.List or FieldKind.ReadOnlyList or FieldKind.Dictionary
             or FieldKind.ReadOnlyCollection or FieldKind.ReadOnlyDictionary
-            or FieldKind.ImmutableArray or FieldKind.ImmutableList or FieldKind.ImmutableHashSet or FieldKind.ImmutableDictionary;
+            or FieldKind.ImmutableArray or FieldKind.ImmutableList or FieldKind.ImmutableHashSet or FieldKind.ImmutableDictionary
+            or FieldKind.IImmutableList or FieldKind.IImmutableSet or FieldKind.IImmutableDictionary;
 
     /// <summary>Whether a collection kind encodes as a MessagePack MAP (key/value pairs) rather than an ARRAY.</summary>
     private static bool IsMapLikeKind(FieldKind kind)
-        => kind is FieldKind.Dictionary or FieldKind.ReadOnlyDictionary or FieldKind.ImmutableDictionary;
+        => kind is FieldKind.Dictionary or FieldKind.ReadOnlyDictionary or FieldKind.ImmutableDictionary or FieldKind.IImmutableDictionary;
 
     /// <summary>
     /// Whether a collection kind is a VALUE type (struct) rather than a reference type. Only
