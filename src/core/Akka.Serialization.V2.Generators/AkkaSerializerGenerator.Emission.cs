@@ -840,6 +840,9 @@ public sealed partial class AkkaSerializerGenerator
         var used = ImmutableArray.CreateBuilder<FormatterInfo>();
         foreach (var message in reachableMessages)
         {
+            if (message.BackingFormatter is { } backingFormatter && seen.Add(backingFormatter.TargetTypeFullName))
+                used.Add(backingFormatter);
+
             foreach (var field in message.Fields)
             {
                 if (field.Mapping.Kind == FieldKind.Formatted && field.Formatter is { } formatter && seen.Add(formatter.TargetTypeFullName))
@@ -1221,6 +1224,11 @@ public sealed partial class AkkaSerializerGenerator
             .Raw("(").Type(TypeName.Global(message.FullyQualifiedName)).Line(" message)");
         using (w.Block())
         {
+            if (message.BackingFormatter is { } sizeFormatter)
+            {
+                w.Raw("return ").Identifier(GetFormatterFieldName(sizeFormatter)).Line(".SizeOf(message);");
+                return;
+            }
             if (message.IsTopLevelUnion)
             {
                 w.Raw("return SizeOf").Identifier(unionHelpers[BuildUnionSignature(message.Fields[0])]).Line("(message);");
@@ -1430,6 +1438,11 @@ public sealed partial class AkkaSerializerGenerator
             .Raw("(ref global::MessagePack.MessagePackWriter writer, ").Type(TypeName.Global(message.FullyQualifiedName)).Line(" message)");
         using (w.Block())
         {
+            if (message.BackingFormatter is { } writeFormatter)
+            {
+                w.Identifier(GetFormatterFieldName(writeFormatter)).Line(".Write(ref writer, message);");
+                return;
+            }
             if (message.IsTopLevelUnion)
             {
                 w.Line("if (message.Value is null)");
@@ -1453,6 +1466,11 @@ public sealed partial class AkkaSerializerGenerator
             .Line("(ref global::MessagePack.MessagePackReader reader)");
         using (w.Block())
         {
+            if (message.BackingFormatter is { } readFormatter)
+            {
+                w.Raw("return ").Identifier(GetFormatterFieldName(readFormatter)).Line(".Read(ref reader);");
+                return;
+            }
             if (message.IsTopLevelUnion)
             {
                 w.Raw("return Read").Identifier(unionHelpers[BuildUnionSignature(message.Fields[0])]).Line("(ref reader);");
