@@ -62,10 +62,14 @@ namespace Akka.Remote.Tests.Artery
                 var provider = (RemoteActorRefProvider)((ExtendedActorSystem)sender).Provider;
                 var daemon = new RemoteActorRef(provider.Transport, RARP.For(sender).Provider.DefaultAddress,
                     new RootActorPath(address) / "remote", ActorRefs.Nobody, Props.None, Deploy.None);
-                new ActorSelection(daemon, new SelectionPathElement[] { new SelectChildName("bad#uid") }).Tell("bad");
+                // The name carries a line break, which the warning must show escaped.
+                await EventFilter.Warning(contains: @"Ignoring malformed child name [bad\u000Aforged#uid]").ExpectOneAsync(async () =>
+                {
+                    new ActorSelection(daemon, new SelectionPathElement[] { new SelectChildName("bad\nforged#uid") }).Tell("bad");
 
-                forward.Tell("after");
-                await ExpectMsgAsync("after", 5.Seconds());
+                    forward.Tell("after");
+                    await ExpectMsgAsync("after", 5.Seconds());
+                });
             }
             finally
             {
@@ -74,14 +78,19 @@ namespace Akka.Remote.Tests.Artery
         }
 
         [Fact(DisplayName = "Should_NotThrowFromDaemon_When_DaemonMsgCreatePathIsMalformed")]
-        public void Should_NotThrowFromDaemon_When_DaemonMsgCreatePathIsMalformed()
+        public async Task Should_NotThrowFromDaemon_When_DaemonMsgCreatePathIsMalformed()
         {
             var daemon = ((RemoteActorRefProvider)((ExtendedActorSystem)Sys).Provider).RemoteDaemon;
             var address = RARP.For(Sys).Provider.DefaultAddress;
             var create = new DaemonMsgCreate(Props.Create<Forward>(TestActor), Deploy.None,
-                $"{address}/remote/akka/bad#uid/user/target", daemon);
+                $"{address}/remote/akka/bad\nforged#uid/user/target", daemon);
 
-            Record.Exception(() => daemon.Tell(create, TestActor)).Should().BeNull();
+            // The path carries a line break, which the warning must show escaped.
+            await EventFilter.Warning(contains: @"bad\u000Aforged#uid").ExpectOneAsync(() =>
+            {
+                Record.Exception(() => daemon.Tell(create, TestActor)).Should().BeNull();
+                return Task.CompletedTask;
+            });
         }
     }
 
