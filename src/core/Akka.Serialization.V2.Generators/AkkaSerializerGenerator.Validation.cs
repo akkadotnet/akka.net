@@ -847,7 +847,9 @@ public sealed partial class AkkaSerializerGenerator
                     var subclassNames = string.Join(", ", subclasses.Select(subclass => "'" + ToDisplayName(subclass.DisplayName ?? string.Empty) + "'"));
                     var fix = field.Mapping.Kind == FieldKind.Object
                         ? $"Seal '{typeName}', or make it abstract and remove its [AkkaSerializable] so the property becomes a union of its [AkkaSerializable] subclasses"
-                        : $"Seal '{typeName}', or make it abstract and remove its [AkkaSerializable] so a collection element or dictionary value becomes a union of its [AkkaSerializable] subclasses (a dictionary key cannot be a union)";
+                        : AppearsOutsideDictionaryKey(field.Mapping, nested.Key, isKey: false)
+                            ? $"Seal '{typeName}', or make it abstract and remove its [AkkaSerializable] so a collection element or dictionary value becomes a union of its [AkkaSerializable] subclasses (a dictionary key cannot be a union)"
+                            : $"Seal '{typeName}'";
                     diagnostics.Add(new DiagnosticSpec(DiagnosticKey.NestedValueHasSubclasses, new LocationKey(message.Key, field.Name),
                         field.Name, ToDisplayName(message.FullyQualifiedName), typeName, subclassNames, fix));
                     isValid = false;
@@ -961,6 +963,26 @@ public sealed partial class AkkaSerializerGenerator
         diagnostics.Add(member.ForeignAssemblyName.Length > 0
             ? new DiagnosticSpec(DiagnosticKey.UnionMemberNotSerializableCrossAssembly, at, ToDisplayName(member.TypeFullName), fieldName, ToDisplayName(message.FullyQualifiedName), member.ForeignAssemblyName, serializerClassName)
             : new DiagnosticSpec(DiagnosticKey.UnionMemberNotSerializable, at, ToDisplayName(member.TypeFullName), fieldName, ToDisplayName(message.FullyQualifiedName)));
+    }
+
+    /// <summary>
+    /// Whether <paramref name="key"/> is written anywhere in <paramref name="mapping"/> other than as a
+    /// dictionary key. Only then can a collection element or dictionary value become a union; a type
+    /// that appears solely as a key has no union fix.
+    /// </summary>
+    private static bool AppearsOutsideDictionaryKey(TypeMapping mapping, TypeKey key, bool isKey)
+    {
+        if (!isKey && mapping.Kind == FieldKind.Object && mapping.Key.Equals(key))
+            return true;
+
+        var isDictionary = mapping.TypeArguments.Length == 2;
+        for (var i = 0; i < mapping.TypeArguments.Length; i++)
+        {
+            if (AppearsOutsideDictionaryKey(mapping.TypeArguments[i], key, isDictionary && i == 0))
+                return true;
+        }
+
+        return false;
     }
 
     private static bool ValidateUnionField(

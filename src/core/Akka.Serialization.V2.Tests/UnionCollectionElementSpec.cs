@@ -435,6 +435,500 @@ public sealed class UnionCollectionElementSpec : AkkaSpec
         Regex.Matches(result.GeneratedSources.Single().Value, @"private void WriteUnion_\w+\(").Count.Should().Be(1, "the property and every element share one Coverage helper");
     }
 
+    // ----- positions, registrations and shapes around element unions -----
+
+    private const string Usings = """
+        #nullable enable
+        using System;
+        using System.Collections.Generic;
+        using System.Collections.Immutable;
+        using System.Linq;
+        using Akka.Serialization.V2;
+
+        """;
+
+    private const string FormatterUsings = """
+        using MessagePack;
+
+        """;
+
+    private SerializerWithStringManifest BuildAndLoad(Harness.GeneratorRunResult result, string serializerTypeName, out Assembly assembly)
+    {
+        result.GeneratorDiagnostics.Where(d => d.Severity >= DiagnosticSeverity.Warning).Should().BeEmpty();
+        result.CompileDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+
+        assembly = GeneratorTestHarness.EmitAndLoad(result);
+        return (SerializerWithStringManifest)Activator.CreateInstance(assembly.GetType(serializerTypeName, throwOnError: true)!, (ExtendedActorSystem)Sys)!;
+    }
+
+    private static string RoundTripDescription(SerializerWithStringManifest serializer, Assembly assembly, string samplesType, bool sizeIsKnown = true)
+    {
+        var samples = assembly.GetType(samplesType, throwOnError: true)!;
+        var original = samples.GetMethod("Make")!.Invoke(null, null)!;
+        var describe = samples.GetMethod("Describe")!;
+
+        var bytes = serializer.ToBinary(original);
+        var restored = serializer.FromBinary(bytes, serializer.Manifest(original));
+
+        if (sizeIsKnown)
+            ((SerializerV2)serializer).SizeHint(original).Should().Be(bytes.Length);
+
+        var before = (string)describe.Invoke(null, [original])!;
+        ((string)describe.Invoke(null, [restored])!).Should().Be(before);
+        return before;
+    }
+
+    [Fact(DisplayName = "Should_RoundTripReadOnlyAndImmutableDictionaryValues_When_ValueIsUnionOrListOfUnion")]
+    public void Should_RoundTripReadOnlyAndImmutableDictionaryValues_When_ValueIsUnionOrListOfUnion()
+    {
+        var result = GeneratorTestHarness.Run(Usings + """
+
+            namespace Elements.Maps;
+
+            public interface IProtocol;
+            public interface IShape;
+
+            [AkkaSerializable(Manifest = "circle")]
+            public sealed record Circle([property: AkkaField(1)] double Radius) : IShape;
+
+            [AkkaSerializable(Manifest = "square")]
+            public sealed record Square([property: AkkaField(1)] double Side) : IShape;
+
+            [AkkaSerializable(Manifest = "holder")]
+            public sealed record Holder(
+                [property: AkkaField(1)] IReadOnlyDictionary<string, IShape> ReadOnly,
+                [property: AkkaField(2)] ImmutableDictionary<string, IShape> Immutable,
+                [property: AkkaField(3)] Dictionary<string, List<IShape>> Lists) : IProtocol;
+
+            [AkkaSerializer<IProtocol>("maps", 161101)]
+            public sealed partial class MapsSerializer : AkkaSerializer
+            { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
+
+            public static class Samples
+            {
+                public static object Make() => new Holder(
+                    new Dictionary<string, IShape> { ["a"] = new Circle(1), ["b"] = new Square(2) },
+                    ImmutableDictionary<string, IShape>.Empty.Add("c", new Square(3)).Add("d", new Circle(4)),
+                    new Dictionary<string, List<IShape>> { ["x"] = [new Circle(5), new Square(6)], ["y"] = [] });
+
+                static string S(IShape s) => s switch { Circle c => "c" + c.Radius, Square q => "s" + q.Side, _ => "?" };
+
+                public static string Describe(object message)
+                {
+                    var h = (Holder)message;
+                    return string.Join("|",
+                        string.Join(",", h.ReadOnly.OrderBy(p => p.Key).Select(p => p.Key + "=" + S(p.Value))),
+                        string.Join(",", h.Immutable.OrderBy(p => p.Key).Select(p => p.Key + "=" + S(p.Value))),
+                        string.Join(",", h.Lists.OrderBy(p => p.Key).Select(p => p.Key + "=[" + string.Join(";", p.Value.Select(S)) + "]")));
+                }
+            }
+            """);
+
+        var serializer = BuildAndLoad(result, "Elements.Maps.MapsSerializer", out var assembly);
+
+        RoundTripDescription(serializer, assembly, "Elements.Maps.Samples").Should().Contain("a=c1").And.Contain("y=[]");
+    }
+
+    [Fact(DisplayName = "Should_RoundTripRecursiveUnion_When_MemberHoldsListOfSameUnion")]
+    public void Should_RoundTripRecursiveUnion_When_MemberHoldsListOfSameUnion()
+    {
+        var result = GeneratorTestHarness.Run(Usings + """
+
+            namespace Elements.Recursive;
+
+            public interface IProtocol;
+            public interface INode;
+
+            [AkkaSerializable(Manifest = "leaf")]
+            public sealed record Leaf([property: AkkaField(1)] int Value) : INode;
+
+            [AkkaSerializable(Manifest = "branch")]
+            public sealed record Branch([property: AkkaField(1)] List<INode> Children) : INode;
+
+            [AkkaSerializable(Manifest = "tree")]
+            public sealed record Tree([property: AkkaField(1)] INode Root) : IProtocol;
+
+            [AkkaSerializer<IProtocol>("tree", 161102)]
+            public sealed partial class TreeSerializer : AkkaSerializer
+            { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
+
+            public static class Samples
+            {
+                public static object Make() => new Tree(new Branch([new Leaf(1), new Branch([new Leaf(2), new Branch([])]), new Leaf(3)]));
+
+                static string D(INode n) => n switch { Leaf l => "L" + l.Value, Branch b => "B(" + string.Join(",", b.Children.Select(D)) + ")", _ => "?" };
+
+                public static string Describe(object message) => D(((Tree)message).Root);
+            }
+            """);
+
+        var serializer = BuildAndLoad(result, "Elements.Recursive.TreeSerializer", out var assembly);
+
+        RoundTripDescription(serializer, assembly, "Elements.Recursive.Samples").Should().Be("B(L1,B(L2,B()),L3)");
+    }
+
+    [Fact(DisplayName = "Should_RoundTripElementUnion_When_ClosedGenericElementBecomesUnionAfterSubstitution")]
+    public void Should_RoundTripElementUnion_When_ClosedGenericElementBecomesUnionAfterSubstitution()
+    {
+        var result = GeneratorTestHarness.Run(Usings + """
+
+            namespace Elements.Generic;
+
+            public interface IProtocol;
+            public interface IShape;
+
+            [AkkaSerializable(Manifest = "circle")]
+            public sealed record Circle([property: AkkaField(1)] double Radius) : IShape;
+
+            [AkkaSerializable(Manifest = "square")]
+            public sealed record Square([property: AkkaField(1)] double Side) : IShape;
+
+            [AkkaSerializable]
+            public sealed record Box<T>([property: AkkaField(1)] List<T> Items);
+
+            [AkkaSerializer<IProtocol>("generic", 161103)]
+            [AkkaSerializerIncludes<Box<IShape>>(Manifest = "box-of-shape")]
+            public sealed partial class GenericSerializer : AkkaSerializer
+            { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
+
+            public static class Samples
+            {
+                public static object Make() => new Box<IShape>([new Circle(1), new Square(2), new Circle(3)]);
+
+                public static string Describe(object message) => string.Join(",", ((Box<IShape>)message).Items.Select(i => i switch { Circle c => "c" + c.Radius, Square s => "s" + s.Side, _ => "?" }));
+            }
+            """);
+
+        var serializer = BuildAndLoad(result, "Elements.Generic.GenericSerializer", out var assembly);
+
+        RoundTripDescription(serializer, assembly, "Elements.Generic.Samples").Should().Be("c1,s2,c3");
+    }
+
+    [Fact(DisplayName = "Should_PreferRegisteredFormatter_When_UnionTypeIsCollectionElementAndDictionaryValue")]
+    public void Should_PreferRegisteredFormatter_When_UnionTypeIsCollectionElementAndDictionaryValue()
+    {
+        var result = GeneratorTestHarness.Run(Usings + FormatterUsings + """
+
+            namespace Elements.Formatted;
+
+            public interface IProtocol;
+            public interface IShape;
+
+            [AkkaSerializable(Manifest = "circle")]
+            public sealed record Circle([property: AkkaField(1)] double Radius) : IShape;
+
+            public sealed class ShapeFormatter : IAkkaMessagePackFormatter<IShape>
+            {
+                public void Write(ref MessagePackWriter writer, IShape value) => writer.Write(((Circle)value).Radius);
+                public IShape Read(ref MessagePackReader reader) => new Circle(reader.ReadDouble());
+                public int SizeOf(IShape value) => Akka.Serialization.SerializerV2.UnknownSize;
+            }
+
+            [AkkaSerializable(Manifest = "holder")]
+            public sealed record Holder(
+                [property: AkkaField(1)] List<IShape> Shapes,
+                [property: AkkaField(2)] Dictionary<string, IShape> ByName) : IProtocol;
+
+            [AkkaSerializer<IProtocol>("formatted", 161104)]
+            [AkkaSerializerFormatter<IShape, ShapeFormatter>]
+            public sealed partial class FormattedSerializer : AkkaSerializer
+            { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
+
+            public static class Samples
+            {
+                public static object Make() => new Holder([new Circle(1), new Circle(2)], new Dictionary<string, IShape> { ["k"] = new Circle(3) });
+
+                public static string Describe(object message)
+                {
+                    var h = (Holder)message;
+                    return string.Join(",", h.Shapes.Select(s => ((Circle)s).Radius)) + "|" + string.Join(",", h.ByName.Select(p => p.Key + ((Circle)p.Value).Radius));
+                }
+            }
+            """);
+
+        var serializer = BuildAndLoad(result, "Elements.Formatted.FormattedSerializer", out var assembly);
+
+        var generated = result.GeneratedSources.Single().Value;
+        generated.Should().Contain("ShapeFormatter");
+        Regex.IsMatch(generated, @"Union_\w*IShape").Should().BeFalse("the registered formatter wins over union handling");
+        RoundTripDescription(serializer, assembly, "Elements.Formatted.Samples", sizeIsKnown: false).Should().Be("1,2|k3");
+    }
+
+    [Fact(DisplayName = "Should_AcceptProtocolInterfaceElements_When_CollectionHoldsTheSerializersOwnProtocol")]
+    public void Should_AcceptProtocolInterfaceElements_When_CollectionHoldsTheSerializersOwnProtocol()
+    {
+        var result = GeneratorTestHarness.Run(Usings + """
+
+            namespace Elements.Protocol;
+
+            public interface IProtocol;
+
+            [AkkaSerializable(Manifest = "leaf")]
+            public sealed record Leaf([property: AkkaField(1)] int Value) : IProtocol;
+
+            [AkkaSerializable(Manifest = "batch")]
+            public sealed record Batch([property: AkkaField(1)] List<IProtocol> Items) : IProtocol;
+
+            [AkkaSerializer<IProtocol>("protocol", 161105)]
+            public sealed partial class ProtocolSerializer : AkkaSerializer
+            { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
+
+            public static class Samples
+            {
+                public static object Make() => new Batch([new Leaf(1), new Batch([new Leaf(2)])]);
+
+                static string D(IProtocol p) => p switch { Leaf l => "L" + l.Value, Batch b => "B(" + string.Join(",", b.Items.Select(D)) + ")", _ => "?" };
+
+                public static string Describe(object message) => D((IProtocol)message);
+            }
+            """);
+
+        var serializer = BuildAndLoad(result, "Elements.Protocol.ProtocolSerializer", out var assembly);
+
+        RoundTripDescription(serializer, assembly, "Elements.Protocol.Samples").Should().Be("B(L1,B(L2))");
+    }
+
+    [Fact(DisplayName = "Should_ReportAKKASG029Only_When_ProtocolInterfaceElementHasUnmarkedImplementor")]
+    public void Should_ReportAKKASG029Only_When_ProtocolInterfaceElementHasUnmarkedImplementor()
+    {
+        var result = GeneratorTestHarness.Run(Usings + """
+
+            namespace Elements.ProtocolUnmarked;
+
+            public interface IProtocol;
+
+            [AkkaSerializable(Manifest = "batch")]
+            public sealed record Batch([property: AkkaField(1)] List<IProtocol> Items) : IProtocol;
+
+            public sealed record Forgotten(int Value) : IProtocol;
+
+            [AkkaSerializer<IProtocol>("protocol", 161106)]
+            public sealed partial class ProtocolSerializer : AkkaSerializer
+            { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
+            """);
+
+        result.GeneratorDiagnostics.Should().Contain(d => d.Id == "AKKASG029" && d.GetMessage(null).Contains("Forgotten"));
+        result.GeneratorDiagnostics.Should().NotContain(d => d.Id == "AKKASG048");
+    }
+
+    [Fact(DisplayName = "Should_ReportOnlyAKKASG052WithoutUnionAdvice_When_SubclassedTypeIsOnlyADictionaryKey")]
+    public void Should_ReportOnlyAKKASG052WithoutUnionAdvice_When_SubclassedTypeIsOnlyADictionaryKey()
+    {
+        var result = GeneratorTestHarness.Run(Usings + """
+
+            namespace Elements.KeyOnly;
+
+            public interface IProtocol;
+
+            [AkkaSerializable]
+            public record Address([property: AkkaField(1)] string Street);
+
+            [AkkaSerializable]
+            public sealed record PoBoxAddress([property: AkkaField(1)] string Street, [property: AkkaField(2)] int Box) : Address(Street);
+
+            [AkkaSerializable(Manifest = "holder")]
+            public sealed record Holder([property: AkkaField(1)] Dictionary<Address, string> ByAddress) : IProtocol;
+
+            [AkkaSerializer<IProtocol>("keyonly", 161107)]
+            public sealed partial class KeyOnlySerializer : AkkaSerializer
+            { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
+            """);
+
+        var message = result.GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG052").Which.GetMessage();
+        message.Should().Contain("Seal 'Elements.KeyOnly.Address'").And.NotContain("make it abstract").And.NotContain("becomes a union");
+    }
+
+    [Fact(DisplayName = "Should_KeepUnionAdvice_When_SubclassedTypeIsDictionaryKeyAndValue")]
+    public void Should_KeepUnionAdvice_When_SubclassedTypeIsDictionaryKeyAndValue()
+    {
+        var result = GeneratorTestHarness.Run(Usings + """
+
+            namespace Elements.KeyAndValue;
+
+            public interface IProtocol;
+
+            [AkkaSerializable]
+            public record Address([property: AkkaField(1)] string Street);
+
+            [AkkaSerializable]
+            public sealed record PoBoxAddress([property: AkkaField(1)] string Street, [property: AkkaField(2)] int Box) : Address(Street);
+
+            [AkkaSerializable(Manifest = "holder")]
+            public sealed record Holder([property: AkkaField(1)] Dictionary<Address, List<Address>> ByAddress) : IProtocol;
+
+            [AkkaSerializer<IProtocol>("keyvalue", 161108)]
+            public sealed partial class KeyValueSerializer : AkkaSerializer
+            { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
+            """);
+
+        // One report per nested position (the key and the value), each with the union advice because
+        // the type also appears as a value.
+        var messages = result.GeneratorDiagnostics.Where(d => d.Id == "AKKASG052").Select(d => d.GetMessage()).ToList();
+        messages.Should().NotBeEmpty();
+        messages.Should().OnlyContain(m => m.Contains("a collection element or dictionary value becomes a union"));
+    }
+
+    [Fact(DisplayName = "Should_ReferenceReferencedAssemblyMembers_When_ElementUnionMembersLiveInAnotherAssembly")]
+    public void Should_ReferenceReferencedAssemblyMembers_When_ElementUnionMembersLiveInAnotherAssembly()
+    {
+        var assemblyA = GeneratorTestHarness.CompileToReference("""
+            #nullable enable
+            using Akka.Serialization.V2;
+
+            namespace Elements.CrossAssembly.AssemblyA;
+
+            public interface IOrderEvent { }
+
+            [AkkaSerializable(Manifest = "placed-v1")]
+            public sealed record Placed([property: AkkaField(1)] string OrderId) : IOrderEvent;
+
+            [AkkaSerializable(Manifest = "cancelled-v1")]
+            public sealed record Cancelled([property: AkkaField(1)] string OrderId) : IOrderEvent;
+            """, "Elements.CrossAssembly.A");
+
+        var result = GeneratorTestHarness.Run(Usings + """
+
+            using Elements.CrossAssembly.AssemblyA;
+
+            namespace Elements.CrossAssembly.AssemblyB;
+
+            public interface IOrders { }
+
+            [AkkaSerializable(Manifest = "notice-v1")]
+            public sealed record Notice(
+                [property: AkkaField(1)] List<IOrderEvent> Events,
+                [property: AkkaField(2)] Dictionary<string, IOrderEvent?> ByOrder,
+                [property: AkkaField(3)] ImmutableArray<List<IOrderEvent>> Groups) : IOrders;
+
+            [AkkaSerializer<IOrders>("orders", 161109)]
+            public sealed partial class OrdersSerializer : AkkaSerializer
+            { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
+            """, assemblyA);
+
+        result.GeneratorDiagnostics.Where(d => d.Severity >= DiagnosticSeverity.Warning).Should().BeEmpty();
+        result.CompileDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        var generated = result.GeneratedSources.Single().Value;
+        generated.Should().Contain("WritePlaced").And.Contain("WriteCancelled").And.Contain("ReadPlaced").And.Contain("ReadCancelled");
+        Regex.Matches(generated, @"private void WriteUnion_\w+\(").Count.Should().Be(1, "every element position shares one IOrderEvent helper");
+    }
+
+    [Fact(DisplayName = "Should_ReportAKKASG019_When_ElementUnionHasOnlyInternalMembersInAnotherAssembly")]
+    public void Should_ReportAKKASG019_When_ElementUnionHasOnlyInternalMembersInAnotherAssembly()
+    {
+        var assemblyA = GeneratorTestHarness.CompileToReference("""
+            #nullable enable
+            using Akka.Serialization.V2;
+
+            namespace Elements.CrossAssemblyInternal.AssemblyA;
+
+            public interface IOrderEvent { }
+
+            [AkkaSerializable(Manifest = "secret-v1")]
+            internal sealed record Secret([property: AkkaField(1)] string OrderId) : IOrderEvent;
+            """, "Elements.CrossAssemblyInternal.A");
+
+        var result = GeneratorTestHarness.Run(Usings + """
+
+            using Elements.CrossAssemblyInternal.AssemblyA;
+
+            namespace Elements.CrossAssemblyInternal.AssemblyB;
+
+            public interface IOrders { }
+
+            [AkkaSerializable(Manifest = "notice-v1")]
+            public sealed record Notice([property: AkkaField(1)] List<IOrderEvent> Events) : IOrders;
+
+            [AkkaSerializer<IOrders>("orders", 161110)]
+            public sealed partial class OrdersSerializer : AkkaSerializer
+            { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
+            """, assemblyA);
+
+        result.GeneratorDiagnostics.Should().Contain(d => d.Id == "AKKASG019" && d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Fact(DisplayName = "Should_RoundTripDefaultUnionElement_When_ListHoldsNullableCSharpUnion")]
+    public void Should_RoundTripDefaultUnionElement_When_ListHoldsNullableCSharpUnion()
+    {
+        const string source = """
+            #nullable enable
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            using Akka.Serialization.V2;
+
+            namespace Elements.NullableUnion;
+
+            [AkkaSerializable(Manifest = "paid")]
+            public sealed record Paid([property: AkkaField(1)] long Invoice);
+
+            [AkkaSerializable(Manifest = "trial", AllowEmpty = true)]
+            public sealed record Trial;
+
+            public union Coverage(Paid, Trial);
+
+            public interface IEvents;
+
+            [AkkaSerializable(Manifest = "holder")]
+            public sealed record Holder([property: AkkaField(1)] List<Coverage?> Items) : IEvents;
+
+            [AkkaSerializer<IEvents>("events", 161111)]
+            public sealed partial class EventsSerializer : AkkaSerializer
+            { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
+
+            public static class Samples
+            {
+                public static object Make() => new Holder([new Coverage(new Paid(1)), null, default(Coverage), new Coverage(new Trial())]);
+
+                public static string Describe(object message) => string.Join(",", ((Holder)message).Items.Select(i => i.HasValue ? (i.Value.Value is null ? "default" : i.Value.Value.GetType().Name) : "null"));
+            }
+            """;
+
+        var result = GeneratorTestHarness.Run(new List<SourceFile> { new("Source0.cs", source), new("Polyfills.cs", Polyfills) }, GeneratorTestHarness.PreviewParseOptions);
+        var serializer = BuildAndLoad(result, "Elements.NullableUnion.EventsSerializer", out var assembly);
+
+        // PIN: the nullable wrapper is the nil marker. A default(Coverage) element (no case held) comes
+        // back as absent, exactly as a default union property comes back nil.
+        var samples = assembly.GetType("Elements.NullableUnion.Samples", throwOnError: true)!;
+        var original = samples.GetMethod("Make")!.Invoke(null, null)!;
+        var restored = serializer.FromBinary(serializer.ToBinary(original), serializer.Manifest(original));
+        var describe = samples.GetMethod("Describe")!;
+
+        describe.Invoke(null, [original]).Should().Be("Paid,null,default,Trial");
+        describe.Invoke(null, [restored]).Should().Be("Paid,null,null,Trial");
+    }
+
+    // The shapes List<IShape?>?, ImmutableArray<IShape?> and Dictionary<string, IShape?>? still raise
+    // CS8620 in the generated code. That is the existing generator gap #8728 (it affects any
+    // nullable reference element, a plain string as well as a union), so they are not pinned here.
+    [Theory(DisplayName = "Should_NotWarnAboutNullability_When_NullableUnionElementsLiveInNullableCollections")]
+    [InlineData("IShape?[]?")]
+    [InlineData("List<IShape?>")]
+    [InlineData("IReadOnlyList<IShape?>")]
+    [InlineData("Dictionary<string, IShape?>")]
+    public void Should_NotWarnAboutNullability_When_NullableUnionElementsLiveInNullableCollections(string fieldType)
+    {
+        var result = GeneratorTestHarness.Run(Usings + $$"""
+
+            namespace Elements.NullableShapes;
+
+            public interface IProtocol;
+            public interface IShape;
+
+            [AkkaSerializable(Manifest = "circle")]
+            public sealed record Circle([property: AkkaField(1)] double Radius) : IShape;
+
+            [AkkaSerializable(Manifest = "holder")]
+            public sealed record Holder([property: AkkaField(1)] {{fieldType}} Items) : IProtocol;
+
+            [AkkaSerializer<IProtocol>("nullable", 161112)]
+            public sealed partial class NullableSerializer : AkkaSerializer
+            { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
+            """);
+
+        result.GeneratorDiagnostics.Where(d => d.Severity >= DiagnosticSeverity.Warning).Select(d => d.Id).Should().BeEmpty();
+        result.CompileDiagnostics.Where(d => d.Severity >= DiagnosticSeverity.Warning && d.Id != "CS1701").Select(d => d.Id).Should().BeEmpty();
+    }
+
     // ----- golden output -----
 
     private const string GoldenHintName = "UnionElementsSerializer.AkkaSerialization.g.cs";

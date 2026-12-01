@@ -609,8 +609,8 @@ therefore needs a migration for top-level messages. Generic unions require a reg
 manifest for each closed construction using `[AkkaSerializerIncludes<T>]`.
 
 A formatter registered for the union type with `[AkkaSerializerFormatter<TUnion, TFormatter>]` takes
-precedence for fields. Not supported yet: union classes, and unions as collection elements or
-dictionary values (`List<Coverage>` reports **AKKASG003**, as a collection of an interface does).
+precedence for fields, collection elements, and dictionary values. Not supported yet: union classes.
+A union can be a collection element or dictionary value, but never a dictionary key (**AKKASG003**).
 
 C# unions need the C# 15 compiler, which ships with the .NET 11 SDK. Akka.NET itself needs no
 `net11.0` target: a project that targets `net10.0` declares `System.Runtime.CompilerServices.UnionAttribute`
@@ -828,9 +828,9 @@ without this rule it would be **AKKASG003**. The closed set is the same one `Man
 expands over, and the wire frame is the same union frame any other union uses -- a discriminator
 manifest, then the member's own fields.
 
-As for any union, only the field's *own* static type counts: a collection of the protocol interface
-(`List<ICommsMessage>`) still reports **AKKASG003**. Unmarked implementors of the protocol report
-**AKKASG029** at the serializer, not **AKKASG048** at each field.
+The same holds at collection element and dictionary value position: `List<ICommsMessage>` is a list
+of that union. Unmarked implementors of the protocol report **AKKASG029** at the serializer, not
+**AKKASG048** at each field.
 
 ### The One-Owner Rule
 
