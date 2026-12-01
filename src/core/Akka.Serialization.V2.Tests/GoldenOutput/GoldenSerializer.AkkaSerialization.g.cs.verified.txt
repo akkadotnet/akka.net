@@ -135,6 +135,90 @@ public sealed partial class GoldenSerializer
         };
     }
 
+    public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            var reader = new global::MessagePack.MessagePackReader(bytes);
+            switch (manifestBytes.Length)
+            {
+                case 7:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "ping-v1"u8))
+                        return ReadPing_f8aeaaa9c761e1ea(ref reader);
+                    break;
+                case 8:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "union-v1"u8))
+                        return ReadUnionMessage_f4c965afe72b140e(ref reader);
+                    break;
+                case 9:
+                    switch (manifestBytes[0])
+                    {
+                        case 104:
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "hybrid-v1"u8))
+                                return ReadHybridMessage_0dae6980678443e5(ref reader);
+                            break;
+                        case 110:
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "nested-v1"u8))
+                                return ReadNestedMessage_875b410232607e0c(ref reader);
+                            break;
+                    }
+                    break;
+                case 10:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "scalars-v1"u8))
+                        return ReadScalarMessage_0cff499cdb0b31ce(ref reader);
+                    break;
+                case 11:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "envelope-v1"u8))
+                        return ReadEnvelopeMessage_c3a85f5c62ed7533(ref reader);
+                    break;
+                case 13:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "struct-msg-v1"u8))
+                        return ReadStructMessage_8cba7794b9d04c1d(ref reader);
+                    break;
+                case 14:
+                    switch (manifestBytes[8])
+                    {
+                        case 103:
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "wrapper-geo-v1"u8))
+                                return ReadWrapperGeoPoint_7bf1bee1797e06ad(ref reader);
+                            break;
+                        case 105:
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "wrapper-int-v1"u8))
+                                return ReadWrapperInt_8f156262e28f43c2(ref reader);
+                            break;
+                        case 111:
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "collections-v1"u8))
+                                return ReadCollectionMessage_c8218f1253c00ea2(ref reader);
+                            break;
+                    }
+                    break;
+                case 15:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "wrapper-pair-v1"u8))
+                        return ReadWrapperPairIntString_a9600d95fb2635e5(ref reader);
+                    break;
+                case 16:
+                    switch (manifestBytes[1])
+                    {
+                        case 110:
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "envelope-list-v1"u8))
+                                return ReadEnvelopeListMessage_a37cb1020f361af1(ref reader);
+                            break;
+                        case 115:
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "esc-\"quote\"-\\-v1"u8))
+                                return ReadEscapedManifestMessage_caca4f1f93f7e5f3(ref reader);
+                            break;
+                    }
+                    break;
+                case 18:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "pair-int-string-v1"u8))
+                        return ReadPairIntString_49e45acef9fbb2c2(ref reader);
+                    break;
+            }
+        }
+        return base.Deserialize(bytes, manifest);
+    }
+
     public override int SizeHint(object obj)
     {
         return obj switch

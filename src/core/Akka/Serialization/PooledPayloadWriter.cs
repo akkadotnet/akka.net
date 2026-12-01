@@ -197,6 +197,22 @@ namespace Akka.Serialization
             return span.Length > remaining ? span.Slice(0, remaining) : span;
         }
 
+        // Internal fit-only reservation. Never rents or advances, and never exposes bytes beyond
+        // maxCapacity even when the pool returned a larger array. A miss leaves the caller free to
+        // use its original GetSpan/Advance sequence, including that sequence's failure order.
+        internal bool TryGetReservedSpan(int length, out Span<byte> span)
+        {
+            var buffer = _buffer;
+            if (buffer is not null && (uint)length <= (uint)Math.Min(buffer.Length - _written, _maxCapacity - _written))
+            {
+                span = buffer.AsSpan(_written, length);
+                return true;
+            }
+
+            span = default;
+            return false;
+        }
+
         /// <summary>
         /// Returns a mutable view over an already-written absolute byte range, so a caller can
         /// back-patch a field (a frame length, a fixed header) whose value is only known after
@@ -239,6 +255,60 @@ namespace Akka.Serialization
             _buffer = null;
             _detached = true;
             return owner;
+        }
+
+        /// <summary>
+        /// INTERNAL API. Like <see cref="Detach"/>, but the written bytes come back as one
+        /// <see cref="Akka.IO.OwnedSequenceSegment"/> that returns the rented array to the pool itself when its
+        /// owner is disposed, so no separate owner object is allocated. The writer is spent afterwards.
+        /// </summary>
+        internal ReadOnlySequence<byte> DetachSequence()
+        {
+            var segment = DetachSegment();
+            return new ReadOnlySequence<byte>(segment, 0, segment, segment.Memory.Length);
+        }
+
+        /// <summary>
+        /// INTERNAL API. Like <see cref="DetachSequence"/>, but returns the segment itself, for a caller that
+        /// chains several frames into one sequence. The writer is spent afterwards.
+        /// </summary>
+        internal Akka.IO.OwnedSequenceSegment DetachSegment()
+        {
+            ThrowIfSpent();
+
+            var segment = new Akka.IO.OwnedSequenceSegment(_buffer!, _written, _pool);
+            _buffer = null;
+            _detached = true;
+            return segment;
+        }
+
+        /// <summary>
+        /// INTERNAL API. Re-arms a detached or disposed writer with a newly rented buffer, so a
+        /// single-threaded caller can reuse one writer for every encode instead of allocating one each time.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">The writer still owns a buffer.</exception>
+        internal void Rearm(int initialCapacityHint)
+        {
+            if (!_detached && !_disposed)
+                throw new InvalidOperationException("Only a detached or disposed writer can be re-armed.");
+
+            _buffer = _pool.Rent(Math.Min(Math.Max(initialCapacityHint, MinimumCapacity), _maxCapacity));
+            _written = 0;
+            _detached = false;
+            _disposed = false;
+        }
+
+        /// <summary>
+        /// INTERNAL API. Discards everything written after the first <paramref name="count"/> bytes, keeping the buffer.
+        /// </summary>
+        /// <param name="count">How many of the written bytes to keep.</param>
+        internal void Truncate(int count)
+        {
+            ThrowIfSpent();
+            if (count < 0 || count > _written)
+                throw new ArgumentOutOfRangeException(nameof(count), count, "Can only keep bytes that have been written.");
+
+            _written = count;
         }
 
         /// <summary>

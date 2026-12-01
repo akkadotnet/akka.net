@@ -70,6 +70,23 @@ public sealed partial class FormatterPositionsSerializer
         };
     }
 
+    public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            var reader = new global::MessagePack.MessagePackReader(bytes);
+            switch (manifestBytes.Length)
+            {
+                case 12:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "positions-v1"u8))
+                        return ReadPositions_e67b34a2915bc257(ref reader);
+                    break;
+            }
+        }
+        return base.Deserialize(bytes, manifest);
+    }
+
     public override int SizeHint(object obj)
     {
         return obj switch

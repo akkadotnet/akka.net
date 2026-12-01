@@ -16,7 +16,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="$(Xunit3RunnerVersion)" />
     <PackageReference Include="FluentAssertions" Version="$(FluentAssertionsVersion)" />
     <PackageReference Include="CsCheck" Version="$(CsCheckVersion)" />
-    <PackageReference Include="coverlet.collector" Version="10.1.0" />
+    <PackageReference Include="coverlet.collector" Version="10.1.1" />
     <PackageReference Include="Testcontainers.MsSql" Version="4.15.0" />
     <PackageReference Include="Testcontainers.PostgreSql" Version="4.15.0" />
   </ItemGroup>
@@ -45,6 +45,12 @@
     <None Remove="Fixtures\golden-1.5.73\generator\**" />
     <EmbeddedResource Remove="Fixtures\golden-1.5.73\generator\**" />
     <None Include="Fixtures\golden-1.5.73\*.db" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\docs\migrations\retry-policy\*.sql"
+          Link="RetryPolicyMigrations\%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

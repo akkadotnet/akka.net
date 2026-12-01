@@ -7,6 +7,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using Akka.Actor.Internal;
@@ -41,8 +42,15 @@ namespace Akka.Actor
         private const int SuspendedState = 1;
         private const int SuspendedWaitForChildrenState = 2;
 
+        // Every Tell to this actor reads the method table, _self, the mailbox, the dispatcher and the system
+        // (SendMessage, Dispatch). Declaring them first keeps them on the object's first cache line, apart from
+        // the fields written for every processed message (declared last, in ActorCell.ReceiveTimeout.cs).
         private volatile Mailbox? _mailboxDoNotCallMeDirectly;
+        private readonly MessageDispatcher _dispatcher;
+        private readonly ActorSystemImpl _systemImpl;
         private ActorTaskScheduler? _taskScheduler;
+        private volatile IChildrenContainer _childrenContainerDoNotCallMeDirectly = EmptyChildrenContainer.Instance;
+        private ImmutableDictionary<string, FunctionRef> _functionRefsDoNotCallMeDirectly = ImmutableDictionary<string, FunctionRef>.Empty;
 
         // special system message stash, used when we aren't able to handle other system messages just yet
         private LatestFirstSystemMessageList _sysMsgStash = SystemMessageList.LNil;
@@ -76,9 +84,9 @@ namespace Akka.Actor
         {
             _self = self;
             Props = props;
-            SystemImpl = system;
+            _systemImpl = system;
             Parent = parent;
-            Dispatcher = dispatcher;
+            _dispatcher = dispatcher;
         }
 
         /// <summary>
@@ -87,7 +95,7 @@ namespace Akka.Actor
         /// <remarks>
         /// Will be set to <c>null</c> when not processing any message.
         /// </remarks>
-        public object? CurrentMessage { get; internal set; }
+        public object? CurrentMessage { get => _currentMessage; internal set => _currentMessage = value; }
         
         /// <summary>
         /// This actor's mailbox instance.
@@ -97,7 +105,7 @@ namespace Akka.Actor
         /// <summary>
         /// This actor's message dispatcher.
         /// </summary>
-        public MessageDispatcher Dispatcher { get; private set; }
+        public MessageDispatcher Dispatcher => _dispatcher;
         
         /// <summary>
         /// Returns <c>true</c> if this actor is local to the system. Can only return <c>false</c> if this actor
@@ -138,7 +146,7 @@ namespace Akka.Actor
         /// <summary>
         /// INTERNAL API
         /// </summary>
-        public ActorSystemImpl SystemImpl { get; }
+        public ActorSystemImpl SystemImpl => _systemImpl;
 
         /// <summary>
         /// The <see cref="Props"/> used to create this actor.
@@ -165,7 +173,7 @@ namespace Akka.Actor
         /// <remarks>
         /// Will be <c>null</c> when we are not processing messages.
         /// </remarks>
-        public IActorRef? Sender { get; private set; }
+        public IActorRef? Sender { get => _sender; private set => _sender = value; }
         
         /// <summary>
         /// Will return <c>true</c> if <see cref="NumberOfMessages"/> is greater than zero.
@@ -367,8 +375,11 @@ namespace Akka.Actor
             BecomeStacked(m => { receive(m); return true; });
         }
 
-        private static long NewUid()
+        private static long NewUid(ActorSystemImpl system)
         {
+            if (system.Use64BitActorUids)
+                return system.NextActorUid();
+
             // Note that this uid is also used as hashCode in ActorRef, so be careful
             // to not break hashing if you change the way uid is generated
             var uid = ThreadLocalRandom.Current.Next();
@@ -542,13 +553,27 @@ namespace Akka.Actor
         /// INTERNAL API
         /// </summary>
         /// <param name="name">The full name of the actor, including the UID if known</param>
-        /// <returns>A new (string name, int uid) instance.</returns>
-        internal static (string name, int uid) GetNameAndUid(string name)
+        /// <returns>A new (string name, long uid) instance.</returns>
+        internal static (string name, long uid) GetNameAndUid(string name)
         {
             var i = name.IndexOf('#');
             return i < 0
                 ? (name, UndefinedUid)
-                : (name.Substring(0, i), SpanHacks.Parse(name.AsSpan(i + 1)));
+                : (name.Substring(0, i), ParseUidFragment(name.AsSpan(i + 1)));
+        }
+
+        /// <summary>
+        /// INTERNAL API
+        /// </summary>
+        /// <param name="fragment">The text following the <c>#</c> in an actor path element.</param>
+        /// <returns>The parsed non-negative uid.</returns>
+        /// <exception cref="FormatException">Thrown when <paramref name="fragment"/> is not numeric or is negative.</exception>
+        internal static long ParseUidFragment(ReadOnlySpan<char> fragment)
+        {
+            var uid = SpanHacks.ParseInt64(fragment);
+            if (uid < 0 || fragment.TrimStart().StartsWith("-".AsSpan(), StringComparison.Ordinal))
+                throw new FormatException($"[{fragment.ToString()}] is not a valid numeric format");
+            return uid;
         }
 
         /// <summary>

@@ -4185,6 +4185,13 @@ namespace Akka.IO
         public static System.Security.Cryptography.X509Certificates.X509Certificate2 LoadPkcs12(byte[] data, string? password, System.Security.Cryptography.X509Certificates.X509KeyStorageFlags keyStorageFlags) { }
         public static System.Security.Cryptography.X509Certificates.X509Certificate2 LoadPkcs12FromFile(string path, string? password, System.Security.Cryptography.X509Certificates.X509KeyStorageFlags keyStorageFlags) { }
     }
+    public sealed class TlsCertificateSource
+    {
+        public static Akka.IO.TlsCertificateSource FromCallback(System.Func<System.Security.Cryptography.X509Certificates.X509Certificate2> getCertificate) { }
+        public static Akka.IO.TlsCertificateSource FromFolder(string path, string? password) { }
+        public static Akka.IO.TlsCertificateSource FromFolder(string path, string? password, System.Security.Cryptography.X509Certificates.X509KeyStorageFlags keyStorageFlags) { }
+        public static Akka.IO.TlsCertificateSource FromStore(string commonName, string storeName, System.Security.Cryptography.X509Certificates.StoreLocation storeLocation) { }
+    }
     public static class TlsCertificateValidation
     {
         public static Akka.IO.TlsCertificateValidationCallback ChainPlusThen(System.Func<System.Security.Cryptography.X509Certificates.X509Certificate2?, System.Security.Cryptography.X509Certificates.X509Chain?, string, bool> customCheck, Akka.Event.ILoggingAdapter? log = null) { }
@@ -5318,6 +5325,7 @@ namespace Akka.Serialization
         public void AddSerializer(Akka.Serialization.SerializerV2 serializer) { }
         public void AddSerializer(string name, Akka.Serialization.Serializer serializer) { }
         public void AddSerializer(string name, Akka.Serialization.SerializerV2 serializer) { }
+        public object Deserialize(System.Buffers.ReadOnlySequence<byte> bytes, int serializerId, System.Buffers.ReadOnlySequence<byte> manifest) { }
         public object Deserialize(System.Buffers.ReadOnlySequence<byte> bytes, int serializerId, string manifest) { }
         public object Deserialize(byte[] bytes, int serializerId, System.Type type) { }
         public object Deserialize(byte[] bytes, int serializerId, string manifest) { }
@@ -5381,6 +5389,7 @@ namespace Akka.Serialization
     {
         public const int UnknownSize = -1;
         protected SerializerV2(Akka.Actor.ExtendedActorSystem system) { }
+        public virtual object Deserialize(System.Buffers.ReadOnlySequence<byte> bytes, System.Buffers.ReadOnlySequence<byte> manifest) { }
         public abstract object Deserialize(System.Buffers.ReadOnlySequence<byte> bytes, string manifest);
         public override object FromBinary(byte[] bytes, string manifest) { }
         public abstract override string Manifest(object obj) { }

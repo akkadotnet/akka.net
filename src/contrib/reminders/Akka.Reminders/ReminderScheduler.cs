@@ -1,3 +1,5 @@
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -47,7 +49,8 @@ public sealed record ReminderSettings
 
     /// <summary>
     /// Maximum number of delivery attempts before a reminder is marked as permanently failed.
-    /// Applies to both infrastructure failures (shard region not found) and ack timeouts.
+    /// Applies to infrastructure failures, ack timeouts, and nacks unless a one-off reminder
+    /// opts into <see cref="ReminderRetryPolicy.UntilAcknowledged"/>.
     /// </summary>
     public int MaxDeliveryAttempts { get; init; } = 10;
 
@@ -55,7 +58,8 @@ public sealed record ReminderSettings
     /// Default delivery window applied to every scheduled occurrence when a schedule call does
     /// not pass its own <c>maxDeliveryWindow</c>. An occurrence whose due time plus this window
     /// has passed is expired rather than delivered. When null (the default), occurrences carry no
-    /// deadline and are retried until <see cref="MaxDeliveryAttempts"/> is exhausted.
+    /// deadline. They retry until <see cref="MaxDeliveryAttempts"/> is exhausted unless their
+    /// retry policy is <see cref="ReminderRetryPolicy.UntilAcknowledged"/>.
     /// </summary>
     public TimeSpan? DefaultMaxDeliveryWindow { get; init; }
 
@@ -170,6 +174,11 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     // separate from ack deadlines: acknowledging the last delivered row cannot cancel recovery.
     private DateTimeOffset? _storageRecoveryAt;
     private DateTimeOffset? _fetchRetryNotBefore;
+
+    /// <summary>
+    /// The most older occurrences one early send ends. It bounds the keys a very short interval puts in one commit.
+    /// </summary>
+    private const int MaxSupersededPerSend = 256;
 
     /// <summary>
     /// In-memory buffer for incoming acks. Acks are NOT written to storage immediately —
@@ -625,6 +634,27 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                 {
                     using var cts = new CancellationTokenSource(Settings.StorageTimeout);
                     var reminder = CreateScheduledReminder(scheduleSingle);
+                    if (!Enum.IsDefined(typeof(ReminderRetryPolicy), reminder.RetryPolicy)
+                        || (reminder.RetryPolicy == ReminderRetryPolicy.UntilAcknowledged && reminder.RepeatInterval.HasValue))
+                    {
+                        replyTo.Tell(new ReminderProtocol.ReminderScheduled(scheduleSingle,
+                            ReminderScheduleResponseCode.Error, "Unsupported retry policy for this reminder."), ActorRefs.NoSender);
+                        return;
+                    }
+                    if (reminder.RetryPolicy == ReminderRetryPolicy.UntilAcknowledged
+                        && (Settings.RetryBackoffBase <= TimeSpan.Zero || Settings.MaxRetryBackoff <= TimeSpan.Zero))
+                    {
+                        replyTo.Tell(new ReminderProtocol.ReminderScheduled(scheduleSingle,
+                            ReminderScheduleResponseCode.Error, "UntilAcknowledged requires positive retry backoff settings."), ActorRefs.NoSender);
+                        return;
+                    }
+                    if (reminder.RetryPolicy == ReminderRetryPolicy.UntilAcknowledged && Storage is not IReminderRetryPolicyStorage)
+                    {
+                        replyTo.Tell(new ReminderProtocol.ReminderScheduled(scheduleSingle,
+                            ReminderScheduleResponseCode.Error,
+                            "Retry policies require storage implementing IReminderRetryPolicyStorage."), ActorRefs.NoSender);
+                        return;
+                    }
                     if (reminder.RepeatInterval.HasValue && Storage is not IConditionalReminderMutationStorage)
                     {
                         replyTo.Tell(new ReminderProtocol.ReminderScheduled(scheduleSingle,
@@ -1049,7 +1079,8 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
         DateTimeOffset ackDeadline)
     {
         // Will there be another attempt after this one?
-        var hasMoreAttempts = reminder.AttemptCount + 1 < Settings.MaxDeliveryAttempts;
+        var hasMoreAttempts = reminder.RetryPolicy == ReminderRetryPolicy.UntilAcknowledged
+                              || NextAttemptCount(reminder) < Settings.MaxDeliveryAttempts;
 
         if (hasMoreAttempts)
         {
@@ -1057,10 +1088,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             // If the occurrence has no deadline, there's always room for another attempt.
             if (reminder.DeliveryDeadlineUtc.HasValue)
             {
-                var nextBackoff = TimeSpan.FromSeconds(
-                    Math.Min(
-                        Settings.RetryBackoffBase.TotalSeconds * Math.Pow(2, reminder.AttemptCount),
-                        Settings.MaxRetryBackoff.TotalSeconds));
+                var nextBackoff = RetryBackoff(reminder);
                 var nextRetryAt = ackDeadline.Add(nextBackoff);
 
                 if (nextRetryAt >= reminder.DeliveryDeadlineUtc.Value)
@@ -1094,7 +1122,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                 dueTimeUtc,
                 scheduleReminder.RepeatInterval,
                 maxDeliveryWindow),
-            OccurrenceDueTimeUtc: dueTimeUtc);
+            OccurrenceDueTimeUtc: dueTimeUtc) { RetryPolicy = scheduleReminder.RetryPolicy };
     }
 
     /// <summary>
@@ -1136,7 +1164,8 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     /// A retry only inserts a missing successor, leaving existing occurrence state and retry budgets intact.
     /// </summary>
     private void AddNextOccurrence(ScheduledReminder reminder, DateTimeOffset now,
-        List<ScheduledReminder> occurrencesToUpsert, List<ScheduledReminder> pendingInserts)
+        List<ScheduledReminder> occurrencesToUpsert, List<ScheduledReminder> pendingInserts,
+        HashSet<(ReminderEntity Entity, ReminderKey Key, DateTimeOffset DueTimeUtc)>? supersededOccurrences = null)
     {
         var next = CreateNextRecurringOccurrence(reminder, now);
         if (next is null)
@@ -1144,6 +1173,12 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             _log.Error("Recurring reminder {0} has no valid next occurrence; the series ends here.", reminder);
             return;
         }
+
+        // A newer occurrence of this series was already sent in this pass and ended this slot. An upsert
+        // here would bring it back as Pending, and it would be sent after the newer one.
+        if (supersededOccurrences is not null &&
+            supersededOccurrences.Contains(ToOccurrenceKey(next.Entity, next.Key, next.DueTimeUtc)))
+            return;
 
         if (occurrencesToUpsert.Exists(r => r.Entity == next.Entity && r.Key == next.Key && r.DueTimeUtc == next.DueTimeUtc))
             return;
@@ -1162,6 +1197,42 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     {
         occurrencesToUpsert.RemoveAll(r => r.Entity == row.Entity && r.Key == row.Key && r.DueTimeUtc == row.DueTimeUtc);
         occurrencesToUpsert.Add(row);
+    }
+
+    /// <summary>
+    /// The due times of the older occurrences of a recurring series that can still be live when
+    /// <paramref name="reminder"/> is sent at <paramref name="sentAt"/>, nearest first. The series has
+    /// one slot every interval, so they are <c>DueTimeUtc - n * interval</c>. A slot ends at most one
+    /// interval after it is due, so the slot <c>n</c> steps back is still open while
+    /// <c>n * interval &lt; earliness + interval</c>. That is <c>ceil(earliness / interval)</c> slots, at most
+    /// <c>MaxSlippage / interval + 1</c>. Sent on time or late, nothing older is live.
+    /// It yields at most <see cref="MaxSupersededPerSend"/> (256) due times, so one send never puts more than that in a
+    /// commit. For a recurring reminder whose interval is shorter than <c>MaxSlippage / 256</c> (under about 20 ms at the
+    /// default 5 s), an older occurrence more than 256 intervals back can still be sent after a newer one during a
+    /// shard region outage.
+    /// </summary>
+    /// <remarks>
+    /// Every active row of a series sits on this grid. A slot is only written as <c>due + k * interval</c> from
+    /// a row of the same series, and a new schedule call for the same entity and key cancels every active row
+    /// of the old registration. A new anchor or a new interval starts a new grid, and a leftover row from
+    /// the old one is terminal, so completing its key is a no-op.
+    /// </remarks>
+    private static IEnumerable<DateTimeOffset> OlderLiveDueTimes(ScheduledReminder reminder, DateTimeOffset sentAt)
+    {
+        if (reminder.RepeatInterval is not { } interval || interval <= TimeSpan.Zero)
+            yield break;
+
+        var earliness = reminder.DueTimeUtc.UtcTicks - sentAt.UtcTicks;
+        if (earliness <= 0)
+            yield break;
+
+        var slots = Math.Min((earliness - 1) / interval.Ticks + 1, MaxSupersededPerSend);
+        var due = reminder.DueTimeUtc;
+        for (long slot = 0; slot < slots && due.UtcTicks > interval.Ticks; slot++)
+        {
+            due = due.AddTicks(-interval.Ticks);
+            yield return due;
+        }
     }
 
     /// <summary>
@@ -1190,16 +1261,14 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
         }
 
         // Used all attempts.
-        if (reminder.AttemptCount + 1 >= Settings.MaxDeliveryAttempts)
+        if (reminder.RetryPolicy != ReminderRetryPolicy.UntilAcknowledged
+            && NextAttemptCount(reminder) >= Settings.MaxDeliveryAttempts)
         {
             terminalStatus = ReminderCompletionStatus.Failed;
             return false;
         }
 
-        var backoff = TimeSpan.FromSeconds(
-            Math.Min(
-                Settings.RetryBackoffBase.TotalSeconds * Math.Pow(2, reminder.AttemptCount),
-                Settings.MaxRetryBackoff.TotalSeconds));
+        var backoff = RetryBackoff(reminder);
         var retryAt = now.Add(backoff);
 
         // Backoff would land after the deadline — expire instead of scheduling a doomed retry.
@@ -1214,7 +1283,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
         retryReminder = reminder with
         {
             When = retryAt,
-            AttemptCount = reminder.AttemptCount + 1,
+            AttemptCount = NextAttemptCount(reminder),
             LastFailureReason = failureReason,
             OccurrenceDueTimeUtc = reminder.DueTimeUtc
         };
@@ -1222,10 +1291,24 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
         return true;
     }
 
+    private static int NextAttemptCount(ScheduledReminder reminder)
+        => reminder.AttemptCount == int.MaxValue ? int.MaxValue : reminder.AttemptCount + 1;
+
+    private TimeSpan RetryBackoff(ScheduledReminder reminder)
+    {
+        // Double only until the cap. This avoids overflow/NaN after indefinitely many attempts.
+        var delay = Settings.RetryBackoffBase;
+        for (var i = 0; i < reminder.AttemptCount && delay > TimeSpan.Zero && delay < Settings.MaxRetryBackoff; i++)
+            delay = delay.Ticks >= Settings.MaxRetryBackoff.Ticks - delay.Ticks
+                ? Settings.MaxRetryBackoff
+                : TimeSpan.FromTicks(delay.Ticks * 2);
+        return delay > Settings.MaxRetryBackoff ? Settings.MaxRetryBackoff : delay;
+    }
+
     private static ScheduledReminder CreateTerminalAttempt(ScheduledReminder reminder, string failureReason)
         => reminder with
         {
-            AttemptCount = reminder.AttemptCount + 1,
+            AttemptCount = NextAttemptCount(reminder),
             LastFailureReason = failureReason
         };
 
@@ -1363,6 +1446,11 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
         var needsOverviewReload = false;
         var fetchFailed = false;
 
+        // Occurrences of recurring series that a newer occurrence sent in this pass has ended. A row in
+        // this set is never sent, retried or written again in this pass, whichever batch or chunk
+        // it turns up in.
+        var supersededOccurrences = new HashSet<(ReminderEntity Entity, ReminderKey Key, DateTimeOffset DueTimeUtc)>();
+
         // When the write circuit is open, probe with a single reminder to test
         // write availability before resuming full-batch processing. This limits
         // the blast radius to at most 1 duplicate delivery during the probe.
@@ -1406,7 +1494,6 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             var recoveredFromProbe = false;
             var hasConditionalInserts = false;
             var batchOverview = batch.NextOverview;
-            var expiredAsPrevious = new HashSet<(ReminderEntity Entity, ReminderKey Key, DateTimeOffset DueTimeUtc)>();
 
             // Process the fetched batch in smaller chunks to cap duplicate blast radius
             // if writes fail after delivery.
@@ -1437,8 +1524,8 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
 
                 foreach (var reminder in chunk)
                 {
-                    // Already ended in this batch because its next occurrence was sent first.
-                    if (expiredAsPrevious.Contains(ToOccurrenceKey(reminder.Entity, reminder.Key, reminder.DueTimeUtc)))
+                    // Already ended in this pass because a newer occurrence of its series was sent first.
+                    if (supersededOccurrences.Contains(ToOccurrenceKey(reminder.Entity, reminder.Key, reminder.DueTimeUtc)))
                         continue;
 
                     if (reminder.DeliveryDeadlineUtc.HasValue && reminder.DeliveryDeadlineUtc.Value <= completedAt)
@@ -1453,7 +1540,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
 
                         // Never deliver a stale occurrence late, but keep a recurring series alive.
                         if (reminder.RepeatInterval.HasValue)
-                            AddNextOccurrence(reminder, completedAt, occurrencesToUpsert, pendingInserts);
+                            AddNextOccurrence(reminder, completedAt, occurrencesToUpsert, pendingInserts, supersededOccurrences);
                         continue;
                     }
 
@@ -1462,7 +1549,8 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                     {
                         var failureReason = $"ShardRegion [{reminder.Entity.ShardRegionName}] not found";
                         _log.Warning("Reminder {0} could not be resolved to a ShardRegion. Attempt {1} of {2}",
-                            reminder, reminder.AttemptCount + 1, Settings.MaxDeliveryAttempts);
+                            reminder, NextAttemptCount(reminder),
+                            reminder.RetryPolicy == ReminderRetryPolicy.UntilAcknowledged ? "unlimited" : Settings.MaxDeliveryAttempts.ToString());
 
                         if (TryCreateRetryReminder(
                                 reminder,
@@ -1478,7 +1566,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                             // The next occurrence is written the first time this one is processed, whatever
                             // the outcome, so later retries never need to write (and possibly reset) it.
                             if (reminder.RepeatInterval.HasValue)
-                                AddNextOccurrence(reminder, completedAt, occurrencesToUpsert, pendingInserts);
+                                AddNextOccurrence(reminder, completedAt, occurrencesToUpsert, pendingInserts, supersededOccurrences);
                         }
                         else
                         {
@@ -1493,7 +1581,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                                 terminalStatus));
 
                             if (reminder.RepeatInterval.HasValue)
-                                AddNextOccurrence(reminder, completedAt, occurrencesToUpsert, pendingInserts);
+                                AddNextOccurrence(reminder, completedAt, occurrencesToUpsert, pendingInserts, supersededOccurrences);
 
                             if (terminalStatus == ReminderCompletionStatus.Expired)
                                 chunkExpired += 1;
@@ -1511,22 +1599,39 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                         // scheduler crashes after delivery — no occurrences are lost.
                         if (reminder.RepeatInterval.HasValue)
                         {
-                            AddNextOccurrence(reminder, completedAt, occurrencesToUpsert, pendingInserts);
+                            AddNextOccurrence(reminder, completedAt, occurrencesToUpsert, pendingInserts, supersededOccurrences);
 
-                            // Latest-only: sending this occurrence ends the previous one if it is still
-                            // unacked. Once this one is due the previous one is past its deadline and
-                            // dead anyway, so only an early send (inside MaxSlippage) needs this.
-                            var interval = reminder.RepeatInterval.Value;
-                            if (interval > TimeSpan.Zero && completedAt < reminder.DueTimeUtc && reminder.DueTimeUtc.UtcTicks > interval.Ticks)
+                            // Latest-only: sending this occurrence ends every older occurrence of the series
+                            // that is still live, in this same commit. Once this one is due the older ones are
+                            // past their deadline and dead anyway, so only an early send (inside MaxSlippage)
+                            // needs this. With a short interval and a missing shard region, several slots
+                            // can be waiting, each as its own retry row.
+                            HashSet<(ReminderEntity Entity, ReminderKey Key, DateTimeOffset DueTimeUtc)>? ended = null;
+                            foreach (var olderDue in OlderLiveDueTimes(reminder, completedAt))
                             {
-                                var previous = ToOccurrenceKey(reminder.Entity, reminder.Key, reminder.DueTimeUtc - interval);
-                                bool IsPrevious(ReminderEntity e, ReminderKey k, DateTimeOffset due) => ToOccurrenceKey(e, k, due) == previous;
-                                deliveries.RemoveAll(d => IsPrevious(d.Reminder.Entity, d.Reminder.Key, d.Reminder.DueTimeUtc));
-                                remindersToAwaitAck.RemoveAll(a => IsPrevious(a.Entity, a.Key, a.DueTimeUtc));
-                                if (!terminalReminders.Exists(t => IsPrevious(t.Entity, t.Key, t.DueTimeUtc)))
-                                    activeCompletions.Add(new CompletedReminder(reminder.Entity, reminder.Key, previous.DueTimeUtc,
-                                        completedAt, ReminderCompletionStatus.Expired));
-                                expiredAsPrevious.Add(previous);
+                                var older = ToOccurrenceKey(reminder.Entity, reminder.Key, olderDue);
+
+                                // Ended earlier in this pass: an earlier commit, or this one, already ends it.
+                                if (!supersededOccurrences.Add(older))
+                                    continue;
+
+                                // This commit already ends it (a final attempt, or an expired stale row).
+                                if (terminalReminders.Exists(t => ToOccurrenceKey(t.Entity, t.Key, t.DueTimeUtc) == older))
+                                    continue;
+
+                                (ended ??= []).Add(older);
+                                activeCompletions.Add(new CompletedReminder(reminder.Entity, reminder.Key, olderDue,
+                                    completedAt, ReminderCompletionStatus.Expired));
+                            }
+
+                            if (ended is not null)
+                            {
+                                // The commit completes these rows, so it must not also send, move or write them:
+                                // an upsert would be undone or, on a back end that applies it last, un-complete the row.
+                                deliveries.RemoveAll(d => ended.Contains(ToOccurrenceKey(d.Reminder.Entity, d.Reminder.Key, d.Reminder.DueTimeUtc)));
+                                remindersToAwaitAck.RemoveAll(a => ended.Contains(ToOccurrenceKey(a.Entity, a.Key, a.DueTimeUtc)));
+                                occurrencesToUpsert.RemoveAll(u => ended.Contains(ToOccurrenceKey(u.Entity, u.Key, u.DueTimeUtc)));
+                                pendingInserts.RemoveAll(i => ended.Contains(ToOccurrenceKey(i.Entity, i.Key, i.DueTimeUtc)));
                             }
                         }
 
@@ -1605,7 +1710,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                 {
                     // A row this commit also ends (Failed/Expired) is not pending work.
                     foreach (var pendingReminder in occurrencesToUpsert.Where(u => !finalAttempts.Contains(u) &&
-                                 !expiredAsPrevious.Contains(ToOccurrenceKey(u.Entity, u.Key, u.DueTimeUtc))))
+                                 !supersededOccurrences.Contains(ToOccurrenceKey(u.Entity, u.Key, u.DueTimeUtc))))
                     {
                         batchOverview = batchOverview.Apply(pendingReminder, fetchedAt).newOverview;
                     }

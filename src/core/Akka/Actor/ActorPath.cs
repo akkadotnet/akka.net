@@ -175,6 +175,7 @@ public abstract class ActorPath : IEquatable<ActorPath>, IComparable<ActorPath>,
     /// <param name="parentPath"> The parentPath. </param>
     /// <param name="name"> The name. </param>
     /// <param name="uid"> The uid. </param>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="uid"/> is negative.</exception>
     protected ActorPath(ActorPath parentPath, string name, long uid)
     {
         // guard for possible null parentPath
@@ -182,7 +183,14 @@ public abstract class ActorPath : IEquatable<ActorPath>, IComparable<ActorPath>,
         Address = parentPath.Address;
         _depth = parentPath._depth + 1;
         Name = name;
-        Uid = uid;
+        Uid = RequireNonNegativeUid(uid);
+    }
+
+    private static long RequireNonNegativeUid(long uid)
+    {
+        if (uid < 0)
+            throw new ArgumentOutOfRangeException(nameof(uid), uid, "An actor uid must be non-negative.");
+        return uid;
     }
 
     /// <summary>
@@ -332,8 +340,10 @@ public abstract class ActorPath : IEquatable<ActorPath>, IComparable<ActorPath>,
     /// </summary>
     /// <param name="uid"> The uid. </param>
     /// <returns> ActorPath. </returns>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="uid"/> is negative.</exception>
     public ActorPath WithUid(long uid)
     {
+        RequireNonNegativeUid(uid);
         if (_depth == 0)
         {
             if (uid != 0) throw new NotSupportedException("RootActorPath must have undefined Uid");
@@ -418,6 +428,21 @@ public abstract class ActorPath : IEquatable<ActorPath>, IComparable<ActorPath>,
             : throw new UriFormatException($"Can not parse an ActorPath: {path}");
     }
 
+    private const string UserElementName = "user";
+    private const string SystemElementName = "system";
+    private const string TempElementName = "temp";
+
+    /// <summary>
+    /// Returns a shared constant for the well-known root element names, and allocates a new string otherwise.
+    /// </summary>
+    private static string ToPathElementName(ReadOnlySpan<char> element)
+    {
+        if (element.SequenceEqual(UserElementName.AsSpan())) return UserElementName;
+        if (element.SequenceEqual(SystemElementName.AsSpan())) return SystemElementName;
+        if (element.SequenceEqual(TempElementName.AsSpan())) return TempElementName;
+        return element.ToString();
+    }
+
     /// <summary>
     /// Tries to parse the uri, which should be a full uri, i.e containing protocol.
     /// For example "akka://System/user/my-actor"
@@ -469,7 +494,7 @@ public abstract class ActorPath : IEquatable<ActorPath>, IComparable<ActorPath>,
             nextSlash = absoluteUri.IndexOf('/');
             if (nextSlash > 0)
             {
-                var name = absoluteUri.Slice(0, nextSlash).ToString();
+                var name = ToPathElementName(absoluteUri.Slice(0, nextSlash));
                 actorPath = new ChildActorPath(actorPath, name, ActorCell.UndefinedUid);
             }
             else if (nextSlash < 0 && absoluteUri.Length > 0) // final segment
@@ -478,13 +503,13 @@ public abstract class ActorPath : IEquatable<ActorPath>, IComparable<ActorPath>,
                 if (fragLoc > -1)
                 {
                     var fragment = absoluteUri.Slice(fragLoc + 1);
-                    var fragValue = SpanHacks.Parse(fragment);
+                    var fragValue = ActorCell.ParseUidFragment(fragment);
                     absoluteUri = absoluteUri.Slice(0, fragLoc);
-                    actorPath = new ChildActorPath(actorPath, absoluteUri.ToString(), fragValue);
+                    actorPath = new ChildActorPath(actorPath, ToPathElementName(absoluteUri), fragValue);
                 }
                 else
                 {
-                    actorPath = new ChildActorPath(actorPath, absoluteUri.ToString(), ActorCell.UndefinedUid);
+                    actorPath = new ChildActorPath(actorPath, ToPathElementName(absoluteUri), ActorCell.UndefinedUid);
                 }
 
             }
@@ -578,58 +603,67 @@ public abstract class ActorPath : IEquatable<ActorPath>, IComparable<ActorPath>,
     /// <returns> System.String. </returns>
     private string Join(ReadOnlySpan<char> prefix, long? uid = null)
     {
-        void AppendUidSpan(ref Span<char> writeable, int startPos, int sizeHint)
+        var totalLength = JoinedLength(prefix.Length, uid);
+        var buffer = totalLength < 1024 ? stackalloc char[totalLength] : new char[totalLength];
+        JoinInto(prefix, uid, buffer);
+        return buffer.ToString(); //todo use string.Create() when available
+    }
+
+    /// <summary>
+    /// The number of characters <see cref="Join"/> produces for a prefix of <paramref name="prefixLength"/> characters.
+    /// </summary>
+    private int JoinedLength(int prefixLength, long? uid)
+    {
+        if (_depth == 0)
+            return prefixLength + 1;
+
+        var totalLength = prefixLength;
+        var p = this;
+        while (p!._depth > 0)
         {
-            if (uid == null) return;
-            writeable[startPos] = '#';
-            SpanHacks.TryFormat(uid.Value, startPos+1, ref writeable, sizeHint);
+            totalLength += p.Name.Length + 1;
+            p = p.Parent;
         }
 
+        // 1 extra character for the '#'
+        if (uid != null)
+            totalLength += SpanHacks.Int64SizeInCharacters(uid.Value) + 1;
+
+        return totalLength;
+    }
+
+    /// <summary>
+    /// Writes the characters of <see cref="Join"/> into <paramref name="buffer"/>, which must be exactly
+    /// <see cref="JoinedLength"/> characters long.
+    /// </summary>
+    private void JoinInto(ReadOnlySpan<char> prefix, long? uid, Span<char> buffer)
+    {
+        prefix.CopyTo(buffer);
         if (_depth == 0)
         {
-            var buffer = prefix.Length < 1024 ? stackalloc char[prefix.Length + 1] : new char[prefix.Length + 1];
-            prefix.CopyTo(buffer);
             buffer[buffer.Length - 1] = '/';
-            return buffer.ToString(); //todo use string.Create() when available
+            return;
         }
-        else
+
+        var uidSizeHint = uid != null ? SpanHacks.Int64SizeInCharacters(uid.Value) + 1 : 0;
+        var offset = buffer.Length - uidSizeHint;
+
+        // append UID span first
+        if (uid != null)
         {
-            // Resolve length of final string
-            var totalLength = prefix.Length;
-            var p = this;
-            while (p!._depth > 0)
-            {
-                totalLength += p.Name.Length + 1;
-                p = p.Parent;
-            }
+            buffer[offset] = '#';
+            SpanHacks.TryFormat(uid.Value, offset + 1, ref buffer, uidSizeHint - 1); // -1 for the '#'
+        }
 
-            // UID calculation
-            var uidSizeHint = 0;
-            if (uid != null)
-            {
-                // 1 extra character for the '#'
-                uidSizeHint = SpanHacks.Int64SizeInCharacters(uid.Value) + 1;
-                totalLength += uidSizeHint;
-            }
-
-            // Concatenate segments (in reverse order) into buffer with '/' prefixes
-            var buffer = totalLength < 1024 ? stackalloc char[totalLength] : new char[totalLength];
-            prefix.CopyTo(buffer);
-
-            var offset = buffer.Length - uidSizeHint;
-            // append UID span first
-            AppendUidSpan(ref buffer, offset, uidSizeHint-1); // -1 for the '#'
-
-            p = this;
-            while (p!._depth > 0)
-            {
-                var name = p.Name.AsSpan();
-                offset -= name.Length + 1;
-                buffer[offset] = '/';
-                name.CopyTo(buffer.Slice(offset + 1, name.Length));
-                p = p.Parent;
-            }
-            return buffer.ToString(); //todo use string.Create() when available
+        // Concatenate segments (in reverse order) into buffer with '/' prefixes
+        var p = this;
+        while (p!._depth > 0)
+        {
+            var name = p.Name.AsSpan();
+            offset -= name.Length + 1;
+            buffer[offset] = '/';
+            name.CopyTo(buffer.Slice(offset + 1, name.Length));
+            p = p.Parent;
         }
     }
 
@@ -746,6 +780,43 @@ public abstract class ActorPath : IEquatable<ActorPath>, IComparable<ActorPath>,
         return result;
     }
 
+    /// <summary>
+    /// INTERNAL API. The number of characters in <see cref="ToSerializationFormatWithAddress(Address)"/>.
+    /// </summary>
+    internal int SerializationFormatWithAddressLength(Address address)
+    {
+        var prefix = SerializationFormatPrefix(address, out var uid);
+        return JoinedLength(prefix.Length, uid);
+    }
+
+    /// <summary>
+    /// INTERNAL API. Writes the characters of <see cref="ToSerializationFormatWithAddress(Address)"/> into
+    /// <paramref name="destination"/> without creating the string. <paramref name="destination"/> must be exactly
+    /// <see cref="SerializationFormatWithAddressLength"/> characters long.
+    /// </summary>
+    internal void FormatSerializationWithAddress(Address address, Span<char> destination)
+    {
+        var prefix = SerializationFormatPrefix(address, out var uid);
+        JoinInto(prefix.AsSpan(), uid, destination);
+    }
+
+    /// <summary>
+    /// The address prefix and uid that <see cref="ToSerializationFormatWithAddress(Address)"/> joins with the path elements.
+    /// </summary>
+    private string SerializationFormatPrefix(Address address, out long? uid)
+    {
+        uid = null;
+
+        // we never change address for IgnoreActorRef, and its string form has no uid
+        if (IgnoreActorRef.IsIgnoreRefPath(this))
+            return Address.ToString();
+
+        if (Uid != ActorCell.UndefinedUid)
+            uid = Uid;
+
+        return Address is { Host: not null, Port: not null } ? Address.ToString() : address.ToString();
+    }
+
     private string AppendUidFragment(string withAddress)
     {
         return Uid != ActorCell.UndefinedUid ? $"{withAddress}#{Uid}" : withAddress;
@@ -830,6 +901,7 @@ public sealed class ChildActorPath : ActorPath
     /// <param name="parentPath"> The parent path. </param>
     /// <param name="name"> The name. </param>
     /// <param name="uid"> The uid. </param>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="uid"/> is negative.</exception>
     public ChildActorPath(ActorPath parentPath, string name, long uid)
         : base(parentPath, name, uid)
     {
