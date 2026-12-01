@@ -4,7 +4,8 @@ This ordinary consumer uses public exceptions and `ExceptionMessagePackFormatter
 generated user codec. It has no friend assembly identity, private product DTO access or blanket
 trimmer roots. It asserts that dynamic code is unavailable and dynamic type loading is disabled.
 
-Publish using the serviced SDK 10.0.114 (compiler/runtime 10.0.14), then run the native executable:
+Publish with the repository SDK (the runtime/compiler pack is pinned to 10.0.14 in the project file),
+then run the native executable:
 
 ```bash
 dotnet publish src/aot/Akka.Remote.ExceptionFormatter.AOT.App -c Release -r linux-x64 -o artifacts/g8-native
@@ -28,5 +29,3 @@ seven existing Remote warnings in ProtobufSerializer, FailureDetectorLoader, Dae
 EndpointManager, ExceptionSupport and TransportAdapters. No new formatter/factory/codec diagnostics
 were reported. This consumer proves these exception codec paths, not full Remote or native transport
 compatibility. System-message and Misc serializer registrations remain separate changes.
-
-The `evidence` directory retains the actual publish/run output and exact local toolchain commands.
