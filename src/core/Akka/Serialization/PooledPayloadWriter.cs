@@ -127,6 +127,9 @@ namespace Akka.Serialization
             }
         }
 
+        /// <summary>INTERNAL API. The length of the rented backing array (0 once spent).</summary>
+        internal int BufferLength => _buffer?.Length ?? 0;
+
         /// <summary>A read-only view over the bytes written so far.</summary>
         public ReadOnlySpan<byte> WrittenSpan
         {
@@ -348,7 +351,8 @@ namespace Akka.Serialization
             if (_buffer!.Length - _written >= required)
                 return;
 
-            var grownSize = Math.Max((long)_buffer.Length * 2, neededTotal);
+            // Doubling is clamped to Array.MaxLength; a need beyond that keeps the pool's existing failure mode.
+            var grownSize = Math.Max(Math.Min((long)_buffer.Length * 2, Array.MaxLength), neededTotal);
             var newSize = (int)Math.Min(grownSize, _maxCapacity);
 
             var newBuffer = _pool.Rent(newSize);

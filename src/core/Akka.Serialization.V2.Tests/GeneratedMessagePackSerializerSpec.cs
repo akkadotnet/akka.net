@@ -111,6 +111,21 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         RoundTrip(message).Should().Be(message);
     }
 
+    [Fact(DisplayName = "Generated serializer ToBinary should equal the bytes written to a buffer writer")]
+    public void Generated_serializer_ToBinary_should_equal_the_bytes_written_to_a_buffer_writer()
+    {
+        var message = new SparseFieldMessage(17, "alpha");
+        var buffer = new ArrayBufferWriter<byte>();
+        _serializer.Serialize(message, buffer);
+
+        var first = _serializer.ToBinary(message);
+        var second = _serializer.ToBinary(message);
+
+        first.Should().Equal(buffer.WrittenMemory.ToArray());
+        second.Should().Equal(first);
+        second.Should().NotBeSameAs(first);
+    }
+
     [Fact(DisplayName = "Generated serializer should write explicit field-id maps")]
     public void Generated_serializer_should_write_explicit_field_id_maps()
     {

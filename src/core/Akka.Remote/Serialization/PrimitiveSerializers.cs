@@ -132,8 +132,8 @@ namespace Akka.Remote.Serialization
         /// <inheritdoc />
         public override byte[] ToBinary(object obj)
         {
-            // The base implementation goes through an ArrayBufferWriter and copies. These are the cheapest
-            // byte[] paths: one exact-size allocation, no copy.
+            // The base implementation writes into a pooled per-thread writer and then copies out. These are the
+            // cheapest byte[] paths: one exact-size allocation, no copy.
             switch (obj)
             {
                 case string s:
