@@ -1245,6 +1245,12 @@ public sealed partial class AkkaSerializerGenerator
         var value = ValueExpr.GeneratorOwned("message").Member(field.Name);
         var localName = Local.ForField(field.Name).WithSuffix("Size");
         w.Raw("size += SizeOfInt32(").Number(field.Index).Line(");");
+        if (field.IsOption)
+        {
+            GenerateSizeOptionField(w, unionHelpers, field, value, localName, alloc);
+            return;
+        }
+
         if (IsCollectionKind(field.Mapping.Kind))
         {
             var fieldSize = alloc.Next("size");
@@ -1285,6 +1291,50 @@ public sealed partial class AkkaSerializerGenerator
 
         w.Raw("var ").Local(localName).Raw(" = ");
         GenerateSizeExpression(w, unionHelpers, field, value);
+        w.Line(";");
+        w.Raw("if (").Local(localName).Line(" < 0)");
+        using (w.Indented())
+            w.Line("return global::Akka.Serialization.SerializerV2.UnknownSize;");
+        w.Raw("size += ").Local(localName).Line(";");
+    }
+
+    /// <summary>
+    /// An <c>Akka.Util.Option&lt;T&gt;</c> field sizes as nil for None, else exactly as a non-nullable
+    /// field of the inner type does for <c>.Value</c>.
+    /// </summary>
+    private static void GenerateSizeOptionField(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, FieldInfo field, ValueExpr value, Local localName, NameAlloc alloc)
+    {
+        var inner = field.AsOptionInner();
+        var innerValue = value.Member("Value");
+        if (IsCollectionKind(inner.Mapping.Kind))
+        {
+            var fieldSize = alloc.Next("size");
+            w.Raw("int ").Local(fieldSize).Line(";");
+            w.Raw("if (!").Value(value.Member("HasValue")).Line(")");
+            using (w.Block())
+                w.Local(fieldSize).Line(" = SizeOfNil();");
+            w.Line("else");
+            using (w.Block())
+            {
+                var innerSize = alloc.Next("size");
+                EmitSizeCollectionBody(w, inner.Mapping, innerValue, innerSize, alloc);
+                w.Local(fieldSize).Raw(" = ").Local(innerSize).Line(";");
+            }
+
+            w.Raw("size += ").Local(fieldSize).Line(";");
+            return;
+        }
+
+        if (inner.Mapping.Kind is not (FieldKind.Formatted or FieldKind.Object or FieldKind.EnvelopePayload or FieldKind.Union))
+        {
+            w.Raw("size += !").Value(value.Member("HasValue")).Raw(" ? SizeOfNil() : ");
+            EmitScalarSizeExpression(w, inner.Mapping, innerValue);
+            w.Line(";");
+            return;
+        }
+
+        w.Raw("var ").Local(localName).Raw(" = !").Value(value.Member("HasValue")).Raw(" ? SizeOfNil() : ");
+        GenerateSizeExpression(w, unionHelpers, inner, innerValue);
         w.Line(";");
         w.Raw("if (").Local(localName).Line(" < 0)");
         using (w.Indented())
@@ -1466,7 +1516,7 @@ public sealed partial class AkkaSerializerGenerator
             var alloc = new NameAlloc();
             foreach (var field in message.Fields)
             {
-                w.Type(TypeName.Global(field.TypeFullName));
+                w.Type(TypeName.Global(field.DeclaredTypeFullName));
                 if (IsReferenceLike(field))
                     w.Raw("?");
                 w.Raw(" ").Local(Local.ForField(field.Name)).Raw(" = ").Raw(DefaultValue(field)).Line(";");
@@ -1857,6 +1907,18 @@ public sealed partial class AkkaSerializerGenerator
     {
         var value = ValueExpr.GeneratorOwned("message").Member(field.Name);
         w.Raw("writer.Write(").Number(field.Index).Line(");");
+        if (field.IsOption)
+        {
+            // None writes nil; Some(v) writes v exactly as a non-nullable field of the inner type.
+            w.Raw("if (!").Value(value.Member("HasValue")).Line(")");
+            using (w.Indented())
+                w.Line("writer.WriteNil();");
+            w.Line("else");
+            using (w.Block())
+                GenerateWriteFieldValue(w, unionHelpers, field.AsOptionInner(), value.Member("Value"), alloc);
+            return;
+        }
+
         if (IsNullableValueField(field))
         {
             w.Raw("if (").Value(value).Line(" is null)");
@@ -1983,6 +2045,30 @@ public sealed partial class AkkaSerializerGenerator
     private static void GenerateReadField(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, FieldInfo field, NameAlloc alloc)
     {
         var target = Local.ForField(field.Name);
+
+        if (field.IsOption)
+        {
+            // nil is None; otherwise read the inner value exactly as a non-nullable field of the
+            // inner type is read, then wrap it.
+            var inner = field.AsOptionInner();
+            var innerLocal = alloc.Next("option");
+            w.Line("if (reader.TryReadNil())");
+            using (w.Indented())
+                w.Local(target).Line(" = default;");
+            w.Line("else");
+            using (w.Block())
+            {
+                // Reference-like inner values are read into a nullable local (the read helpers
+                // return nullable references) and handed to Create with the null-forgiving
+                // operator: the wire carried a value, and Create rejects a null at runtime.
+                var innerIsReference = IsReferenceLike(inner);
+                w.Type(TypeName.Global(inner.TypeFullName)).Raw(innerIsReference ? "? " : " ").Local(innerLocal).Line(" = default!;");
+                GenerateReadFieldValue(w, unionHelpers, inner, innerLocal, alloc);
+                w.Local(target).Raw(" = ").Type(TypeName.Global(field.OptionTypeFullName)).Raw(".Create(").Local(innerLocal).Raw(innerIsReference ? "!" : "").Line(");");
+            }
+
+            return;
+        }
 
         // Collection fields own their MessagePack nil handling end-to-end (EmitReadCollectionBody
         // does its own TryReadNil), so they are read directly regardless of the field's nullability:
@@ -2896,6 +2982,10 @@ public sealed partial class AkkaSerializerGenerator
 
     private static string DefaultValue(FieldInfo field)
     {
+        // default(Option<T>) is None.
+        if (field.IsOption)
+            return "default";
+
         if (field.IsNullable)
             return "null";
 
@@ -2927,6 +3017,10 @@ public sealed partial class AkkaSerializerGenerator
 
     private static bool IsReferenceLike(FieldInfo field)
     {
+        // Akka.Util.Option<T> is a struct whatever T is; the emitters handle the inner T themselves.
+        if (field.IsOption)
+            return false;
+
         // ImmutableArray<T> is a collection kind but a VALUE type (struct): a required field is
         // handled like any other non-nullable struct kind (Guid, DateTime, ...) below -- only the
         // "has this field index been seen" guard applies, never a "target is null" check (which
