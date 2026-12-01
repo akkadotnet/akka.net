@@ -1019,7 +1019,7 @@ namespace Akka.Remote.Artery
             // below; any (should never happen) control-classified frame on that same connection,
             // and everything on every Control/Large connection, still flows through them unchanged.
             var processingStage = new ArteryInboundProcessingStage(
-                _settings.MaximumFrameSize, _settings.MaximumLargeFrameSize, System.Serialization, System.Scheduler,
+                _settings.MaximumFrameSize, _settings.MaximumLargeFrameSize, () => System.Serialization, System.Scheduler,
                 _settings.InboundLanes, _settings.InboundLaneBufferSize, _inboundContext!, DispatchOrdinaryMessage,
                 _onInboundLanesInitialized, _testState);
 
@@ -2231,7 +2231,7 @@ namespace Akka.Remote.Artery
                         timeProvider: System.Scheduler);
 
                     var encodeStage = new ArteryBatchEncodeStage(
-                        System.Serialization, _localUniqueAddress.Uid, OrdinaryEncodeBatchMaxFrames,
+                        () => System.Serialization, _localUniqueAddress.Uid, OrdinaryEncodeBatchMaxFrames,
                         LaneWriteBatchMaxBytes, _laneEncodeBufferPools![i],
                         held => CarryOverHeldEnvelopes(remoteAddress, association, lane, held), DefaultAddress);
 
@@ -2490,11 +2490,11 @@ namespace Akka.Remote.Artery
             // ArteryBatchEncodeStage); control and large streams encode one frame per element.
             var encodeStage = streamId == ArteryStreamId.Ordinary
                 ? (IGraph<FlowShape<IOutboundEnvelope, ReadOnlySequence<byte>>, NotUsed>)new ArteryBatchEncodeStage(
-                    System.Serialization, _localUniqueAddress.Uid, OrdinaryEncodeBatchMaxFrames,
+                    () => System.Serialization, _localUniqueAddress.Uid, OrdinaryEncodeBatchMaxFrames,
                     LaneWriteBatchMaxBytes, _encodeBufferPool,
                     held => CarryOverHeldEnvelopes(remoteAddress, association, 0, held), DefaultAddress)
                 : new ArteryEncodeStage(
-                    System.Serialization, _localUniqueAddress.Uid, DefaultAddress,
+                    () => System.Serialization, _localUniqueAddress.Uid, DefaultAddress,
                     isLargeStream ? _largeEncodeBufferPool : _encodeBufferPool);
 
             var source = streamId == ArteryStreamId.Ordinary
