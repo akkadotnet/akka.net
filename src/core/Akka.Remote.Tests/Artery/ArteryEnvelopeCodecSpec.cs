@@ -757,11 +757,90 @@ namespace Akka.Remote.Tests.Artery
             Assert.Equal(literal, sender);
         }
 
+        /// <summary>
+        /// A literal that does not fit in what is left of the writer's buffer is written in two steps, growing the
+        /// buffer as needed. The initial rent normally covers every literal, so these cases shrink it to the writer's
+        /// 64-byte minimum with an out-of-contract negative size hint and a pool that rents exactly what is asked.
+        /// The reserved prefix takes 52 of those bytes, leaving 12 for the literals.
+        /// </summary>
+        [Theory(DisplayName = "Should_write_the_same_wire_bytes_When_a_literal_outgrows_the_rented_buffer")]
+        // Nothing precedes the literal: its length prefix fits, and its text is one byte too long.
+        [InlineData("sender", 0, 11)]
+        [InlineData("recipient", 0, 11)]
+        [InlineData("recipient-utf8", 0, 11)]
+        [InlineData("manifest", 0, 11)]
+        // A preceding 9-byte or 10-byte sender leaves 1 or 0 bytes: not even the length prefix fits.
+        [InlineData("recipient", 9, 11)]
+        [InlineData("recipient-utf8", 9, 11)]
+        [InlineData("manifest", 9, 11)]
+        [InlineData("recipient", 10, 11)]
+        [InlineData("recipient-utf8", 10, 11)]
+        [InlineData("manifest", 10, 11)]
+        // The buffer grows for the length prefix and again for the text.
+        [InlineData("recipient", 10, 600)]
+        [InlineData("recipient-utf8", 10, 600)]
+        [InlineData("manifest", 10, 600)]
+        public void Should_write_the_same_wire_bytes_When_a_literal_outgrows_the_rented_buffer(
+            string kind, int precedingByteCount, int literalByteCount)
+        {
+            // Two-byte characters, plus an ASCII one for odd sizes, so the char and byte counts differ.
+            var literal = new string('Ω', literalByteCount / 2) + (literalByteCount % 2 == 0 ? string.Empty : "a");
+            Assert.Equal(literalByteCount, Encoding.UTF8.GetByteCount(literal));
+
+            var preceding = precedingByteCount == 0 ? null : new string('s', precedingByteCount);
+            var sender = kind == "sender" ? literal : preceding;
+            var recipient = kind is "recipient" or "recipient-utf8" ? literal : null;
+            var recipientUtf8 = kind == "recipient-utf8" ? Encoding.UTF8.GetBytes(literal) : null;
+            var manifest = kind == "manifest" ? literal : "m";
+
+            // With an accurate hint the initial rent holds the whole frame.
+            var (fitting, fittingPool) = EncodeWith(sizeHint: 1);
+            Assert.Equal(1, fittingPool.Rents);
+
+            // With the negative hint it holds everything before the literal, but not the literal.
+            var (outgrown, outgrownPool) = EncodeWith(sizeHint: -1024);
+            var literalStart = ArteryEnvelopeHeader.FrameLengthFieldLength + ArteryEnvelopeHeader.HeaderLength
+                + (preceding is null ? 0 : ArteryEnvelopeHeader.LiteralLengthPrefixSize + precedingByteCount);
+            var literalEnd = literalStart + ArteryEnvelopeHeader.LiteralLengthPrefixSize + literalByteCount;
+            Assert.InRange(outgrownPool.FirstRentLength, literalStart, literalEnd - 1);
+
+            Assert.Equal(fitting, outgrown);
+
+            var decoded = ArteryEnvelopeCodec.Decode(
+                new ReadOnlySequence<byte>(outgrown).Slice(ArteryEnvelopeHeader.FrameLengthFieldLength));
+            Assert.True(decoded.TryGetSenderPath(out var decodedSender));
+            Assert.Equal(sender, decodedSender);
+            Assert.True(decoded.TryGetRecipientPath(out var decodedRecipient));
+            Assert.Equal(recipient, decodedRecipient);
+            Assert.True(decoded.TryGetManifest(out var decodedManifest));
+            Assert.Equal(manifest, decodedManifest);
+            Assert.Equal(new byte[] { 0x42 }, decoded.Payload.ToArray());
+
+            (byte[] Frame, TrackingArrayPool Pool) EncodeWith(int sizeHint)
+            {
+                var pool = new TrackingArrayPool();
+                var serializer = new ContextCheckingSerializer((ExtendedActorSystem)Sys, false, manifest, sizeHint);
+                Sys.Serialization.AddSerializer("outgrown-literal", serializer);
+                Sys.Serialization.AddSerializationMap(typeof(ContextMessage), serializer);
+
+                byte[] frame;
+                using (var writer = ArteryEnvelopeCodec.Encode(Sys.Serialization, 42L, sender, recipient,
+                    new ContextMessage(), pool, recipientPathUtf8: recipientUtf8))
+                {
+                    frame = writer.WrittenSpan.ToArray();
+                }
+
+                Assert.Equal(pool.Rents, pool.Returns);
+                return (frame, pool);
+            }
+        }
+
         private sealed class ContextMessage
         {
         }
 
-        private sealed class ContextCheckingSerializer(ExtendedActorSystem system, bool fail, string manifest = "ctx") : SerializerV2(system)
+        private sealed class ContextCheckingSerializer(
+            ExtendedActorSystem system, bool fail, string manifest = "ctx", int sizeHint = 1) : SerializerV2(system)
         {
             public override int Identifier => 987654;
             public InvalidOperationException Failure { get; } = new("serializer failed after writing");
@@ -775,7 +854,7 @@ namespace Akka.Remote.Tests.Artery
             public override int SizeHint(object obj)
             {
                 Assert.Same(system.Provider.SerializationInformation, Akka.Serialization.Serialization.GetCurrentTransportInformation());
-                return 1;
+                return sizeHint;
             }
 
             public override int Serialize(object obj, IBufferWriter<byte> writer)
@@ -795,10 +874,12 @@ namespace Akka.Remote.Tests.Artery
         {
             public int Rents { get; private set; }
             public int Returns { get; private set; }
+            public int FirstRentLength { get; private set; }
 
             public override byte[] Rent(int minimumLength)
             {
-                Rents++;
+                if (Rents++ == 0)
+                    FirstRentLength = minimumLength;
                 return new byte[minimumLength];
             }
 
