@@ -811,127 +811,121 @@ Three rules apply, checked at build time:
 
 ### Including a Type You Don't Own
 
-Say your actor receives a `Money` from a NuGet package. You can't add `[AkkaSerializable]` to it,
-because you can't edit the package. You can still send it with a generated serializer. You write a
-small formatter that says how `Money` turns into bytes, and tell the serializer about it. Then
-`Money` works as a message on its own and as a field of your own messages, with one formatter doing
-both jobs.
+Say your actor receives a `Money` from a NuGet package. You can't put `[AkkaSerializable]` on it,
+because you can't edit the package. You can still send it with a generated serializer: write a
+formatter that turns `Money` into bytes, and register it on the serializer. `Money` then works as a
+message on its own and as a field of your own messages.
 
-You don't need any of this in two cases:
+You don't need this in two cases:
 
 * **You own the type.** Put `[AkkaSerializable]` and `[AkkaField]` on it, as in
-  [A Message](#a-message). The generator then writes the encoding for you, and there is no format
-  for you to keep stable by hand.
-* **The external type only appears as a field.** If nobody sends `Money` by itself, register the
-  formatter with `[AkkaSerializerFormatter<Money, MoneyFormatter>]` and skip the include. See
-  [Hand-Written Formatters](#hand-written-formatters). The include is for the case where `Money`
-  is itself the message.
+  [A Message](#a-message). The generator writes the encoding, and you have no byte format to
+  maintain.
+* **The type is only ever a field.** If nobody sends `Money` by itself, register the formatter
+  with `[AkkaSerializerFormatter<Money, MoneyFormatter>]` and skip the include. See
+  [Hand-Written Formatters](#hand-written-formatters).
 
-The steps below use a `Money` class that stands in for the package type. The whole example is
-compiled and tested in `src/core/Akka.Docs.Tests/Serialization`.
+The example below is compiled and tested in `src/core/Akka.Docs.Tests/Serialization`. Its `Money`
+class stands in for the package type.
 
 #### Step 1: The Type You Don't Own
 
-This is the type as the package ships it: a plain class with no Akka attributes, in its own
-namespace.
+A plain class with no Akka attributes, in its own namespace:
 
 [!code-csharp[ExternalType](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=ExternalType)]
 
 #### Step 2: Write a Formatter
 
-A formatter implements [`IAkkaMessagePackFormatter<T>`](#hand-written-formatters): `Write`, `Read`,
-and `SizeOf`. This one writes a map with integer keys, `1` for the amount and `2` for the currency.
-It skips keys it doesn't know and throws when a value it needs is missing.
+A formatter implements [`IAkkaMessagePackFormatter<T>`](#hand-written-formatters). This one writes a
+map with integer keys: `1` for the amount and `2` for the currency. It skips keys it doesn't know
+and throws if a required value is missing.
 
 [!code-csharp[MoneyFormatter](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=Formatter)]
 
-Three choices here are deliberate:
-
-* The decimal travels as its four `int` parts, not as a string. `ToString()` and `Parse` depend on
-  the current culture. The four parts don't, and they keep the decimal's scale, so `1.50m` stays
-  `1.50m`. This is the same encoding the generator uses for its own `decimal` fields.
-* `SizeOf` adds up the same pieces `Write` writes, using
-  [`MessagePackSizes`](#hand-written-formatters). It never guesses.
-* The keys are named constants, so a reader of the code can see they are a contract.
+* The decimal is written as its four `int` parts. `ToString()` and `Parse` depend on the current
+  culture, and the four parts don't. They also keep the decimal's scale, so `1.50m` stays `1.50m`.
+  The generator writes its own `decimal` fields the same way.
+* `SizeOf` adds up what `Write` writes, using [`MessagePackSizes`](#hand-written-formatters).
 
 #### Step 3: Use the Type in Your Own Messages
 
-Nothing special is needed on your own messages. A field of type `Money` uses the formatter because
-the serializer registers it in the next step.
+A field of type `Money` uses the formatter once the serializer registers it in the next step.
 
 [!code-csharp[Invoice](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=Messages)]
 
 #### Step 4: Declare the Serializer
 
-Three attributes on the serializer class do the work:
-
 [!code-csharp[BillingSerializer](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=Serializer)]
 
 * `[AkkaSerializerIncludes<Money>(Manifest = "money-v1")]` makes `Money` a top-level message of this
-  serializer, so you can send it by itself. `Manifest` is required here, because `Money` has no
-  `[AkkaSerializable]` to hold one.
-* `[AkkaSerializerFormatter<Money, MoneyFormatter>]` says `MoneyFormatter` is how `Money` is
-  encoded. The include is only accepted when this attribute names exactly the same type.
-* `[AkkaSerializer<IBillingProtocol>("billing", 120301)]` is the usual serializer declaration.
-  `Invoice` is picked up through the protocol interface.
+  serializer. `Manifest` is required, because `Money` has no `[AkkaSerializable]` to hold one.
+* `[AkkaSerializerFormatter<Money, MoneyFormatter>]` names the formatter. The include is accepted
+  only when the same serializer has this attribute for exactly the same type.
+* `Invoice` is picked up through the protocol interface, as usual.
 
 #### Step 5: Register the Serializer
 
-Registration is the same as for any generated serializer. The generated
-`CreateSerializerDetails` also binds `Money` itself, so the system routes a `Money` to this
-serializer.
+Register it like any generated serializer. The generated `CreateSerializerDetails` also binds
+`Money` itself, so a `Money` is routed to this serializer.
 
 [!code-csharp[Registration](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=Registration)]
 
 With Akka.Hosting, pass `BillingSerializer.CreateSerializerDetails` to `WithCustomSerializer`, as
 in [Registering the Serializer](#registering-the-serializer).
 
-Now `Money` sent on its own travels under the manifest `money-v1`, and its payload is exactly the
-bytes the formatter writes, with no map header around it. An `Invoice` carries the same bytes
-inside its `Total` field.
+A `Money` sent on its own now travels under the manifest `money-v1`, and its payload is exactly the
+bytes the formatter writes, with no map header around them. An `Invoice` carries the same bytes in
+its `Total` field.
 
 #### Rules for Your Formatter
 
-Once a formatter ships, its bytes are in other people's journals and on the wire between nodes of
-different versions. The generator can't check the format for you. These rules keep it safe.
+You own these bytes. Once a version ships, they are in journals and on the wire between nodes of
+different versions, and the generator can't check them for you.
 
-* **The bytes are yours and they are permanent.** After a release, never change what an existing
-  key means, never reuse a key number, and never change how a value is encoded. A reader on another
-  version will decode it wrongly, and it won't know.
-* **Write exactly one MessagePack value.** `Write` must produce a single top-level value, such as
-  one map or one array. Several values in a row throw off the reader that skips over the field,
-  including readers on older versions.
-* **`SizeOf` must be exact, or return `SerializerV2.UnknownSize`.** It has to equal the number of
-  bytes `Write` produces for the same value. A wrong non-negative number breaks the size the
-  serializer reports. If you can't compute the size cheaply, return `UnknownSize`.
-* **Skip keys you don't know.** The `default: reader.Skip()` branch is what lets a newer writer
-  add a field without breaking an older reader. Write it on day one. A reader that doesn't skip
-  can never be upgraded gently.
-* **Fail loudly on a missing required value.** Throw a `SerializationException` that names the
-  key, as the example does. Don't invent a default for a value the sender had to provide.
-* **Use encodings that don't depend on the machine.** No `ToString()`, `DateTime.Parse`, or
-  anything that reads the current culture, time zone, or platform.
+* **Never change what a key means, reuse a key number, or change how a value is encoded** after a
+  release. A reader on another version decodes the bytes wrongly and doesn't notice.
+* **Write exactly one MessagePack value**, such as one map or one array. A reader that skips the
+  field expects one value, and extra values break it.
+* **`SizeOf` must equal the number of bytes `Write` produces**, or return
+  `SerializerV2.UnknownSize` if you can't compute that cheaply. A wrong non-negative value breaks
+  the size the serializer reports.
+* **Skip keys you don't know**, as the `default` branch does. This is what lets a newer writer add
+  a field that an older reader ignores. Include it from the first version.
+* **Throw a `SerializationException` for a missing required value**, naming the key. Don't make up a
+  default.
+* **Don't use anything that depends on the machine**: `ToString()`, `Parse`, the current culture or
+  time zone.
+* **The manifest is required and permanent.** `money-v1` is stored with the bytes and picks the
+  decoder on the receiving side. Changing it makes old payloads unreadable.
 
-**Adding a field later.** Give it a new key, write it in `Write`, and read it in a new `case`. The
-new reader must treat the key as optional, because old payloads don't have it. Old readers skip it.
-For example, a currency-exponent field added as key `3`:
+#### Adding a Field Later
 
-```csharp
-// Write: raise the map header from 2 to 3, then add
-writer.Write(ExponentKey);   // const int ExponentKey = 3;
-writer.Write(value.Exponent);
+Say a package update adds an optional memo to `Money`. Give it a new key (`3`), write it only when
+it is present, and read it in a new `case`. Keys `1` and `2` stay as they are. The new reader treats
+key `3` as optional, because old payloads don't have it. The old reader skips it.
 
-// Read: add a case. Keys 1 and 2 stay required; key 3 does not.
-case ExponentKey:
-    exponent = reader.ReadInt32();
-    break;
-```
+[!code-csharp[MoneyFormatterV2](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=MoneyFormatterV2)]
 
-`SizeOf` has to add the new pieces too, and the map header size changes with the count.
+`FormatterEvolutionSpec` checks both directions: the old formatter reads bytes written by the new
+one and ignores the memo, and the new formatter reads bytes written by the old one and gets no
+memo.
 
-**The manifest is required and permanent.** `money-v1` is how the receiving side knows which
-decoder to run. It is stored with the bytes. Changing it later means old payloads can no longer be
-read. Leaving `Manifest` off the include is **AKKASG006**, and the message names the type.
+#### Base Classes and Subclasses
+
+A formatter receives the actual object, not just the declared type. If the package type isn't sealed,
+the formatter can look at the runtime type and handle subclasses itself. Write a tag that says which
+type it was, then the fields, and have `Read` build the matching type.
+
+[!code-csharp[ExternalHierarchy](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=ExternalHierarchy)]
+
+[!code-csharp[HierarchyFormatter](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=HierarchyFormatter)]
+
+Two things to know:
+
+* A formatter that ignores subclasses still accepts them. It writes only the base type's fields, and
+  the receiver gets a plain base object. The subclass's own fields are lost, and nothing warns you.
+* So refuse a subclass the formatter doesn't know. `TagOf` above throws a `SerializationException`
+  from both `Write` and `SizeOf`. `Read` does the same for a tag it doesn't recognize.
 
 #### Errors You Can Hit
 
@@ -945,22 +939,13 @@ read. Leaving `Manifest` off the include is **AKKASG006**, and the message names
 
 #### What Is Not Supported
 
-* **Generic types.** A formatter target such as `Box<int>` is rejected with **AKKASG011**: the
-  target must be a plain named type, not generic and not an array.
-* **Subclasses don't get their own handling.** The serializer matches by type, so an instance of a
-  subclass of `Money` is written by `MoneyFormatter` as a `Money`. The subclass's own state is
-  dropped without an error, and the receiver gets a plain `Money`. If the package type isn't
-  sealed, send the exact type or make your formatter handle the subclasses it cares about. Nothing
-  in the build warns you.
-* **`null` as a message.** Akka.NET never sends a null message to your serializer, and the formatter
-  never sees `null`. For a nullable field (`Money?`), the generator writes MessagePack `nil` itself
-  and calls the formatter only for a value that is there.
+* **Generic types.** A formatter target such as `Box<int>` fails with **AKKASG011**: the target must
+  be a plain named type, not generic and not an array.
+* **`null` as a message.** Akka.NET doesn't send a null message to your serializer, and the formatter
+  never sees `null`. For a nullable field (`Money?`), the generator writes `nil` itself and calls the
+  formatter only when there is a value.
 * **Value types, abstract classes and interfaces** are accepted as the target. The formatter then
-  writes and reads every value of that type, including every implementation, so it has to cope
-  with all of them.
-
-Inferring a schema for a type you don't own is not something the generator does. That is why
-you write the formatter.
+  handles every value of that type, including every implementation.
 
 ## Closed Generic Registrations
 
