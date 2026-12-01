@@ -1705,7 +1705,10 @@ public sealed partial class AkkaSerializerGenerator
         UInt64,
         Single,
         Char,
-        TimeSpan
+        TimeSpan,
+        IImmutableList,
+        IImmutableSet,
+        IImmutableDictionary
     }
 
     /// <summary>

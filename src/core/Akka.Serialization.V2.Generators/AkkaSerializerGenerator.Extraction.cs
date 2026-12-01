@@ -1533,7 +1533,7 @@ public sealed partial class AkkaSerializerGenerator
     }
 
     /// <summary>
-    /// Maps the ten natively-supported collection shapes to their collection <see cref="FieldKind"/>,
+    /// Maps the thirteen natively-supported collection shapes to their collection <see cref="FieldKind"/>,
     /// recursively mapping element/key/value types so collections compose. Single-type-argument shapes
     /// (<c>T[]</c>, <c>List&lt;T&gt;</c>, <c>IReadOnlyList&lt;T&gt;</c>, <c>IReadOnlyCollection&lt;T&gt;</c>,
     /// <c>ImmutableArray&lt;T&gt;</c>, <c>ImmutableList&lt;T&gt;</c>, <c>ImmutableHashSet&lt;T&gt;</c>) and
@@ -1628,6 +1628,18 @@ public sealed partial class AkkaSerializerGenerator
             return true;
         }
 
+        if (knownTypes.ImmutableListInterfaceOfT != null && SymbolEqualityComparer.Default.Equals(definition, knownTypes.ImmutableListInterfaceOfT))
+        {
+            kind = FieldKind.IImmutableList;
+            return true;
+        }
+
+        if (knownTypes.ImmutableSetInterfaceOfT != null && SymbolEqualityComparer.Default.Equals(definition, knownTypes.ImmutableSetInterfaceOfT))
+        {
+            kind = FieldKind.IImmutableSet;
+            return true;
+        }
+
         kind = default;
         return false;
     }
@@ -1650,6 +1662,12 @@ public sealed partial class AkkaSerializerGenerator
         if (knownTypes.ImmutableDictionaryOfKeyValue != null && SymbolEqualityComparer.Default.Equals(definition, knownTypes.ImmutableDictionaryOfKeyValue))
         {
             kind = FieldKind.ImmutableDictionary;
+            return true;
+        }
+
+        if (knownTypes.ImmutableDictionaryInterfaceOfKeyValue != null && SymbolEqualityComparer.Default.Equals(definition, knownTypes.ImmutableDictionaryInterfaceOfKeyValue))
+        {
+            kind = FieldKind.IImmutableDictionary;
             return true;
         }
 
@@ -1845,6 +1863,9 @@ public sealed partial class AkkaSerializerGenerator
             ImmutableListOfT = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableList`1");
             ImmutableHashSetOfT = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableHashSet`1");
             ImmutableDictionaryOfKeyValue = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableDictionary`2");
+            ImmutableListInterfaceOfT = compilation.GetTypeByMetadataName("System.Collections.Immutable.IImmutableList`1");
+            ImmutableSetInterfaceOfT = compilation.GetTypeByMetadataName("System.Collections.Immutable.IImmutableSet`1");
+            ImmutableDictionaryInterfaceOfKeyValue = compilation.GetTypeByMetadataName("System.Collections.Immutable.IImmutableDictionary`2");
         }
 
         /// <summary>
@@ -1887,6 +1908,9 @@ public sealed partial class AkkaSerializerGenerator
         public INamedTypeSymbol? ImmutableListOfT { get; }
         public INamedTypeSymbol? ImmutableHashSetOfT { get; }
         public INamedTypeSymbol? ImmutableDictionaryOfKeyValue { get; }
+        public INamedTypeSymbol? ImmutableListInterfaceOfT { get; }
+        public INamedTypeSymbol? ImmutableSetInterfaceOfT { get; }
+        public INamedTypeSymbol? ImmutableDictionaryInterfaceOfKeyValue { get; }
 
         public static KnownTypes From(Compilation compilation)
         {
