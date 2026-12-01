@@ -127,9 +127,6 @@ namespace Akka.Serialization
             }
         }
 
-        /// <summary>INTERNAL API. The length of the rented backing array (0 once spent).</summary>
-        internal int BufferLength => _buffer?.Length ?? 0;
-
         /// <summary>A read-only view over the bytes written so far.</summary>
         public ReadOnlySpan<byte> WrittenSpan
         {

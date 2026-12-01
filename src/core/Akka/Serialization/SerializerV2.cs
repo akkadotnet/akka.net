@@ -6,7 +6,6 @@
 //-----------------------------------------------------------------------
 
 #nullable enable
-using System;
 using System.Buffers;
 using System.Text;
 using Akka.Actor;
@@ -72,61 +71,16 @@ namespace Akka.Serialization
         }
 
         /// <summary>
-        /// Largest backing buffer a thread keeps parked between <see cref="ToBinary"/> calls. A writer that
-        /// grew past this serializing one big message is returned to the pool instead of being retained, so a
-        /// single large payload cannot pin a large buffer to a thread for the life of the process. 64 KB
-        /// covers typical actor messages; anything larger is rare enough that re-renting is cheap by comparison.
-        /// </summary>
-        private const int MaxRetainedBufferLength = 64 * 1024;
-
-        // One reusable writer per thread. The slot is emptied while a call is using the writer, so a nested
-        // ToBinary on the same thread (a serializer embedding another serializer's output) finds the slot empty
-        // and builds its own writer rather than corrupting the outer one's bytes.
-        [ThreadStatic]
-        private static PooledPayloadWriter? _threadWriter;
-
-        /// <summary>
         /// Serializes the given object into a byte array for compatibility boundaries.
         /// </summary>
         /// <remarks>
-        /// In steady state the only allocation is the returned array: the bytes are written into a per-thread
-        /// pooled writer and then copied out exactly sized.
+        /// Writes into a pooled buffer and copies out an exact-size array.
         /// </remarks>
         public override byte[] ToBinary(object obj)
         {
-            var writer = _threadWriter;
-            _threadWriter = null;
-            writer ??= new PooledPayloadWriter();
-
-            try
-            {
-                Serialize(obj, writer);
-
-                var written = writer.WrittenSpan;
-                if (written.Length == 0)
-                    return Array.Empty<byte>();
-
-                var result = GC.AllocateUninitializedArray<byte>(written.Length);
-                written.CopyTo(result);
-                return result;
-            }
-            finally
-            {
-                // Runs on success and on throw, so a failed call never leaks partial bytes into the next one.
-                var bufferLength = writer.BufferLength;
-                if (bufferLength == 0 || bufferLength > MaxRetainedBufferLength || _threadWriter is not null)
-                {
-                    // Spent (a serializer detached or disposed it, where Reset would throw and mask the
-                    // original exception), oversized, or a nested call already parked its writer: give this
-                    // one back to the pool. Dispose is a no-op on a spent writer.
-                    writer.Dispose();
-                }
-                else
-                {
-                    writer.Reset();
-                    _threadWriter = writer;
-                }
-            }
+            using var writer = new PooledPayloadWriter();
+            Serialize(obj, writer);
+            return writer.WrittenSpan.ToArray();
         }
 
         /// <summary>
