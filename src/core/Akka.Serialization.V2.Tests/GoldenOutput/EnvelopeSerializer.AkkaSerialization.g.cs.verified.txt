@@ -84,17 +84,13 @@ public sealed partial class EnvelopeSerializer
         if (manifest.IsSingleSegment)
         {
             var manifestBytes = manifest.FirstSpan;
+            var reader = new global::MessagePack.MessagePackReader(bytes);
             switch (manifestBytes.Length)
             {
                 case 11:
-                {
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[]  { 101, 110, 118, 101, 108, 111, 112, 101, 45, 118, 49 }))
-                    {
-                        var reader = new global::MessagePack.MessagePackReader(bytes);
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "envelope-v1"u8))
                         return ReadEnvelope_7bca714b00b3d3cd(ref reader);
-                    }
                     break;
-                }
             }
         }
         return base.Deserialize(bytes, manifest);

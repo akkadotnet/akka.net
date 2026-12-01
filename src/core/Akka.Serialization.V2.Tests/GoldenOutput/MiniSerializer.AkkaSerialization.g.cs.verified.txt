@@ -84,17 +84,13 @@ internal sealed partial class MiniSerializer
         if (manifest.IsSingleSegment)
         {
             var manifestBytes = manifest.FirstSpan;
+            var reader = new global::MessagePack.MessagePackReader(bytes);
             switch (manifestBytes.Length)
             {
                 case 7:
-                {
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[]  { 109, 105, 110, 105, 45, 118, 49 }))
-                    {
-                        var reader = new global::MessagePack.MessagePackReader(bytes);
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "mini-v1"u8))
                         return ReadMiniMessage_3541da1b354a69dd(ref reader);
-                    }
                     break;
-                }
             }
         }
         return base.Deserialize(bytes, manifest);

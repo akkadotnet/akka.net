@@ -94,31 +94,26 @@ public sealed partial class ScalarGoldenSerializer
         if (manifest.IsSingleSegment)
         {
             var manifestBytes = manifest.FirstSpan;
+            var reader = new global::MessagePack.MessagePackReader(bytes);
             switch (manifestBytes.Length)
             {
                 case 11:
-                {
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[]  { 114, 101, 113, 117, 105, 114, 101, 100, 45, 118, 49 }))
+                    switch (manifestBytes[0])
                     {
-                        var reader = new global::MessagePack.MessagePackReader(bytes);
-                        return ReadRequired_16ad6097acd319fa(ref reader);
-                    }
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[]  { 111, 112, 116, 105, 111, 110, 97, 108, 45, 118, 49 }))
-                    {
-                        var reader = new global::MessagePack.MessagePackReader(bytes);
-                        return ReadOptional_6961f19ed33b9c1d(ref reader);
+                        case 111:
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "optional-v1"u8))
+                                return ReadOptional_6961f19ed33b9c1d(ref reader);
+                            break;
+                        case 114:
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "required-v1"u8))
+                                return ReadRequired_16ad6097acd319fa(ref reader);
+                            break;
                     }
                     break;
-                }
                 case 12:
-                {
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[]  { 112, 111, 115, 105, 116, 105, 111, 110, 115, 45, 118, 49 }))
-                    {
-                        var reader = new global::MessagePack.MessagePackReader(bytes);
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "positions-v1"u8))
                         return ReadPositions_070ce42b774b53ba(ref reader);
-                    }
                     break;
-                }
             }
         }
         return base.Deserialize(bytes, manifest);

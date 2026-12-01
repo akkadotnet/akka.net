@@ -82,17 +82,13 @@ public sealed partial class RootSerializer
         if (manifest.IsSingleSegment)
         {
             var manifestBytes = manifest.FirstSpan;
+            var reader = new global::MessagePack.MessagePackReader(bytes);
             switch (manifestBytes.Length)
             {
                 case 7:
-                {
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[]  { 114, 111, 111, 116, 45, 118, 49 }))
-                    {
-                        var reader = new global::MessagePack.MessagePackReader(bytes);
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "root-v1"u8))
                         return ReadRootMessage_bb5579f28219a839(ref reader);
-                    }
                     break;
-                }
             }
         }
         return base.Deserialize(bytes, manifest);

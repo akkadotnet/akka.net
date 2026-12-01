@@ -75,17 +75,13 @@ public sealed partial class FormatterPositionsSerializer
         if (manifest.IsSingleSegment)
         {
             var manifestBytes = manifest.FirstSpan;
+            var reader = new global::MessagePack.MessagePackReader(bytes);
             switch (manifestBytes.Length)
             {
                 case 12:
-                {
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[]  { 112, 111, 115, 105, 116, 105, 111, 110, 115, 45, 118, 49 }))
-                    {
-                        var reader = new global::MessagePack.MessagePackReader(bytes);
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "positions-v1"u8))
                         return ReadPositions_e67b34a2915bc257(ref reader);
-                    }
                     break;
-                }
             }
         }
         return base.Deserialize(bytes, manifest);

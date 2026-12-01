@@ -1,3 +1,10 @@
+//-----------------------------------------------------------------------
+// <copyright file="GeneratedUtf8ManifestSpec.cs" company="Akka.NET Project">
+//     Copyright (C) 2009-2022 Lightbend Inc. <http://www.lightbend.com>
+//     Copyright (C) 2013-2026 .NET Foundation <https://github.com/akkadotnet/akka.net>
+// </copyright>
+//-----------------------------------------------------------------------
+
 #nullable enable
 using System;
 using System.Buffers;
@@ -44,6 +51,19 @@ public sealed class GeneratedUtf8ManifestSpec : IAsyncLifetime
         }
 
         _serializer.Deserialize(payload, sequence).Should().Be(input);
+    }
+
+    [Fact(DisplayName = "A first segment that equals a declared manifest should not dispatch when more follows")]
+    public void Declared_manifest_in_the_first_segment_should_not_dispatch()
+    {
+        var first = new Segment(Encoding.UTF8.GetBytes("更新-✓"));
+        var last = first.Append(Encoding.UTF8.GetBytes("2"));
+        var manifest = new ReadOnlySequence<byte>(first, 0, last, last.Memory.Length);
+        var payload = new ReadOnlySequence<byte>(_serializer.ToBinary(new Utf8Unicode(42)));
+
+        Action deserialize = () => _serializer.Deserialize(payload, manifest);
+        deserialize.Should().Throw<SerializationException>()
+            .WithMessage("*Unknown generated serializer manifest [更新-✓2]*");
     }
 
     [Fact(DisplayName = "Malformed UTF8 should retain replacement fallback and unsafe UTF16 manifests must not alias another dispatch")]
@@ -129,15 +149,110 @@ public sealed class GeneratedUtf8ManifestSpec : IAsyncLifetime
         unsealed.GeneratedSources.Values.Single().Should().NotContain("ReadOnlySequence<byte> manifest)");
     }
 
-    [Fact(DisplayName = "Crowded length groups and overlong manifests should stay on bounded fallback")]
-    public void Large_closed_sets_should_not_generate_linear_dispatch()
+    [Fact(DisplayName = "A malformed UTF16 manifest without a valid twin should dispatch like the string overload")]
+    public void Malformed_utf16_manifest_without_a_twin_should_keep_string_dispatch()
+    {
+        var serializer = Load(Source + """
+            [AkkaSerializable(Manifest = "lone-\uD800")]
+            public sealed record Lone([property: AkkaField(1)] int Value) : IProtocol;
+            """);
+        var payload = Payload(serializer, "Lone");
+
+        // The string overload knows the literal, but no UTF-8 bytes decode to it: its own replacement encoding
+        // decodes to a manifest that nobody declared.
+        serializer.Deserialize(payload, "lone-\uD800").GetType().Name.Should().Be("Lone");
+        var replaced = Encoding.UTF8.GetBytes("lone-\uD800");
+        Outcome(serializer, payload, replaced).Should().Contain("Unknown generated serializer manifest [lone-\uFFFD]");
+        ShouldMatchStringOverload(serializer, payload, replaced);
+        ShouldMatchStringOverload(serializer, payload, Encoding.UTF8.GetBytes("lone-").Concat(new byte[] { 0xed, 0xa0, 0x80 }).ToArray());
+        ShouldMatchStringOverload(serializer, payload, Encoding.UTF8.GetBytes("lone-").Concat(new byte[] { 0xff }).ToArray());
+    }
+
+    [Fact(DisplayName = "Crowded length groups should dispatch like the string overload")]
+    public void Crowded_length_groups_should_dispatch_like_the_string_overload()
+    {
+        // No single byte position separates m000 to m039, and the two-byte character puts bytes above 127 in the switch.
+        var manifests = Enumerable.Range(0, 40).Select(i => $"m{i:000}").Append("mé0").ToArray();
+        var serializer = Load(Source + string.Concat(manifests.Select((manifest, i) =>
+            $"\n[AkkaSerializable(Manifest = \"{manifest}\")] public sealed record M{i}([property: AkkaField(1)] int Value) : IProtocol;")));
+        var payload = Payload(serializer, "M0");
+
+        for (var i = 0; i < manifests.Length; i++)
+            Outcome(serializer, payload, Encoding.UTF8.GetBytes(manifests[i])).Should().StartWith($"M{i} ");
+
+        // Every one-byte change to a declared manifest: other declared manifests, unknown ones and malformed UTF-8.
+        foreach (var manifest in new[] { "m017", "mé0" })
+        {
+            var original = Encoding.UTF8.GetBytes(manifest);
+            for (var position = 0; position < original.Length; position++)
+            {
+                for (var value = 0; value <= byte.MaxValue; value++)
+                {
+                    var changed = (byte[])original.Clone();
+                    changed[position] = (byte)value;
+                    ShouldMatchStringOverload(serializer, payload, changed);
+                }
+            }
+        }
+    }
+
+    [Fact(DisplayName = "Overlong manifests should keep string dispatch")]
+    public void Overlong_manifests_should_keep_string_dispatch()
     {
         var source = Source.Replace("[AkkaSerializable(Manifest = \"sample\")]", "[AkkaSerializable(Manifest = \"" + new string('a', 129) + "\")]");
-        source += string.Concat(Enumerable.Range(0, 40).Select(i =>
-            $"\n[AkkaSerializable(Manifest = \"m{i:000}\")] public sealed record M{i}([property: AkkaField(1)] int Value) : IProtocol;"));
         var result = GeneratorTestHarness.Run(source);
         result.AllDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         result.GeneratedSources.Values.Single().Should().NotContain("ReadOnlySequence<byte> manifest)");
+    }
+
+    [Theory(DisplayName = "Closed sets too large for one method should keep string dispatch")]
+    [InlineData(128, true)]
+    [InlineData(129, false)]
+    public void Large_closed_sets_should_keep_string_dispatch(int messages, bool expected)
+    {
+        // Source already declares one message.
+        var result = GeneratorTestHarness.Run(Source + string.Concat(Enumerable.Range(1, messages - 1).Select(i =>
+            $"\n[AkkaSerializable(Manifest = \"m{i}\")] public sealed record M{i}([property: AkkaField(1)] int Value) : IProtocol;")));
+        result.AllDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        result.GeneratedSources.Values.Single().Contains("ReadOnlySequence<byte> manifest)", StringComparison.Ordinal).Should().Be(expected);
+    }
+
+    /// <summary>Generates, compiles and instantiates the sample serializer, failing if it has no byte overload of its own.</summary>
+    private SerializerV2 Load(string source)
+    {
+        var result = GeneratorTestHarness.Run(source);
+        result.AllDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        result.GeneratedSources.Values.Single().Should().Contain("ReadOnlySequence<byte> manifest)");
+        var type = GeneratorTestHarness.EmitAndLoad(result).GetType("Sample.SampleSerializer", throwOnError: true)!;
+        return (SerializerV2)Activator.CreateInstance(type, _system)!;
+    }
+
+    private static ReadOnlySequence<byte> Payload(SerializerV2 serializer, string message)
+    {
+        var type = serializer.GetType().Assembly.GetType("Sample." + message, throwOnError: true)!;
+        return new ReadOnlySequence<byte>(serializer.ToBinary(Activator.CreateInstance(type, 42)!));
+    }
+
+    private static void ShouldMatchStringOverload(SerializerV2 serializer, ReadOnlySequence<byte> payload, byte[] manifest)
+    {
+        Outcome(serializer, payload, manifest).Should().Be(Outcome(() => serializer.Deserialize(payload, Encoding.UTF8.GetString(manifest))));
+    }
+
+    private static string Outcome(SerializerV2 serializer, ReadOnlySequence<byte> payload, byte[] manifest)
+    {
+        return Outcome(() => serializer.Deserialize(payload, new ReadOnlySequence<byte>(manifest)));
+    }
+
+    private static string Outcome(Func<object> deserialize)
+    {
+        try
+        {
+            return deserialize().ToString()!;
+        }
+        catch (SerializationException e)
+        {
+            return e.Message;
+        }
     }
 
     private sealed class Segment : ReadOnlySequenceSegment<byte>

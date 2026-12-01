@@ -1055,26 +1055,21 @@ public sealed partial class AkkaSerializerGenerator
         w.BlankLine();
     }
 
-    // Bounded compile-time constants, not a runtime manifest cache. At most eight candidates
-    // of at most 128 bytes are compared for one length; crowded/long groups use existing dispatch.
+    // Every match below lives in one method, and a JIT-compiled method with hundreds of them gets slower per
+    // call than decoding the manifest. Larger closed sets keep string dispatch.
+    private const int MaxUtf8Candidates = 128;
+
     private static void GenerateUtf8Deserialize(CodeWriter w, ClosedSet messages)
     {
         // A malformed UTF-16 literal can replacement-encode to another, valid manifest.
         // Preserve string decoding for every alias in such a group, not just the invalid literal.
-        var aliases = messages.Members
+        var candidates = messages.Members
             .GroupBy(message => Convert.ToBase64String(Encoding.UTF8.GetBytes(message.Manifest)), StringComparer.Ordinal)
-            .Where(group => group.Count() > 1)
-            .SelectMany(group => group.Select(message => message.Manifest))
-            .ToImmutableHashSet(StringComparer.Ordinal);
-        var groups = messages.Members.GroupBy(message => message.Manifest, StringComparer.Ordinal)
-            .Where(group => group.Count() == 1 && !aliases.Contains(group.Key))
-            .Select(group => (Message: group.Single(), Bytes: SafeUtf8Manifest(group.Key)))
-            .Where(candidate => candidate.Bytes is not null)
-            .GroupBy(candidate => candidate.Bytes!.Length)
-            .Where(group => group.Count() <= 8)
-            .OrderBy(group => group.Key)
+            .Where(group => group.Count() == 1)
+            .Select(group => new Utf8Candidate(group.Single(), SafeUtf8Manifest(group.Single().Manifest)))
+            .Where(candidate => candidate.Bytes.Length != 0)
             .ToArray();
-        if (groups.Length == 0)
+        if (candidates.Length is 0 or > MaxUtf8Candidates)
             return;
 
         w.Line("public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)");
@@ -1084,35 +1079,17 @@ public sealed partial class AkkaSerializerGenerator
             using (w.Block())
             {
                 w.Line("var manifestBytes = manifest.FirstSpan;");
+                // One reader for every match. A reader per match gives the JIT a separate large struct to zero
+                // in the prologue for each one it inlines, on every call.
+                w.Line("var reader = new global::MessagePack.MessagePackReader(bytes);");
                 w.Line("switch (manifestBytes.Length)");
-                using (w.Block())
+                using (var lengths = w.Switch())
                 {
-                    foreach (var group in groups)
+                    foreach (var group in candidates.GroupBy(candidate => candidate.Bytes.Length).OrderBy(group => group.Key))
                     {
-                        w.Raw("case ").Number(group.Key).Line(":");
-                        using (w.Block())
+                        using (lengths.CaseNumber(group.Key))
                         {
-                            foreach (var candidate in group)
-                            {
-                                // stackalloc uses the consumer's existing Span support, without a C# 11
-                                // UTF-8 literal requirement, helper members, static arrays, or heap allocation.
-                                w.Raw("if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, stackalloc byte[] ");
-                                using (w.InlineBraces())
-                                {
-                                    var bytes = candidate.Bytes!;
-                                    for (var i = 0; i < bytes.Length; i++)
-                                    {
-                                        if (i != 0) w.Raw(", ");
-                                        w.Number(bytes[i]);
-                                    }
-                                }
-                                w.Line("))");
-                                using (w.Block())
-                                {
-                                    w.Line("var reader = new global::MessagePack.MessagePackReader(bytes);");
-                                    w.Raw("return Read").Identifier(candidate.Message.MethodName).Line("(ref reader);");
-                                }
-                            }
+                            GenerateUtf8Match(w, group.ToArray());
                             w.Line("break;");
                         }
                     }
@@ -1124,19 +1101,64 @@ public sealed partial class AkkaSerializerGenerator
         w.BlankLine();
     }
 
-    private static byte[]? SafeUtf8Manifest(string manifest)
+    // Candidates all have the same length. Two or more are first split on the byte position that has
+    // the most distinct values, so one lookup compares at most one whole manifest. Distinct byte
+    // strings of equal length differ somewhere, so every split makes the groups smaller.
+    private static void GenerateUtf8Match(CodeWriter w, Utf8Candidate[] candidates)
     {
-        if (manifest.Length == 0 || manifest.Length > 128)
-            return null;
+        if (candidates.Length == 1)
+        {
+            // The compiler embeds a UTF-8 literal in the assembly as static data, so it costs neither a heap
+            // allocation nor a stack copy per call. It needs C# 11, as does the generic [AkkaSerializer<T>].
+            w.Raw("if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, ")
+                .StringLiteral(candidates[0].Message.Manifest).Line("u8))");
+            using (w.Indented())
+                w.Raw("return Read").Identifier(candidates[0].Message.MethodName).Line("(ref reader);");
+            return;
+        }
+
+        var position = Enumerable.Range(0, candidates[0].Bytes.Length)
+            .OrderByDescending(index => candidates.Select(candidate => candidate.Bytes[index]).Distinct().Count())
+            .First();
+        w.Raw("switch (manifestBytes[").Number(position).Line("])");
+        using (var values = w.Switch())
+        {
+            foreach (var group in candidates.GroupBy(candidate => candidate.Bytes[position]).OrderBy(group => group.Key))
+            {
+                using (values.CaseNumber(group.Key))
+                {
+                    GenerateUtf8Match(w, group.ToArray());
+                    w.Line("break;");
+                }
+            }
+        }
+    }
+
+    private readonly struct Utf8Candidate
+    {
+        public Utf8Candidate(ClosedSetMember message, byte[] bytes)
+        {
+            Message = message;
+            Bytes = bytes;
+        }
+
+        public ClosedSetMember Message { get; }
+
+        public byte[] Bytes { get; }
+    }
+
+    // Empty means the manifest keeps string dispatch.
+    private static byte[] SafeUtf8Manifest(string manifest)
+    {
         try
         {
             var bytes = new UTF8Encoding(false, true).GetBytes(manifest);
-            return bytes.Length <= 128 ? bytes : null;
+            return bytes.Length <= 128 ? bytes : Array.Empty<byte>();
         }
         catch (EncoderFallbackException)
         {
             // Invalid UTF-16 literals cannot safely be mapped back from replacement-decoded UTF-8.
-            return null;
+            return Array.Empty<byte>();
         }
     }
 
