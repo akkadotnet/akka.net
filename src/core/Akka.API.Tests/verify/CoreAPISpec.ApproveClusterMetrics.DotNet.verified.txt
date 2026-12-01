@@ -217,6 +217,7 @@ namespace Akka.Cluster.Metrics.Collectors
     {
         public DefaultCollector(Akka.Actor.ActorSystem system) { }
         public DefaultCollector(Akka.Actor.Address address) { }
+        public DefaultCollector(Akka.Actor.Address address, double decayFactor) { }
         public void Dispose() { }
         public Akka.Cluster.Metrics.Serialization.NodeMetrics Sample() { }
     }

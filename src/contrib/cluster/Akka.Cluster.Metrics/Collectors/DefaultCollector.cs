@@ -13,6 +13,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
+using Akka.Cluster.Metrics.Configuration;
 using Akka.Cluster.Metrics.Serialization;
 using Akka.Util;
 using Akka.Util.Extensions;
@@ -27,24 +28,68 @@ namespace Akka.Cluster.Metrics.Collectors
     public class DefaultCollector : IMetricsCollector
     {
         private readonly Address _address;
+        private readonly Option<double> _decayFactor;
 
         private readonly Stopwatch _cpuWatch;
         private TimeSpan _lastCpuMeasure;
         private bool _firstSample = true;
         private ImmutableDictionary<int, TimeSpan> _lastCpuTimings = ImmutableDictionary<int, TimeSpan>.Empty;
 
+        /// <summary>
+        /// Creates a collector that reports raw values only, with no moving averages.
+        /// </summary>
         public DefaultCollector(Address address)
+            : this(address, Option<double>.None)
+        {
+        }
+
+        /// <summary>
+        /// Creates a collector that keeps an exponentially weighted moving average for the memory used and the
+        /// CPU usage metrics. Metrics that are already averages or do not change, such as the processor count,
+        /// are not smoothed.
+        /// </summary>
+        /// <param name="address">The address of the node being sampled.</param>
+        /// <param name="decayFactor">
+        /// How quickly the weighting of past samples decays, between 0.0 and 1.0. Derive it from the half-life and
+        /// the sample interval with <see cref="NodeMetrics.Types.EWMA.GetAlpha"/>.
+        /// </param>
+        public DefaultCollector(Address address, double decayFactor)
+            : this(address, Option<double>.Create(ValidateDecayFactor(decayFactor)))
+        {
+        }
+
+        private DefaultCollector(Address address, Option<double> decayFactor)
         {
             _address = address;
+            _decayFactor = decayFactor;
             _cpuWatch = new Stopwatch();
             // Note: We no longer force a GC here because GC.Collect() can be slow in
             // containerized environments. Instead, GetAvailableMemoryBytes() checks
             // GCMemoryInfo.Index and falls back to process.WorkingSet64 if no GC has occurred.
         }
         
-        public DefaultCollector(ActorSystem system) 
-            : this(Cluster.Get(system).SelfAddress)
+        /// <summary>
+        /// Creates a collector for the system's cluster address. The decay factor is derived from
+        /// <c>akka.cluster.metrics.collector.moving-average-half-life</c> and <c>sample-interval</c>.
+        /// This is the constructor the metrics extension calls.
+        /// </summary>
+        public DefaultCollector(ActorSystem system)
+            : this(Cluster.Get(system).SelfAddress, DecayFactorFor(system))
         {
+        }
+
+        private static double DecayFactorFor(ActorSystem system)
+        {
+            var settings = ClusterMetricsSettings.Create(system.Settings.Config.WithFallback(ClusterMetrics.DefaultConfig()));
+            return NodeMetrics.Types.EWMA.GetAlpha(settings.CollectorMovingAverageHalfLife, settings.CollectorSampleInterval);
+        }
+
+        private static double ValidateDecayFactor(double decayFactor)
+        {
+            if (decayFactor is < 0 or > 1 || double.IsNaN(decayFactor))
+                throw new ArgumentOutOfRangeException(nameof(decayFactor), decayFactor, "decayFactor must be between 0.0 and 1.0");
+
+            return decayFactor;
         }
 
         
@@ -63,7 +108,7 @@ namespace Akka.Cluster.Metrics.Collectors
 
                 // Get memory used - managed heap size with fallbacks for known .NET runtime bugs
                 var memoryUsedValue = GetMemoryUsedBytes(process);
-                var totalMemory = NodeMetrics.Types.Metric.Create(StandardMetrics.MemoryUsed, memoryUsedValue);
+                var totalMemory = NodeMetrics.Types.Metric.Create(StandardMetrics.MemoryUsed, memoryUsedValue, _decayFactor);
                 if (totalMemory.HasValue)
                     metrics.Add(totalMemory.Value);
 
@@ -95,12 +140,12 @@ namespace Akka.Cluster.Metrics.Collectors
                 var (processCpuUsage, totalCpuUsage) = GetCpuUsages(process.Id);
                 
                 // CPU % by process
-                var cpuUsage = NodeMetrics.Types.Metric.Create(StandardMetrics.CpuProcessUsage, processCpuUsage);
+                var cpuUsage = NodeMetrics.Types.Metric.Create(StandardMetrics.CpuProcessUsage, processCpuUsage, _decayFactor);
                 if(cpuUsage.HasValue)
                     metrics.Add(cpuUsage.Value);
                 
                 // CPU % by all processes that are used for overall CPU capacity calculation
-                var totalCpu = NodeMetrics.Types.Metric.Create(StandardMetrics.CpuTotalUsage, totalCpuUsage);
+                var totalCpu = NodeMetrics.Types.Metric.Create(StandardMetrics.CpuTotalUsage, totalCpuUsage, _decayFactor);
                 if(totalCpu.HasValue)
                     metrics.Add(totalCpu.Value);
             
