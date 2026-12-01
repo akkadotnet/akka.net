@@ -1428,7 +1428,8 @@ public sealed partial class AkkaSerializerGenerator
             string foreignAssemblyName = "",
             bool suggestsEnvelopeOrUnion = false,
             bool isGenericConstruction = false,
-            FormatterInfo? formatter = null)
+            FormatterInfo? formatter = null,
+            string actorRefDeclaredTypeName = "")
         {
             Kind = kind;
             Key = key;
@@ -1441,6 +1442,7 @@ public sealed partial class AkkaSerializerGenerator
             SuggestsEnvelopeOrUnion = suggestsEnvelopeOrUnion;
             IsGenericConstruction = isGenericConstruction;
             Formatter = formatter;
+            _actorRefDeclaredTypeName = actorRefDeclaredTypeName;
         }
 
         public FieldKind Kind { get; }
@@ -1528,15 +1530,29 @@ public sealed partial class AkkaSerializerGenerator
         /// </summary>
         public FormatterInfo? Formatter { get; }
 
+        /// <summary>
+        /// For <see cref="FieldKind.ActorRef"/>: the fully-qualified name of the declared type when it is
+        /// an interface or abstract class assignable to <c>IActorRef</c> (for example
+        /// <c>IInternalActorRef</c>); empty for the exact <c>IActorRef</c>, which keeps its original
+        /// emission. The write side is identical either way; the read side converts the resolved ref to
+        /// this type. For <see cref="FieldKind.Unsupported"/>: non-empty marks a concrete class assignable
+        /// to <c>IActorRef</c> (rejected, see AKKASG003), and carries that class's name. Empty for every
+        /// other kind.
+        /// </summary>
+        public string ActorRefDeclaredTypeName => _actorRefDeclaredTypeName ?? string.Empty;
+
+        // A default(TypeMapping) skips the constructor, so the property guards against null.
+        private readonly string? _actorRefDeclaredTypeName;
+
         public TypeMapping WithKey(TypeKey key)
-            => new(Kind, key, IsValueType, DeclaredTypeName, IsNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter);
+            => new(Kind, key, IsValueType, DeclaredTypeName, IsNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, ActorRefDeclaredTypeName);
 
         public TypeMapping AsCollectionElement(string declaredTypeName, bool isNullable)
-            => new(Kind, Key, IsValueType, declaredTypeName, isNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter);
+            => new(Kind, Key, IsValueType, declaredTypeName, isNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, ActorRefDeclaredTypeName);
 
         /// <summary>Replaces the child mappings of a collection kind, keeping everything else.</summary>
         public TypeMapping WithTypeArguments(ImmutableArray<TypeMapping> typeArguments)
-            => new(Kind, Key, IsValueType, DeclaredTypeName, IsNullable, typeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter);
+            => new(Kind, Key, IsValueType, DeclaredTypeName, IsNullable, typeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, ActorRefDeclaredTypeName);
 
         // Explicit IEquatable implementation: the compiler-provided struct equality would compare
         // the TypeArguments ImmutableArray by underlying-array REFERENCE, breaking value equality
@@ -1553,6 +1569,7 @@ public sealed partial class AkkaSerializerGenerator
                 && SuggestsEnvelopeOrUnion == other.SuggestsEnvelopeOrUnion
                 && IsGenericConstruction == other.IsGenericConstruction
                 && Equals(Formatter, other.Formatter)
+                && string.Equals(ActorRefDeclaredTypeName, other.ActorRefDeclaredTypeName, StringComparison.Ordinal)
                 && ValueEquality.SequenceEquals(TypeArguments, other.TypeArguments);
         }
 
@@ -1571,6 +1588,7 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, SuggestsEnvelopeOrUnion);
             hash = ValueEquality.Combine(hash, IsGenericConstruction);
             hash = ValueEquality.Combine(hash, Formatter?.GetHashCode() ?? 0);
+            hash = ValueEquality.Combine(hash, ActorRefDeclaredTypeName);
             hash = ValueEquality.Combine(hash, TypeArguments);
             return hash;
         }
@@ -1784,6 +1802,7 @@ public sealed partial class AkkaSerializerGenerator
         InvalidSerializerId,
         UnsupportedFieldType,
         UnsupportedFieldTypePolymorphic,
+        UnsupportedFieldTypeActorRefClass,
         MissingFields,
         DuplicateFieldIndex,
         MissingManifest,

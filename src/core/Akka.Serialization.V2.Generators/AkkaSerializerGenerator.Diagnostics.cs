@@ -61,6 +61,17 @@ public sealed partial class AkkaSerializerGenerator
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    // Same id/title/severity as UnsupportedFieldType. Used for a field typed as a concrete class that
+    // implements IActorRef (LocalActorRef, RemoteActorRef, a custom ref class): the receiving system
+    // resolves the path through its own provider, which may produce a different class.
+    private static readonly DiagnosticDescriptor UnsupportedFieldTypeActorRefClass = new(
+        "AKKASG003",
+        "Unsupported field type",
+        "Property '{0}' on type '{1}' has unsupported generated serializer field type '{2}'. A concrete class that implements IActorRef is provider-specific: the receiving actor system resolves the actor path to whichever ref class its provider creates, which may not be '{2}'. Declare the property as IActorRef, IInternalActorRef, or another interface or abstract class that IActorRef-implementing types derive from.",
+        "Akka.Serialization.V2",
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     private static readonly DiagnosticDescriptor MissingFields = new(
         "AKKASG004",
         "No serializable fields",
@@ -568,6 +579,7 @@ public sealed partial class AkkaSerializerGenerator
             DiagnosticKey.InvalidSerializerId => InvalidSerializerId,
             DiagnosticKey.UnsupportedFieldType => UnsupportedFieldType,
             DiagnosticKey.UnsupportedFieldTypePolymorphic => UnsupportedFieldTypePolymorphic,
+            DiagnosticKey.UnsupportedFieldTypeActorRefClass => UnsupportedFieldTypeActorRefClass,
             DiagnosticKey.MissingFields => MissingFields,
             DiagnosticKey.DuplicateFieldIndex => DuplicateFieldIndex,
             DiagnosticKey.MissingManifest => MissingManifest,

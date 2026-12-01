@@ -800,9 +800,12 @@ public sealed partial class AkkaSerializerGenerator
             foreach (var field in message.Fields.Where(field => GetDiagnosticKind(field, out _) == FieldKind.Unsupported))
             {
                 var at = new LocationKey(message.Key, field.Name);
-                diagnostics.Add(field.Mapping.SuggestsEnvelopeOrUnion
-                    ? new DiagnosticSpec(DiagnosticKey.UnsupportedFieldTypePolymorphic, at, field.Name, ToDisplayName(message.FullyQualifiedName), ToDisplayName(field.TypeFullName))
-                    : new DiagnosticSpec(DiagnosticKey.UnsupportedFieldType, at, field.Name, ToDisplayName(message.FullyQualifiedName), ToDisplayName(field.TypeFullName)));
+                var unsupportedKey = field.Mapping.ActorRefDeclaredTypeName.Length > 0
+                    ? DiagnosticKey.UnsupportedFieldTypeActorRefClass
+                    : field.Mapping.SuggestsEnvelopeOrUnion
+                        ? DiagnosticKey.UnsupportedFieldTypePolymorphic
+                        : DiagnosticKey.UnsupportedFieldType;
+                diagnostics.Add(new DiagnosticSpec(unsupportedKey, at, field.Name, ToDisplayName(message.FullyQualifiedName), ToDisplayName(field.TypeFullName)));
                 isValid = false;
             }
 

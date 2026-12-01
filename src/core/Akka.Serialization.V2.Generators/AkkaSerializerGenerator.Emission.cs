@@ -2093,7 +2093,9 @@ public sealed partial class AkkaSerializerGenerator
                 w.Local(target).Line(" = ReadDateTimeOffset(ref reader);");
                 break;
             case FieldKind.ActorRef:
-                w.Local(target).Line(" = ReadActorRef(ref reader);");
+                w.Local(target).Raw(" = ");
+                EmitActorRefRead(w, field.Mapping);
+                w.Line(";");
                 break;
             case FieldKind.EnvelopePayload:
                 w.Local(target).Raw(" = ReadEnvelopePayload<").Type(TypeName.Global(field.TypeFullName)).Line(">(ref reader);");
@@ -2743,7 +2745,7 @@ public sealed partial class AkkaSerializerGenerator
                 w.Raw("ReadDateTimeOffset(ref reader)");
                 break;
             case FieldKind.ActorRef:
-                w.Raw("ReadActorRef(ref reader)");
+                EmitActorRefRead(w, mapping);
                 break;
             case FieldKind.Enum:
                 w.Raw("(").Type(TypeName.Global(mapping.TypeFullName)).Raw(")reader.ReadInt32()");
@@ -2894,6 +2896,32 @@ public sealed partial class AkkaSerializerGenerator
     private static bool IsStructCollectionKind(FieldKind kind)
         => kind == FieldKind.ImmutableArray;
 
+    /// <summary>
+    /// Emits the read expression for an actor-ref position. An exact <c>IActorRef</c> reads as it always
+    /// has. A declared interface or abstract class assignable to <c>IActorRef</c> reads through the same
+    /// <c>ReadActorRef</c> (an empty path is still <c>NoSender</c>, which is null) and then converts the
+    /// resolved ref to the declared type, throwing a <c>SerializationException</c> naming both types when
+    /// it does not fit. No reflection: a type test against the declared type.
+    /// </summary>
+    private static void EmitActorRefRead(CodeWriter w, TypeMapping mapping)
+    {
+        if (mapping.ActorRefDeclaredTypeName.Length == 0)
+        {
+            w.Raw("ReadActorRef(ref reader)");
+            return;
+        }
+
+        // A switch expression rather than a pattern variable: a variable would leak into the enclosing
+        // switch section and collide with the next actor-ref field's.
+        w.Raw("ReadActorRef(ref reader) switch");
+        using (w.InlineBraces())
+        {
+            w.Raw("null => null, ").Type(TypeName.Global(mapping.ActorRefDeclaredTypeName))
+                .Raw(" __typed => __typed, var __other => throw new global::System.Runtime.Serialization.SerializationException(\"Resolved actor ref of type [\" + __other.GetType() + \"] is not assignable to the declared type [")
+                .LiteralText(mapping.ActorRefDeclaredTypeName).Raw("].\")");
+        }
+    }
+
     private static string DefaultValue(FieldInfo field)
     {
         if (field.IsNullable)
@@ -2908,7 +2936,7 @@ public sealed partial class AkkaSerializerGenerator
             FieldKind.Boolean => "false",
             FieldKind.Double => "0.0",
             FieldKind.Decimal => "0m",
-            FieldKind.ActorRef => "global::Akka.Actor.ActorRefs.NoSender",
+            FieldKind.ActorRef => field.Mapping.ActorRefDeclaredTypeName.Length > 0 ? "null" : "global::Akka.Actor.ActorRefs.NoSender",
             FieldKind.EnvelopePayload => "null",
             FieldKind.Union => IsReferenceLike(field) ? "null" : "default",
             // A required (non-nullable) [AkkaSerializable] struct nested field gets a non-nullable

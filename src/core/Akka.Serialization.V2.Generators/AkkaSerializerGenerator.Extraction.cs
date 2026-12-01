@@ -1446,10 +1446,11 @@ public sealed partial class AkkaSerializerGenerator
             _ when SymbolEqualityComparer.Default.Equals(type, knownTypes.DateTimeOffset) => new TypeMapping(FieldKind.DateTimeOffset),
             _ when SymbolEqualityComparer.Default.Equals(type, knownTypes.TimeSpan) => new TypeMapping(FieldKind.TimeSpan),
             _ when SymbolEqualityComparer.Default.Equals(type, knownTypes.ActorRef) => new TypeMapping(FieldKind.ActorRef),
+            _ when MapActorRefDerived(type, knownTypes) is { } actorRefDerived => actorRefDerived,
             _ => new TypeMapping(FieldKind.Unsupported)
         };
 
-        if (mapping.Kind != FieldKind.Unsupported)
+        if (mapping.Kind != FieldKind.Unsupported || mapping.ActorRefDeclaredTypeName.Length > 0)
             return mapping;
 
         if (TryMapCollection(type, knownTypes, out var collectionMapping))
@@ -1465,6 +1466,36 @@ public sealed partial class AkkaSerializerGenerator
         var suggestsEnvelopeOrUnion = type.TypeKind == TypeKind.TypeParameter
             || (type is INamedTypeSymbol { IsAbstract: true } && type.TypeKind is TypeKind.Interface or TypeKind.Class);
         return suggestsEnvelopeOrUnion ? new TypeMapping(FieldKind.Unsupported, suggestsEnvelopeOrUnion: true) : mapping;
+    }
+
+    /// <summary>
+    /// Maps a type assignable to <c>IActorRef</c> (other than <c>IActorRef</c> itself, which is handled
+    /// before this) or returns null for any other type. Runs inside <see cref="MapTypeCore"/>, so the
+    /// result is a known shape by the time <see cref="IsInferredUnionBase"/> looks at it: an
+    /// IActorRef-derived interface is never treated as an inferred union.
+    /// <para>
+    /// Supported set: interfaces and abstract classes. The wire form is the actor path string, exactly
+    /// what an <c>IActorRef</c> field writes, and the read side resolves that path through the receiving
+    /// system's provider and then converts the result to the declared type, failing with a
+    /// <c>SerializationException</c> when the resolved ref is not one. An interface (for example
+    /// <c>IInternalActorRef</c>) is satisfied by every ref the provider creates; an abstract base is a
+    /// contract the provider's ref classes inherit from. A concrete class (<c>LocalActorRef</c>,
+    /// <c>RemoteActorRef</c>, a custom ref) is provider-specific: the receiving system may resolve the
+    /// same path to a different class, so such a field would fail at read time depending on topology.
+    /// It stays <see cref="FieldKind.Unsupported"/> (AKKASG003 with a hint) instead.
+    /// </para>
+    /// </summary>
+    private static TypeMapping? MapActorRefDerived(ITypeSymbol type, KnownTypes knownTypes)
+    {
+        if (knownTypes.ActorRef == null
+            || type is not INamedTypeSymbol { TypeKind: TypeKind.Interface or TypeKind.Class } named
+            || !named.AllInterfaces.Contains(knownTypes.ActorRef, SymbolEqualityComparer.Default))
+            return null;
+
+        var declaredTypeName = named.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        return named.TypeKind == TypeKind.Interface || named.IsAbstract
+            ? new TypeMapping(FieldKind.ActorRef, actorRefDeclaredTypeName: declaredTypeName)
+            : new TypeMapping(FieldKind.Unsupported, actorRefDeclaredTypeName: declaredTypeName);
     }
 
     private static string GetForeignAssemblyName(ISymbol symbol, KnownTypes knownTypes)
