@@ -13,6 +13,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
+using Akka.Cluster.Metrics.Configuration;
 using Akka.Cluster.Metrics.Serialization;
 using Akka.Util;
 using Akka.Util.Extensions;
@@ -27,24 +28,45 @@ namespace Akka.Cluster.Metrics.Collectors
     public class DefaultCollector : IMetricsCollector
     {
         private readonly Address _address;
+        private readonly Option<double> _decayFactor;
 
         private readonly Stopwatch _cpuWatch;
         private TimeSpan _lastCpuMeasure;
         private bool _firstSample = true;
         private ImmutableDictionary<int, TimeSpan> _lastCpuTimings = ImmutableDictionary<int, TimeSpan>.Empty;
 
+        /// <summary>
+        /// Creates a collector without settings, so its samples are not smoothed.
+        /// </summary>
         public DefaultCollector(Address address)
+            : this(address, Option<double>.None)
+        {
+        }
+
+        public DefaultCollector(ActorSystem system)
+            : this(Cluster.Get(system).SelfAddress, DecayFactor(system))
+        {
+        }
+
+        private DefaultCollector(Address address, Option<double> decayFactor)
         {
             _address = address;
+            _decayFactor = decayFactor;
             _cpuWatch = new Stopwatch();
             // Note: We no longer force a GC here because GC.Collect() can be slow in
             // containerized environments. Instead, GetAvailableMemoryBytes() checks
             // GCMemoryInfo.Index and falls back to process.WorkingSet64 if no GC has occurred.
         }
-        
-        public DefaultCollector(ActorSystem system) 
-            : this(Cluster.Get(system).SelfAddress)
+
+        /// <summary>
+        /// Memory and CPU samples are smoothed with this factor, worked out from
+        /// <c>moving-average-half-life</c> and <c>sample-interval</c>. The reference
+        /// config is a fallback so a collector built without the extension still works.
+        /// </summary>
+        private static Option<double> DecayFactor(ActorSystem system)
         {
+            var settings = ClusterMetricsSettings.Create(system.Settings.Config.WithFallback(ClusterMetrics.DefaultConfig()));
+            return NodeMetrics.Types.EWMA.GetAlpha(settings.CollectorMovingAverageHalfLife, settings.CollectorSampleInterval);
         }
 
         
@@ -63,13 +85,13 @@ namespace Akka.Cluster.Metrics.Collectors
 
                 // Get memory used - managed heap size with fallbacks for known .NET runtime bugs
                 var memoryUsedValue = GetMemoryUsedBytes(process);
-                var totalMemory = NodeMetrics.Types.Metric.Create(StandardMetrics.MemoryUsed, memoryUsedValue);
+                var totalMemory = NodeMetrics.Types.Metric.Create(StandardMetrics.MemoryUsed, memoryUsedValue, _decayFactor);
                 if (totalMemory.HasValue)
                     metrics.Add(totalMemory.Value);
 
                 // Get available memory - the amount of memory available for the process/runtime
                 var availableMemoryValue = GetAvailableMemoryBytes(process);
-                var availableMemory = NodeMetrics.Types.Metric.Create(StandardMetrics.MemoryAvailable, availableMemoryValue);
+                var availableMemory = NodeMetrics.Types.Metric.Create(StandardMetrics.MemoryAvailable, availableMemoryValue, _decayFactor);
                 if (availableMemory.HasValue)
                     metrics.Add(availableMemory.Value);
 
@@ -95,12 +117,12 @@ namespace Akka.Cluster.Metrics.Collectors
                 var (processCpuUsage, totalCpuUsage) = GetCpuUsages(process.Id);
                 
                 // CPU % by process
-                var cpuUsage = NodeMetrics.Types.Metric.Create(StandardMetrics.CpuProcessUsage, processCpuUsage);
+                var cpuUsage = NodeMetrics.Types.Metric.Create(StandardMetrics.CpuProcessUsage, processCpuUsage, _decayFactor);
                 if(cpuUsage.HasValue)
                     metrics.Add(cpuUsage.Value);
                 
                 // CPU % by all processes that are used for overall CPU capacity calculation
-                var totalCpu = NodeMetrics.Types.Metric.Create(StandardMetrics.CpuTotalUsage, totalCpuUsage);
+                var totalCpu = NodeMetrics.Types.Metric.Create(StandardMetrics.CpuTotalUsage, totalCpuUsage, _decayFactor);
                 if(totalCpu.HasValue)
                     metrics.Add(totalCpu.Value);
             
