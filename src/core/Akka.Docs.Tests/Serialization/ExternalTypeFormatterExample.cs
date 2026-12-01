@@ -86,6 +86,29 @@ namespace DocsExamples.SourceGenerated
     using ThirdParty.Billing;
 
     // <Formatter>
+    // A decimal as its four int32 parts. Unlike ToString() and Parse, this doesn't depend on the
+    // current culture, and it keeps the decimal's scale. Generated serializers write decimals this way.
+    internal static class DecimalCodec
+    {
+        public static void Write(ref MessagePackWriter writer, decimal value)
+        {
+            writer.WriteArrayHeader(4);
+            foreach (var part in decimal.GetBits(value))
+                writer.Write(part);
+        }
+
+        public static decimal Read(ref MessagePackReader reader)
+        {
+            var count = reader.ReadArrayHeader();
+            if (count != 4)
+                throw new SerializationException($"Expected 4 decimal parts, got {count}.");
+
+            return new decimal(new[] { reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32() });
+        }
+
+        public static int SizeOf(decimal value) => MessagePackSizes.SizeOfDecimal(value);
+    }
+
     public sealed class MoneyFormatter : IAkkaMessagePackFormatter<Money>
     {
         // Wire keys are permanent. Never reuse or renumber one.
@@ -98,7 +121,7 @@ namespace DocsExamples.SourceGenerated
             writer.WriteMapHeader(2);
 
             writer.Write(AmountKey);
-            WriteDecimal(ref writer, value.Amount);
+            DecimalCodec.Write(ref writer, value.Amount);
 
             writer.Write(CurrencyKey);
             writer.Write(value.Currency);
@@ -115,7 +138,7 @@ namespace DocsExamples.SourceGenerated
                 switch (reader.ReadInt32())
                 {
                     case AmountKey:
-                        amount = ReadDecimal(ref reader);
+                        amount = DecimalCodec.Read(ref reader);
                         break;
                     case CurrencyKey:
                         currency = reader.ReadString();
@@ -138,29 +161,9 @@ namespace DocsExamples.SourceGenerated
         public int SizeOf(Money value) =>
             MessagePackSizes.SizeOfMapHeader(2)
             + MessagePackSizes.SizeOfInt32(AmountKey)
-            + MessagePackSizes.SizeOfDecimal(value.Amount)
+            + DecimalCodec.SizeOf(value.Amount)
             + MessagePackSizes.SizeOfInt32(CurrencyKey)
             + MessagePackSizes.SizeOfString(value.Currency);
-
-        // A decimal travels as its four int32 parts: the same encoding generated serializers
-        // use. ToString() would depend on the current culture.
-        private static void WriteDecimal(ref MessagePackWriter writer, decimal value)
-        {
-            var bits = decimal.GetBits(value);
-            writer.WriteArrayHeader(4);
-            foreach (var part in bits)
-                writer.Write(part);
-        }
-
-        private static decimal ReadDecimal(ref MessagePackReader reader)
-        {
-            var count = reader.ReadArrayHeader();
-            if (count != 4)
-                throw new SerializationException($"Expected 4 decimal parts, got {count}.");
-
-            var bits = new[] { reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32() };
-            return new decimal(bits);
-        }
     }
     // </Formatter>
 
@@ -185,28 +188,6 @@ namespace DocsExamples.SourceGenerated
         public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
     }
     // </Serializer>
-
-    // A decimal as its four int32 parts, shared by the formatters below.
-    internal static class DecimalCodec
-    {
-        public static void Write(ref MessagePackWriter writer, decimal value)
-        {
-            writer.WriteArrayHeader(4);
-            foreach (var part in decimal.GetBits(value))
-                writer.Write(part);
-        }
-
-        public static decimal Read(ref MessagePackReader reader)
-        {
-            var count = reader.ReadArrayHeader();
-            if (count != 4)
-                throw new SerializationException($"Expected 4 decimal parts, got {count}.");
-
-            return new decimal(new[] { reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32() });
-        }
-
-        public static int SizeOf(decimal value) => MessagePackSizes.SizeOfDecimal(value);
-    }
 
     // <MoneyFormatterV2>
     // Same keys 1 and 2 as MoneyFormatter. Key 3 is new and optional.

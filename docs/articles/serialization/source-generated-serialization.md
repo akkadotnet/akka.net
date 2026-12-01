@@ -842,9 +842,10 @@ and throws if a required value is missing.
 
 [!code-csharp[MoneyFormatter](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=Formatter)]
 
-* The decimal is written as its four `int` parts. `ToString()` and `Parse` depend on the current
-  culture, and the four parts don't. They also keep the decimal's scale, so `1.50m` stays `1.50m`.
-  The generator writes its own `decimal` fields the same way.
+* `DecimalCodec` writes the decimal as its four `int` parts. `ToString()` and `Parse` depend on the
+  current culture, and the four parts don't. They also keep the decimal's scale, so `1.50m` stays
+  `1.50m`. The generator writes its own `decimal` fields the same way. The later examples reuse
+  `DecimalCodec`.
 * `SizeOf` adds up what `Write` writes, using [`MessagePackSizes`](#hand-written-formatters).
 
 #### Step 3: Use the Type in Your Own Messages
@@ -900,7 +901,8 @@ different versions, and the generator can't check them for you.
 
 #### Adding a Field Later
 
-Say a package update adds an optional memo to `Money`. Give it a new key (`3`), write it only when
+Say a package update adds an optional memo to `Money`. (The example uses a separate class,
+`MoneyWithMemo`, only so that both versions compile side by side.) Give it a new key (`3`), write it only when
 it is present, and read it in a new `case`. Keys `1` and `2` stay as they are. The new reader treats
 key `3` as optional, because old payloads don't have it. The old reader skips it.
 
@@ -920,12 +922,16 @@ type it was, then the fields, and have `Read` build the matching type.
 
 [!code-csharp[HierarchyFormatter](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=HierarchyFormatter)]
 
-Two things to know:
+Three things to know:
 
 * A formatter that ignores subclasses still accepts them. It writes only the base type's fields, and
   the receiver gets a plain base object. The subclass's own fields are lost, and nothing warns you.
 * So refuse a subclass the formatter doesn't know. `TagOf` above throws a `SerializationException`
-  from both `Write` and `SizeOf`. `Read` does the same for a tag it doesn't recognize.
+  from both `Write` and `SizeOf`. `Read` does the same for a tag it doesn't recognize. Refusing
+  means that message isn't sent, and an error is logged.
+* A struct, an abstract class or an interface can also be the formatter's target. The formatter
+  then handles every value of that type, including every implementation, so it has to cope with
+  all of them.
 
 #### Errors You Can Hit
 
@@ -944,8 +950,6 @@ Two things to know:
 * **`null` as a message.** Akka.NET doesn't send a null message to your serializer, and the formatter
   never sees `null`. For a nullable field (`Money?`), the generator writes `nil` itself and calls the
   formatter only when there is a value.
-* **Value types, abstract classes and interfaces** are accepted as the target. The formatter then
-  handles every value of that type, including every implementation.
 
 ## Closed Generic Registrations
 
