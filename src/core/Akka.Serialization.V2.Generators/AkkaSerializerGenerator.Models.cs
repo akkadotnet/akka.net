@@ -566,7 +566,8 @@ public sealed partial class AkkaSerializerGenerator
             bool isValueType = false,
             string foreignAssemblyName = "",
             ImmutableArray<string> baseTypeNames = default,
-            string inaccessibleReason = "")
+            string inaccessibleReason = "",
+            FormatterInfo? backingFormatter = null)
         {
             SimpleName = simpleName;
             Key = key;
@@ -584,6 +585,7 @@ public sealed partial class AkkaSerializerGenerator
             ForeignAssemblyName = foreignAssemblyName;
             BaseTypeNames = baseTypeNames.IsDefault ? ImmutableArray<string>.Empty : baseTypeNames;
             InaccessibleReason = inaccessibleReason;
+            BackingFormatter = backingFormatter;
         }
 
         public string SimpleName { get; }
@@ -680,13 +682,25 @@ public sealed partial class AkkaSerializerGenerator
         public string InaccessibleReason { get; }
 
         /// <summary>
+        /// For a message that is an unannotated type adopted with <c>[AkkaSerializerIncludes&lt;T&gt;]</c>
+        /// because the same serializer registers <c>[AkkaSerializerFormatter&lt;T, TFormatter&gt;]</c>
+        /// for exactly <c>T</c>: that formatter. The message has no <see cref="Fields"/> and no map
+        /// framing; its generated Write/Read/SizeOf helpers delegate to the formatter. Null for every
+        /// ordinary <c>[AkkaSerializable]</c> message.
+        /// </summary>
+        public FormatterInfo? BackingFormatter { get; }
+
+        /// <summary>Whether this message is written, read and sized by <see cref="BackingFormatter"/>.</summary>
+        public bool IsFormatterBacked => BackingFormatter != null;
+
+        /// <summary>
         /// Used by formatter resolution to swap in fields with a resolved <see cref="TypeMapping"/>.
         /// <see cref="ConstructionPlan"/> is keyed by field NAME, not by <see cref="FieldInfo"/>
         /// reference, so it stays valid across this substitution without needing to be rebuilt.
         /// </summary>
         public MessageInfo WithFields(ImmutableArray<FieldInfo> fields)
         {
-            return new MessageInfo(SimpleName, Key, Manifest, fields, Protocols, AllowEmpty, InvalidFields, ConstructionPlan, IsGenericDefinition, DefinitionFullName, IsSealed, IsAbstract, IsValueType, ForeignAssemblyName, BaseTypeNames, InaccessibleReason);
+            return new MessageInfo(SimpleName, Key, Manifest, fields, Protocols, AllowEmpty, InvalidFields, ConstructionPlan, IsGenericDefinition, DefinitionFullName, IsSealed, IsAbstract, IsValueType, ForeignAssemblyName, BaseTypeNames, InaccessibleReason, BackingFormatter);
         }
 
         public bool Equals(MessageInfo? other)
@@ -712,7 +726,8 @@ public sealed partial class AkkaSerializerGenerator
                 && ValueEquality.SequenceEquals(Fields, other.Fields)
                 && ValueEquality.SequenceEquals(Protocols, other.Protocols)
                 && ValueEquality.SequenceEquals(InvalidFields, other.InvalidFields)
-                && ValueEquality.SequenceEquals(BaseTypeNames, other.BaseTypeNames);
+                && ValueEquality.SequenceEquals(BaseTypeNames, other.BaseTypeNames)
+                && Equals(BackingFormatter, other.BackingFormatter);
         }
 
         public override bool Equals(object? obj) => Equals(obj as MessageInfo);
@@ -736,6 +751,7 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, Protocols);
             hash = ValueEquality.Combine(hash, InvalidFields);
             hash = ValueEquality.Combine(hash, BaseTypeNames);
+            hash = ValueEquality.Combine(hash, BackingFormatter?.GetHashCode() ?? 0);
             return hash;
         }
     }
@@ -1707,7 +1723,10 @@ public sealed partial class AkkaSerializerGenerator
         UInt64,
         Single,
         Char,
-        TimeSpan
+        TimeSpan,
+        IImmutableList,
+        IImmutableSet,
+        IImmutableDictionary
     }
 
     /// <summary>

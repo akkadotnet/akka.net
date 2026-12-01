@@ -928,13 +928,16 @@ public sealed partial class AkkaSerializerGenerator
 
     /// <summary>
     /// The sorted (ordinal) names of every assembly <paramref name="compilation"/> references that
-    /// itself references Akka.Serialization.V2 -- Decision 19's pre-filter (see
-    /// <see cref="CompilationFacts.ReferencedAssembliesUsingV2"/>). An assembly that does not
-    /// reference V2 cannot declare an <c>[AkkaSerializable]</c> type (the attribute lives in V2), so
-    /// this narrows the candidate set the Decision 19/21 walks need to visit down to only the
-    /// assemblies that could possibly matter. Reads each referenced assembly's OWN metadata
-    /// AssemblyRef table (<see cref="IModuleSymbol.ReferencedAssemblies"/>), never its member types,
-    /// so this stays cheap even for a large reference closure.
+    /// itself references <c>Akka.Serialization.V2</c> or <c>Akka</c> -- Decision 19's pre-filter (see
+    /// <see cref="CompilationFacts.ReferencedAssembliesUsingV2"/>; the name predates the attributes
+    /// moving). <c>[AkkaSerializable]</c> and <c>[AkkaField]</c> live in <c>Akka</c> (forwarded from
+    /// <c>Akka.Serialization.V2</c>), while <c>[AkkaSerializer&lt;T&gt;]</c> lives in V2, so an assembly
+    /// that references neither cannot declare any of them. This narrows the candidate set the Decision
+    /// 19/21 walks need to visit. Reads each referenced assembly's OWN metadata AssemblyRef table
+    /// (<see cref="IModuleSymbol.ReferencedAssemblies"/>), never its member types, so the filter itself
+    /// stays cheap even for a large reference closure. Referencing <c>Akka</c> is a weak signal, so the
+    /// real cost is the per-assembly type walk a qualifying assembly then gets -- paid once per
+    /// <see cref="MetadataReference"/> (see <see cref="ReferencedAssemblyFactsCache"/>), not per edit.
     /// </summary>
     private static ImmutableArray<string> ComputeReferencedAssembliesUsingV2(Compilation compilation, CancellationToken cancellationToken)
     {
@@ -943,7 +946,7 @@ public sealed partial class AkkaSerializerGenerator
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (ReferencesAkkaSerializationV2(assembly))
+            if (ReferencesAttributeAssembly(assembly))
                 names.Add(assembly.Name);
         }
 
@@ -953,13 +956,16 @@ public sealed partial class AkkaSerializerGenerator
 
     private const string AkkaSerializationV2AssemblyName = "Akka.Serialization.V2";
 
-    private static bool ReferencesAkkaSerializationV2(IAssemblySymbol assembly)
+    private const string AkkaCoreAssemblyName = "Akka";
+
+    private static bool ReferencesAttributeAssembly(IAssemblySymbol assembly)
     {
         foreach (var module in assembly.Modules)
         {
             foreach (var identity in module.ReferencedAssemblies)
             {
-                if (string.Equals(identity.Name, AkkaSerializationV2AssemblyName, StringComparison.Ordinal))
+                if (string.Equals(identity.Name, AkkaSerializationV2AssemblyName, StringComparison.Ordinal)
+                    || string.Equals(identity.Name, AkkaCoreAssemblyName, StringComparison.Ordinal))
                     return true;
             }
         }
