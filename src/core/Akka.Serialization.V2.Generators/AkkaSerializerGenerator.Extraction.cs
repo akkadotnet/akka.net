@@ -1637,7 +1637,13 @@ public sealed partial class AkkaSerializerGenerator
         var declaredTypeName = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 
         if (TryGetNullableValueType(type, out var underlyingType))
+        {
+            // A Nullable<TUnion> element: a C# 15 union struct that may be absent.
+            if (!isKeyPosition && TryMapUnionElement(underlyingType, knownTypes) is { } nullableUnion)
+                return nullableUnion.AsCollectionElement(declaredTypeName, isNullable: true);
+
             return WithFallbackKey(MapTypeCore(underlyingType, knownTypes), underlyingType).AsCollectionElement(declaredTypeName, isNullable: true);
+        }
 
         var isNullable = type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated;
 
@@ -1660,7 +1666,35 @@ public sealed partial class AkkaSerializerGenerator
                 : new TypeMapping(FieldKind.EnvelopePayload).AsCollectionElement(declaredTypeName, isNullable);
         }
 
+        // An interface, abstract class, or closed hierarchy base, or a C# 15 union struct, in an element or
+        // dictionary VALUE position is a union exactly as it is at property position: each element is
+        // written as the same {1: manifest, 2: payload} map. A dictionary KEY is never a union: it
+        // stays Unsupported (AKKASG003), since a key needs stable equality and cannot be a dispatch
+        // over runtime types.
+        if (!isKeyPosition && TryMapUnionElement(type, knownTypes) is { } union)
+            return union.AsCollectionElement(declaredTypeName, isNullable);
+
         return WithFallbackKey(MapTypeCore(type, knownTypes), type).AsCollectionElement(declaredTypeName, isNullable);
+    }
+
+    /// <summary>
+    /// The <see cref="FieldKind.Union"/> mapping for <paramref name="type"/> when it is a union at
+    /// element position, using the same rules as property position (see ExtractMessageCore): a C# 15
+    /// union struct carries its cases now; an inferred union carries only its static-type key, and its
+    /// member set is resolved later (see <see cref="ResolveMessages"/>). Null when the type is not a union.
+    /// </summary>
+    private static TypeMapping? TryMapUnionElement(ITypeSymbol type, KnownTypes knownTypes)
+    {
+        if (TryGetCSharpUnionType(type, knownTypes) is { } csharpUnionType)
+        {
+            return new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(csharpUnionType), isValueType: true,
+                unionMembers: ExtractCSharpUnionCases(csharpUnionType, knownTypes));
+        }
+
+        if (type is INamedTypeSymbol namedType && IsInferredUnionBase(namedType, WithFallbackKey(MapTypeCore(namedType, knownTypes), namedType), knownTypes))
+            return new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(namedType));
+
+        return null;
     }
 
     private static bool IsNullableValueType(ITypeSymbol type)

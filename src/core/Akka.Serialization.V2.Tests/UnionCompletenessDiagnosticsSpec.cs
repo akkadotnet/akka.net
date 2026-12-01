@@ -270,12 +270,12 @@ public sealed class UnionCompletenessDiagnosticsSpec
             .Which.GetMessage(null).Should().Contain("Completeness.CSharp15.Shape.Triangle");
     }
 
-    [Fact(DisplayName = "Should_ReportAKKASG003_NotCrash_When_FieldIsArrayOfInterface")]
-    public void Should_ReportAKKASG003_NotCrash_When_FieldIsArrayOfInterface()
+    [Fact(DisplayName = "Should_TreatArrayOfInterfaceAsUnion_NotCrash_When_FieldIsArrayOfInterface")]
+    public void Should_TreatArrayOfInterfaceAsUnion_NotCrash_When_FieldIsArrayOfInterface()
     {
-        // An interface is a union only as a property's own type: an array of it is not a named
-        // type, so it is never a union key, and collecting union keys must not throw over it
-        // (CS8785) -- it stays an ordinary unsupported field.
+        // An interface is a union as a property's own type and as a collection element. The array
+        // itself is not a named type, so it is never a union key; collecting union keys must not
+        // throw over it (CS8785), and the element's key is what gets collected.
         const string source = """
             #nullable enable
             using Akka.Serialization.V2;
@@ -294,8 +294,8 @@ public sealed class UnionCompletenessDiagnosticsSpec
         var result = GeneratorTestHarness.Run(source);
 
         result.AllDiagnostics.Should().NotContain(d => d.Id == "CS8785");
-        result.GeneratorDiagnostics.Should().Contain(d => d.Id == "AKKASG003");
-        result.GeneratorDiagnostics.Should().NotContain(d => d.Id == "AKKASG019" || d.Id == "AKKASG048");
+        result.GeneratorDiagnostics.Should().NotContain(d => d.Id == "AKKASG003" || d.Id == "AKKASG019" || d.Id == "AKKASG048");
+        result.CompileDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
     }
 
     [Fact(DisplayName = "Should_NotReportAKKASG048_When_ImplementorIsRefStruct")]

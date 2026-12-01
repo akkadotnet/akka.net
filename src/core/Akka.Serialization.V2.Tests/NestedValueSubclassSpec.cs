@@ -116,8 +116,8 @@ public sealed class NestedValueSubclassSpec
     public void Should_ReportAKKASG052_When_CollectionElementIsSubclassedNestedValue(string fieldType)
     {
         // Each element (or dictionary value) is written as Address's own fields too, so a subclass
-        // element loses its fields exactly as a subclass property value would. A union is not
-        // supported as an element, so the only fix offered is sealing.
+        // element loses its fields exactly as a subclass property value would. A union is supported
+        // as an element or dictionary value, so the abstract-base fix is offered next to sealing.
         var source = Source(UnsealedAddress, """
             [AkkaSerializable]
             public sealed record PoBoxAddress([property: AkkaField(1)] string Street, [property: AkkaField(2)] int Box) : Address(Street);
@@ -126,8 +126,7 @@ public sealed class NestedValueSubclassSpec
         var result = GeneratorTestHarness.Run(source);
 
         var message = result.GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG052").Which.GetMessage();
-        message.Should().Contain("'NestedValues.PoBoxAddress'").And.Contain("a union is not supported as a collection element");
-        message.Should().NotContain("make it abstract");
+        message.Should().Contain("'NestedValues.PoBoxAddress'").And.Contain("a collection element or dictionary value becomes a union");
     }
 
     [Fact(DisplayName = "Should_NotReportAKKASG052_When_NestedValueClassHasNoSubclass")]

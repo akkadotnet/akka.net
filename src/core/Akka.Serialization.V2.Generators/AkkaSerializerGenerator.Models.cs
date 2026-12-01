@@ -1302,6 +1302,59 @@ public sealed partial class AkkaSerializerGenerator
         }
     }
 
+    /// <summary>
+    /// One place a union appears in a field: the field's own type, or a collection element or
+    /// dictionary value inside it. Validation, reachability, closed-set discovery, and helper planning
+    /// treat the two positions identically, so they all walk <see cref="FieldInfo.EnumerateUnionSites"/>.
+    /// Never cached by the pipeline (derived from <see cref="FieldInfo"/> on demand), but it still
+    /// carries real value equality like every other model type.
+    /// </summary>
+    internal readonly struct UnionSite : IEquatable<UnionSite>
+    {
+        public UnionSite(TypeKey key, string typeFullName, ImmutableArray<UnionMemberInfo> members, bool isDiscovered, bool isCSharpUnion)
+        {
+            Key = key;
+            TypeFullName = typeFullName;
+            Members = members;
+            IsDiscovered = isDiscovered;
+            IsCSharpUnion = isCSharpUnion;
+        }
+
+        /// <summary>The union's own static-type key.</summary>
+        public TypeKey Key { get; }
+
+        /// <summary>The type name the union helper is declared over.</summary>
+        public string TypeFullName { get; }
+
+        public ImmutableArray<UnionMemberInfo> Members { get; }
+
+        public bool IsDiscovered { get; }
+
+        public bool IsCSharpUnion { get; }
+
+        public bool Equals(UnionSite other)
+        {
+            return Key.Equals(other.Key)
+                && string.Equals(TypeFullName, other.TypeFullName, StringComparison.Ordinal)
+                && IsDiscovered == other.IsDiscovered
+                && IsCSharpUnion == other.IsCSharpUnion
+                && ValueEquality.SequenceEquals(Members, other.Members);
+        }
+
+        public override bool Equals(object? obj) => obj is UnionSite other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = ValueEquality.Seed;
+            hash = ValueEquality.Combine(hash, Key.GetHashCode());
+            hash = ValueEquality.Combine(hash, TypeFullName);
+            hash = ValueEquality.Combine(hash, IsDiscovered);
+            hash = ValueEquality.Combine(hash, IsCSharpUnion);
+            hash = ValueEquality.Combine(hash, Members);
+            return hash;
+        }
+    }
+
     internal sealed class FieldInfo : IEquatable<FieldInfo>
     {
         public FieldInfo(int index, string name, string typeFullName, TypeMapping mapping, bool isNullable, FormatterInfo? formatter = null, ImmutableArray<UnionMemberInfo> unionMembers = default, bool isDiscoveredUnion = false)
@@ -1314,6 +1367,38 @@ public sealed partial class AkkaSerializerGenerator
             Formatter = formatter;
             UnionMembers = unionMembers.IsDefault ? ImmutableArray<UnionMemberInfo>.Empty : unionMembers;
             IsDiscoveredUnion = isDiscoveredUnion;
+        }
+
+        /// <summary>
+        /// Every union this field carries: the field itself when it is a <see cref="FieldKind.Union"/>,
+        /// otherwise each <see cref="FieldKind.Union"/> collection element or dictionary value inside
+        /// it, at any depth. Empty for a field with no union.
+        /// </summary>
+        public IEnumerable<UnionSite> EnumerateUnionSites()
+        {
+            if (Mapping.Kind == FieldKind.Union)
+            {
+                yield return new UnionSite(Mapping.Key, UnionTypeFullName, UnionMembers, IsDiscoveredUnion, IsCSharpUnion);
+                yield break;
+            }
+
+            foreach (var site in EnumerateElementUnionSites(Mapping))
+                yield return site;
+        }
+
+        /// <summary>The union collection elements and dictionary values inside a collection mapping, at any depth.</summary>
+        public static IEnumerable<UnionSite> EnumerateElementUnionSites(TypeMapping mapping)
+        {
+            foreach (var argument in mapping.TypeArguments)
+            {
+                if (argument.Kind == FieldKind.Union)
+                    yield return new UnionSite(argument.Key, argument.UnionTypeFullName, argument.UnionMembers, argument.IsDiscoveredUnion, argument.IsCSharpUnion);
+                else
+                {
+                    foreach (var nested in EnumerateElementUnionSites(argument))
+                        yield return nested;
+                }
+            }
         }
 
         public int Index { get; }
@@ -1428,7 +1513,9 @@ public sealed partial class AkkaSerializerGenerator
             string foreignAssemblyName = "",
             bool suggestsEnvelopeOrUnion = false,
             bool isGenericConstruction = false,
-            FormatterInfo? formatter = null)
+            FormatterInfo? formatter = null,
+            ImmutableArray<UnionMemberInfo> unionMembers = default,
+            bool isDiscoveredUnion = false)
         {
             Kind = kind;
             Key = key;
@@ -1441,6 +1528,8 @@ public sealed partial class AkkaSerializerGenerator
             SuggestsEnvelopeOrUnion = suggestsEnvelopeOrUnion;
             IsGenericConstruction = isGenericConstruction;
             Formatter = formatter;
+            UnionMembers = unionMembers.IsDefault ? ImmutableArray<UnionMemberInfo>.Empty : unionMembers;
+            IsDiscoveredUnion = isDiscoveredUnion;
         }
 
         public FieldKind Kind { get; }
@@ -1507,7 +1596,7 @@ public sealed partial class AkkaSerializerGenerator
         public string ForeignAssemblyName { get; }
 
         // For Unsupported: whether the static type is an interface, abstract class, or type
-        // parameter. Drives the AKKASG003 hint (union only as a property's own type, or object).
+        // parameter. Drives the AKKASG003 hint (a union cannot be a dictionary key or a framework type; type it object for an envelope payload).
         public bool SuggestsEnvelopeOrUnion { get; }
 
         /// <summary>
@@ -1528,15 +1617,43 @@ public sealed partial class AkkaSerializerGenerator
         /// </summary>
         public FormatterInfo? Formatter { get; }
 
+        /// <summary>
+        /// For a <see cref="FieldKind.Union"/> collection element or dictionary value: the declared member
+        /// set. A C# 15 union's cases are filled in at extraction time; an inferred union (interface,
+        /// abstract class, or closed hierarchy) stays empty until <see cref="AkkaSerializerGenerator.ResolveMessages"/>
+        /// resolves it against the compilation's closed-set data, exactly as an empty
+        /// <see cref="FieldInfo.UnionMembers"/> does at field position. Empty for every other mapping.
+        /// </summary>
+        public ImmutableArray<UnionMemberInfo> UnionMembers { get; }
+
+        /// <summary>For a <see cref="FieldKind.Union"/> element: whether the member set was discovered (mirrors <see cref="FieldInfo.IsDiscoveredUnion"/>).</summary>
+        public bool IsDiscoveredUnion { get; }
+
+        /// <summary>For a <see cref="FieldKind.Union"/> element: whether it is a C# 15 union struct (mirrors <see cref="FieldInfo.IsCSharpUnion"/>).</summary>
+        public bool IsCSharpUnion => Kind == FieldKind.Union && IsValueType;
+
+        /// <summary>
+        /// For a <see cref="FieldKind.Union"/> element: the type name the union helper is declared over, so
+        /// an element and a property of the same union share one helper (see <c>BuildUnionSignature</c>).
+        /// A C# union is named by its key (an element declared <c>TUnion?</c> must not carry the
+        /// <c>Nullable</c> wrapper); a hierarchy union by its declared type, the same text a property
+        /// of that type uses.
+        /// </summary>
+        public string UnionTypeFullName => IsCSharpUnion ? TypeFullName : DeclaredTypeName;
+
         public TypeMapping WithKey(TypeKey key)
-            => new(Kind, key, IsValueType, DeclaredTypeName, IsNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter);
+            => new(Kind, key, IsValueType, DeclaredTypeName, IsNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, UnionMembers, IsDiscoveredUnion);
 
         public TypeMapping AsCollectionElement(string declaredTypeName, bool isNullable)
-            => new(Kind, Key, IsValueType, declaredTypeName, isNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter);
+            => new(Kind, Key, IsValueType, declaredTypeName, isNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, UnionMembers, IsDiscoveredUnion);
 
         /// <summary>Replaces the child mappings of a collection kind, keeping everything else.</summary>
         public TypeMapping WithTypeArguments(ImmutableArray<TypeMapping> typeArguments)
-            => new(Kind, Key, IsValueType, DeclaredTypeName, IsNullable, typeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter);
+            => new(Kind, Key, IsValueType, DeclaredTypeName, IsNullable, typeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, UnionMembers, IsDiscoveredUnion);
+
+        /// <summary>Attaches a resolved member set to a <see cref="FieldKind.Union"/> element mapping, keeping everything else.</summary>
+        public TypeMapping WithUnion(ImmutableArray<UnionMemberInfo> unionMembers, bool isDiscovered)
+            => new(Kind, Key, IsValueType, DeclaredTypeName, IsNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, unionMembers, isDiscovered);
 
         // Explicit IEquatable implementation: the compiler-provided struct equality would compare
         // the TypeArguments ImmutableArray by underlying-array REFERENCE, breaking value equality
@@ -1553,6 +1670,8 @@ public sealed partial class AkkaSerializerGenerator
                 && SuggestsEnvelopeOrUnion == other.SuggestsEnvelopeOrUnion
                 && IsGenericConstruction == other.IsGenericConstruction
                 && Equals(Formatter, other.Formatter)
+                && IsDiscoveredUnion == other.IsDiscoveredUnion
+                && ValueEquality.SequenceEquals(UnionMembers, other.UnionMembers)
                 && ValueEquality.SequenceEquals(TypeArguments, other.TypeArguments);
         }
 
@@ -1571,6 +1690,8 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, SuggestsEnvelopeOrUnion);
             hash = ValueEquality.Combine(hash, IsGenericConstruction);
             hash = ValueEquality.Combine(hash, Formatter?.GetHashCode() ?? 0);
+            hash = ValueEquality.Combine(hash, IsDiscoveredUnion);
+            hash = ValueEquality.Combine(hash, UnionMembers);
             hash = ValueEquality.Combine(hash, TypeArguments);
             return hash;
         }

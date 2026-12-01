@@ -51,12 +51,12 @@ public sealed partial class AkkaSerializerGenerator
         isEnabledByDefault: true);
 
     // Same id/title/severity as UnsupportedFieldType. Used for an interface, abstract class, or type
-    // parameter that is not a union: a framework type, a collection element, key, or value, or an
+    // parameter that is not a union: a framework type, a dictionary key, or an
     // unsubstituted type parameter. A property typed that way should usually be typed object.
     private static readonly DiagnosticDescriptor UnsupportedFieldTypePolymorphic = new(
         "AKKASG003",
         "Unsupported field type",
-        "Property '{0}' on type '{1}' has unsupported generated serializer field type '{2}'. A property typed as an interface or abstract class is a union of its [AkkaSerializable] implementations, which does not apply to framework types, collection elements, or type parameters; type the property as object for an envelope payload.",
+        "Property '{0}' on type '{1}' has unsupported generated serializer field type '{2}'. A property typed as an interface or abstract class is a union of its [AkkaSerializable] implementations, which does not apply to framework types, dictionary keys, or type parameters; type the property as object for an envelope payload.",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);

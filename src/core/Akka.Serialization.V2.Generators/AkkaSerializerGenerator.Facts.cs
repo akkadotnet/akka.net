@@ -91,12 +91,16 @@ public sealed partial class AkkaSerializerGenerator
         {
             foreach (var field in message.Fields)
             {
-                // A union field whose static type is not a named type has a default key with a null
-                // MetadataName; there is no hierarchy to walk for it.
-                if (field.Mapping.Kind != FieldKind.Union || !field.UnionMembers.IsEmpty || string.IsNullOrEmpty(field.Mapping.Key.MetadataName))
-                    continue;
+                // A union (a field's own type, or a collection element or dictionary value) whose
+                // static type is not a named type has a default key with a null MetadataName; there
+                // is no hierarchy to walk for it.
+                foreach (var site in field.EnumerateUnionSites())
+                {
+                    if (!site.Members.IsEmpty || string.IsNullOrEmpty(site.Key.MetadataName))
+                        continue;
 
-                discovered.Add(field.Mapping.Key);
+                    discovered.Add(site.Key);
+                }
             }
         }
 
@@ -302,14 +306,17 @@ public sealed partial class AkkaSerializerGenerator
         {
             foreach (var field in message.Fields)
             {
-                if (field.Mapping.Kind != FieldKind.Union || !field.UnionMembers.IsEmpty)
-                    continue;
+                foreach (var site in field.EnumerateUnionSites())
+                {
+                    if (!site.Members.IsEmpty)
+                        continue;
 
-                var key = field.Mapping.Key;
-                if (string.IsNullOrEmpty(key.MetadataName) || !seen.Add(key))
-                    continue;
+                    var key = site.Key;
+                    if (string.IsNullOrEmpty(key.MetadataName) || !seen.Add(key))
+                        continue;
 
-                builder.Add(key);
+                    builder.Add(key);
+                }
             }
         }
 
@@ -727,13 +734,26 @@ public sealed partial class AkkaSerializerGenerator
         ImmutableArray<TypeKey>.Builder? keys = null;
         foreach (var property in type.GetMembers().OfType<IPropertySymbol>())
         {
-            if (property.Type is not INamedTypeSymbol fieldType
-                || !property.GetAttributes().Any(attr => SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.FieldAttribute))
-                || !IsInferredUnionBase(fieldType, MapType(fieldType, knownTypes), knownTypes))
+            if (!property.GetAttributes().Any(attr => SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.FieldAttribute)))
                 continue;
 
-            keys ??= ImmutableArray.CreateBuilder<TypeKey>();
-            keys.Add(TypeKey.FromSymbol(fieldType));
+            if (property.Type is INamedTypeSymbol fieldType && IsInferredUnionBase(fieldType, MapType(fieldType, knownTypes), knownTypes))
+            {
+                keys ??= ImmutableArray.CreateBuilder<TypeKey>();
+                keys.Add(TypeKey.FromSymbol(fieldType));
+                continue;
+            }
+
+            // A union that is a collection element or dictionary value needs its closed set collected
+            // just like a property-typed one.
+            foreach (var site in FieldInfo.EnumerateElementUnionSites(MapType(property.Type, knownTypes)))
+            {
+                if (!site.Members.IsEmpty || string.IsNullOrEmpty(site.Key.MetadataName))
+                    continue;
+
+                keys ??= ImmutableArray.CreateBuilder<TypeKey>();
+                keys.Add(site.Key);
+            }
         }
 
         return keys?.ToImmutable() ?? ImmutableArray<TypeKey>.Empty;
