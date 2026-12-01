@@ -442,6 +442,14 @@ namespace Akka.Remote.Artery
                 throw new ArteryEnvelopeException(
                     $"Literal exceeds the maximum encodable length of {ArteryEnvelopeHeader.MaxLiteralByteLength} UTF-8 bytes (was {byteCount}).");
             var tagOffset = writer.WrittenCount - bodyStart;
+            var literalLength = ArteryEnvelopeHeader.LiteralLengthPrefixSize + byteCount;
+            if (writer.TryGetReservedSpan(literalLength, out var literal))
+            {
+                BinaryPrimitives.WriteUInt16LittleEndian(literal, (ushort)byteCount);
+                Encoding.UTF8.GetBytes(value, literal.Slice(ArteryEnvelopeHeader.LiteralLengthPrefixSize));
+                writer.Advance(literalLength);
+                return (uint)tagOffset;
+            }
 
             var lengthSpan = writer.GetSpan(ArteryEnvelopeHeader.LiteralLengthPrefixSize);
             BinaryPrimitives.WriteUInt16LittleEndian(lengthSpan, (ushort)byteCount);
@@ -463,6 +471,14 @@ namespace Akka.Remote.Artery
                 throw new ArteryEnvelopeException(
                     $"Literal exceeds the maximum encodable length of {ArteryEnvelopeHeader.MaxLiteralByteLength} UTF-8 bytes (was {utf8.Length}).");
             var tagOffset = writer.WrittenCount - bodyStart;
+            var literalLength = ArteryEnvelopeHeader.LiteralLengthPrefixSize + utf8.Length;
+            if (utf8.Length > 0 && writer.TryGetReservedSpan(literalLength, out var literal))
+            {
+                BinaryPrimitives.WriteUInt16LittleEndian(literal, (ushort)utf8.Length);
+                utf8.CopyTo(literal.Slice(ArteryEnvelopeHeader.LiteralLengthPrefixSize));
+                writer.Advance(literalLength);
+                return (uint)tagOffset;
+            }
 
             BinaryPrimitives.WriteUInt16LittleEndian(writer.GetSpan(ArteryEnvelopeHeader.LiteralLengthPrefixSize), (ushort)utf8.Length);
             writer.Advance(ArteryEnvelopeHeader.LiteralLengthPrefixSize);
