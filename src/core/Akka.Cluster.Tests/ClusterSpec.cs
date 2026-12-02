@@ -6,6 +6,7 @@
 //-----------------------------------------------------------------------
 
 using System;
+using System.Collections;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
@@ -364,11 +365,17 @@ namespace Akka.Cluster.Tests
 
             var leaveBeforeJoin = _cluster.LeaveAsync();
 
-            await unhandledProbe.ExpectMsgAsync<UnhandledMessage>(
+            // Other unhandled messages can reach the EventStream during startup; skip them and log
+            // them so a stray is visible in test output if it ever shows up.
+            var strays = new ArrayList();
+            await unhandledProbe.FishForMessageAsync<UnhandledMessage>(
                 u => u.Message is ClusterUserAction.Leave
                      && u.Recipient.Path.ToStringWithoutAddress().EndsWith("/system/cluster/core/daemon"),
+                strays,
                 RemainingOrDefault,
                 hint: "the pre-Join Leave should be dropped by ClusterCoreDaemon.Uninitialized and published as an UnhandledMessage");
+            foreach (var stray in strays)
+                Log.Info("Skipped unrelated UnhandledMessage while waiting for pre-Join Leave: {0}", stray);
             Sys.EventStream.Unsubscribe(unhandledProbe.Ref, typeof(UnhandledMessage));
 
             _cluster.Subscribe(TestActor, typeof(ClusterEvent.MemberUp));
