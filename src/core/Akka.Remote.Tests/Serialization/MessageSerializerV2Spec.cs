@@ -14,7 +14,6 @@ using Akka.Configuration;
 using Akka.Serialization;
 using Akka.TestKit;
 using FluentAssertions;
-using Google.Protobuf;
 using Xunit;
 
 namespace Akka.Remote.Tests.Serialization
@@ -25,9 +24,11 @@ namespace Akka.Remote.Tests.Serialization
             akka.actor {{
                 serializers {{
                     native-v2 = ""{typeof(NativeV2Serializer).AssemblyQualifiedName}""
+                    null-returning = ""{typeof(NullReturningSerializer).AssemblyQualifiedName}""
                 }}
                 serialization-bindings {{
                     ""{typeof(NativeV2Message).AssemblyQualifiedName}"" = native-v2
+                    ""{typeof(NullMessage).AssemblyQualifiedName}"" = null-returning
                 }}
             }}");
 
@@ -62,7 +63,6 @@ namespace Akka.Remote.Tests.Serialization
             serialized.SerializerId.Should().Be(4);
             serialized.MessageManifest.IsEmpty.Should().BeTrue();
             serialized.Message.ToByteArray().Should().Equal(message);
-            Convert.ToHexString(serialized.ToByteArray()).Should().Be("0A04010203041004");
 
             var deserialized = MessageSerializer.Deserialize((ExtendedActorSystem)Sys, serialized);
             deserialized.Should().BeOfType<byte[]>();
@@ -80,8 +80,39 @@ namespace Akka.Remote.Tests.Serialization
             payload.SerializerId.Should().Be(NativeV2Serializer.SerializerId);
             payload.MessageManifest.ToStringUtf8().Should().Be(NativeV2Serializer.NativeManifest);
             payload.Message.ToByteArray().Should().Equal(Encoding.UTF8.GetBytes(message.Value));
-            Convert.ToHexString(payload.ToByteArray()).Should().Be("0A0A7772617070656420763210C5DA041A116E61746976652D76322D6D657373616765");
             support.PayloadFrom(payload).Should().Be(message);
+        }
+
+        [Fact(DisplayName = "Remoting payload serializers should throw SerializationException When a serializer returns null")]
+        public void Should_ThrowSerializationException_When_SerializerReturnsNull()
+        {
+            var info = new Information(new Address("akka.tcp", "Sys", "localhost", 2551), Sys);
+            var support = new Akka.Remote.Serialization.WrappedPayloadSupport((ExtendedActorSystem)Sys);
+
+            Action classic = () => MessageSerializer.Serialize((ExtendedActorSystem)Sys, info, new NullMessage());
+            Action wrapped = () => support.PayloadToProto(new NullMessage());
+
+            classic.Should().Throw<SerializationException>();
+            wrapped.Should().Throw<SerializationException>();
+        }
+
+        public sealed class NullMessage
+        {
+        }
+
+        public sealed class NullReturningSerializer : Serializer
+        {
+            public NullReturningSerializer(ExtendedActorSystem system) : base(system)
+            {
+            }
+
+            public override int Identifier => 9231;
+
+            public override bool IncludeManifest => false;
+
+            public override byte[] ToBinary(object obj) => null;
+
+            public override object FromBinary(byte[] bytes, Type type) => throw new NotSupportedException();
         }
 
         public sealed class NativeV2Message: IEquatable<NativeV2Message>

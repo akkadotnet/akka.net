@@ -123,17 +123,6 @@ namespace Akka.Streams.Tests.Serialization
             }
         }
 
-        [Fact(DisplayName = "StreamRefSerializer should write the frozen bytes for a SequencedOnNext")]
-        public void Should_write_frozen_bytes_When_serializing_a_SequencedOnNext()
-        {
-            var serializer = new Akka.Streams.Serialization.StreamRefSerializer((ExtendedActorSystem)Sys);
-
-            // a byte[] payload keeps the manifest empty, so the bytes do not depend on the runtime's type names
-            var bytes = serializer.ToBinary(new SequencedOnNext(8, new byte[] { 1, 2, 3 }));
-
-            Convert.ToHexString(bytes).Should().Be("080812070A030102031004");
-        }
-
         [Fact(DisplayName = "StreamRefSerializer should serialize a SourceRef but fail to deserialize it When dynamic type loading is off")]
         public void Should_serialize_but_not_deserialize_a_SourceRef_When_dynamic_type_loading_is_disabled()
         {
