@@ -144,6 +144,9 @@ public sealed partial class AkkaSerializerGenerator
         if (!ValidateProtocolType(serializer, diagnostics))
             return new SerializerGate(false, diagnostics.ToImmutable());
 
+        if (!ValidateObjectTargets(serializer, diagnostics))
+            return new SerializerGate(false, diagnostics.ToImmutable());
+
         if (!ValidateFormatters(serializer, diagnostics))
             return new SerializerGate(false, diagnostics.ToImmutable());
 
@@ -417,6 +420,51 @@ public sealed partial class AkkaSerializerGenerator
                 yield return descendant;
         }
     }
+
+    /// <summary>
+    /// Fires AKKASG054 at every include or formatter attribute that targets <c>System.Object</c>.
+    /// Such a target is never a valid message type: adopting it makes the generated serializer bind
+    /// object itself, so runtime lookup claims every message no more specific binding claims.
+    /// Runs ahead of the individual formatter and registration validators so the include in an
+    /// object include-plus-formatter pair is diagnosed in the same pass as its backing formatter.
+    /// </summary>
+    private static bool ValidateObjectTargets(SerializerInfo serializer, ImmutableArray<DiagnosticSpec>.Builder diagnostics)
+    {
+        var isValid = true;
+
+        if (!serializer.Formatters.IsDefaultOrEmpty)
+        {
+            foreach (var formatter in serializer.Formatters)
+            {
+                if (!IsSystemObject(formatter.TargetTypeKey))
+                    continue;
+
+                var at = new LocationKey(serializer.Key, FormatterLocationMember(formatter.TargetTypeFullName));
+                diagnostics.Add(new DiagnosticSpec(DiagnosticKey.ObjectSerializationTargetNotSupported, at,
+                    "[AkkaSerializerFormatter<object, TFormatter>]", serializer.ClassName));
+                isValid = false;
+            }
+        }
+
+        if (!serializer.ClosedGenericRegistrations.IsDefaultOrEmpty)
+        {
+            foreach (var registration in serializer.ClosedGenericRegistrations)
+            {
+                if (!IsSystemObject(registration.Target))
+                    continue;
+
+                var at = new LocationKey(serializer.Key, ClosedGenericLocationMember(registration.TargetDisplayName));
+                diagnostics.Add(new DiagnosticSpec(DiagnosticKey.ObjectSerializationTargetNotSupported, at,
+                    "[AkkaSerializerIncludes<object>]", serializer.ClassName));
+                isValid = false;
+            }
+        }
+
+        return isValid;
+    }
+
+    private static bool IsSystemObject(TypeKey target) =>
+        string.Equals(target.MetadataName, "System.Object", StringComparison.Ordinal);
 
     private static bool ValidateFormatters(SerializerInfo serializer, ImmutableArray<DiagnosticSpec>.Builder diagnostics)
     {
