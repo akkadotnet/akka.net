@@ -12,6 +12,7 @@ using Akka.Cluster.Metrics.Helpers;
 using Akka.Cluster.Metrics.Serialization;
 using Akka.Cluster.Tests;
 using Akka.Configuration;
+using Akka.Serialization;
 using Akka.TestKit;
 using Akka.Util;
 using FluentAssertions;
@@ -36,6 +37,7 @@ namespace Akka.Cluster.Metrics.Tests
         }
 
         private readonly ClusterMetricsMessageSerializer _serializer;
+        private readonly ClusterMetricsMessagePackSerializer _v2;
 
         private readonly Member _a1 = TestMember.Create(new Address("akka", "sys", "a", 2552), MemberStatus.Joining, ImmutableHashSet<string>.Empty);
         private readonly Member _b1 = TestMember.Create(new Address("akka", "sys", "b", 2552), MemberStatus.Up, ImmutableHashSet<string>.Empty.Add("r1"));
@@ -52,6 +54,7 @@ namespace Akka.Cluster.Metrics.Tests
             : base(ConfigurationFactory.ParseString("akka.actor.provider = cluster").WithFallback(ClusterMetrics.DefaultConfig()))
         {
             _serializer = new ClusterMetricsMessageSerializer(Sys as ExtendedActorSystem);
+            _v2 = new ClusterMetricsMessagePackSerializer((ExtendedActorSystem)Sys, _serializer);
         }
 
         [Fact]
@@ -78,6 +81,7 @@ namespace Akka.Cluster.Metrics.Tests
             // NodeMetrics equality compares addresses only, so check the averages survived explicitly.
             copy.Gossip.NodeMetricsFor(_b1.Address).Value.Metric("foo").Value.Average.Value
                 .Should().Be(new NodeMetrics.Types.EWMA(value: 100, alpha: 0.18));
+            CheckSerialization(new MetricsGossipEnvelope(_a1.Address, MetricsGossip.Empty, false));
         }
 
         [Fact]
@@ -116,10 +120,16 @@ namespace Akka.Cluster.Metrics.Tests
 
         private T CheckSerialization<T>(T obj) where T : class
         {
-            var blob = _serializer.ToBinary(obj);
-            var @ref = _serializer.FromBinary(blob, _serializer.Manifest(obj));
-            @ref.Should().BeEquivalentTo(obj);
-            return (T)@ref;
+            T result = null;
+            foreach (var serializer in new SerializerWithStringManifest[] { _serializer, _v2 })
+            {
+                var blob = serializer.ToBinary(obj);
+                var @ref = serializer.FromBinary(blob, serializer.Manifest(obj));
+                @ref.Should().BeEquivalentTo(obj);
+                result ??= (T)@ref;
+            }
+
+            return result;
         }
     }
 }
