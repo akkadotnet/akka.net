@@ -348,7 +348,8 @@ namespace Akka.Serialization
             if (_buffer!.Length - _written >= required)
                 return;
 
-            var grownSize = Math.Max((long)_buffer.Length * 2, neededTotal);
+            // Doubling is clamped to Array.MaxLength; a need beyond that keeps the pool's existing failure mode.
+            var grownSize = Math.Max(Math.Min((long)_buffer.Length * 2, Array.MaxLength), neededTotal);
             var newSize = (int)Math.Min(grownSize, _maxCapacity);
 
             var newBuffer = _pool.Rent(newSize);
