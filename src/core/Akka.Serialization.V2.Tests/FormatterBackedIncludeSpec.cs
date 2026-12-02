@@ -112,6 +112,73 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
             .Select(diagnostic => diagnostic.ToString()).Should().BeEmpty();
     }
 
+    // The target is an unannotated class in a referenced assembly (the case the docs describe), a struct,
+    // an abstract class or an interface. For the last three the generated serializer also round-trips.
+    // The referenced assembly only exists as metadata, so that case is compile-only.
+    [Theory(DisplayName = "Should_AcceptInclude_When_TargetIsAReferencedStructAbstractOrInterfaceType")]
+    [InlineData("", "default!")]
+    [InlineData("public readonly struct Target { }", "default")]
+    [InlineData("public abstract class Target { } public sealed class Impl : Target { }", "new Impl()")]
+    [InlineData("public interface Target { } public sealed class Impl : Target { }", "new Impl()")]
+    public void Should_AcceptInclude_When_TargetIsAReferencedStructAbstractOrInterfaceType(string declaration, string created)
+    {
+        var referenced = declaration.Length == 0;
+        var references = referenced
+            ? new[] { GeneratorTestHarness.CompileToReference("namespace Pkg; public sealed class Target { }", "Pkg") }
+            : Array.Empty<MetadataReference>();
+        var source = $$"""
+            #nullable enable
+            {{(referenced ? "using Pkg;" : string.Empty)}}
+            using Akka.Actor;
+            using Akka.Serialization.V2;
+            using MessagePack;
+
+            namespace TargetKindSample;
+
+            public interface IProto { }
+
+            {{declaration}}
+
+            public sealed class TargetFormatter : IAkkaMessagePackFormatter<Target>
+            {
+                public void Write(ref MessagePackWriter writer, Target value) => writer.Write(1);
+
+                public Target Read(ref MessagePackReader reader)
+                {
+                    reader.ReadInt32();
+                    return {{created}};
+                }
+
+                public int SizeOf(Target value) => 1;
+            }
+
+            [AkkaSerializable(Manifest = "other")]
+            public sealed record Other([property: AkkaField(1)] string Id) : IProto;
+
+            [AkkaSerializer<IProto>("target-kinds", 150106)]
+            [AkkaSerializerIncludes<Target>(Manifest = "target")]
+            [AkkaSerializerFormatter<Target, TargetFormatter>]
+            public sealed partial class TargetSerializer : AkkaSerializer
+            {
+                public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
+            }
+            """;
+
+        var result = GeneratorTestHarness.Run(source, references);
+
+        result.GeneratorDiagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        result.CompileDiagnostics.Where(diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning && diagnostic.Id != "CS1701")
+            .Select(diagnostic => diagnostic.ToString()).Should().BeEmpty();
+        if (referenced)
+            return;
+
+        var assembly = GeneratorTestHarness.EmitAndLoad(result);
+        var serializer = (AkkaSerializer)Activator.CreateInstance(assembly.GetType("TargetKindSample.TargetSerializer")!, (ExtendedActorSystem)_system)!;
+        var instance = Activator.CreateInstance(assembly.GetType(created == "new Impl()" ? "TargetKindSample.Impl" : "TargetKindSample.Target")!)!;
+        serializer.Manifest(instance).Should().Be("target");
+        serializer.FromBinary(serializer.ToBinary(instance), "target").GetType().Should().Be(instance.GetType());
+    }
+
     [Fact(DisplayName = "Should_ReportMissingManifest_When_FormatterBackedIncludeHasNoManifest")]
     public void Should_ReportMissingManifest_When_FormatterBackedIncludeHasNoManifest()
     {

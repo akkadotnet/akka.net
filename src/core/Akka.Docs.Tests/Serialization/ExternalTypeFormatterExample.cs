@@ -61,7 +61,6 @@ namespace ThirdParty.Billing
     }
     // </ExternalHierarchy>
 
-    // <MoneyWithMemo>
     // The same Money after a package update added an optional memo.
     public class MoneyWithMemo
     {
@@ -78,7 +77,6 @@ namespace ThirdParty.Billing
 
         public string? Memo { get; }
     }
-    // </MoneyWithMemo>
 }
 
 namespace DocsExamples.SourceGenerated
@@ -117,6 +115,8 @@ namespace DocsExamples.SourceGenerated
 
         public void Write(ref MessagePackWriter writer, Money value)
         {
+            Check(value);
+
             // One top-level value: a map with integer keys.
             writer.WriteMapHeader(2);
 
@@ -158,12 +158,24 @@ namespace DocsExamples.SourceGenerated
             return new Money(amount.Value, currency);
         }
 
-        public int SizeOf(Money value) =>
-            MessagePackSizes.SizeOfMapHeader(2)
-            + MessagePackSizes.SizeOfInt32(AmountKey)
-            + DecimalCodec.SizeOf(value.Amount)
-            + MessagePackSizes.SizeOfInt32(CurrencyKey)
-            + MessagePackSizes.SizeOfString(value.Currency);
+        public int SizeOf(Money value)
+        {
+            Check(value);
+
+            return MessagePackSizes.SizeOfMapHeader(2)
+                + MessagePackSizes.SizeOfInt32(AmountKey)
+                + DecimalCodec.SizeOf(value.Amount)
+                + MessagePackSizes.SizeOfInt32(CurrencyKey)
+                + MessagePackSizes.SizeOfString(value.Currency);
+        }
+
+        // The package has no null checks, but Read rejects a missing currency. Refuse null here too,
+        // in both Write and SizeOf, so a value that can't be read back is never written.
+        private static void Check(Money? value)
+        {
+            if (value is null || value.Currency is null)
+                throw new SerializationException("Cannot write a null Money or a Money with a null currency.");
+        }
     }
     // </Formatter>
 
@@ -189,7 +201,6 @@ namespace DocsExamples.SourceGenerated
     }
     // </Serializer>
 
-    // <MoneyFormatterV2>
     // Same keys 1 and 2 as MoneyFormatter. Key 3 is new and optional.
     public sealed class MoneyWithMemoFormatter : IAkkaMessagePackFormatter<MoneyWithMemo>
     {
@@ -199,6 +210,7 @@ namespace DocsExamples.SourceGenerated
 
         public void Write(ref MessagePackWriter writer, MoneyWithMemo value)
         {
+            Check(value);
             writer.WriteMapHeader(value.Memo is null ? 2 : 3);
 
             writer.Write(AmountKey);
@@ -207,11 +219,13 @@ namespace DocsExamples.SourceGenerated
             writer.Write(CurrencyKey);
             writer.Write(value.Currency);
 
+            // <MemoWrite>
             if (value.Memo is not null)
             {
                 writer.Write(MemoKey);
                 writer.Write(value.Memo);
             }
+            // </MemoWrite>
         }
 
         public MoneyWithMemo Read(ref MessagePackReader reader)
@@ -231,9 +245,11 @@ namespace DocsExamples.SourceGenerated
                     case CurrencyKey:
                         currency = reader.ReadString();
                         break;
+                    // <MemoRead>
                     case MemoKey:
                         memo = reader.ReadString();
                         break;
+                    // </MemoRead>
                     default:
                         reader.Skip();
                         break;
@@ -248,15 +264,26 @@ namespace DocsExamples.SourceGenerated
             return new MoneyWithMemo(amount.Value, currency, memo);
         }
 
-        public int SizeOf(MoneyWithMemo value) =>
-            MessagePackSizes.SizeOfMapHeader(value.Memo is null ? 2 : 3)
-            + MessagePackSizes.SizeOfInt32(AmountKey)
-            + DecimalCodec.SizeOf(value.Amount)
-            + MessagePackSizes.SizeOfInt32(CurrencyKey)
-            + MessagePackSizes.SizeOfString(value.Currency)
-            + (value.Memo is null ? 0 : MessagePackSizes.SizeOfInt32(MemoKey) + MessagePackSizes.SizeOfString(value.Memo));
+        public int SizeOf(MoneyWithMemo value)
+        {
+            Check(value);
+
+            return MessagePackSizes.SizeOfMapHeader(value.Memo is null ? 2 : 3)
+                + MessagePackSizes.SizeOfInt32(AmountKey)
+                + DecimalCodec.SizeOf(value.Amount)
+                + MessagePackSizes.SizeOfInt32(CurrencyKey)
+                + MessagePackSizes.SizeOfString(value.Currency)
+                // <MemoSize>
+                + (value.Memo is null ? 0 : MessagePackSizes.SizeOfInt32(MemoKey) + MessagePackSizes.SizeOfString(value.Memo));
+                // </MemoSize>
+        }
+
+        private static void Check(MoneyWithMemo? value)
+        {
+            if (value is null || value.Currency is null)
+                throw new SerializationException("Cannot write a null MoneyWithMemo or one with a null currency.");
+        }
     }
-    // </MoneyFormatterV2>
 
     // <HierarchyFormatter>
     public sealed class ChargeFormatter : IAkkaMessagePackFormatter<Charge>
@@ -269,14 +296,23 @@ namespace DocsExamples.SourceGenerated
         private const int PlainCharge = 0;
         private const int RecurringChargeTag = 1;
 
-        // The formatter receives the real object, so it can tell the subclasses apart.
-        // A subclass it doesn't know is refused, instead of being written as a plain Charge.
-        private static int TagOf(Charge value) => value switch
+        // The formatter receives the real object, so it can tell the subclasses apart. Compare the
+        // exact type: a subclass of RecurringCharge must not be written as a RecurringCharge.
+        // A type it doesn't know is refused, instead of being written as a plain Charge.
+        // Write and SizeOf both call this, so both refuse the same values.
+        private static int TagOf(Charge? value)
         {
-            RecurringCharge => RecurringChargeTag,
-            _ when value.GetType() == typeof(Charge) => PlainCharge,
-            _ => throw new SerializationException($"ChargeFormatter cannot write [{value.GetType()}].")
-        };
+            if (value is null || value.Id is null)
+                throw new SerializationException("Cannot write a null Charge or a Charge with a null id.");
+
+            var type = value.GetType();
+            if (type == typeof(Charge))
+                return PlainCharge;
+            if (type == typeof(RecurringCharge))
+                return RecurringChargeTag;
+
+            throw new SerializationException($"ChargeFormatter cannot write [{type}].");
+        }
 
         public void Write(ref MessagePackWriter writer, Charge value)
         {
@@ -290,10 +326,10 @@ namespace DocsExamples.SourceGenerated
             writer.Write(AmountKey);
             DecimalCodec.Write(ref writer, value.Amount);
 
-            if (value is RecurringCharge recurring)
+            if (tag == RecurringChargeTag)
             {
                 writer.Write(PeriodKey);
-                writer.Write(recurring.PeriodDays);
+                writer.Write(((RecurringCharge)value).PeriodDays);
             }
         }
 
@@ -347,8 +383,8 @@ namespace DocsExamples.SourceGenerated
                 + MessagePackSizes.SizeOfInt32(IdKey) + MessagePackSizes.SizeOfString(value.Id)
                 + MessagePackSizes.SizeOfInt32(AmountKey) + DecimalCodec.SizeOf(value.Amount);
 
-            if (value is RecurringCharge recurring)
-                size += MessagePackSizes.SizeOfInt32(PeriodKey) + MessagePackSizes.SizeOfInt32(recurring.PeriodDays);
+            if (tag == RecurringChargeTag)
+                size += MessagePackSizes.SizeOfInt32(PeriodKey) + MessagePackSizes.SizeOfInt32(((RecurringCharge)value).PeriodDays);
 
             return size;
         }
@@ -379,9 +415,5 @@ namespace DocsExamples.SourceGenerated
 
         public static ActorSystem Create() => ActorSystem.Create("billing", CreateSetup());
         // </Registration>
-
-        public static ActorSystemSetup CreateChargeSetup() =>
-            ActorSystemSetup.Create(SerializationSetup.Create(system =>
-                ImmutableHashSet.Create(ChargeSerializer.CreateSerializerDetails(system))));
     }
 }
