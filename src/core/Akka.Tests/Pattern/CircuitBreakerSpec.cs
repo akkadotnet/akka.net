@@ -26,14 +26,14 @@ namespace Akka.Tests.Pattern
         [Fact(DisplayName = "A synchronous circuit breaker that is closed must allow calls through")]
         public void Must_allow_calls_through()
         {
-            var breaker = LongCallTimeoutCb();
+            var breaker = SyncOneFailureCb();
             breaker.Instance.WithSyncCircuitBreaker(SayHi).ShouldBe("hi");
         }
 
         [Fact(DisplayName = "A synchronous circuit breaker that is closed must increment failure count on failure")]
         public void Must_increment_failure_count_on_failure()
         {
-            var breaker = LongCallTimeoutCb();
+            var breaker = SyncOneFailureCb();
             breaker.Instance.CurrentFailureCount.ShouldBe(0);
             InterceptException<TestException>(() => breaker.Instance.WithSyncCircuitBreaker(ThrowException));
             Assert.True(CheckLatch(breaker.OpenLatch));
@@ -53,7 +53,7 @@ namespace Akka.Tests.Pattern
         [Fact(DisplayName = "A synchronous circuit breaker that is closed must invoke onOpen if call fails and breaker transits to open state")]
         public void Must_invoke_onOpen_if_call_fails_and_breaker_transits_to_open_state()
         {
-            var breaker = ShortCallTimeoutCb();
+            var breaker = SyncOneFailureCb();
             InterceptException<TestException>(() => breaker.Instance.WithSyncCircuitBreaker(ThrowException));
             Assert.True(CheckLatch(breaker.OpenLatch));
         }
@@ -61,7 +61,7 @@ namespace Akka.Tests.Pattern
         [Fact(DisplayName = "A synchronous circuit breaker that is closed must reset failure count after success")]
         public void Must_reset_failure_count_after_success()
         {
-            var breaker = MultiFailureCb();
+            var breaker = SyncMultiFailureCb();
             breaker.Instance.CurrentFailureCount.ShouldBe(0);
             InterceptException<TestException>(() => breaker.Instance.WithSyncCircuitBreaker(ThrowException));
             breaker.Instance.CurrentFailureCount.ShouldBe(1);
@@ -72,7 +72,7 @@ namespace Akka.Tests.Pattern
         [Fact(DisplayName = "A synchronous circuit breaker that is closed must reset failure count after success method")]
         public void Must_reset_failure_count_after_success_method()
         {
-            var breaker = MultiFailureCb();
+            var breaker = SyncMultiFailureCb();
             breaker.Instance.CurrentFailureCount.ShouldBe(0);
             InterceptException<TestException>(() => breaker.Instance.WithSyncCircuitBreaker(ThrowException));
             breaker.Instance.CurrentFailureCount.ShouldBe(1);
@@ -116,7 +116,7 @@ namespace Akka.Tests.Pattern
         [Fact(DisplayName = "A synchronous circuit breaker that is half open must pass through next call and close on success")]
         public void Must_pass_through_call_and_close_on_success()
         {
-            var breaker = ShortResetTimeoutCb();
+            var breaker = SyncShortResetTimeoutCb();
             InterceptException<TestException>(() => breaker.Instance.WithSyncCircuitBreaker(ThrowException));
             Assert.True(CheckLatch(breaker.HalfOpenLatch));
             Assert.True("hi" == breaker.Instance.WithSyncCircuitBreaker(SayHi));
@@ -126,7 +126,7 @@ namespace Akka.Tests.Pattern
         [Fact(DisplayName = "A synchronous circuit breaker that is half open must open on exception in call")]
         public void Must_open_on_exception_in_call()
         {
-            var breaker = ShortResetTimeoutCb();
+            var breaker = SyncShortResetTimeoutCb();
             InterceptException<TestException>(() => breaker.Instance.WithSyncCircuitBreaker(ThrowException));
             Assert.True(CheckLatch(breaker.HalfOpenLatch));
             breaker.OpenLatch.Reset();
@@ -137,7 +137,7 @@ namespace Akka.Tests.Pattern
         [Fact(DisplayName = "A synchronous circuit breaker that is half open on calling fail method")]
         public void Must_open_on_calling_fail_method()
         {
-            var breaker = ShortResetTimeoutCb();
+            var breaker = SyncShortResetTimeoutCb();
             InterceptException<TestException>(() => breaker.Instance.WithSyncCircuitBreaker(ThrowException));
             Assert.True(CheckLatch(breaker.HalfOpenLatch));
             breaker.OpenLatch.Reset();
@@ -148,7 +148,7 @@ namespace Akka.Tests.Pattern
         [Fact(DisplayName = "A synchronous circuit breaker that is half open on calling success method")]
         public void Must_open_on_calling_success_method()
         {
-            var breaker = ShortResetTimeoutCb();
+            var breaker = SyncShortResetTimeoutCb();
             InterceptException<TestException>(() => breaker.Instance.WithSyncCircuitBreaker(ThrowException));
             Assert.True(CheckLatch(breaker.HalfOpenLatch));
             breaker.Instance.Succeed();
@@ -158,7 +158,7 @@ namespace Akka.Tests.Pattern
         [Fact(DisplayName = "A synchronous circuit breaker that is half open must close on calling success method")]
         public void Must_close_on_calling_success_method()
         {
-            var breaker = ShortResetTimeoutCb();
+            var breaker = SyncShortResetTimeoutCb();
 
             InterceptException<TestException>(() => breaker.Instance.WithSyncCircuitBreaker(ThrowException));
             Assert.True(CheckLatch(breaker.HalfOpenLatch));
@@ -172,20 +172,20 @@ namespace Akka.Tests.Pattern
         [Fact(DisplayName = "A synchronous circuit breaker that is open must throw exceptions when called before reset timeout")]
         public void Must_throw_exceptions_before_reset_timeout()
         {
-            var breaker = LongResetTimeoutCb();
+            var breaker = SyncLongResetTimeoutCb();
 
             InterceptException<TestException>(() => breaker.Instance.WithSyncCircuitBreaker(ThrowException));
             Assert.True(CheckLatch(breaker.OpenLatch));
 
             var e = InterceptException<OpenCircuitException>(() => breaker.Instance.WithSyncCircuitBreaker(ThrowException));
             e.RemainingDuration.ShouldBeGreaterThan(TimeSpan.Zero);
-            e.RemainingDuration.ShouldBeLessOrEqualTo(LongResetTimeout);
+            e.RemainingDuration.ShouldBeLessOrEqualTo(Dilated(SyncOpenResetTimeout));
         }
 
         [Fact(DisplayName = "A synchronous circuit breaker that is open must transition to half-open on reset timeout")]
         public void Must_transition_to_half_open_on_reset_timeout()
         {
-            var breaker = ShortResetTimeoutCb();
+            var breaker = SyncShortResetTimeoutCb();
             InterceptException<TestException>(() => breaker.Instance.WithSyncCircuitBreaker(ThrowException));
             Assert.True(CheckLatch(breaker.HalfOpenLatch));
         }
@@ -193,7 +193,7 @@ namespace Akka.Tests.Pattern
         [Fact(DisplayName = "A synchronous circuit breaker that is open must still be in open state after calling success method")]
         public void Must_still_be_in_open_state_after_calling_success_method()
         {
-            var breaker = LongResetTimeoutCb();
+            var breaker = SyncLongResetTimeoutCb();
             InterceptException<TestException>(() => breaker.Instance.WithSyncCircuitBreaker(ThrowException));
             Assert.True(CheckLatch(breaker.OpenLatch));
             breaker.Instance.Succeed();
@@ -203,7 +203,7 @@ namespace Akka.Tests.Pattern
         [Fact(DisplayName = "A synchronous circuit breaker that is open must still be in open state after calling fail method")]
         public void Must_still_be_in_open_state_after_calling_fail_method()
         {
-            var breaker = LongResetTimeoutCb();
+            var breaker = SyncLongResetTimeoutCb();
             InterceptException<TestException>(() => breaker.Instance.WithSyncCircuitBreaker(ThrowException));
             Assert.True(CheckLatch(breaker.OpenLatch));
             breaker.Instance.Fail();
@@ -446,11 +446,27 @@ namespace Akka.Tests.Pattern
             new(new CircuitBreaker(Sys.Scheduler, 1, TimeSpan.FromSeconds(5), Dilated(TimeSpan.FromMilliseconds(500))));
 
         public TimeSpan LongResetTimeout = TimeSpan.FromSeconds(5);
+        public TimeSpan SyncOpenResetTimeout = TimeSpan.FromHours(1);
         public TestBreaker LongResetTimeoutCb() =>
             new(new CircuitBreaker(Sys.Scheduler, 1, Dilated(TimeSpan.FromMilliseconds(100)), Dilated(LongResetTimeout)));
 
         public TestBreaker MultiFailureCb() =>
             new(new CircuitBreaker(Sys.Scheduler, 5, Dilated(TimeSpan.FromMilliseconds(200)), Dilated(TimeSpan.FromMilliseconds(500))));
+
+        // The synchronous API runs its body through Task.Run and waits on it with the breaker's call
+        // timeout. A scheduling stall at least as long as that timeout makes the timeout win over the
+        // body's TestException, so the sync tests that don't assert on call timeouts use breakers with
+        // no call timeout. Failure counts and reset timeouts match the helpers they stand in for.
+        private TestBreaker SyncCb(int maxFailures, TimeSpan resetTimeout) =>
+            new(new CircuitBreaker(Sys.Scheduler, maxFailures, Timeout.InfiniteTimeSpan, resetTimeout));
+
+        public TestBreaker SyncShortResetTimeoutCb() => SyncCb(1, Dilated(TimeSpan.FromMilliseconds(50)));
+
+        public TestBreaker SyncOneFailureCb() => SyncCb(1, Dilated(TimeSpan.FromMilliseconds(500)));
+
+        public TestBreaker SyncLongResetTimeoutCb() => SyncCb(1, Dilated(SyncOpenResetTimeout));
+
+        public TestBreaker SyncMultiFailureCb() => SyncCb(5, Dilated(TimeSpan.FromMilliseconds(500)));
 
         public TestBreaker NonOneFactorCb() =>
             new(new CircuitBreaker(Sys.Scheduler, 1, Dilated(TimeSpan.FromMilliseconds(2000)), Dilated(TimeSpan.FromMilliseconds(1000)), Dilated(TimeSpan.FromDays(1)), 5, 0));
