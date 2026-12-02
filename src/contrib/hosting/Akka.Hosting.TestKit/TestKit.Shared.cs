@@ -5,6 +5,7 @@
 // -----------------------------------------------------------------------
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
@@ -223,6 +224,12 @@ namespace Akka.Hosting.TestKit
                 // here (race-free) if it did not. See EnsureTestActorAliveAsync.
                 await EnsureTestActorAliveAsync();
 
+                // The registered TestProbe bridge has been buffering every message since host startup so none
+                // of them reach a TestActor that was about to be replaced. The TestActor is final now: flush.
+                // Tell, not Ask: the mailbox orders Activate before anything sent after this point, and awaiting
+                // a reply would move the remainder of init onto a pool thread for no benefit.
+                GetOrCreateRegisteredTestProbe(Sys).Tell(new StableTestProbeRef.Activate(TestActor), ActorRefs.NoSender);
+
                 await BeforeTestStart();
             }
             finally
@@ -344,17 +351,57 @@ namespace Akka.Hosting.TestKit
                 public IActorRef Target { get; }
             }
 
+            /// <summary>
+            /// Sent once the TestActor is final. Ends buffering and flushes everything buffered so far.
+            /// </summary>
+            public sealed class Activate
+            {
+                public Activate(IActorRef target)
+                {
+                    Target = target;
+                }
+
+                public IActorRef Target { get; }
+            }
+
             private IActorRef _target;
+
+            private readonly List<(object Message, IActorRef Sender)> _buffer = new();
 
             public StableTestProbeRef(IActorRef initialTarget)
             {
                 _target = initialTarget;
+                Buffering();
+            }
 
+            // Messages sent during host startup may arrive before the TestActor is known to be alive and final,
+            // so hold them until Activate instead of forwarding them to a TestActor that may be replaced.
+            private void Buffering()
+            {
                 Receive<UpdateTarget>(update =>
                 {
                     _target = update.Target;
                     Sender.Tell(Done.Instance);
                 });
+                Receive<Activate>(activate =>
+                {
+                    _target = activate.Target;
+                    Become(Forwarding);
+                    foreach (var (message, sender) in _buffer)
+                        _target.Tell(message, sender);
+                    _buffer.Clear();
+                });
+                ReceiveAny(message => _buffer.Add((message, Sender)));
+            }
+
+            private void Forwarding()
+            {
+                Receive<UpdateTarget>(update =>
+                {
+                    _target = update.Target;
+                    Sender.Tell(Done.Instance);
+                });
+                Receive<Activate>(activate => _target = activate.Target);
                 ReceiveAny(message => _target.Forward(message));
             }
         }
