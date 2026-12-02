@@ -5,6 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+using System;
 using System.Collections.Generic;
 using Akka.Actor;
 using Akka.Configuration;
@@ -44,6 +45,11 @@ namespace Akka.Remote.Tests.Serialization
             };
             var message = new ActorSelectionMessage("hello", elements.ToArray());
             var actual = AssertAndReturn(message);
+
+            // a byte[] payload goes through unchanged, so these bytes do not depend on the runtime's type names
+            var bytesMessage = new ActorSelectionMessage(new byte[] { 1, 2, 3 }, elements.ToArray());
+            BitConverter.ToString(Sys.Serialization.FindSerializerFor(bytesMessage).ToBinary(bytesMessage)).Replace("-", "").Should().Be("0A070A030102031004120808021204757365721205080212016112050802120162120208011205080312012A12050802120163");
+
             actual.Message.Should().Be(message.Message);
             for (var i = 0; i < elements.Count; i++)
             {

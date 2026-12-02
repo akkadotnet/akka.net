@@ -5,6 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+using System;
 using System.Collections.Immutable;
 using Akka.Actor;
 using Akka.Cluster;
@@ -45,6 +46,10 @@ namespace Akka.DistributedData.Tests.Serialization
             CheckSerialization(GSet.Create(1, 2, 3));
             CheckSerialization(GSet.Create(_address1, _address2));
             CheckSerialization(GSet.Create<object>(1L, "2", 3, _address1));
+
+            // non-primitive elements travel as OtherMessage payloads; the set's type name varies by runtime, so only the element is frozen
+            var bytesSet = GSet.Create<object>(new byte[] { 1, 2, 3 });
+            BitConverter.ToString(Sys.Serialization.FindSerializerFor(bytesSet).ToBinary(bytesSet)).Replace("-", "").Should().EndWith("2A070A030102031004");
 
             CheckSameContent(GSet.Create("a", "b"), GSet.Create("a", "b"));
             CheckSameContent(GSet.Create("a", "b"), GSet.Create("b", "a"));

@@ -96,6 +96,7 @@ namespace Akka.Cluster.Metrics.Tests
                 usePoolDispatcher: true
             );
             CheckSerialization(complicatedPool);
+            BitConverter.ToString(_serializer.ToBinary(complicatedPool)).Replace("-", "").Should().Be("0A15080A1201631A0E0A05080A1201640A05080A12016510071A0D6D792D646973706174636865722001");
 
             // Same bug, simpler shape: a nested CpuMetricsSelector/MemoryMetricsSelector (also bound directly to
             // ClusterMetricsMessageSerializer in reference.conf) hits the exact same manifest mismatch.

@@ -172,7 +172,7 @@ namespace Akka.Streams.Serialization
 
             var p = new Payload
             {
-                EnclosedMessage = ByteString.CopyFrom(serializer.ToBinary(payload)),
+                EnclosedMessage = UnsafeByteOperations.UnsafeWrap(serializer.ToBinary(payload)),
                 SerializerId = serializer.Identifier
             };
 

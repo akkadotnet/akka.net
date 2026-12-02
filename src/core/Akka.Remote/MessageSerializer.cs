@@ -55,7 +55,7 @@ namespace Akka.Remote
 
                 var serializedMsg = new SerializedMessage
                 {
-                    Message = ByteString.CopyFrom(serializer.ToBinary(message)),
+                    Message = UnsafeByteOperations.UnsafeWrap(serializer.ToBinary(message)),
                     SerializerId = serializer.Identifier
                 };
 

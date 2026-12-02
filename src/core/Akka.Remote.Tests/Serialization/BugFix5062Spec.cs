@@ -62,6 +62,16 @@ namespace Akka.Remote.Tests.Serialization
                 .WithInnerExceptionExactly<NotImplementedException>();
         }
 
+        [Fact(DisplayName = "MessageSerializer should write the frozen bytes for a byte array message")]
+        public void Should_WriteFrozenBytes_When_SerializingByteArrayMessage()
+        {
+            var info = new Information(new Address("akka.tcp", "Sys", "localhost", 2551), Sys);
+
+            var serialized = MessageSerializer.Serialize((ExtendedActorSystem)Sys, info, new byte[] { 1, 2, 3, 4 });
+
+            BitConverter.ToString(serialized.ToByteArray()).Replace("-", "").Should().Be("0A04010203041004");
+        }
+
         public class SomeMessage
         {
         }
