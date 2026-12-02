@@ -1312,6 +1312,7 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG051 | Error | A C# union requires a manifest | Set an explicit `Manifest` on `[AkkaSerializable]` when marking a C# 15 union declaration. |
 | AKKASG052 | Error | Nested value type has subclasses | A property writes a concrete `[AkkaSerializable]` class that is not sealed as a nested value (as its own type, or as a collection element, key, or value), and a class in this compilation derives from it. A nested value is written as the base class's own fields, so a subclass value would lose its own. Seal the class; for the property's own type you can instead make it abstract and remove its `[AkkaSerializable]` so the property becomes a [union](#unions). |
 | AKKASG053 | Error | Manifest belongs on the included type | `[AkkaSerializerIncludes<T>]` sets `Manifest`, but `T` is not generic. A non-generic type declares its manifest on its own `[AkkaSerializable]`; remove `Manifest` from the include and declare it there. See [Including Messages Outside the Protocol](#including-messages-outside-the-protocol). |
+| AKKASG054 | Error | Object cannot be a serialization target | `[AkkaSerializerIncludes<T>]` or `[AkkaSerializerFormatter<TTarget, TFormatter>]` targets `object`. Binding `object` would claim every message no more specific serializer claims; target a concrete message type instead. |
 
 ## Limitations Today and Planned Changes
 

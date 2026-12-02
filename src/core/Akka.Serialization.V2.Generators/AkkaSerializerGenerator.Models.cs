@@ -1874,7 +1874,8 @@ public sealed partial class AkkaSerializerGenerator
         UnionImplementorNotSerializable,
         SerializableOnCSharpUnion,
         ManifestOnNonGenericInclude,
-        NestedValueHasSubclasses
+        NestedValueHasSubclasses,
+        ObjectSerializationTargetNotSupported
     }
 
     /// <summary>
