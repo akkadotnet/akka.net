@@ -125,9 +125,9 @@ type, so no `TrimmerRootDescriptor` is needed (#8731).
 With the switch off, these do not work:
 
 * **Remote deployment.** Creating an actor on another node from a serialized `Props` means the
-  receiving node resolves the actor type by name and constructs it by reflection. It is rejected on
-  both sides: the deploying node throws a `ConfigurationException`, and a receiving node logs an
-  error and drops the request. Create the actor on the node where it runs and message it instead.
+  receiving node resolves the actor type by name and constructs it by reflection. The deploying node
+  logs an error and does not send the request, and a receiving node logs an error and drops any
+  request it gets. Create the actor on the node where it runs and message it instead.
 * **Stream refs received over remoting.** See the stream refs entry under
   [Not Supported Yet](#not-supported-yet) (#8673).
 * **Your own ports or untyped wrappers.** A subclass of `Inlet` or `Outlet` other than `Inlet<T>` and
