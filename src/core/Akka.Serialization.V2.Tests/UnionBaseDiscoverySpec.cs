@@ -193,6 +193,7 @@ public sealed class UnionBaseDiscoverySpec
     [InlineData("IDestination")]
     [InlineData("System.Collections.Generic.List<IDestination>")]
     [InlineData("System.Collections.Generic.Dictionary<string, IDestination>")]
+    [InlineData("Akka.Util.Option<IDestination>")]
     public void Should_DiscoverImplementors_When_MessageWithInterfaceFieldIsInAImplementorsInBAndSerializerInC(string fieldType)
     {
         // The message itself comes from A's metadata. Its IDestination field's key must still be

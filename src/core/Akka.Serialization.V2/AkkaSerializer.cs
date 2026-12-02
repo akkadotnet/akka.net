@@ -53,14 +53,6 @@ public abstract class AkkaSerializer : SerializerV2
     {
     }
 
-    /// <inheritdoc />
-    public override byte[] ToBinary(object obj)
-    {
-        var writer = new ArrayBufferWriter<byte>();
-        Serialize(obj, writer);
-        return writer.WrittenMemory.ToArray();
-    }
-
     protected IActorRef? ReadActorRef(ref MessagePackReader reader)
     {
         var path = reader.ReadString();

@@ -123,6 +123,13 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         reader.ReadInt32().Should().Be(17);
         reader.ReadInt32().Should().Be(10);
         reader.ReadString().Should().Be("alpha");
+
+        var buffer = new ArrayBufferWriter<byte>();
+        _serializer.Serialize(message, buffer);
+        bytes.Should().Equal(buffer.WrittenMemory.ToArray());
+        var again = _serializer.ToBinary(message);
+        again.Should().Equal(bytes);
+        again.Should().NotBeSameAs(bytes);
     }
 
     [Fact(DisplayName = "Generated serializer should skip unknown field IDs")]

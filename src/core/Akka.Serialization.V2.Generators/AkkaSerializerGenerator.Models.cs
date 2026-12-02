@@ -1373,7 +1373,7 @@ public sealed partial class AkkaSerializerGenerator
 
     internal sealed class FieldInfo : IEquatable<FieldInfo>
     {
-        public FieldInfo(int index, string name, string typeFullName, TypeMapping mapping, bool isNullable, FormatterInfo? formatter = null, ImmutableArray<UnionMemberInfo> unionMembers = default, bool isDiscoveredUnion = false)
+        public FieldInfo(int index, string name, string typeFullName, TypeMapping mapping, bool isNullable, FormatterInfo? formatter = null, ImmutableArray<UnionMemberInfo> unionMembers = default, bool isDiscoveredUnion = false, string optionTypeFullName = "")
         {
             Index = index;
             Name = name;
@@ -1383,6 +1383,7 @@ public sealed partial class AkkaSerializerGenerator
             Formatter = formatter;
             UnionMembers = unionMembers.IsDefault ? ImmutableArray<UnionMemberInfo>.Empty : unionMembers;
             IsDiscoveredUnion = isDiscoveredUnion;
+            OptionTypeFullName = optionTypeFullName;
         }
 
         /// <summary>
@@ -1424,6 +1425,28 @@ public sealed partial class AkkaSerializerGenerator
         public bool IsNullable { get; }
         public FormatterInfo? Formatter { get; }
 
+        /// <summary>
+        /// The field's declared <c>Akka.Util.Option&lt;T&gt;</c> type (fully qualified) when it is an
+        /// option field, empty otherwise. For an option field <see cref="TypeFullName"/> and
+        /// <see cref="Mapping"/> describe the inner <c>T</c> -- written exactly as a non-nullable
+        /// field of type <c>T</c> -- and <see cref="IsNullable"/> is true (None is the absent value).
+        /// </summary>
+        public string OptionTypeFullName { get; }
+
+        public bool IsOption => OptionTypeFullName.Length > 0;
+
+        /// <summary>The type as written in source: the option type for an option field, else <see cref="TypeFullName"/>.</summary>
+        public string DeclaredTypeFullName => IsOption ? OptionTypeFullName : TypeFullName;
+
+        /// <summary>
+        /// For an option field, the same field as a plain non-nullable field of the inner type, so
+        /// the emitters can reuse the ordinary value paths for the <c>Some</c> case.
+        /// </summary>
+        public FieldInfo AsOptionInner()
+        {
+            return new FieldInfo(Index, Name, TypeFullName, Mapping, false, Formatter, UnionMembers, IsDiscoveredUnion);
+        }
+
         /// <summary>Declared members for a <see cref="FieldKind.Union"/> field; empty otherwise.</summary>
         public ImmutableArray<UnionMemberInfo> UnionMembers { get; }
 
@@ -1458,12 +1481,12 @@ public sealed partial class AkkaSerializerGenerator
         /// </summary>
         public FieldInfo WithMapping(TypeMapping mapping)
         {
-            return new FieldInfo(Index, Name, TypeFullName, mapping, IsNullable, Formatter, UnionMembers, IsDiscoveredUnion);
+            return new FieldInfo(Index, Name, TypeFullName, mapping, IsNullable, Formatter, UnionMembers, IsDiscoveredUnion, OptionTypeFullName);
         }
 
         public FieldInfo WithFormatter(TypeMapping mapping, FormatterInfo formatter)
         {
-            return new FieldInfo(Index, Name, TypeFullName, mapping, IsNullable, formatter, UnionMembers, IsDiscoveredUnion);
+            return new FieldInfo(Index, Name, TypeFullName, mapping, IsNullable, formatter, UnionMembers, IsDiscoveredUnion, OptionTypeFullName);
         }
 
         /// <summary>
@@ -1478,7 +1501,7 @@ public sealed partial class AkkaSerializerGenerator
         /// </remarks>
         public FieldInfo WithUnion(ImmutableArray<UnionMemberInfo> unionMembers, bool isDiscovered = false)
         {
-            return new FieldInfo(Index, Name, TypeFullName, new TypeMapping(FieldKind.Union, Mapping.Key), IsNullable, Formatter, unionMembers, isDiscoveredUnion: isDiscovered);
+            return new FieldInfo(Index, Name, TypeFullName, new TypeMapping(FieldKind.Union, Mapping.Key), IsNullable, Formatter, unionMembers, isDiscoveredUnion: isDiscovered, optionTypeFullName: OptionTypeFullName);
         }
 
         public bool Equals(FieldInfo? other)
@@ -1495,6 +1518,7 @@ public sealed partial class AkkaSerializerGenerator
                 && Mapping.Equals(other.Mapping)
                 && IsNullable == other.IsNullable
                 && IsDiscoveredUnion == other.IsDiscoveredUnion
+                && string.Equals(OptionTypeFullName, other.OptionTypeFullName, StringComparison.Ordinal)
                 && Equals(Formatter, other.Formatter)
                 && ValueEquality.SequenceEquals(UnionMembers, other.UnionMembers);
         }
@@ -1510,6 +1534,7 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, Mapping.GetHashCode());
             hash = ValueEquality.Combine(hash, IsNullable);
             hash = ValueEquality.Combine(hash, IsDiscoveredUnion);
+            hash = ValueEquality.Combine(hash, OptionTypeFullName);
             hash = ValueEquality.Combine(hash, Formatter?.GetHashCode() ?? 0);
             hash = ValueEquality.Combine(hash, UnionMembers);
             return hash;

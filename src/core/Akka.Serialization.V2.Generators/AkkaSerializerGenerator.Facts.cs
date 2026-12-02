@@ -737,8 +737,10 @@ public sealed partial class AkkaSerializerGenerator
             if (!property.GetAttributes().Any(attr => SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.FieldAttribute)))
                 continue;
 
-            var mapping = MapType(property.Type, knownTypes);
-            if (property.Type is INamedTypeSymbol fieldType && IsInferredUnionBase(fieldType, mapping, knownTypes))
+            // An Option<T> field is a union (or a collection of unions) of the option's inner type.
+            var propertyType = TryGetOptionInnerType(property.Type, knownTypes) ?? property.Type;
+            var mapping = MapType(propertyType, knownTypes);
+            if (propertyType is INamedTypeSymbol fieldType && IsInferredUnionBase(fieldType, mapping, knownTypes))
             {
                 keys ??= ImmutableArray.CreateBuilder<TypeKey>();
                 keys.Add(TypeKey.FromSymbol(fieldType));

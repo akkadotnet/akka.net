@@ -817,6 +817,20 @@ public sealed class GeneratorIncrementalScenariosSpec
         gammaSource.Should().Contain("GammaThree").And.Contain("gamma/gamma-three-v1");
     }
 
+    [Fact(DisplayName = "Scenario (l): changing a field from string? to Option<string> re-emits the serializer that owns it")]
+    public void Scenario_l_nullable_field_becomes_option()
+    {
+        // Both spellings map to the same inner type and are nullable, so only the field model's
+        // option type name tells them apart. If its equality ignored that name, the cached model
+        // would be reused and the old code would stay.
+        var before = FixtureSource.Replace("[property: AkkaField(1)] string Name)", "[property: AkkaField(1)] string? Name)");
+        var after = FixtureSource.Replace("[property: AkkaField(1)] string Name)", "[property: AkkaField(1)] Akka.Util.Option<string> Name)");
+
+        var result = GeneratorTestHarness.RunIncremental(before, after);
+
+        ChangedHintNames(result).Should().BeEquivalentTo(new[] { "AlphaSerializer.AkkaSerialization.g.cs" });
+    }
+
     private static void AssertReasons(IncrementalGeneratorRunResult result, string trackingName, params IncrementalStepRunReason[] expected)
     {
         var actual = ReasonsFor(result, trackingName);

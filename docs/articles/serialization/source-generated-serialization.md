@@ -209,6 +209,15 @@ collection, or a nullable nested message, does the same. Each writes its own enc
 with no extra wrapper. The generator owns this nil encoding. A
 [hand-written formatter](#hand-written-formatters) never sees the absent case.
 
+An `Akka.Util.Option<T>` field is treated as an optional `T`. `Option<T>.None` writes nil and
+`Some(value)` writes exactly what a non-nullable `T` field writes, so an `Option<T>` field is
+byte-identical on the wire to a `T?` field with the same indexes. `T` can be anything the generator
+supports as a field, including a nested message, a collection, or a type served by a registered
+formatter. Nil reads back as `None`. `Option<Option<T>>`, `Option<T?>`, `Option<object>`, and an
+`Option<T>` as a collection element, key, or value are not supported and fail with **AKKASG003**.
+So do `Option<ImmutableArray<T>>` and an `Option` over a C# 15 `union`: both write nil for their
+default value, so `Some(default)` would be indistinguishable from `None` on the wire.
+
 ### Records and Init-only Properties
 
 The generator matches constructor parameters to `[AkkaField]` properties by name. It does not match
@@ -351,6 +360,7 @@ public sealed record ShippingAddress(
 | Raw bytes | `byte[]` | Encoded as a MessagePack `bin`, not an array of integers. |
 | Enums | Any `enum` backed by `sbyte`, `byte`, `short`, `ushort`, or `int` | Written as an `int32`. A `long`- or `uint`-backed enum fails compilation with **AKKASG014**. |
 | Nullable | `Nullable<T>` for any supported value type, plus nullable reference types | See [Nullable fields](#nullable-fields). |
+| Option | `Akka.Util.Option<T>` for a supported field type `T`, except the cases listed under [Nullable fields](#nullable-fields) | Field position only; written as an optional `T`. See [Nullable fields](#nullable-fields). |
 | Arrays | `T[]`, including jagged arrays (`T[][]`) | `byte[]` is special-cased as raw bytes, not an array of `byte`. |
 | Lists | `List<T>`, `IReadOnlyList<T>` | |
 | Dictionaries | `Dictionary<TKey,TValue>`, `IReadOnlyDictionary<TKey,TValue>` | Key type is not restricted to `string`. |

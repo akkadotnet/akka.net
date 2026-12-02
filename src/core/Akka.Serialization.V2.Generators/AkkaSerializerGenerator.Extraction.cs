@@ -991,11 +991,18 @@ public sealed partial class AkkaSerializerGenerator
             }
 
             var index = (int)fieldAttribute.ConstructorArguments[0].Value!;
-            var isNullable = member.NullableAnnotation == NullableAnnotation.Annotated || IsNullableValueType(member.Type);
+            // Akka.Util.Option<T> is written exactly as an optional T (None is nil, Some(v) is what a
+            // non-nullable T field writes), so everything below maps the INNER type; the field carries
+            // the option type separately (FieldInfo.OptionTypeFullName). An option whose inner type
+            // cannot be an optional value (Option<Option<T>>, Option<T?>, Option<object>) is not
+            // unwrapped and falls through as an unsupported generic type (AKKASG003).
+            var optionInner = TryGetOptionInnerType(member.Type, knownTypes);
+            var fieldType = optionInner ?? member.Type;
+            var isNullable = optionInner != null || member.NullableAnnotation == NullableAnnotation.Annotated || IsNullableValueType(member.Type);
             // A property whose static type is `object` (nullable or not), after generic
             // substitution, is always the envelope-payload boundary: the type alone carries that
             // meaning, with no attribute involved.
-            var isEnvelopePayload = member.Type.SpecialType == SpecialType.System_Object;
+            var isEnvelopePayload = fieldType.SpecialType == SpecialType.System_Object;
             // Precedence: an `object`-typed field is always the envelope boundary (matching its
             // documented precedence over formatter registrations). A C# 15 union field (TUnion or
             // Nullable<TUnion>) is a union whose cases are the union's own; a Union mapping with
@@ -1009,25 +1016,26 @@ public sealed partial class AkkaSerializerGenerator
             {
                 mapping = new TypeMapping(FieldKind.EnvelopePayload);
             }
-            else if (TryGetCSharpUnionType(member.Type, knownTypes) is { } csharpUnionType)
+            else if (TryGetCSharpUnionType(fieldType, knownTypes) is { } csharpUnionType)
             {
                 unionMembers = ExtractCSharpUnionCases(csharpUnionType, knownTypes);
                 mapping = new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(csharpUnionType), isValueType: true);
             }
             else
             {
-                mapping = MapType(member.Type, knownTypes);
-                if (member.Type is INamedTypeSymbol namedFieldType && IsInferredUnionBase(namedFieldType, mapping, knownTypes))
+                mapping = MapType(fieldType, knownTypes);
+                if (fieldType is INamedTypeSymbol namedFieldType && IsInferredUnionBase(namedFieldType, mapping, knownTypes))
                     mapping = new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(namedFieldType));
             }
 
             fields.Add(new FieldInfo(
                 index,
                 member.Name,
-                member.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                fieldType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
                 mapping,
                 isNullable,
-                unionMembers: unionMembers));
+                unionMembers: unionMembers,
+                optionTypeFullName: optionInner != null ? member.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) : string.Empty));
             fieldSymbols.Add(member);
         }
 
@@ -1784,6 +1792,39 @@ public sealed partial class AkkaSerializerGenerator
         return null;
     }
 
+    /// <summary>
+    /// The inner <c>T</c> of an <c>Akka.Util.Option&lt;T&gt;</c>, or null when <paramref name="type"/>
+    /// is not an option or its <c>T</c> cannot be written as an optional value: another option, a
+    /// <c>Nullable&lt;T&gt;</c>, a nullable-annotated reference type, <c>object</c> (the envelope
+    /// boundary, which has its own nil handling), an <c>ImmutableArray&lt;T&gt;</c>, or a C# union struct
+    /// (the last two write nil for their default state, which would make Some(default) read as None).
+    /// </summary>
+    private static ITypeSymbol? TryGetOptionInnerType(ITypeSymbol type, KnownTypes knownTypes)
+    {
+        if (knownTypes.OptionOfT == null
+            || type is not INamedTypeSymbol { IsGenericType: true } namedType
+            || !SymbolEqualityComparer.Default.Equals(namedType.OriginalDefinition, knownTypes.OptionOfT))
+            return null;
+
+        var inner = namedType.TypeArguments[0];
+        if (inner.NullableAnnotation == NullableAnnotation.Annotated
+            || inner.SpecialType == SpecialType.System_Object
+            || IsNullableValueType(inner)
+            || (inner is INamedTypeSymbol { IsGenericType: true } innerNamed
+                && SymbolEqualityComparer.Default.Equals(innerNamed.OriginalDefinition, knownTypes.OptionOfT)))
+            return null;
+
+        // Some(default(T)) must stay distinguishable from None. A struct collection (ImmutableArray<T>)
+        // writes nil for its default state and a C# union struct writes nil for default(TUnion), so
+        // Some(default) would read back as None; both are rejected instead (AKKASG003).
+        if (inner is INamedTypeSymbol { IsValueType: true } innerStruct
+            && ((knownTypes.ImmutableArrayOfT != null && SymbolEqualityComparer.Default.Equals(innerStruct.OriginalDefinition, knownTypes.ImmutableArrayOfT))
+                || IsCSharpUnionStruct(innerStruct, knownTypes)))
+            return null;
+
+        return inner;
+    }
+
     private static bool IsNullableValueType(ITypeSymbol type)
     {
         return TryGetNullableValueType(type, out _);
@@ -1900,6 +1941,7 @@ public sealed partial class AkkaSerializerGenerator
             DateTimeOffset = compilation.GetTypeByMetadataName("System.DateTimeOffset");
             TimeSpan = compilation.GetTypeByMetadataName("System.TimeSpan");
             ActorRef = compilation.GetTypeByMetadataName("Akka.Actor.IActorRef");
+            OptionOfT = compilation.GetTypeByMetadataName("Akka.Util.Option`1");
             ListOfT = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1");
             ReadOnlyListOfT = compilation.GetTypeByMetadataName("System.Collections.Generic.IReadOnlyList`1");
             ReadOnlyCollectionOfT = compilation.GetTypeByMetadataName("System.Collections.Generic.IReadOnlyCollection`1");
@@ -1938,6 +1980,9 @@ public sealed partial class AkkaSerializerGenerator
         public INamedTypeSymbol? DateTimeOffset { get; }
         public INamedTypeSymbol? TimeSpan { get; }
         public INamedTypeSymbol? ActorRef { get; }
+
+        /// <summary><c>Akka.Util.Option&lt;T&gt;</c>; null when the compilation does not reference Akka, which turns option-field support off.</summary>
+        public INamedTypeSymbol? OptionOfT { get; }
         public INamedTypeSymbol? ListOfT { get; }
         public INamedTypeSymbol? ReadOnlyListOfT { get; }
         public INamedTypeSymbol? ReadOnlyCollectionOfT { get; }

@@ -73,7 +73,11 @@ namespace Akka.Cluster.Metrics.Tests
             
             var gossip = new MetricsGossip(metrics);
             
-            CheckSerialization(new MetricsGossipEnvelope(_a1.Address, gossip, true));
+            var copy = CheckSerialization(new MetricsGossipEnvelope(_a1.Address, gossip, true));
+
+            // NodeMetrics equality compares addresses only, so check the averages survived explicitly.
+            copy.Gossip.NodeMetricsFor(_b1.Address).Value.Metric("foo").Value.Average.Value
+                .Should().Be(new NodeMetrics.Types.EWMA(value: 100, alpha: 0.18));
         }
 
         [Fact]
@@ -110,11 +114,12 @@ namespace Akka.Cluster.Metrics.Tests
             CheckSerialization(customSelectorPool);
         }
 
-        private void CheckSerialization(object obj)
+        private T CheckSerialization<T>(T obj) where T : class
         {
             var blob = _serializer.ToBinary(obj);
             var @ref = _serializer.FromBinary(blob, _serializer.Manifest(obj));
             @ref.Should().BeEquivalentTo(obj);
+            return (T)@ref;
         }
     }
 }
