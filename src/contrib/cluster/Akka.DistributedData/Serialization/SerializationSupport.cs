@@ -194,7 +194,7 @@ namespace Akka.DistributedData.Serialization
                 var m = new OtherMessage();
                 var msgSerializer = Serialization.FindSerializerFor(msg);
                 m.SerializerId = msgSerializer.Identifier;
-                m.EnclosedMessage = ByteString.CopyFrom(msgSerializer.ToBinary(msg));
+                m.EnclosedMessage = UnsafeByteOperations.UnsafeWrap(msgSerializer.ToBinary(msg));
 
                 var ms = Akka.Serialization.Serialization.ManifestFor(msgSerializer, msg);
                 if (!string.IsNullOrEmpty(ms))

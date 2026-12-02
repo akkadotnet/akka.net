@@ -14,6 +14,7 @@ using Akka.Configuration;
 using Akka.Serialization;
 using Akka.TestKit;
 using FluentAssertions;
+using Google.Protobuf;
 using Xunit;
 
 namespace Akka.Remote.Tests.Serialization
@@ -61,6 +62,7 @@ namespace Akka.Remote.Tests.Serialization
             serialized.SerializerId.Should().Be(4);
             serialized.MessageManifest.IsEmpty.Should().BeTrue();
             serialized.Message.ToByteArray().Should().Equal(message);
+            Convert.ToHexString(serialized.ToByteArray()).Should().Be("0A04010203041004");
 
             var deserialized = MessageSerializer.Deserialize((ExtendedActorSystem)Sys, serialized);
             deserialized.Should().BeOfType<byte[]>();
@@ -78,6 +80,7 @@ namespace Akka.Remote.Tests.Serialization
             payload.SerializerId.Should().Be(NativeV2Serializer.SerializerId);
             payload.MessageManifest.ToStringUtf8().Should().Be(NativeV2Serializer.NativeManifest);
             payload.Message.ToByteArray().Should().Equal(Encoding.UTF8.GetBytes(message.Value));
+            Convert.ToHexString(payload.ToByteArray()).Should().Be("0A0A7772617070656420763210C5DA041A116E61746976652D76322D6D657373616765");
             support.PayloadFrom(payload).Should().Be(message);
         }
 

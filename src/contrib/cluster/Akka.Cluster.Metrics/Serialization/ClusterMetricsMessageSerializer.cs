@@ -155,7 +155,7 @@ namespace Akka.Cluster.Metrics.Serialization
 
             return new Proto.MetricsSelector()
             {
-                Data = ByteString.CopyFrom(serializer.ToBinary(selector)),
+                Data = UnsafeByteOperations.UnsafeWrap(serializer.ToBinary(selector)),
                 SerializerId = (uint)serializer.Identifier,
                 // must be whatever manifest THIS serializer's FromBinary expects back - a plain type-qualified
                 // name only round-trips for a serializer that resolves it by reflection (e.g. json's fallback);

@@ -294,7 +294,7 @@ namespace Akka.Cluster.Serialization
             var message = new Proto.Msg.Pool();
             var serializer = system.Serialization.FindSerializerFor(pool);
             message.SerializerId = (uint)serializer.Identifier;
-            message.Data = ByteString.CopyFrom(serializer.ToBinary(pool));
+            message.Data = UnsafeByteOperations.UnsafeWrap(serializer.ToBinary(pool));
             message.Manifest = GetObjectManifest(serializer, pool);
             return message;
         }
