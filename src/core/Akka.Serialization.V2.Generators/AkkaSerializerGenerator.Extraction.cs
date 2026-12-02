@@ -1130,6 +1130,18 @@ public sealed partial class AkkaSerializerGenerator
         IReadOnlyList<IPropertySymbol> fieldSymbols,
         Compilation compilation)
     {
+        // A message with no fields that exposes a usable static Instance is never constructed: the
+        // read path returns the shared instance, so a private constructor is fine.
+        if (fields.Count == 0 && FindSharedInstanceName(symbol, compilation) is { Length: > 0 } sharedInstanceName)
+        {
+            return new ConstructionPlan(
+                ImmutableArray<ConstructorArgumentPlan>.Empty,
+                ImmutableArray<string>.Empty,
+                ImmutableArray<string>.Empty,
+                ImmutableArray<string>.Empty,
+                sharedInstanceName);
+        }
+
         var candidates = new List<(IMethodSymbol Ctor, ImmutableArray<ConstructorArgumentPlan> Arguments, ImmutableArray<string> UncoveredDefaulted, int DeclarationOrder)>();
         var declarationOrder = 0;
         foreach (var ctor in symbol.InstanceConstructors)
@@ -1208,6 +1220,51 @@ public sealed partial class AkkaSerializerGenerator
         }
 
         return new ConstructionPlan(chosen.Arguments, initializerFieldNames.ToImmutable(), chosen.UncoveredDefaulted, errors.ToImmutable());
+    }
+
+    /// <summary>
+    /// Finds the shared-instance convention member: a static field or static property named
+    /// <c>Instance</c>, declared on <paramref name="symbol"/> itself (a base type's member does not
+    /// count), whose type is exactly <paramref name="symbol"/>, that the generated serializer can
+    /// reach (<see cref="Compilation.IsSymbolAccessibleWithin(ISymbol, ISymbol, ITypeSymbol?)"/>
+    /// against the compilation's assembly, so a referenced-assembly type needs a public member or
+    /// <c>InternalsVisibleTo</c>) and, for a property, with an accessible getter. A shared instance
+    /// must not be replaceable: a field must be <c>readonly</c> and a property must have no setter or
+    /// init accessor the generated code can reach (a private setter is fine). A member annotated
+    /// nullable (<c>Ping? Instance</c>) is rejected because the generated <c>return</c> would warn
+    /// under <c>#nullable enable</c>, and an abstract <paramref name="symbol"/> never qualifies. Returns the member
+    /// name, or an empty string when there is none. Works the same for source and metadata symbols.
+    /// </summary>
+    private static string FindSharedInstanceName(INamedTypeSymbol symbol, Compilation compilation)
+    {
+        // An abstract type is never the thing a read returns, so it never takes the shortcut.
+        if (symbol.IsAbstract)
+            return string.Empty;
+
+        foreach (var member in symbol.GetMembers("Instance"))
+        {
+            if (!member.IsStatic || !compilation.IsSymbolAccessibleWithin(member, compilation.Assembly))
+                continue;
+
+            switch (member)
+            {
+                case IFieldSymbol field when !field.IsImplicitlyDeclared
+                                             && field.IsReadOnly
+                                             && field.NullableAnnotation != NullableAnnotation.Annotated
+                                             && SymbolEqualityComparer.Default.Equals(field.Type, symbol):
+                    return field.Name;
+                case IPropertySymbol property when property.Parameters.Length == 0
+                                                   && property.GetMethod != null
+                                                   && (property.SetMethod is null
+                                                       || !compilation.IsSymbolAccessibleWithin(property.SetMethod, compilation.Assembly))
+                                                   && property.NullableAnnotation != NullableAnnotation.Annotated
+                                                   && compilation.IsSymbolAccessibleWithin(property.GetMethod, compilation.Assembly)
+                                                   && SymbolEqualityComparer.Default.Equals(property.Type, symbol):
+                    return property.Name;
+            }
+        }
+
+        return string.Empty;
     }
 
     /// <summary>

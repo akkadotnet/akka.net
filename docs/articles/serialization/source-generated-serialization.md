@@ -334,6 +334,29 @@ This generates an empty-map write, a single `0x80` byte. It also generates a ski
 still tolerates unknown fields. A future sender can add fields to what this reader still treats as
 fieldless.
 
+A fieldless message is written as that single byte and, when the payload is exactly that byte,
+read back without creating a MessagePack reader. If the message type declares a static field or
+property named `Instance` whose type is the message type itself, the generated read code returns
+that shared instance instead of calling a constructor. The member must be declared on the type
+(not inherited), be public, internal or protected internal, and not be annotated nullable
+(`Ping?`). A field must be `readonly` and a property must have no accessible setter; a replaceable
+`Instance` is ignored and each read creates a new object. The type may keep its constructor
+private. The shortcut applies even when a public constructor exists, and it applies when the type
+is read as a nested field or a union member, so every read shares one object and any state the
+type holds outside its `[AkkaField]` fields is shared and never serialized. Abstract types never
+use it. There is no attribute for this. Without an `Instance` member, each read creates a new
+object.
+
+```csharp
+[AkkaSerializable(Manifest = "gap-heartbeat-v1", AllowEmpty = true)]
+public sealed class GapHeartbeat : IGapFixProtocol
+{
+    private GapHeartbeat() { }
+
+    public static GapHeartbeat Instance { get; } = new();
+}
+```
+
 ### Nested `[AkkaSerializable]` Value Objects
 
 A field can be typed as another `[AkkaSerializable]` type, with unlimited nesting depth. A

@@ -69,6 +69,10 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
         [AkkaSerializable(Manifest = "money-clash")]
         public sealed record Clash([property: AkkaField(1)] string Id) : IOrderProtocol;
 
+        // Money has no [AkkaField] fields either, but its formatter owns its bytes, so it must not take the fieldless path.
+        [AkkaSerializable(Manifest = "ping-v1", AllowEmpty = true)]
+        public sealed record Ping : IOrderProtocol;
+
         [AkkaSerializer<IOrderProtocol>("orders-formatter", 150104)]
         MONEY_INCLUDE
         MONEY_FORMATTER
@@ -204,6 +208,22 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
         _serializer.SizeHint(invoice).Should().Be(bytes.Length);
     }
 
+    [Fact(DisplayName = "Should_RoundTripThroughFormatter_When_FormatterWritesAnEmptyMap")]
+    public void Should_RoundTripThroughFormatter_When_FormatterWritesAnEmptyMap()
+    {
+        var stamp = new RuntimeStamp("sent");
+
+        var bytes = _serializer.ToBinary(stamp);
+
+        // The serializer also holds a real fieldless message, so the fast path is live next to the
+        // formatter-backed type that writes the same byte.
+        _serializer.FromBinary(new byte[] { 0x80 }, "runtime-heartbeat").Should().Be(new RuntimeHeartbeat());
+        bytes.Should().Equal(new byte[] { 0x80 });
+        _serializer.Deserialize(new ReadOnlySequence<byte>(bytes), "runtime-stamp").Should().Be(new RuntimeStamp("from-formatter"));
+        _serializer.Deserialize(new ReadOnlySequence<byte>(bytes), new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes("runtime-stamp")))
+            .Should().Be(new RuntimeStamp("from-formatter"));
+    }
+
     [Fact(DisplayName = "Should_BindFormatterBackedType_When_CreatingSerializerDetails")]
     public void Should_BindFormatterBackedType_When_CreatingSerializerDetails()
     {
@@ -240,12 +260,42 @@ public sealed class RuntimeMoneyFormatter : IAkkaMessagePackFormatter<RuntimeMon
         1 + MessagePackSizes.SizeOfString(value.Currency) + MessagePackSizes.SizeOfInt64(value.Cents);
 }
 
+/// <summary>
+/// A formatter-backed type whose formatter writes an empty map (0x80), the same bytes a fieldless message
+/// has. It has a parameterless constructor, so a mistaken <c>new T()</c> read compiles and returns the
+/// wrong value instead of the formatter's.
+/// </summary>
+public sealed record RuntimeStamp(string Name)
+{
+    public RuntimeStamp() : this("default-ctor")
+    {
+    }
+}
+
+public sealed class RuntimeStampFormatter : IAkkaMessagePackFormatter<RuntimeStamp>
+{
+    public void Write(ref MessagePackWriter writer, RuntimeStamp value) => writer.WriteMapHeader(0);
+
+    public RuntimeStamp Read(ref MessagePackReader reader)
+    {
+        reader.ReadMapHeader();
+        return new RuntimeStamp("from-formatter");
+    }
+
+    public int SizeOf(RuntimeStamp value) => 1;
+}
+
+[AkkaSerializable(Manifest = "runtime-heartbeat", AllowEmpty = true)]
+public sealed record RuntimeHeartbeat : IRuntimeOrderProtocol;
+
 [AkkaSerializable(Manifest = "runtime-invoice")]
 public sealed record RuntimeInvoice([property: AkkaField(1)] RuntimeMoney Total) : IRuntimeOrderProtocol;
 
 [AkkaSerializer<IRuntimeOrderProtocol>("formatter-backed-orders", 150105)]
 [AkkaSerializerIncludes<RuntimeMoney>(Manifest = "runtime-money")]
 [AkkaSerializerFormatter<RuntimeMoney, RuntimeMoneyFormatter>]
+[AkkaSerializerIncludes<RuntimeStamp>(Manifest = "runtime-stamp")]
+[AkkaSerializerFormatter<RuntimeStamp, RuntimeStampFormatter>]
 public sealed partial class FormatterBackedOrdersSerializer : AkkaSerializer
 {
     public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
