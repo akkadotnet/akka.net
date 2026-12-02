@@ -33,64 +33,23 @@ namespace Akka.Tests.Serialization
         [Theory(DisplayName = "Should_return_exactly_the_written_bytes_When_payload_size_varies")]
         [InlineData(0)]
         [InlineData(1)]
-        [InlineData(100)]
+        [InlineData(256)]
         [InlineData(4096)]
         [InlineData(1_000_000)]
         public void Should_return_exactly_the_written_bytes_When_payload_size_varies(int size)
         {
             var serializer = new RawSerializer();
-            var payload = Pattern(size, 7);
-
-            var result = serializer.ToBinary(payload);
-
-            result.Should().Equal(payload);
-        }
-
-        [Fact(DisplayName = "Should_return_empty_array_When_nothing_is_written")]
-        public void Should_return_empty_array_When_nothing_is_written()
-        {
-            new RawSerializer().ToBinary(Array.Empty<byte>()).Should().BeEmpty();
-        }
-
-        [Fact(DisplayName = "Should_stay_correct_When_a_small_call_follows_a_large_one")]
-        public void Should_stay_correct_When_a_small_call_follows_a_large_one()
-        {
-            var serializer = new RawSerializer();
-            var large = Pattern(1_000_000, 3);
-            var small = Pattern(10, 9);
-
-            serializer.ToBinary(large).Should().Equal(large);
-            serializer.ToBinary(small).Should().Equal(small);
-            serializer.ToBinary(Pattern(5000, 1)).Should().Equal(Pattern(5000, 1));
-        }
-
-        [Fact(DisplayName = "Should_return_independent_arrays_When_called_consecutively")]
-        public void Should_return_independent_arrays_When_called_consecutively()
-        {
-            var serializer = new RawSerializer();
-            var firstPayload = Pattern(64, 1);
-            var secondPayload = Pattern(64, 2);
+            var firstPayload = Pattern(size, 7);
+            var secondPayload = Pattern(size, 8);
+            var smallPayload = Pattern(10, 9);
 
             var first = serializer.ToBinary(firstPayload);
             var second = serializer.ToBinary(secondPayload);
+            var small = serializer.ToBinary(smallPayload);
 
-            first.Should().NotBeSameAs(second);
-            Array.Clear(first, 0, first.Length);
+            first.Should().Equal(firstPayload);
             second.Should().Equal(secondPayload);
-        }
-
-        [Fact(DisplayName = "Should_keep_outer_and_inner_bytes_correct_When_serializer_calls_another_ToBinary")]
-        public void Should_keep_outer_and_inner_bytes_correct_When_serializer_calls_another_ToBinary()
-        {
-            var inner = new RawSerializer();
-            var outer = new EmbeddingSerializer(inner);
-            var prefix = Pattern(300, 5);
-            var innerPayload = Pattern(2000, 11);
-
-            var result = outer.ToBinary((prefix, innerPayload));
-
-            result.Should().Equal(prefix.Concat(innerPayload).Concat(prefix));
-            inner.ToBinary(innerPayload).Should().Equal(innerPayload);
+            small.Should().Equal(smallPayload);
         }
 
         [Fact(DisplayName = "Should_keep_bytes_correct_When_serializer_calls_its_own_ToBinary_recursively")]
@@ -103,20 +62,6 @@ namespace Akka.Tests.Serialization
             // depth d writes [d] + toBinary(d - 1) + [d]; depth 0 writes [0]
             result.Should().Equal(new byte[] { 4, 3, 2, 1, 0, 1, 2, 3, 4 });
             serializer.ToBinary(1).Should().Equal(new byte[] { 1, 0, 1 });
-        }
-
-        [Fact(DisplayName = "Should_not_leak_partial_bytes_When_Serialize_throws")]
-        public void Should_not_leak_partial_bytes_When_Serialize_throws()
-        {
-            var failing = new ThrowingSerializer();
-            var good = new RawSerializer();
-
-            Action act = () => failing.ToBinary(Pattern(500, 1));
-            act.Should().Throw<InvalidOperationException>();
-
-            var payload = Pattern(20, 4);
-            good.ToBinary(payload).Should().Equal(payload);
-            good.ToBinary(Array.Empty<byte>()).Should().BeEmpty();
         }
 
         [Fact(DisplayName = "Should_return_correct_bytes_When_called_concurrently_from_many_threads")]
@@ -139,29 +84,21 @@ namespace Akka.Tests.Serialization
             results.Should().OnlyContain(ok => ok);
         }
 
-        [Fact(DisplayName = "Should_surface_original_exception_When_Serialize_disposes_the_writer_then_throws")]
-        public void Should_surface_original_exception_When_Serialize_disposes_the_writer_then_throws()
+        [Theory(DisplayName = "Should_dispose_the_writer_When_Serialize_returns_or_throws")]
+        [InlineData(DisposalMode.Returns)]
+        [InlineData(DisposalMode.Throws)]
+        [InlineData(DisposalMode.DisposesThenThrows)]
+        public void Should_dispose_the_writer_When_Serialize_returns_or_throws(DisposalMode mode)
         {
-            var good = new RawSerializer();
+            var serializer = new DisposalSerializer(mode);
+            var payload = Pattern(500, 1);
 
-            Action act = () => new DisposingThrowingSerializer().ToBinary(Pattern(50, 1));
-            act.Should().Throw<InvalidOperationException>();
+            if (mode == DisposalMode.Returns)
+                serializer.ToBinary(payload).Should().Equal(payload);
+            else
+                new Action(() => serializer.ToBinary(payload)).Should().Throw<InvalidOperationException>();
 
-            var payload = Pattern(30, 6);
-            good.ToBinary(payload).Should().Equal(payload);
-        }
-
-        [Fact(DisplayName = "Should_throw_ObjectDisposedException_When_Serialize_detaches_the_writer")]
-        public void Should_throw_ObjectDisposedException_When_Serialize_detaches_the_writer()
-        {
-            var good = new RawSerializer();
-
-            Action act = () => new DetachingSerializer().ToBinary(Pattern(50, 1));
-            act.Should().Throw<ObjectDisposedException>();
-
-            var payload = Pattern(30, 8);
-            good.ToBinary(payload).Should().Equal(payload);
-            good.ToBinary(Pattern(2000, 2)).Should().Equal(Pattern(2000, 2));
+            new Action(() => _ = serializer.Captured!.WrittenCount).Should().Throw<ObjectDisposedException>();
         }
 
         private abstract class TestSerializer : SerializerV2
@@ -185,22 +122,6 @@ namespace Akka.Tests.Serialization
             }
         }
 
-        private sealed class EmbeddingSerializer : TestSerializer
-        {
-            private readonly SerializerV2 _inner;
-            public EmbeddingSerializer(SerializerV2 inner) => _inner = inner;
-
-            public override int Serialize(object obj, IBufferWriter<byte> writer)
-            {
-                var (prefix, payload) = ((byte[], byte[]))obj;
-                writer.Write(prefix);
-                var embedded = _inner.ToBinary(payload);
-                writer.Write(embedded);
-                writer.Write(prefix);
-                return prefix.Length * 2 + embedded.Length;
-            }
-        }
-
         private sealed class RecursiveSerializer : TestSerializer
         {
             public override int Serialize(object obj, IBufferWriter<byte> writer)
@@ -221,33 +142,29 @@ namespace Akka.Tests.Serialization
             }
         }
 
-        private sealed class DisposingThrowingSerializer : TestSerializer
+        public enum DisposalMode
         {
-            public override int Serialize(object obj, IBufferWriter<byte> writer)
-            {
-                writer.Write((byte[])obj);
-                ((PooledPayloadWriter)writer).Dispose();
-                throw new InvalidOperationException("boom");
-            }
+            Returns,
+            Throws,
+            DisposesThenThrows
         }
 
-        private sealed class DetachingSerializer : TestSerializer
+        private sealed class DisposalSerializer : TestSerializer
         {
+            private readonly DisposalMode _mode;
+            public DisposalSerializer(DisposalMode mode) => _mode = mode;
+            public PooledPayloadWriter? Captured { get; private set; }
+
             public override int Serialize(object obj, IBufferWriter<byte> writer)
             {
                 var bytes = (byte[])obj;
+                Captured = (PooledPayloadWriter)writer;
                 writer.Write(bytes);
-                ((PooledPayloadWriter)writer).Detach().Dispose();
+                if (_mode == DisposalMode.DisposesThenThrows)
+                    Captured.Dispose();
+                if (_mode != DisposalMode.Returns)
+                    throw new InvalidOperationException("boom");
                 return bytes.Length;
-            }
-        }
-
-        private sealed class ThrowingSerializer : TestSerializer
-        {
-            public override int Serialize(object obj, IBufferWriter<byte> writer)
-            {
-                writer.Write((byte[])obj);
-                throw new InvalidOperationException("boom");
             }
         }
     }

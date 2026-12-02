@@ -50,6 +50,9 @@ namespace Akka.Serialization
         /// <summary>
         /// Serializes <paramref name="obj"/> into <paramref name="writer"/>.
         /// </summary>
+        /// <remarks>
+        /// Buffers handed out by <paramref name="writer"/> may hold stale bytes, so every byte advanced past must be written.
+        /// </remarks>
         /// <returns>The number of payload bytes written.</returns>
         public abstract int Serialize(object obj, IBufferWriter<byte> writer);
 
