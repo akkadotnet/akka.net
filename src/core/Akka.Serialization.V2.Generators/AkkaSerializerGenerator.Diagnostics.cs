@@ -80,7 +80,7 @@ public sealed partial class AkkaSerializerGenerator
     private static readonly DiagnosticDescriptor MissingManifest = new(
         "AKKASG006",
         "Top-level message manifest is required",
-        "[AkkaSerializable] top-level protocol message '{0}' must specify Manifest for serializer dispatch",
+        "Top-level message '{0}' must specify Manifest for serializer dispatch: on its [AkkaSerializable] attribute, or, for a type with no [AkkaSerializable] that the serializer includes with a registered formatter, on its [AkkaSerializerIncludes<T>] attribute",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -230,7 +230,7 @@ public sealed partial class AkkaSerializerGenerator
     private static readonly DiagnosticDescriptor InvalidClosedGenericRegistration = new(
         "AKKASG020",
         "Closed generic registration is invalid",
-        "[AkkaSerializerIncludes<T>] registration '{0}' on serializer '{1}' must name an [AkkaSerializable] type, or a closed generic construction of one",
+        "[AkkaSerializerIncludes<T>] registration '{0}' on serializer '{1}' must name an [AkkaSerializable] type or a closed generic construction of one, or register [AkkaSerializerFormatter<{0}, TFormatter>] for it on '{1}' and set Manifest on the include",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
