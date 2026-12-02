@@ -417,7 +417,7 @@ namespace Akka.Actor
         {
             if (async && child is RepointableActorRef @ref)
             {
-                @ref.Point();
+                @ref.Point(catchFailures: true);
             }
         }
 
@@ -465,8 +465,25 @@ namespace Akka.Actor
             return new ActorStopped(Self, Props.Type);
         }
 
+        private Exception? _startFailure;
+
+        /// <summary>
+        /// Starts this cell so that its first <c>Create</c> fails with <paramref name="failure"/>.
+        /// The supervisor then decides what happens to this actor, as it does for any other
+        /// failure during creation.
+        /// </summary>
+        internal void StartWithFailure(Exception failure)
+        {
+            // written before the mailbox is scheduled, so the Create handler sees it
+            _startFailure = new ActorInitializationException(_self, "Exception during creation", failure);
+            Dispatcher.Attach(this);
+        }
+
         private void Create(Exception? failure)
         {
+            // consumed here either way, so a start failure never fires on a later restart
+            var startFailure = Interlocked.Exchange(ref _startFailure, null);
+            failure ??= startFailure;
             if (failure != null)
                 throw failure;
             try
