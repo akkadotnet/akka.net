@@ -153,12 +153,14 @@ public sealed class UnionBaseDiscoverySpec
         public sealed record TechDestination([property: AkkaField(1)] string Cluster) : IDestination;
         """;
 
-    private const string EnvelopeMessage = """
+    private static string EnvelopeMessageOf(string fieldType) => $$"""
         public interface IEnvelopeProtocol { }
 
         [AkkaSerializable(Manifest = "envelope-v1")]
-        public sealed record Envelope([property: AkkaField(1)] IDestination Destination) : IEnvelopeProtocol;
+        public sealed record Envelope([property: AkkaField(1)] {{fieldType}} Destination) : IEnvelopeProtocol;
         """;
+
+    private static readonly string EnvelopeMessage = EnvelopeMessageOf("IDestination");
 
     private const string EnvelopeSerializer = """
 
@@ -187,13 +189,16 @@ public sealed class UnionBaseDiscoverySpec
         AssertBothDestinationsDiscovered(result);
     }
 
-    [Fact(DisplayName = "Should_DiscoverImplementors_When_MessageWithInterfaceFieldIsInAImplementorsInBAndSerializerInC")]
-    public void Should_DiscoverImplementors_When_MessageWithInterfaceFieldIsInAImplementorsInBAndSerializerInC()
+    [Theory(DisplayName = "Should_DiscoverImplementors_When_MessageWithInterfaceFieldIsInAImplementorsInBAndSerializerInC")]
+    [InlineData("IDestination")]
+    [InlineData("System.Collections.Generic.List<IDestination>")]
+    [InlineData("System.Collections.Generic.Dictionary<string, IDestination>")]
+    public void Should_DiscoverImplementors_When_MessageWithInterfaceFieldIsInAImplementorsInBAndSerializerInC(string fieldType)
     {
         // The message itself comes from A's metadata. Its IDestination field's key must still be
         // requested from the referenced-assembly walk, or B's implementors are never collected and
         // the union resolves empty (AKKASG019).
-        var assemblyA = GeneratorTestHarness.CompileToReference(Header + "namespace ThreeWay.Case2.A;\npublic interface IDestination { }\n" + EnvelopeMessage, "ThreeWay.Case2.A");
+        var assemblyA = GeneratorTestHarness.CompileToReference(Header + "namespace ThreeWay.Case2.A;\npublic interface IDestination { }\n" + EnvelopeMessageOf(fieldType), "ThreeWay.Case2.A");
         var assemblyB = GeneratorTestHarness.CompileToReference(Header + "using ThreeWay.Case2.A;\nnamespace ThreeWay.Case2.B;\n" + DestinationImplementations, "ThreeWay.Case2.B", assemblyA);
 
         var result = GeneratorTestHarness.Run(Header + "using ThreeWay.Case2.A;\nnamespace ThreeWay.Case2.C;\n" + EnvelopeSerializer, assemblyA, assemblyB);

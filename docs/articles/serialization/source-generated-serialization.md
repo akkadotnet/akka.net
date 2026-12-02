@@ -590,8 +590,8 @@ public sealed record PeriodCovered([property: AkkaField(1)] long SubscriptionId,
 
 Write dispatch matches the exact runtime type of the case the union holds. `default(Coverage)`, which
 holds no case, is written as MessagePack nil and reads back as `default`. A `Coverage?` property works
-too, but `null` and a `default(Coverage)` value both write nil, so both read back as `null`. A held
-case is written exactly as the same type would be written in a class-hierarchy union field, so a held case
+too, but `null` and a `default(Coverage)` value both write nil, so both read back as `null`; so does a
+`List<Coverage?>` element. A held case is written exactly as the same type would be written in a class-hierarchy union field, so a held case
 written with a closed record hierarchy reads back into a union of the same cases, and the other way
 around. `default(Coverage)` has no hierarchy equivalent: its nil only reads back into a nullable field.
 

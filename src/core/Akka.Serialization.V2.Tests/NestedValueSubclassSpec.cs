@@ -111,13 +111,16 @@ public sealed class NestedValueSubclassSpec
     }
 
     [Theory(DisplayName = "Should_ReportAKKASG052_When_CollectionElementIsSubclassedNestedValue")]
-    [InlineData("System.Collections.Generic.IReadOnlyList<Address>")]
-    [InlineData("System.Collections.Generic.IReadOnlyDictionary<string, Address>")]
-    public void Should_ReportAKKASG052_When_CollectionElementIsSubclassedNestedValue(string fieldType)
+    [InlineData("System.Collections.Generic.IReadOnlyList<Address>", true)]
+    [InlineData("System.Collections.Generic.IReadOnlyDictionary<string, Address>", true)]
+    [InlineData("System.Collections.Generic.Dictionary<Address, string>", false)]
+    [InlineData("System.Collections.Generic.Dictionary<Address, System.Collections.Generic.List<Address>>", true)]
+    public void Should_ReportAKKASG052_When_CollectionElementIsSubclassedNestedValue(string fieldType, bool expectsUnionAdvice)
     {
         // Each element (or dictionary value) is written as Address's own fields too, so a subclass
         // element loses its fields exactly as a subclass property value would. A union is supported
-        // as an element or dictionary value, so the abstract-base fix is offered next to sealing.
+        // as an element or dictionary value, so the abstract-base fix is offered next to sealing,
+        // but a type used only as a dictionary key can never become a union.
         var source = Source(UnsealedAddress, """
             [AkkaSerializable]
             public sealed record PoBoxAddress([property: AkkaField(1)] string Street, [property: AkkaField(2)] int Box) : Address(Street);
@@ -125,8 +128,10 @@ public sealed class NestedValueSubclassSpec
 
         var result = GeneratorTestHarness.Run(source);
 
-        var message = result.GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG052").Which.GetMessage();
-        message.Should().Contain("'NestedValues.PoBoxAddress'").And.Contain("a collection element or dictionary value becomes a union");
+        var messages = result.GeneratorDiagnostics.Where(d => d.Id == "AKKASG052").Select(d => d.GetMessage()).ToList();
+        messages.Should().NotBeEmpty();
+        messages.Should().OnlyContain(m => m.Contains("'NestedValues.PoBoxAddress'") && m.Contains("Seal 'NestedValues.Address'"));
+        messages.Should().OnlyContain(m => m.Contains("a collection element or dictionary value becomes a union") == expectsUnionAdvice);
     }
 
     [Fact(DisplayName = "Should_NotReportAKKASG052_When_NestedValueClassHasNoSubclass")]

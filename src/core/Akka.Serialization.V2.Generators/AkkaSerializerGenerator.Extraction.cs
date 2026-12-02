@@ -1714,10 +1714,13 @@ public sealed partial class AkkaSerializerGenerator
         if (TryGetNullableValueType(type, out var underlyingType))
         {
             // A Nullable<TUnion> element: a C# 15 union struct that may be absent.
-            if (!isKeyPosition && TryMapUnionElement(underlyingType, knownTypes, out _) is { } nullableUnion)
+            // A default(TUnion) element reads back as null: the nullable wrapper is the nil marker, as
+            // for a Nullable<TUnion> property.
+            TypeMapping? underlyingFallback = null;
+            if (!isKeyPosition && TryMapUnionElement(underlyingType, knownTypes, out underlyingFallback) is { } nullableUnion)
                 return nullableUnion.AsCollectionElement(declaredTypeName, isNullable: true);
 
-            return WithFallbackKey(MapTypeCore(underlyingType, knownTypes), underlyingType).AsCollectionElement(declaredTypeName, isNullable: true);
+            return (underlyingFallback ?? WithFallbackKey(MapTypeCore(underlyingType, knownTypes), underlyingType)).AsCollectionElement(declaredTypeName, isNullable: true);
         }
 
         var isNullable = type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated;

@@ -737,7 +737,8 @@ public sealed partial class AkkaSerializerGenerator
             if (!property.GetAttributes().Any(attr => SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.FieldAttribute)))
                 continue;
 
-            if (property.Type is INamedTypeSymbol fieldType && IsInferredUnionBase(fieldType, MapType(fieldType, knownTypes), knownTypes))
+            var mapping = MapType(property.Type, knownTypes);
+            if (property.Type is INamedTypeSymbol fieldType && IsInferredUnionBase(fieldType, mapping, knownTypes))
             {
                 keys ??= ImmutableArray.CreateBuilder<TypeKey>();
                 keys.Add(TypeKey.FromSymbol(fieldType));
@@ -746,7 +747,7 @@ public sealed partial class AkkaSerializerGenerator
 
             // A union that is a collection element or dictionary value needs its closed set collected
             // just like a property-typed one.
-            foreach (var site in FieldInfo.EnumerateElementUnionSites(MapType(property.Type, knownTypes)))
+            foreach (var site in FieldInfo.EnumerateElementUnionSites(mapping))
             {
                 if (!site.Members.IsEmpty || string.IsNullOrEmpty(site.Key.MetadataName))
                     continue;
