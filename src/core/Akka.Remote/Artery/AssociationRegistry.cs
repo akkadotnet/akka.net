@@ -198,6 +198,8 @@ namespace Akka.Remote.Artery
         // Two more slots after the lanes do the same for the control and the large-message streams,
         // whose handshake stage can hand back the one envelope it held. Guarded by locking the array itself.
         private readonly Queue<IOutboundEnvelope>?[] _laneCarryOver;
+        // Per slot: how many materializations of that stream have begun. Guarded by locking _laneCarryOver.
+        private readonly int[] _carryGeneration;
         private readonly Channel<IOutboundEnvelope> _controlChannel;
 
         /// <summary>
@@ -449,6 +451,7 @@ namespace Akka.Remote.Artery
 
             _laneChannels = new Channel<IOutboundEnvelope>[OutboundLanes];
             _laneCarryOver = new Queue<IOutboundEnvelope>?[OutboundLanes + 2];
+            _carryGeneration = new int[OutboundLanes + 2];
             for (var i = 0; i < OutboundLanes; i++)
             {
                 _laneChannels[i] = Channel.CreateBounded<IOutboundEnvelope>(new BoundedChannelOptions(outboundQueueCapacity)
@@ -886,20 +889,55 @@ namespace Akka.Remote.Artery
             }
         }
 
+        /// <summary>The <see cref="TryCarryOver"/> generation that skips the staleness check.</summary>
+        public const int AnyCarryGeneration = -1;
+
         /// <summary>
-        /// Keeps <paramref name="held"/> -- envelopes a stopped encode stage of ordinary lane
-        /// <paramref name="lane"/> took from the channel and never sent, oldest first -- for the next
-        /// materialization of that lane. Returns <see langword="false"/> once the outbound stream
-        /// is shut down; the caller then reports them as dropped.
+        /// Marks the start of a new materialization of the stream that owns carry-over slot
+        /// <paramref name="slot"/> and returns its generation. The materialization passes the generation
+        /// back to <see cref="TryCarryOver"/> for anything its stages hand back when they stop.
         /// </summary>
-        public bool TryCarryOver(int lane, Queue<IOutboundEnvelope> held)
+        public int BeginCarryGeneration(int slot)
+        {
+            lock (_laneCarryOver)
+                return ++_carryGeneration[slot];
+        }
+
+        /// <summary>
+        /// Keeps <paramref name="held"/> -- envelopes a stopped stage of the stream that owns
+        /// <paramref name="lane"/> (an ordinary lane or the control or large slot) took from the channel
+        /// and never sent, oldest first -- for the next materialization of that stream. Returns
+        /// <see langword="false"/> once the stream is shut down; the caller then reports whatever is
+        /// left in <paramref name="held"/> as dropped.
+        /// </summary>
+        /// <remarks>
+        /// Order: the next materialization emits the slot before its channel, which is right only
+        /// because whatever is returned here is older than anything still in the slot or the channel.
+        /// An element the handshake stage holds exists only while the handshake is incomplete, so
+        /// nothing has yet reached the encode stage within that materialization and the two never
+        /// return together; when both did, a later return would go in front of an older one.
+        /// If <paramref name="generation"/> is not the stream's current one, a newer materialization
+        /// has already read the slot and nothing would read it until a later restart, so the
+        /// envelopes go to the stream's channel instead (late, possibly out of order, never stranded).
+        /// </remarks>
+        public bool TryCarryOver(int lane, Queue<IOutboundEnvelope> held, int generation = AnyCarryGeneration)
         {
             lock (_laneCarryOver)
             {
                 if (lane == ControlCarrySlot ? _controlShutDown : lane == LargeCarrySlot ? _largeShutDown : _outboundShutDown)
                     return false;
 
-                // Anything still carried was read after `held`, so it goes behind it.
+                if (generation != AnyCarryGeneration && generation != _carryGeneration[lane])
+                {
+                    var writer = lane == ControlCarrySlot ? _controlChannel.Writer
+                        : lane == LargeCarrySlot ? _largeChannel.Writer
+                        : _laneChannels[lane].Writer;
+                    while (held.Count > 0 && writer.TryWrite(held.Peek()))
+                        held.Dequeue();
+                    return held.Count == 0;
+                }
+
+                // What is still carried is newer than `held` (see the remarks), so it goes behind it.
                 if (_laneCarryOver[lane] is { } older)
                     foreach (var envelope in older)
                         held.Enqueue(envelope);
