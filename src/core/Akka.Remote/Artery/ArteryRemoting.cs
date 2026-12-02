@@ -1908,12 +1908,15 @@ namespace Akka.Remote.Artery
                 (Association.IsBestEffortControlMessage(envelope.Message) || !association.ShouldSendControl(envelope)))
                 return;
 
-            var requeued = streamId switch
+            // The held envelope is older than everything still in its stream's channel, so it goes back
+            // in front of them, as carried-over envelopes do, not behind them.
+            var slot = streamId switch
             {
-                ArteryStreamId.Control => association.TryEnqueueControl(envelope),
-                ArteryStreamId.Large => association.TryEnqueueLarge(envelope),
-                _ => association.TryEnqueueOutbound(envelope, lane)
+                ArteryStreamId.Control => association.ControlCarrySlot,
+                ArteryStreamId.Large => association.LargeCarrySlot,
+                _ => lane
             };
+            var requeued = association.TryCarryOver(slot, new Queue<IOutboundEnvelope>(new[] { envelope }));
 
             if (requeued)
             {
@@ -1939,13 +1942,13 @@ namespace Akka.Remote.Artery
             }
 
             _log.Debug(
-                "Outbound Artery {0} queue to [{1}] had no room to return an undelivered {2} held by a stopped " +
-                "handshake-stage materialization; dropping it.",
+                "Outbound Artery {0} stream to [{1}] is shut down, so the undelivered {2} held by a stopped " +
+                "handshake-stage materialization cannot be returned; dropping it.",
                 streamId, remoteAddress, envelope.Message.GetType());
 
             System.EventStream.Publish(new Dropped(
                 envelope.Message,
-                $"Outbound Artery {streamId} queue to [{remoteAddress}] had no room to return an element held by a stopped handshake stage",
+                $"Outbound Artery {streamId} stream to [{remoteAddress}] was shut down before an element held by a stopped handshake stage could be returned",
                 ActorRefs.NoSender,
                 System.DeadLetters));
         }
@@ -1978,9 +1981,13 @@ namespace Akka.Remote.Artery
         /// Carried-over envelopes are taken one per pull, so any not yet taken when this
         /// materialization stops stay carried over.
         /// </summary>
-        private static Source<IOutboundEnvelope, NotUsed> OrdinaryLaneSource(Association association, int lane)
+        private static Source<IOutboundEnvelope, NotUsed> OrdinaryLaneSource(Association association, int lane) =>
+            CarryOverSource(association, lane, association.LaneReader(lane));
+
+        internal static Source<IOutboundEnvelope, NotUsed> CarryOverSource(
+            Association association, int lane, System.Threading.Channels.ChannelReader<IOutboundEnvelope> reader)
         {
-            var channel = ChannelSource.FromReader(association.LaneReader(lane));
+            var channel = ChannelSource.FromReader(reader);
             if (!association.HasCarryOver(lane))
                 return channel;
 
@@ -2494,9 +2501,12 @@ namespace Akka.Remote.Artery
                     () => System.Serialization, _localUniqueAddress.Uid, DefaultAddress,
                     isLargeStream ? _largeEncodeBufferPool : _encodeBufferPool);
 
-            var source = streamId == ArteryStreamId.Ordinary
-                ? OrdinaryLaneSource(association, 0)
-                : ChannelSource.FromReader(reader);
+            var source = CarryOverSource(association, streamId switch
+            {
+                ArteryStreamId.Control => association.ControlCarrySlot,
+                ArteryStreamId.Large => association.LargeCarrySlot,
+                _ => 0
+            }, reader);
 
             // advanced.test-mode failure injection, ORDINARY/LARGE placement: the
             // OutboundTestStage sits UPSTREAM of the handshake stage (Pekko Association.scala's
@@ -2824,7 +2834,7 @@ namespace Akka.Remote.Artery
                     // configured 1/second (build 131174, attempts 10 -> 230 in 42.7s).
                     var hasUnacknowledgedMessages = association.PrepareControlRestart();
                     association.ResetControlGate();
-                    if (hasUnacknowledgedMessages || association.ControlQueueCount > 0)
+                    if (hasUnacknowledgedMessages || association.ControlQueueCount > 0 || association.HasCarryOver(association.ControlCarrySlot))
                         association.EnsureControlOutboundMaterialized(a => MaterializeControlOutbound(remoteAddress, a, isRestart: a.HasControlEverRestarted));
                 });
 
@@ -2863,7 +2873,7 @@ namespace Akka.Remote.Artery
                     // has actually elapsed, so an on-demand large-message enqueue during the
                     // backoff window cannot re-materialize early and bypass outbound-restart-backoff.
                     association.ResetLargeGate();
-                    if (association.LargeQueueCount > 0)
+                    if (association.LargeQueueCount > 0 || association.HasCarryOver(association.LargeCarrySlot))
                         association.EnsureLargeOutboundMaterialized(a => MaterializeLargeOutbound(remoteAddress, a, isRestart: a.HasLargeEverRestarted));
                 });
 
