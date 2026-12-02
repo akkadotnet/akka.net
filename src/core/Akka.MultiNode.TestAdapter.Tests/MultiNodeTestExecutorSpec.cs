@@ -12,7 +12,9 @@ using Akka.MultiNode.TestAdapter.SampleTests.Metadata;
 using Akka.MultiNode.TestAdapter.Tests.Helpers;
 using Akka.Remote.TestKit;
 using FluentAssertions;
+using FluentAssertions.Execution;
 using Xunit;
+using Xunit.Sdk;
 using Xunit.v3;
 
 namespace Akka.MultiNode.TestAdapter.Tests
@@ -41,12 +43,17 @@ namespace Akka.MultiNode.TestAdapter.Tests
             var testCases = new List<IXunitTestCase>();
             await discoverer.Find(async testCase =>
             {
-                if (testCase is MultiNodeTestCase mnTestCase)
-                    testCases.Add(mnTestCase);
+                if (testCase is IXunitTestCase xunitTestCase)
+                    testCases.Add(xunitTestCase);
                 return true;
             }, new SimpleDiscoveryOptions());
 
             testCases.Count.Should().BeGreaterThan(0, "Should discover test cases");
+
+            // Test cases are serialized between discovery and execution
+            testCases = testCases
+                .Select(tc => SerializationHelper.Instance.Deserialize<IXunitTestCase>(SerializationHelper.Instance.Serialize(tc))!)
+                .ToList();
 
             // Execute tests
             using (var sink = new TestSink())
@@ -64,13 +71,14 @@ namespace Akka.MultiNode.TestAdapter.Tests
 
                 sink.Finished.WaitOne(TimeSpan.FromMinutes(10)).Should().BeTrue("Test execution timed out");
 
-                sink.TestResults.Count.Should().Be(5);
+                sink.TestResults.Count.Should().Be(9);
 
                 Should_report_passes(sink);
                 Should_report_failures(sink);
                 Should_report_failures_for_one_node(sink);
                 Should_report_skipped_specs(sink);
-                Should_ignore_specs_with_bad_config(sink);
+                Should_report_specs_with_bad_config_as_failures(sink);
+                Should_skip_skipped_specs_with_bad_config(sink);
             }
         }
 
@@ -118,18 +126,35 @@ namespace Akka.MultiNode.TestAdapter.Tests
             skipped.Skipped.Should().BeTrue("Should report skipped spec result");
         }
 
-        private void Should_ignore_specs_with_bad_config(TestSink sink)
+        private void Should_report_specs_with_bad_config_as_failures(TestSink sink)
         {
-            var badConfig = sink.TestResults.FirstOrDefault(r => r.DisplayName
-                .Contains(nameof(BadConfigMultiNodeSpec)));
+            // config constructor throws, config parameter is abstract, config is not the first parameter
+            using var scope = new AssertionScope();
+            foreach (var name in new[]
+                     {
+                         nameof(BadConfigMultiNodeSpec),
+                         nameof(AbstractConfigParameterMultiNodeSpec),
+                         nameof(ConfigNotFirstMultiNodeSpec)
+                     })
+            {
+                var broken = sink.TestResults.FirstOrDefault(r => r.DisplayName.Contains($".{name}"));
 
-            badConfig.Should().NotBeNull();
-            badConfig.RunSummary.Total.Should().Be(1);
-            badConfig.RunSummary.Skipped.Should().Be(1, "Should skip specs with bad configuration - because can not build configuration");
+                broken.Should().NotBeNull($"{name} should be reported");
+                broken.RunSummary.Total.Should().Be(1);
+                broken.RunSummary.Failed.Should().Be(1, $"{name} can not build its config, which is a failure");
+                broken.FailureMessages.Should().Contain(m => m.Contains(name), $"the failure should name {name}");
+            }
+        }
 
-            var testCase = sink.GetTestCase(badConfig);
-            testCase.Should().NotBeNull();
-            testCase.Nodes[0].DisplayName.Should().Be("ERRORED");
+        private void Should_skip_skipped_specs_with_bad_config(TestSink sink)
+        {
+            var skipped = sink.TestResults.FirstOrDefault(r => r.DisplayName
+                .Contains(nameof(SkippedBadConfigMultiNodeSpec)));
+
+            skipped.Should().NotBeNull();
+            skipped.RunSummary.Total.Should().Be(1);
+            skipped.RunSummary.Skipped.Should().Be(1, "A spec skipped on purpose stays skipped when its config throws");
+            skipped.RunSummary.Failed.Should().Be(0);
         }
     }
 }

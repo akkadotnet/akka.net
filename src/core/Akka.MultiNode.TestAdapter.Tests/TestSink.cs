@@ -65,6 +65,7 @@ namespace Akka.MultiNode.TestAdapter.Tests
                     {
                         result.Total++;
                         result.FailedCount++;
+                        result.FailureMessages.AddRange(testFailed.Messages);
                     }
                     return true;
                 }
@@ -128,6 +129,7 @@ namespace Akka.MultiNode.TestAdapter.Tests
         public int Total { get; set; }
         public int FailedCount { get; set; }
         public int SkippedCount { get; set; }
+        public List<string> FailureMessages { get; } = new List<string>();
 
         // Keep a RunSummary-like API for test assertions
         public TestResultSummary RunSummary => new TestResultSummary(Total, FailedCount, SkippedCount);

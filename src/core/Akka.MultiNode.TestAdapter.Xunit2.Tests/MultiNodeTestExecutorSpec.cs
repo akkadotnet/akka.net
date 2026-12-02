@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Akka.MultiNode.TestAdapter.Internal;
@@ -7,7 +8,9 @@ using Akka.MultiNode.TestAdapter.SampleTests.Metadata;
 using Akka.MultiNode.TestAdapter.Xunit2.Tests.Helpers;
 using Akka.Remote.TestKit;
 using FluentAssertions;
+using FluentAssertions.Execution;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Akka.MultiNode.TestAdapter.Xunit2.Tests
 {
@@ -25,12 +28,29 @@ namespace Akka.MultiNode.TestAdapter.Xunit2.Tests
             CommandLine.Initialize(new []{"-Dmultinode.test-runner=\"multinode\""});
         }
         
+        // The adapter's own Discovery keeps only MultiNodeTestCase; a spec that cannot be loaded is reported as another kind
+        private sealed class AllTestCasesDiscovery : Discovery
+        {
+            public AllTestCasesDiscovery(string assemblyPath) : base(assemblyPath)
+            {
+            }
+
+            public List<ITestCase> AllTestCases { get; } = new List<ITestCase>();
+
+            public override bool OnMessage(IMessageSinkMessage message)
+            {
+                if (message is ITestCaseDiscoveryMessage discovered)
+                    AllTestCases.AddRange(discovered.TestCases);
+                return base.OnMessage(message);
+            }
+        }
+
         [Fact]
         public void Should_run_tests_and_report_results()
         {
             using (var controller = new XunitFrontController(AppDomainSupport.IfAvailable, _sampleTestsAssemblyPath))
             {
-                using (var discovery = new Discovery(_sampleTestsAssemblyPath))
+                using (var discovery = new AllTestCasesDiscovery(_sampleTestsAssemblyPath))
                 {
                     controller.Find(false, discovery, TestFrameworkOptions.ForDiscovery());
                     discovery.Finished.WaitOne();
@@ -38,17 +58,18 @@ namespace Akka.MultiNode.TestAdapter.Xunit2.Tests
                     
                     using (var sink = new TestSink())
                     {
-                        controller.RunTests(discovery.TestCases, sink, TestFrameworkOptions.ForExecution(
+                        controller.RunTests(discovery.AllTestCases, sink, TestFrameworkOptions.ForExecution(
                             new TestAssemblyConfiguration { ParallelizeTestCollections = false }));
                         sink.Finished.WaitOne(TimeSpan.FromMinutes(10)).Should().BeTrue("Test execution timed out");
 
-                        sink.TestResults.Count.Should().Be(5);
+                        sink.TestResults.Count.Should().Be(9);
                         
                         Should_report_passes(sink);
                         Should_report_failures(sink);
                         Should_report_failures_for_one_node(sink);
                         Should_report_skipped_specs(sink);
-                        Should_ignore_specs_with_bad_config(sink);
+                        Should_report_specs_with_bad_config_as_failures(sink);
+                        Should_skip_skipped_specs_with_bad_config(sink);
                     }
                 }
             }
@@ -98,16 +119,35 @@ namespace Akka.MultiNode.TestAdapter.Xunit2.Tests
             skipped.Skipped.Should().BeTrue("Should report skipped spec result");
         }
         
-        private void Should_ignore_specs_with_bad_config(TestSink sink)
+        private void Should_report_specs_with_bad_config_as_failures(TestSink sink)
         {
-            var badConfig = sink.TestResults.FirstOrDefault(r => r.TestCase.DisplayName
-                .Contains(nameof(BadConfigMultiNodeSpec)));
+            // config constructor throws, config parameter is abstract, config is not the first parameter
+            using var scope = new AssertionScope();
+            foreach (var name in new[]
+                     {
+                         nameof(BadConfigMultiNodeSpec),
+                         nameof(AbstractConfigParameterMultiNodeSpec),
+                         nameof(ConfigNotFirstMultiNodeSpec)
+                     })
+            {
+                var broken = sink.TestResults.FirstOrDefault(r => r.TestCase.DisplayName.Contains($".{name}"));
 
-            badConfig.Should().NotBeNull();
-            badConfig.RunSummary.Total.Should().Be(1);
-            badConfig.RunSummary.Skipped.Should().Be(1, "Should skip specs with bad configuration - because can not build configuration");
-            
-            ((MultiNodeTestCase)badConfig.TestCase).Nodes[0].DisplayName.Should().Be("ERRORED");
+                broken.Should().NotBeNull($"{name} should be reported");
+                broken.RunSummary.Total.Should().Be(1);
+                broken.RunSummary.Failed.Should().Be(1, $"{name} can not build its config, which is a failure");
+                broken.FailureMessages.Should().Contain(m => m.Contains(name), $"the failure should name {name}");
+            }
+        }
+
+        private void Should_skip_skipped_specs_with_bad_config(TestSink sink)
+        {
+            var skipped = sink.TestResults.FirstOrDefault(r => r.TestCase.DisplayName
+                .Contains(nameof(SkippedBadConfigMultiNodeSpec)));
+
+            skipped.Should().NotBeNull();
+            skipped.RunSummary.Total.Should().Be(1);
+            skipped.RunSummary.Skipped.Should().Be(1, "A spec skipped on purpose stays skipped when its config throws");
+            skipped.RunSummary.Failed.Should().Be(0);
         }
     }
 }
