@@ -50,6 +50,9 @@ namespace Akka.Serialization
         /// <summary>
         /// Serializes <paramref name="obj"/> into <paramref name="writer"/>.
         /// </summary>
+        /// <remarks>
+        /// Buffers handed out by <paramref name="writer"/> may hold stale bytes, so every byte advanced past must be written.
+        /// </remarks>
         /// <returns>The number of payload bytes written.</returns>
         public abstract int Serialize(object obj, IBufferWriter<byte> writer);
 
@@ -73,12 +76,14 @@ namespace Akka.Serialization
         /// <summary>
         /// Serializes the given object into a byte array for compatibility boundaries.
         /// </summary>
+        /// <remarks>
+        /// Writes into a pooled buffer and copies out an exact-size array.
+        /// </remarks>
         public override byte[] ToBinary(object obj)
         {
-            var sizeHint = SizeHint(obj);
-            var writer = sizeHint > 0 ? new ArrayBufferWriter<byte>(sizeHint) : new ArrayBufferWriter<byte>();
+            using var writer = new PooledPayloadWriter();
             Serialize(obj, writer);
-            return writer.WrittenMemory.ToArray();
+            return writer.WrittenSpan.ToArray();
         }
 
         /// <summary>
