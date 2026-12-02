@@ -23,9 +23,6 @@ namespace Akka.Serialization.V2.Tests;
 public sealed class FormatterCollectionDiagnosticsSpec
 {
     [Theory(DisplayName = "Should_ReportAKKASG003_When_CollectionShapeIsStillUnsupportedEvenWithAFormatter")]
-    [InlineData("IImmutableDictionary<string, Foreign>")]
-    [InlineData("IImmutableList<Foreign>")]
-    [InlineData("IImmutableSet<Foreign>")]
     [InlineData("ImmutableSortedSet<Foreign>")]
     [InlineData("ImmutableSortedDictionary<string, Foreign>")]
     [InlineData("HashSet<Foreign>")]
@@ -39,6 +36,18 @@ public sealed class FormatterCollectionDiagnosticsSpec
         var diagnostic = run.Errors.Should().ContainSingle(d => d.Id == "AKKASG003").Subject;
         diagnostic.GetMessage(null).Should().Contain("'Items'").And.Contain("DiagnosticSample.Foreign");
         run.Result.GeneratedSources.Should().BeEmpty("a serializer with an error generates nothing");
+    }
+
+    [Theory(DisplayName = "Should_ReportNoErrors_When_ImmutableInterfaceCollectionHoldsAFormatterServedType")]
+    [InlineData("IImmutableDictionary<string, Foreign>")]
+    [InlineData("IImmutableList<Foreign>")]
+    [InlineData("IImmutableSet<Foreign>")]
+    public void Should_ReportNoErrors_When_ImmutableInterfaceCollectionHoldsAFormatterServedType(string fieldType)
+    {
+        // Previously AKKASG003 (unsupported shape); the IImmutable* interfaces are now native collection shapes.
+        var run = Run(ForeignFormatterAttribute, $"[property: AkkaField(1)] {fieldType} Items");
+
+        run.Errors.Should().BeEmpty();
     }
 
     [Theory(DisplayName = "Should_ReportAKKASG003WithTheFullFieldType_When_ACollectionHoldsATypeNoFormatterHandles")]

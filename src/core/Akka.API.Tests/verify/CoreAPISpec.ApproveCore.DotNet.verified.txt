@@ -5406,6 +5406,22 @@ namespace Akka.Serialization
         public abstract override string Manifest(object o) { }
     }
 }
+namespace Akka.Serialization.V2
+{
+    [System.AttributeUsage(System.AttributeTargets.Property, AllowMultiple=false, Inherited=false)]
+    public sealed class AkkaFieldAttribute : System.Attribute
+    {
+        public AkkaFieldAttribute(int index) { }
+        public int Index { get; }
+    }
+    [System.AttributeUsage(System.AttributeTargets.Class | System.AttributeTargets.Struct, AllowMultiple=false, Inherited=false)]
+    public sealed class AkkaSerializableAttribute : System.Attribute
+    {
+        public AkkaSerializableAttribute() { }
+        public bool AllowEmpty { get; init; }
+        public string? Manifest { get; init; }
+    }
+}
 namespace Akka.Util
 {
     public class AppVersion : System.IComparable<Akka.Util.AppVersion>, System.IEquatable<Akka.Util.AppVersion>
