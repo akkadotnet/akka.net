@@ -829,6 +829,20 @@ public sealed partial class AkkaSerializerGenerator
         if (messages.Length < 2)
             return messages;
 
+        var topLevelTypeNames = new HashSet<string>(messages.Select(message => message.FullyQualifiedName), StringComparer.Ordinal);
+        var hasInheritancePair = false;
+        foreach (var message in messages)
+        {
+            if (message.BaseTypeNames.Any(topLevelTypeNames.Contains) || message.Protocols.Any(topLevelTypeNames.Contains))
+            {
+                hasInheritancePair = true;
+                break;
+            }
+        }
+
+        if (!hasInheritancePair)
+            return messages;
+
         var ordered = new List<MessageInfo>(messages.Length);
         foreach (var message in messages)
         {
@@ -854,7 +868,8 @@ public sealed partial class AkkaSerializerGenerator
     private static bool IsTypeTestBaseOf(MessageInfo candidateBase, MessageInfo candidateSubtype)
     {
         var candidateBaseName = candidateBase.FullyQualifiedName;
-        return candidateSubtype.BaseTypeNames.Contains(candidateBaseName) || candidateSubtype.Protocols.Contains(candidateBaseName);
+        return candidateSubtype.BaseTypeNames.Contains(candidateBaseName)
+            || candidateSubtype.Protocols.Contains(candidateBaseName);
     }
 
     /// <summary>
