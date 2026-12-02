@@ -809,13 +809,14 @@ public sealed partial class AkkaSerializerGenerator
             GenerateRegistration(w, serializer);
             GenerateManifest(w, resolved.TopLevelMessages, serializer.CompilationAssemblyName);
             GenerateSerialize(w, usedFormatters.IsEmpty && !resolved.ReachableMessages
-                .Any(message => message.Fields.Any(field => ContainsEnvelopePayload(field.Mapping))));
+                .Any(message => message.Fields.Any(field => ContainsEnvelopePayload(field.Mapping))), resolved.TopLevelMessages);
             GenerateSerializeDirect(w, resolved.TopLevelMessages, serializer.CompilationAssemblyName);
             GenerateDeserialize(w, resolved.TopLevelMessages);
             if (serializer.CanGenerateUtf8Deserialize)
                 GenerateUtf8Deserialize(w, resolved.TopLevelMessages);
             GenerateSizeHint(w, resolved.TopLevelMessages);
             GenerateCountingBufferWriter(w);
+            GenerateFieldlessHelpers(w, resolved.TopLevelMessages);
 
             // The union plan was already resolved to (signature -> helper name) once, in
             // ResolveSerializer; this dictionary is just that view, rebuilt here for the per-field
@@ -848,7 +849,26 @@ public sealed partial class AkkaSerializerGenerator
     {
         var builder = ImmutableArray.CreateBuilder<ClosedSetMember>(messages.Length);
         foreach (var message in messages)
-            builder.Add(new ClosedSetMember(message.Key, message.Manifest, GetMessageMethodName(message)));
+        {
+            // Fieldless: a concrete message with no [AkkaField] fields and a buildable read. Its wire
+            // form is always the single byte 0x80, which the dispatch methods short-circuit. A message
+            // backed by a formatter also has no fields, but the formatter owns its bytes (which may be
+            // anything, including 0x80), so it keeps the ordinary Write/Read path. Excluding it here also
+            // excludes it from the shared-Instance rule and from the helper-emission condition, which both
+            // read IsFieldless.
+            var isFieldless = !message.IsFormatterBacked
+                && message.Fields.IsEmpty
+                && !message.IsGenericDefinition
+                && !message.IsAbstract
+                && message.ConstructionPlan.Errors.IsDefaultOrEmpty;
+            builder.Add(new ClosedSetMember(
+                message.Key,
+                message.Manifest,
+                GetMessageMethodName(message),
+                isFieldless,
+                message.IsSealed,
+                isFieldless ? message.ConstructionPlan.SharedInstanceName : string.Empty));
+        }
 
         return new ClosedSet(builder.ToImmutable());
     }
@@ -989,11 +1009,54 @@ public sealed partial class AkkaSerializerGenerator
     private static bool ContainsEnvelopePayload(TypeMapping mapping)
         => mapping.Kind == FieldKind.EnvelopePayload || mapping.TypeArguments.Any(ContainsEnvelopePayload);
 
-    private static void GenerateSerialize(CodeWriter w, bool useWriterCounts)
+    // The most fieldless types the write fast path tests for before the ordinary dispatch.
+    private const int MaxFieldlessWriteChecks = 8;
+
+    private static void GenerateSerialize(CodeWriter w, bool useWriterCounts, ClosedSet messages)
     {
         w.Line("public override int Serialize(object obj, IBufferWriter<byte> writer)");
         using (w.Block())
         {
+            // A fieldless message is the single byte 0x80 (an empty map). Test for it before any
+            // writer-type check or MessagePackWriter construction. An unsealed type matches by exact
+            // type so a subclass still reaches its own entry in the dispatch switch below.
+            //
+            // Why a short pre-check and not an arm of the SerializeMessagePack switch: that switch runs
+            // after the writer is built, so a fieldless arm there would still pay for the writer, which
+            // is most of what this path saves. Building the writer inside each arm instead puts one
+            // MessagePackWriter temporary per arm into this method's prolog, zeroed on every call (the
+            // same frame growth the read dispatch avoids). A C# type switch is a linear run of type tests
+            // either way, so the test itself costs the same as a chain. Every other message pays one
+            // type test per entry here, so the chain stops at MaxFieldlessWriteChecks types; any
+            // fieldless type beyond that is still correct, as it takes the ordinary Write arm (which
+            // emits the same 0x80) in the switch below.
+            var fieldless = messages.Members.Where(member => member.IsFieldless).Take(MaxFieldlessWriteChecks).ToArray();
+            if (fieldless.Length > 0)
+            {
+                w.Raw("if (");
+                for (var i = 0; i < fieldless.Length; i++)
+                {
+                    if (i > 0)
+                        w.Raw(" || ");
+                    if (fieldless[i].IsSealed)
+                    {
+                        w.Raw("obj is ").Type(TypeName.Global(fieldless[i].TypeFullName));
+                    }
+                    else
+                    {
+                        w.Raw("obj.GetType() == typeof(").Type(TypeName.Global(fieldless[i].TypeFullName)).Raw(")");
+                    }
+                }
+
+                w.Line(")");
+                using (w.Block())
+                {
+                    w.Line("return AkkaGeneratedWriteEmptyMap(writer);");
+                }
+
+                w.BlankLine();
+            }
+
             // Formatter and envelope callbacks can commit via another alias after Flush;
             // preserve the original per-wrapper accounting for those serializers.
             if (useWriterCounts)
@@ -1064,17 +1127,142 @@ public sealed partial class AkkaSerializerGenerator
         w.Line("public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)");
         using (w.Block())
         {
-            w.Line("var reader = new global::MessagePack.MessagePackReader(bytes);");
-            w.Line("return manifest switch");
-            using (w.ExpressionBlock())
+            if (messages.Members.Any(member => member.IsFieldless))
             {
-                foreach (var message in messages.Members)
-                    w.StringLiteral(message.Manifest).Raw(" => Read").Identifier(message.MethodName).Line("(ref reader),");
-                w.Line("_ => throw new global::System.Runtime.Serialization.SerializationException($\"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].\")");
+                GenerateSelectorDeserialize(w, messages);
+            }
+            else
+            {
+                w.Line("var reader = new global::MessagePack.MessagePackReader(bytes);");
+                w.Line("return manifest switch");
+                using (w.ExpressionBlock())
+                {
+                    foreach (var message in messages.Members)
+                        w.StringLiteral(message.Manifest).Raw(" => Read").Identifier(message.MethodName).Line("(ref reader),");
+                    w.Line("_ => throw new global::System.Runtime.Serialization.SerializationException($\"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].\")");
+                }
             }
         }
 
         w.BlankLine();
+    }
+
+    // The string overload of a serializer with fieldless messages. The manifest is dispatched once, to an
+    // arm number; a fieldless arm first returns for a payload of exactly [0x80]. The reader is then built at
+    // ONE place, as in a serializer with no fieldless messages, and a small switch on the arm number calls the
+    // read method.
+    //
+    // Why not build the reader inside each arm: the JIT keeps a MessagePackReader temporary per construction
+    // site, and every one of them is zeroed in the method prolog on every call. The frame then grows with the
+    // number of messages (measured: 616 -> 1464 bytes of frame with six messages, against 616 unchanged here),
+    // and each message pays for it, not just the fieldless ones.
+    //
+    // The two-stage dispatch (manifest to arm number, then arm number to read) costs a non-fieldless message
+    // a second jump table. Interleaved runs of a one-field message through this shape and through the old
+    // single switch differed by less than the run-to-run noise, so it stays this simple.
+    private static void GenerateSelectorDeserialize(CodeWriter w, ClosedSet messages)
+    {
+        w.Line("int arm;");
+        w.Line("switch (manifest)");
+        using (var sw = w.Switch())
+        {
+            for (var i = 0; i < messages.Members.Length; i++)
+            {
+                using (sw.CaseStringLiteral(messages.Members[i].Manifest))
+                {
+                    GenerateFieldlessReturn(w, messages.Members[i]);
+                    w.Raw("arm = ").Number(i).Line(";");
+                    w.Line("break;");
+                }
+            }
+
+            using (sw.Default())
+                w.Line("throw new global::System.Runtime.Serialization.SerializationException($\"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].\");");
+        }
+
+        GenerateSelectorReads(w, messages);
+    }
+
+    // Builds the reader once and calls the read method for the arm number set by the dispatch above.
+    private static void GenerateSelectorReads(CodeWriter w, ClosedSet messages)
+    {
+        w.Line("var reader = new global::MessagePack.MessagePackReader(bytes);");
+        w.Line("switch (arm)");
+        using (var sw = w.Switch())
+        {
+            for (var i = 0; i < messages.Members.Length; i++)
+            {
+                using (sw.CaseNumber(i))
+                    w.Raw("return Read").Identifier(messages.Members[i].MethodName).Line("(ref reader);");
+            }
+
+            using (sw.Default())
+                w.Line("throw new global::System.InvalidOperationException();");
+        }
+    }
+
+    // A fieldless arm returns its value without a reader when the payload is exactly [0x80].
+    private static void GenerateFieldlessReturn(CodeWriter w, ClosedSetMember message)
+    {
+        if (!message.IsFieldless)
+            return;
+
+        w.Line("if (AkkaGeneratedIsEmptyMapPayload(in bytes))");
+        using (w.Indented())
+        {
+            w.Raw("return ");
+            WriteFieldlessValue(w, message);
+            w.Line(";");
+        }
+    }
+
+    // The two helpers behind the fieldless fast path, emitted only for a serializer that has a fieldless
+    // message. They are NoInlining on purpose: the Span locals they need (GetSpan, FirstSpan) are
+    // byref-like, and a JIT that inlined them would put those locals back in the frame of Serialize and
+    // Deserialize, which the JIT zero-initializes on every call, fieldless message or not. Out of line,
+    // the hot methods hold only a call. The names carry the generator's "AkkaGenerated" prefix, which no
+    // message method (Write/Read/SizeOf plus a hash) can collide with.
+    private static void GenerateFieldlessHelpers(CodeWriter w, ClosedSet messages)
+    {
+        if (!messages.Members.Any(member => member.IsFieldless))
+            return;
+
+        w.Line("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
+        w.Line("private static int AkkaGeneratedWriteEmptyMap(IBufferWriter<byte> writer)");
+        using (w.Block())
+        {
+            w.Line("var span = writer.GetSpan(1);");
+            w.Line("span[0] = 0x80;");
+            w.Line("writer.Advance(1);");
+            w.Line("return 1;");
+        }
+
+        w.BlankLine();
+        w.Line("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
+        w.Line("private static bool AkkaGeneratedIsEmptyMapPayload(in ReadOnlySequence<byte> bytes)");
+        using (w.Block())
+        {
+            w.Line("if (!bytes.IsSingleSegment)");
+            using (w.Indented())
+                w.Line("return false;");
+            w.Line("var span = bytes.FirstSpan;");
+            w.Line("return span.Length == 1 && span[0] == 0x80;");
+        }
+
+        w.BlankLine();
+    }
+
+    // The value a fieldless message reads back as: its shared Instance member when it has one,
+    // otherwise a new instance (the same construction GenerateReadMessageConstruction emits).
+    private static void WriteFieldlessValue(CodeWriter w, ClosedSetMember message)
+    {
+        if (message.SharedInstanceName.Length > 0)
+        {
+            w.Type(TypeName.Global(message.TypeFullName)).Raw(".").Identifier(message.SharedInstanceName);
+            return;
+        }
+
+        w.Raw("new ").Type(TypeName.Global(message.TypeFullName)).Raw("()");
     }
 
     // Every match below lives in one method, and a JIT-compiled method with hundreds of them gets slower per
@@ -1094,6 +1282,7 @@ public sealed partial class AkkaSerializerGenerator
         if (candidates.Length is 0 or > MaxUtf8Candidates)
             return;
 
+        var hasFieldless = candidates.Any(candidate => candidate.Message.IsFieldless);
         w.Line("public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)");
         using (w.Block())
         {
@@ -1101,9 +1290,19 @@ public sealed partial class AkkaSerializerGenerator
             using (w.Block())
             {
                 w.Line("var manifestBytes = manifest.FirstSpan;");
-                // One reader for every match. A reader per match gives the JIT a separate large struct to zero
-                // in the prologue for each one it inlines, on every call.
-                w.Line("var reader = new global::MessagePack.MessagePackReader(bytes);");
+                if (hasFieldless)
+                {
+                    // See GenerateSelectorDeserialize: the match only picks an arm (or returns for a fieldless
+                    // payload of [0x80]); the reader is built once afterwards.
+                    w.Line("int arm;");
+                }
+                else
+                {
+                    // One reader for every match. A reader per match gives the JIT a separate large struct to zero
+                    // in the prologue for each one it inlines, on every call.
+                    w.Line("var reader = new global::MessagePack.MessagePackReader(bytes);");
+                }
+
                 w.Line("switch (manifestBytes.Length)");
                 using (var lengths = w.Switch())
                 {
@@ -1111,13 +1310,32 @@ public sealed partial class AkkaSerializerGenerator
                     {
                         using (lengths.CaseNumber(group.Key))
                         {
-                            GenerateUtf8Match(w, group.ToArray());
+                            GenerateUtf8Match(w, group.ToArray(), hasFieldless ? messages : null);
                             w.Line("break;");
                         }
                     }
                 }
+
+                if (hasFieldless)
+                {
+                    w.Line("goto AkkaNoMatch;");
+                    w.Line("AkkaMatched:");
+                    w.Line("var reader = new global::MessagePack.MessagePackReader(bytes);");
+                    w.Line("switch (arm)");
+                    using (var arms = w.Switch())
+                    {
+                        foreach (var candidate in candidates)
+                        {
+                            using (arms.CaseNumber(messages.Members.IndexOf(candidate.Message)))
+                                w.Raw("return Read").Identifier(candidate.Message.MethodName).Line("(ref reader);");
+                        }
+                    }
+                }
             }
+
             // Retain UTF-8 replacement fallback, unknown-manifest errors and segmented-input behavior.
+            if (hasFieldless)
+                w.Line("AkkaNoMatch:");
             w.Line("return base.Deserialize(bytes, manifest);");
         }
         w.BlankLine();
@@ -1126,7 +1344,9 @@ public sealed partial class AkkaSerializerGenerator
     // Candidates all have the same length. Two or more are first split on the byte position that has
     // the most distinct values, so one lookup compares at most one whole manifest. Distinct byte
     // strings of equal length differ somewhere, so every split makes the groups smaller.
-    private static void GenerateUtf8Match(CodeWriter w, Utf8Candidate[] candidates)
+    // A non-null selectorMessages is the serializer's message set when it has fieldless messages: a match
+    // then sets the arm number and jumps to the one place that builds the reader.
+    private static void GenerateUtf8Match(CodeWriter w, Utf8Candidate[] candidates, ClosedSet? selectorMessages = null)
     {
         if (candidates.Length == 1)
         {
@@ -1134,8 +1354,21 @@ public sealed partial class AkkaSerializerGenerator
             // allocation nor a stack copy per call. It needs C# 11, as does the generic [AkkaSerializer<T>].
             w.Raw("if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, ")
                 .StringLiteral(candidates[0].Message.Manifest).Line("u8))");
-            using (w.Indented())
-                w.Raw("return Read").Identifier(candidates[0].Message.MethodName).Line("(ref reader);");
+            if (selectorMessages is not null)
+            {
+                using (w.Block())
+                {
+                    GenerateFieldlessReturn(w, candidates[0].Message);
+                    w.Raw("arm = ").Number(selectorMessages.Members.IndexOf(candidates[0].Message)).Line(";");
+                    w.Line("goto AkkaMatched;");
+                }
+            }
+            else
+            {
+                using (w.Indented())
+                    w.Raw("return Read").Identifier(candidates[0].Message.MethodName).Line("(ref reader);");
+            }
+
             return;
         }
 
@@ -1149,7 +1382,7 @@ public sealed partial class AkkaSerializerGenerator
             {
                 using (values.CaseNumber(group.Key))
                 {
-                    GenerateUtf8Match(w, group.ToArray());
+                    GenerateUtf8Match(w, group.ToArray(), selectorMessages);
                     w.Line("break;");
                 }
             }
@@ -1623,6 +1856,12 @@ public sealed partial class AkkaSerializerGenerator
     {
         var fieldsByName = message.Fields.ToDictionary(field => field.Name, StringComparer.Ordinal);
         var plan = message.ConstructionPlan;
+
+        if (plan.SharedInstanceName.Length > 0)
+        {
+            w.Raw("return ").Type(TypeName.Global(message.FullyQualifiedName)).Raw(".").Identifier(plan.SharedInstanceName).Line(";");
+            return;
+        }
 
         w.Raw("return new ").Type(TypeName.Global(message.FullyQualifiedName)).Raw("(");
         var firstArgument = true;

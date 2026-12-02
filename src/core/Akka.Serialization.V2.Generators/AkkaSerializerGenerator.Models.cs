@@ -816,13 +816,24 @@ public sealed partial class AkkaSerializerGenerator
             ImmutableArray<ConstructorArgumentPlan> arguments,
             ImmutableArray<string> initializerFieldNames,
             ImmutableArray<string> uncoveredDefaultedParameters,
-            ImmutableArray<string> errors)
+            ImmutableArray<string> errors,
+            string sharedInstanceName = "")
         {
             Arguments = arguments;
             InitializerFieldNames = initializerFieldNames;
             UncoveredDefaultedParameters = uncoveredDefaultedParameters;
             Errors = errors;
+            SharedInstanceName = sharedInstanceName;
         }
+
+        /// <summary>
+        /// Name of the static <c>Instance</c> field or property the read path returns instead of
+        /// constructing the type; empty when the type has none. Only ever set for a message with no
+        /// [AkkaField] fields, and only when the member is declared on the message type itself, is of
+        /// exactly that type, and is accessible from the generated serializer. When set, no
+        /// constructor is selected, so a private constructor raises no AKKASG026.
+        /// </summary>
+        public string SharedInstanceName { get; }
 
         public ImmutableArray<ConstructorArgumentPlan> Arguments { get; }
         public ImmutableArray<string> InitializerFieldNames { get; }
@@ -842,7 +853,8 @@ public sealed partial class AkkaSerializerGenerator
             return ValueEquality.SequenceEquals(Arguments, other.Arguments)
                 && ValueEquality.SequenceEquals(InitializerFieldNames, other.InitializerFieldNames)
                 && ValueEquality.SequenceEquals(UncoveredDefaultedParameters, other.UncoveredDefaultedParameters)
-                && ValueEquality.SequenceEquals(Errors, other.Errors);
+                && ValueEquality.SequenceEquals(Errors, other.Errors)
+                && string.Equals(SharedInstanceName, other.SharedInstanceName, StringComparison.Ordinal);
         }
 
         public override bool Equals(object? obj) => Equals(obj as ConstructionPlan);
@@ -854,6 +866,7 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, InitializerFieldNames);
             hash = ValueEquality.Combine(hash, UncoveredDefaultedParameters);
             hash = ValueEquality.Combine(hash, Errors);
+            hash = ValueEquality.Combine(hash, SharedInstanceName);
             return hash;
         }
     }
@@ -2073,12 +2086,28 @@ public sealed partial class AkkaSerializerGenerator
     /// </summary>
     internal sealed class ClosedSetMember : IEquatable<ClosedSetMember>
     {
-        public ClosedSetMember(TypeKey key, string manifest, string methodName)
+        public ClosedSetMember(TypeKey key, string manifest, string methodName, bool isFieldless = false, bool isSealed = false, string sharedInstanceName = "")
         {
             Key = key;
             Manifest = manifest;
             MethodName = methodName;
+            IsFieldless = isFieldless;
+            IsSealed = isSealed;
+            SharedInstanceName = sharedInstanceName;
         }
+
+        /// <summary>
+        /// True for a concrete message with no [AkkaField] fields whose read can be built without a
+        /// reader: its whole payload is the single byte 0x80 (an empty map). Only set for top-level
+        /// dispatch members; union members keep the default.
+        /// </summary>
+        public bool IsFieldless { get; }
+
+        /// <summary>Whether the message type is sealed or a value type, so an exact-type test and an <c>is</c> test agree.</summary>
+        public bool IsSealed { get; }
+
+        /// <summary>Static <c>Instance</c> member the read returns instead of constructing; empty when none. See <see cref="ConstructionPlan.SharedInstanceName"/>.</summary>
+        public string SharedInstanceName { get; }
 
         public TypeKey Key { get; }
 
@@ -2098,7 +2127,10 @@ public sealed partial class AkkaSerializerGenerator
 
             return Key.Equals(other.Key)
                 && string.Equals(Manifest, other.Manifest, StringComparison.Ordinal)
-                && string.Equals(MethodName, other.MethodName, StringComparison.Ordinal);
+                && string.Equals(MethodName, other.MethodName, StringComparison.Ordinal)
+                && IsFieldless == other.IsFieldless
+                && IsSealed == other.IsSealed
+                && string.Equals(SharedInstanceName, other.SharedInstanceName, StringComparison.Ordinal);
         }
 
         public override bool Equals(object? obj) => Equals(obj as ClosedSetMember);
@@ -2109,6 +2141,9 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, Key.GetHashCode());
             hash = ValueEquality.Combine(hash, Manifest);
             hash = ValueEquality.Combine(hash, MethodName);
+            hash = ValueEquality.Combine(hash, IsFieldless);
+            hash = ValueEquality.Combine(hash, IsSealed);
+            hash = ValueEquality.Combine(hash, SharedInstanceName);
             return hash;
         }
     }

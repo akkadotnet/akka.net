@@ -1210,6 +1210,111 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
             diagnostic.GetMessage(null).Contains("NoMatchingCtorMessage", StringComparison.Ordinal));
     }
 
+    // CONSTRUCTOR and MEMBER are replaced per scenario.
+    private const string FieldlessSourceTemplate = """
+        #nullable enable
+        using Akka.Actor;
+        using Akka.Serialization.V2;
+
+        namespace DiagnosticSample;
+
+        public interface IProtocol
+        {
+        }
+
+        [AkkaSerializer<IProtocol>("sample", 121101)]
+        public sealed partial class SampleSerializer : AkkaSerializer
+        {
+            public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
+        }
+
+        [AkkaSerializable(Manifest = "ping-v1", AllowEmpty = true)]
+        public sealed class Ping : IProtocol
+        {
+            CONSTRUCTOR
+
+            MEMBER
+        }
+        """;
+
+    [Theory(DisplayName = "Generator should still report AKKASG026 when the Instance member cannot be shared")]
+    [InlineData("")]
+    [InlineData("public static object Instance { get; } = new object();")]
+    [InlineData("public Ping Instance { get; } = null!;")]
+    [InlineData("private static Ping Instance { get; } = new();")]
+    [InlineData("public static Ping? Instance { get; } = new();")]
+    [InlineData("public static Ping Instance { private get; set; } = new();")]
+    [InlineData("public static Ping Instance { get; set; } = new();")]
+    [InlineData("public static Ping Instance = new();")]
+    public void Generator_should_still_report_AKKASG026_when_instance_member_is_unusable(string member)
+    {
+        var diagnostics = RunGenerator(FieldlessSourceTemplate.Replace("CONSTRUCTOR", "private Ping() { }").Replace("MEMBER", member));
+
+        diagnostics.Should().Contain(diagnostic => diagnostic.Id == "AKKASG026", member);
+    }
+
+    [Fact(DisplayName = "Generator should not use an Instance declared on an abstract type")]
+    public void Generator_should_not_use_an_instance_on_an_abstract_type()
+    {
+        var generated = GeneratorTestHarness.Run(FieldlessSourceTemplate
+            .Replace("public sealed class Ping", "public abstract class Ping")
+            .Replace("CONSTRUCTOR", string.Empty)
+            .Replace("MEMBER", "public static Ping Instance { get; } = new Concrete(); private sealed class Concrete : Ping { }"));
+
+        string.Concat(generated.GeneratedSources.Values).Contains("Ping.Instance", StringComparison.Ordinal).Should().BeFalse();
+    }
+
+    private const string ReferencedLibrary = """
+        #nullable enable
+        using Akka.Serialization.V2;
+
+        namespace ExternalLibrary;
+
+        public interface IExternalProtocol
+        {
+        }
+
+        [AkkaSerializable(Manifest = "external-ping-v1", AllowEmpty = true)]
+        public sealed class ExternalPing : IExternalProtocol
+        {
+            private ExternalPing()
+            {
+            }
+
+            MEMBER
+        }
+        """;
+
+    private const string ReferencingSerializer = """
+        #nullable enable
+        using Akka.Actor;
+        using Akka.Serialization.V2;
+        using ExternalLibrary;
+
+        namespace DiagnosticSample;
+
+        [AkkaSerializer<IExternalProtocol>("external", 121102)]
+        [AkkaSerializerIncludes<ExternalPing>]
+        public sealed partial class ExternalSerializer : AkkaSerializer
+        {
+            public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
+        }
+        """;
+
+    [Theory(DisplayName = "Generator should use an Instance on a type from a referenced assembly only when it is accessible and cannot be replaced")]
+    [InlineData("public static ExternalPing Instance { get; } = new();", true, "ExternalLibraryPublic")]
+    [InlineData("internal static ExternalPing Instance { get; } = new();", false, "ExternalLibraryInternal")]
+    [InlineData("public static ExternalPing Instance { get; set; } = new();", false, "ExternalLibrarySettable")]
+    public void Generator_should_use_an_instance_on_a_referenced_assembly_type_only_when_usable(string member, bool expectUsed, string libraryName)
+    {
+        var library = GeneratorTestHarness.CompileToReference(ReferencedLibrary.Replace("MEMBER", member), libraryName);
+
+        var generated = GeneratorTestHarness.Run(ReferencingSerializer, library);
+
+        string.Concat(generated.GeneratedSources.Values).Contains("ExternalPing.Instance", StringComparison.Ordinal).Should().Be(expectUsed);
+        generated.AllDiagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Should().Be(!expectUsed);
+    }
+
     [Fact(DisplayName = "Generator should report AKKASG026 when a property not covered by the constructor has no accessible setter")]
     public void Generator_should_report_AKKASG026_when_leftover_property_is_unsettable()
     {
