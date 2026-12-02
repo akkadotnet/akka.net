@@ -12,6 +12,7 @@ using System.Runtime.Serialization;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Configuration;
+using Google.Protobuf;
 using Akka.Remote.Serialization;
 using Akka.Routing;
 using Akka.TestKit;
@@ -57,7 +58,11 @@ namespace Akka.Remote.Tests.Serialization
         public async Task Should_RejectAndLogError_When_ReceivingDaemonMsgCreateWithDynamicTypeLoadingOff()
         {
             var serializer = new DaemonMsgCreateSerializer((ExtendedActorSystem)Sys);
-            var bytes = serializer.ToBinary(new DaemonMsgCreate(Props.Create<MyActor>(), new Deploy(), "foo", _supervisor));
+            var proto = Akka.Remote.Serialization.Proto.Msg.DaemonMsgCreateData.Parser.ParseFrom(
+                serializer.ToBinary(new DaemonMsgCreate(Props.Create<MyActor>(), new Deploy(), "foo", _supervisor)));
+            // a type name that cannot resolve: the guard must run before anything is resolved
+            proto.Props.Clazz = "No.Such.Actor, No.Such.Assembly";
+            var bytes = proto.ToByteArray();
 
             const string switchName = "Akka.DynamicTypeLoading";
             var hadSwitch = AppContext.TryGetSwitch(switchName, out var previous);

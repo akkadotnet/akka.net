@@ -61,12 +61,13 @@ namespace Akka.Cluster.Tests
 
         public sealed record Dropped;
 
-        [Theory(DisplayName = "Should_LogOnceAndNotRecreate_When_DeployingRemotelyWithDynamicTypeLoadingOff")]
+        [Theory(DisplayName = "Should_DropAndLogWithoutThrowing_When_DeployingRemotelyWithDynamicTypeLoadingOff")]
         [InlineData("plain")]
         [InlineData("remote-pool")]
         [InlineData("cluster-pool")]
         [InlineData("cluster-join")]
-        public async Task Should_LogOnceAndNotRecreate_When_DeployingRemotelyWithDynamicTypeLoadingOff(string kind)
+        [InlineData("remote-pool-resizer")]
+        public async Task Should_DropAndLogWithoutThrowing_When_DeployingRemotelyWithDynamicTypeLoadingOff(string kind)
         {
             var config = ConfigurationFactory.ParseString($@"
                 akka.actor.provider = cluster
@@ -94,6 +95,7 @@ namespace Akka.Cluster.Tests
                 {
                     "plain" => echo.WithDeploy(new Deploy(new RemoteScope(node))),
                     "remote-pool" => new RemoteRouterConfig(new RoundRobinPool(1), [node]).Props(echo),
+                    "remote-pool-resizer" => new RemoteRouterConfig(new RoundRobinPool(1, new DefaultResizer(1, 3, messagesPerResize: 1)), [node]).Props(echo),
                     _ => new ClusterRouterPool(new RoundRobinPool(2), new ClusterRouterPoolSettings(2, 1, join)).Props(echo)
                 };
 
@@ -115,7 +117,20 @@ namespace Akka.Cluster.Tests
                 local.WhenTerminated.IsCompleted.Should().BeFalse();
 
                 // the dropped routee terminated and was not replaced
-                if (kind is "cluster-pool" or "cluster-join")
+                if (kind == "remote-pool-resizer")
+                {
+                    // a resizer redeploys the missing routee on each resize, so the drops follow the message rate. A tick that
+                    // arrives while the previous resize is still running starts no resize, so each one is retried until it logs.
+                    for (var i = 0; i < 3; i++)
+                    {
+                        await AwaitAssertAsync(async () =>
+                        {
+                            subject.Tell("tick");
+                            await probe.ExpectMsgAsync<Dropped>(TimeSpan.FromSeconds(1));
+                        }, TimeSpan.FromSeconds(15));
+                    }
+                }
+                else if (kind is "cluster-pool" or "cluster-join")
                     (await subject.Ask<Routees>(new GetRoutees(), TimeSpan.FromSeconds(5))).Members.Count().Should().Be(join ? 1 : 0);
                 else
                 {

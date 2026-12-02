@@ -68,7 +68,7 @@ namespace Akka.Remote.Serialization
             if (!AkkaFeatures.IsDynamicTypeLoadingSupported)
             {
                 var message = AkkaFeatures.RemoteDeploymentUnsupported(PeerText.ForLog(proto.Path));
-                system.Log.Error("{0}", message);
+                system.Log.Error("Dropped a remote deployment request received from another node. {0}", message);
                 throw new SerializationException(message);
             }
 

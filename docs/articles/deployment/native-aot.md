@@ -124,10 +124,6 @@ type, so no `TrimmerRootDescriptor` is needed (#8731).
 
 With the switch off, these do not work:
 
-* **Remote deployment.** Creating an actor on another node from a serialized `Props` means the
-  receiving node resolves the actor type by name and constructs it by reflection. The deploying node
-  logs an error and does not send the request, and a receiving node logs an error and drops any
-  request it gets. Create the actor on the node where it runs and message it instead.
 * **Stream refs received over remoting.** See the stream refs entry under
   [Not Supported Yet](#not-supported-yet) (#8673).
 * **Your own ports or untyped wrappers.** A subclass of `Inlet` or `Outlet` other than `Inlet<T>` and
@@ -212,11 +208,16 @@ the way core names its first-party extensions, and registers nothing when Akka.C
   HOCON type names they read still go through `Type.GetType` with no switch guard
   (`downing-provider-class`, the DData durable store, a custom sharding state store). Treat them as
   unsupported under Native AOT for now.
-* **Remote deployment.** Akka.Remote's `DaemonMsgCreateSerializer` resolves a remotely deployed
-  actor's implementation type from the wire with `Type.GetType(protoProps.Clazz)` in
-  `PropsFromProto` - no built-in table, no switch guard. `Props.TypeName` and the `Props` surrogate
-  are a related but separate path: what a serializer such as the default JSON one uses whenever it
-  has to carry a `Props` value directly.
+* **Remote deployment.** Not supported with the switch off: the receiving node would have to resolve
+  the actor type by name and construct it by reflection. The deploying node logs an error and does not
+  send the request; a receiving node logs an error and drops any request it gets, even if the node
+  that sent it has the switch on. Nothing throws. `ActorOf` still returns an ordinary-looking
+  `IActorRef`, and the parent only finds out through `Terminated`; the reason is in the deploying
+  node's log. A cluster pool tries again on each membership event and logs once per attempt, and a
+  `RemoteRouterConfig` pool with a resizer tries again on each resize. Create the actor on the node
+  where it runs and message it instead. `Props.TypeName` and the `Props` surrogate are a related but
+  separate path: what a serializer such as the default JSON one uses whenever it has to carry a
+  `Props` value directly.
 * **Custom mailboxes and dispatchers.** With the switch off these can only be the built-in ones.
   Unlike loggers and extensions - see [What Works Today](#what-works-today) - there is no `Setup` API
   yet for supplying a custom mailbox or dispatcher as a factory delegate instead of a type name.
