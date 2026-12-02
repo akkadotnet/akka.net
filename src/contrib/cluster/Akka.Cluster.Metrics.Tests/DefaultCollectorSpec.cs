@@ -15,12 +15,10 @@ using Xunit;
 
 namespace Akka.Cluster.Metrics.Tests
 {
-    public class DefaultCollectorSpec : AkkaSpec
+    public sealed class DefaultCollectorSpec : AkkaSpec
     {
         private const string Config = @"
             akka.actor.provider = cluster
-            akka.remote.dot-netty.tcp.hostname = 127.0.0.1
-            akka.remote.dot-netty.tcp.port = 0
             akka.cluster.metrics.collector {
                 sample-interval = 1s
                 moving-average-half-life = 4s
@@ -31,7 +29,7 @@ namespace Akka.Cluster.Metrics.Tests
         {
         }
 
-        [Fact]
+        [Fact(DisplayName = "Should_SmoothTrendMetrics_When_CreatedFromSystemWithHalfLife")]
         public void DefaultCollector_created_from_the_system_should_smooth_memory_and_cpu_with_the_configured_half_life()
         {
             var expectedAlpha = NodeMetrics.Types.EWMA.GetAlpha(4.Seconds(), 1.Seconds());
@@ -42,7 +40,6 @@ namespace Akka.Cluster.Metrics.Tests
             foreach (var name in new[]
                      {
                          StandardMetrics.MemoryUsed,
-                         StandardMetrics.MemoryAvailable,
                          StandardMetrics.CpuProcessUsage,
                          StandardMetrics.CpuTotalUsage
                      })
@@ -52,7 +49,11 @@ namespace Akka.Cluster.Metrics.Tests
                 metrics[name].Average.Value.Alpha.Should().BeApproximately(expectedAlpha, 1e-9);
             }
 
+            // Processors and the memory limits are not trends, so they stay raw.
             metrics[StandardMetrics.Processors].IsSmooth.Should().BeFalse();
+            metrics[StandardMetrics.MemoryAvailable].IsSmooth.Should().BeFalse();
+            if (metrics.TryGetValue(StandardMetrics.MaxMemoryRecommended, out var maxMemory))
+                maxMemory.IsSmooth.Should().BeFalse();
         }
     }
 }

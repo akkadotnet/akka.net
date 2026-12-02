@@ -89,9 +89,9 @@ namespace Akka.Cluster.Metrics.Collectors
                 if (totalMemory.HasValue)
                     metrics.Add(totalMemory.Value);
 
-                // Get available memory - the amount of memory available for the process/runtime
+                // Get available memory - a limit rather than a trend, so it stays unsmoothed like MaxMemoryRecommended
                 var availableMemoryValue = GetAvailableMemoryBytes(process);
-                var availableMemory = NodeMetrics.Types.Metric.Create(StandardMetrics.MemoryAvailable, availableMemoryValue, _decayFactor);
+                var availableMemory = NodeMetrics.Types.Metric.Create(StandardMetrics.MemoryAvailable, availableMemoryValue);
                 if (availableMemory.HasValue)
                     metrics.Add(availableMemory.Value);
 

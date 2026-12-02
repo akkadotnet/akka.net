@@ -95,6 +95,9 @@ namespace Akka.Cluster.Metrics.Tests
                         throw new ArgumentOutOfRangeException($"Unexpected metric type {m.Name}");
                 }
             });
+
+            // A collector built from an address alone has no decay factor, so it reports raw values.
+            sample.Metrics.Should().NotContain(m => m.IsSmooth);
         }
 
         [LocalFact(SkipLocal = "This performance really depends on current load - so while should work well with " +
