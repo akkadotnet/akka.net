@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.Serialization;
 using Akka.Actor;
 using Akka.Persistence.Serialization.Proto.Msg;
 using Akka.Serialization;
@@ -53,7 +54,7 @@ namespace Akka.Persistence.Serialization
                     payload.PayloadManifest = ByteString.CopyFromUtf8(manifest);
                 }
 
-                payload.Payload = UnsafeByteOperations.UnsafeWrap(serializer.ToBinary(snapshot.Data));
+                payload.Payload = UnsafeByteOperations.UnsafeWrap(serializer.ToBinary(snapshot.Data) ?? throw new SerializationException($"Serializer {serializer.GetType()} returned null for {snapshot.Data?.GetType()}"));
                 payload.SerializerId = serializer.Identifier;
 
                 return payload;

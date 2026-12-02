@@ -32,6 +32,7 @@ namespace Akka.Persistence.Tests.Serialization
               }
               serialization-bindings {
                 ""Akka.Persistence.Tests.Serialization.MyPayload, Akka.Persistence.Tests"" = my-payload
+                ""Akka.Persistence.Tests.Serialization.PersistenceMessageSerializerSpec+NullPayload, Akka.Persistence.Tests"" = my-payload
                 ""Akka.Persistence.Tests.Serialization.MyV2Payload, Akka.Persistence.Tests"" = my-v2-payload
               }
             }";
@@ -165,6 +166,23 @@ namespace Akka.Persistence.Tests.Serialization
             Convert.ToHexString(_serializer.ToBinary(persistent)).Should().Be("0A1608C4DA041201611A0D6D792D76322D7061796C6F616410051A0370696462036D616E6A04677569647054");
             Convert.ToHexString(_serializer.ToBinary(atomicWrite)).Should().Be("0A160A070804120301020310011A037069646A04677569640A270A1608C4DA041201621A0D6D792D76322D7061796C6F616410021A0370696420016A0467756964");
             Convert.ToHexString(snapshotSerializer.ToBinary(snapshot)).Should().Be("08C4DA041204736E61701A0D6D792D76322D7061796C6F6164");
+        }
+
+        // MyPayloadSerializer.ToBinary returns null for anything that is not a MyPayload
+        public sealed class NullPayload
+        {
+        }
+
+        [Fact(DisplayName = "Serializers should throw SerializationException when the payload serializer returns null")]
+        public void Should_ThrowSerializationException_When_PayloadSerializerReturnsNull()
+        {
+            var snapshotSerializer = new PersistenceSnapshotSerializer(Sys.As<ExtendedActorSystem>());
+
+            Action persistent = () => _serializer.ToBinary(new Persistent(new NullPayload()));
+            Action snapshot = () => snapshotSerializer.ToBinary(new Akka.Persistence.Serialization.Snapshot(new NullPayload()));
+
+            persistent.Should().Throw<SerializationException>();
+            snapshot.Should().Throw<SerializationException>();
         }
 
         [Fact]
