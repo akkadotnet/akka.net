@@ -53,7 +53,7 @@ namespace Akka.Persistence.Serialization
                     payload.PayloadManifest = ByteString.CopyFromUtf8(manifest);
                 }
 
-                payload.Payload = ByteString.CopyFrom(serializer.ToBinary(snapshot.Data));
+                payload.Payload = UnsafeByteOperations.UnsafeWrap(serializer.ToBinary(snapshot.Data));
                 payload.SerializerId = serializer.Identifier;
 
                 return payload;
