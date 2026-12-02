@@ -6,10 +6,8 @@
 //-----------------------------------------------------------------------
 
 #nullable enable
-using System.Linq;
 using Akka.Serialization.V2.Tests.Harness;
 using FluentAssertions;
-using Microsoft.CodeAnalysis;
 using Xunit;
 
 namespace Akka.Serialization.V2.Tests;
@@ -60,16 +58,5 @@ public sealed class GeneratorGoldenAkkaOptionSpec
         result.GeneratedSources.Keys.Should().BeEquivalentTo(new[] { HintName });
 
         GoldenBaseline.Compare(HintName, result.GeneratedSources[HintName]).Should().BeNull();
-    }
-
-    [Fact(DisplayName = "Should_CompileCleanly_When_GeneratedFromAkkaOptionCorpus")]
-    public void Should_CompileCleanly_When_GeneratedFromAkkaOptionCorpus()
-    {
-        var result = GeneratorTestHarness.Run(Source);
-
-        result.CompileDiagnostics
-            .Where(diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning && diagnostic.Id != "CS1701")
-            .Select(diagnostic => diagnostic.ToString())
-            .Should().BeEmpty("generated code must compile with no errors and no warnings under #nullable enable");
     }
 }

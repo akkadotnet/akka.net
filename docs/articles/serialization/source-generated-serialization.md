@@ -360,7 +360,7 @@ public sealed record ShippingAddress(
 | Raw bytes | `byte[]` | Encoded as a MessagePack `bin`, not an array of integers. |
 | Enums | Any `enum` backed by `sbyte`, `byte`, `short`, `ushort`, or `int` | Written as an `int32`. A `long`- or `uint`-backed enum fails compilation with **AKKASG014**. |
 | Nullable | `Nullable<T>` for any supported value type, plus nullable reference types | See [Nullable fields](#nullable-fields). |
-| Option | `Akka.Util.Option<T>` for any supported field type `T` | Field position only; written as an optional `T`. See [Nullable fields](#nullable-fields). |
+| Option | `Akka.Util.Option<T>` for a supported field type `T`, except the cases listed under [Nullable fields](#nullable-fields) | Field position only; written as an optional `T`. See [Nullable fields](#nullable-fields). |
 | Arrays | `T[]`, including jagged arrays (`T[][]`) | `byte[]` is special-cased as raw bytes, not an array of `byte`. |
 | Lists | `List<T>`, `IReadOnlyList<T>` | |
 | Dictionaries | `Dictionary<TKey,TValue>`, `IReadOnlyDictionary<TKey,TValue>` | Key type is not restricted to `string`. |

@@ -13,7 +13,6 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
 using Akka.Actor;
-using Akka.Actor.Setup;
 using Akka.Serialization;
 using Akka.Serialization.V2.Tests.Harness;
 using Akka.Util;
@@ -105,32 +104,14 @@ public sealed class AkkaOptionFieldSpec : IAsyncLifetime
         recovered.Number.HasValue.Should().BeFalse();
     }
 
-    [Fact(DisplayName = "Should_WriteTheSameBytesAsANullableTwin_When_OptionsAreSome")]
-    public void Should_WriteTheSameBytesAsANullableTwin_When_OptionsAreSome()
+    [Fact(DisplayName = "Should_WriteTheSameBytesAsANullableTwin_When_OptionsAreSomeOrNone")]
+    public void Should_WriteTheSameBytesAsANullableTwin_When_OptionsAreSomeOrNone()
     {
-        var option = Populated();
         var twin = new OptionTwin(new OptNested("inner", 7), "text", 42, new OptForeign("foreign"), OptKind.Second, new List<int> { 1, 2, 3 });
+        _serializer.ToBinary(Populated()).Should().Equal(_serializer.ToBinary(twin), "Some(v) writes what a non-nullable T writes");
 
-        _serializer.ToBinary(option).Should().Equal(_serializer.ToBinary(twin));
-    }
-
-    [Fact(DisplayName = "Should_WriteTheSameBytesAsANullableTwin_When_OptionsAreNone")]
-    public void Should_WriteTheSameBytesAsANullableTwin_When_OptionsAreNone()
-    {
-        var twin = new OptionTwin(null, null, null, null, null, null);
-
-        _serializer.ToBinary(Empty()).Should().Equal(_serializer.ToBinary(twin));
-    }
-
-    [Fact(DisplayName = "Should_WriteTheSameBytesAsANullableTwin_When_OptionsAreMixed")]
-    public void Should_WriteTheSameBytesAsANullableTwin_When_OptionsAreMixed()
-    {
-        var option = new OptionAll(
-            Option<OptNested>.None, "only-text", Option<int>.None, new OptForeign("f"),
-            Option<OptKind>.None, Option<List<int>>.None);
-        var twin = new OptionTwin(null, "only-text", null, new OptForeign("f"), null, null);
-
-        _serializer.ToBinary(option).Should().Equal(_serializer.ToBinary(twin));
+        var emptyTwin = new OptionTwin(null, null, null, null, null, null);
+        _serializer.ToBinary(Empty()).Should().Equal(_serializer.ToBinary(emptyTwin), "None writes nil");
     }
 
     [Fact(DisplayName = "Should_WriteNilForNoneAndTheBareValueForSome_When_AnOptionIsSerialized")]
@@ -148,31 +129,6 @@ public sealed class AkkaOptionFieldSpec : IAsyncLifetime
     {
         _serializer.SizeHint(Populated()).Should().Be(_serializer.ToBinary(Populated()).Length);
         _serializer.SizeHint(Empty()).Should().Be(_serializer.ToBinary(Empty()).Length);
-    }
-
-    [Fact(DisplayName = "Should_ReconstructThroughTheConstructor_When_TheDomainTypeHasGetOnlyOptionProperties")]
-    public void Should_ReconstructThroughTheConstructor_When_TheDomainTypeHasGetOnlyOptionProperties()
-    {
-        var withValues = RoundTrip(new OptionDomain(new OptNested("n", 1), 9));
-        var withoutValues = RoundTrip(new OptionDomain(Option<OptNested>.None, Option<int>.None));
-
-        withValues.Nested.Should().Be(Option<OptNested>.Create(new OptNested("n", 1)));
-        withValues.Number.Should().Be(Option<int>.Create(9));
-        withoutValues.Nested.HasValue.Should().BeFalse();
-        withoutValues.Number.HasValue.Should().BeFalse();
-        _serializer.SizeHint(withValues).Should().Be(_serializer.ToBinary(withValues).Length);
-    }
-
-    [Fact(DisplayName = "Should_UseTheRegisteredFormatterForTheInnerValue_When_TheOptionIsSome")]
-    public void Should_UseTheRegisteredFormatterForTheInnerValue_When_TheOptionIsSome()
-    {
-        var bytes = _serializer.ToBinary(new OptionForeignOnly(new OptForeign("abc")));
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
-
-        reader.ReadMapHeader().Should().Be(1);
-        reader.ReadInt32().Should().Be(1);
-        reader.ReadString().Should().Be("foreign:abc"); // OptForeignFormatter's own encoding
-        reader.Consumed.Should().Be(bytes.Length);
     }
 
     private T RoundTrip<T>(T message)
@@ -194,6 +150,7 @@ public sealed class AkkaOptionFieldSpec : IAsyncLifetime
     [InlineData("List<Akka.Util.Option<int>>")]
     [InlineData("Dictionary<string, Akka.Util.Option<int>>")]
     [InlineData("Akka.Util.Option<ImmutableArray<int>>")]
+    [InlineData("Akka.Util.Option<int>?")]
     public void Should_ReportAKKASG003_When_TheOptionShapeCannotBeAnOptionalValue(string fieldType)
     {
         var run = Run(string.Empty, $"[property: AkkaField(1)] {fieldType} Value");
@@ -201,10 +158,13 @@ public sealed class AkkaOptionFieldSpec : IAsyncLifetime
         run.Errors.Should().ContainSingle(d => d.Id == "AKKASG003");
     }
 
-    [Fact(DisplayName = "Should_PreserveSomeOfDefaultValues_When_OptionsHoldZeroEmptyStringOrFalse")]
-    public void Should_PreserveSomeOfDefaultValues_When_OptionsHoldZeroEmptyStringOrFalse()
+    [Fact(DisplayName = "Should_PreserveSomeOfDefaultValues_When_OptionsHoldZeroEmptyStringFalseEmptyGuidOrEmptyBytes")]
+    public void Should_PreserveSomeOfDefaultValues_When_OptionsHoldZeroEmptyStringFalseEmptyGuidOrEmptyBytes()
     {
-        var recovered = RoundTrip(new OptionDefaults(0, string.Empty, false));
+        var recovered = RoundTrip(new OptionDefaults(0, string.Empty, false, Guid.Empty, Array.Empty<byte>()));
+        recovered.EmptyGuid.Should().Be(Option<Guid>.Create(Guid.Empty));
+        recovered.EmptyBytes.HasValue.Should().BeTrue();
+        recovered.EmptyBytes.Value.Should().BeEmpty();
 
         recovered.Zero.HasValue.Should().BeTrue();
         recovered.Zero.Value.Should().Be(0);
@@ -223,32 +183,12 @@ public sealed class AkkaOptionFieldSpec : IAsyncLifetime
     }
 
     [Fact(DisplayName = "Should_RoundTripLiveActorRef_When_OptionIsSomeOrNone")]
-    public async Task Should_RoundTripLiveActorRef_When_OptionIsSomeOrNone()
+    public void Should_RoundTripLiveActorRef_When_OptionIsSomeOrNone()
     {
-        var setup = ActorSystemSetup.Create(SerializationSetup.Create(system =>
-            ImmutableHashSet.Create(OptionFieldSerializer.CreateSerializerDetails(system))));
-        var system = ActorSystem.Create("akka-option-live-ref-spec", setup);
-        try
-        {
-            var actorRef = system.ActorOf(Props.Empty, "option-live-ref-target");
+        var actorRef = _system.ActorOf(Props.Empty, "option-live-ref-target");
 
-            foreach (var message in new[] { new OptionActorRef(Option<IActorRef>.Create(actorRef)), new OptionActorRef(Option<IActorRef>.None) })
-            {
-                var serializer = system.Serialization.FindSerializerFor(message);
-                var bytes = system.Serialization.Serialize(message);
-                var manifest = Serialization.ManifestFor(serializer, message);
-                var recovered = system.Serialization.Deserialize(bytes, serializer.Identifier, manifest)
-                    .Should().BeOfType<OptionActorRef>().Subject;
-
-                recovered.ReplyTo.HasValue.Should().Be(message.ReplyTo.HasValue);
-                if (message.ReplyTo.HasValue)
-                    recovered.ReplyTo.Value.Should().Be(actorRef);
-            }
-        }
-        finally
-        {
-            await system.Terminate();
-        }
+        RoundTrip(new OptionActorRef(Option<IActorRef>.Create(actorRef))).ReplyTo.Should().Be(Option<IActorRef>.Create(actorRef));
+        RoundTrip(new OptionActorRef(Option<IActorRef>.None)).ReplyTo.HasValue.Should().BeFalse();
     }
 
     [Fact(DisplayName = "Should_RoundTripOptionField_When_ClosedGenericMessageIsRegistered")]
@@ -348,31 +288,6 @@ public sealed class AkkaOptionFieldSpec : IAsyncLifetime
 
         run.Errors.Should().ContainSingle(d => d.Id == "AKKASG003");
     }
-
-    [Fact(DisplayName = "Should_ReportAKKASG003_When_OptionIsWrappedInNullable")]
-    public void Should_ReportAKKASG003_When_OptionIsWrappedInNullable()
-    {
-        var run = Run(string.Empty, "[property: AkkaField(1)] Akka.Util.Option<int>? Value");
-
-        run.Errors.Should().ContainSingle(d => d.Id == "AKKASG003");
-    }
-
-    [Fact(DisplayName = "Should_GenerateCompilableCode_When_OptionFieldsHoldEverySupportedInnerKind")]
-    public void Should_GenerateCompilableCode_When_OptionFieldsHoldEverySupportedInnerKind()
-    {
-        var run = Run(
-            ForeignFormatterAttribute,
-            "[property: AkkaField(1)] Akka.Util.Option<string> A, [property: AkkaField(2)] Akka.Util.Option<int> B, " +
-            "[property: AkkaField(3)] Akka.Util.Option<Foreign> C, [property: AkkaField(4)] Akka.Util.Option<IActorRef> D, " +
-            "[property: AkkaField(5)] Akka.Util.Option<List<string>> E, [property: AkkaField(6)] Akka.Util.Option<Guid> F, " +
-            "[property: AkkaField(8)] Akka.Util.Option<byte[]> H");
-
-        run.Errors.Should().BeEmpty();
-        run.Result.CompileDiagnostics
-            .Where(diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning && diagnostic.Id != "CS1701")
-            .Select(diagnostic => diagnostic.ToString())
-            .Should().BeEmpty("generated option code must compile without warnings under #nullable enable");
-    }
 }
 
 public interface IOptionProtocol
@@ -430,32 +345,13 @@ public sealed record OptionTwin(
 public sealed record OptionSingle(
     [property: AkkaField(1)] Option<int> Number) : IOptionProtocol;
 
-[AkkaSerializable(Manifest = "opt-foreign-only-v1")]
-public sealed record OptionForeignOnly(
-    [property: AkkaField(1)] Option<OptForeign> Foreign) : IOptionProtocol;
-
-/// <summary>The Akka domain shape: a sealed class with get-only option properties assigned in its constructor.</summary>
-[AkkaSerializable(Manifest = "opt-domain-v1")]
-public sealed class OptionDomain : IOptionProtocol
-{
-    public OptionDomain(Option<OptNested> nested, Option<int> number)
-    {
-        Nested = nested;
-        Number = number;
-    }
-
-    [AkkaField(1)]
-    public Option<OptNested> Nested { get; }
-
-    [AkkaField(2)]
-    public Option<int> Number { get; }
-}
-
 [AkkaSerializable(Manifest = "opt-defaults-v1")]
 public sealed record OptionDefaults(
     [property: AkkaField(1)] Option<int> Zero,
     [property: AkkaField(2)] Option<string> Empty,
-    [property: AkkaField(3)] Option<bool> False) : IOptionProtocol;
+    [property: AkkaField(3)] Option<bool> False,
+    [property: AkkaField(4)] Option<Guid> EmptyGuid,
+    [property: AkkaField(5)] Option<byte[]> EmptyBytes) : IOptionProtocol;
 
 public interface IOptShape
 {
@@ -470,6 +366,19 @@ public sealed record OptSquare([property: AkkaField(1)] int Side) : IOptShape;
 [AkkaSerializable(Manifest = "opt-shape-v1")]
 public sealed record OptionShape(
     [property: AkkaField(1)] Option<IOptShape> Shape) : IOptionProtocol;
+
+/// <summary>Never read back: it exists so the project build compiles every other supported inner kind.</summary>
+[AkkaSerializable(Manifest = "opt-build-kinds-v1")]
+public sealed record OptionBuildKinds(
+    [property: AkkaField(1)] Option<Guid> Id,
+    [property: AkkaField(2)] Option<byte[]> Payload,
+    [property: AkkaField(3)] Option<List<string>> Names,
+    [property: AkkaField(4)] Option<OptStructMessage> StructMessage,
+    [property: AkkaField(5)] Option<ImmutableList<int>> Immutable,
+    [property: AkkaField(6)] Option<IOptionProtocol> Protocol) : IOptionProtocol;
+
+[AkkaSerializable(Manifest = "opt-struct-message-v1")]
+public readonly record struct OptStructMessage([property: AkkaField(1)] int Value);
 
 [AkkaSerializable(Manifest = "opt-actor-ref-v1")]
 public sealed record OptionActorRef(

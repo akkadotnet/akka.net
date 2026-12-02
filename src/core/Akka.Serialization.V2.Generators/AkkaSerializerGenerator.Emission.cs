@@ -2078,7 +2078,8 @@ public sealed partial class AkkaSerializerGenerator
             {
                 // Reference-like inner values are read into a nullable local (the read helpers
                 // return nullable references) and handed to Create with the null-forgiving
-                // operator: the wire carried a value, and Create rejects a null at runtime.
+                // operator: the wire carried a value. A null from a hand-written formatter would
+                // make Option<T>.Create return None.
                 var innerIsReference = IsReferenceLike(inner);
                 w.Type(TypeName.Global(inner.TypeFullName)).Raw(innerIsReference ? "? " : " ").Local(innerLocal).Line(" = default!;");
                 GenerateReadFieldValue(w, unionHelpers, inner, innerLocal, alloc);
