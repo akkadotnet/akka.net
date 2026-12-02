@@ -98,15 +98,6 @@ namespace Akka.MultiNode.TestAdapter.Tests
             _testCaseMap[testCase.UniqueID] = testCase;
         }
 
-        /// <summary>
-        /// Gets the MultiNodeTestCase for a test result (if registered).
-        /// </summary>
-        public MultiNodeTestCase GetTestCase(TestResult result)
-        {
-            _testCaseMap.TryGetValue(result.TestCaseUniqueID, out var testCase);
-            return testCase;
-        }
-
         /// <inheritdoc/>
         public void Dispose()
         {

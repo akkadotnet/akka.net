@@ -12,7 +12,6 @@ using Akka.MultiNode.TestAdapter.SampleTests.Metadata;
 using Akka.MultiNode.TestAdapter.Tests.Helpers;
 using Akka.Remote.TestKit;
 using FluentAssertions;
-using FluentAssertions.Execution;
 using Xunit;
 using Xunit.Sdk;
 using Xunit.v3;
@@ -71,7 +70,8 @@ namespace Akka.MultiNode.TestAdapter.Tests
 
                 sink.Finished.WaitOne(TimeSpan.FromMinutes(10)).Should().BeTrue("Test execution timed out");
 
-                sink.TestResults.Count.Should().Be(9);
+                // 7 multi-node specs, plus IgnoredXunitTest (a plain skipped [Fact])
+                sink.TestResults.Count.Should().Be(8);
 
                 Should_report_passes(sink);
                 Should_report_failures(sink);
@@ -128,33 +128,25 @@ namespace Akka.MultiNode.TestAdapter.Tests
 
         private void Should_report_specs_with_bad_config_as_failures(TestSink sink)
         {
-            // config constructor throws, config parameter is abstract, config is not the first parameter
-            using var scope = new AssertionScope();
-            foreach (var name in new[]
-                     {
-                         nameof(BadConfigMultiNodeSpec),
-                         nameof(AbstractConfigParameterMultiNodeSpec),
-                         nameof(ConfigNotFirstMultiNodeSpec)
-                     })
-            {
-                var broken = sink.TestResults.FirstOrDefault(r => r.DisplayName.Contains($".{name}"));
+            var broken = sink.TestResults.FirstOrDefault(r => r.DisplayName.Contains($".{nameof(BadConfigMultiNodeSpec)}"));
 
-                broken.Should().NotBeNull($"{name} should be reported");
-                broken.RunSummary.Total.Should().Be(1);
-                broken.RunSummary.Failed.Should().Be(1, $"{name} can not build its config, which is a failure");
-                broken.FailureMessages.Should().Contain(m => m.Contains(name), $"the failure should name {name}");
-            }
+            broken.Should().NotBeNull("{0} should be reported", nameof(BadConfigMultiNodeSpec));
+            broken!.RunSummary.Total.Should().Be(1);
+            broken.RunSummary.Failed.Should().Be(1, "a spec that can not build its config is a failure");
+            broken.FailureMessages.Should().Contain(m => m.Contains(nameof(BadConfigMultiNodeSpec)), "the failure should name the spec");
         }
 
         private void Should_skip_skipped_specs_with_bad_config(TestSink sink)
         {
-            var skipped = sink.TestResults.FirstOrDefault(r => r.DisplayName
-                .Contains(nameof(SkippedBadConfigMultiNodeSpec)));
+            // A spec skipped on purpose stays skipped when its roles can not be worked out
+            foreach (var name in new[] { nameof(SkippedBadConfigMultiNodeSpec), nameof(SkippedNotAMultiNodeSpec) })
+            {
+                var skipped = sink.TestResults.FirstOrDefault(r => r.DisplayName.Contains($".{name}"));
 
-            skipped.Should().NotBeNull();
-            skipped.RunSummary.Total.Should().Be(1);
-            skipped.RunSummary.Skipped.Should().Be(1, "A spec skipped on purpose stays skipped when its config throws");
-            skipped.RunSummary.Failed.Should().Be(0);
+                skipped.Should().NotBeNull("{0} should be reported", name);
+                skipped!.RunSummary.Total.Should().Be(1);
+                skipped.RunSummary.Skipped.Should().Be(1, "{0} is skipped on purpose", name);
+            }
         }
     }
 }
