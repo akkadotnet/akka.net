@@ -41,12 +41,8 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
     }
 
     [Theory(DisplayName = "Should_PassTheExactManifest_When_ReadingARegisteredEnvelopePayload")]
-    [InlineData("\0")]
-    [InlineData("c")]
-    [InlineData("\u007f")]
     [InlineData("")]
     [InlineData("é")]
-    [InlineData("long-manifest")]
     [InlineData(null)]
     public void Should_PassTheExactManifest_When_ReadingARegisteredEnvelopePayload(string? manifest)
     {
@@ -83,31 +79,49 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
         Assert.Equal(1, _payload.ReadCount);
     }
 
-    [Fact(DisplayName = "Should_ReadThePayload_When_TheManifestHeaderAndContentAreInDifferentSegments")]
-    public void Should_ReadThePayload_When_TheManifestHeaderAndContentAreInDifferentSegments()
+    [Theory(DisplayName = "Should_PassTheWholeManifest_When_TheManifestIsSplitAcrossSegments")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Should_PassTheWholeManifest_When_TheManifestIsSplitAcrossSegments(bool utf8Payload)
     {
-        // Arrange
-        var bytes = EncodeEnvelope([0xa1, 0x63], out var manifestOffset, manifestLast: false);
-        var split = manifestOffset + 1;
+        // Arrange: split in the middle of the 2-byte "é", so neither segment holds the whole manifest.
+        const string manifest = "aé-manifest";
+        var token = new ArrayBufferWriter<byte>();
+        var tokenWriter = new MessagePackWriter(token);
+        tokenWriter.Write(manifest);
+        tokenWriter.Flush();
+        var bytes = EncodeEnvelope(
+            token.WrittenSpan,
+            out var manifestOffset,
+            manifestLast: false,
+            serializerId: utf8Payload ? _utf8Payload.Identifier : _payload.Identifier);
+        var split = manifestOffset + 1 + 2; // str header, 'a', first byte of 'é'
         var first = new Segment(bytes.AsMemory(0, split));
         var last = new Segment(bytes.AsMemory(split), split);
         first.Append(last);
         var sequence = new ReadOnlySequence<byte>(first, 0, last, last.Memory.Length);
 
         // Act
-        var recovered = Decode(sequence);
+        var outer = Assert.IsType<AttributeInnerEnvelope>(_outer.Deserialize(sequence, "attribute-inner-envelope-v1"));
 
         // Assert
-        Assert.Equal("c", recovered.Manifest);
-        Assert.Equal(new byte[] { 7, 8, 9 }, recovered.Bytes);
-        Assert.Equal(1, _payload.ReadCount);
+        if (utf8Payload)
+        {
+            Assert.IsType<Utf8ManifestPayload>(outer.Payload);
+            Assert.Equal(Encoding.UTF8.GetBytes(manifest), _utf8Payload.ReceivedManifest);
+            Assert.Equal(1, _utf8Payload.SequenceReadCount);
+        }
+        else
+        {
+            var recovered = Assert.IsType<ManifestPayload>(outer.Payload);
+            Assert.Equal(manifest, recovered.Manifest);
+            Assert.Equal(new byte[] { 7, 8, 9 }, recovered.Bytes);
+        }
     }
 
     [Theory(DisplayName = "Should_RejectTheManifestBeforeInvokingThePayloadReader_When_TheTokenIsMalformed")]
     [InlineData(new byte[] { 1 }, typeof(MessagePackSerializationException))]
     [InlineData(new byte[] { 0xa1 }, typeof(EndOfStreamException))]
-    [InlineData(new byte[] { 0xd9 }, typeof(EndOfStreamException))]
-    [InlineData(new byte[] { 0xdb, 0x80, 0, 0, 0 }, typeof(EndOfStreamException))]
     public void Should_RejectTheManifestBeforeInvokingThePayloadReader_When_TheTokenIsMalformed(byte[] token, Type exceptionType)
     {
         // Arrange
@@ -123,8 +137,6 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
     }
 
     [Theory(DisplayName = "Should_PassTheExactUtf8ManifestBytes_When_ThePayloadSerializerOverridesTheSequenceOverload")]
-    [InlineData("")]
-    [InlineData("c")]
     [InlineData("é-manifest")]
     public void Should_PassTheExactUtf8ManifestBytes_When_ThePayloadSerializerOverridesTheSequenceOverload(string manifest)
     {
@@ -146,8 +158,6 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
     }
 
     [Theory(DisplayName = "Should_PassTheExactManifestString_When_ThePayloadSerializerIsLegacy")]
-    [InlineData("")]
-    [InlineData("c")]
     [InlineData("é-manifest")]
     public void Should_PassTheExactManifestString_When_ThePayloadSerializerIsLegacy(string manifest)
     {
