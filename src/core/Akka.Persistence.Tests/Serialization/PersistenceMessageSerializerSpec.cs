@@ -155,10 +155,9 @@ namespace Akka.Persistence.Tests.Serialization
         [Fact(DisplayName = "Serializers should write the frozen legacy bytes for a Persistent, an AtomicWrite and a Snapshot")]
         public void Should_WriteFrozenLegacyBytes_When_SerializingPersistentAtomicWriteAndSnapshot()
         {
-            var raw = new byte[] { 1, 2, 3 };
             var persistent = new Persistent(new MyV2Payload("a"), 5L, "pid", "man", false, null, "guid", 42L);
             var atomicWrite = new AtomicWrite(System.Collections.Immutable.ImmutableList.Create<IPersistentRepresentation>(
-                new Persistent(raw, 1L, "pid", null, false, null, "guid"),
+                new Persistent(new byte[] { 1, 2, 3 }, 1L, "pid", null, false, null, "guid"),
                 new Persistent(new MyV2Payload("b"), 2L, "pid", null, true, null, "guid")));
             var snapshot = new Akka.Persistence.Serialization.Snapshot(new MyV2Payload("snap"));
             var snapshotSerializer = new PersistenceSnapshotSerializer(Sys.As<ExtendedActorSystem>());
@@ -166,7 +165,6 @@ namespace Akka.Persistence.Tests.Serialization
             Convert.ToHexString(_serializer.ToBinary(persistent)).Should().Be("0A1608C4DA041201611A0D6D792D76322D7061796C6F616410051A0370696462036D616E6A04677569647054");
             Convert.ToHexString(_serializer.ToBinary(atomicWrite)).Should().Be("0A160A070804120301020310011A037069646A04677569640A270A1608C4DA041201621A0D6D792D76322D7061796C6F616410021A0370696420016A0467756964");
             Convert.ToHexString(snapshotSerializer.ToBinary(snapshot)).Should().Be("08C4DA041204736E61701A0D6D792D76322D7061796C6F6164");
-            raw.Should().Equal(1, 2, 3);
         }
 
         [Fact]
