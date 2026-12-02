@@ -43,21 +43,6 @@ namespace Akka.Cluster.Metrics.Collectors
         {
         }
 
-        /// <summary>
-        /// Creates a collector that keeps an exponentially weighted moving average for the memory used and the
-        /// CPU usage metrics. Metrics that are already averages or do not change, such as the processor count,
-        /// are not smoothed.
-        /// </summary>
-        /// <param name="address">The address of the node being sampled.</param>
-        /// <param name="decayFactor">
-        /// How quickly the weighting of past samples decays, between 0.0 and 1.0. Derive it from the half-life and
-        /// the sample interval with <see cref="NodeMetrics.Types.EWMA.GetAlpha"/>.
-        /// </param>
-        public DefaultCollector(Address address, double decayFactor)
-            : this(address, Option<double>.Create(ValidateDecayFactor(decayFactor)))
-        {
-        }
-
         private DefaultCollector(Address address, Option<double> decayFactor)
         {
             _address = address;
@@ -69,12 +54,14 @@ namespace Akka.Cluster.Metrics.Collectors
         }
         
         /// <summary>
-        /// Creates a collector for the system's cluster address. The decay factor is derived from
+        /// Creates a collector for the system's cluster address. It keeps an exponentially weighted moving average
+        /// for the memory used and the CPU usage metrics, with a decay factor derived from
         /// <c>akka.cluster.metrics.collector.moving-average-half-life</c> and <c>sample-interval</c>.
+        /// The other metrics are reported raw: the processor count and the memory limits are constants, not trends.
         /// This is the constructor the metrics extension calls.
         /// </summary>
         public DefaultCollector(ActorSystem system)
-            : this(Cluster.Get(system).SelfAddress, DecayFactorFor(system))
+            : this(Cluster.Get(system).SelfAddress, Option<double>.Create(DecayFactorFor(system)))
         {
         }
 
@@ -82,14 +69,6 @@ namespace Akka.Cluster.Metrics.Collectors
         {
             var settings = ClusterMetricsSettings.Create(system.Settings.Config.WithFallback(ClusterMetrics.DefaultConfig()));
             return NodeMetrics.Types.EWMA.GetAlpha(settings.CollectorMovingAverageHalfLife, settings.CollectorSampleInterval);
-        }
-
-        private static double ValidateDecayFactor(double decayFactor)
-        {
-            if (decayFactor is < 0 or > 1 || double.IsNaN(decayFactor))
-                throw new ArgumentOutOfRangeException(nameof(decayFactor), decayFactor, "decayFactor must be between 0.0 and 1.0");
-
-            return decayFactor;
         }
 
         
