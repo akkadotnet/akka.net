@@ -230,6 +230,12 @@ namespace Akka.Remote
         public void UnregisterTempActor(Akka.Actor.ActorPath path) { }
         public void UseActorOnNode(Akka.Remote.RemoteActorRef actor, Akka.Actor.Props props, Akka.Actor.Deploy deploy, Akka.Actor.IInternalActorRef supervisor) { }
     }
+    public sealed class RemoteException : Akka.Actor.AkkaException
+    {
+        public RemoteException(string originalTypeName, string? message, System.Exception? innerException) { }
+        public string OriginalTypeName { get; }
+        public override string ToString() { }
+    }
     public class RemoteSettings
     {
         public static readonly string AkkaScheme;
