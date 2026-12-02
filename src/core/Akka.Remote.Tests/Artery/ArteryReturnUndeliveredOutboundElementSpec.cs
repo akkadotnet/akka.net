@@ -229,7 +229,8 @@ namespace Akka.Remote.Tests.Artery
             var association = transport.Registry.AssociationFor(remoteAddress);
             var slot = SlotOf(association, streamId);
             association.TryCarryOver(slot,
-                new Queue<IOutboundEnvelope>(new IOutboundEnvelope[] { new OutboundEnvelope("held", null, null) })).Should().BeTrue();
+                new Queue<IOutboundEnvelope>(new IOutboundEnvelope[] { new OutboundEnvelope("held", null, null) }),
+                association.BeginCarryGeneration(slot)).Should().BeTrue();
             ReaderOf(association, streamId).Count.Should().Be(0);
 
             typeof(ArteryRemoting).GetMethod("ScheduleOutboundRestart", BindingFlags.NonPublic | BindingFlags.Instance)!
@@ -254,7 +255,8 @@ namespace Akka.Remote.Tests.Artery
             association.ControlReader.TryRead(out _).Should().BeTrue();
             now = TimeSpan.FromSeconds(20);
             association.TryCarryOver(association.ControlCarrySlot,
-                new Queue<IOutboundEnvelope>(new IOutboundEnvelope[] { notice, normal })).Should().BeTrue();
+                new Queue<IOutboundEnvelope>(new IOutboundEnvelope[] { notice, normal }),
+                association.BeginCarryGeneration(association.ControlCarrySlot)).Should().BeTrue();
 
             association.PrepareControlRestart();
 
@@ -272,7 +274,8 @@ namespace Akka.Remote.Tests.Artery
             var association = new Association(DeadPeerAddress(), outboundLanes: 2);
             TryEnqueue(association, streamId, new OutboundEnvelope("newer", null, null)).Should().BeTrue();
             association.TryCarryOver(SlotOf(association, streamId),
-                new Queue<IOutboundEnvelope>(new IOutboundEnvelope[] { new OutboundEnvelope("held", null, null) })).Should().BeTrue();
+                new Queue<IOutboundEnvelope>(new IOutboundEnvelope[] { new OutboundEnvelope("held", null, null) }),
+                association.BeginCarryGeneration(SlotOf(association, streamId))).Should().BeTrue();
 
             var emitted = await ArteryRemoting.CarryOverSource(association, SlotOf(association, streamId), ReaderOf(association, streamId))
                 .Take(2)
@@ -295,7 +298,8 @@ namespace Akka.Remote.Tests.Artery
             EnsureMaterialized(association, streamId);
             TryEnqueue(association, streamId, new OutboundEnvelope("newer", null, null)).Should().BeTrue();
             association.TryCarryOver(SlotOf(association, streamId),
-                new Queue<IOutboundEnvelope>(new IOutboundEnvelope[] { new OutboundEnvelope("held", null, null) })).Should().BeTrue();
+                new Queue<IOutboundEnvelope>(new IOutboundEnvelope[] { new OutboundEnvelope("held", null, null) }),
+                association.BeginCarryGeneration(SlotOf(association, streamId))).Should().BeTrue();
 
             var drained = new List<object>();
             if (streamId == ArteryStreamId.Ordinary)

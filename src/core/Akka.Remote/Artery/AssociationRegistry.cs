@@ -889,9 +889,6 @@ namespace Akka.Remote.Artery
             }
         }
 
-        /// <summary>The <see cref="TryCarryOver"/> generation that skips the staleness check.</summary>
-        public const int AnyCarryGeneration = -1;
-
         /// <summary>
         /// Marks the start of a new materialization of the stream that owns carry-over slot
         /// <paramref name="slot"/> and returns its generation. The materialization passes the generation
@@ -920,14 +917,14 @@ namespace Akka.Remote.Artery
         /// has already read the slot and nothing would read it until a later restart, so the
         /// envelopes go to the stream's channel instead (late, possibly out of order, never stranded).
         /// </remarks>
-        public bool TryCarryOver(int lane, Queue<IOutboundEnvelope> held, int generation = AnyCarryGeneration)
+        public bool TryCarryOver(int lane, Queue<IOutboundEnvelope> held, int generation)
         {
             lock (_laneCarryOver)
             {
                 if (lane == ControlCarrySlot ? _controlShutDown : lane == LargeCarrySlot ? _largeShutDown : _outboundShutDown)
                     return false;
 
-                if (generation != AnyCarryGeneration && generation != _carryGeneration[lane])
+                if (generation != _carryGeneration[lane])
                 {
                     var writer = lane == ControlCarrySlot ? _controlChannel.Writer
                         : lane == LargeCarrySlot ? _largeChannel.Writer
