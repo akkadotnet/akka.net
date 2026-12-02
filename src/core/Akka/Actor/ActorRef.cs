@@ -707,6 +707,9 @@ namespace Akka.Actor
         private static readonly ActorPath path = new RootActorPath(new Address("akka", fakeSystemName)) / "ignore";
         private static readonly string pathString = path.ToString();
 
+        /// <summary>The UTF-8 byte count of the cached path string.</summary>
+        internal static readonly int PathUtf8Length = System.Text.Encoding.UTF8.GetByteCount(pathString);
+
         public static ActorPath StaticPath => path;
 
         public IgnoreActorRef(IActorRefProvider provider)
