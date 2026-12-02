@@ -191,6 +191,8 @@ public sealed class UnionBaseDiscoverySpec
 
     [Theory(DisplayName = "Should_DiscoverImplementors_When_MessageWithInterfaceFieldIsInAImplementorsInBAndSerializerInC")]
     [InlineData("IDestination")]
+    [InlineData("System.Collections.Generic.List<IDestination>")]
+    [InlineData("System.Collections.Generic.Dictionary<string, IDestination>")]
     [InlineData("Akka.Util.Option<IDestination>")]
     public void Should_DiscoverImplementors_When_MessageWithInterfaceFieldIsInAImplementorsInBAndSerializerInC(string fieldType)
     {

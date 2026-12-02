@@ -177,9 +177,34 @@ public sealed class AkkaOptionFieldSpec : IAsyncLifetime
     [Fact(DisplayName = "Should_RoundTripSomeAndNone_When_OptionHoldsAnInferredInterfaceUnion")]
     public void Should_RoundTripSomeAndNone_When_OptionHoldsAnInferredInterfaceUnion()
     {
-        RoundTrip(new OptionShape(new OptCircle(1.5))).Shape.Should().Be(Option<IOptShape>.Create(new OptCircle(1.5)));
-        RoundTrip(new OptionShape(new OptSquare(2))).Shape.Should().Be(Option<IOptShape>.Create(new OptSquare(2)));
-        RoundTrip(new OptionShape(Option<IOptShape>.None)).Shape.HasValue.Should().BeFalse();
+        RoundTrip(new OptionShape(new OptCircle(1.5), Option<List<IOptShape>>.None)).Shape.Should().Be(Option<IOptShape>.Create(new OptCircle(1.5)));
+        RoundTrip(new OptionShape(new OptSquare(2), Option<List<IOptShape>>.None)).Shape.Should().Be(Option<IOptShape>.Create(new OptSquare(2)));
+
+        var none = new OptionShape(Option<IOptShape>.None, Option<List<IOptShape>>.None);
+        var recoveredNone = RoundTrip(none);
+        recoveredNone.Shape.HasValue.Should().BeFalse();
+        recoveredNone.Shapes.HasValue.Should().BeFalse();
+        _serializer.SizeHint(none).Should().Be(_serializer.ToBinary(none).Length);
+    }
+
+    [Fact(DisplayName = "Should_RoundTripAndSizeExactly_When_OptionHoldsACollectionOfInferredUnions")]
+    public void Should_RoundTripAndSizeExactly_When_OptionHoldsACollectionOfInferredUnions()
+    {
+        var some = new OptionShape(
+            Option<IOptShape>.None,
+            Option<List<IOptShape>>.Create(new List<IOptShape> { new OptCircle(1.5), new OptSquare(2), new OptCircle(3) }));
+
+        var recovered = RoundTrip(some);
+
+        recovered.Shapes.HasValue.Should().BeTrue();
+        recovered.Shapes.Value.Should().Equal(new OptCircle(1.5), new OptSquare(2), new OptCircle(3));
+        _serializer.SizeHint(some).Should().Be(_serializer.ToBinary(some).Length);
+
+        var empty = new OptionShape(Option<IOptShape>.None, Option<List<IOptShape>>.Create(new List<IOptShape>()));
+        var recoveredEmpty = RoundTrip(empty);
+        recoveredEmpty.Shapes.HasValue.Should().BeTrue();
+        recoveredEmpty.Shapes.Value.Should().BeEmpty();
+        _serializer.SizeHint(empty).Should().Be(_serializer.ToBinary(empty).Length);
     }
 
     [Fact(DisplayName = "Should_RoundTripLiveActorRef_When_OptionIsSomeOrNone")]
@@ -365,7 +390,8 @@ public sealed record OptSquare([property: AkkaField(1)] int Side) : IOptShape;
 
 [AkkaSerializable(Manifest = "opt-shape-v1")]
 public sealed record OptionShape(
-    [property: AkkaField(1)] Option<IOptShape> Shape) : IOptionProtocol;
+    [property: AkkaField(1)] Option<IOptShape> Shape,
+    [property: AkkaField(2)] Option<List<IOptShape>> Shapes) : IOptionProtocol;
 
 /// <summary>Never read back: it exists so the project build compiles every other supported inner kind.</summary>
 [AkkaSerializable(Manifest = "opt-build-kinds-v1")]

@@ -264,10 +264,13 @@ public sealed partial class AkkaSerializerGenerator
         {
             CollectForeignObjectMappings(field.Mapping, destination);
 
-            foreach (var unionMember in field.UnionMembers)
+            foreach (var site in field.EnumerateUnionSites())
             {
-                if (unionMember.ForeignAssemblyName.Length > 0 && unionMember.Key.TypeArguments.IsEmpty)
-                    destination.Add(unionMember.Key);
+                foreach (var unionMember in site.Members)
+                {
+                    if (unionMember.ForeignAssemblyName.Length > 0 && unionMember.Key.TypeArguments.IsEmpty)
+                        destination.Add(unionMember.Key);
+                }
             }
         }
     }

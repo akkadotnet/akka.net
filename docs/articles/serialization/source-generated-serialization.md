@@ -401,7 +401,8 @@ cannot hold, such as `70000` read into a `short` or `-1` read into a `ulong`, th
 ## Unions
 
 A property typed as an interface, an abstract class, a closed hierarchy, or a C# 15 `union` is a
-**union field**. The generator works out its members from the type, with no attribute. Unlike
+**union field**, and so is a collection of one (see [Unions as Collection Elements](#unions-as-collection-elements)).
+The generator works out its members from the type, with no attribute. Unlike
 [envelope payloads](#envelope-payloads), a union is encoded structurally inline, at compile time:
 each value is written as its own manifest plus its fields. No runtime serializer lookup is involved.
 
@@ -455,8 +456,32 @@ Some types are never unions:
 * `object` is always an [envelope payload](#envelope-payloads).
 * Framework types (the `System` namespace, such as `Stream` or `IComparable`, and Akka.NET's own
   core types, such as `ActorPath`) and collection
-  interfaces report **AKKASG003**. So does an interface or abstract class used as a collection
-  element, dictionary key, or dictionary value: only a property's own type can be a union.
+  interfaces report **AKKASG003**. So does an interface or abstract class used as a dictionary
+  key: a key can be a union nowhere. (A collection element or dictionary value can; see below.)
+
+### Unions as Collection Elements
+
+An element of an array, `List<T>`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>`, `ImmutableArray<T>`,
+`ImmutableList<T>`, or `ImmutableHashSet<T>`, and the value of a `Dictionary<TKey, TValue>`,
+`IReadOnlyDictionary<TKey, TValue>`, or `ImmutableDictionary<TKey, TValue>`, can be any of the union
+types above, and collections of collections work too:
+
+```csharp
+[AkkaSerializable(Manifest = "order-history-v1")]
+public sealed record OrderHistory(
+    [property: AkkaField(1)] IOrderEvent[] Events,
+    [property: AkkaField(2)] Dictionary<string, IOrderEvent?> LastEventByOrder) : IUnionTestProtocol;
+```
+
+Each element is written exactly as a union-typed property is: the same `{1: manifest, 2: payload}`
+frame, with `nil` for a null element. A one-element array of a union holds the same bytes a union
+property holding that value does. A union used as both a property and an element of the same
+serializer shares one generated dispatch helper. The member rules above apply unchanged, and their
+diagnostics (**AKKASG015** through **AKKASG019**, **AKKASG025**, **AKKASG036**, **AKKASG048**) are
+reported at the field that holds the collection. Dispatch still matches the exact runtime type, so
+an element whose type is not a member fails the write with a `SerializationException`.
+
+A dictionary **key** can never be a union; it reports **AKKASG003**.
 
 To leave a type out of a union, don't implement the union's interface on it. A narrower interface,
 implemented only by the members you want, gives a narrower union.
@@ -575,8 +600,8 @@ public sealed record PeriodCovered([property: AkkaField(1)] long SubscriptionId,
 
 Write dispatch matches the exact runtime type of the case the union holds. `default(Coverage)`, which
 holds no case, is written as MessagePack nil and reads back as `default`. A `Coverage?` property works
-too, but `null` and a `default(Coverage)` value both write nil, so both read back as `null`. A held
-case is written exactly as the same type would be written in a class-hierarchy union field, so a held case
+too, but `null` and a `default(Coverage)` value both write nil, so both read back as `null`; so does a
+`List<Coverage?>` element. A held case is written exactly as the same type would be written in a class-hierarchy union field, so a held case
 written with a closed record hierarchy reads back into a union of the same cases, and the other way
 around. `default(Coverage)` has no hierarchy equivalent: its nil only reads back into a nullable field.
 
@@ -601,8 +626,8 @@ therefore needs a migration for top-level messages. Generic unions require a reg
 manifest for each closed construction using `[AkkaSerializerIncludes<T>]`.
 
 A formatter registered for the union type with `[AkkaSerializerFormatter<TUnion, TFormatter>]` takes
-precedence for fields. Not supported yet: union classes, and unions as collection elements or
-dictionary values (`List<Coverage>` reports **AKKASG003**, as a collection of an interface does).
+precedence for fields, collection elements, and dictionary values. Not supported yet: union classes.
+A union can be a collection element or dictionary value, but never a dictionary key (**AKKASG003**).
 
 C# unions need the C# 15 compiler, which ships with the .NET 11 SDK. Akka.NET itself needs no
 `net11.0` target: a project that targets `net10.0` declares `System.Runtime.CompilerServices.UnionAttribute`
@@ -840,9 +865,9 @@ without this rule it would be **AKKASG003**. The closed set is the same one `Man
 expands over, and the wire frame is the same union frame any other union uses -- a discriminator
 manifest, then the member's own fields.
 
-As for any union, only the field's *own* static type counts: a collection of the protocol interface
-(`List<ICommsMessage>`) still reports **AKKASG003**. Unmarked implementors of the protocol report
-**AKKASG029** at the serializer, not **AKKASG048** at each field.
+The same holds at collection element and dictionary value position: `List<ICommsMessage>` is a list
+of that union. Unmarked implementors of the protocol report **AKKASG029** at the serializer, not
+**AKKASG048** at each field.
 
 ### The One-Owner Rule
 
@@ -1268,7 +1293,7 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 |---|---|---|---|
 | AKKASG001 | Error | Serializer name must be a non-empty string | The `Name` argument to `[AkkaSerializer<T>]` is null, empty, or whitespace. |
 | AKKASG002 | Error | Serializer id must be a positive integer | The `SerializerId` argument is zero or negative. |
-| AKKASG003 | Error | Unsupported field type | An `[AkkaField]` property's type isn't one the generator can encode, or it is a collection with an element, key, or value that neither the generator nor a registered formatter can encode. On a framework interface or abstract class, a collection element, or a type parameter, the message adds a hint: only a property's own interface or abstract class type is a [union](#unions); type the property as `object` for an envelope payload. |
+| AKKASG003 | Error | Unsupported field type | An `[AkkaField]` property's type isn't one the generator can encode, or it is a collection with an element, key, or value that neither the generator nor a registered formatter can encode. On a framework interface or abstract class, a dictionary key, or a type parameter, the message adds a hint: an interface or abstract class property, collection element, or dictionary value is a [union](#unions), but a framework type or a dictionary key is not; type the property as `object` for an envelope payload. |
 | AKKASG004 | Error | No serializable fields | An `[AkkaSerializable]` type has no `[AkkaField]` properties and didn't opt in with `AllowEmpty`. Reports at the type declaration even without a serializer. |
 | AKKASG005 | Error | Duplicate field index | Two `[AkkaField]` properties on the same type share an index. |
 | AKKASG006 | Error | Top-level message manifest is required | A top-level message has no `Manifest`: a type implementing the serializer's protocol, or an unannotated type included with a registered formatter. |
@@ -1310,7 +1335,7 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG047 | Warning | Field annotations on an unmarked type are ignored | A type declares `[AkkaField]` properties without `[AkkaSerializable]`. Add the type marker, including for nested payloads. If a custom formatter handles the type, remove the unused annotations or suppress the warning. |
 | AKKASG048 | Error | Union implementor is not [AkkaSerializable] | A concrete type in this compilation derives from or implements a union property's type but isn't `[AkkaSerializable]`, so the union leaves it out and it fails when first serialized. See [Member Requirements](#member-requirements). |
 | AKKASG051 | Error | A C# union requires a manifest | Set an explicit `Manifest` on `[AkkaSerializable]` when marking a C# 15 union declaration. |
-| AKKASG052 | Error | Nested value type has subclasses | A property writes a concrete `[AkkaSerializable]` class that is not sealed as a nested value (as its own type, or as a collection element, key, or value), and a class in this compilation derives from it. A nested value is written as the base class's own fields, so a subclass value would lose its own. Seal the class; for the property's own type you can instead make it abstract and remove its `[AkkaSerializable]` so the property becomes a [union](#unions). |
+| AKKASG052 | Error | Nested value type has subclasses | A property writes a concrete `[AkkaSerializable]` class that is not sealed as a nested value (as its own type, or as a collection element, key, or value), and a class in this compilation derives from it. A nested value is written as the base class's own fields, so a subclass value would lose its own. Seal the class; for the property's own type, a collection element, or a dictionary value you can instead make it abstract and remove its `[AkkaSerializable]` so it becomes a [union](#unions). |
 | AKKASG053 | Error | Manifest belongs on the included type | `[AkkaSerializerIncludes<T>]` sets `Manifest`, but `T` is not generic. A non-generic type declares its manifest on its own `[AkkaSerializable]`; remove `Manifest` from the include and declare it there. See [Including Messages Outside the Protocol](#including-messages-outside-the-protocol). |
 
 ## Limitations Today and Planned Changes
