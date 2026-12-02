@@ -121,7 +121,8 @@ public abstract class AkkaSerializer : SerializerV2
 
         var fieldCount = reader.ReadMapHeader();
         int? serializerId = null;
-        var manifest = string.Empty;
+        // Borrowed from the frame: the manifest bytes must not be retained past the Deserialize call.
+        var manifest = default(ReadOnlySequence<byte>);
         ReadOnlySequence<byte>? bytes = null;
 
         for (var entryIndex = 0; entryIndex < fieldCount; entryIndex++)
@@ -133,7 +134,7 @@ public abstract class AkkaSerializer : SerializerV2
                     serializerId = reader.ReadInt32();
                     break;
                 case 2:
-                    manifest = reader.ReadString() ?? string.Empty;
+                    manifest = reader.ReadStringSequence() ?? default;
                     break;
                 case 3:
                     bytes = reader.ReadBytes();
