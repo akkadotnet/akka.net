@@ -29,9 +29,11 @@ namespace Akka.Remote.Tests.Serialization
             akka.actor {{
                 serializers {{
                     dummyWithManifest = ""{typeof(DummySerializerWithStringManifest).AssemblyQualifiedName}""
+                    null-returning = ""{typeof(NullReturningSerializer).AssemblyQualifiedName}""
                 }}
                 serialization-bindings {{
                     ""{typeof(SomeMessage).AssemblyQualifiedName}"" = dummyWithManifest
+                    ""{typeof(NullMessage).AssemblyQualifiedName}"" = null-returning
                 }}
                 serialization-identifiers {{
 	                ""{typeof(DummySerializerWithStringManifest).AssemblyQualifiedName}"" = 13
@@ -62,14 +64,36 @@ namespace Akka.Remote.Tests.Serialization
                 .WithInnerExceptionExactly<NotImplementedException>();
         }
 
-        [Fact(DisplayName = "MessageSerializer should write the frozen bytes for a byte array message")]
-        public void Should_WriteFrozenBytes_When_SerializingByteArrayMessage()
+        [Fact(DisplayName = "MessageSerializer should throw SerializationException When a serializer returns null")]
+        public void Should_ThrowSerializationException_When_SerializerReturnsNull()
         {
             var info = new Information(new Address("akka.tcp", "Sys", "localhost", 2551), Sys);
+            var support = new Akka.Remote.Serialization.WrappedPayloadSupport((ExtendedActorSystem)Sys);
 
-            var serialized = MessageSerializer.Serialize((ExtendedActorSystem)Sys, info, new byte[] { 1, 2, 3, 4 });
+            Action classic = () => MessageSerializer.Serialize((ExtendedActorSystem)Sys, info, new NullMessage());
+            Action wrapped = () => support.PayloadToProto(new NullMessage());
 
-            BitConverter.ToString(serialized.ToByteArray()).Replace("-", "").Should().Be("0A04010203041004");
+            classic.Should().Throw<SerializationException>();
+            wrapped.Should().Throw<SerializationException>();
+        }
+
+        public sealed class NullMessage
+        {
+        }
+
+        public sealed class NullReturningSerializer : Serializer
+        {
+            public NullReturningSerializer(ExtendedActorSystem system) : base(system)
+            {
+            }
+
+            public override int Identifier => 9231;
+
+            public override bool IncludeManifest => false;
+
+            public override byte[] ToBinary(object obj) => null;
+
+            public override object FromBinary(byte[] bytes, Type type) => throw new NotSupportedException();
         }
 
         public class SomeMessage

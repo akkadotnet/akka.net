@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Runtime.Serialization;
 using System.Text;
 using Akka.Actor;
 using Akka.DistributedData.Serialization.Proto.Msg;
@@ -194,7 +195,7 @@ namespace Akka.DistributedData.Serialization
                 var m = new OtherMessage();
                 var msgSerializer = Serialization.FindSerializerFor(msg);
                 m.SerializerId = msgSerializer.Identifier;
-                m.EnclosedMessage = UnsafeByteOperations.UnsafeWrap(msgSerializer.ToBinary(msg));
+                m.EnclosedMessage = UnsafeByteOperations.UnsafeWrap(msgSerializer.ToBinary(msg) ?? throw new SerializationException($"Serializer {msgSerializer.GetType()} returned null for {msg?.GetType()}"));
 
                 var ms = Akka.Serialization.Serialization.ManifestFor(msgSerializer, msg);
                 if (!string.IsNullOrEmpty(ms))

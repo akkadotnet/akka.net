@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Runtime.Serialization;
 using Akka.Actor;
 using Akka.Cluster.Metrics.Helpers;
 using Akka.Dispatch;
@@ -149,7 +150,7 @@ namespace Akka.Cluster.Metrics.Serialization
 
             return new Proto.MetricsSelector()
             {
-                Data = UnsafeByteOperations.UnsafeWrap(serializer.ToBinary(selector)),
+                Data = UnsafeByteOperations.UnsafeWrap(serializer.ToBinary(selector) ?? throw new SerializationException($"Serializer {serializer.GetType()} returned null for {selector?.GetType()}")),
                 SerializerId = (uint)serializer.Identifier,
                 // must be whatever manifest THIS serializer's FromBinary expects back - a plain type-qualified
                 // name only round-trips for a serializer that resolves it by reflection (e.g. json's fallback);

@@ -26,6 +26,7 @@ namespace Akka.Persistence.Tests.Serialization
               }
               serialization-bindings {
                 ""Akka.Persistence.Tests.Serialization.MyPayload, Akka.Persistence.Tests"" = my-payload
+                ""Akka.Persistence.Tests.Serialization.PersistenceMessageSerializerSpec+NullPayload, Akka.Persistence.Tests"" = my-payload
               }
             }";
 
@@ -61,6 +62,14 @@ namespace Akka.Persistence.Tests.Serialization
 
             // Yes, the data isn't "a" but ".a.", the custom serializer added these dots.
             payload.Data.ShouldBe(".a."); 
+
+            // frozen legacy bytes (written before the payload copy was removed), including a raw byte[] payload
+            var frozen = new Persistent(new MyPayload("a"), 5L, "pid", "man", false, null, "guid", 42L);
+            var atomicWrite = new AtomicWrite(System.Collections.Immutable.ImmutableList.Create<IPersistentRepresentation>(
+                new Persistent(new byte[] { 1, 2, 3 }, 1L, "pid", null, false, null, "guid"),
+                new Persistent(new MyPayload("b"), 2L, "pid", null, true, null, "guid")));
+            BitConverter.ToString(_serializer.ToBinary(frozen)).Replace("-", "").Should().Be("0A5008C3DA0412022E611A46416B6B612E50657273697374656E63652E54657374732E53657269616C697A6174696F6E2E4D795061796C6F61642C20416B6B612E50657273697374656E63652E546573747310051A0370696462036D616E6A04677569647054");
+            BitConverter.ToString(_serializer.ToBinary(atomicWrite)).Replace("-", "").Should().Be("0A160A070804120301020310011A037069646A04677569640A610A5008C3DA0412022E621A46416B6B612E50657273697374656E63652E54657374732E53657269616C697A6174696F6E2E4D795061796C6F61642C20416B6B612E50657273697374656E63652E546573747310021A0370696420016A0467756964");
         }
 
         [Fact]
@@ -102,22 +111,27 @@ namespace Akka.Persistence.Tests.Serialization
             backSnapshot.StateIdentifier.Should().Be("a");
             backSnapshot.Data.Data.Should().Be(".b.");    // custom MyPayload serializer prepends and appends .
             backSnapshot.Timeout.Should().Be(TimeSpan.FromSeconds(10));
+
+            // frozen legacy bytes of the snapshot serializer (written before the payload copy was removed)
+            var snapshotSerializer = new PersistenceSnapshotSerializer(Sys.As<ExtendedActorSystem>());
+            BitConverter.ToString(snapshotSerializer.ToBinary(new Akka.Persistence.Serialization.Snapshot(new MyPayload("snap")))).Replace("-", "").Should().Be("08C3DA0412052E736E61701A46416B6B612E50657273697374656E63652E54657374732E53657269616C697A6174696F6E2E4D795061796C6F61642C20416B6B612E50657273697374656E63652E5465737473");
         }
 
-        // Frozen bytes produced by the serializers before the payload copy was removed (ByteString.CopyFrom).
-        [Fact(DisplayName = "Serializers should write the frozen legacy bytes for a Persistent, an AtomicWrite and a Snapshot")]
-        public void Should_WriteFrozenLegacyBytes_When_SerializingPersistentAtomicWriteAndSnapshot()
+        // MyPayloadSerializer.ToBinary returns null for anything that is not a MyPayload
+        public sealed class NullPayload
         {
-            var persistent = new Persistent(new MyPayload("a"), 5L, "pid", "man", false, null, "guid", 42L);
-            var atomicWrite = new AtomicWrite(System.Collections.Immutable.ImmutableList.Create<IPersistentRepresentation>(
-                new Persistent(new byte[] { 1, 2, 3 }, 1L, "pid", null, false, null, "guid"),
-                new Persistent(new MyPayload("b"), 2L, "pid", null, true, null, "guid")));
-            var snapshot = new Akka.Persistence.Serialization.Snapshot(new MyPayload("snap"));
+        }
+
+        [Fact(DisplayName = "Serializers should throw SerializationException when the payload serializer returns null")]
+        public void Should_ThrowSerializationException_When_PayloadSerializerReturnsNull()
+        {
             var snapshotSerializer = new PersistenceSnapshotSerializer(Sys.As<ExtendedActorSystem>());
 
-            BitConverter.ToString(_serializer.ToBinary(persistent)).Replace("-", "").Should().Be("0A5008C3DA0412022E611A46416B6B612E50657273697374656E63652E54657374732E53657269616C697A6174696F6E2E4D795061796C6F61642C20416B6B612E50657273697374656E63652E546573747310051A0370696462036D616E6A04677569647054");
-            BitConverter.ToString(_serializer.ToBinary(atomicWrite)).Replace("-", "").Should().Be("0A160A070804120301020310011A037069646A04677569640A610A5008C3DA0412022E621A46416B6B612E50657273697374656E63652E54657374732E53657269616C697A6174696F6E2E4D795061796C6F61642C20416B6B612E50657273697374656E63652E546573747310021A0370696420016A0467756964");
-            BitConverter.ToString(snapshotSerializer.ToBinary(snapshot)).Replace("-", "").Should().Be("08C3DA0412052E736E61701A46416B6B612E50657273697374656E63652E54657374732E53657269616C697A6174696F6E2E4D795061796C6F61642C20416B6B612E50657273697374656E63652E5465737473");
+            Action persistent = () => _serializer.ToBinary(new Persistent(new NullPayload()));
+            Action snapshot = () => snapshotSerializer.ToBinary(new Akka.Persistence.Serialization.Snapshot(new NullPayload()));
+
+            persistent.Should().Throw<SerializationException>();
+            snapshot.Should().Throw<SerializationException>();
         }
 
         [Fact]

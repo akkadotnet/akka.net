@@ -6,6 +6,7 @@
 //-----------------------------------------------------------------------
 
 using System;
+using System.Runtime.Serialization;
 using Akka.Actor;
 using Akka.Serialization;
 using Akka.Util;
@@ -55,7 +56,7 @@ namespace Akka.Remote
 
                 var serializedMsg = new SerializedMessage
                 {
-                    Message = UnsafeByteOperations.UnsafeWrap(serializer.ToBinary(message)),
+                    Message = UnsafeByteOperations.UnsafeWrap(serializer.ToBinary(message) ?? throw new SerializationException($"Serializer {serializer.GetType()} returned null for {message?.GetType()}")),
                     SerializerId = serializer.Identifier
                 };
 
