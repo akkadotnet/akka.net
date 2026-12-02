@@ -179,7 +179,7 @@ namespace Akka.Tests.Pattern
 
             var e = InterceptException<OpenCircuitException>(() => breaker.Instance.WithSyncCircuitBreaker(ThrowException));
             e.RemainingDuration.ShouldBeGreaterThan(TimeSpan.Zero);
-            e.RemainingDuration.ShouldBeLessOrEqualTo(LongResetTimeout);
+            e.RemainingDuration.ShouldBeLessOrEqualTo(Dilated(SyncOpenResetTimeout));
         }
 
         [Fact(DisplayName = "A synchronous circuit breaker that is open must transition to half-open on reset timeout")]
@@ -446,6 +446,7 @@ namespace Akka.Tests.Pattern
             new(new CircuitBreaker(Sys.Scheduler, 1, TimeSpan.FromSeconds(5), Dilated(TimeSpan.FromMilliseconds(500))));
 
         public TimeSpan LongResetTimeout = TimeSpan.FromSeconds(5);
+        public TimeSpan SyncOpenResetTimeout = TimeSpan.FromHours(1);
         public TestBreaker LongResetTimeoutCb() =>
             new(new CircuitBreaker(Sys.Scheduler, 1, Dilated(TimeSpan.FromMilliseconds(100)), Dilated(LongResetTimeout)));
 
@@ -463,7 +464,7 @@ namespace Akka.Tests.Pattern
 
         public TestBreaker SyncOneFailureCb() => SyncCb(1, Dilated(TimeSpan.FromMilliseconds(500)));
 
-        public TestBreaker SyncLongResetTimeoutCb() => SyncCb(1, Dilated(LongResetTimeout));
+        public TestBreaker SyncLongResetTimeoutCb() => SyncCb(1, Dilated(SyncOpenResetTimeout));
 
         public TestBreaker SyncMultiFailureCb() => SyncCb(5, Dilated(TimeSpan.FromMilliseconds(500)));
 
