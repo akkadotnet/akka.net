@@ -249,18 +249,85 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         deserialize.Should().Throw<SerializationException>()
             .WithMessage("*Missing required field [Name] with index [1]*");
 
-        // Inherited required members: absent (older bytes), absent despite a constructor default, and nil.
-        foreach (var stored in new[] { Map((4, "leaf")), Map((1, "id"), (3, "middle"), (4, "leaf")) })
-        {
-            Action read = () => _serializer.FromBinary(stored, "inh-leaf-v1");
-            read.Should().Throw<SerializationException>();
-        }
+        // Inherited required members: absent with no constructor default throws; absent with one uses the default.
+        Action read = () => _serializer.FromBinary(Map((4, "leaf")), "inh-leaf-v1");
+        read.Should().Throw<SerializationException>();
+        ((InhLeaf)_serializer.FromBinary(Map((1, "id"), (3, "middle"), (4, "leaf")), "inh-leaf-v1")).Version.Should().Be(5);
 
         // A nil inherited member reads as null (reads are lenient); writing null for a non-nullable one throws.
         var nilId = (InhLeaf)_serializer.FromBinary(Map((1, null), (2, 1), (3, "middle"), (4, "leaf")), "inh-leaf-v1");
         nilId.Id.Should().BeNull();
         Action write = () => _serializer.ToBinary(new InhLeaf(null!, "middle", "leaf"));
         write.Should().Throw<SerializationException>();
+    }
+
+    [Fact(DisplayName = "Generated serializer should read missing constructor fields as their C# defaults")]
+    public void Generated_serializer_should_read_missing_constructor_fields_as_their_csharp_defaults()
+    {
+        // Bytes written by an older release that only knew field 1.
+        var bytes = WriteMap((ref MessagePackWriter w) =>
+        {
+            w.WriteMapHeader(1);
+            w.Write(1);
+            w.Write("order-1");
+        });
+
+        var deserialized = _serializer.Deserialize(new ReadOnlySequence<byte>(bytes), DefaultedMessage.ManifestName)
+            .Should().BeOfType<DefaultedMessage>().Subject;
+
+        deserialized.Should().Be(new DefaultedMessage("order-1"));
+        deserialized.Retries.Should().Be(3);
+        deserialized.Region.Should().Be("us \"{east}\"\n\\");
+        deserialized.Status.Should().Be(SampleStatus.Rejected);
+        deserialized.Ratio.Should().Be(double.NegativeInfinity);
+        deserialized.Limit.Should().Be(-9000000000L);
+        deserialized.Price.Should().Be(1.50m);
+        deserialized.Grade.Should().Be('\'');
+        deserialized.Enabled.Should().BeTrue();
+        deserialized.Burst.Should().Be(5);
+        deserialized.Mask.Should().Be(DefaultedMask.Read | DefaultedMask.Execute);
+        deserialized.Big.Should().Be(ulong.MaxValue);
+        deserialized.Gain.Should().Be(0.1f);
+        deserialized.Floor.Should().Be(double.MinValue);
+        deserialized.Id.Should().Be(Guid.Empty);
+        deserialized.Label.Should().Be("label");
+
+        // A present key wins over the default, and a present nil is not "missing": it reads as null
+        // for a nullable field and for a defaulted reference field alike, never as the default.
+        var present = WriteMap((ref MessagePackWriter w) =>
+        {
+            w.WriteMapHeader(3);
+            w.Write(1);
+            w.Write("order-2");
+            w.Write(2);
+            w.Write(9);
+            w.Write(10);
+            w.WriteNil();
+        });
+        var overridden = (DefaultedMessage)_serializer.Deserialize(new ReadOnlySequence<byte>(present), DefaultedMessage.ManifestName);
+        overridden.Retries.Should().Be(9);
+        overridden.Burst.Should().BeNull();
+
+        var nilLabel = WriteMap((ref MessagePackWriter w) =>
+        {
+            w.WriteMapHeader(2);
+            w.Write(1);
+            w.Write("order-3");
+            w.Write(16);
+            w.WriteNil();
+        });
+        var nilLabelMessage = (DefaultedMessage)_serializer.Deserialize(new ReadOnlySequence<byte>(nilLabel), DefaultedMessage.ManifestName);
+        nilLabelMessage.Label.Should().BeNull();
+
+        // A field with no default stays required.
+        var noName = WriteMap((ref MessagePackWriter w) =>
+        {
+            w.WriteMapHeader(1);
+            w.Write(2);
+            w.Write(5);
+        });
+        Action missingName = () => _serializer.Deserialize(new ReadOnlySequence<byte>(noName), DefaultedMessage.ManifestName);
+        missingName.Should().Throw<SerializationException>().WithMessage("*Missing required field [Name] with index [1]*");
     }
 
     [Fact(DisplayName = "Generated serializer should report bytes written")]
@@ -772,6 +839,17 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         writer.Advance(16);
     }
 
+    private delegate void MapWriter(ref MessagePackWriter writer);
+
+    private static byte[] WriteMap(MapWriter write)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        var writer = new MessagePackWriter(buffer);
+        write(ref writer);
+        writer.Flush();
+        return buffer.WrittenSpan.ToArray();
+    }
+
     private TMessage RoundTrip<TMessage>(TMessage message)
         where TMessage : class, IGeneratedTestProtocol
     {
@@ -857,6 +935,37 @@ public sealed record RequiredMessage(
     [property: AkkaField(2)] int Quantity) : IGeneratedTestProtocol
 {
     public const string ManifestName = "required-v1";
+}
+
+[Flags]
+public enum DefaultedMask
+{
+    None = 0,
+    Read = 1,
+    Write = 2,
+    Execute = 4
+}
+
+[AkkaSerializable(Manifest = "defaulted-v2")]
+public sealed record DefaultedMessage(
+    [property: AkkaField(1)] string Name,
+    [property: AkkaField(2)] int Retries = 3,
+    [property: AkkaField(3)] string Region = "us \"{east}\"\n\\",
+    [property: AkkaField(4)] SampleStatus Status = SampleStatus.Rejected,
+    [property: AkkaField(5)] double Ratio = double.NegativeInfinity,
+    [property: AkkaField(6)] long Limit = -9000000000L,
+    [property: AkkaField(7)] decimal Price = 1.50m,
+    [property: AkkaField(8)] char Grade = '\'',
+    [property: AkkaField(9)] bool Enabled = true,
+    [property: AkkaField(10)] int? Burst = 5,
+    [property: AkkaField(11)] DefaultedMask Mask = DefaultedMask.Read | DefaultedMask.Execute,
+    [property: AkkaField(12)] ulong Big = ulong.MaxValue,
+    [property: AkkaField(13)] float Gain = 0.1f,
+    [property: AkkaField(14)] double Floor = double.MinValue,
+    [property: AkkaField(15)] Guid Id = default,
+    [property: AkkaField(16)] string Label = "label") : IGeneratedTestProtocol
+{
+    public const string ManifestName = "defaulted-v2";
 }
 
 [AkkaSerializable(Manifest = "opaque-envelope-v1")]
@@ -1146,7 +1255,7 @@ public abstract class InhMiddle : InhBase
 [AkkaSerializable(Manifest = "inh-leaf-v1")]
 public sealed class InhLeaf : InhMiddle, IGeneratedTestProtocol
 {
-    // The default does not make a missing member readable (see the missing-required-field test).
+    // The default is used when the inherited member is missing from older data (see the missing-required-field test).
     public InhLeaf(string id, string middle, string leaf, int version = 5) : base(id, version, middle)
     {
         Leaf = leaf;

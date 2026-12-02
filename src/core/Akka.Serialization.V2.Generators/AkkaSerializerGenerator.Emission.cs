@@ -1791,7 +1791,7 @@ public sealed partial class AkkaSerializerGenerator
                 if (IsReferenceLike(field))
                     w.Raw("?");
                 w.Raw(" ").Local(Local.ForField(field.Name)).Raw(" = ").Raw(DefaultValue(field)).Line(";");
-                if (IsRequired(field))
+                if (TracksPresence(message, field))
                     w.Raw("var ").Local(GetHasLocal(field)).Line(" = false;");
             }
 
@@ -1807,7 +1807,7 @@ public sealed partial class AkkaSerializerGenerator
                         using (sw.CaseNumber(field.Index))
                         {
                             GenerateReadField(w, unionHelpers, field, alloc);
-                            if (IsRequired(field))
+                            if (TracksPresence(message, field))
                                 w.Local(GetHasLocal(field)).Line(" = true;");
                             w.Line("break;");
                         }
@@ -1823,24 +1823,40 @@ public sealed partial class AkkaSerializerGenerator
 
             w.BlankLine();
 
-            foreach (var field in message.Fields.Where(IsRequired))
+            foreach (var field in message.Fields.Where(field => TracksPresence(message, field)))
             {
+                var constructorDefault = message.ConstructionPlan.GetConstructorDefault(field.Name);
+                if (constructorDefault != null)
+                {
+                    // A missing key takes the constructor parameter's C# default. A present key keeps
+                    // whatever was read, and a present nil reads as null (it does not take the default).
+                    w.Raw("if (!").Local(GetHasLocal(field)).Line(")");
+                    using (w.Block())
+                        w.Local(Local.ForField(field.Name)).Raw(" = ").ConstantLiteral(constructorDefault).Line(";");
+                    continue;
+                }
+
                 w.Raw("if (!").Local(GetHasLocal(field));
                 // Only a missing key is an error: a key that holds nil reads as null, and so does a
                 // formatter result of null.
                 w.Line(")");
-                using (w.Indented())
-                {
-                    w.Raw("throw new global::System.Runtime.Serialization.SerializationException(\"Missing required field [")
-                        .LiteralText(field.Name).Raw("] with index [").Number(field.Index).Raw("] while deserializing [")
-                        .LiteralText(message.FullyQualifiedName).Line("].\");");
-                }
+                EmitMissingRequiredFieldThrow(w, message, field);
             }
 
             GenerateReadMessageConstruction(w, message);
         }
 
         w.BlankLine();
+    }
+
+    private static void EmitMissingRequiredFieldThrow(CodeWriter w, MessageInfo message, FieldInfo field)
+    {
+        using (w.Indented())
+        {
+            w.Raw("throw new global::System.Runtime.Serialization.SerializationException(\"Missing required field [")
+                .LiteralText(field.Name).Raw("] with index [").Number(field.Index).Raw("] while deserializing [")
+                .LiteralText(message.FullyQualifiedName).Line("].\");");
+        }
     }
 
     /// <summary>
@@ -3445,6 +3461,15 @@ public sealed partial class AkkaSerializerGenerator
     private static bool IsRequired(FieldInfo field)
     {
         return !field.IsNullable;
+    }
+
+    /// <summary>
+    /// Whether the read loop records that this field's key was seen: required fields (to throw when
+    /// missing) and fields with a C# default (to apply it when missing). Fields with neither pay nothing.
+    /// </summary>
+    private static bool TracksPresence(MessageInfo message, FieldInfo field)
+    {
+        return IsRequired(field) || message.ConstructionPlan.GetConstructorDefault(field.Name) != null;
     }
 
     private static bool IsReferenceLike(FieldInfo field)
