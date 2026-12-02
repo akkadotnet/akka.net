@@ -116,5 +116,17 @@ namespace Akka.Util
         internal static string NotBuiltIn(string setting, string value, string alternative)
             => $"[{setting}] [{value}] is not built in and dynamic type loading is disabled. " +
                $"Use {alternative} or enable the [{DynamicTypeLoadingSwitch}] feature switch.";
+
+        /// <summary>
+        /// Builds the message for a remote deployment request that cannot be honoured while dynamic type
+        /// loading is switched off: the receiving node would have to resolve the actor type by name and
+        /// construct it by reflection. The deploying and the receiving node share this builder so the wording
+        /// cannot drift.
+        /// </summary>
+        /// <param name="target">The actor path the deployment was requested for.</param>
+        internal static string RemoteDeploymentUnsupported(string target)
+            => $"Remote deployment of [{target}] is not supported because dynamic type loading is disabled. " +
+               "Create the actor locally on that node and send it messages, " +
+               $"or enable the [{DynamicTypeLoadingSwitch}] feature switch.";
     }
 }
