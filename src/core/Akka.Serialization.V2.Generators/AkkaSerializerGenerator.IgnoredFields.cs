@@ -22,7 +22,7 @@ public sealed partial class AkkaSerializerGenerator
     {
         cancellationToken.ThrowIfCancellationRequested();
         var symbol = context.SemanticModel.GetDeclaredSymbol(context.Node, cancellationToken);
-        var property = symbol as IPropertySymbol;
+        var property = symbol is IPropertySymbol or IFieldSymbol ? symbol : null;
         if (symbol is IParameterSymbol parameter && parameter.ContainingType is { IsRecord: true } recordType)
             property = recordType.GetMembers(parameter.Name).OfType<IPropertySymbol>().FirstOrDefault();
         if (property == null)

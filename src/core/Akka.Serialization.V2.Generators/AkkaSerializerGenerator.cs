@@ -189,6 +189,7 @@ public sealed partial class AkkaSerializerGenerator : IIncrementalGenerator
         var ignoredFieldDeclarations = context.SyntaxProvider
             .CreateSyntaxProvider(
                 static (node, _) => node is PropertyDeclarationSyntax { AttributeLists.Count: > 0 }
+                    or VariableDeclaratorSyntax { Parent.Parent: FieldDeclarationSyntax { AttributeLists.Count: > 0 } }
                     or IndexerDeclarationSyntax { AttributeLists.Count: > 0 }
                     or ParameterSyntax { AttributeLists.Count: > 0, Parent.Parent: RecordDeclarationSyntax },
                 static (ctx, cancellationToken) => ExtractIgnoredFieldDeclaration(ctx, cancellationToken))

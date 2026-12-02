@@ -5408,7 +5408,7 @@ namespace Akka.Serialization
 }
 namespace Akka.Serialization.V2
 {
-    [System.AttributeUsage(System.AttributeTargets.Property, AllowMultiple=false, Inherited=false)]
+    [System.AttributeUsage(System.AttributeTargets.Property | System.AttributeTargets.Field, AllowMultiple=false, Inherited=false)]
     public sealed class AkkaFieldAttribute : System.Attribute
     {
         public AkkaFieldAttribute(int index) { }

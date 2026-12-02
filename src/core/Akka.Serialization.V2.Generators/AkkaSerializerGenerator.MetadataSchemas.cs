@@ -349,7 +349,7 @@ public sealed partial class AkkaSerializerGenerator
         if (!message.InvalidFields.IsDefaultOrEmpty)
         {
             var invalidField = message.InvalidFields[0];
-            return new AccessibilityFailure($"property '{invalidField.PropertyName}' on type '{typeName}' {invalidField.Reason}");
+            return new AccessibilityFailure($"member '{invalidField.PropertyName}' on type '{typeName}' {invalidField.Reason}");
         }
 
         var error = message.ConstructionPlan.Errors[0];

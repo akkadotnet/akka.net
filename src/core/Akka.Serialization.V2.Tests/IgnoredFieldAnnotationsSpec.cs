@@ -18,13 +18,14 @@ namespace Akka.Serialization.V2.Tests;
 public sealed class IgnoredFieldAnnotationsSpec
 {
     [Theory(DisplayName = "Should warn about ignored field annotations on unmarked public and internal types")]
-    [InlineData("public")]
-    [InlineData("internal")]
-    public void Should_Warn_When_ContainingTypeIsUnmarked(string accessibility)
+    [InlineData("public sealed record Payload([property: AkkaField(0)] int Value);")]
+    [InlineData("internal sealed record Payload([property: AkkaField(0)] int Value);")]
+    [InlineData("public sealed class Payload { [AkkaField(0)] public int Value; }")]
+    public void Should_Warn_When_ContainingTypeIsUnmarked(string declaration)
     {
         var source = $$"""
             using Akka.Serialization.V2;
-            {{accessibility}} sealed record Payload([property: AkkaField(0)] int Value);
+            {{declaration}}
             """;
 
         var result = GeneratorTestHarness.Run(source);
