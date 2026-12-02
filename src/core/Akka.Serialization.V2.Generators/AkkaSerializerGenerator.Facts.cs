@@ -727,7 +727,9 @@ public sealed partial class AkkaSerializerGenerator
         ImmutableArray<TypeKey>.Builder? keys = null;
         foreach (var property in type.GetMembers().OfType<IPropertySymbol>())
         {
-            if (property.Type is not INamedTypeSymbol fieldType
+            // An Option<IUnion> field is a union of the option's inner type.
+            var propertyType = TryGetOptionInnerType(property.Type, knownTypes) ?? property.Type;
+            if (propertyType is not INamedTypeSymbol fieldType
                 || !property.GetAttributes().Any(attr => SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.FieldAttribute))
                 || !IsInferredUnionBase(fieldType, MapType(fieldType, knownTypes), knownTypes))
                 continue;
