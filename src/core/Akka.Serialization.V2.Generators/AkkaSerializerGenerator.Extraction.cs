@@ -119,7 +119,7 @@ public sealed partial class AkkaSerializerGenerator
         var formatters = ExtractFormatters(symbol, knownTypes.FormatterAttribute, extendedActorSystemType);
         var serializerKey = TypeKey.FromSymbol(symbol);
         var (closedGenericRegistrations, closedGenericSchemas, prefixExpansions, explicitManifestsByTarget) =
-            ExtractClosedGenericRegistrations(symbol, compilation, knownTypes, protocolType, cancellationToken, locationEntries);
+            ExtractClosedGenericRegistrations(symbol, compilation, knownTypes, protocolType, formatters, cancellationToken, locationEntries);
 
         return new SerializerInfo(
             GetNamespace(symbol),
@@ -239,6 +239,7 @@ public sealed partial class AkkaSerializerGenerator
         Compilation compilation,
         KnownTypes knownTypes,
         INamedTypeSymbol? protocolType,
+        ImmutableArray<FormatterInfo> formatters,
         CancellationToken cancellationToken,
         ImmutableArray<LocationEntry>.Builder? locationEntries = null)
     {
@@ -293,11 +294,20 @@ public sealed partial class AkkaSerializerGenerator
             // one place to declare it. A Manifest set here anyway is kept aside for AKKASG053. Only a
             // closed generic construction, which has no declaration of its own, takes its manifest
             // from the registration.
-            var isNonGenericTarget = target is { IsGenericType: false };
-            var misplacedManifest = isNonGenericTarget ? registrationManifest : string.Empty;
-            var manifest = isNonGenericTarget ? GetOwnManifest(target!, knownTypes) ?? string.Empty : registrationManifest;
             var serializableAttribute = target?.OriginalDefinition.GetAttributes()
                 .FirstOrDefault(attr => SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.SerializableAttribute));
+
+            // An unannotated, closed target is still valid when THIS serializer registers
+            // [AkkaSerializerFormatter<T, TFormatter>] for exactly that type: the formatter decides
+            // the bytes, so nothing about the target's shape is inferred. It has no
+            // [AkkaSerializable] to supply a manifest, so the registration's own Manifest is the
+            // manifest (a missing one is reported as AKKASG006, not AKKASG053).
+            var backingFormatter = target is { IsUnboundGenericType: false } && serializableAttribute == null && IsFullyClosed(target)
+                ? FindSupportedFormatter(formatters, TypeKey.FromSymbol(target))
+                : null;
+            var isNonGenericTarget = target is { IsGenericType: false } && backingFormatter == null;
+            var misplacedManifest = isNonGenericTarget ? registrationManifest : string.Empty;
+            var manifest = isNonGenericTarget ? GetOwnManifest(target!, knownTypes) ?? string.Empty : registrationManifest;
 
             // Decision 18: a target no longer needs to be generic to be adopted -- only that its
             // definition (itself, for a non-generic type) carries [AkkaSerializable] and every type
@@ -305,13 +315,20 @@ public sealed partial class AkkaSerializerGenerator
             var isValidTarget = target is { IsUnboundGenericType: false }
                 && IsFullyClosed(target)
                 && serializableAttribute != null;
+            var isFormatterBacked = backingFormatter != null;
 
             // "Manifest alone" or "neither property" registers (or attempts to register) the literal
             // target, exactly as before Decision 18. "ManifestPrefix alone" does NOT register the
             // literal construction -- only its expansion, below.
             if (registrationManifest.Length > 0 || manifestPrefix.Length == 0)
             {
-                if (!isValidTarget)
+                if (isFormatterBacked)
+                {
+                    var targetTypeKey = TypeKey.FromSymbol(target!);
+                    schemasBuilder.Add(CreateFormatterBackedMessage(target!, targetTypeKey, manifest, backingFormatter!, knownTypes));
+                    registrationsBuilder.Add(new ClosedGenericRegistrationInfo(targetTypeKey, manifest, allowEmpty: true, manifestPrefix: manifestPrefix, misplacedManifest: misplacedManifest));
+                }
+                else if (!isValidTarget)
                 {
                     var targetKey = TypeKey.FromSymbol(attribute.AttributeClass!.TypeArguments[0]);
                     registrationsBuilder.Add(new ClosedGenericRegistrationInfo(targetKey, manifest: string.Empty, allowEmpty: false, manifestPrefix: manifestPrefix, misplacedManifest: misplacedManifest));
@@ -365,6 +382,46 @@ public sealed partial class AkkaSerializerGenerator
         }
 
         return (registrationsBuilder.ToImmutable(), schemasBuilder.ToImmutable(), prefixExpansionsBuilder.ToImmutable(), explicitManifestsBuilder.ToImmutable());
+    }
+
+    private static FormatterInfo? FindSupportedFormatter(ImmutableArray<FormatterInfo> formatters, TypeKey target)
+    {
+        foreach (var formatter in formatters)
+        {
+            if (formatter.IsTargetSupported && formatter.TargetTypeKey.Equals(target))
+                return formatter;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The schema of an unannotated type adopted through <c>[AkkaSerializerIncludes&lt;T&gt;]</c> plus a
+    /// registered formatter: no fields (the formatter owns the bytes), <c>AllowEmpty</c> so the
+    /// fieldless checks stay quiet, and <see cref="MessageInfo.BackingFormatter"/> telling emission to
+    /// delegate Write/Read/SizeOf to it.
+    /// </summary>
+    private static MessageInfo CreateFormatterBackedMessage(
+        INamedTypeSymbol target, TypeKey key, string manifest, FormatterInfo formatter, KnownTypes knownTypes)
+    {
+        return new MessageInfo(
+            target.Name,
+            key,
+            manifest,
+            ImmutableArray<FieldInfo>.Empty,
+            GetProtocolNames(target),
+            allowEmpty: true,
+            invalidFields: ImmutableArray<InvalidFieldInfo>.Empty,
+            constructionPlan: ConstructionPlan.Empty,
+            isGenericDefinition: false,
+            definitionFullName: string.Empty,
+            isSealed: target.IsSealed || target.TypeKind == TypeKind.Struct,
+            isAbstract: target.IsAbstract,
+            isValueType: target.IsValueType,
+            foreignAssemblyName: GetForeignAssemblyName(target, knownTypes),
+            baseTypeNames: GetBaseTypeNames(target),
+            inaccessibleReason: DescribeInaccessibleDeclaration(target),
+            backingFormatter: formatter);
     }
 
     private static string? ReadStringNamedArgument(AttributeData attribute, string name)
@@ -1476,7 +1533,7 @@ public sealed partial class AkkaSerializerGenerator
     }
 
     /// <summary>
-    /// Maps the ten natively-supported collection shapes to their collection <see cref="FieldKind"/>,
+    /// Maps the thirteen natively-supported collection shapes to their collection <see cref="FieldKind"/>,
     /// recursively mapping element/key/value types so collections compose. Single-type-argument shapes
     /// (<c>T[]</c>, <c>List&lt;T&gt;</c>, <c>IReadOnlyList&lt;T&gt;</c>, <c>IReadOnlyCollection&lt;T&gt;</c>,
     /// <c>ImmutableArray&lt;T&gt;</c>, <c>ImmutableList&lt;T&gt;</c>, <c>ImmutableHashSet&lt;T&gt;</c>) and
@@ -1571,6 +1628,18 @@ public sealed partial class AkkaSerializerGenerator
             return true;
         }
 
+        if (knownTypes.ImmutableListInterfaceOfT != null && SymbolEqualityComparer.Default.Equals(definition, knownTypes.ImmutableListInterfaceOfT))
+        {
+            kind = FieldKind.IImmutableList;
+            return true;
+        }
+
+        if (knownTypes.ImmutableSetInterfaceOfT != null && SymbolEqualityComparer.Default.Equals(definition, knownTypes.ImmutableSetInterfaceOfT))
+        {
+            kind = FieldKind.IImmutableSet;
+            return true;
+        }
+
         kind = default;
         return false;
     }
@@ -1593,6 +1662,12 @@ public sealed partial class AkkaSerializerGenerator
         if (knownTypes.ImmutableDictionaryOfKeyValue != null && SymbolEqualityComparer.Default.Equals(definition, knownTypes.ImmutableDictionaryOfKeyValue))
         {
             kind = FieldKind.ImmutableDictionary;
+            return true;
+        }
+
+        if (knownTypes.ImmutableDictionaryInterfaceOfKeyValue != null && SymbolEqualityComparer.Default.Equals(definition, knownTypes.ImmutableDictionaryInterfaceOfKeyValue))
+        {
+            kind = FieldKind.IImmutableDictionary;
             return true;
         }
 
@@ -1831,6 +1906,9 @@ public sealed partial class AkkaSerializerGenerator
             ImmutableListOfT = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableList`1");
             ImmutableHashSetOfT = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableHashSet`1");
             ImmutableDictionaryOfKeyValue = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableDictionary`2");
+            ImmutableListInterfaceOfT = compilation.GetTypeByMetadataName("System.Collections.Immutable.IImmutableList`1");
+            ImmutableSetInterfaceOfT = compilation.GetTypeByMetadataName("System.Collections.Immutable.IImmutableSet`1");
+            ImmutableDictionaryInterfaceOfKeyValue = compilation.GetTypeByMetadataName("System.Collections.Immutable.IImmutableDictionary`2");
         }
 
         /// <summary>
@@ -1873,6 +1951,9 @@ public sealed partial class AkkaSerializerGenerator
         public INamedTypeSymbol? ImmutableListOfT { get; }
         public INamedTypeSymbol? ImmutableHashSetOfT { get; }
         public INamedTypeSymbol? ImmutableDictionaryOfKeyValue { get; }
+        public INamedTypeSymbol? ImmutableListInterfaceOfT { get; }
+        public INamedTypeSymbol? ImmutableSetInterfaceOfT { get; }
+        public INamedTypeSymbol? ImmutableDictionaryInterfaceOfKeyValue { get; }
 
         public static KnownTypes From(Compilation compilation)
         {
