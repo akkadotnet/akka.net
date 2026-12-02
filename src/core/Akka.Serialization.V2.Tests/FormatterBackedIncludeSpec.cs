@@ -81,8 +81,51 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
     private const string Include = "[AkkaSerializerIncludes<Money>(Manifest = \"money\")]";
     private const string Formatter = "[AkkaSerializerFormatter<Money, MoneyFormatter>]";
 
+    private const string ObjectSourceTemplate = """
+        #nullable enable
+        using Akka.Actor;
+        using Akka.Serialization.V2;
+        using MessagePack;
+
+        namespace ObjectTargetSample;
+
+        public interface IProto
+        {
+        }
+
+        public sealed class ObjectFormatter : IAkkaMessagePackFormatter<object>
+        {
+            public void Write(ref MessagePackWriter writer, object value)
+            {
+                writer.WriteNil();
+            }
+
+            public object Read(ref MessagePackReader reader)
+            {
+                reader.Skip();
+                return new object();
+            }
+
+            public int SizeOf(object value) => 1;
+        }
+
+        [AkkaSerializer<IProto>("repro", 150998)]
+        OBJECT_INCLUDE
+        OBJECT_FORMATTER
+        public sealed partial class ReproSerializer : AkkaSerializer
+        {
+            public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
+        }
+        """;
+
+    private const string ObjectInclude = "[AkkaSerializerIncludes<object>(Manifest = \"o\")]";
+    private const string ObjectFormatter = "[AkkaSerializerFormatter<object, ObjectFormatter>]";
+
     private static string Build(string include, string formatter) =>
         SourceTemplate.Replace("MONEY_INCLUDE", include).Replace("MONEY_FORMATTER", formatter);
+
+    private static string BuildObject(string include, string formatter) =>
+        ObjectSourceTemplate.Replace("OBJECT_INCLUDE", include).Replace("OBJECT_FORMATTER", formatter);
 
     private ActorSystem _system = null!;
     private FormatterBackedOrdersSerializer _serializer = null!;
@@ -145,6 +188,36 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
         var diagnostics = GeneratorTestHarness.Run(source).AllDiagnostics;
 
         diagnostics.Should().ContainSingle(diagnostic => diagnostic.Id == "AKKASG012");
+    }
+
+    [Fact(DisplayName = "Should_ReportAKKASG054AtBothAttributes_When_FormatterBackedIncludeTargetsObject")]
+    public void Should_ReportAKKASG054AtBothAttributes_When_FormatterBackedIncludeTargetsObject()
+    {
+        var result = GeneratorTestHarness.Run(BuildObject(ObjectInclude, ObjectFormatter));
+
+        result.GeneratorDiagnostics.Where(diagnostic => diagnostic.Id == "AKKASG054").Should().HaveCount(2)
+            .And.OnlyContain(diagnostic => diagnostic.Location != Location.None);
+        result.GeneratedSources.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "Should_ReportAKKASG054_When_FormatterTargetsObject")]
+    public void Should_ReportAKKASG054_When_FormatterTargetsObject()
+    {
+        var result = GeneratorTestHarness.Run(BuildObject(string.Empty, ObjectFormatter));
+
+        result.GeneratorDiagnostics.Should().ContainSingle(diagnostic => diagnostic.Id == "AKKASG054")
+            .Which.Location.Should().NotBe(Location.None);
+        result.GeneratedSources.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "Should_ReportAKKASG054_When_IncludeTargetsObject")]
+    public void Should_ReportAKKASG054_When_IncludeTargetsObject()
+    {
+        var result = GeneratorTestHarness.Run(BuildObject(ObjectInclude, string.Empty));
+
+        result.GeneratorDiagnostics.Should().ContainSingle(diagnostic => diagnostic.Id == "AKKASG054")
+            .Which.Location.Should().NotBe(Location.None);
+        result.GeneratedSources.Should().BeEmpty();
     }
 
     // ----- generated golden output -------------------------------------------------------------
