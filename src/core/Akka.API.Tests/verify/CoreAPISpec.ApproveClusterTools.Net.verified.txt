@@ -285,12 +285,16 @@ namespace Akka.Cluster.Tools.PublishSubscribe
     }
     public interface IDistributedPubSubMessage { }
     public interface IPublishResponse { }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="E")]
     [System.Serializable]
     public sealed class Publish : Akka.Actor.IWrappedMessage, Akka.Cluster.Tools.PublishSubscribe.IDistributedPubSubMessage, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.Publish>
     {
         public Publish(string topic, object message, bool sendOneMessageToEachGroup = false) { }
+        [Akka.Serialization.V2.AkkaField(3)]
         public object Message { get; }
+        [Akka.Serialization.V2.AkkaField(4)]
         public bool SendOneMessageToEachGroup { get; }
+        [Akka.Serialization.V2.AkkaField(1)]
         public string Topic { get; }
         public bool Equals(Akka.Cluster.Tools.PublishSubscribe.Publish other) { }
         public override bool Equals(object obj) { }
@@ -341,24 +345,32 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         public override int GetHashCode() { }
         public override string ToString() { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="C")]
     [System.Serializable]
     public sealed class Send : Akka.Actor.IWrappedMessage, Akka.Cluster.Tools.PublishSubscribe.IDistributedPubSubMessage, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.Send>
     {
         public Send(string path, object message, bool localAffinity = false) { }
+        [Akka.Serialization.V2.AkkaField(2)]
         public bool LocalAffinity { get; }
+        [Akka.Serialization.V2.AkkaField(3)]
         public object Message { get; }
+        [Akka.Serialization.V2.AkkaField(1)]
         public string Path { get; }
         public bool Equals(Akka.Cluster.Tools.PublishSubscribe.Send other) { }
         public override bool Equals(object obj) { }
         public override int GetHashCode() { }
         public override string ToString() { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="D")]
     [System.Serializable]
     public sealed class SendToAll : Akka.Actor.IWrappedMessage, Akka.Cluster.Tools.PublishSubscribe.IDistributedPubSubMessage, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.SendToAll>
     {
         public SendToAll(string path, object message, bool excludeSelf = false) { }
+        [Akka.Serialization.V2.AkkaField(2)]
         public bool ExcludeSelf { get; }
+        [Akka.Serialization.V2.AkkaField(3)]
         public object Message { get; }
+        [Akka.Serialization.V2.AkkaField(1)]
         public string Path { get; }
         public bool Equals(Akka.Cluster.Tools.PublishSubscribe.SendToAll other) { }
         public override bool Equals(object obj) { }
