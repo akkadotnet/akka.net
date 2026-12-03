@@ -65,6 +65,10 @@ namespace Akka.Benchmarks.Remoting.Artery
     [Config(typeof(ArteryEncodeStageConfig))]
     public class ArteryEncodeStageBenchmarks
     {
+        // The default maximum-frame-size, so the benchmark encodes under the limit a real stream carries.
+        private static readonly int MaxFrameLength = new ArterySettings(
+            Akka.Remote.Configuration.RemoteConfigFactory.Default().GetConfig("akka.remote.artery")).MaximumFrameSize;
+
         private const long OriginUid = 0x0102_0304_0506_0708L;
         private const string SenderPath = "akka://Sys@127.0.0.1:9001/user/sender-actor";
         private const string RecipientPath = "akka://Sys@127.0.0.1:9001/user/recipient-actor";
@@ -111,7 +115,7 @@ namespace Akka.Benchmarks.Remoting.Artery
             // below so each iteration starts from a clean CreateLogic() (fresh _pendingDispose /
             // _pendingDisposeOlder fields at baseline; nothing to reset at treatment).
             var localAddress = ActorPath.Parse(SenderPath).Address;
-            _flow = Flow.FromGraph(new ArteryEncodeStage(_system.Serialization, OriginUid, localAddress));
+            _flow = Flow.FromGraph(new ArteryEncodeStage(_system.Serialization, OriginUid, localAddress, MaxFrameLength));
         }
 
         [GlobalCleanup]

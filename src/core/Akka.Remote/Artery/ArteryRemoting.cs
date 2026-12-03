@@ -2238,7 +2238,8 @@ namespace Akka.Remote.Artery
                     var encodeStage = new ArteryBatchEncodeStage(
                         () => System.Serialization, _localUniqueAddress.Uid, OrdinaryEncodeBatchMaxFrames,
                         LaneWriteBatchMaxBytes, _laneEncodeBufferPools![i],
-                        held => CarryOverHeldEnvelopes(remoteAddress, association, lane, carryGeneration, held), DefaultAddress);
+                        held => CarryOverHeldEnvelopes(remoteAddress, association, lane, carryGeneration, held), DefaultAddress,
+                        _settings.MaximumFrameSize);
 
                     // RecoverWithRetries sits AFTER WatchTermination -- the ordering is load-bearing:
                     // the termination task (upstream of the recovery) must still observe the lane's
@@ -2505,9 +2506,11 @@ namespace Akka.Remote.Artery
                 ? (IGraph<FlowShape<IOutboundEnvelope, ReadOnlySequence<byte>>, NotUsed>)new ArteryBatchEncodeStage(
                     () => System.Serialization, _localUniqueAddress.Uid, OrdinaryEncodeBatchMaxFrames,
                     LaneWriteBatchMaxBytes, _encodeBufferPool,
-                    held => CarryOverHeldEnvelopes(remoteAddress, association, 0, carryGeneration, held), DefaultAddress)
+                    held => CarryOverHeldEnvelopes(remoteAddress, association, 0, carryGeneration, held), DefaultAddress,
+                    _settings.MaximumFrameSize)
                 : new ArteryEncodeStage(
                     () => System.Serialization, _localUniqueAddress.Uid, DefaultAddress,
+                    isLargeStream ? _settings.MaximumLargeFrameSize : _settings.MaximumFrameSize,
                     isLargeStream ? _largeEncodeBufferPool : _encodeBufferPool);
 
             var source = CarryOverSource(association, carrySlot, reader);

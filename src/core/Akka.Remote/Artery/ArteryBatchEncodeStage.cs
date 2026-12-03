@@ -45,6 +45,7 @@ namespace Akka.Remote.Artery
         private readonly ArrayPool<byte>? _pool;
         private readonly Action<Queue<IOutboundEnvelope>> _onStopHolding;
         private readonly Akka.Actor.Address _localAddress;
+        private readonly int _maxFrameLength;
 
         /// <param name="serialization">The sending actor system's serialization extension.</param>
         /// <param name="originUid">The sending system's UID, stamped into every encoded envelope's fixed header.</param>
@@ -53,6 +54,10 @@ namespace Akka.Remote.Artery
         /// <param name="pool">Encode buffer pool; <see langword="null"/> means <see cref="ArrayPool{T}.Shared"/>.</param>
         /// <param name="onStopHolding">Invoked once from PostStop with the envelopes still held, oldest first, if any.</param>
         /// <param name="localAddress">The address a sender given as a path is formatted with.</param>
+        /// <param name="maxFrameLength">
+        /// The longest frame body this stream may send (the receiver's <c>maximum-frame-size</c> for it). A longer
+        /// frame is cut out of the batch like any other message that cannot be encoded.
+        /// </param>
         public ArteryBatchEncodeStage(
             Akka.Serialization.Serialization serialization,
             long originUid,
@@ -60,7 +65,8 @@ namespace Akka.Remote.Artery
             long maxBytes,
             ArrayPool<byte>? pool,
             Action<Queue<IOutboundEnvelope>> onStopHolding,
-            Akka.Actor.Address localAddress)
+            Akka.Actor.Address localAddress,
+            int maxFrameLength)
             : this(
                 serialization is null
                     ? throw new ArgumentNullException(nameof(serialization))
@@ -70,7 +76,8 @@ namespace Akka.Remote.Artery
                 maxBytes,
                 pool,
                 onStopHolding,
-                localAddress)
+                localAddress,
+                maxFrameLength)
         {
         }
 
@@ -86,7 +93,8 @@ namespace Akka.Remote.Artery
             long maxBytes,
             ArrayPool<byte>? pool,
             Action<Queue<IOutboundEnvelope>> onStopHolding,
-            Akka.Actor.Address localAddress)
+            Akka.Actor.Address localAddress,
+            int maxFrameLength)
         {
             _serializationProvider = serializationProvider ?? throw new ArgumentNullException(nameof(serializationProvider));
             _originUid = originUid;
@@ -94,6 +102,7 @@ namespace Akka.Remote.Artery
             _maxBytes = maxBytes;
             _pool = pool;
             _onStopHolding = onStopHolding;
+            _maxFrameLength = maxFrameLength;
             _localAddress = localAddress ?? throw new ArgumentNullException(nameof(localAddress));
             Shape = new FlowShape<IOutboundEnvelope, ReadOnlySequence<byte>>(In, Out);
         }
@@ -109,11 +118,6 @@ namespace Akka.Remote.Artery
         {
             private readonly ArteryBatchEncodeStage _stage;
             private readonly Queue<IOutboundEnvelope> _held;
-            private Exception? _failure;
-
-            // Created once: a lambda capturing the exception in PushBatch's catch would be allocated on
-            // every PushBatch call, because the compiler creates its closure when the method is entered.
-            private Action<Exception>? _failLater;
 
             public Logic(ArteryBatchEncodeStage stage) : base(stage.Shape)
             {
@@ -123,18 +127,11 @@ namespace Akka.Remote.Artery
                 SetHandler(stage.Out, this);
             }
 
-            public override void PreStart()
-            {
-                _failLater = GetAsyncCallback<Exception>(FailStage);
-                Pull(_stage.In);
-            }
+            public override void PreStart() => Pull(_stage.In);
 
             public void OnPush()
             {
                 _held.Enqueue(Grab(_stage.In));
-                if (_failure is not null)
-                    return;
-
                 if (IsAvailable(_stage.Out))
                     PushBatch();
                 else
@@ -143,14 +140,14 @@ namespace Akka.Remote.Artery
 
             public void OnPull()
             {
-                if (_held.Count > 0 && _failure is null)
+                if (_held.Count > 0)
                     PushBatch();
             }
 
             public void OnUpstreamFinish()
             {
                 // Held envelopes are flushed by the following pulls; PushBatch completes the stage.
-                if (_held.Count == 0 && _failure is null)
+                if (_held.Count == 0)
                     CompleteStage();
             }
 
@@ -167,34 +164,45 @@ namespace Akka.Remote.Artery
             private void PushBatch()
             {
                 // Every frame of the batch is encoded into one pooled buffer, so a batch allocates one
-                // segment rather than one per frame.
+                // segment rather than one per frame. A message that cannot be encoded is logged and
+                // dropped: the codec has cut the writer back to the frames before it, so the frames
+                // before and after it still go out, in order.
                 var encoded = 0;
-                try
+                while (_held.Count > 0)
                 {
-                    do
+                    var envelope = _held.Dequeue();
+                    try
                     {
-                        Encode(_held.Dequeue(), append: encoded > 0);
+                        Encode(envelope, append: encoded > 0);
                         encoded++;
                     }
-                    while (_writer!.WrittenCount < _stage._maxBytes && _held.Count > 0);
-                }
-                catch (Exception e)
-                {
-                    // As in ArteryEncodeStage, an encode failure fails the stream and loses only the
-                    // failing envelope: the frames encoded before it still go downstream, ahead of
-                    // the failure, and PostStop carries over the envelopes after it. The stage fails
-                    // on its interpreter's next turn, not here, because an envelope it already
-                    // pulled may still be on its way and would be lost; OnPush holds it meanwhile.
-                    // The failed encode has already cut the writer back to the frames before it.
-                    if (encoded > 0)
-                        Push(_stage.Out, _writer!.DetachSequence());
-                    _failure = e;
-                    _failLater!(e);
-                    return;
+                    catch (Exception e) when (ArteryEncodeFailures.IsDroppable(envelope, e))
+                    {
+                        ArteryEncodeFailures.Report(Log, _stage._serializationProvider().System, envelope, e);
+                        continue;
+                    }
+                    catch
+                    {
+                        // A fatal exception (in practice OutOfMemoryException). The frames already encoded go
+                        // downstream ahead of the failure, and PostStop carries over the envelopes after the
+                        // failing one. The trade-off: the stage now fails in this same turn, where it used to
+                        // fail on the next one, so an element upstream had already pushed into this stage's
+                        // input slot is cancelled with it and is neither held nor carried over. Only a process
+                        // that is out of memory gets here, and the failing envelope is lost either way.
+                        if (encoded > 0)
+                            Push(_stage.Out, _writer!.DetachSequence());
+                        throw;
+                    }
+
+                    if (_writer!.WrittenCount >= _stage._maxBytes)
+                        break;
                 }
 
-                // Ownership of the encoded buffer moves downstream with the pushed sequence.
-                Push(_stage.Out, _writer.DetachSequence());
+                // Ownership of the encoded buffer moves downstream with the pushed sequence. When every
+                // envelope failed there is nothing to push; the stage pulls again below, and still completes
+                // if upstream has finished.
+                if (encoded > 0)
+                    Push(_stage.Out, _writer!.DetachSequence());
 
                 if (!IsClosed(_stage.In))
                     PullIfRoom();
@@ -216,7 +224,7 @@ namespace Akka.Remote.Artery
             {
                 _writer = ArteryEnvelopeCodec.Encode(
                     _stage._serializationProvider(), _stage._originUid, envelope.SenderPath, envelope.RecipientPath,
-                    envelope.Message, _stage._pool, envelope.SenderId, envelope.RecipientId, envelope.RecipientPathUtf8,
+                    envelope.Message, _stage._maxFrameLength, _stage._pool, envelope.SenderId, envelope.RecipientId, envelope.RecipientPathUtf8,
                     _writer, envelope.SenderActorPath, _stage._localAddress, append);
             }
         }

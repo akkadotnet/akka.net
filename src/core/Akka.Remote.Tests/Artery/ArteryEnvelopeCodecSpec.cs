@@ -33,6 +33,10 @@ namespace Akka.Remote.Tests.Artery
     /// </summary>
     public class ArteryEnvelopeCodecSpec : AkkaSpec
     {
+        /// <summary>The default <c>maximum-frame-size</c>: the limit tests pass when they are not about the limit itself.</summary>
+        internal static readonly int DefaultMaxFrameLength = new ArterySettings(
+            Akka.Remote.Configuration.RemoteConfigFactory.Default().GetConfig("akka.remote.artery")).MaximumFrameSize;
+
         public ArteryEnvelopeCodecSpec(ITestOutputHelper output) : base(output)
         {
         }
@@ -559,7 +563,7 @@ namespace Akka.Remote.Tests.Artery
             const long originUid = 0x0102_0304_0506_0708L;
             const string message = "hello artery, this is a real message payload";
 
-            using var writer = ArteryEnvelopeCodec.Encode(Sys.Serialization, originUid, senderPath, recipientPath, message);
+            using var writer = ArteryEnvelopeCodec.Encode(Sys.Serialization, originUid, senderPath, recipientPath, message, ArteryEnvelopeCodecSpec.DefaultMaxFrameLength);
 
             var frameLength = (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(writer.WrittenSpan);
             Assert.Equal(writer.WrittenCount - 4, frameLength);
@@ -610,8 +614,8 @@ namespace Akka.Remote.Tests.Artery
             const string message = "payload";
 
             using var fromString = ArteryEnvelopeCodec.Encode(Sys.Serialization, 1L,
-                path.ToSerializationFormatWithAddress(localAddress), recipientPath, message);
-            using var fromPath = ArteryEnvelopeCodec.Encode(Sys.Serialization, 1L, null, null, message,
+                path.ToSerializationFormatWithAddress(localAddress), recipientPath, message, ArteryEnvelopeCodecSpec.DefaultMaxFrameLength);
+            using var fromPath = ArteryEnvelopeCodec.Encode(Sys.Serialization, 1L, null, null, message, ArteryEnvelopeCodecSpec.DefaultMaxFrameLength,
                 recipientPathUtf8: Encoding.UTF8.GetBytes(recipientPath), senderActorPath: path, senderAddress: localAddress);
 
             Assert.Equal(fromString.WrittenSpan.ToArray(), fromPath.WrittenSpan.ToArray());
@@ -625,7 +629,7 @@ namespace Akka.Remote.Tests.Artery
         {
             const string message = "no sender, no recipient";
 
-            using var writer = ArteryEnvelopeCodec.Encode(Sys.Serialization, originUid: 1L, senderPath: null, recipientPath: null, message);
+            using var writer = ArteryEnvelopeCodec.Encode(Sys.Serialization, originUid: 1L, senderPath: null, recipientPath: null, message, ArteryEnvelopeCodecSpec.DefaultMaxFrameLength);
 
             var body = new ReadOnlySequence<byte>(writer.WrittenMemory.Slice(4));
             var decoded = ArteryEnvelopeCodec.Decode(body);
@@ -670,13 +674,13 @@ namespace Akka.Remote.Tests.Artery
                 if (fail)
                 {
                     var exception = Assert.Throws<InvalidOperationException>(() =>
-                        ArteryEnvelopeCodec.Encode(Sys.Serialization, 42L, "sender", "recipient", new ContextMessage(), pool));
+                        ArteryEnvelopeCodec.Encode(Sys.Serialization, 42L, "sender", "recipient", new ContextMessage(), ArteryEnvelopeCodecSpec.DefaultMaxFrameLength, pool));
                     Assert.Same(serializer.Failure, exception);
                 }
                 else
                 {
                     using var writer = ArteryEnvelopeCodec.Encode(
-                        Sys.Serialization, 42L, "sender", "recipient", new ContextMessage(), pool);
+                        Sys.Serialization, 42L, "sender", "recipient", new ContextMessage(), ArteryEnvelopeCodecSpec.DefaultMaxFrameLength, pool);
                     var expected = new byte[ArteryEnvelopeCodec.MaxEncodedSize("sender", "recipient", "ctx", 1)];
                     var length = ArteryEnvelopeCodec.Encode(expected, 42L, serializer.Identifier,
                         "sender", "recipient", "ctx", new byte[] { 0x42 });
@@ -712,7 +716,7 @@ namespace Akka.Remote.Tests.Artery
             Sys.Serialization.AddSerializer("unicode-metadata", serializer);
             Sys.Serialization.AddSerializationMap(typeof(ContextMessage), serializer);
 
-            using var writer = ArteryEnvelopeCodec.Encode(Sys.Serialization, 42L, literal, literal, new ContextMessage());
+            using var writer = ArteryEnvelopeCodec.Encode(Sys.Serialization, 42L, literal, literal, new ContextMessage(), ArteryEnvelopeCodecSpec.DefaultMaxFrameLength);
             var explicitFrame = new byte[ArteryEnvelopeCodec.MaxEncodedSize(literal, literal, literal, 1)];
             var length = ArteryEnvelopeCodec.Encode(explicitFrame, 42L, serializer.Identifier,
                 literal, literal, literal, new byte[] { 0x42 });
@@ -743,11 +747,11 @@ namespace Akka.Remote.Tests.Artery
                 Assert.Throws<ArteryEnvelopeException>(() => ArteryEnvelopeCodec.Encode(
                     new byte[70000], 42L, 4, literal, null, string.Empty, ReadOnlySpan<byte>.Empty));
                 Assert.Throws<ArteryEnvelopeException>(() => ArteryEnvelopeCodec.Encode(
-                    Sys.Serialization, 42L, literal, null, Array.Empty<byte>()));
+                    Sys.Serialization, 42L, literal, null, Array.Empty<byte>(), ArteryEnvelopeCodecSpec.DefaultMaxFrameLength));
                 return;
             }
 
-            using var writer = ArteryEnvelopeCodec.Encode(Sys.Serialization, 42L, literal, null, Array.Empty<byte>());
+            using var writer = ArteryEnvelopeCodec.Encode(Sys.Serialization, 42L, literal, null, Array.Empty<byte>(), ArteryEnvelopeCodecSpec.DefaultMaxFrameLength);
             var explicitFrame = new byte[ArteryEnvelopeCodec.MaxEncodedSize(literal, null, string.Empty, 0)];
             ArteryEnvelopeCodec.Encode(explicitFrame, 42L, 4, literal, null, string.Empty, ReadOnlySpan<byte>.Empty);
             Assert.Equal(explicitFrame, writer.WrittenSpan.ToArray());
@@ -825,7 +829,7 @@ namespace Akka.Remote.Tests.Artery
 
                 byte[] frame;
                 using (var writer = ArteryEnvelopeCodec.Encode(Sys.Serialization, 42L, sender, recipient,
-                    new ContextMessage(), pool, recipientPathUtf8: recipientUtf8))
+                    new ContextMessage(), ArteryEnvelopeCodecSpec.DefaultMaxFrameLength, pool, recipientPathUtf8: recipientUtf8))
                 {
                     frame = writer.WrittenSpan.ToArray();
                 }

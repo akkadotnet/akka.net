@@ -169,6 +169,10 @@ namespace Akka.Remote.Artery
         /// (it must not be detached) instead of re-arming it. If this encode fails, the writer is cut back to
         /// the frames before this one rather than disposed.
         /// </param>
+        /// <param name="maxFrameLength">
+        /// The longest frame body (everything after the length field) this stream may send; the receiver's
+        /// limit for it. A longer frame throws <see cref="Akka.Serialization.PayloadSizeExceededException"/>.
+        /// </param>
         /// <returns>
         /// A <see cref="Akka.Serialization.PooledPayloadWriter"/> owning the encoded frame
         /// (<c>[u32 LE frame length][envelope]</c> in <see cref="Akka.Serialization.PooledPayloadWriter.WrittenSpan"/>).
@@ -183,6 +187,7 @@ namespace Akka.Remote.Artery
             string? senderPath,
             string? recipientPath,
             object message,
+            int maxFrameLength,
             ArrayPool<byte>? pool = null,
             long senderId = 0,
             long recipientId = 0,
@@ -202,7 +207,7 @@ namespace Akka.Remote.Artery
                 throw new ArgumentNullException(nameof(reuse), "Appending a frame needs the writer to append it to.");
 
             return Akka.Serialization.Serialization.WithTransport(serialization.System,
-                (serialization, originUid, senderPath, recipientPath, message, pool, senderId, recipientId, recipientPathUtf8, reuse, senderActorPath, senderAddress, append), static state =>
+                (serialization, originUid, senderPath, recipientPath, message, pool, senderId, recipientId, recipientPathUtf8, reuse, senderActorPath, senderAddress, append, maxFrameLength), static state =>
             {
                 // A sender given as a path is formatted into chars on the stack (or, if unusually long, a
                 // rented array) and written from there: no sender path string is built per message.
@@ -272,6 +277,12 @@ namespace Akka.Remote.Artery
                     serializer.Serialize(state.message, writer);
 
                     var frameLength = writer.WrittenCount - bodyStart;
+
+                    // The receiver fails the whole connection on a frame over its limit, so an oversized
+                    // frame is refused here, where it costs only its own message (Pekko's Encoder does the
+                    // same against its buffer size).
+                    if (frameLength > state.maxFrameLength)
+                        throw new Akka.Serialization.PayloadSizeExceededException(frameLength, state.maxFrameLength);
 
                     BinaryPrimitives.WriteUInt32LittleEndian(
                         writer.GetPatchSpan(frameStart, ArteryEnvelopeHeader.FrameLengthFieldLength), (uint)frameLength);

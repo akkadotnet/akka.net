@@ -8,13 +8,12 @@
 #nullable enable
 
 using System;
-using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.Event;
+using Akka.Remote.Artery;
 using Akka.Serialization;
 using Akka.TestKit;
 using Akka.TestKit.Extensions;
@@ -25,31 +24,36 @@ using Xunit;
 namespace Akka.Remote.Tests.Artery
 {
     /// <summary>
-    /// PR 9047 review, end to end (compiles on dev and on the PR head): one unserializable
-    /// message in a burst sent while the receiver is stalled. Which of the messages queued
-    /// AFTER it still arrive?
+    /// End to end: messages that cannot be sent (they fail to serialize, or exceed the frame limit) are
+    /// interleaved with valid messages to another actor. Only the unsendable ones are lost.
     /// </summary>
     public class ArteryOrdinaryEncodeFailureEndToEndSpec : AkkaSpec
     {
         public ArteryOrdinaryEncodeFailureEndToEndSpec(ITestOutputHelper output) : base(output) { }
 
-        public sealed record Slow(int Seq, byte[] Data);
         public sealed record Bad(int Seq);
 
-        public sealed class SlowSerializer : SerializerWithStringManifest
+        public sealed record Huge(int Seq);
+
+        /// <summary>Between the ordinary (4 KiB) and large (8 KiB) frame limits.</summary>
+        public sealed record Medium(int Size);
+
+        public sealed class MediumSerializer : Serializer
         {
-            internal static ManualResetEventSlim Gate = new(false);
-            internal static volatile bool Entered;
-            public SlowSerializer(ExtendedActorSystem system) : base(system) { }
-            public override int Identifier => 918277;
-            public override string Manifest(object o) => ((Slow)o).Seq.ToString();
-            public override byte[] ToBinary(object obj) => ((Slow)obj).Data;
-            public override object FromBinary(byte[] bytes, string manifest)
-            {
-                Entered = true;
-                Gate.Wait(TimeSpan.FromSeconds(60));
-                return new Slow(int.Parse(manifest), bytes);
-            }
+            public MediumSerializer(ExtendedActorSystem system) : base(system) { }
+            public override int Identifier => 918281;
+            public override bool IncludeManifest => false;
+            public override byte[] ToBinary(object obj) => new byte[((Medium)obj).Size];
+            public override object FromBinary(byte[] bytes, Type? type) => new Medium(bytes.Length);
+        }
+
+        public sealed class HugeSerializer : Serializer
+        {
+            public HugeSerializer(ExtendedActorSystem system) : base(system) { }
+            public override int Identifier => 918280;
+            public override bool IncludeManifest => false;
+            public override byte[] ToBinary(object obj) => new byte[64 * 1024];
+            public override object FromBinary(byte[] bytes, Type? type) => throw new NotSupportedException();
         }
 
         public sealed class BadSerializer : Serializer
@@ -66,68 +70,93 @@ namespace Akka.Remote.Tests.Artery
             public ForwardToProbe(IActorRef target) => ReceiveAny(msg => target.Tell(msg));
         }
 
-        private static Config Cfg(int lanes) => ConfigurationFactory.ParseString($$"""
+        private static Config Cfg(int lanes, bool large = false) => ConfigurationFactory.ParseString($$"""
             akka.actor.provider = "Akka.Remote.RemoteActorRefProvider, Akka.Remote"
             akka.remote.artery.enabled = on
             akka.remote.artery.canonical.hostname = "127.0.0.1"
             akka.remote.artery.canonical.port = 0
             akka.remote.artery.advanced.outbound-lanes = {{lanes}}
+            akka.remote.artery.large-message-destinations = {{(large ? "[\"/user/sink\", \"/user/bad\", \"/user/echo\", \"/user/medium\"]" : "[]")}}
             akka.remote.artery.advanced.outbound-message-queue-size = 20000
-            akka.actor.serializers.slow = "{{typeof(SlowSerializer).AssemblyQualifiedName}}"
+            akka.remote.artery.advanced.outbound-large-message-queue-size = 20000
+            akka.remote.artery.advanced.maximum-frame-size = 4 KiB
+            akka.remote.artery.advanced.maximum-large-frame-size = 8 KiB
+            akka.actor.serializers.huge = "{{typeof(HugeSerializer).AssemblyQualifiedName}}"
+            akka.actor.serializers.medium = "{{typeof(MediumSerializer).AssemblyQualifiedName}}"
             akka.actor.serializers.bad = "{{typeof(BadSerializer).AssemblyQualifiedName}}"
             akka.actor.serialization-bindings {
-              "{{typeof(Slow).AssemblyQualifiedName}}" = slow
+              "{{typeof(Huge).AssemblyQualifiedName}}" = huge
               "{{typeof(Bad).AssemblyQualifiedName}}" = bad
+              "{{typeof(Medium).AssemblyQualifiedName}}" = medium
             }
             """);
 
-        [Theory(DisplayName = "Messages queued after one unserializable message survive the stream failure")]
-        [InlineData(1)]
-        [InlineData(4)]
-        public async Task Successors_of_unserializable_message_are_delivered(int lanes)
+        private sealed class Echo : ReceiveActor
         {
-            const int head = 3000, tail = 200;
-            SlowSerializer.Gate = new ManualResetEventSlim(false);
-            SlowSerializer.Entered = false;
-            var a = ActorSystem.Create("EncFailA", Cfg(lanes));
-            var b = ActorSystem.Create("EncFailB", Cfg(lanes));
+            public Echo() => ReceiveAny(msg => Sender.Tell(msg));
+        }
+
+        [Theory(DisplayName = "Messages to one actor are all delivered in order, without restarting the stream, while messages to another fail to encode or exceed the frame limit")]
+        [InlineData(1, false)]
+        [InlineData(4, false)]
+        [InlineData(1, true)]
+        public async Task Valid_messages_survive_interleaved_encode_failures(int lanes, bool large)
+        {
+            const int count = 400;
+            var a = ActorSystem.Create("EncIntA", Cfg(lanes, large));
+            var b = ActorSystem.Create("EncIntB", Cfg(lanes, large));
             try
             {
                 var probe = CreateTestProbe(b);
                 b.ActorOf(Props.Create(() => new ForwardToProbe(probe.Ref)), "sink");
-                var port = RARP.For(b).Provider.DefaultAddress.Port;
-                var sink = await a.ActorSelection($"akka://EncFailB@127.0.0.1:{port}/user/sink").ResolveOne(10.Seconds());
+                b.ActorOf(Props.Create(() => new ForwardToProbe(probe.Ref)), "bad");
+                b.ActorOf(Props.Create(() => new Echo()), "echo");
+                var mediumProbe = CreateTestProbe(b);
+                b.ActorOf(Props.Create(() => new ForwardToProbe(mediumProbe.Ref)), "medium");
+                var address = RARP.For(b).Provider.DefaultAddress;
+                var sink = await a.ActorSelection($"akka://EncIntB@127.0.0.1:{address.Port}/user/sink").ResolveOne(10.Seconds());
+                var bad = await a.ActorSelection($"akka://EncIntB@127.0.0.1:{address.Port}/user/bad").ResolveOne(10.Seconds());
+                var echo = await a.ActorSelection($"akka://EncIntB@127.0.0.1:{address.Port}/user/echo").ResolveOne(10.Seconds());
 
-                var payload = new byte[4 * 1024];
-                for (var i = 0; i < head; i++) sink.Tell(new Slow(i, payload), ActorRefs.NoSender);
-                await AwaitConditionAsync(() => Task.FromResult(SlowSerializer.Entered), 10.Seconds());
-                await Task.Delay(1000); // let every stage upstream of TCP fill up
-                sink.Tell(new Bad(-1), ActorRefs.NoSender);
-                for (var i = 0; i < tail; i++) sink.Tell(new Slow(100_000 + i, payload), ActorRefs.NoSender);
-                await Task.Delay(1000);
-                SlowSerializer.Gate.Set();
+                var medium = await a.ActorSelection($"akka://EncIntB@127.0.0.1:{address.Port}/user/medium").ResolveOne(10.Seconds());
 
-                var got = new List<int>();
-                var deadline = DateTime.UtcNow + 40.Seconds();
-                while (DateTime.UtcNow < deadline && !got.Contains(100_000 + tail - 1))
+                var dropped = CreateTestProbe(a);
+                a.EventStream.Subscribe(dropped.Ref, typeof(Dropped));
+
+                // Let the association form first, so a later restart can only come from the failures.
+                (await echo.Ask<int>(-1, 10.Seconds())).Should().Be(-1);
+
+                // 6 KiB is over the ordinary frame limit and under the large one: only the large stream carries it.
+                medium.Tell(new Medium(6 * 1024), ActorRefs.NoSender);
+                if (large)
+                    (await mediumProbe.ExpectMsgAsync<Medium>(10.Seconds())).Size.Should().Be(6 * 1024);
+                else
+                    (await dropped.ExpectMsgAsync<Dropped>(10.Seconds())).Message.Should().BeOfType<Medium>();
+
+                for (var i = 0; i < count; i++)
                 {
-                    var m = await probe.ReceiveOneAsync(5.Seconds());
-                    if (m is Slow s) got.Add(s.Seq);
-                    else if (m is null) break;
+                    sink.Tell(i, ActorRefs.NoSender);
+                    if (i % 4 == 0)
+                        bad.Tell(new Bad(i), ActorRefs.NoSender);
+                    if (i % 5 == 0)
+                        bad.Tell(new Huge(i), ActorRefs.NoSender);
                 }
-                // drain stragglers
-                while (await probe.ReceiveOneAsync(1.Seconds()) is Slow s2) got.Add(s2.Seq);
 
-                var headGot = got.Count(x => x < 100_000);
-                var tailGot = got.Where(x => x >= 100_000).ToList();
-                Output!.WriteLine($"lanes={lanes} head delivered {headGot}/{head}; tail delivered {tailGot.Count}/{tail}; " +
-                                 $"first tail seqs: {string.Join(",", tailGot.Take(5))}");
-                got.Should().BeInAscendingOrder("per-pair ordering must hold");
-                tailGot.Should().Equal(Enumerable.Range(100_000, tail), "messages queued after the bad message must still arrive");
+                var received = await probe.ReceiveNAsync(count, 30.Seconds()).ToListAsync();
+                received.Cast<int>().Should().Equal(Enumerable.Range(0, count));
+                (await echo.Ask<int>(-2, 10.Seconds())).Should().Be(-2);
+
+                var drops = await dropped.ReceiveNAsync(count / 5, 10.Seconds()).ToListAsync();
+                drops.Cast<Dropped>().Should().OnlyContain(d => d.Message is Huge);
+
+                var association = ((ArteryRemoting)RARP.For(a).Provider.Transport).Registry.AssociationFor(address);
+                if (large)
+                    association.HasLargeEverRestarted.Should().BeFalse();
+                else
+                    association.HasOutboundEverRestarted.Should().BeFalse();
             }
             finally
             {
-                SlowSerializer.Gate.Set();
                 await a.Terminate().AwaitWithTimeout(15.Seconds());
                 await b.Terminate().AwaitWithTimeout(15.Seconds());
             }
