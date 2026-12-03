@@ -145,7 +145,7 @@ public sealed partial class UnionElementsSerializer
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += shapeSize;
             if (message.ShapeArray is null)
-                throw new global::System.Runtime.Serialization.SerializationException("Field [ShapeArray] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it UnionElementsGolden.IShape[]? if null is a valid value (for example, if older data can contain null here).");
+                throw new global::System.Runtime.Serialization.SerializationException("Field [ShapeArray] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it UnionElementsGolden.IShape?[]? if null is a valid value (for example, if older data can contain null here).");
             int __size0;
             if (message.ShapeArray is null)
             {
@@ -181,7 +181,7 @@ public sealed partial class UnionElementsSerializer
             }
             size += __size3;
             if (message.ShapesByName is null)
-                throw new global::System.Runtime.Serialization.SerializationException("Field [ShapesByName] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<string, global::UnionElementsGolden.IShape>? if null is a valid value (for example, if older data can contain null here).");
+                throw new global::System.Runtime.Serialization.SerializationException("Field [ShapesByName] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<string, global::UnionElementsGolden.IShape?>? if null is a valid value (for example, if older data can contain null here).");
             int __size6;
             if (message.ShapesByName is null)
             {
@@ -244,7 +244,7 @@ public sealed partial class UnionElementsSerializer
         writer.Write(1);
         WriteUnion_IShape(ref writer, message.Shape);
         if (message.ShapeArray is null)
-            throw new global::System.Runtime.Serialization.SerializationException("Field [ShapeArray] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it UnionElementsGolden.IShape[]? if null is a valid value (for example, if older data can contain null here).");
+            throw new global::System.Runtime.Serialization.SerializationException("Field [ShapeArray] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it UnionElementsGolden.IShape?[]? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(2);
         if (message.ShapeArray is null)
         {
@@ -278,7 +278,7 @@ public sealed partial class UnionElementsSerializer
             }
         }
         if (message.ShapesByName is null)
-            throw new global::System.Runtime.Serialization.SerializationException("Field [ShapesByName] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<string, global::UnionElementsGolden.IShape>? if null is a valid value (for example, if older data can contain null here).");
+            throw new global::System.Runtime.Serialization.SerializationException("Field [ShapesByName] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<string, global::UnionElementsGolden.IShape?>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(4);
         if (message.ShapesByName is null)
         {
@@ -332,11 +332,11 @@ public sealed partial class UnionElementsSerializer
         var __fieldCount = reader.ReadMapHeader();
         global::UnionElementsGolden.IShape? shape = null;
         var __hasShape = false;
-        global::UnionElementsGolden.IShape[]? shapeArray = default;
+        global::UnionElementsGolden.IShape?[]? shapeArray = default;
         var __hasShapeArray = false;
         global::System.Collections.Immutable.ImmutableArray<global::UnionElementsGolden.Animal> animals = default;
         var __hasAnimals = false;
-        global::System.Collections.Generic.Dictionary<string, global::UnionElementsGolden.IShape>? shapesByName = default;
+        global::System.Collections.Generic.Dictionary<string, global::UnionElementsGolden.IShape?>? shapesByName = default;
         var __hasShapesByName = false;
         global::System.Collections.Generic.IReadOnlyList<global::System.Collections.Generic.List<global::UnionElementsGolden.Animal>>? animalGroups = default;
         var __hasAnimalGroups = false;
@@ -360,7 +360,7 @@ public sealed partial class UnionElementsSerializer
                     else
                     {
                         var __len0 = reader.ReadArrayHeader();
-                        var __col1 = new global::UnionElementsGolden.IShape[__len0];
+                        var __col1 = new global::UnionElementsGolden.IShape?[__len0];
                         for (var __i2 = 0; __i2 < __len0; __i2++)
                         {
                             global::UnionElementsGolden.IShape? __item3;
@@ -404,7 +404,7 @@ public sealed partial class UnionElementsSerializer
                     else
                     {
                         var __len8 = reader.ReadMapHeader();
-                        var __col9 = new global::System.Collections.Generic.Dictionary<string, global::UnionElementsGolden.IShape>(__len8);
+                        var __col9 = new global::System.Collections.Generic.Dictionary<string, global::UnionElementsGolden.IShape?>(__len8);
                         for (var __i10 = 0; __i10 < __len8; __i10++)
                         {
                             string? __key11;

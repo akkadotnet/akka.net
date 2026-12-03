@@ -149,7 +149,7 @@ public sealed partial class FormatterPositionsSerializer
             }
             size += __size0;
             if (message.NullableAddressElements is null)
-                throw new global::System.Runtime.Serialization.SerializationException("Field [NullableAddressElements] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::Akka.Actor.Address>? if null is a valid value (for example, if older data can contain null here).");
+                throw new global::System.Runtime.Serialization.SerializationException("Field [NullableAddressElements] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::Akka.Actor.Address?>? if null is a valid value (for example, if older data can contain null here).");
             int __size3;
             if (message.NullableAddressElements is null)
             {
@@ -287,7 +287,7 @@ public sealed partial class FormatterPositionsSerializer
             }
         }
         if (message.NullableAddressElements is null)
-            throw new global::System.Runtime.Serialization.SerializationException("Field [NullableAddressElements] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::Akka.Actor.Address>? if null is a valid value (for example, if older data can contain null here).");
+            throw new global::System.Runtime.Serialization.SerializationException("Field [NullableAddressElements] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::Akka.Actor.Address?>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(2);
         if (message.NullableAddressElements is null)
         {
@@ -396,7 +396,7 @@ public sealed partial class FormatterPositionsSerializer
         var __fieldCount = reader.ReadMapHeader();
         global::System.Collections.Generic.List<global::Akka.Actor.Address>? listOfAddress = default;
         var __hasListOfAddress = false;
-        global::System.Collections.Generic.List<global::Akka.Actor.Address>? nullableAddressElements = default;
+        global::System.Collections.Generic.List<global::Akka.Actor.Address?>? nullableAddressElements = default;
         var __hasNullableAddressElements = false;
         global::System.Collections.Generic.Dictionary<global::FormatterGolden.Celsius, global::Akka.Actor.Address>? addressByCelsiusKey = default;
         var __hasAddressByCelsiusKey = false;
@@ -441,7 +441,7 @@ public sealed partial class FormatterPositionsSerializer
                     else
                     {
                         var __len4 = reader.ReadArrayHeader();
-                        var __col5 = new global::System.Collections.Generic.List<global::Akka.Actor.Address>(__len4);
+                        var __col5 = new global::System.Collections.Generic.List<global::Akka.Actor.Address?>(__len4);
                         for (var __i6 = 0; __i6 < __len4; __i6++)
                         {
                             global::Akka.Actor.Address? __item7;
