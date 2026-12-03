@@ -1492,7 +1492,7 @@ public sealed partial class AkkaSerializerGenerator
                 w.Raw("var size = SizeOfMapHeader(").Number(message.Fields.Length).Line(");");
                 var alloc = new NameAlloc();
                 foreach (var field in message.Fields)
-                    GenerateSizeField(w, unionHelpers, field, alloc);
+                    GenerateSizeField(w, unionHelpers, message, field, alloc);
                 w.Line("return size;");
             }
         }
@@ -1500,9 +1500,10 @@ public sealed partial class AkkaSerializerGenerator
         w.BlankLine();
     }
 
-    private static void GenerateSizeField(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, FieldInfo field, NameAlloc alloc)
+    private static void GenerateSizeField(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, MessageInfo message, FieldInfo field, NameAlloc alloc)
     {
         var value = ValueExpr.GeneratorOwned("message").Member(field.Name);
+        EmitRejectNull(w, message, field, value);
         var localName = Local.ForField(field.Name).WithSuffix("Size");
         w.Raw("size += SizeOfInt32(").Number(field.Index).Line(");");
         if (field.IsOption)
@@ -1637,7 +1638,7 @@ public sealed partial class AkkaSerializerGenerator
             case FieldKind.Union when field.IsCSharpUnion && field.IsNullable:
                 w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(").Value(value).Raw(".Value)");
                 break;
-            case FieldKind.Union when field.IsNullable && !field.IsCSharpUnion:
+            case FieldKind.Union when (field.IsNullable || !field.RejectsNull) && !field.IsCSharpUnion:
                 w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(").Value(value).Raw(")");
                 break;
             case FieldKind.Union:
@@ -1646,7 +1647,7 @@ public sealed partial class AkkaSerializerGenerator
             case FieldKind.Object when IsNullableValueField(field):
                 w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(GetObjectMethodName(field.Mapping)).Raw("(").Value(value).Raw(".Value)");
                 break;
-            case FieldKind.Object when field.IsNullable:
+            case FieldKind.Object when (field.IsNullable || !field.RejectsNull) && IsReferenceLike(field):
                 w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(GetObjectMethodName(field.Mapping)).Raw("(").Value(value).Raw(")");
                 break;
             case FieldKind.Object:
@@ -1756,7 +1757,7 @@ public sealed partial class AkkaSerializerGenerator
             w.Raw("writer.WriteMapHeader(").Number(message.Fields.Length).Line(");");
             var alloc = new NameAlloc();
             foreach (var field in message.Fields)
-                GenerateWriteField(w, unionHelpers, field, alloc);
+                GenerateWriteField(w, unionHelpers, message, field, alloc);
         }
 
         w.BlankLine();
@@ -1824,10 +1825,9 @@ public sealed partial class AkkaSerializerGenerator
 
             foreach (var field in message.Fields.Where(IsRequired))
             {
-                var target = Local.ForField(field.Name);
                 w.Raw("if (!").Local(GetHasLocal(field));
-                if (IsReferenceLike(field))
-                    w.Raw(" || ").Local(target).Raw(" is null");
+                // Only a missing key is an error: a key that holds nil reads as null, and so does a
+                // formatter result of null.
                 w.Line(")");
                 using (w.Indented())
                 {
@@ -2193,9 +2193,32 @@ public sealed partial class AkkaSerializerGenerator
         w.BlankLine();
     }
 
-    private static void GenerateWriteField(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, FieldInfo field, NameAlloc alloc)
+    /// <summary>
+    /// A reference member declared non-nullable (nullable context enabled) must not hold null. The check
+    /// is emitted only for those members, so nullable, oblivious and unknown-nullability members pay
+    /// nothing. A member backed by a hand-written formatter owns its own representation.
+    /// </summary>
+    private static void EmitRejectNull(CodeWriter w, MessageInfo message, FieldInfo field, ValueExpr value)
+    {
+        if (!field.RejectsNull || field.Mapping.Kind == FieldKind.Formatted || field.Formatter is not null)
+            return;
+
+        w.Raw("if (").Value(value).Line(" is null)");
+        using (w.Indented())
+        {
+            var memberType = field.TypeFullName.StartsWith("global::", StringComparison.Ordinal) ? field.TypeFullName.Substring(8) : field.TypeFullName;
+            w.Raw("throw new global::System.Runtime.Serialization.SerializationException(\"Field [")
+                .LiteralText(field.Name).Raw("] on [").LiteralText(message.FullyQualifiedName)
+                .Raw("] is null but is not declared nullable. Declare it ").LiteralText(memberType)
+                .Line("? if null is a valid value (for example, if older data can contain null here).\");");
+        }
+    }
+
+    private static void GenerateWriteField(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, MessageInfo message, FieldInfo field, NameAlloc alloc)
     {
         var value = ValueExpr.GeneratorOwned("message").Member(field.Name);
+        EmitRejectNull(w, message, field, value);
+
         w.Raw("writer.Write(").Number(field.Index).Line(");");
         if (field.IsOption)
         {
@@ -2281,7 +2304,7 @@ public sealed partial class AkkaSerializerGenerator
                 // (GenerateWriteField's IsNullableValueField branch), so no further null-check is
                 // possible (or needed) here -- only a genuinely nullable REFERENCE nested type
                 // needs the runtime "is null" guard.
-                if (field.IsNullable && IsReferenceLike(field))
+                if ((field.IsNullable || !field.RejectsNull) && IsReferenceLike(field))
                 {
                     w.Raw("if (").Value(value).Line(" is null)");
                     using (w.Indented())
@@ -2315,7 +2338,7 @@ public sealed partial class AkkaSerializerGenerator
                 // base), so only the nullable-reference guard is needed here. A C# union is a struct:
                 // its helper writes nil for default(TUnion) itself, and GenerateWriteField already
                 // unwrapped a Nullable<TUnion>.
-                if (field.IsNullable && !field.IsCSharpUnion)
+                if ((field.IsNullable || !field.RejectsNull) && !field.IsCSharpUnion)
                 {
                     w.Raw("if (").Value(value).Line(" is null)");
                     using (w.Indented())
@@ -2363,8 +2386,8 @@ public sealed partial class AkkaSerializerGenerator
 
         // Collection fields own their MessagePack nil handling end-to-end (EmitReadCollectionBody
         // does its own TryReadNil), so they are read directly regardless of the field's nullability:
-        // a nil-on-the-wire assigns null, and the post-loop required-field guard rejects a null in a
-        // non-nullable collection slot exactly as it does for any other non-nullable reference field.
+        // a nil-on-the-wire assigns null, and a required collection accepts that null like any other
+        // required reference-like field; only a missing key fails the post-loop guard.
         if (IsCollectionKind(field.Mapping.Kind))
         {
             GenerateReadFieldValue(w, unionHelpers, field, target, alloc);
@@ -2387,7 +2410,13 @@ public sealed partial class AkkaSerializerGenerator
             || (field.Mapping.Kind == FieldKind.Object && IsReferenceLike(field))
             || (field.Mapping.Kind == FieldKind.Formatted && IsReferenceLike(field));
 
-        if (isNullableReferenceLikeSlot && field.IsNullable)
+        // A required slot accepts nil too, because stored bytes cannot be repaired. Strings, byte arrays,
+        // collections and object payloads write nil for a null, and a null IActorRef is stored as "" and
+        // reads back as null. A null nested message or union throws on the sender, so a nil there comes from
+        // another writer or from a field that used to be nullable.
+        // A required FORMATTED slot is the exception: the generator owns nil only for nullable fields, so
+        // there the nil may be the formatter's own encoding of a real value.
+        if (isNullableReferenceLikeSlot && (field.IsNullable || field.Mapping.Kind != FieldKind.Formatted))
         {
             w.Line("if (reader.TryReadNil())");
             using (w.Indented())
@@ -3096,26 +3125,14 @@ public sealed partial class AkkaSerializerGenerator
 
         if (mapping.Kind == FieldKind.EnvelopePayload)
         {
-            // Mirrors the field-level FieldKind.EnvelopePayload case in GenerateReadFieldValue/
-            // GenerateReadField: a nullable element pre-checks nil itself and assigns null directly,
-            // never calling the generic ReadEnvelopePayload<TPayload> helper for a nil payload --
-            // "null is TPayload" always fails the runtime pattern match (even for TPayload == object),
-            // so routing a nullable element's nil through the generic helper would throw instead of
-            // producing null. A non-nullable element skips the pre-check and calls the helper
-            // directly; if the wire unexpectedly holds nil there, the same "not assignable" exception
-            // is exactly the desired failure for a slot that promised never to be null.
-            if (mapping.IsNullable)
-            {
-                w.Line("if (reader.TryReadNil())");
-                using (w.Indented())
-                    w.Local(resultVar).Line(" = null;");
-                w.Line("else");
-                using (w.Indented())
-                    w.Local(resultVar).Raw(" = ReadEnvelopePayload<").Type(TypeName.Global(mapping.DeclaredTypeName)).Line(">(ref reader);");
-                return;
-            }
-
-            w.Local(resultVar).Raw(" = ReadEnvelopePayload<").Type(TypeName.Global(mapping.DeclaredTypeName)).Line(">(ref reader);");
+            // Nil is checked first, like for every other reference element: ReadEnvelopePayload<TPayload>
+            // rejects a null payload even for TPayload == object, because "null is TPayload" is never true.
+            w.Line("if (reader.TryReadNil())");
+            using (w.Indented())
+                w.Local(resultVar).Line(" = null;");
+            w.Line("else");
+            using (w.Indented())
+                w.Local(resultVar).Raw(" = ReadEnvelopePayload<").Type(TypeName.Global(mapping.DeclaredTypeName)).Line(">(ref reader);");
             return;
         }
 

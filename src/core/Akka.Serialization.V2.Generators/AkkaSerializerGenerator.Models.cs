@@ -1386,7 +1386,7 @@ public sealed partial class AkkaSerializerGenerator
 
     internal sealed class FieldInfo : IEquatable<FieldInfo>
     {
-        public FieldInfo(int index, string name, string typeFullName, TypeMapping mapping, bool isNullable, FormatterInfo? formatter = null, ImmutableArray<UnionMemberInfo> unionMembers = default, bool isDiscoveredUnion = false, string optionTypeFullName = "")
+        public FieldInfo(int index, string name, string typeFullName, TypeMapping mapping, bool isNullable, FormatterInfo? formatter = null, ImmutableArray<UnionMemberInfo> unionMembers = default, bool isDiscoveredUnion = false, string optionTypeFullName = "", bool rejectsNull = false)
         {
             Index = index;
             Name = name;
@@ -1397,6 +1397,7 @@ public sealed partial class AkkaSerializerGenerator
             UnionMembers = unionMembers.IsDefault ? ImmutableArray<UnionMemberInfo>.Empty : unionMembers;
             IsDiscoveredUnion = isDiscoveredUnion;
             OptionTypeFullName = optionTypeFullName;
+            RejectsNull = rejectsNull;
         }
 
         /// <summary>
@@ -1436,6 +1437,13 @@ public sealed partial class AkkaSerializerGenerator
         public string TypeFullName { get; }
         public TypeMapping Mapping { get; }
         public bool IsNullable { get; }
+
+        /// <summary>
+        /// True when the member is a reference type declared non-nullable in an enabled nullable context
+        /// (Roslyn <c>NotAnnotated</c>): a null value is rejected on write. Nullable-oblivious members,
+        /// type parameters and everything whose nullability is unknown are false and write nil.
+        /// </summary>
+        public bool RejectsNull { get; }
         public FormatterInfo? Formatter { get; }
 
         /// <summary>
@@ -1457,7 +1465,7 @@ public sealed partial class AkkaSerializerGenerator
         /// </summary>
         public FieldInfo AsOptionInner()
         {
-            return new FieldInfo(Index, Name, TypeFullName, Mapping, false, Formatter, UnionMembers, IsDiscoveredUnion);
+            return new FieldInfo(Index, Name, TypeFullName, Mapping, false, Formatter, UnionMembers, IsDiscoveredUnion, rejectsNull: true);
         }
 
         /// <summary>Declared members for a <see cref="FieldKind.Union"/> field; empty otherwise.</summary>
@@ -1494,12 +1502,12 @@ public sealed partial class AkkaSerializerGenerator
         /// </summary>
         public FieldInfo WithMapping(TypeMapping mapping)
         {
-            return new FieldInfo(Index, Name, TypeFullName, mapping, IsNullable, Formatter, UnionMembers, IsDiscoveredUnion, OptionTypeFullName);
+            return new FieldInfo(Index, Name, TypeFullName, mapping, IsNullable, Formatter, UnionMembers, IsDiscoveredUnion, OptionTypeFullName, RejectsNull);
         }
 
         public FieldInfo WithFormatter(TypeMapping mapping, FormatterInfo formatter)
         {
-            return new FieldInfo(Index, Name, TypeFullName, mapping, IsNullable, formatter, UnionMembers, IsDiscoveredUnion, OptionTypeFullName);
+            return new FieldInfo(Index, Name, TypeFullName, mapping, IsNullable, formatter, UnionMembers, IsDiscoveredUnion, OptionTypeFullName, RejectsNull);
         }
 
         /// <summary>
@@ -1514,7 +1522,7 @@ public sealed partial class AkkaSerializerGenerator
         /// </remarks>
         public FieldInfo WithUnion(ImmutableArray<UnionMemberInfo> unionMembers, bool isDiscovered = false)
         {
-            return new FieldInfo(Index, Name, TypeFullName, new TypeMapping(FieldKind.Union, Mapping.Key), IsNullable, Formatter, unionMembers, isDiscoveredUnion: isDiscovered, optionTypeFullName: OptionTypeFullName);
+            return new FieldInfo(Index, Name, TypeFullName, new TypeMapping(FieldKind.Union, Mapping.Key), IsNullable, Formatter, unionMembers, isDiscoveredUnion: isDiscovered, optionTypeFullName: OptionTypeFullName, rejectsNull: RejectsNull);
         }
 
         public bool Equals(FieldInfo? other)
@@ -1530,6 +1538,7 @@ public sealed partial class AkkaSerializerGenerator
                 && string.Equals(TypeFullName, other.TypeFullName, StringComparison.Ordinal)
                 && Mapping.Equals(other.Mapping)
                 && IsNullable == other.IsNullable
+                && RejectsNull == other.RejectsNull
                 && IsDiscoveredUnion == other.IsDiscoveredUnion
                 && string.Equals(OptionTypeFullName, other.OptionTypeFullName, StringComparison.Ordinal)
                 && Equals(Formatter, other.Formatter)
@@ -1546,6 +1555,7 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, TypeFullName);
             hash = ValueEquality.Combine(hash, Mapping.GetHashCode());
             hash = ValueEquality.Combine(hash, IsNullable);
+            hash = ValueEquality.Combine(hash, RejectsNull);
             hash = ValueEquality.Combine(hash, IsDiscoveredUnion);
             hash = ValueEquality.Combine(hash, OptionTypeFullName);
             hash = ValueEquality.Combine(hash, Formatter?.GetHashCode() ?? 0);

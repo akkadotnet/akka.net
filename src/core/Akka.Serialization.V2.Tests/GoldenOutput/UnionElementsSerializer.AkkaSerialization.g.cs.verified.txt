@@ -138,11 +138,15 @@ public sealed partial class UnionElementsSerializer
         checked
         {
             var size = SizeOfMapHeader(5);
+            if (message.Shape is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Shape] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it UnionElementsGolden.IShape? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             var shapeSize = SizeOfUnion_IShape(message.Shape);
             if (shapeSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += shapeSize;
+            if (message.ShapeArray is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [ShapeArray] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it UnionElementsGolden.IShape[]? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(2);
             int __size0;
             if (message.ShapeArray is null)
@@ -179,6 +183,8 @@ public sealed partial class UnionElementsSerializer
                 }
             }
             size += __size3;
+            if (message.ShapesByName is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [ShapesByName] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<string, global::UnionElementsGolden.IShape>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(4);
             int __size6;
             if (message.ShapesByName is null)
@@ -198,6 +204,8 @@ public sealed partial class UnionElementsSerializer
                 }
             }
             size += __size6;
+            if (message.AnimalGroups is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [AnimalGroups] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it System.Collections.Generic.IReadOnlyList<global::System.Collections.Generic.List<global::UnionElementsGolden.Animal>>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(5);
             int __size9;
             if (message.AnimalGroups is null)
@@ -236,8 +244,12 @@ public sealed partial class UnionElementsSerializer
     private void WriteElements_52d99115c68db512(ref global::MessagePack.MessagePackWriter writer, global::UnionElementsGolden.Elements message)
     {
         writer.WriteMapHeader(5);
+        if (message.Shape is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Shape] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it UnionElementsGolden.IShape? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         WriteUnion_IShape(ref writer, message.Shape);
+        if (message.ShapeArray is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [ShapeArray] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it UnionElementsGolden.IShape[]? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(2);
         if (message.ShapeArray is null)
         {
@@ -270,6 +282,8 @@ public sealed partial class UnionElementsSerializer
                     WriteUnion_Animal(ref writer, __item1);
             }
         }
+        if (message.ShapesByName is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [ShapesByName] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<string, global::UnionElementsGolden.IShape>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(4);
         if (message.ShapesByName is null)
         {
@@ -287,6 +301,8 @@ public sealed partial class UnionElementsSerializer
                     WriteUnion_IShape(ref writer, __kvp2.Value);
             }
         }
+        if (message.AnimalGroups is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [AnimalGroups] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it System.Collections.Generic.IReadOnlyList<global::System.Collections.Generic.List<global::UnionElementsGolden.Animal>>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(5);
         if (message.AnimalGroups is null)
         {
@@ -335,7 +351,10 @@ public sealed partial class UnionElementsSerializer
             switch (__fieldId)
             {
                 case 1:
-                    shape = ReadUnion_IShape(ref reader);
+                    if (reader.TryReadNil())
+                        shape = null;
+                    else
+                        shape = ReadUnion_IShape(ref reader);
                     __hasShape = true;
                     break;
                 case 2:
@@ -449,15 +468,15 @@ public sealed partial class UnionElementsSerializer
             }
         }
 
-        if (!__hasShape || shape is null)
+        if (!__hasShape)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Shape] with index [1] while deserializing [global::UnionElementsGolden.Elements].");
-        if (!__hasShapeArray || shapeArray is null)
+        if (!__hasShapeArray)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [ShapeArray] with index [2] while deserializing [global::UnionElementsGolden.Elements].");
         if (!__hasAnimals)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Animals] with index [3] while deserializing [global::UnionElementsGolden.Elements].");
-        if (!__hasShapesByName || shapesByName is null)
+        if (!__hasShapesByName)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [ShapesByName] with index [4] while deserializing [global::UnionElementsGolden.Elements].");
-        if (!__hasAnimalGroups || animalGroups is null)
+        if (!__hasAnimalGroups)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [AnimalGroups] with index [5] while deserializing [global::UnionElementsGolden.Elements].");
         return new global::UnionElementsGolden.Elements(Shape: shape!, ShapeArray: shapeArray!, Animals: animals, ShapesByName: shapesByName!, AnimalGroups: animalGroups!);
     }
@@ -553,6 +572,8 @@ public sealed partial class UnionElementsSerializer
         checked
         {
             var size = SizeOfMapHeader(1);
+            if (message.Name is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Name] on [global::UnionElementsGolden.Dog] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             size += SizeOfString(message.Name);
             return size;
@@ -562,6 +583,8 @@ public sealed partial class UnionElementsSerializer
     private void WriteDog_58f58c4c56a59ae6(ref global::MessagePack.MessagePackWriter writer, global::UnionElementsGolden.Dog message)
     {
         writer.WriteMapHeader(1);
+        if (message.Name is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Name] on [global::UnionElementsGolden.Dog] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.Name);
     }
@@ -586,7 +609,7 @@ public sealed partial class UnionElementsSerializer
             }
         }
 
-        if (!__hasName || name is null)
+        if (!__hasName)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Name] with index [1] while deserializing [global::UnionElementsGolden.Dog].");
         return new global::UnionElementsGolden.Dog(Name: name!);
     }

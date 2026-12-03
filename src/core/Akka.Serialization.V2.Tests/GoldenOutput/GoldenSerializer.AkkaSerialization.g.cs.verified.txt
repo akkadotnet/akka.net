@@ -441,8 +441,12 @@ public sealed partial class GoldenSerializer
         checked
         {
             var size = SizeOfMapHeader(19);
+            if (message.Name is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Name] on [global::GoldenSample.ScalarMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             size += SizeOfString(message.Name);
+            if (message.Event is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Event] on [global::GoldenSample.ScalarMessage] is null but is not declared nullable. Declare it byte[]? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(2);
             size += SizeOfBytes(message.Event);
             size += SizeOfInt32(3);
@@ -461,6 +465,8 @@ public sealed partial class GoldenSerializer
             size += SizeOfDateTime(message.CreatedAt);
             size += SizeOfInt32(10);
             size += SizeOfDateTimeOffset(message.UpdatedAt);
+            if (message.Sender is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Sender] on [global::GoldenSample.ScalarMessage] is null but is not declared nullable. Declare it Akka.Actor.IActorRef? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(11);
             size += SizeOfActorRef(message.Sender);
             size += SizeOfInt32(12);
@@ -475,8 +481,12 @@ public sealed partial class GoldenSerializer
             size += message.MaybeColor is null ? SizeOfNil() : SizeOfEnum((int)message.MaybeColor.Value);
             size += SizeOfInt32(17);
             size += SizeOfString(message.MaybeName);
+            if (message.Foo is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Foo] on [global::GoldenSample.ScalarMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(18);
             size += SizeOfString(message.Foo);
+            if (message.HasFoo is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [HasFoo] on [global::GoldenSample.ScalarMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(19);
             size += SizeOfString(message.HasFoo);
             return size;
@@ -486,8 +496,12 @@ public sealed partial class GoldenSerializer
     private void WriteScalarMessage_0cff499cdb0b31ce(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.ScalarMessage message)
     {
         writer.WriteMapHeader(19);
+        if (message.Name is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Name] on [global::GoldenSample.ScalarMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.Name);
+        if (message.Event is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Event] on [global::GoldenSample.ScalarMessage] is null but is not declared nullable. Declare it byte[]? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(2);
         writer.Write(message.Event);
         writer.Write(3);
@@ -506,6 +520,8 @@ public sealed partial class GoldenSerializer
         WriteDateTime(ref writer, message.CreatedAt);
         writer.Write(10);
         WriteDateTimeOffset(ref writer, message.UpdatedAt);
+        if (message.Sender is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Sender] on [global::GoldenSample.ScalarMessage] is null but is not declared nullable. Declare it Akka.Actor.IActorRef? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(11);
         WriteActorRef(ref writer, message.Sender);
         writer.Write(12);
@@ -529,8 +545,12 @@ public sealed partial class GoldenSerializer
             writer.Write((int)message.MaybeColor.Value);
         writer.Write(17);
         writer.Write(message.MaybeName);
+        if (message.Foo is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Foo] on [global::GoldenSample.ScalarMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(18);
         writer.Write(message.Foo);
+        if (message.HasFoo is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [HasFoo] on [global::GoldenSample.ScalarMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(19);
         writer.Write(message.HasFoo);
     }
@@ -665,9 +685,9 @@ public sealed partial class GoldenSerializer
             }
         }
 
-        if (!__hasName || name is null)
+        if (!__hasName)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Name] with index [1] while deserializing [global::GoldenSample.ScalarMessage].");
-        if (!__hasEvent || @event is null)
+        if (!__hasEvent)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Event] with index [2] while deserializing [global::GoldenSample.ScalarMessage].");
         if (!__hasLock)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Lock] with index [3] while deserializing [global::GoldenSample.ScalarMessage].");
@@ -685,15 +705,15 @@ public sealed partial class GoldenSerializer
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [CreatedAt] with index [9] while deserializing [global::GoldenSample.ScalarMessage].");
         if (!__hasUpdatedAt)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [UpdatedAt] with index [10] while deserializing [global::GoldenSample.ScalarMessage].");
-        if (!__hasSender || sender is null)
+        if (!__hasSender)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Sender] with index [11] while deserializing [global::GoldenSample.ScalarMessage].");
         if (!__hasColor)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Color] with index [12] while deserializing [global::GoldenSample.ScalarMessage].");
         if (!__hasPriority)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Priority] with index [13] while deserializing [global::GoldenSample.ScalarMessage].");
-        if (!__hasFoo || foo is null)
+        if (!__hasFoo)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Foo] with index [18] while deserializing [global::GoldenSample.ScalarMessage].");
-        if (!__hasHasFoo || hasFoo is null)
+        if (!__hasHasFoo)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [HasFoo] with index [19] while deserializing [global::GoldenSample.ScalarMessage].");
         return new global::GoldenSample.ScalarMessage(Name: name!, Event: @event!, Lock: @lock, Params: @params, FieldCount: fieldCount, EntryIndex: entryIndex, Amount: amount, Id: id, CreatedAt: createdAt, UpdatedAt: updatedAt, Sender: sender!, Color: color, Priority: priority, MaybeCount: maybeCount, MaybeId: maybeId, MaybeColor: maybeColor, MaybeName: maybeName, Foo: foo!, HasFoo: hasFoo!);
     }
@@ -703,6 +723,8 @@ public sealed partial class GoldenSerializer
         checked
         {
             var size = SizeOfMapHeader(21);
+            if (message.Codes is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Codes] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it int[]? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             int __size0;
             if (message.Codes is null)
@@ -718,6 +740,8 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size0;
+            if (message.Names is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Names] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<string>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(2);
             int __size2;
             if (message.Names is null)
@@ -733,6 +757,8 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size2;
+            if (message.Samples is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Samples] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.IReadOnlyList<double>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(3);
             int __size4;
             if (message.Samples is null)
@@ -766,6 +792,8 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size4;
+            if (message.Ids is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Ids] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.IReadOnlyCollection<global::System.Guid>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(4);
             int __size11;
             if (message.Ids is null)
@@ -781,6 +809,8 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size11;
+            if (message.Tags is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Tags] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<string, string>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(5);
             int __size13;
             if (message.Tags is null)
@@ -797,6 +827,8 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size13;
+            if (message.ReadingsById is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [ReadingsById] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.IReadOnlyDictionary<int, global::GoldenSample.Reading>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(6);
             int __size15;
             if (message.ReadingsById is null)
@@ -831,6 +863,8 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size18;
+            if (message.Readings is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Readings] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Immutable.ImmutableList<global::GoldenSample.Reading>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(8);
             int __size20;
             if (message.Readings is null)
@@ -849,6 +883,8 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size20;
+            if (message.Labels is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Labels] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Immutable.ImmutableHashSet<string>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(9);
             int __size23;
             if (message.Labels is null)
@@ -864,6 +900,8 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size23;
+            if (message.Counters is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Counters] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Immutable.ImmutableDictionary<string, long>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(10);
             int __size25;
             if (message.Counters is null)
@@ -922,6 +960,8 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size31;
+            if (message.Matrix is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Matrix] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::System.Collections.Generic.List<int>>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(13);
             int __size33;
             if (message.Matrix is null)
@@ -950,6 +990,8 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size33;
+            if (message.History is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [History] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<string, global::System.Collections.Generic.List<global::GoldenSample.Reading>>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(14);
             int __size37;
             if (message.History is null)
@@ -982,6 +1024,8 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size37;
+            if (message.SparseReadings is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [SparseReadings] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::GoldenSample.Reading>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(15);
             int __size42;
             if (message.SparseReadings is null)
@@ -1000,6 +1044,8 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size42;
+            if (message.Track is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Track] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::GoldenSample.GeoPoint>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(16);
             int __size45;
             if (message.Track is null)
@@ -1018,6 +1064,8 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size45;
+            if (message.SparseTrack is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [SparseTrack] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::GoldenSample.GeoPoint?>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(17);
             int __size48;
             if (message.SparseTrack is null)
@@ -1036,6 +1084,8 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size48;
+            if (message.SparseCodes is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [SparseCodes] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<int?>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(18);
             int __size51;
             if (message.SparseCodes is null)
@@ -1051,6 +1101,8 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size51;
+            if (message.SparseNames is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [SparseNames] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<string>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(19);
             int __size53;
             if (message.SparseNames is null)
@@ -1066,6 +1118,8 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size53;
+            if (message.Jagged is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Jagged] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it int[][]? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(20);
             int __size55;
             if (message.Jagged is null)
@@ -1094,6 +1148,8 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size55;
+            if (message.Palette is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Palette] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::GoldenSample.Color>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(21);
             int __size59;
             if (message.Palette is null)
@@ -1116,6 +1172,8 @@ public sealed partial class GoldenSerializer
     private void WriteCollectionMessage_c8218f1253c00ea2(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.CollectionMessage message)
     {
         writer.WriteMapHeader(21);
+        if (message.Codes is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Codes] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it int[]? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         if (message.Codes is null)
         {
@@ -1129,6 +1187,8 @@ public sealed partial class GoldenSerializer
                 writer.Write(__item0);
             }
         }
+        if (message.Names is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Names] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<string>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(2);
         if (message.Names is null)
         {
@@ -1142,6 +1202,8 @@ public sealed partial class GoldenSerializer
                 writer.Write(__item1);
             }
         }
+        if (message.Samples is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Samples] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.IReadOnlyList<double>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(3);
         if (message.Samples is null)
         {
@@ -1173,6 +1235,8 @@ public sealed partial class GoldenSerializer
                 }
             }
         }
+        if (message.Ids is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Ids] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.IReadOnlyCollection<global::System.Guid>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(4);
         if (message.Ids is null)
         {
@@ -1186,6 +1250,8 @@ public sealed partial class GoldenSerializer
                 WriteGuid(ref writer, __item8);
             }
         }
+        if (message.Tags is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Tags] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<string, string>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(5);
         if (message.Tags is null)
         {
@@ -1200,6 +1266,8 @@ public sealed partial class GoldenSerializer
                 writer.Write(__kvp9.Value);
             }
         }
+        if (message.ReadingsById is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [ReadingsById] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.IReadOnlyDictionary<int, global::GoldenSample.Reading>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(6);
         if (message.ReadingsById is null)
         {
@@ -1230,6 +1298,8 @@ public sealed partial class GoldenSerializer
                 writer.Write(__item11);
             }
         }
+        if (message.Readings is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Readings] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Immutable.ImmutableList<global::GoldenSample.Reading>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(8);
         if (message.Readings is null)
         {
@@ -1246,6 +1316,8 @@ public sealed partial class GoldenSerializer
                     WriteReading_bc591f9c394af069(ref writer, __item12);
             }
         }
+        if (message.Labels is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Labels] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Immutable.ImmutableHashSet<string>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(9);
         if (message.Labels is null)
         {
@@ -1259,6 +1331,8 @@ public sealed partial class GoldenSerializer
                 writer.Write(__item13);
             }
         }
+        if (message.Counters is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Counters] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Immutable.ImmutableDictionary<string, long>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(10);
         if (message.Counters is null)
         {
@@ -1302,6 +1376,8 @@ public sealed partial class GoldenSerializer
                 writer.Write(__item16);
             }
         }
+        if (message.Matrix is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Matrix] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::System.Collections.Generic.List<int>>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(13);
         if (message.Matrix is null)
         {
@@ -1326,6 +1402,8 @@ public sealed partial class GoldenSerializer
                 }
             }
         }
+        if (message.History is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [History] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<string, global::System.Collections.Generic.List<global::GoldenSample.Reading>>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(14);
         if (message.History is null)
         {
@@ -1354,6 +1432,8 @@ public sealed partial class GoldenSerializer
                 }
             }
         }
+        if (message.SparseReadings is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [SparseReadings] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::GoldenSample.Reading>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(15);
         if (message.SparseReadings is null)
         {
@@ -1370,6 +1450,8 @@ public sealed partial class GoldenSerializer
                     WriteReading_bc591f9c394af069(ref writer, __item21);
             }
         }
+        if (message.Track is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Track] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::GoldenSample.GeoPoint>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(16);
         if (message.Track is null)
         {
@@ -1383,6 +1465,8 @@ public sealed partial class GoldenSerializer
                 WriteGeoPoint_dc8a89e835da1091(ref writer, __item22);
             }
         }
+        if (message.SparseTrack is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [SparseTrack] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::GoldenSample.GeoPoint?>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(17);
         if (message.SparseTrack is null)
         {
@@ -1399,6 +1483,8 @@ public sealed partial class GoldenSerializer
                     WriteGeoPoint_dc8a89e835da1091(ref writer, __item23.Value);
             }
         }
+        if (message.SparseCodes is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [SparseCodes] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<int?>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(18);
         if (message.SparseCodes is null)
         {
@@ -1415,6 +1501,8 @@ public sealed partial class GoldenSerializer
                     writer.Write(__item24.Value);
             }
         }
+        if (message.SparseNames is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [SparseNames] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<string>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(19);
         if (message.SparseNames is null)
         {
@@ -1428,6 +1516,8 @@ public sealed partial class GoldenSerializer
                 writer.Write(__item25);
             }
         }
+        if (message.Jagged is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Jagged] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it int[][]? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(20);
         if (message.Jagged is null)
         {
@@ -1452,6 +1542,8 @@ public sealed partial class GoldenSerializer
                 }
             }
         }
+        if (message.Palette is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Palette] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::GoldenSample.Color>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(21);
         if (message.Palette is null)
         {
@@ -1989,43 +2081,43 @@ public sealed partial class GoldenSerializer
             }
         }
 
-        if (!__hasCodes || codes is null)
+        if (!__hasCodes)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Codes] with index [1] while deserializing [global::GoldenSample.CollectionMessage].");
-        if (!__hasNames || names is null)
+        if (!__hasNames)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Names] with index [2] while deserializing [global::GoldenSample.CollectionMessage].");
-        if (!__hasSamples || samples is null)
+        if (!__hasSamples)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Samples] with index [3] while deserializing [global::GoldenSample.CollectionMessage].");
-        if (!__hasIds || ids is null)
+        if (!__hasIds)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Ids] with index [4] while deserializing [global::GoldenSample.CollectionMessage].");
-        if (!__hasTags || tags is null)
+        if (!__hasTags)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Tags] with index [5] while deserializing [global::GoldenSample.CollectionMessage].");
-        if (!__hasReadingsById || readingsById is null)
+        if (!__hasReadingsById)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [ReadingsById] with index [6] while deserializing [global::GoldenSample.CollectionMessage].");
         if (!__hasPoints)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Points] with index [7] while deserializing [global::GoldenSample.CollectionMessage].");
-        if (!__hasReadings || readings is null)
+        if (!__hasReadings)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Readings] with index [8] while deserializing [global::GoldenSample.CollectionMessage].");
-        if (!__hasLabels || labels is null)
+        if (!__hasLabels)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Labels] with index [9] while deserializing [global::GoldenSample.CollectionMessage].");
-        if (!__hasCounters || counters is null)
+        if (!__hasCounters)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Counters] with index [10] while deserializing [global::GoldenSample.CollectionMessage].");
-        if (!__hasMatrix || matrix is null)
+        if (!__hasMatrix)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Matrix] with index [13] while deserializing [global::GoldenSample.CollectionMessage].");
-        if (!__hasHistory || history is null)
+        if (!__hasHistory)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [History] with index [14] while deserializing [global::GoldenSample.CollectionMessage].");
-        if (!__hasSparseReadings || sparseReadings is null)
+        if (!__hasSparseReadings)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [SparseReadings] with index [15] while deserializing [global::GoldenSample.CollectionMessage].");
-        if (!__hasTrack || track is null)
+        if (!__hasTrack)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Track] with index [16] while deserializing [global::GoldenSample.CollectionMessage].");
-        if (!__hasSparseTrack || sparseTrack is null)
+        if (!__hasSparseTrack)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [SparseTrack] with index [17] while deserializing [global::GoldenSample.CollectionMessage].");
-        if (!__hasSparseCodes || sparseCodes is null)
+        if (!__hasSparseCodes)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [SparseCodes] with index [18] while deserializing [global::GoldenSample.CollectionMessage].");
-        if (!__hasSparseNames || sparseNames is null)
+        if (!__hasSparseNames)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [SparseNames] with index [19] while deserializing [global::GoldenSample.CollectionMessage].");
-        if (!__hasJagged || jagged is null)
+        if (!__hasJagged)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Jagged] with index [20] while deserializing [global::GoldenSample.CollectionMessage].");
-        if (!__hasPalette || palette is null)
+        if (!__hasPalette)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Palette] with index [21] while deserializing [global::GoldenSample.CollectionMessage].");
         return new global::GoldenSample.CollectionMessage(Codes: codes!, Names: names!, Samples: samples!, Ids: ids!, Tags: tags!, ReadingsById: readingsById!, Points: points, Readings: readings!, Labels: labels!, Counters: counters!, MaybeTrack: maybeTrack, MaybeNumbers: maybeNumbers, Matrix: matrix!, History: history!, SparseReadings: sparseReadings!, Track: track!, SparseTrack: sparseTrack!, SparseCodes: sparseCodes!, SparseNames: sparseNames!, Jagged: jagged!, Palette: palette!);
     }
@@ -2035,6 +2127,8 @@ public sealed partial class GoldenSerializer
         checked
         {
             var size = SizeOfMapHeader(2);
+            if (message.Event is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Event] on [global::GoldenSample.UnionMessage] is null but is not declared nullable. Declare it GoldenSample.IOrderEvent? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             var @eventSize = SizeOfUnion_IOrderEvent(message.Event);
             if (@eventSize < 0)
@@ -2052,6 +2146,8 @@ public sealed partial class GoldenSerializer
     private void WriteUnionMessage_f4c965afe72b140e(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.UnionMessage message)
     {
         writer.WriteMapHeader(2);
+        if (message.Event is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Event] on [global::GoldenSample.UnionMessage] is null but is not declared nullable. Declare it GoldenSample.IOrderEvent? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         WriteUnion_IOrderEvent(ref writer, message.Event);
         writer.Write(2);
@@ -2073,7 +2169,10 @@ public sealed partial class GoldenSerializer
             switch (__fieldId)
             {
                 case 1:
-                    @event = ReadUnion_IOrderEvent(ref reader);
+                    if (reader.TryReadNil())
+                        @event = null;
+                    else
+                        @event = ReadUnion_IOrderEvent(ref reader);
                     __hasEvent = true;
                     break;
                 case 2:
@@ -2088,7 +2187,7 @@ public sealed partial class GoldenSerializer
             }
         }
 
-        if (!__hasEvent || @event is null)
+        if (!__hasEvent)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Event] with index [1] while deserializing [global::GoldenSample.UnionMessage].");
         return new global::GoldenSample.UnionMessage(Event: @event!, MaybeEvent: maybeEvent);
     }
@@ -2098,8 +2197,12 @@ public sealed partial class GoldenSerializer
         checked
         {
             var size = SizeOfMapHeader(3);
+            if (message.CorrelationId is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [CorrelationId] on [global::GoldenSample.EnvelopeMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             size += SizeOfString(message.CorrelationId);
+            if (message.Payload is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Payload] on [global::GoldenSample.EnvelopeMessage] is null but is not declared nullable. Declare it object? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(2);
             var payloadSize = SizeOfEnvelopePayload(message.Payload);
             if (payloadSize < 0)
@@ -2117,8 +2220,12 @@ public sealed partial class GoldenSerializer
     private void WriteEnvelopeMessage_c3a85f5c62ed7533(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.EnvelopeMessage message)
     {
         writer.WriteMapHeader(3);
+        if (message.CorrelationId is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [CorrelationId] on [global::GoldenSample.EnvelopeMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.CorrelationId);
+        if (message.Payload is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Payload] on [global::GoldenSample.EnvelopeMessage] is null but is not declared nullable. Declare it object? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(2);
         WriteEnvelopePayload(ref writer, message.Payload);
         writer.Write(3);
@@ -2143,7 +2250,10 @@ public sealed partial class GoldenSerializer
                     __hasCorrelationId = true;
                     break;
                 case 2:
-                    payload = ReadEnvelopePayload<object>(ref reader);
+                    if (reader.TryReadNil())
+                        payload = null;
+                    else
+                        payload = ReadEnvelopePayload<object>(ref reader);
                     __hasPayload = true;
                     break;
                 case 3:
@@ -2158,9 +2268,9 @@ public sealed partial class GoldenSerializer
             }
         }
 
-        if (!__hasCorrelationId || correlationId is null)
+        if (!__hasCorrelationId)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [CorrelationId] with index [1] while deserializing [global::GoldenSample.EnvelopeMessage].");
-        if (!__hasPayload || payload is null)
+        if (!__hasPayload)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Payload] with index [2] while deserializing [global::GoldenSample.EnvelopeMessage].");
         return new global::GoldenSample.EnvelopeMessage(CorrelationId: correlationId!, Payload: payload!, MaybePayload: maybePayload);
     }
@@ -2170,6 +2280,8 @@ public sealed partial class GoldenSerializer
         checked
         {
             var size = SizeOfMapHeader(1);
+            if (message.Items is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Items] on [global::GoldenSample.EnvelopeListMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<object>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             int __size0;
             if (message.Items is null)
@@ -2195,6 +2307,8 @@ public sealed partial class GoldenSerializer
     private void WriteEnvelopeListMessage_a37cb1020f361af1(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.EnvelopeListMessage message)
     {
         writer.WriteMapHeader(1);
+        if (message.Items is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Items] on [global::GoldenSample.EnvelopeListMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<object>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         if (message.Items is null)
         {
@@ -2232,7 +2346,10 @@ public sealed partial class GoldenSerializer
                         for (var __i2 = 0; __i2 < __len0; __i2++)
                         {
                             object? __item3;
-                            __item3 = ReadEnvelopePayload<object>(ref reader);
+                            if (reader.TryReadNil())
+                                __item3 = null;
+                            else
+                                __item3 = ReadEnvelopePayload<object>(ref reader);
                             __col1.Add(__item3!);
                         }
                         items = __col1;
@@ -2245,7 +2362,7 @@ public sealed partial class GoldenSerializer
             }
         }
 
-        if (!__hasItems || items is null)
+        if (!__hasItems)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Items] with index [1] while deserializing [global::GoldenSample.EnvelopeListMessage].");
         return new global::GoldenSample.EnvelopeListMessage(Items: items!);
     }
@@ -2255,10 +2372,14 @@ public sealed partial class GoldenSerializer
         checked
         {
             var size = SizeOfMapHeader(5);
+            if (message.Id is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::GoldenSample.HybridMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             size += SizeOfString(message.Id);
             size += SizeOfInt32(2);
             size += SizeOfInt32(message.Count);
+            if (message.Event is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Event] on [global::GoldenSample.HybridMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(3);
             size += SizeOfString(message.Event);
             size += SizeOfInt32(4);
@@ -2275,10 +2396,14 @@ public sealed partial class GoldenSerializer
     private void WriteHybridMessage_0dae6980678443e5(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.HybridMessage message)
     {
         writer.WriteMapHeader(5);
+        if (message.Id is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::GoldenSample.HybridMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.Id);
         writer.Write(2);
         writer.Write(message.Count);
+        if (message.Event is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Event] on [global::GoldenSample.HybridMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(3);
         writer.Write(message.Event);
         writer.Write(4);
@@ -2329,11 +2454,11 @@ public sealed partial class GoldenSerializer
             }
         }
 
-        if (!__hasId || id is null)
+        if (!__hasId)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Id] with index [1] while deserializing [global::GoldenSample.HybridMessage].");
         if (!__hasCount)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Count] with index [2] while deserializing [global::GoldenSample.HybridMessage].");
-        if (!__hasEvent || @event is null)
+        if (!__hasEvent)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Event] with index [3] while deserializing [global::GoldenSample.HybridMessage].");
         if (!__hasOrigin)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Origin] with index [5] while deserializing [global::GoldenSample.HybridMessage].");
@@ -2345,6 +2470,8 @@ public sealed partial class GoldenSerializer
         checked
         {
             var size = SizeOfMapHeader(9);
+            if (message.Primary is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Primary] on [global::GoldenSample.NestedMessage] is null but is not declared nullable. Declare it GoldenSample.Reading? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             var primarySize = SizeOfReading_bc591f9c394af069(message.Primary);
             if (primarySize < 0)
@@ -2385,6 +2512,8 @@ public sealed partial class GoldenSerializer
             if (maybeTemperatureSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += maybeTemperatureSize;
+            if (message.WrappedCount is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [WrappedCount] on [global::GoldenSample.NestedMessage] is null but is not declared nullable. Declare it GoldenSample.Wrapper<int>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(9);
             var wrappedCountSize = SizeOfWrapperInt_8f156262e28f43c2(message.WrappedCount);
             if (wrappedCountSize < 0)
@@ -2397,6 +2526,8 @@ public sealed partial class GoldenSerializer
     private void WriteNestedMessage_875b410232607e0c(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.NestedMessage message)
     {
         writer.WriteMapHeader(9);
+        if (message.Primary is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Primary] on [global::GoldenSample.NestedMessage] is null but is not declared nullable. Declare it GoldenSample.Reading? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         WriteReading_bc591f9c394af069(ref writer, message.Primary);
         writer.Write(2);
@@ -2425,6 +2556,8 @@ public sealed partial class GoldenSerializer
             writer.WriteNil();
         else
             _akkaFormatter_GoldenSample_Temperature.Write(ref writer, message.MaybeTemperature.Value);
+        if (message.WrappedCount is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [WrappedCount] on [global::GoldenSample.NestedMessage] is null but is not declared nullable. Declare it GoldenSample.Wrapper<int>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(9);
         WriteWrapperInt_8f156262e28f43c2(ref writer, message.WrappedCount);
     }
@@ -2452,7 +2585,10 @@ public sealed partial class GoldenSerializer
             switch (__fieldId)
             {
                 case 1:
-                    primary = ReadReading_bc591f9c394af069(ref reader);
+                    if (reader.TryReadNil())
+                        primary = null;
+                    else
+                        primary = ReadReading_bc591f9c394af069(ref reader);
                     __hasPrimary = true;
                     break;
                 case 2:
@@ -2492,7 +2628,10 @@ public sealed partial class GoldenSerializer
                         maybeTemperature = _akkaFormatter_GoldenSample_Temperature.Read(ref reader);
                     break;
                 case 9:
-                    wrappedCount = ReadWrapperInt_8f156262e28f43c2(ref reader);
+                    if (reader.TryReadNil())
+                        wrappedCount = null;
+                    else
+                        wrappedCount = ReadWrapperInt_8f156262e28f43c2(ref reader);
                     __hasWrappedCount = true;
                     break;
                 default:
@@ -2501,15 +2640,15 @@ public sealed partial class GoldenSerializer
             }
         }
 
-        if (!__hasPrimary || primary is null)
+        if (!__hasPrimary)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Primary] with index [1] while deserializing [global::GoldenSample.NestedMessage].");
         if (!__hasLocation)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Location] with index [3] while deserializing [global::GoldenSample.NestedMessage].");
-        if (!__hasForeign || foreign is null)
+        if (!__hasForeign)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Foreign] with index [5] while deserializing [global::GoldenSample.NestedMessage].");
         if (!__hasTemperature)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Temperature] with index [7] while deserializing [global::GoldenSample.NestedMessage].");
-        if (!__hasWrappedCount || wrappedCount is null)
+        if (!__hasWrappedCount)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [WrappedCount] with index [9] while deserializing [global::GoldenSample.NestedMessage].");
         return new global::GoldenSample.NestedMessage(Primary: primary!, Secondary: secondary, Location: location, MaybeLocation: maybeLocation, Foreign: foreign!, MaybeForeign: maybeForeign, Temperature: temperature, MaybeTemperature: maybeTemperature, WrappedCount: wrappedCount!);
     }
@@ -2552,6 +2691,8 @@ public sealed partial class GoldenSerializer
             var size = SizeOfMapHeader(2);
             size += SizeOfInt32(1);
             size += SizeOfInt32(message.A);
+            if (message.B is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [B] on [global::GoldenSample.StructMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(2);
             size += SizeOfString(message.B);
             return size;
@@ -2563,6 +2704,8 @@ public sealed partial class GoldenSerializer
         writer.WriteMapHeader(2);
         writer.Write(1);
         writer.Write(message.A);
+        if (message.B is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [B] on [global::GoldenSample.StructMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(2);
         writer.Write(message.B);
     }
@@ -2595,7 +2738,7 @@ public sealed partial class GoldenSerializer
 
         if (!__hasA)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [A] with index [1] while deserializing [global::GoldenSample.StructMessage].");
-        if (!__hasB || b is null)
+        if (!__hasB)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [B] with index [2] while deserializing [global::GoldenSample.StructMessage].");
         return new global::GoldenSample.StructMessage(A: a, B: b!);
     }
@@ -2605,6 +2748,8 @@ public sealed partial class GoldenSerializer
         checked
         {
             var size = SizeOfMapHeader(1);
+            if (message.Text is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Text] on [global::GoldenSample.EscapedManifestMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             size += SizeOfString(message.Text);
             return size;
@@ -2614,6 +2759,8 @@ public sealed partial class GoldenSerializer
     private void WriteEscapedManifestMessage_caca4f1f93f7e5f3(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.EscapedManifestMessage message)
     {
         writer.WriteMapHeader(1);
+        if (message.Text is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Text] on [global::GoldenSample.EscapedManifestMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.Text);
     }
@@ -2638,7 +2785,7 @@ public sealed partial class GoldenSerializer
             }
         }
 
-        if (!__hasText || text is null)
+        if (!__hasText)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Text] with index [1] while deserializing [global::GoldenSample.EscapedManifestMessage].");
         return new global::GoldenSample.EscapedManifestMessage(Text: text!);
     }
@@ -2648,6 +2795,8 @@ public sealed partial class GoldenSerializer
         checked
         {
             var size = SizeOfMapHeader(2);
+            if (message.Id is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::GoldenSample.Wrapper<int>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             size += SizeOfString(message.Id);
             size += SizeOfInt32(2);
@@ -2659,6 +2808,8 @@ public sealed partial class GoldenSerializer
     private void WriteWrapperInt_8f156262e28f43c2(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.Wrapper<int> message)
     {
         writer.WriteMapHeader(2);
+        if (message.Id is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::GoldenSample.Wrapper<int>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.Id);
         writer.Write(2);
@@ -2691,7 +2842,7 @@ public sealed partial class GoldenSerializer
             }
         }
 
-        if (!__hasId || id is null)
+        if (!__hasId)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Id] with index [1] while deserializing [global::GoldenSample.Wrapper<int>].");
         if (!__hasPayload)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Payload] with index [2] while deserializing [global::GoldenSample.Wrapper<int>].");
@@ -2703,6 +2854,8 @@ public sealed partial class GoldenSerializer
         checked
         {
             var size = SizeOfMapHeader(2);
+            if (message.Id is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             size += SizeOfString(message.Id);
             size += SizeOfInt32(2);
@@ -2717,6 +2870,8 @@ public sealed partial class GoldenSerializer
     private void WriteWrapperGeoPoint_7bf1bee1797e06ad(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint> message)
     {
         writer.WriteMapHeader(2);
+        if (message.Id is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.Id);
         writer.Write(2);
@@ -2749,7 +2904,7 @@ public sealed partial class GoldenSerializer
             }
         }
 
-        if (!__hasId || id is null)
+        if (!__hasId)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Id] with index [1] while deserializing [global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint>].");
         if (!__hasPayload)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Payload] with index [2] while deserializing [global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint>].");
@@ -2761,10 +2916,12 @@ public sealed partial class GoldenSerializer
         checked
         {
             var size = SizeOfMapHeader(2);
+            if (message.Id is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             size += SizeOfString(message.Id);
             size += SizeOfInt32(2);
-            var payloadSize = SizeOfPairIntString_49e45acef9fbb2c2(message.Payload);
+            var payloadSize = message.Payload is null ? SizeOfNil() : SizeOfPairIntString_49e45acef9fbb2c2(message.Payload);
             if (payloadSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += payloadSize;
@@ -2775,10 +2932,15 @@ public sealed partial class GoldenSerializer
     private void WriteWrapperPairIntString_a9600d95fb2635e5(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>> message)
     {
         writer.WriteMapHeader(2);
+        if (message.Id is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.Id);
         writer.Write(2);
-        WritePairIntString_49e45acef9fbb2c2(ref writer, message.Payload);
+        if (message.Payload is null)
+            writer.WriteNil();
+        else
+            WritePairIntString_49e45acef9fbb2c2(ref writer, message.Payload);
     }
 
     private global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>> ReadWrapperPairIntString_a9600d95fb2635e5(ref global::MessagePack.MessagePackReader reader)
@@ -2798,7 +2960,10 @@ public sealed partial class GoldenSerializer
                     __hasId = true;
                     break;
                 case 2:
-                    payload = ReadPairIntString_49e45acef9fbb2c2(ref reader);
+                    if (reader.TryReadNil())
+                        payload = null;
+                    else
+                        payload = ReadPairIntString_49e45acef9fbb2c2(ref reader);
                     __hasPayload = true;
                     break;
                 default:
@@ -2807,9 +2972,9 @@ public sealed partial class GoldenSerializer
             }
         }
 
-        if (!__hasId || id is null)
+        if (!__hasId)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Id] with index [1] while deserializing [global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>>].");
-        if (!__hasPayload || payload is null)
+        if (!__hasPayload)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Payload] with index [2] while deserializing [global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>>].");
         return new global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>>(Id: id!, Payload: payload!);
     }
@@ -2864,7 +3029,7 @@ public sealed partial class GoldenSerializer
 
         if (!__hasFirst)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [First] with index [1] while deserializing [global::GoldenSample.Pair<int, string>].");
-        if (!__hasSecond || second is null)
+        if (!__hasSecond)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Second] with index [2] while deserializing [global::GoldenSample.Pair<int, string>].");
         return new global::GoldenSample.Pair<int, string>(First: first, Second: second!);
     }
@@ -2874,6 +3039,8 @@ public sealed partial class GoldenSerializer
         checked
         {
             var size = SizeOfMapHeader(2);
+            if (message.Sensor is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Sensor] on [global::GoldenSample.Reading] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             size += SizeOfString(message.Sensor);
             size += SizeOfInt32(2);
@@ -2885,6 +3052,8 @@ public sealed partial class GoldenSerializer
     private void WriteReading_bc591f9c394af069(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.Reading message)
     {
         writer.WriteMapHeader(2);
+        if (message.Sensor is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Sensor] on [global::GoldenSample.Reading] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.Sensor);
         writer.Write(2);
@@ -2917,7 +3086,7 @@ public sealed partial class GoldenSerializer
             }
         }
 
-        if (!__hasSensor || sensor is null)
+        if (!__hasSensor)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Sensor] with index [1] while deserializing [global::GoldenSample.Reading].");
         if (!__hasValue)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Value] with index [2] while deserializing [global::GoldenSample.Reading].");
@@ -2984,6 +3153,8 @@ public sealed partial class GoldenSerializer
         checked
         {
             var size = SizeOfMapHeader(1);
+            if (message.OrderId is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::GoldenSample.OrderPlaced] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             size += SizeOfString(message.OrderId);
             return size;
@@ -2993,6 +3164,8 @@ public sealed partial class GoldenSerializer
     private void WriteOrderPlaced_52bdf597a009434f(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.OrderPlaced message)
     {
         writer.WriteMapHeader(1);
+        if (message.OrderId is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::GoldenSample.OrderPlaced] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.OrderId);
     }
@@ -3017,7 +3190,7 @@ public sealed partial class GoldenSerializer
             }
         }
 
-        if (!__hasOrderId || orderId is null)
+        if (!__hasOrderId)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [OrderId] with index [1] while deserializing [global::GoldenSample.OrderPlaced].");
         return new global::GoldenSample.OrderPlaced(OrderId: orderId!);
     }
@@ -3027,6 +3200,8 @@ public sealed partial class GoldenSerializer
         checked
         {
             var size = SizeOfMapHeader(2);
+            if (message.OrderId is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::GoldenSample.OrderCancelled] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             size += SizeOfString(message.OrderId);
             size += SizeOfInt32(2);
@@ -3038,6 +3213,8 @@ public sealed partial class GoldenSerializer
     private void WriteOrderCancelled_76715fe24db6852f(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.OrderCancelled message)
     {
         writer.WriteMapHeader(2);
+        if (message.OrderId is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::GoldenSample.OrderCancelled] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.OrderId);
         writer.Write(2);
@@ -3068,7 +3245,7 @@ public sealed partial class GoldenSerializer
             }
         }
 
-        if (!__hasOrderId || orderId is null)
+        if (!__hasOrderId)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [OrderId] with index [1] while deserializing [global::GoldenSample.OrderCancelled].");
         return new global::GoldenSample.OrderCancelled(OrderId: orderId!, Reason: reason);
     }

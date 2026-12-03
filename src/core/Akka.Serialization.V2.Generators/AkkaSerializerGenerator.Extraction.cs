@@ -1290,7 +1290,14 @@ public sealed partial class AkkaSerializerGenerator
                 mapping,
                 isNullable,
                 unionMembers: unionMembers,
-                optionTypeFullName: optionInner != null ? memberType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) : string.Empty));
+                optionTypeFullName: optionInner != null ? memberType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) : string.Empty,
+                rejectsNull: optionInner == null
+                    && memberType.IsReferenceType
+                    && memberType.TypeKind != TypeKind.TypeParameter
+                    // A closed generic's substituted member (Wrapper<string>.Payload) is declared as T, whose
+                    // nullability the closing cannot express, so it is exempt like the open definition.
+                    && GetMemberType(member.OriginalDefinition).TypeKind != TypeKind.TypeParameter
+                    && GetMemberNullableAnnotation(member) == NullableAnnotation.NotAnnotated));
             fieldSymbols.Add(member);
         }
 

@@ -148,6 +148,8 @@ public sealed partial class OptionGoldenSerializer
         checked
         {
             var size = SizeOfMapHeader(1);
+            if (message.Name is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Name] on [global::OptionGolden.Child] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             size += SizeOfString(message.Name);
             return size;
@@ -157,6 +159,8 @@ public sealed partial class OptionGoldenSerializer
     private void WriteChild_1a3d25faa911bae1(ref global::MessagePack.MessagePackWriter writer, global::OptionGolden.Child message)
     {
         writer.WriteMapHeader(1);
+        if (message.Name is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Name] on [global::OptionGolden.Child] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.Name);
     }
@@ -181,7 +185,7 @@ public sealed partial class OptionGoldenSerializer
             }
         }
 
-        if (!__hasName || name is null)
+        if (!__hasName)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Name] with index [1] while deserializing [global::OptionGolden.Child].");
         return new global::OptionGolden.Child(Name: name!);
     }
