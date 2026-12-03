@@ -34,6 +34,9 @@ public class StreamRefSerializer: Akka.TestKit.Xunit.TestKit
             bytes = serializer.ToBinary(message); // This throws an NRE in the bug
         }).Should().NotThrow<NullReferenceException>();
 
+        // a byte[] payload keeps the manifest empty, so these bytes do not depend on the runtime's type names
+        BitConverter.ToString(serializer.ToBinary(new SequencedOnNext(8, new byte[] { 1, 2, 3 }))).Replace("-", "").Should().Be("080812070A030102031004");
+
         var deserialized = (SequencedOnNext) serializer.FromBinary(bytes, manifest);
         deserialized.SeqNr.Should().Be(message.SeqNr);
         deserialized.Payload.Should().Be(message.Payload);

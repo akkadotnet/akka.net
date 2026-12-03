@@ -6,6 +6,7 @@
 //-----------------------------------------------------------------------
 
 using System;
+using System.Runtime.Serialization;
 using System.Text;
 using Akka.Actor;
 using Akka.Serialization;
@@ -172,7 +173,7 @@ namespace Akka.Streams.Serialization
 
             var p = new Payload
             {
-                EnclosedMessage = ByteString.CopyFrom(serializer.ToBinary(payload)),
+                EnclosedMessage = UnsafeByteOperations.UnsafeWrap(serializer.ToBinary(payload) ?? throw new SerializationException($"Serializer {serializer.GetType()} returned null for {payload?.GetType()}")),
                 SerializerId = serializer.Identifier
             };
 

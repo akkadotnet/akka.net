@@ -5,6 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+using System;
 using System.Collections.Immutable;
 using System.Linq;
 using Akka.Actor;
@@ -295,6 +296,7 @@ akka.cluster.use-legacy-heartbeat-message = {(useLegacyHeartbeat ? "true" : "fal
             var clusterRouterPoolSettings = new ClusterRouterPoolSettings(2, 5, true, "Richard, Duke");
             var message = new ClusterRouterPool(roundRobinPool, clusterRouterPoolSettings);
             AssertEqual(message);
+            BitConverter.ToString(Sys.Serialization.FindSerializerFor(message).ToBinary(message)).Replace("-", "").Should().Be("0A2C08101205524F5252501A210804121D616B6B612E6163746F722E64656661756C742D646973706174636865721215080210051801220D526963686172642C2044756B65");
         }
 
         [Fact]
