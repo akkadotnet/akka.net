@@ -9,7 +9,6 @@
 
 using System;
 using System.Buffers;
-using System.IO;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -73,8 +72,10 @@ namespace Akka.Remote.Tests.Artery
         }
 
         // The existing encode-pool seam lets this test stop one control encode before
-        // queued messages are read. Releasing it throws once, causing a real stream
-        // failure and exercising the transport's own cleanup and reconnection paths.
+        // queued messages are read. Releasing it throws once. The exception has to be
+        // one the encode stage does not drop (an ordinary one now costs only its own
+        // message), so this is an OutOfMemoryException: it fails the control stream,
+        // exercising the transport's own cleanup and reconnection paths.
         private sealed class FailOncePool : ArrayPool<byte>, IDisposable
         {
             private readonly ArrayPool<byte> _inner = Create();
@@ -93,7 +94,7 @@ namespace Akka.Remote.Tests.Artery
                     _entered.TrySetResult(true);
                     if (!_release.Wait(30.Seconds()))
                         throw new TimeoutException("The test did not release its blocked control encode.");
-                    throw new IOException("Injected transient control-encode failure.");
+                    throw new OutOfMemoryException("Injected control-encode failure.");
                 }
                 return _inner.Rent(minimumLength);
             }
@@ -165,6 +166,8 @@ namespace Akka.Remote.Tests.Artery
                 }
 
                 pool.FailBlockedEncode();
+                await AwaitAssertAsync(() => association.HasControlEverRestarted.Should().BeTrue("the injected failure must fail the control stream"),
+                    10.Seconds(), cancellationToken: cancellation);
                 if (!replacePeer)
                 {
                     var notification = await events.ExpectMsgAsync<ThisActorSystemQuarantinedEvent>(15.Seconds(), cancellationToken: cancellation);

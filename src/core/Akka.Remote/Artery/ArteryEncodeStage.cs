@@ -71,14 +71,19 @@ namespace Akka.Remote.Artery
         /// substitute a pool that scribbles over a returned array -- the "poison pool" regression
         /// suite -- turning a lifetime-safety bug into a loud, deterministic assertion failure.
         /// </param>
+        /// <param name="maxFrameLength">
+        /// The longest frame body this stream may send (the receiver's <c>maximum-frame-size</c> for it). A longer
+        /// frame is dropped like any other message that cannot be encoded.
+        /// </param>
         public ArteryEncodeStage(Akka.Serialization.Serialization serialization, long originUid,
-            Akka.Actor.Address localAddress, ArrayPool<byte>? pool = null)
+            Akka.Actor.Address localAddress, int maxFrameLength, ArrayPool<byte>? pool = null)
             : this(
                 serialization is null
                     ? throw new ArgumentNullException(nameof(serialization))
                     : () => serialization,
                 originUid,
                 localAddress,
+                maxFrameLength,
                 pool)
         {
         }
@@ -92,11 +97,13 @@ namespace Akka.Remote.Artery
             Func<Akka.Serialization.Serialization> serializationProvider,
             long originUid,
             Akka.Actor.Address localAddress,
+            int maxFrameLength,
             ArrayPool<byte>? pool = null)
         {
             _serializationProvider = serializationProvider ?? throw new ArgumentNullException(nameof(serializationProvider));
             OriginUid = originUid;
             Pool = pool;
+            MaxFrameLength = maxFrameLength;
             LocalAddress = localAddress ?? throw new ArgumentNullException(nameof(localAddress));
             Shape = new FlowShape<IOutboundEnvelope, ReadOnlySequence<byte>>(In, Out);
         }
@@ -104,6 +111,7 @@ namespace Akka.Remote.Artery
         public Akka.Serialization.Serialization Serialization => _serializationProvider();
         public long OriginUid { get; }
         public ArrayPool<byte>? Pool { get; }
+        public int MaxFrameLength { get; }
 
         /// <summary>The address an envelope's <see cref="IOutboundEnvelope.SenderActorPath"/> is formatted with.</summary>
         public Akka.Actor.Address LocalAddress { get; }
@@ -133,14 +141,24 @@ namespace Akka.Remote.Artery
             {
                 var elem = Grab(_stage.In);
 
-                // Encode-failure behavior mirrors the pre-refactor EncodeOutboundElement exactly:
-                // no per-message try/catch here -- ArteryEnvelopeCodec.Encode's OWN internal
-                // try/catch already disposes its writer on failure before rethrowing, and an
-                // exception escaping OnPush fails this stage (matching the old .Select(...)
-                // behavior of failing the whole outbound stream on an encode error).
-                var writer = ArteryEnvelopeCodec.Encode(
-                    _stage.Serialization, _stage.OriginUid, elem.SenderPath, elem.RecipientPath, elem.Message, _stage.Pool,
-                    elem.SenderId, elem.RecipientId, elem.RecipientPathUtf8, _writer, elem.SenderActorPath, _stage.LocalAddress);
+                // A message that cannot be encoded costs only itself, as in Pekko's Encoder: it is logged and
+                // dropped and the stream carries on. ArteryEnvelopeCodec.Encode has already returned its
+                // buffer. A system message (or a fatal exception) still fails the stage: the restart is what
+                // keeps system message delivery reliable.
+                Akka.Serialization.PooledPayloadWriter writer;
+                try
+                {
+                    writer = ArteryEnvelopeCodec.Encode(
+                        _stage.Serialization, _stage.OriginUid, elem.SenderPath, elem.RecipientPath, elem.Message, _stage.MaxFrameLength, _stage.Pool,
+                        elem.SenderId, elem.RecipientId, elem.RecipientPathUtf8, _writer, elem.SenderActorPath, _stage.LocalAddress);
+                }
+                catch (Exception e) when (ArteryEncodeFailures.IsDroppable(elem, e))
+                {
+                    ArteryEncodeFailures.Report(Log, _stage.Serialization.System, elem, e);
+                    Pull(_stage.In);
+                    return;
+                }
+
                 _writer = writer;
 
                 // DetachSequence moves the encoded, pooled buffer into one OwnedSequenceSegment that

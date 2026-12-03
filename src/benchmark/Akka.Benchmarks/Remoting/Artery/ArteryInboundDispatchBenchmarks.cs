@@ -31,6 +31,10 @@ namespace Akka.Benchmarks.Remoting.Artery
     [MemoryDiagnoser]
     public class ArteryInboundDispatchBenchmarks
     {
+        // The default maximum-frame-size, so the benchmark encodes under the limit a real stream carries.
+        private static readonly int MaxFrameLength = new ArterySettings(
+            Akka.Remote.Configuration.RemoteConfigFactory.Default().GetConfig("akka.remote.artery")).MaximumFrameSize;
+
         private const int Batch = 1000;
 
         private sealed class Sink : UntypedActor
@@ -91,7 +95,7 @@ namespace Akka.Benchmarks.Remoting.Artery
             const string msg = "ping";
             IInboundEnvelope Envelope(string? sender, string recipient)
             {
-                using var frame = Akka.Remote.Artery.ArteryEnvelopeCodec.Encode(_system.Serialization, 42L, sender, recipient, msg);
+                using var frame = Akka.Remote.Artery.ArteryEnvelopeCodec.Encode(_system.Serialization, 42L, sender, recipient, msg, MaxFrameLength);
                 var decoded = Akka.Remote.Artery.ArteryEnvelopeCodec.Decode(new ReadOnlySequence<byte>(frame.WrittenMemory.Slice(4).ToArray()));
                 return new InboundEnvelope(msg, null, null, 42L, 1, "S") { Frame = decoded };
             }

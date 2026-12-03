@@ -24,6 +24,10 @@ namespace Akka.Benchmarks.Remoting.Artery
     [Config(typeof(MicroBenchmarkConfig))]
     public class ArterySinglePassEncodeBenchmarks
     {
+        // The default maximum-frame-size, so the benchmark encodes under the limit a real stream carries.
+        private static readonly int MaxFrameLength = new Akka.Remote.Artery.ArterySettings(
+            Akka.Remote.Configuration.RemoteConfigFactory.Default().GetConfig("akka.remote.artery")).MaximumFrameSize;
+
         private const string SenderPath = "akka://Sys@127.0.0.1:9001/user/sender";
         private const string RecipientPath = "akka://Sys@127.0.0.1:9002/user/recipient";
         private const string Manifest = "real-benchmark-v1";
@@ -55,7 +59,7 @@ namespace Akka.Benchmarks.Remoting.Artery
         public int Encode()
         {
             using var writer = Codec.Encode(((ExtendedActorSystem)_system).Serialization, 42L,
-                SenderPath, RecipientPath, _payload);
+                SenderPath, RecipientPath, _payload, MaxFrameLength);
             return writer.WrittenCount;
         }
 
@@ -69,7 +73,7 @@ namespace Akka.Benchmarks.Remoting.Artery
         public int EncodeV2AsciiMetadata()
         {
             using var writer = Codec.Encode(((ExtendedActorSystem)_system).Serialization, 42L,
-                SenderPath, RecipientPath, _asciiMetadata);
+                SenderPath, RecipientPath, _asciiMetadata, MaxFrameLength);
             return writer.WrittenCount;
         }
 
@@ -77,7 +81,7 @@ namespace Akka.Benchmarks.Remoting.Artery
         public int EncodeV2UnicodeMetadata()
         {
             using var writer = Codec.Encode(((ExtendedActorSystem)_system).Serialization, 42L,
-                "akka://Sys@host:1/user/送信-Ω", "akka://Sys@host:2/user/受信-😀", _unicodeMetadata);
+                "akka://Sys@host:1/user/送信-Ω", "akka://Sys@host:2/user/受信-😀", _unicodeMetadata, MaxFrameLength);
             return writer.WrittenCount;
         }
 

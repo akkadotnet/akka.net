@@ -106,7 +106,7 @@ namespace Akka.Remote.Tests.Artery
         /// <summary>Encodes one frame (length prefix included). <paramref name="mutate"/> may patch envelope bytes; offsets are relative to the envelope start.</summary>
         private byte[] Frame(string? recipient, object message, long origin = OriginUid, Action<byte[]>? mutate = null)
         {
-            using var writer = ArteryEnvelopeCodec.Encode(Sys.Serialization, origin, "akka://local/user/sender", recipient, message);
+            using var writer = ArteryEnvelopeCodec.Encode(Sys.Serialization, origin, "akka://local/user/sender", recipient, message, ArteryEnvelopeCodecSpec.DefaultMaxFrameLength);
             var bytes = writer.WrittenSpan.ToArray();
             mutate?.Invoke(bytes);
             return bytes;

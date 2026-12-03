@@ -49,7 +49,7 @@ namespace Akka.Remote.Tests.Artery
 
         private byte[] Frame(long originUid, object message, string? recipient = "akka://local-sys@local-host:2551/user/target")
         {
-            using var encoded = ArteryEnvelopeCodec.Encode(Sys.Serialization, originUid, null, recipient, message);
+            using var encoded = ArteryEnvelopeCodec.Encode(Sys.Serialization, originUid, null, recipient, message, ArteryEnvelopeCodecSpec.DefaultMaxFrameLength);
             return encoded.WrittenSpan.ToArray();
         }
 

@@ -69,7 +69,7 @@ namespace Akka.Remote.Tests.Artery
             try
             {
                 // Ordinary traffic wins the race against both creates.
-                using var frame = ArteryEnvelopeCodec.Encode(Sys.Serialization, 42L, senderPath, recipientPath, "ping");
+                using var frame = ArteryEnvelopeCodec.Encode(Sys.Serialization, 42L, senderPath, recipientPath, "ping", ArteryEnvelopeCodecSpec.DefaultMaxFrameLength);
                 var decoded = ArteryEnvelopeCodec.Decode(new ReadOnlySequence<byte>(frame.WrittenMemory.Slice(4).ToArray()));
                 dispatch(new InboundEnvelope("ping", null, null, 42L, 1, "S") { Frame = decoded }, new ArteryRemoteSenderCache());
 
