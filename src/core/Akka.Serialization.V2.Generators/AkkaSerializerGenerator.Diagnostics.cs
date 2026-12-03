@@ -64,7 +64,7 @@ public sealed partial class AkkaSerializerGenerator
     private static readonly DiagnosticDescriptor MissingFields = new(
         "AKKASG004",
         "No serializable fields",
-        "[AkkaSerializable] type '{0}' must declare at least one [AkkaField] property, or set AllowEmpty = true if the message is deliberately fieldless",
+        "[AkkaSerializable] type '{0}' must declare at least one [AkkaField] property or field, or set AllowEmpty = true if the message is deliberately fieldless",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -87,8 +87,8 @@ public sealed partial class AkkaSerializerGenerator
 
     private static readonly DiagnosticDescriptor PropertyNotSerialized = new(
         "AKKASG046",
-        "Stored property is not serialized",
-        "Public stored property '{0}' on [AkkaSerializable] type '{1}' has no [AkkaField] and is not serialized. Add [AkkaField(n)], or suppress AKKASG046 if the omission is intentional.",
+        "Stored property or field is not serialized",
+        "Public stored property or field '{0}' on [AkkaSerializable] type '{1}' has no [AkkaField] and is not serialized. Add [AkkaField(n)], or suppress AKKASG046 if the omission is intentional.",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
@@ -286,15 +286,15 @@ public sealed partial class AkkaSerializerGenerator
     private static readonly DiagnosticDescriptor ConstructorParameterNotCovered = new(
         "AKKASG027",
         "Constructor parameter not covered by [AkkaField]",
-        "Constructor parameter '{0}' of [AkkaSerializable] type '{1}' has a default value and is not covered by any [AkkaField] property; it silently resets to its default value on every deserialize",
+        "Constructor parameter '{0}' of [AkkaSerializable] type '{1}' has a default value and is not covered by any [AkkaField] property or field; it silently resets to its default value on every deserialize",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor FieldPropertyNotAccessible = new(
         "AKKASG028",
-        "[AkkaField] must be on an accessible instance property",
-        "[AkkaField] property '{0}' on type '{1}' {2}",
+        "[AkkaField] must be on an accessible instance property or field",
+        "[AkkaField] member '{0}' on type '{1}' {2}",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -367,7 +367,7 @@ public sealed partial class AkkaSerializerGenerator
     private static readonly DiagnosticDescriptor NestedFieldNotAccessibleCrossAssembly = new(
         "AKKASG039",
         "Referenced type or member is not accessible",
-        "Property '{0}' on type '{1}' uses nested value object type '{2}' from assembly '{3}', but {4}. " +
+        "Member '{0}' on type '{1}' uses nested value object type '{2}' from assembly '{3}', but {4}. " +
         "Make it public, or internal with [InternalsVisibleTo] granted to this assembly, or register [AkkaSerializerFormatter<{2}, TFormatter>] on '{5}'.",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
@@ -493,7 +493,7 @@ public sealed partial class AkkaSerializerGenerator
     private static readonly DiagnosticDescriptor IgnoredFieldAnnotations = new(
         "AKKASG047",
         "Field annotations on an unmarked type are ignored",
-        "Type '{0}' declares [AkkaField] properties but has no [AkkaSerializable] attribute. Generated serialization ignores these field annotations. Add [AkkaSerializable], or remove the unused [AkkaField] annotations if a custom formatter handles the type.",
+        "Type '{0}' declares [AkkaField] properties or fields but has no [AkkaSerializable] attribute. Generated serialization ignores these field annotations. Add [AkkaSerializable], or remove the unused [AkkaField] annotations if a custom formatter handles the type.",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true);

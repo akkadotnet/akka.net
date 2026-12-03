@@ -574,6 +574,21 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         roundTripped.Notes.Should().Be("handle with care");
     }
 
+    [Fact(DisplayName = "Generated serializer should round-trip [AkkaField] fields beside properties, populated and null")]
+    public void Generated_serializer_should_round_trip_field_members()
+    {
+        var populated = new FieldShapeMessage("id", 3, "tag", new FieldShapeNested("n"), new FieldShapePoint(3, 4), "state", "note", 9) { Tail = "tail" };
+        var empty = new FieldShapeMessage("id", 0, "tag", new FieldShapeNested("n"), default, null, null, null);
+
+        foreach (var message in new[] { populated, empty })
+        {
+            var roundTripped = RoundTrip(message);
+
+            roundTripped.Should().BeEquivalentTo(message);
+            roundTripped.Tag.Should().Be(message.Tag);
+        }
+    }
+
     [Fact(DisplayName = "Generated serializer should round-trip properties whose names collide with generator-owned read-method locals")]
     public void Generated_serializer_should_round_trip_adversarial_property_names()
     {
@@ -938,6 +953,51 @@ public sealed class MixedShapeMessage : IGeneratedTestProtocol
     [AkkaField(1)] public string Id { get; }
     [AkkaField(2)] public int Quantity { get; }
     [AkkaField(3)] public string? Notes { get; set; }
+}
+
+[AkkaSerializable]
+public sealed class FieldShapeNested
+{
+    public FieldShapeNested(string name) { Name = name; }
+
+    [AkkaField(1)] public readonly string Name;
+}
+
+[AkkaSerializable]
+public readonly struct FieldShapePoint
+{
+    public FieldShapePoint(int x, int y) { X = x; Y = y; }
+
+    [AkkaField(1)] public readonly int X;
+    [AkkaField(2)] public readonly int Y;
+}
+
+/// <summary>Readonly and internal fields supplied through the constructor beside a get-only property,
+/// and a mutable field assigned through the object initializer.</summary>
+[AkkaSerializable(Manifest = "field-shape-v1")]
+public sealed class FieldShapeMessage : IGeneratedTestProtocol
+{
+    public FieldShapeMessage(string id, int quantity, string tag, FieldShapeNested nested, FieldShapePoint point, object? state, string? note, int? count)
+    {
+        Id = id;
+        Quantity = quantity;
+        Tag = tag;
+        Nested = nested;
+        Point = point;
+        State = state;
+        Note = note;
+        Count = count;
+    }
+
+    [AkkaField(1)] public readonly string Id;
+    [AkkaField(2)] public int Quantity { get; }
+    [AkkaField(3)] internal readonly string Tag;
+    [AkkaField(4)] public readonly FieldShapeNested Nested;
+    [AkkaField(5)] public readonly FieldShapePoint Point;
+    [AkkaField(6)] public readonly object? State;
+    [AkkaField(7)] public readonly string? Note;
+    [AkkaField(8)] public readonly int? Count;
+    [AkkaField(9)] public string Tail = string.Empty;
 }
 
 /// <summary>Property names that collide with the generator's OWN read-method locals

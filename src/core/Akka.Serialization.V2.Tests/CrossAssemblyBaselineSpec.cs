@@ -41,6 +41,14 @@ public sealed class CrossAssemblyBaselineSpec
 
             [AkkaSerializable]
             public sealed record Money([property: AkkaField(1)] long Cents);
+
+            [AkkaSerializable]
+            public sealed class Stamp
+            {
+                public Stamp(string issuer, int serial) { Issuer = issuer; Serial = serial; }
+                [AkkaField(1)] public readonly string Issuer;
+                [AkkaField(2)] public readonly int Serial;
+            }
             """;
 
         const string sourceB = """
@@ -54,7 +62,7 @@ public sealed class CrossAssemblyBaselineSpec
             public interface IShop { }
 
             [AkkaSerializable(Manifest = "pay-v1")]
-            public sealed record Pay([property: AkkaField(1)] Money Amount) : IShop;
+            public sealed record Pay([property: AkkaField(1)] Money Amount, [property: AkkaField(2)] Stamp Stamp) : IShop;
 
             [AkkaSerializer<IShop>("shop", 130001)]
             public sealed partial class ShopSerializer : AkkaSerializer
@@ -96,6 +104,8 @@ public sealed class CrossAssemblyBaselineSpec
         all.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         all.Should().NotContain(d => d.Id == "AKKASG007" || d.Id == "AKKASG023" || d.Id == "AKKASG039");
         generatedSource.Should().Contain("WriteMoney").And.Contain("ReadMoney");
+        // A's readonly [AkkaField] fields are read from metadata like properties.
+        generatedSource.Should().Contain("ReadStamp").And.Contain("Issuer").And.Contain("Serial");
     }
 
     [Fact(DisplayName = "Cross-assembly baseline: an interface field whose [AkkaSerializable] implementors live in a referenced assembly discovers and serializes them")]
@@ -396,8 +406,32 @@ public sealed class CrossAssemblyBaselineSpec
     // this decision, so there is no "before" behavior to pin.
     // ------------------------------------------------------------------------------------------
 
-    [Fact(DisplayName = "AKKASG039: a nested field type whose own [AkkaField] property has an internal-only getter (no InternalsVisibleTo) fails AKKASG039 naming that property, not just the type")]
-    public void Nested_field_type_with_inaccessible_property()
+    [Theory(DisplayName = "AKKASG039: a nested field type whose own [AkkaField] member is internal-only (no InternalsVisibleTo) fails AKKASG039 naming that member, not just the type")]
+    [InlineData("""
+        public sealed class Money
+        {
+            [AkkaField(1)]
+            public long Cents { get; init; }
+
+            [AkkaField(2)]
+            public string Secret { internal get; init; } = string.Empty;
+        }
+        """, "accessible getter")]
+    // Roslyn imports every instance field of a struct whatever its accessibility, so only the
+    // accessibility check can reject this one.
+    [InlineData("""
+        public readonly struct Money
+        {
+            public Money(long cents, string secret) { Cents = cents; Secret = secret; }
+
+            [AkkaField(1)]
+            public readonly long Cents;
+
+            [AkkaField(2)]
+            internal readonly string Secret;
+        }
+        """, "not accessible")]
+    public void Nested_field_type_with_inaccessible_property(string money, string reason)
     {
         // Money itself is public (B's own source must be able to name it at all), and so is the
         // Secret PROPERTY -- but its getter specifically is internal to A. Roslyn's metadata importer
@@ -410,21 +444,14 @@ public sealed class CrossAssemblyBaselineSpec
         // accessibility, not just its getter's, is too low is invisible to symbol.GetMembers()
         // entirely and cannot be diagnosed this way at all -- see ComputeMetadataSchemas's own
         // comment on that Roslyn-level limit.)
-        const string sourceA = """
+        var sourceA = $$"""
             #nullable enable
             using Akka.Serialization.V2;
 
             namespace CrossAssemblyBaseline.Case7.AssemblyA;
 
             [AkkaSerializable]
-            public sealed class Money
-            {
-                [AkkaField(1)]
-                public long Cents { get; init; }
-
-                [AkkaField(2)]
-                public string Secret { internal get; init; } = string.Empty;
-            }
+            {{money}}
             """;
 
         const string sourceB = """
@@ -457,7 +484,7 @@ public sealed class CrossAssemblyBaselineSpec
             d.GetMessage(null).Contains("Money", StringComparison.Ordinal) &&
             d.GetMessage(null).Contains("CrossAssemblyBaseline.Case7.A", StringComparison.Ordinal) &&
             d.GetMessage(null).Contains("Secret", StringComparison.Ordinal) &&
-            d.GetMessage(null).Contains("accessible getter", StringComparison.Ordinal) &&
+            d.GetMessage(null).Contains(reason, StringComparison.Ordinal) &&
             d.GetMessage(null).Contains("ShopSerializer", StringComparison.Ordinal));
         generatedSource.Should().BeEmpty("AKKASG039 is an error, so the pipeline skips AddSource for ShopSerializer");
     }

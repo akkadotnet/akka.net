@@ -220,7 +220,7 @@ default value, so `Some(default)` would be indistinguishable from `None` on the 
 
 ### Records and Init-only Properties
 
-The generator matches constructor parameters to `[AkkaField]` properties by name. It does not match
+The generator matches constructor parameters to `[AkkaField]` properties or fields by name. It does not match
 by declared position or field index. The match is case-insensitive. This is why the common C#
 record shape works with zero extra ceremony:
 
@@ -234,7 +234,7 @@ public sealed record ShipmentMessage(
 > [!NOTE]
 > **Record attribute targets:** Use `[property: AkkaField(n)]` on positional parameters of
 > record classes and record structs. Without `property:`, C# targets the constructor parameter
-> and reports that `AkkaField` is only valid on properties. This is a C# compiler error, not a
+> and reports that `AkkaField` is only valid on properties and fields. This is a C# compiler error, not a
 > source-generator diagnostic.
 
 For example, a strongly typed session identity can retain its positional declaration, conversion
@@ -279,12 +279,37 @@ public sealed class MixedShapeMessage : IGeneratedTestProtocol
 }
 ```
 
+`[AkkaField]` also works on a public or internal instance field, `readonly` or not. A `readonly`
+field is supplied through a constructor parameter with the same name (case-insensitive), exactly
+like a get-only property. A mutable field that no parameter covers is assigned through the object
+initializer, like a settable property. This lets a type whose state lives in fields carry the
+attribute directly:
+
+```csharp
+[AkkaSerializable(Manifest = "failure-v1")]
+public sealed class FailureMessage : IGeneratedTestProtocol
+{
+    [AkkaField(1)] public readonly string Reason;
+    [AkkaField(2)] public readonly object? State;
+
+    public FailureMessage(string reason, object? state)
+    {
+        Reason = reason;
+        State = state;
+    }
+}
+```
+
+Static, `const`, private and protected fields cannot carry `[AkkaField]` (**AKKASG028**). Neither can
+the compiler-generated backing field of an auto-property: write `[property: AkkaField(n)]`, not
+`[field: AkkaField(n)]`.
+
 Three diagnostics guard this matching. **AKKASG026** fires when no constructor covers every
-required `[AkkaField]` property: one that is non-nullable with no default. Then the type cannot be
+required `[AkkaField]` property or field: one that is non-nullable with no default. Then the type cannot be
 reconstructed on deserialize. **AKKASG027**, a warning, fires when a defaulted constructor
-parameter has no covering `[AkkaField]` property. It then silently resets to its default on every
-deserialize. **AKKASG028** fires when an `[AkkaField]` property is not an accessible instance
-property, such as a static property or a getter the generated code cannot reach.
+parameter has no covering `[AkkaField]` property or field. It then silently resets to its default on every
+deserialize. **AKKASG028** fires when an `[AkkaField]` member is not an accessible instance
+property or field, such as a static member, a constant, or a getter the generated code cannot reach.
 
 The same reach rule applies to the message type itself. The generated serializer is a separate
 class, so it cannot name a type declared `private` or `protected`, or nested inside one. A message
@@ -304,13 +329,12 @@ public readonly record struct GapUniqueAddress(
     [property: AkkaField(2)] long Uid);
 ```
 
-Public auto-properties and positional record properties without `[AkkaField]` produce
-AKKASG046 at the property declaration, even without a serializer. Such properties are not
+Public auto-properties, positional record properties and public instance fields without
+`[AkkaField]` produce AKKASG046 at the member declaration, even without a serializer. Such members are not
 serialized. Constructors or initializers can restore their initial values during deserialization.
 Add `[AkkaField(n)]` to preserve the state, or use standard diagnostic suppression for an
 intentional omission. `AllowEmpty` permits fieldless messages but does not suppress AKKASG046.
-Computed properties and public fields are outside this diagnostic. `[AkkaField]` supports
-properties only.
+Computed properties, static members and non-public fields are outside this diagnostic.
 
 Type-shape checks run as soon as you mark a type with `[AkkaSerializable]`, even before
 its serializer exists. Missing fields, duplicate indices, inaccessible marked getters, and
@@ -320,7 +344,7 @@ continue to report in that context.
 
 ### Fieldless Messages and `AllowEmpty`
 
-By default, an `[AkkaSerializable]` type with no `[AkkaField]` properties is rejected at compile
+By default, an `[AkkaSerializable]` type with no `[AkkaField]` properties or fields is rejected at compile
 time (**AKKASG004**). This is almost always a forgotten `[AkkaField]`. Some protocol messages are
 legitimately fieldless, though. A heartbeat's arrival *is* the signal, with nothing to carry. Opt
 in with `AllowEmpty = true`:
@@ -963,7 +987,7 @@ granted there. The same rule applies to each of its own `[AkkaField]` properties
 **AKKASG015** (union member), the same diagnostics a same-assembly gap already uses. A type that
 carries the attribute but that the generator's own assembly cannot fully read fails instead with
 **AKKASG039**: the type itself might be internal with no `InternalsVisibleTo` grant, or one of its
-`[AkkaField]` properties might be. The problem can also sit one level down, inside the referenced
+`[AkkaField]` properties or fields might be. The problem can also sit one level down, inside the referenced
 type's own nested field or union member; the message names the type and member that is actually
 inaccessible, wherever it sits. A top-level implementor the walk cannot see or read simply does not
 join the closed set; there is no local reference site to report an accessibility failure against,
@@ -1317,7 +1341,7 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG001 | Error | Serializer name must be a non-empty string | The `Name` argument to `[AkkaSerializer<T>]` is null, empty, or whitespace. |
 | AKKASG002 | Error | Serializer id must be a positive integer | The `SerializerId` argument is zero or negative. |
 | AKKASG003 | Error | Unsupported field type | An `[AkkaField]` property's type isn't one the generator can encode, or it is a collection with an element, key, or value that neither the generator nor a registered formatter can encode. On a framework interface or abstract class, a dictionary key, or a type parameter, the message adds a hint: an interface or abstract class property, collection element, or dictionary value is a [union](#unions), but a framework type or a dictionary key is not; type the property as `object` for an envelope payload. |
-| AKKASG004 | Error | No serializable fields | An `[AkkaSerializable]` type has no `[AkkaField]` properties and didn't opt in with `AllowEmpty`. Reports at the type declaration even without a serializer. |
+| AKKASG004 | Error | No serializable fields | An `[AkkaSerializable]` type has no `[AkkaField]` properties or fields and didn't opt in with `AllowEmpty`. Reports at the type declaration even without a serializer. |
 | AKKASG005 | Error | Duplicate field index | Two `[AkkaField]` properties on the same type share an index. |
 | AKKASG006 | Error | Top-level message manifest is required | A top-level message has no `Manifest`: a type implementing the serializer's protocol, or an unannotated type included with a registered formatter. |
 | AKKASG007 | Error | Nested value object serialization definition is required | A field's type isn't `[AkkaSerializable]` with its own `[AkkaField]`s and has no registered formatter. For a type declared in another assembly (including the BCL), the message names the assembly and offers a formatter, or `[AkkaSerializable]` in the type's own assembly. |
@@ -1338,9 +1362,9 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG023 | Error | Closed generic field type is not registered | A field uses a closed generic construction that was never registered with `[AkkaSerializerIncludes<T>]`. |
 | AKKASG024 | Error | Generated member name collision | Two distinct type identities produced the same generated member name despite their stable suffixes. Report the generator collision with both declarations. |
 | AKKASG025 | Warning | Union member type is not sealed | An undeclared subtype of this (concrete, non-sealed) member will fail serialization if it's ever sent. |
-| AKKASG026 | Error | No matching constructor | No constructor covers every required `[AkkaField]` property, so the type can't be reconstructed. |
-| AKKASG027 | Warning | Constructor parameter not covered by [AkkaField] | A defaulted constructor parameter has no matching `[AkkaField]` property and silently resets on every deserialize. |
-| AKKASG028 | Error | [AkkaField] must be on an accessible instance property | The property is static, or otherwise unreachable from the generated code. |
+| AKKASG026 | Error | No matching constructor | No constructor covers every required `[AkkaField]` property or field, so the type can't be reconstructed. |
+| AKKASG027 | Warning | Constructor parameter not covered by [AkkaField] | A defaulted constructor parameter has no matching `[AkkaField]` property or field and silently resets on every deserialize. |
+| AKKASG028 | Error | [AkkaField] must be on an accessible instance property or field | The member is static, a constant, private or protected, has no accessible getter, or is the backing field of an auto-property (`[field: AkkaField]`). |
 | AKKASG029 | Error | Protocol message type is not [AkkaSerializable] | A type implements the serializer's protocol but isn't `[AkkaSerializable]`, so it's invisible to the generated dispatch. |
 | AKKASG031 | Error | Protocol interface bound by multiple serializers | Two `[AkkaSerializer]` classes bind the same protocol interface. Extended across assemblies: also fires when a local serializer's protocol is bound by a serializer declared in a referenced assembly. See [Serializer Placement](#serializer-placement). |
 | AKKASG032 | Error | Serializer class shape is invalid | The `[AkkaSerializer]` class isn't `partial`, is generic, or doesn't derive from `AkkaSerializer`. |
@@ -1354,8 +1378,8 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG043 | Error | Protocol is owned by an upstream serializer | A type declared here implements a protocol that a serializer in a referenced assembly already binds; that assembly can never see this type. See [Serializer Placement](#serializer-placement). |
 | AKKASG044 | Warning | Serializer has no messages | A serializer has no messages here, in any referenced assembly, or in its own registrations -- often a sign the serializer is placed upstream of its messages. See [Serializer Placement](#serializer-placement). |
 | AKKASG045 | Error | Message type is not accessible to generated code | An `[AkkaSerializable]` type, or a type that contains it, is `private`, `protected`, or `private protected`. The generated serializer cannot name it. Make it `internal` or `public`. |
-| AKKASG046 | Warning | Stored property is not serialized | A public declared auto-property or positional record property has no `[AkkaField]`. Add a field index, or suppress this diagnostic if omission is intentional. Computed properties, static members, inherited members, and fields are outside this check. |
-| AKKASG047 | Warning | Field annotations on an unmarked type are ignored | A type declares `[AkkaField]` properties without `[AkkaSerializable]`. Add the type marker, including for nested payloads. If a custom formatter handles the type, remove the unused annotations or suppress the warning. |
+| AKKASG046 | Warning | Stored property or field is not serialized | A public declared auto-property, positional record property or public instance field has no `[AkkaField]`. Add a field index, or suppress this diagnostic if omission is intentional. Computed properties, static members, non-public fields, and inherited members are outside this check. |
+| AKKASG047 | Warning | Field annotations on an unmarked type are ignored | A type declares `[AkkaField]` properties or fields without `[AkkaSerializable]`. Add the type marker, including for nested payloads. If a custom formatter handles the type, remove the unused annotations or suppress the warning. |
 | AKKASG048 | Error | Union implementor is not [AkkaSerializable] | A concrete type in this compilation derives from or implements a union property's type but isn't `[AkkaSerializable]`, so the union leaves it out and it fails when first serialized. See [Member Requirements](#member-requirements). |
 | AKKASG051 | Error | A C# union requires a manifest | Set an explicit `Manifest` on `[AkkaSerializable]` when marking a C# 15 union declaration. |
 | AKKASG052 | Error | Nested value type has subclasses | A property writes a concrete `[AkkaSerializable]` class that is not sealed as a nested value (as its own type, or as a collection element, key, or value), and a class in this compilation derives from it. A nested value is written as the base class's own fields, so a subclass value would lose its own. Seal the class; for the property's own type, a collection element, or a dictionary value you can instead make it abstract and remove its `[AkkaSerializable]` so it becomes a [union](#unions). |

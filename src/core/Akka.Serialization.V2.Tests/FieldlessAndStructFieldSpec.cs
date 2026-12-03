@@ -159,6 +159,14 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
         // 0x80 is only special for fieldless manifests: a message with a required field still reports it missing.
         Action empty = () => _serializer.Deserialize(new ReadOnlySequence<byte>(new byte[] { 0x80 }), "gap-plain-v1");
         empty.Should().Throw<System.Runtime.Serialization.SerializationException>();
+
+        // A type whose only [AkkaField] is a FIELD is not fieldless, even with a shareable Instance:
+        // it writes its value (not the bare 0x80) and reads back a new object, not the Instance.
+        var withField = new GapFieldOnlyMessage("kept");
+        _serializer.ToBinary(withField).Should().NotEqual(new byte[] { 0x80 });
+        var readBack = RoundTrip(withField);
+        readBack.Value.Should().Be("kept");
+        readBack.Should().NotBeSameAs(GapFieldOnlyMessage.Instance);
     }
 
     [Fact(DisplayName = "Required [AkkaSerializable] struct nested field should compile and round-trip")]
@@ -328,6 +336,20 @@ public sealed class GapFieldPing : IGapFixProtocol
     private GapFieldPing()
     {
     }
+}
+
+/// <summary>The only [AkkaField] is a readonly field: not fieldless, so the shared Instance and the 0x80 fast path must not apply.</summary>
+[AkkaSerializable(Manifest = "gap-field-only-v1")]
+public sealed class GapFieldOnlyMessage : IGapFixProtocol
+{
+    public static readonly GapFieldOnlyMessage Instance = new(string.Empty);
+
+    public GapFieldOnlyMessage(string value)
+    {
+        Value = value;
+    }
+
+    [AkkaField(1)] public readonly string Value;
 }
 
 /// <summary>An Instance anyone can replace is not shared.</summary>

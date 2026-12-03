@@ -796,22 +796,23 @@ public sealed partial class AkkaSerializerGenerator
         var diagnostics = ImmutableArray.CreateBuilder<DiagnosticSpec>();
         var indices = new List<int>();
         var invalidFields = ImmutableArray.CreateBuilder<InvalidFieldInfo>();
-        foreach (var property in symbol.GetMembers().OfType<IPropertySymbol>())
+        foreach (var member in GetFieldCandidateMembers(symbol, knownTypes))
         {
-            var attribute = property.GetAttributes().FirstOrDefault(attr =>
+            var attribute = member.GetAttributes().FirstOrDefault(attr =>
                 SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.FieldAttribute));
             if (attribute == null)
             {
-                AddOmittedPropertyDiagnostic(property, key, locations, diagnostics);
+                AddOmittedMemberDiagnostic(member, key, locations, diagnostics);
                 continue;
             }
             if (attribute.ConstructorArguments.Length != 1)
                 continue;
 
-            AddLocationEntry(locations, new LocationKey(key, property.Name), FirstLocationOrNull(property.Locations));
-            var invalidReason = GetInvalidFieldReason(property);
+            var name = GetMemberName(member);
+            AddLocationEntry(locations, new LocationKey(key, name), FirstLocationOrNull(GetMemberLocations(member)));
+            var invalidReason = GetInvalidFieldReason(member, compilation: null);
             if (invalidReason.Length > 0)
-                invalidFields.Add(new InvalidFieldInfo(property.Name, invalidReason));
+                invalidFields.Add(new InvalidFieldInfo(name, invalidReason));
             else
                 indices.Add((int)attribute.ConstructorArguments[0].Value!);
         }
@@ -821,10 +822,22 @@ public sealed partial class AkkaSerializerGenerator
         return diagnostics.ToImmutable();
     }
 
-    private static void AddOmittedPropertyDiagnostic(
-        IPropertySymbol property, TypeKey key, ImmutableArray<LocationEntry>.Builder locations,
+    private static void AddOmittedMemberDiagnostic(
+        ISymbol member, TypeKey key, ImmutableArray<LocationEntry>.Builder locations,
         ImmutableArray<DiagnosticSpec>.Builder diagnostics)
     {
+        if (member is IFieldSymbol field)
+        {
+            // A public instance field is stored state exactly like an auto-property.
+            if (field.IsStatic || field.DeclaredAccessibility != Accessibility.Public)
+                return;
+            var fieldAt = new LocationKey(key, field.Name);
+            AddLocationEntry(locations, fieldAt, FirstLocationOrNull(field.Locations));
+            diagnostics.Add(new DiagnosticSpec(DiagnosticKey.PropertyNotSerialized, fieldAt, field.Name, ToDisplayName(key.DisplayName)));
+            return;
+        }
+
+        var property = (IPropertySymbol)member;
         if (property.IsStatic || property.IsIndexer || property.IsAbstract || property.GetMethod?.IsExtern == true
             || property.DeclaredAccessibility != Accessibility.Public)
             return;
@@ -844,10 +857,58 @@ public sealed partial class AkkaSerializerGenerator
         diagnostics.Add(new DiagnosticSpec(DiagnosticKey.PropertyNotSerialized, at, property.Name, ToDisplayName(key.DisplayName)));
     }
 
-    private static string GetInvalidFieldReason(IPropertySymbol property)
+    /// <summary>
+    /// The members that can carry <c>[AkkaField]</c>: every property and every explicitly declared
+    /// field. A property's compiler-generated backing field is skipped unless it carries
+    /// <c>[AkkaField]</c> itself (<c>[field: AkkaField]</c>), so AKKASG028 can report it.
+    /// </summary>
+    private static IEnumerable<ISymbol> GetFieldCandidateMembers(INamedTypeSymbol type, KnownTypes knownTypes)
     {
+        foreach (var member in type.GetMembers())
+        {
+            if (member is IPropertySymbol)
+                yield return member;
+            else if (member is IFieldSymbol field)
+            {
+                if (field.AssociatedSymbol != null
+                        ? field.GetAttributes().Any(attr => SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.FieldAttribute))
+                        : !field.IsImplicitlyDeclared)
+                    yield return member;
+            }
+        }
+    }
+
+    private static string GetMemberName(ISymbol member)
+        => member is IFieldSymbol { AssociatedSymbol: { } associated } ? associated.Name : member.Name;
+
+    private static ImmutableArray<Location> GetMemberLocations(ISymbol member)
+        => member is IFieldSymbol { AssociatedSymbol: { } associated } ? associated.Locations : member.Locations;
+
+    private static ITypeSymbol GetMemberType(ISymbol member)
+        => member is IFieldSymbol field ? field.Type : ((IPropertySymbol)member).Type;
+
+    private static NullableAnnotation GetMemberNullableAnnotation(ISymbol member)
+        => member is IFieldSymbol field ? field.NullableAnnotation : ((IPropertySymbol)member).NullableAnnotation;
+
+    private static string GetInvalidFieldReason(ISymbol member, Compilation? compilation)
+    {
+        if (member is IFieldSymbol field)
+        {
+            if (field.AssociatedSymbol != null)
+                return "has [AkkaField] on its compiler-generated backing field; use [property: AkkaField]";
+            if (field.IsStatic)
+                return "is static; [AkkaField] requires an instance property or field";
+            // A field from a referenced assembly is imported whatever its accessibility, so check it
+            // against this compilation (honoring InternalsVisibleTo), as an accessor would be.
+            return IsAccessibleFromGeneratedCode(field.DeclaredAccessibility)
+                && (compilation == null || IsAccessibleFromCompilation(field, compilation))
+                ? string.Empty
+                : "is not accessible to the generated serializer";
+        }
+
+        var property = (IPropertySymbol)member;
         if (property.IsStatic)
-            return "is static; [AkkaField] requires an instance property";
+            return "is static; [AkkaField] requires an instance property or field";
         return property.GetMethod == null || !IsAccessibleFromGeneratedCode(property.GetMethod.DeclaredAccessibility)
             ? "has no accessible getter"
             : string.Empty;
@@ -954,16 +1015,16 @@ public sealed partial class AkkaSerializerGenerator
         }
 
         var fields = new List<FieldInfo>();
-        var fieldSymbols = new List<IPropertySymbol>();
+        var fieldSymbols = new List<ISymbol>();
         var invalidFields = ImmutableArray.CreateBuilder<InvalidFieldInfo>();
-        foreach (var member in symbol.GetMembers().OfType<IPropertySymbol>())
+        foreach (var member in GetFieldCandidateMembers(symbol, knownTypes))
         {
             var fieldAttribute = member.GetAttributes()
                 .FirstOrDefault(attr => SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.FieldAttribute));
             if (fieldAttribute == null)
             {
                 if (locationEntries != null && declarationDiagnostics != null)
-                    AddOmittedPropertyDiagnostic(member, key, locationEntries, declarationDiagnostics);
+                    AddOmittedMemberDiagnostic(member, key, locationEntries, declarationDiagnostics);
                 continue;
             }
             if (fieldAttribute.ConstructorArguments.Length != 1)
@@ -977,28 +1038,29 @@ public sealed partial class AkkaSerializerGenerator
             // to the GENERIC DEFINITION's own declared property -- the right site, since the
             // construction itself has no separate syntax.
             if (locationEntries != null)
-                AddLocationEntry(locationEntries, new LocationKey(key, member.Name), FirstLocationOrNull(member.Locations));
+                AddLocationEntry(locationEntries, new LocationKey(key, GetMemberName(member)), FirstLocationOrNull(GetMemberLocations(member)));
 
             // A static or getter-inaccessible [AkkaField] property can never be read by the
             // generated Write path (`message.Property`) -- record it as invalid (AKKASG028) instead
             // of emitting uncompilable code, and exclude it from both ordinary field extraction and
             // constructor selection below.
-            var invalidReason = GetInvalidFieldReason(member);
+            var invalidReason = GetInvalidFieldReason(member, compilation);
             if (invalidReason.Length > 0)
             {
-                invalidFields.Add(new InvalidFieldInfo(member.Name, invalidReason));
+                invalidFields.Add(new InvalidFieldInfo(GetMemberName(member), invalidReason));
                 continue;
             }
 
             var index = (int)fieldAttribute.ConstructorArguments[0].Value!;
+            var memberType = GetMemberType(member);
             // Akka.Util.Option<T> is written exactly as an optional T (None is nil, Some(v) is what a
             // non-nullable T field writes), so everything below maps the INNER type; the field carries
             // the option type separately (FieldInfo.OptionTypeFullName). An option whose inner type
             // cannot be an optional value (Option<Option<T>>, Option<T?>, Option<object>) is not
             // unwrapped and falls through as an unsupported generic type (AKKASG003).
-            var optionInner = TryGetOptionInnerType(member.Type, knownTypes);
-            var fieldType = optionInner ?? member.Type;
-            var isNullable = optionInner != null || member.NullableAnnotation == NullableAnnotation.Annotated || IsNullableValueType(member.Type);
+            var optionInner = TryGetOptionInnerType(memberType, knownTypes);
+            var fieldType = optionInner ?? memberType;
+            var isNullable = optionInner != null || GetMemberNullableAnnotation(member) == NullableAnnotation.Annotated || IsNullableValueType(memberType);
             // A property whose static type is `object` (nullable or not), after generic
             // substitution, is always the envelope-payload boundary: the type alone carries that
             // meaning, with no attribute involved.
@@ -1035,7 +1097,7 @@ public sealed partial class AkkaSerializerGenerator
                 mapping,
                 isNullable,
                 unionMembers: unionMembers,
-                optionTypeFullName: optionInner != null ? member.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) : string.Empty));
+                optionTypeFullName: optionInner != null ? memberType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) : string.Empty));
             fieldSymbols.Add(member);
         }
 
@@ -1127,7 +1189,7 @@ public sealed partial class AkkaSerializerGenerator
     private static ConstructionPlan SelectConstructor(
         INamedTypeSymbol symbol,
         IReadOnlyList<FieldInfo> fields,
-        IReadOnlyList<IPropertySymbol> fieldSymbols,
+        IReadOnlyList<ISymbol> fieldSymbols,
         Compilation compilation)
     {
         // A message with no fields that exposes a usable static Instance is never constructed: the
@@ -1187,7 +1249,7 @@ public sealed partial class AkkaSerializerGenerator
                 ImmutableArray<ConstructorArgumentPlan>.Empty,
                 ImmutableArray<string>.Empty,
                 ImmutableArray<string>.Empty,
-                ImmutableArray.Create("no accessible constructor maps every non-default parameter to an [AkkaField] property by name with an assignable type"));
+                ImmutableArray.Create("no accessible constructor maps every non-default parameter to an [AkkaField] property or field by name with an assignable type"));
         }
 
         // Most field-mapped parameters wins (fewer leftover properties needing initializer
@@ -1208,12 +1270,25 @@ public sealed partial class AkkaSerializerGenerator
             if (mappedFieldNames.Contains(field.Name))
                 continue;
 
-            var property = fieldSymbols[i];
-            var hasAccessibleSetter = property.SetMethod != null && IsAccessibleFromGeneratedCode(property.SetMethod.DeclaredAccessibility);
-            if (!hasAccessibleSetter)
+            if (fieldSymbols[i] is IFieldSymbol fieldMember)
             {
-                errors.Add($"property '{field.Name}' is not covered by the selected constructor and has no accessible 'set' or 'init' accessor");
-                continue;
+                // A mutable field is assigned in the object initializer; a readonly one can only be
+                // supplied through a constructor parameter.
+                if (fieldMember.IsReadOnly)
+                {
+                    errors.Add($"field '{field.Name}' is readonly and is not covered by the selected constructor");
+                    continue;
+                }
+            }
+            else
+            {
+                var property = (IPropertySymbol)fieldSymbols[i];
+                var hasAccessibleSetter = property.SetMethod != null && IsAccessibleFromGeneratedCode(property.SetMethod.DeclaredAccessibility);
+                if (!hasAccessibleSetter)
+                {
+                    errors.Add($"property '{field.Name}' is not covered by the selected constructor and has no accessible 'set' or 'init' accessor");
+                    continue;
+                }
             }
 
             initializerFieldNames.Add(field.Name);
@@ -1277,13 +1352,13 @@ public sealed partial class AkkaSerializerGenerator
     private static int MatchParameterToFieldIndex(
         IParameterSymbol parameter,
         IReadOnlyList<FieldInfo> fields,
-        IReadOnlyList<IPropertySymbol> fieldSymbols,
+        IReadOnlyList<ISymbol> fieldSymbols,
         Compilation compilation)
     {
         for (var i = 0; i < fields.Count; i++)
         {
             if (string.Equals(fields[i].Name, parameter.Name, StringComparison.Ordinal))
-                return compilation.HasImplicitConversion(fieldSymbols[i].Type, parameter.Type) ? i : -1;
+                return compilation.HasImplicitConversion(GetMemberType(fieldSymbols[i]), parameter.Type) ? i : -1;
         }
 
         var matchIndex = -1;
@@ -1301,7 +1376,7 @@ public sealed partial class AkkaSerializerGenerator
         if (matchIndex < 0)
             return -1;
 
-        return compilation.HasImplicitConversion(fieldSymbols[matchIndex].Type, parameter.Type) ? matchIndex : -1;
+        return compilation.HasImplicitConversion(GetMemberType(fieldSymbols[matchIndex]), parameter.Type) ? matchIndex : -1;
     }
 
     /// <summary>

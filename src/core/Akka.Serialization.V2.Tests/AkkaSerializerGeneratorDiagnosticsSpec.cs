@@ -1315,10 +1315,12 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
         generated.AllDiagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Should().Be(!expectUsed);
     }
 
-    [Fact(DisplayName = "Generator should report AKKASG026 when a property not covered by the constructor has no accessible setter")]
-    public void Generator_should_report_AKKASG026_when_leftover_property_is_unsettable()
+    [Theory(DisplayName = "Generator should report AKKASG026 when a member not covered by the constructor cannot be assigned")]
+    [InlineData("public string B { get; } = string.Empty;")]
+    [InlineData("public readonly string B = string.Empty;")]
+    public void Generator_should_report_AKKASG026_when_leftover_property_is_unsettable(string declaration)
     {
-        const string source = """
+        var source = $$"""
             #nullable enable
             using Akka.Actor;
             using Akka.Serialization.V2;
@@ -1345,13 +1347,13 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
 
                 [AkkaField(1)] public string A { get; }
 
-                [AkkaField(2)] public string B { get; } = string.Empty;
+                [AkkaField(2)] {{declaration}}
             }
             """;
 
         var diagnostics = RunGenerator(source);
 
-        // "a" maps to "A" (unique case-insensitive match); "B" is left over with no setter at all.
+        // "a" maps to "A" (unique case-insensitive match); "B" is left over and cannot be assigned.
         diagnostics.Should().Contain(diagnostic =>
             diagnostic.Id == "AKKASG026" &&
             diagnostic.Severity == DiagnosticSeverity.Error &&
