@@ -32,6 +32,9 @@ public class GeneratedMessagePackSerializerBenchmarks
     private ExtendedActorSystem _generatedSystem = null!;
     private ExtendedActorSystem _jsonSystem = null!;
     private SubmitOrder _message = null!;
+    private SubmitOrder _remoteRefMessage = null!;
+    private SerializerV2 _orderSerializerV2 = null!;
+    private PooledPayloadWriter _arteryShapedWriter = null!;
     private Serializer _generatedSerializer = null!;
     private Serializer _envelopeSerializer = null!;
     private Serializer _jsonSerializer = null!;
@@ -98,6 +101,9 @@ public class GeneratedMessagePackSerializerBenchmarks
             _message.ReplyTo);
 
         _generatedSerializer = _generatedSystem.Serialization.FindSerializerFor(_message);
+        _orderSerializerV2 = (SerializerV2)_generatedSerializer;
+        _arteryShapedWriter = new PooledPayloadWriter(4096);
+        _remoteRefMessage = _message with { ReplyTo = new RemoteLookingActorRef(_generatedSystem.Provider) };
         _envelopeSerializer = _generatedSystem.Serialization.FindSerializerFor(new BenchmarkEnvelope(
             "probe",
             new BenchmarkSerializedPayload(_generatedSerializer.Identifier, string.Empty, Array.Empty<byte>())));
@@ -170,7 +176,21 @@ public class GeneratedMessagePackSerializerBenchmarks
     public async Task Cleanup()
     {
         _pooledCollectionWriter.Dispose();
+        _arteryShapedWriter.Dispose();
         await Task.WhenAll(_generatedSystem.Terminate(), _jsonSystem.Terminate());
+    }
+
+    // One IActorRef field holding a remote-looking ref: SizeHint must not build the path string.
+    [Benchmark]
+    public int ActorRefField_SizeHint() => _orderSerializerV2.SizeHint(_remoteRefMessage);
+
+    // Artery-shaped send: SizeHint to size the buffer, then Serialize into a reused writer.
+    [Benchmark]
+    public int ActorRefField_SizeHint_then_write()
+    {
+        var hint = _orderSerializerV2.SizeHint(_remoteRefMessage);
+        _arteryShapedWriter.Reset();
+        return hint + _orderSerializerV2.Serialize(_remoteRefMessage, _arteryShapedWriter);
     }
 
     [Benchmark]
@@ -398,6 +418,21 @@ public class GeneratedMessagePackSerializerBenchmarks
 
 public interface IOrderBenchmarkProtocol
 {
+}
+
+/// <summary>A ref whose path carries a remote address, so serializing it never takes the local-address branch.</summary>
+public sealed class RemoteLookingActorRef : MinimalActorRef
+{
+    private static readonly ActorPath RemotePath =
+        (new RootActorPath(new Address("akka.tcp", "remote-system", "remote-host.example.com", 4053)) / "user" / "service" / "worker-42").WithUid(123456789);
+
+    private readonly IActorRefProvider _provider;
+
+    public RemoteLookingActorRef(IActorRefProvider provider) => _provider = provider;
+
+    public override ActorPath Path => RemotePath;
+
+    public override IActorRefProvider Provider => _provider;
 }
 
 [AkkaSerializer<IOrderBenchmarkProtocol>("order-benchmark", 120001)]

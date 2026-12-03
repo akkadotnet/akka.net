@@ -11,6 +11,7 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Linq;
 using System.Runtime.Serialization;
 using System.Text;
 using System.Threading.Tasks;
@@ -449,6 +450,97 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         var message = new ReplyMessage("order-1", ActorRefs.NoSender);
 
         RoundTrip(message).Should().Be(message);
+    }
+
+    [Fact(DisplayName = "SizeOfActorRef should equal the size of the serialized actor path string")]
+    public async Task SizeOfActorRef_should_equal_the_size_of_the_serialized_actor_path_string()
+    {
+        var system = (ExtendedActorSystem)_system;
+        var otherSystem = (ExtendedActorSystem)ActorSystem.Create("size-of-actor-ref-other");
+        try
+        {
+            var shortRoot = new RootActorPath(new Address("a", "s", "h", 1));
+            var remoteRoot = new RootActorPath(new Address("akka.tcp", "remote-system", "remote-host.example.com", 4053));
+            var localRoot = system.Provider.RootPath;
+            var refs = new List<IActorRef?>
+            {
+                ActorRefs.NoSender,
+                ActorRefs.Nobody,
+                new SizedPathRef(system.Provider, ActorPath.Parse("akka://local/ignore")),
+                system.DeadLetters,
+                system.ActorOf(Props.Empty, "size-of-actor-ref-local"),
+                otherSystem.ActorOf(Props.Empty, "size-of-actor-ref-foreign"),
+                new SizedPathRef(system.Provider, system.Provider.TempPath()),
+                new SizedPathRef(system.Provider, localRoot / "user" / "parent" / "child" / "grandchild"),
+                new SizedPathRef(system.Provider, (localRoot / "user" / "with-uid").WithUid(42)),
+                new SizedPathRef(system.Provider, remoteRoot / "user" / "worker"),
+                new SizedPathRef(system.Provider, (remoteRoot / "user" / "worker").WithUid(long.MaxValue)),
+                new SizedPathRef(system.Provider, remoteRoot),
+                new SizedPathRef(system.Provider, (remoteRoot / "user" / "caf\u00e9" / "\u20ac\U0001F600").WithUid(7)),
+            };
+
+            // Sweep element lengths so the total crosses 31/32 (fixstr to str8) and 255/256 (str8 to str16),
+            // with ASCII, 2-byte and 3-byte characters, with and without a uid.
+            foreach (var unit in new[] { "x", "\u00e9", "\u20ac" })
+            {
+                for (var length = 1; length <= 300; length++)
+                {
+                    var name = string.Concat(Enumerable.Repeat(unit, length));
+                    refs.Add(new SizedPathRef(system.Provider, shortRoot / name));
+                    refs.Add(new SizedPathRef(system.Provider, (shortRoot / name).WithUid(1234567)));
+                }
+            }
+
+            // str16 to str32 at 65535/65536 bytes
+            for (var length = 65_526; length <= 65_536; length++)
+                refs.Add(new SizedPathRef(system.Provider, shortRoot / new string('y', length)));
+
+            var transport = new Address("akka.tcp", "generated-messagepack-serializer-spec", "transport-host", 9999);
+#pragma warning disable CS0618 // the obsolete overload is the public way to pin a transport address
+            foreach (var actorRef in refs)
+            {
+                // no transport information in scope
+                MessagePackSizes.SizeOfActorRef(actorRef)
+                    .Should().Be(MessagePackSizes.SizeOfString(Serialization.SerializedActorPath(actorRef)));
+
+                // transport information whose address differs from the local one; the assertion runs inside
+                // the scope, so capture its failure and rethrow after the thread-static has been restored
+                Exception? failure = null;
+                try
+                {
+                    Serialization.WithTransport(system, transport, () =>
+                    {
+                        try
+                        {
+                            MessagePackSizes.SizeOfActorRef(actorRef)
+                                .Should().Be(MessagePackSizes.SizeOfString(Serialization.SerializedActorPath(actorRef)));
+                        }
+                        catch (Exception ex)
+                        {
+                            failure = ex;
+                        }
+
+                        return 0;
+                    });
+                }
+                finally
+                {
+                    failure?.Should().BeNull();
+                }
+            }
+#pragma warning restore CS0618
+        }
+        finally
+        {
+            await otherSystem.Terminate();
+        }
+    }
+
+    private sealed class SizedPathRef(IActorRefProvider provider, ActorPath path) : MinimalActorRef
+    {
+        public override ActorPath Path => path;
+
+        public override IActorRefProvider Provider => provider;
     }
 
     [Fact(DisplayName = "Generated serializer should round-trip a live IActorRef through Akka serialization")]

@@ -175,7 +175,12 @@ public static class MessagePackSizes
     /// <param name="actorRef">The actor reference; <see cref="ActorRefs.NoSender"/> and null encode as an empty string.</param>
     public static int SizeOfActorRef(IActorRef? actorRef)
     {
-        return SizeOfString(Serialization.SerializedActorPath(actorRef));
+        // Mirrors SizeOfString(Serialization.SerializedActorPath(actorRef)) without building the path string;
+        // branches that can't be counted exactly fall back to building it.
+        if (Serialization.TryGetSerializedActorPathUtf8Length(actorRef!, out var byteCount))
+            return checked(SizeOfStringHeader(byteCount) + byteCount);
+
+        return SizeOfString(Serialization.SerializedActorPath(actorRef!));
     }
 
     /// <summary>
