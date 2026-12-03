@@ -148,6 +148,8 @@ public sealed partial class OrdersSerializer
         checked
         {
             var size = SizeOfMapHeader(1);
+            if (message.OrderId is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::ReferencedImplementorGolden.AssemblyB.OrderCancelled] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             size += SizeOfString(message.OrderId);
             return size;
@@ -157,6 +159,8 @@ public sealed partial class OrdersSerializer
     private void WriteOrderCancelled_62f3666a0e7cf58b(ref global::MessagePack.MessagePackWriter writer, global::ReferencedImplementorGolden.AssemblyB.OrderCancelled message)
     {
         writer.WriteMapHeader(1);
+        if (message.OrderId is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::ReferencedImplementorGolden.AssemblyB.OrderCancelled] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.OrderId);
     }
@@ -181,7 +185,7 @@ public sealed partial class OrdersSerializer
             }
         }
 
-        if (!__hasOrderId || orderId is null)
+        if (!__hasOrderId)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [OrderId] with index [1] while deserializing [global::ReferencedImplementorGolden.AssemblyB.OrderCancelled].");
         return new global::ReferencedImplementorGolden.AssemblyB.OrderCancelled(OrderId: orderId!);
     }
@@ -191,6 +195,8 @@ public sealed partial class OrdersSerializer
         checked
         {
             var size = SizeOfMapHeader(1);
+            if (message.OrderId is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::ReferencedImplementorGolden.AssemblyA.OrderPlaced] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             size += SizeOfString(message.OrderId);
             return size;
@@ -200,6 +206,8 @@ public sealed partial class OrdersSerializer
     private void WriteOrderPlaced_895260b19dd97303(ref global::MessagePack.MessagePackWriter writer, global::ReferencedImplementorGolden.AssemblyA.OrderPlaced message)
     {
         writer.WriteMapHeader(1);
+        if (message.OrderId is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::ReferencedImplementorGolden.AssemblyA.OrderPlaced] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.OrderId);
     }
@@ -224,7 +232,7 @@ public sealed partial class OrdersSerializer
             }
         }
 
-        if (!__hasOrderId || orderId is null)
+        if (!__hasOrderId)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [OrderId] with index [1] while deserializing [global::ReferencedImplementorGolden.AssemblyA.OrderPlaced].");
         return new global::ReferencedImplementorGolden.AssemblyA.OrderPlaced(OrderId: orderId!);
     }

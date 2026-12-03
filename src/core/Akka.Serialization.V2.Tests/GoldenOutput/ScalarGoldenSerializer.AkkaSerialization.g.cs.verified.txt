@@ -459,6 +459,8 @@ public sealed partial class ScalarGoldenSerializer
         checked
         {
             var size = SizeOfMapHeader(4);
+            if (message.Spans is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Spans] on [global::ScalarGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::System.TimeSpan>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             int __size0;
             if (message.Spans is null)
@@ -474,6 +476,8 @@ public sealed partial class ScalarGoldenSerializer
                 }
             }
             size += __size0;
+            if (message.NullableShorts is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [NullableShorts] on [global::ScalarGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<short?>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(2);
             int __size2;
             if (message.NullableShorts is null)
@@ -489,6 +493,8 @@ public sealed partial class ScalarGoldenSerializer
                 }
             }
             size += __size2;
+            if (message.ByChar is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [ByChar] on [global::ScalarGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<char, ulong>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(3);
             int __size4;
             if (message.ByChar is null)
@@ -505,6 +511,8 @@ public sealed partial class ScalarGoldenSerializer
                 }
             }
             size += __size4;
+            if (message.NullableFloatBySpan is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [NullableFloatBySpan] on [global::ScalarGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<global::System.TimeSpan, float?>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(4);
             int __size6;
             if (message.NullableFloatBySpan is null)
@@ -528,6 +536,8 @@ public sealed partial class ScalarGoldenSerializer
     private void WritePositions_070ce42b774b53ba(ref global::MessagePack.MessagePackWriter writer, global::ScalarGolden.Positions message)
     {
         writer.WriteMapHeader(4);
+        if (message.Spans is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Spans] on [global::ScalarGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::System.TimeSpan>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         if (message.Spans is null)
         {
@@ -541,6 +551,8 @@ public sealed partial class ScalarGoldenSerializer
                 writer.Write(__item0.Ticks);
             }
         }
+        if (message.NullableShorts is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [NullableShorts] on [global::ScalarGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<short?>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(2);
         if (message.NullableShorts is null)
         {
@@ -557,6 +569,8 @@ public sealed partial class ScalarGoldenSerializer
                     writer.Write(__item1.Value);
             }
         }
+        if (message.ByChar is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [ByChar] on [global::ScalarGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<char, ulong>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(3);
         if (message.ByChar is null)
         {
@@ -571,6 +585,8 @@ public sealed partial class ScalarGoldenSerializer
                 writer.Write(__kvp2.Value);
             }
         }
+        if (message.NullableFloatBySpan is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [NullableFloatBySpan] on [global::ScalarGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<global::System.TimeSpan, float?>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(4);
         if (message.NullableFloatBySpan is null)
         {
@@ -698,13 +714,13 @@ public sealed partial class ScalarGoldenSerializer
             }
         }
 
-        if (!__hasSpans || spans is null)
+        if (!__hasSpans)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Spans] with index [1] while deserializing [global::ScalarGolden.Positions].");
-        if (!__hasNullableShorts || nullableShorts is null)
+        if (!__hasNullableShorts)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [NullableShorts] with index [2] while deserializing [global::ScalarGolden.Positions].");
-        if (!__hasByChar || byChar is null)
+        if (!__hasByChar)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [ByChar] with index [3] while deserializing [global::ScalarGolden.Positions].");
-        if (!__hasNullableFloatBySpan || nullableFloatBySpan is null)
+        if (!__hasNullableFloatBySpan)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [NullableFloatBySpan] with index [4] while deserializing [global::ScalarGolden.Positions].");
         return new global::ScalarGolden.Positions(Spans: spans!, NullableShorts: nullableShorts!, ByChar: byChar!, NullableFloatBySpan: nullableFloatBySpan!);
     }

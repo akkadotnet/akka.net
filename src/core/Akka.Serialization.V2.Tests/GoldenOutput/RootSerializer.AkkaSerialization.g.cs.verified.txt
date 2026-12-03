@@ -136,6 +136,8 @@ public sealed partial class RootSerializer
         checked
         {
             var size = SizeOfMapHeader(1);
+            if (message.Value is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Value] on [global::RootMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             size += SizeOfString(message.Value);
             return size;
@@ -145,6 +147,8 @@ public sealed partial class RootSerializer
     private void WriteRootMessage_bb5579f28219a839(ref global::MessagePack.MessagePackWriter writer, global::RootMessage message)
     {
         writer.WriteMapHeader(1);
+        if (message.Value is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Value] on [global::RootMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.Value);
     }
@@ -169,7 +173,7 @@ public sealed partial class RootSerializer
             }
         }
 
-        if (!__hasValue || value is null)
+        if (!__hasValue)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Value] with index [1] while deserializing [global::RootMessage].");
         return new global::RootMessage(Value: value!);
     }

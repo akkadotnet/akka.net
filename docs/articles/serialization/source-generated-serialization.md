@@ -218,6 +218,21 @@ formatter. Nil reads back as `None`. `Option<Option<T>>`, `Option<T?>`, `Option<
 So do `Option<ImmutableArray<T>>` and an `Option` over a C# 15 `union`: both write nil for their
 default value, so `Some(default)` would be indistinguishable from `None` on the wire.
 
+When nullable annotations are enabled, a reference-typed member that is not declared nullable (`string`, not
+`string?`) cannot be null on write: the generated serializer throws `SerializationException` naming the message
+type and the member. Nullable members (`T?`), members in a `#nullable disable` context, and members whose type is
+an unconstrained generic type parameter write nil for null. The rule reads the `?` annotation only, so
+`[MaybeNull]` and `[AllowNull]` are not honored: declare the member `T?` if null is valid. A member with a
+hand-written formatter is different: null goes to the formatter, which owns its representation, and a null it
+returns on read is accepted.
+
+On read, nil returns null for any reference-typed member whatever its annotation, so bytes that are already
+stored can still be recovered. Only a missing key for a required member throws. A message read from older data
+can hold a null in a non-nullable field, and writing it again (a snapshot, a forward) then throws; the fix is to
+declare the field nullable. Local messages are not serialized, so a null bug can pass local tests; set
+`akka.actor.serialize-messages = on` in tests to catch it. The rule covers fields only: a null collection element
+or dictionary value is written as nil.
+
 ### Records and Init-only Properties
 
 The generator matches constructor parameters to `[AkkaField]` properties or fields by name. It does not match
@@ -1354,7 +1369,7 @@ private MiniMessage ReadMiniMessage(ref MessagePackReader reader)
         }
     }
 
-    if (!hasText || text is null)
+    if (!hasText)
         throw new SerializationException("Missing required field [Text] with index [1] while deserializing [MiniMessage].");
     return new MiniMessage(Text: text!);
 }
