@@ -839,6 +839,18 @@ public sealed partial class AkkaSerializerGenerator
         public ImmutableArray<string> InitializerFieldNames { get; }
         public ImmutableArray<string> UncoveredDefaultedParameters { get; }
 
+        /// <summary>The C# literal used when <paramref name="fieldName"/> is a constructor argument whose key is missing, or null when it has none.</summary>
+        public string? GetConstructorDefault(string fieldName)
+        {
+            foreach (var argument in Arguments)
+            {
+                if (string.Equals(argument.FieldName, fieldName, StringComparison.Ordinal))
+                    return argument.DefaultLiteral;
+            }
+
+            return null;
+        }
+
         /// <summary>Human-readable reasons construction is impossible; empty when valid.</summary>
         public ImmutableArray<string> Errors { get; }
 
@@ -874,19 +886,24 @@ public sealed partial class AkkaSerializerGenerator
     /// <summary>A single NAMED constructor argument: <see cref="ParameterName"/> supplied from the field named <see cref="FieldName"/>.</summary>
     internal readonly struct ConstructorArgumentPlan : IEquatable<ConstructorArgumentPlan>
     {
-        public ConstructorArgumentPlan(string parameterName, string fieldName)
+        public ConstructorArgumentPlan(string parameterName, string fieldName, string? defaultLiteral = null)
         {
             ParameterName = parameterName;
             FieldName = fieldName;
+            DefaultLiteral = defaultLiteral;
         }
 
         public string ParameterName { get; }
         public string FieldName { get; }
 
+        /// <summary>The parameter's explicit default as a C# literal, passed when the key is missing; null when it has none (or none we can safely emit).</summary>
+        public string? DefaultLiteral { get; }
+
         public bool Equals(ConstructorArgumentPlan other)
         {
             return string.Equals(ParameterName, other.ParameterName, StringComparison.Ordinal)
-                && string.Equals(FieldName, other.FieldName, StringComparison.Ordinal);
+                && string.Equals(FieldName, other.FieldName, StringComparison.Ordinal)
+                && string.Equals(DefaultLiteral, other.DefaultLiteral, StringComparison.Ordinal);
         }
 
         public override bool Equals(object? obj) => obj is ConstructorArgumentPlan other && Equals(other);
@@ -896,6 +913,7 @@ public sealed partial class AkkaSerializerGenerator
             var hash = ValueEquality.Seed;
             hash = ValueEquality.Combine(hash, ParameterName);
             hash = ValueEquality.Combine(hash, FieldName);
+            hash = ValueEquality.Combine(hash, DefaultLiteral);
             return hash;
         }
     }

@@ -381,7 +381,7 @@ In this Akka.NET 1.6 beta (the one whose release notes contain this text), `[Akk
 
 1. Find every affected type. Run `dotnet build --no-incremental -p:TreatWarningsAsErrors=false` and collect AKKASG005, AKKASG026, AKKASG028, AKKASG055, AKKASG056 and AKKASG057. An error stops dependent projects from building, so fix and rebuild until everything compiles. The warning does not cover everything: types included from a referenced assembly, and closed generic constructions, are not reported. So also list every `[AkkaSerializable]` type that has an annotated base class, or overrides an annotated member, at any level, and treat each as affected whether or not it warned.
 2. Resolve clashes between base and derived members (AKKASG005, AKKASG055). The derived member's index is already in existing bytes: never change it. Change the base member's index (AKKASG005) or remove its annotation (AKKASG055); this affects every type deriving from it. If the base type is itself sent or stored, either choice breaks existing bytes: let the human decide. AKKASG028 on an inherited member means the generated code cannot read it (for example it is `protected`); it was silently ignored before. Do not change the base's visibility or remove its annotation yourself: let the human decide. AKKASG057 means a `new` member without `[AkkaField]` hides an annotated base member and drops its data: put `[AkkaField]` with the base member's index on the `new` member.
-3. Fix constructors that miss an inherited member (AKKASG026): add a constructor parameter named like the member (matching is case-insensitive), or make the member settable in its declaring class (only where you own that class). List the required inherited members: a member is optional on read only if its type is nullable (`T?` with nullable reference types enabled, or a nullable value type). A constructor default does not make it optional. A new reader throws on old bytes that lack a required member.
+3. Fix constructors that miss an inherited member (AKKASG026): add a constructor parameter named like the member (matching is case-insensitive), or make the member settable in its declaring class (only where you own that class). List the required inherited members: a member is optional on read if its type is nullable (`T?` with nullable reference types enabled, or a nullable value type) or its constructor parameter has a default value, which is used when the key is missing. A new reader throws on old bytes that lack any other required member.
 4. Ask the human; do not decide yourself: are all nodes upgraded together, is it a rolling upgrade, and is any of this data persisted (journal, snapshots, durable state)?
    - Upgraded together and nothing persisted: no further change.
    - Rolling upgrade, nothing persisted: make required inherited members and their constructor parameters nullable, and handle null. They may become required again once every node is upgraded.
@@ -1379,13 +1379,25 @@ private MiniMessage ReadMiniMessage(ref MessagePackReader reader)
 
 Two separate rules cover the two ways a message shape can change during a rolling upgrade.
 
-**Adding a field to an existing message.** Make it nullable. Older readers run code that predates
-the field. They skip the unknown key, using the `default: reader.Skip()` branch shown above, and
-never see it. Newer code might read a message an old node wrote. It sees the field simply absent.
-A nullable field deserializes that as `null` instead of throwing. A **non-nullable** new field
-breaks this. An old message, read by code that now expects the field, throws
-`"Missing required field [Name] with index [1] while deserializing [...]."` This is why a new
-field must be nullable, not the other way around.
+**Adding a field to an existing message.** Give it a constructor default or make it nullable. Older
+readers run code that predates the field. They skip the unknown key, using the
+`default: reader.Skip()` branch shown above, and never see it. Newer code might read a message an
+old node wrote. It sees the field simply absent. A missing key reads as the constructor parameter's
+default if there is one, else `null` if the field is nullable, else it throws
+`"Missing required field [Name] with index [1] while deserializing [...]."`
+
+```csharp
+[AkkaSerializable(Manifest = "order-placed")]
+public sealed record OrderPlaced(
+    [property: AkkaField(1)] string OrderId,
+    [property: AkkaField(2)] int Retries = 3);   // added later; old data reads as 3
+```
+
+Defaults come from constructor parameters, including positional record parameters, not from
+property initializers. A default applies only when the parameter type matches the field type, and a
+`null` default on a non-nullable field is ignored, so that field stays required. The default covers
+only a **missing** key. A key present with an explicit nil still reads as `null`, as before. Writes
+are unchanged: the actual value is always written.
 
 **Adding a new message type or a new union member.** Deploy the code that can *read* it to every
 node before any node *sends* it. The same rule covers writes for a persisted message, one written

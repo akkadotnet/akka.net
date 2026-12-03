@@ -163,6 +163,20 @@ internal sealed class CodeWriter
         return this;
     }
 
+    /// <summary>
+    /// Appends a C# constant produced by the generator itself from a parameter default
+    /// (<c>SymbolDisplay.FormatLiteral</c> output, a numeric literal, a cast enum value). Unlike
+    /// <see cref="Raw"/> it accepts braces, which a string literal may legitimately contain.
+    /// </summary>
+    public CodeWriter ConstantLiteral(string literal)
+    {
+        if (literal.IndexOf('\n') >= 0 || literal.IndexOf('\r') >= 0)
+            throw new ArgumentException("A constant literal must be a single line.", nameof(literal));
+
+        AppendUnchecked(literal);
+        return this;
+    }
+
     /// <summary>Appends an integer literal.</summary>
     public CodeWriter Number(int value)
     {

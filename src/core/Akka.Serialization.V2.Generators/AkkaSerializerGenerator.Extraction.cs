@@ -1441,7 +1441,10 @@ public sealed partial class AkkaSerializerGenerator
                 var matchIndex = MatchParameterToFieldIndex(parameter, fields, fieldSymbols, compilation);
                 if (matchIndex >= 0)
                 {
-                    argumentsBuilder.Add(new ConstructorArgumentPlan(parameter.Name, fields[matchIndex].Name));
+                    argumentsBuilder.Add(new ConstructorArgumentPlan(
+                        parameter.Name,
+                        fields[matchIndex].Name,
+                        TryGetDefaultLiteral(parameter, fields[matchIndex], fieldSymbols[matchIndex])));
                     continue;
                 }
 
@@ -1561,6 +1564,89 @@ public sealed partial class AkkaSerializerGenerator
         }
 
         return string.Empty;
+    }
+
+    /// <summary>
+    /// The C# literal for a constructor parameter's explicit default, or null when the parameter has
+    /// none or the default cannot be represented safely (the field then stays required). Only
+    /// defaults whose parameter type is the member's own type qualify, so the literal is valid for
+    /// the field's local. A <c>null</c> default is ignored: for a nullable field it is the missing-key
+    /// behavior already, and for a non-nullable field it would read null into it, so that field stays required.
+    /// </summary>
+    private static string? TryGetDefaultLiteral(IParameterSymbol parameter, FieldInfo field, ISymbol member)
+    {
+        if (!parameter.HasExplicitDefaultValue || field.IsOption)
+            return null;
+
+        if (!SymbolEqualityComparer.Default.Equals(parameter.Type, GetMemberType(member)))
+            return null;
+
+        var literal = FormatDefaultLiteral(parameter.ExplicitDefaultValue, parameter.Type);
+        if (literal is null || literal == "null" || (field.IsNullable && literal == "default"))
+            return null;
+
+        return literal;
+    }
+
+    private static string? FormatDefaultLiteral(object? value, ITypeSymbol type)
+    {
+        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
+        {
+            if (value is null)
+                return "null";
+
+            type = nullable.TypeArguments[0];
+        }
+
+        if (type.TypeKind == TypeKind.Enum)
+        {
+            var enumType = (INamedTypeSymbol)type;
+            var underlying = FormatDefaultLiteral(value, enumType.EnumUnderlyingType!);
+            return underlying is null || value is null
+                ? null
+                : "(" + enumType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + ")(" + underlying + ")";
+        }
+
+        if (value is null)
+        {
+            if (type.IsReferenceType)
+                return "null";
+
+            return type.TypeKind == TypeKind.TypeParameter || type.IsValueType ? "default" : null;
+        }
+
+        var invariant = System.Globalization.CultureInfo.InvariantCulture;
+        switch (value)
+        {
+            case bool b:
+                return b ? "true" : "false";
+            case string s:
+                return SymbolDisplay.FormatLiteral(s, quote: true);
+            case char c:
+                return SymbolDisplay.FormatLiteral(c, quote: true);
+            case sbyte or byte or short or ushort or int:
+                return Convert.ToString(value, invariant);
+            case uint u:
+                return u.ToString(invariant) + "U";
+            case long l:
+                return l.ToString(invariant) + "L";
+            case ulong ul:
+                return ul.ToString(invariant) + "UL";
+            case float f:
+                if (float.IsNaN(f)) return "global::System.Single.NaN";
+                if (float.IsPositiveInfinity(f)) return "global::System.Single.PositiveInfinity";
+                if (float.IsNegativeInfinity(f)) return "global::System.Single.NegativeInfinity";
+                return f.ToString("G9", invariant) + "F";
+            case double d:
+                if (double.IsNaN(d)) return "global::System.Double.NaN";
+                if (double.IsPositiveInfinity(d)) return "global::System.Double.PositiveInfinity";
+                if (double.IsNegativeInfinity(d)) return "global::System.Double.NegativeInfinity";
+                return d.ToString("G17", invariant) + "D";
+            case decimal m:
+                return m.ToString(invariant) + "M";
+            default:
+                return null;
+        }
     }
 
     /// <summary>
