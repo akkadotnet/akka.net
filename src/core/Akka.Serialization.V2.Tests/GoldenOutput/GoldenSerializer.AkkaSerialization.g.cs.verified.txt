@@ -25,6 +25,8 @@ public sealed partial class GoldenSerializer
             global::System.Collections.Immutable.ImmutableHashSet.Create<global::System.Type>(
                 typeof(global::GoldenSample.IProtocol),
                 typeof(global::GoldenSample.Box<int>),
+                typeof(global::GoldenSample.Box<string>),
+                typeof(global::GoldenSample.GStruct<string>),
                 typeof(global::GoldenSample.Pair<int, string>),
                 typeof(global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint>),
                 typeof(global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>>),
@@ -36,6 +38,8 @@ public sealed partial class GoldenSerializer
         return obj switch
         {
             global::GoldenSample.BoxHolderMessage => "box-holder-v1",
+            global::GoldenSample.NullableStructArgsMessage => "nullable-struct-args-v1",
+            global::GoldenSample.NullableArgsMessage => "nullable-args-v1",
             global::GoldenSample.ScalarMessage => "scalars-v1",
             global::GoldenSample.CollectionMessage => "collections-v1",
             global::GoldenSample.UnionMessage => "union-v1",
@@ -48,6 +52,8 @@ public sealed partial class GoldenSerializer
             global::GoldenSample.EscapedManifestMessage => "esc-\"quote\"-\\-v1",
             global::GoldenSample.Wrapper<int> => "wrapper-int-v1",
             global::GoldenSample.Box<int> => "box-int-v1",
+            global::GoldenSample.Box<string> => "box-string-v1",
+            global::GoldenSample.GStruct<string> => "gstruct-string-v1",
             global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint> => "wrapper-geo-v1",
             global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>> => "wrapper-pair-v1",
             global::GoldenSample.Pair<int, string> => "pair-int-string-v1",
@@ -75,6 +81,12 @@ public sealed partial class GoldenSerializer
         {
             case global::GoldenSample.BoxHolderMessage message:
                 WriteBoxHolderMessage_23a7140c0dfece02(ref writer, message);
+                break;
+            case global::GoldenSample.NullableStructArgsMessage message:
+                WriteNullableStructArgsMessage_76e02bc709defc8b(ref writer, message);
+                break;
+            case global::GoldenSample.NullableArgsMessage message:
+                WriteNullableArgsMessage_99814298aa8a0726(ref writer, message);
                 break;
             case global::GoldenSample.ScalarMessage message:
                 WriteScalarMessage_0cff499cdb0b31ce(ref writer, message);
@@ -112,6 +124,12 @@ public sealed partial class GoldenSerializer
             case global::GoldenSample.Box<int> message:
                 WriteBoxInt_aee40f5543cf1896(ref writer, message);
                 break;
+            case global::GoldenSample.Box<string> message:
+                WriteBoxString_4cfd8f2060e11b04(ref writer, message);
+                break;
+            case global::GoldenSample.GStruct<string> message:
+                WriteGStructString_8278c6bcbc1eb8ee(ref writer, message);
+                break;
             case global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint> message:
                 WriteWrapperGeoPoint_7bf1bee1797e06ad(ref writer, message);
                 break;
@@ -134,52 +152,64 @@ public sealed partial class GoldenSerializer
             case "box-holder-v1":
                 arm = 0;
                 break;
-            case "scalars-v1":
+            case "nullable-struct-args-v1":
                 arm = 1;
                 break;
-            case "collections-v1":
+            case "nullable-args-v1":
                 arm = 2;
                 break;
-            case "union-v1":
+            case "scalars-v1":
                 arm = 3;
                 break;
-            case "envelope-v1":
+            case "collections-v1":
                 arm = 4;
                 break;
-            case "envelope-list-v1":
+            case "union-v1":
                 arm = 5;
                 break;
-            case "hybrid-v1":
+            case "envelope-v1":
                 arm = 6;
                 break;
-            case "nested-v1":
+            case "envelope-list-v1":
                 arm = 7;
+                break;
+            case "hybrid-v1":
+                arm = 8;
+                break;
+            case "nested-v1":
+                arm = 9;
                 break;
             case "ping-v1":
                 if (AkkaGeneratedIsEmptyMapPayload(in bytes))
                     return new global::GoldenSample.Ping();
-                arm = 8;
-                break;
-            case "struct-msg-v1":
-                arm = 9;
-                break;
-            case "esc-\"quote\"-\\-v1":
                 arm = 10;
                 break;
-            case "wrapper-int-v1":
+            case "struct-msg-v1":
                 arm = 11;
                 break;
-            case "box-int-v1":
+            case "esc-\"quote\"-\\-v1":
                 arm = 12;
                 break;
-            case "wrapper-geo-v1":
+            case "wrapper-int-v1":
                 arm = 13;
                 break;
-            case "wrapper-pair-v1":
+            case "box-int-v1":
                 arm = 14;
                 break;
-            case "pair-int-string-v1":
+            case "box-string-v1":
                 arm = 15;
+                break;
+            case "gstruct-string-v1":
+                arm = 16;
+                break;
+            case "wrapper-geo-v1":
+                arm = 17;
+                break;
+            case "wrapper-pair-v1":
+                arm = 18;
+                break;
+            case "pair-int-string-v1":
+                arm = 19;
                 break;
             default:
                 throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].");
@@ -190,34 +220,42 @@ public sealed partial class GoldenSerializer
             case 0:
                 return ReadBoxHolderMessage_23a7140c0dfece02(ref reader);
             case 1:
-                return ReadScalarMessage_0cff499cdb0b31ce(ref reader);
+                return ReadNullableStructArgsMessage_76e02bc709defc8b(ref reader);
             case 2:
-                return ReadCollectionMessage_c8218f1253c00ea2(ref reader);
+                return ReadNullableArgsMessage_99814298aa8a0726(ref reader);
             case 3:
-                return ReadUnionMessage_f4c965afe72b140e(ref reader);
+                return ReadScalarMessage_0cff499cdb0b31ce(ref reader);
             case 4:
-                return ReadEnvelopeMessage_c3a85f5c62ed7533(ref reader);
+                return ReadCollectionMessage_c8218f1253c00ea2(ref reader);
             case 5:
-                return ReadEnvelopeListMessage_a37cb1020f361af1(ref reader);
+                return ReadUnionMessage_f4c965afe72b140e(ref reader);
             case 6:
-                return ReadHybridMessage_0dae6980678443e5(ref reader);
+                return ReadEnvelopeMessage_c3a85f5c62ed7533(ref reader);
             case 7:
-                return ReadNestedMessage_875b410232607e0c(ref reader);
+                return ReadEnvelopeListMessage_a37cb1020f361af1(ref reader);
             case 8:
-                return ReadPing_f8aeaaa9c761e1ea(ref reader);
+                return ReadHybridMessage_0dae6980678443e5(ref reader);
             case 9:
-                return ReadStructMessage_8cba7794b9d04c1d(ref reader);
+                return ReadNestedMessage_875b410232607e0c(ref reader);
             case 10:
-                return ReadEscapedManifestMessage_caca4f1f93f7e5f3(ref reader);
+                return ReadPing_f8aeaaa9c761e1ea(ref reader);
             case 11:
-                return ReadWrapperInt_8f156262e28f43c2(ref reader);
+                return ReadStructMessage_8cba7794b9d04c1d(ref reader);
             case 12:
-                return ReadBoxInt_aee40f5543cf1896(ref reader);
+                return ReadEscapedManifestMessage_caca4f1f93f7e5f3(ref reader);
             case 13:
-                return ReadWrapperGeoPoint_7bf1bee1797e06ad(ref reader);
+                return ReadWrapperInt_8f156262e28f43c2(ref reader);
             case 14:
-                return ReadWrapperPairIntString_a9600d95fb2635e5(ref reader);
+                return ReadBoxInt_aee40f5543cf1896(ref reader);
             case 15:
+                return ReadBoxString_4cfd8f2060e11b04(ref reader);
+            case 16:
+                return ReadGStructString_8278c6bcbc1eb8ee(ref reader);
+            case 17:
+                return ReadWrapperGeoPoint_7bf1bee1797e06ad(ref reader);
+            case 18:
+                return ReadWrapperPairIntString_a9600d95fb2635e5(ref reader);
+            case 19:
                 return ReadPairIntString_49e45acef9fbb2c2(ref reader);
             default:
                 throw new global::System.InvalidOperationException();
@@ -237,14 +275,14 @@ public sealed partial class GoldenSerializer
                     {
                         if (AkkaGeneratedIsEmptyMapPayload(in bytes))
                             return new global::GoldenSample.Ping();
-                        arm = 8;
+                        arm = 10;
                         goto AkkaMatched;
                     }
                     break;
                 case 8:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "union-v1"u8))
                     {
-                        arm = 3;
+                        arm = 5;
                         goto AkkaMatched;
                     }
                     break;
@@ -254,14 +292,14 @@ public sealed partial class GoldenSerializer
                         case 104:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "hybrid-v1"u8))
                             {
-                                arm = 6;
+                                arm = 8;
                                 goto AkkaMatched;
                             }
                             break;
                         case 110:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "nested-v1"u8))
                             {
-                                arm = 7;
+                                arm = 9;
                                 goto AkkaMatched;
                             }
                             break;
@@ -273,14 +311,14 @@ public sealed partial class GoldenSerializer
                         case 98:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "box-int-v1"u8))
                             {
-                                arm = 12;
+                                arm = 14;
                                 goto AkkaMatched;
                             }
                             break;
                         case 115:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "scalars-v1"u8))
                             {
-                                arm = 1;
+                                arm = 3;
                                 goto AkkaMatched;
                             }
                             break;
@@ -289,14 +327,21 @@ public sealed partial class GoldenSerializer
                 case 11:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "envelope-v1"u8))
                     {
-                        arm = 4;
+                        arm = 6;
                         goto AkkaMatched;
                     }
                     break;
                 case 13:
-                    switch (manifestBytes[0])
+                    switch (manifestBytes[4])
                     {
-                        case 98:
+                        case 99:
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "struct-msg-v1"u8))
+                            {
+                                arm = 11;
+                                goto AkkaMatched;
+                            }
+                            break;
+                        case 104:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "box-holder-v1"u8))
                             {
                                 arm = 0;
@@ -304,9 +349,9 @@ public sealed partial class GoldenSerializer
                             }
                             break;
                         case 115:
-                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "struct-msg-v1"u8))
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "box-string-v1"u8))
                             {
-                                arm = 9;
+                                arm = 15;
                                 goto AkkaMatched;
                             }
                             break;
@@ -318,21 +363,21 @@ public sealed partial class GoldenSerializer
                         case 103:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "wrapper-geo-v1"u8))
                             {
-                                arm = 13;
+                                arm = 17;
                                 goto AkkaMatched;
                             }
                             break;
                         case 105:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "wrapper-int-v1"u8))
                             {
-                                arm = 11;
+                                arm = 13;
                                 goto AkkaMatched;
                             }
                             break;
                         case 111:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "collections-v1"u8))
                             {
-                                arm = 2;
+                                arm = 4;
                                 goto AkkaMatched;
                             }
                             break;
@@ -341,7 +386,7 @@ public sealed partial class GoldenSerializer
                 case 15:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "wrapper-pair-v1"u8))
                     {
-                        arm = 14;
+                        arm = 18;
                         goto AkkaMatched;
                     }
                     break;
@@ -351,23 +396,44 @@ public sealed partial class GoldenSerializer
                         case 110:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "envelope-list-v1"u8))
                             {
-                                arm = 5;
+                                arm = 7;
                                 goto AkkaMatched;
                             }
                             break;
                         case 115:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "esc-\"quote\"-\\-v1"u8))
                             {
-                                arm = 10;
+                                arm = 12;
+                                goto AkkaMatched;
+                            }
+                            break;
+                        case 117:
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "nullable-args-v1"u8))
+                            {
+                                arm = 2;
                                 goto AkkaMatched;
                             }
                             break;
                     }
                     break;
+                case 17:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "gstruct-string-v1"u8))
+                    {
+                        arm = 16;
+                        goto AkkaMatched;
+                    }
+                    break;
                 case 18:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "pair-int-string-v1"u8))
                     {
-                        arm = 15;
+                        arm = 19;
+                        goto AkkaMatched;
+                    }
+                    break;
+                case 23:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "nullable-struct-args-v1"u8))
+                    {
+                        arm = 1;
                         goto AkkaMatched;
                     }
                     break;
@@ -380,34 +446,42 @@ public sealed partial class GoldenSerializer
                 case 0:
                     return ReadBoxHolderMessage_23a7140c0dfece02(ref reader);
                 case 1:
-                    return ReadScalarMessage_0cff499cdb0b31ce(ref reader);
+                    return ReadNullableStructArgsMessage_76e02bc709defc8b(ref reader);
                 case 2:
-                    return ReadCollectionMessage_c8218f1253c00ea2(ref reader);
+                    return ReadNullableArgsMessage_99814298aa8a0726(ref reader);
                 case 3:
-                    return ReadUnionMessage_f4c965afe72b140e(ref reader);
+                    return ReadScalarMessage_0cff499cdb0b31ce(ref reader);
                 case 4:
-                    return ReadEnvelopeMessage_c3a85f5c62ed7533(ref reader);
+                    return ReadCollectionMessage_c8218f1253c00ea2(ref reader);
                 case 5:
-                    return ReadEnvelopeListMessage_a37cb1020f361af1(ref reader);
+                    return ReadUnionMessage_f4c965afe72b140e(ref reader);
                 case 6:
-                    return ReadHybridMessage_0dae6980678443e5(ref reader);
+                    return ReadEnvelopeMessage_c3a85f5c62ed7533(ref reader);
                 case 7:
-                    return ReadNestedMessage_875b410232607e0c(ref reader);
+                    return ReadEnvelopeListMessage_a37cb1020f361af1(ref reader);
                 case 8:
-                    return ReadPing_f8aeaaa9c761e1ea(ref reader);
+                    return ReadHybridMessage_0dae6980678443e5(ref reader);
                 case 9:
-                    return ReadStructMessage_8cba7794b9d04c1d(ref reader);
+                    return ReadNestedMessage_875b410232607e0c(ref reader);
                 case 10:
-                    return ReadEscapedManifestMessage_caca4f1f93f7e5f3(ref reader);
+                    return ReadPing_f8aeaaa9c761e1ea(ref reader);
                 case 11:
-                    return ReadWrapperInt_8f156262e28f43c2(ref reader);
+                    return ReadStructMessage_8cba7794b9d04c1d(ref reader);
                 case 12:
-                    return ReadBoxInt_aee40f5543cf1896(ref reader);
+                    return ReadEscapedManifestMessage_caca4f1f93f7e5f3(ref reader);
                 case 13:
-                    return ReadWrapperGeoPoint_7bf1bee1797e06ad(ref reader);
+                    return ReadWrapperInt_8f156262e28f43c2(ref reader);
                 case 14:
-                    return ReadWrapperPairIntString_a9600d95fb2635e5(ref reader);
+                    return ReadBoxInt_aee40f5543cf1896(ref reader);
                 case 15:
+                    return ReadBoxString_4cfd8f2060e11b04(ref reader);
+                case 16:
+                    return ReadGStructString_8278c6bcbc1eb8ee(ref reader);
+                case 17:
+                    return ReadWrapperGeoPoint_7bf1bee1797e06ad(ref reader);
+                case 18:
+                    return ReadWrapperPairIntString_a9600d95fb2635e5(ref reader);
+                case 19:
                     return ReadPairIntString_49e45acef9fbb2c2(ref reader);
             }
         }
@@ -420,6 +494,8 @@ public sealed partial class GoldenSerializer
         return obj switch
         {
             global::GoldenSample.BoxHolderMessage message => SizeOfBoxHolderMessage_23a7140c0dfece02(message),
+            global::GoldenSample.NullableStructArgsMessage message => SizeOfNullableStructArgsMessage_76e02bc709defc8b(message),
+            global::GoldenSample.NullableArgsMessage message => SizeOfNullableArgsMessage_99814298aa8a0726(message),
             global::GoldenSample.ScalarMessage message => SizeOfScalarMessage_0cff499cdb0b31ce(message),
             global::GoldenSample.CollectionMessage message => SizeOfCollectionMessage_c8218f1253c00ea2(message),
             global::GoldenSample.UnionMessage message => SizeOfUnionMessage_f4c965afe72b140e(message),
@@ -432,6 +508,8 @@ public sealed partial class GoldenSerializer
             global::GoldenSample.EscapedManifestMessage message => SizeOfEscapedManifestMessage_caca4f1f93f7e5f3(message),
             global::GoldenSample.Wrapper<int> message => SizeOfWrapperInt_8f156262e28f43c2(message),
             global::GoldenSample.Box<int> message => SizeOfBoxInt_aee40f5543cf1896(message),
+            global::GoldenSample.Box<string> message => SizeOfBoxString_4cfd8f2060e11b04(message),
+            global::GoldenSample.GStruct<string> message => SizeOfGStructString_8278c6bcbc1eb8ee(message),
             global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint> message => SizeOfWrapperGeoPoint_7bf1bee1797e06ad(message),
             global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>> message => SizeOfWrapperPairIntString_a9600d95fb2635e5(message),
             global::GoldenSample.Pair<int, string> message => SizeOfPairIntString_49e45acef9fbb2c2(message),
@@ -489,10 +567,9 @@ public sealed partial class GoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
+            var size = 2;
             if (message.IntBox is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [IntBox] on [global::GoldenSample.BoxHolderMessage] is null but is not declared nullable. Declare it GoldenSample.Box<int>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             var intBoxSize = SizeOfBoxInt_aee40f5543cf1896(message.IntBox);
             if (intBoxSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
@@ -538,58 +615,633 @@ public sealed partial class GoldenSerializer
         return new global::GoldenSample.BoxHolderMessage(IntBox: intBox!);
     }
 
+    private int SizeOfNullableStructArgsMessage_76e02bc709defc8b(global::GoldenSample.NullableStructArgsMessage message)
+    {
+        checked
+        {
+            var size = 4;
+            if (message.Items is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Items] on [global::GoldenSample.NullableStructArgsMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::GoldenSample.GStruct<string?>?>? if null is a valid value (for example, if older data can contain null here).");
+            int __size0;
+            if (message.Items is null)
+            {
+                __size0 = SizeOfNil();
+            }
+            else
+            {
+                __size0 = SizeOfArrayHeader(message.Items.Count);
+                foreach (var __item1 in message.Items)
+                {
+                    var __size2 = __item1 is null ? SizeOfNil() : SizeOfGStructString_8278c6bcbc1eb8ee(__item1.Value!);
+                    if (__size2 < 0)
+                        return global::Akka.Serialization.SerializerV2.UnknownSize;
+                    __size0 += __size2;
+                }
+            }
+            size += __size0;
+            var maybeSize = !message.Maybe.HasValue ? SizeOfNil() : SizeOfGStructString_8278c6bcbc1eb8ee(message.Maybe.Value!);
+            if (maybeSize < 0)
+                return global::Akka.Serialization.SerializerV2.UnknownSize;
+            size += maybeSize;
+            var directSize = SizeOfGStructString_8278c6bcbc1eb8ee(message.Direct!);
+            if (directSize < 0)
+                return global::Akka.Serialization.SerializerV2.UnknownSize;
+            size += directSize;
+            return size;
+        }
+    }
+
+    private void WriteNullableStructArgsMessage_76e02bc709defc8b(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.NullableStructArgsMessage message)
+    {
+        writer.WriteMapHeader(3);
+        if (message.Items is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Items] on [global::GoldenSample.NullableStructArgsMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::GoldenSample.GStruct<string?>?>? if null is a valid value (for example, if older data can contain null here).");
+        writer.Write(1);
+        if (message.Items is null)
+        {
+            writer.WriteNil();
+        }
+        else
+        {
+            writer.WriteArrayHeader(message.Items.Count);
+            foreach (var __item0 in message.Items)
+            {
+                if (__item0 is null)
+                    writer.WriteNil();
+                else
+                    WriteGStructString_8278c6bcbc1eb8ee(ref writer, __item0.Value!);
+            }
+        }
+        writer.Write(2);
+        if (!message.Maybe.HasValue)
+            writer.WriteNil();
+        else
+        {
+            WriteGStructString_8278c6bcbc1eb8ee(ref writer, message.Maybe.Value!);
+        }
+        writer.Write(3);
+        WriteGStructString_8278c6bcbc1eb8ee(ref writer, message.Direct!);
+    }
+
+    private global::GoldenSample.NullableStructArgsMessage ReadNullableStructArgsMessage_76e02bc709defc8b(ref global::MessagePack.MessagePackReader reader)
+    {
+        var __fieldCount = reader.ReadMapHeader();
+        global::System.Collections.Generic.List<global::GoldenSample.GStruct<string?>?>? items = default;
+        var __hasItems = false;
+        global::Akka.Util.Option<global::GoldenSample.GStruct<string?>> maybe = default;
+        global::GoldenSample.GStruct<string?> direct = default;
+        var __hasDirect = false;
+        for (var __entryIndex = 0; __entryIndex < __fieldCount; __entryIndex++)
+        {
+            var __fieldId = reader.ReadInt32();
+            switch (__fieldId)
+            {
+                case 1:
+                    if (reader.TryReadNil())
+                    {
+                        items = null;
+                    }
+                    else
+                    {
+                        var __len0 = reader.ReadArrayHeader();
+                        var __col1 = new global::System.Collections.Generic.List<global::GoldenSample.GStruct<string?>?>(__len0);
+                        for (var __i2 = 0; __i2 < __len0; __i2++)
+                        {
+                            global::GoldenSample.GStruct<string>? __item3;
+                            if (reader.TryReadNil())
+                                __item3 = null;
+                            else
+                                __item3 = ReadGStructString_8278c6bcbc1eb8ee(ref reader);
+                            __col1.Add(__item3!);
+                        }
+                        items = __col1;
+                    }
+                    __hasItems = true;
+                    break;
+                case 2:
+                    if (reader.TryReadNil())
+                        maybe = default;
+                    else
+                    {
+                        global::GoldenSample.GStruct<string> __option4 = default!;
+                        __option4 = ReadGStructString_8278c6bcbc1eb8ee(ref reader)!;
+                        maybe = global::Akka.Util.Option<global::GoldenSample.GStruct<string?>>.Create(__option4!);
+                    }
+                    break;
+                case 3:
+                    direct = ReadGStructString_8278c6bcbc1eb8ee(ref reader)!;
+                    __hasDirect = true;
+                    break;
+                default:
+                    reader.Skip();
+                    break;
+            }
+        }
+
+        if (!__hasItems)
+            throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Items] with index [1] while deserializing [global::GoldenSample.NullableStructArgsMessage].");
+        if (!__hasDirect)
+            throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Direct] with index [3] while deserializing [global::GoldenSample.NullableStructArgsMessage].");
+        return new global::GoldenSample.NullableStructArgsMessage(Items: items!, Maybe: maybe, Direct: direct);
+    }
+
+    private int SizeOfNullableArgsMessage_99814298aa8a0726(global::GoldenSample.NullableArgsMessage message)
+    {
+        checked
+        {
+            var size = 10;
+            if (message.Evt is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Evt] on [global::GoldenSample.NullableArgsMessage] is null but is not declared nullable. Declare it GoldenSample.IEvt<string?>? if null is a valid value (for example, if older data can contain null here).");
+            var evtSize = SizeOfUnion_IEvtString(message.Evt!);
+            if (evtSize < 0)
+                return global::Akka.Serialization.SerializerV2.UnknownSize;
+            size += evtSize;
+            if (message.Evts is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Evts] on [global::GoldenSample.NullableArgsMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::GoldenSample.IEvt<string?>?>? if null is a valid value (for example, if older data can contain null here).");
+            int __size0;
+            if (message.Evts is null)
+            {
+                __size0 = SizeOfNil();
+            }
+            else
+            {
+                __size0 = SizeOfArrayHeader(message.Evts.Count);
+                foreach (var __item1 in message.Evts)
+                {
+                    var __size2 = __item1 is null ? SizeOfNil() : SizeOfUnion_IEvtString(__item1!);
+                    if (__size2 < 0)
+                        return global::Akka.Serialization.SerializerV2.UnknownSize;
+                    __size0 += __size2;
+                }
+            }
+            size += __size0;
+            if (message.EvtMap is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [EvtMap] on [global::GoldenSample.NullableArgsMessage] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<string, global::GoldenSample.IEvt<string?>>? if null is a valid value (for example, if older data can contain null here).");
+            int __size3;
+            if (message.EvtMap is null)
+            {
+                __size3 = SizeOfNil();
+            }
+            else
+            {
+                __size3 = SizeOfMapHeader(message.EvtMap.Count);
+                foreach (var __kvp4 in message.EvtMap)
+                {
+                    __size3 += SizeOfString(__kvp4.Key);
+                    var __size5 = __kvp4.Value is null ? SizeOfNil() : SizeOfUnion_IEvtString(__kvp4.Value!);
+                    if (__size5 < 0)
+                        return global::Akka.Serialization.SerializerV2.UnknownSize;
+                    __size3 += __size5;
+                }
+            }
+            size += __size3;
+            if (message.StringBox is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [StringBox] on [global::GoldenSample.NullableArgsMessage] is null but is not declared nullable. Declare it GoldenSample.Box<string?>? if null is a valid value (for example, if older data can contain null here).");
+            var stringBoxSize = SizeOfBoxString_4cfd8f2060e11b04(message.StringBox!);
+            if (stringBoxSize < 0)
+                return global::Akka.Serialization.SerializerV2.UnknownSize;
+            size += stringBoxSize;
+            var maybeEvtSize = message.MaybeEvt is null ? SizeOfNil() : SizeOfUnion_IEvtString(message.MaybeEvt!);
+            if (maybeEvtSize < 0)
+                return global::Akka.Serialization.SerializerV2.UnknownSize;
+            size += maybeEvtSize;
+            if (message.NestedEvts is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [NestedEvts] on [global::GoldenSample.NullableArgsMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::System.Collections.Generic.List<global::GoldenSample.IEvt<string?>>>? if null is a valid value (for example, if older data can contain null here).");
+            int __size6;
+            if (message.NestedEvts is null)
+            {
+                __size6 = SizeOfNil();
+            }
+            else
+            {
+                __size6 = SizeOfArrayHeader(message.NestedEvts.Count);
+                foreach (var __item7 in message.NestedEvts)
+                {
+                    int __size8;
+                    if (__item7 is null)
+                    {
+                        __size8 = SizeOfNil();
+                    }
+                    else
+                    {
+                        __size8 = SizeOfArrayHeader(__item7.Count);
+                        foreach (var __item9 in __item7)
+                        {
+                            var __size10 = __item9 is null ? SizeOfNil() : SizeOfUnion_IEvtString(__item9!);
+                            if (__size10 < 0)
+                                return global::Akka.Serialization.SerializerV2.UnknownSize;
+                            __size8 += __size10;
+                        }
+                    }
+                    __size6 += __size8;
+                }
+            }
+            size += __size6;
+            var maybeStringBoxSize = message.MaybeStringBox is null ? SizeOfNil() : SizeOfBoxString_4cfd8f2060e11b04(message.MaybeStringBox!);
+            if (maybeStringBoxSize < 0)
+                return global::Akka.Serialization.SerializerV2.UnknownSize;
+            size += maybeStringBoxSize;
+            if (message.BoxMap is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [BoxMap] on [global::GoldenSample.NullableArgsMessage] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<string, global::GoldenSample.Box<string?>?>? if null is a valid value (for example, if older data can contain null here).");
+            int __size11;
+            if (message.BoxMap is null)
+            {
+                __size11 = SizeOfNil();
+            }
+            else
+            {
+                __size11 = SizeOfMapHeader(message.BoxMap.Count);
+                foreach (var __kvp12 in message.BoxMap)
+                {
+                    __size11 += SizeOfString(__kvp12.Key);
+                    var __size13 = __kvp12.Value is null ? SizeOfNil() : SizeOfBoxString_4cfd8f2060e11b04(__kvp12.Value!);
+                    if (__size13 < 0)
+                        return global::Akka.Serialization.SerializerV2.UnknownSize;
+                    __size11 += __size13;
+                }
+            }
+            size += __size11;
+            if (message.BoxArray is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [BoxArray] on [global::GoldenSample.NullableArgsMessage] is null but is not declared nullable. Declare it GoldenSample.Box<string?>[]? if null is a valid value (for example, if older data can contain null here).");
+            int __size14;
+            if (message.BoxArray is null)
+            {
+                __size14 = SizeOfNil();
+            }
+            else
+            {
+                __size14 = SizeOfArrayHeader(message.BoxArray.Length);
+                foreach (var __item15 in message.BoxArray)
+                {
+                    var __size16 = __item15 is null ? SizeOfNil() : SizeOfBoxString_4cfd8f2060e11b04(__item15!);
+                    if (__size16 < 0)
+                        return global::Akka.Serialization.SerializerV2.UnknownSize;
+                    __size14 += __size16;
+                }
+            }
+            size += __size14;
+            return size;
+        }
+    }
+
+    private void WriteNullableArgsMessage_99814298aa8a0726(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.NullableArgsMessage message)
+    {
+        writer.WriteMapHeader(9);
+        if (message.Evt is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Evt] on [global::GoldenSample.NullableArgsMessage] is null but is not declared nullable. Declare it GoldenSample.IEvt<string?>? if null is a valid value (for example, if older data can contain null here).");
+        writer.Write(1);
+        WriteUnion_IEvtString(ref writer, message.Evt!);
+        if (message.Evts is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Evts] on [global::GoldenSample.NullableArgsMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::GoldenSample.IEvt<string?>?>? if null is a valid value (for example, if older data can contain null here).");
+        writer.Write(2);
+        if (message.Evts is null)
+        {
+            writer.WriteNil();
+        }
+        else
+        {
+            writer.WriteArrayHeader(message.Evts.Count);
+            foreach (var __item0 in message.Evts)
+            {
+                if (__item0 is null)
+                    writer.WriteNil();
+                else
+                    WriteUnion_IEvtString(ref writer, __item0!);
+            }
+        }
+        if (message.EvtMap is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [EvtMap] on [global::GoldenSample.NullableArgsMessage] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<string, global::GoldenSample.IEvt<string?>>? if null is a valid value (for example, if older data can contain null here).");
+        writer.Write(3);
+        if (message.EvtMap is null)
+        {
+            writer.WriteNil();
+        }
+        else
+        {
+            writer.WriteMapHeader(message.EvtMap.Count);
+            foreach (var __kvp1 in message.EvtMap)
+            {
+                writer.Write(__kvp1.Key);
+                if (__kvp1.Value is null)
+                    writer.WriteNil();
+                else
+                    WriteUnion_IEvtString(ref writer, __kvp1.Value!);
+            }
+        }
+        if (message.StringBox is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [StringBox] on [global::GoldenSample.NullableArgsMessage] is null but is not declared nullable. Declare it GoldenSample.Box<string?>? if null is a valid value (for example, if older data can contain null here).");
+        writer.Write(4);
+        WriteBoxString_4cfd8f2060e11b04(ref writer, message.StringBox!);
+        writer.Write(5);
+        if (message.MaybeEvt is null)
+            writer.WriteNil();
+        else
+            WriteUnion_IEvtString(ref writer, message.MaybeEvt!);
+        if (message.NestedEvts is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [NestedEvts] on [global::GoldenSample.NullableArgsMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::System.Collections.Generic.List<global::GoldenSample.IEvt<string?>>>? if null is a valid value (for example, if older data can contain null here).");
+        writer.Write(6);
+        if (message.NestedEvts is null)
+        {
+            writer.WriteNil();
+        }
+        else
+        {
+            writer.WriteArrayHeader(message.NestedEvts.Count);
+            foreach (var __item2 in message.NestedEvts)
+            {
+                if (__item2 is null)
+                {
+                    writer.WriteNil();
+                }
+                else
+                {
+                    writer.WriteArrayHeader(__item2.Count);
+                    foreach (var __item3 in __item2)
+                    {
+                        if (__item3 is null)
+                            writer.WriteNil();
+                        else
+                            WriteUnion_IEvtString(ref writer, __item3!);
+                    }
+                }
+            }
+        }
+        writer.Write(7);
+        if (message.MaybeStringBox is null)
+            writer.WriteNil();
+        else
+            WriteBoxString_4cfd8f2060e11b04(ref writer, message.MaybeStringBox!);
+        if (message.BoxMap is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [BoxMap] on [global::GoldenSample.NullableArgsMessage] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<string, global::GoldenSample.Box<string?>?>? if null is a valid value (for example, if older data can contain null here).");
+        writer.Write(8);
+        if (message.BoxMap is null)
+        {
+            writer.WriteNil();
+        }
+        else
+        {
+            writer.WriteMapHeader(message.BoxMap.Count);
+            foreach (var __kvp4 in message.BoxMap)
+            {
+                writer.Write(__kvp4.Key);
+                if (__kvp4.Value is null)
+                    writer.WriteNil();
+                else
+                    WriteBoxString_4cfd8f2060e11b04(ref writer, __kvp4.Value!);
+            }
+        }
+        if (message.BoxArray is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [BoxArray] on [global::GoldenSample.NullableArgsMessage] is null but is not declared nullable. Declare it GoldenSample.Box<string?>[]? if null is a valid value (for example, if older data can contain null here).");
+        writer.Write(9);
+        if (message.BoxArray is null)
+        {
+            writer.WriteNil();
+        }
+        else
+        {
+            writer.WriteArrayHeader(message.BoxArray.Length);
+            foreach (var __item5 in message.BoxArray)
+            {
+                if (__item5 is null)
+                    writer.WriteNil();
+                else
+                    WriteBoxString_4cfd8f2060e11b04(ref writer, __item5!);
+            }
+        }
+    }
+
+    private global::GoldenSample.NullableArgsMessage ReadNullableArgsMessage_99814298aa8a0726(ref global::MessagePack.MessagePackReader reader)
+    {
+        var __fieldCount = reader.ReadMapHeader();
+        global::GoldenSample.IEvt<string?>? evt = null;
+        var __hasEvt = false;
+        global::System.Collections.Generic.List<global::GoldenSample.IEvt<string?>?>? evts = default;
+        var __hasEvts = false;
+        global::System.Collections.Generic.Dictionary<string, global::GoldenSample.IEvt<string?>>? evtMap = default;
+        var __hasEvtMap = false;
+        global::GoldenSample.Box<string?>? stringBox = null;
+        var __hasStringBox = false;
+        global::GoldenSample.IEvt<string?>? maybeEvt = null;
+        global::System.Collections.Generic.List<global::System.Collections.Generic.List<global::GoldenSample.IEvt<string?>>>? nestedEvts = default;
+        var __hasNestedEvts = false;
+        global::GoldenSample.Box<string?>? maybeStringBox = null;
+        global::System.Collections.Generic.Dictionary<string, global::GoldenSample.Box<string?>?>? boxMap = default;
+        var __hasBoxMap = false;
+        global::GoldenSample.Box<string?>[]? boxArray = default;
+        var __hasBoxArray = false;
+        for (var __entryIndex = 0; __entryIndex < __fieldCount; __entryIndex++)
+        {
+            var __fieldId = reader.ReadInt32();
+            switch (__fieldId)
+            {
+                case 1:
+                    if (reader.TryReadNil())
+                        evt = null;
+                    else
+                        evt = ReadUnion_IEvtString(ref reader)!;
+                    __hasEvt = true;
+                    break;
+                case 2:
+                    if (reader.TryReadNil())
+                    {
+                        evts = null;
+                    }
+                    else
+                    {
+                        var __len0 = reader.ReadArrayHeader();
+                        var __col1 = new global::System.Collections.Generic.List<global::GoldenSample.IEvt<string?>?>(__len0);
+                        for (var __i2 = 0; __i2 < __len0; __i2++)
+                        {
+                            global::GoldenSample.IEvt<string>? __item3;
+                            if (reader.TryReadNil())
+                                __item3 = null;
+                            else
+                                __item3 = ReadUnion_IEvtString(ref reader);
+                            __col1.Add(__item3!);
+                        }
+                        evts = __col1;
+                    }
+                    __hasEvts = true;
+                    break;
+                case 3:
+                    if (reader.TryReadNil())
+                    {
+                        evtMap = null;
+                    }
+                    else
+                    {
+                        var __len4 = reader.ReadMapHeader();
+                        var __col5 = new global::System.Collections.Generic.Dictionary<string, global::GoldenSample.IEvt<string?>>(__len4);
+                        for (var __i6 = 0; __i6 < __len4; __i6++)
+                        {
+                            string? __key7;
+                            __key7 = reader.ReadString();
+                            global::GoldenSample.IEvt<string>? __val8;
+                            if (reader.TryReadNil())
+                                __val8 = null;
+                            else
+                                __val8 = ReadUnion_IEvtString(ref reader);
+                            __col5[__key7!] = __val8!;
+                        }
+                        evtMap = __col5;
+                    }
+                    __hasEvtMap = true;
+                    break;
+                case 4:
+                    if (reader.TryReadNil())
+                        stringBox = null;
+                    else
+                        stringBox = ReadBoxString_4cfd8f2060e11b04(ref reader)!;
+                    __hasStringBox = true;
+                    break;
+                case 5:
+                    if (reader.TryReadNil())
+                        maybeEvt = null;
+                    else
+                        maybeEvt = ReadUnion_IEvtString(ref reader)!;
+                    break;
+                case 6:
+                    if (reader.TryReadNil())
+                    {
+                        nestedEvts = null;
+                    }
+                    else
+                    {
+                        var __len9 = reader.ReadArrayHeader();
+                        var __col10 = new global::System.Collections.Generic.List<global::System.Collections.Generic.List<global::GoldenSample.IEvt<string?>>>(__len9);
+                        for (var __i11 = 0; __i11 < __len9; __i11++)
+                        {
+                            global::System.Collections.Generic.List<global::GoldenSample.IEvt<string?>>? __item12;
+                            if (reader.TryReadNil())
+                            {
+                                __item12 = null;
+                            }
+                            else
+                            {
+                                var __len13 = reader.ReadArrayHeader();
+                                var __col14 = new global::System.Collections.Generic.List<global::GoldenSample.IEvt<string?>>(__len13);
+                                for (var __i15 = 0; __i15 < __len13; __i15++)
+                                {
+                                    global::GoldenSample.IEvt<string>? __item16;
+                                    if (reader.TryReadNil())
+                                        __item16 = null;
+                                    else
+                                        __item16 = ReadUnion_IEvtString(ref reader);
+                                    __col14.Add(__item16!);
+                                }
+                                __item12 = __col14;
+                            }
+                            __col10.Add(__item12!);
+                        }
+                        nestedEvts = __col10;
+                    }
+                    __hasNestedEvts = true;
+                    break;
+                case 7:
+                    if (reader.TryReadNil())
+                        maybeStringBox = null;
+                    else
+                        maybeStringBox = ReadBoxString_4cfd8f2060e11b04(ref reader)!;
+                    break;
+                case 8:
+                    if (reader.TryReadNil())
+                    {
+                        boxMap = null;
+                    }
+                    else
+                    {
+                        var __len17 = reader.ReadMapHeader();
+                        var __col18 = new global::System.Collections.Generic.Dictionary<string, global::GoldenSample.Box<string?>?>(__len17);
+                        for (var __i19 = 0; __i19 < __len17; __i19++)
+                        {
+                            string? __key20;
+                            __key20 = reader.ReadString();
+                            global::GoldenSample.Box<string>? __val21;
+                            if (reader.TryReadNil())
+                                __val21 = null;
+                            else
+                                __val21 = ReadBoxString_4cfd8f2060e11b04(ref reader);
+                            __col18[__key20!] = __val21!;
+                        }
+                        boxMap = __col18;
+                    }
+                    __hasBoxMap = true;
+                    break;
+                case 9:
+                    if (reader.TryReadNil())
+                    {
+                        boxArray = null;
+                    }
+                    else
+                    {
+                        var __len22 = reader.ReadArrayHeader();
+                        var __col23 = new global::GoldenSample.Box<string?>[__len22];
+                        for (var __i24 = 0; __i24 < __len22; __i24++)
+                        {
+                            global::GoldenSample.Box<string>? __item25;
+                            if (reader.TryReadNil())
+                                __item25 = null;
+                            else
+                                __item25 = ReadBoxString_4cfd8f2060e11b04(ref reader);
+                            __col23[__i24] = __item25!;
+                        }
+                        boxArray = __col23;
+                    }
+                    __hasBoxArray = true;
+                    break;
+                default:
+                    reader.Skip();
+                    break;
+            }
+        }
+
+        if (!__hasEvt)
+            throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Evt] with index [1] while deserializing [global::GoldenSample.NullableArgsMessage].");
+        if (!__hasEvts)
+            throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Evts] with index [2] while deserializing [global::GoldenSample.NullableArgsMessage].");
+        if (!__hasEvtMap)
+            throw new global::System.Runtime.Serialization.SerializationException("Missing required field [EvtMap] with index [3] while deserializing [global::GoldenSample.NullableArgsMessage].");
+        if (!__hasStringBox)
+            throw new global::System.Runtime.Serialization.SerializationException("Missing required field [StringBox] with index [4] while deserializing [global::GoldenSample.NullableArgsMessage].");
+        if (!__hasNestedEvts)
+            throw new global::System.Runtime.Serialization.SerializationException("Missing required field [NestedEvts] with index [6] while deserializing [global::GoldenSample.NullableArgsMessage].");
+        if (!__hasBoxMap)
+            throw new global::System.Runtime.Serialization.SerializationException("Missing required field [BoxMap] with index [8] while deserializing [global::GoldenSample.NullableArgsMessage].");
+        if (!__hasBoxArray)
+            throw new global::System.Runtime.Serialization.SerializationException("Missing required field [BoxArray] with index [9] while deserializing [global::GoldenSample.NullableArgsMessage].");
+        return new global::GoldenSample.NullableArgsMessage(Evt: evt!, Evts: evts!, EvtMap: evtMap!, StringBox: stringBox!, MaybeEvt: maybeEvt, NestedEvts: nestedEvts!, MaybeStringBox: maybeStringBox, BoxMap: boxMap!, BoxArray: boxArray!);
+    }
+
     private int SizeOfScalarMessage_0cff499cdb0b31ce(global::GoldenSample.ScalarMessage message)
     {
         checked
         {
-            var size = SizeOfMapHeader(19);
+            var size = 50;
             if (message.Name is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Name] on [global::GoldenSample.ScalarMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.Name);
             if (message.Event is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Event] on [global::GoldenSample.ScalarMessage] is null but is not declared nullable. Declare it byte[]? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(2);
             size += SizeOfBytes(message.Event);
-            size += SizeOfInt32(3);
             size += SizeOfInt32(message.Lock);
-            size += SizeOfInt32(4);
             size += SizeOfInt64(message.Params);
-            size += SizeOfInt32(5);
-            size += SizeOfBoolean(message.FieldCount);
-            size += SizeOfInt32(6);
-            size += SizeOfDouble(message.EntryIndex);
-            size += SizeOfInt32(7);
             size += SizeOfDecimal(message.Amount);
-            size += SizeOfInt32(8);
-            size += SizeOfGuid(message.Id);
-            size += SizeOfInt32(9);
             size += SizeOfDateTime(message.CreatedAt);
-            size += SizeOfInt32(10);
             size += SizeOfDateTimeOffset(message.UpdatedAt);
             if (message.Sender is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Sender] on [global::GoldenSample.ScalarMessage] is null but is not declared nullable. Declare it Akka.Actor.IActorRef? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(11);
             size += SizeOfActorRef(message.Sender);
-            size += SizeOfInt32(12);
             size += SizeOfEnum((int)message.Color);
-            size += SizeOfInt32(13);
             size += SizeOfEnum((int)message.Priority);
-            size += SizeOfInt32(14);
             size += message.MaybeCount is null ? SizeOfNil() : SizeOfInt32(message.MaybeCount.Value);
-            size += SizeOfInt32(15);
             size += message.MaybeId is null ? SizeOfNil() : SizeOfGuid(message.MaybeId.Value);
-            size += SizeOfInt32(16);
             size += message.MaybeColor is null ? SizeOfNil() : SizeOfEnum((int)message.MaybeColor.Value);
-            size += SizeOfInt32(17);
             size += SizeOfString(message.MaybeName);
             if (message.Foo is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Foo] on [global::GoldenSample.ScalarMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(18);
             size += SizeOfString(message.Foo);
             if (message.HasFoo is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [HasFoo] on [global::GoldenSample.ScalarMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(19);
             size += SizeOfString(message.HasFoo);
             return size;
         }
@@ -824,10 +1476,9 @@ public sealed partial class GoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(28);
+            var size = 31;
             if (message.Codes is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Codes] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it int[]? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             int __size0;
             if (message.Codes is null)
             {
@@ -844,7 +1495,6 @@ public sealed partial class GoldenSerializer
             size += __size0;
             if (message.Names is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Names] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<string>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(2);
             int __size2;
             if (message.Names is null)
             {
@@ -861,7 +1511,6 @@ public sealed partial class GoldenSerializer
             size += __size2;
             if (message.Samples is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Samples] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.IReadOnlyList<double>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(3);
             int __size4;
             if (message.Samples is null)
             {
@@ -896,7 +1545,6 @@ public sealed partial class GoldenSerializer
             size += __size4;
             if (message.Ids is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Ids] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.IReadOnlyCollection<global::System.Guid>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(4);
             int __size11;
             if (message.Ids is null)
             {
@@ -913,7 +1561,6 @@ public sealed partial class GoldenSerializer
             size += __size11;
             if (message.Tags is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Tags] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<string, string>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(5);
             int __size13;
             if (message.Tags is null)
             {
@@ -931,7 +1578,6 @@ public sealed partial class GoldenSerializer
             size += __size13;
             if (message.ReadingsById is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [ReadingsById] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.IReadOnlyDictionary<int, global::GoldenSample.Reading>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(6);
             int __size15;
             if (message.ReadingsById is null)
             {
@@ -950,7 +1596,6 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size15;
-            size += SizeOfInt32(7);
             int __size18;
             if (message.Points.IsDefault)
             {
@@ -967,7 +1612,6 @@ public sealed partial class GoldenSerializer
             size += __size18;
             if (message.Readings is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Readings] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Immutable.ImmutableList<global::GoldenSample.Reading>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(8);
             int __size20;
             if (message.Readings is null)
             {
@@ -987,7 +1631,6 @@ public sealed partial class GoldenSerializer
             size += __size20;
             if (message.Labels is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Labels] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Immutable.ImmutableHashSet<string>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(9);
             int __size23;
             if (message.Labels is null)
             {
@@ -1004,7 +1647,6 @@ public sealed partial class GoldenSerializer
             size += __size23;
             if (message.Counters is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Counters] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Immutable.ImmutableDictionary<string, long>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(10);
             int __size25;
             if (message.Counters is null)
             {
@@ -1020,7 +1662,6 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size25;
-            size += SizeOfInt32(11);
             int __size27;
             if (message.MaybeTrack is null)
             {
@@ -1047,7 +1688,6 @@ public sealed partial class GoldenSerializer
                 __size27 = __size28;
             }
             size += __size27;
-            size += SizeOfInt32(12);
             int __size31;
             if (message.MaybeNumbers is null)
             {
@@ -1064,7 +1704,6 @@ public sealed partial class GoldenSerializer
             size += __size31;
             if (message.Matrix is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Matrix] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::System.Collections.Generic.List<int>>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(13);
             int __size33;
             if (message.Matrix is null)
             {
@@ -1094,7 +1733,6 @@ public sealed partial class GoldenSerializer
             size += __size33;
             if (message.History is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [History] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<string, global::System.Collections.Generic.List<global::GoldenSample.Reading>>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(14);
             int __size37;
             if (message.History is null)
             {
@@ -1128,7 +1766,6 @@ public sealed partial class GoldenSerializer
             size += __size37;
             if (message.SparseReadings is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [SparseReadings] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::GoldenSample.Reading?>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(15);
             int __size42;
             if (message.SparseReadings is null)
             {
@@ -1148,7 +1785,6 @@ public sealed partial class GoldenSerializer
             size += __size42;
             if (message.Track is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Track] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::GoldenSample.GeoPoint>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(16);
             int __size45;
             if (message.Track is null)
             {
@@ -1168,7 +1804,6 @@ public sealed partial class GoldenSerializer
             size += __size45;
             if (message.SparseTrack is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [SparseTrack] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::GoldenSample.GeoPoint?>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(17);
             int __size48;
             if (message.SparseTrack is null)
             {
@@ -1188,7 +1823,6 @@ public sealed partial class GoldenSerializer
             size += __size48;
             if (message.SparseCodes is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [SparseCodes] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<int?>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(18);
             int __size51;
             if (message.SparseCodes is null)
             {
@@ -1205,7 +1839,6 @@ public sealed partial class GoldenSerializer
             size += __size51;
             if (message.SparseNames is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [SparseNames] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<string?>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(19);
             int __size53;
             if (message.SparseNames is null)
             {
@@ -1222,7 +1855,6 @@ public sealed partial class GoldenSerializer
             size += __size53;
             if (message.Jagged is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Jagged] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it int[][]? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(20);
             int __size55;
             if (message.Jagged is null)
             {
@@ -1252,7 +1884,6 @@ public sealed partial class GoldenSerializer
             size += __size55;
             if (message.Palette is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Palette] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::GoldenSample.Color>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(21);
             int __size59;
             if (message.Palette is null)
             {
@@ -1267,7 +1898,6 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size59;
-            size += SizeOfInt32(22);
             int __size61;
             if (message.NullableSparseNames is null)
             {
@@ -1282,7 +1912,6 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size61;
-            size += SizeOfInt32(23);
             int __size63;
             if (message.SparseNameArray.IsDefault)
             {
@@ -1297,7 +1926,6 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size63;
-            size += SizeOfInt32(24);
             int __size65;
             if (message.SparseNameMap is null)
             {
@@ -1313,7 +1941,6 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size65;
-            size += SizeOfInt32(25);
             int __size67;
             if (!message.OptionalSparseNames.HasValue)
             {
@@ -1337,7 +1964,6 @@ public sealed partial class GoldenSerializer
                 __size67 = __size68;
             }
             size += __size67;
-            size += SizeOfInt32(26);
             int __size70;
             if (message.NullableSparseReadings is null)
             {
@@ -1357,7 +1983,6 @@ public sealed partial class GoldenSerializer
             size += __size70;
             if (message.NullableArrayElements is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [NullableArrayElements] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::System.Collections.Immutable.ImmutableArray<int>?>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(27);
             int __size73;
             if (message.NullableArrayElements is null)
             {
@@ -1394,7 +2019,6 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size73;
-            size += SizeOfInt32(28);
             int __size78;
             if (message.NullableAnnotatedArrayElements is null)
             {
@@ -2713,15 +3337,13 @@ public sealed partial class GoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
+            var size = 3;
             if (message.Event is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Event] on [global::GoldenSample.UnionMessage] is null but is not declared nullable. Declare it GoldenSample.IOrderEvent? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             var @eventSize = SizeOfUnion_IOrderEvent(message.Event);
             if (@eventSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += @eventSize;
-            size += SizeOfInt32(2);
             var maybeEventSize = message.MaybeEvent is null ? SizeOfNil() : SizeOfUnion_IOrderEvent(message.MaybeEvent);
             if (maybeEventSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
@@ -2783,19 +3405,16 @@ public sealed partial class GoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(3);
+            var size = 4;
             if (message.CorrelationId is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [CorrelationId] on [global::GoldenSample.EnvelopeMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.CorrelationId);
             if (message.Payload is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Payload] on [global::GoldenSample.EnvelopeMessage] is null but is not declared nullable. Declare it object? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(2);
             var payloadSize = SizeOfEnvelopePayload(message.Payload);
             if (payloadSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += payloadSize;
-            size += SizeOfInt32(3);
             var maybePayloadSize = SizeOfEnvelopePayload(message.MaybePayload);
             if (maybePayloadSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
@@ -2866,10 +3485,9 @@ public sealed partial class GoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
+            var size = 2;
             if (message.Items is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Items] on [global::GoldenSample.EnvelopeListMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<object>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             int __size0;
             if (message.Items is null)
             {
@@ -2958,20 +3576,15 @@ public sealed partial class GoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(5);
+            var size = 6;
             if (message.Id is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::GoldenSample.HybridMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.Id);
-            size += SizeOfInt32(2);
             size += SizeOfInt32(message.Count);
             if (message.Event is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Event] on [global::GoldenSample.HybridMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(3);
             size += SizeOfString(message.Event);
-            size += SizeOfInt32(4);
             size += SizeOfString(message.Note);
-            size += SizeOfInt32(5);
             var originSize = SizeOfGeoPoint_dc8a89e835da1091(message.Origin);
             if (originSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
@@ -3056,52 +3669,43 @@ public sealed partial class GoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(9);
+            var size = 10;
             if (message.Primary is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Primary] on [global::GoldenSample.NestedMessage] is null but is not declared nullable. Declare it GoldenSample.Reading? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             var primarySize = SizeOfReading_bc591f9c394af069(message.Primary);
             if (primarySize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += primarySize;
-            size += SizeOfInt32(2);
             var secondarySize = message.Secondary is null ? SizeOfNil() : SizeOfReading_bc591f9c394af069(message.Secondary);
             if (secondarySize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += secondarySize;
-            size += SizeOfInt32(3);
             var locationSize = SizeOfGeoPoint_dc8a89e835da1091(message.Location);
             if (locationSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += locationSize;
-            size += SizeOfInt32(4);
             var maybeLocationSize = message.MaybeLocation is null ? SizeOfNil() : SizeOfGeoPoint_dc8a89e835da1091(message.MaybeLocation.Value);
             if (maybeLocationSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += maybeLocationSize;
-            size += SizeOfInt32(5);
             var foreignSize = _akkaFormatter_GoldenSample_Foreign.SizeOf(message.Foreign);
             if (foreignSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += foreignSize;
-            size += SizeOfInt32(6);
             var maybeForeignSize = message.MaybeForeign is null ? SizeOfNil() : _akkaFormatter_GoldenSample_Foreign.SizeOf(message.MaybeForeign);
             if (maybeForeignSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += maybeForeignSize;
-            size += SizeOfInt32(7);
             var temperatureSize = _akkaFormatter_GoldenSample_Temperature.SizeOf(message.Temperature);
             if (temperatureSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += temperatureSize;
-            size += SizeOfInt32(8);
             var maybeTemperatureSize = message.MaybeTemperature is null ? SizeOfNil() : _akkaFormatter_GoldenSample_Temperature.SizeOf(message.MaybeTemperature.Value);
             if (maybeTemperatureSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += maybeTemperatureSize;
             if (message.WrappedCount is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [WrappedCount] on [global::GoldenSample.NestedMessage] is null but is not declared nullable. Declare it GoldenSample.Wrapper<int>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(9);
             var wrappedCountSize = SizeOfWrapperInt_8f156262e28f43c2(message.WrappedCount);
             if (wrappedCountSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
@@ -3244,7 +3848,7 @@ public sealed partial class GoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(0);
+            var size = 1;
             return size;
         }
     }
@@ -3275,12 +3879,10 @@ public sealed partial class GoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
-            size += SizeOfInt32(1);
+            var size = 3;
             size += SizeOfInt32(message.A);
             if (message.B is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [B] on [global::GoldenSample.StructMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(2);
             size += SizeOfString(message.B);
             return size;
         }
@@ -3334,10 +3936,9 @@ public sealed partial class GoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
+            var size = 2;
             if (message.Text is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Text] on [global::GoldenSample.EscapedManifestMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.Text);
             return size;
         }
@@ -3381,12 +3982,10 @@ public sealed partial class GoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
+            var size = 3;
             if (message.Id is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::GoldenSample.Wrapper<int>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.Id);
-            size += SizeOfInt32(2);
             size += SizeOfInt32(message.Payload);
             return size;
         }
@@ -3440,8 +4039,7 @@ public sealed partial class GoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
-            size += SizeOfInt32(1);
+            var size = 2;
             size += SizeOfInt32(message.One);
             return size;
         }
@@ -3479,16 +4077,94 @@ public sealed partial class GoldenSerializer
         return new global::GoldenSample.Box<int>(One: one);
     }
 
+    private int SizeOfBoxString_4cfd8f2060e11b04(global::GoldenSample.Box<string> message)
+    {
+        checked
+        {
+            var size = 2;
+            size += SizeOfString(message.One);
+            return size;
+        }
+    }
+
+    private void WriteBoxString_4cfd8f2060e11b04(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.Box<string> message)
+    {
+        writer.WriteMapHeader(1);
+        writer.Write(1);
+        writer.Write(message.One);
+    }
+
+    private global::GoldenSample.Box<string> ReadBoxString_4cfd8f2060e11b04(ref global::MessagePack.MessagePackReader reader)
+    {
+        var __fieldCount = reader.ReadMapHeader();
+        string? one = null;
+        for (var __entryIndex = 0; __entryIndex < __fieldCount; __entryIndex++)
+        {
+            var __fieldId = reader.ReadInt32();
+            switch (__fieldId)
+            {
+                case 1:
+                    one = reader.ReadString();
+                    break;
+                default:
+                    reader.Skip();
+                    break;
+            }
+        }
+
+        return new global::GoldenSample.Box<string>(One: one);
+    }
+
+    private int SizeOfGStructString_8278c6bcbc1eb8ee(global::GoldenSample.GStruct<string> message)
+    {
+        checked
+        {
+            var size = 2;
+            size += SizeOfString(message.One);
+            return size;
+        }
+    }
+
+    private void WriteGStructString_8278c6bcbc1eb8ee(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.GStruct<string> message)
+    {
+        writer.WriteMapHeader(1);
+        writer.Write(1);
+        writer.Write(message.One);
+    }
+
+    private global::GoldenSample.GStruct<string> ReadGStructString_8278c6bcbc1eb8ee(ref global::MessagePack.MessagePackReader reader)
+    {
+        var __fieldCount = reader.ReadMapHeader();
+        string? one = null;
+        var __hasOne = false;
+        for (var __entryIndex = 0; __entryIndex < __fieldCount; __entryIndex++)
+        {
+            var __fieldId = reader.ReadInt32();
+            switch (__fieldId)
+            {
+                case 1:
+                    one = reader.ReadString();
+                    __hasOne = true;
+                    break;
+                default:
+                    reader.Skip();
+                    break;
+            }
+        }
+
+        if (!__hasOne)
+            throw new global::System.Runtime.Serialization.SerializationException("Missing required field [One] with index [1] while deserializing [global::GoldenSample.GStruct<string>].");
+        return new global::GoldenSample.GStruct<string>(One: one!);
+    }
+
     private int SizeOfWrapperGeoPoint_7bf1bee1797e06ad(global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint> message)
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
+            var size = 3;
             if (message.Id is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.Id);
-            size += SizeOfInt32(2);
             var payloadSize = SizeOfGeoPoint_dc8a89e835da1091(message.Payload);
             if (payloadSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
@@ -3545,12 +4221,10 @@ public sealed partial class GoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
+            var size = 3;
             if (message.Id is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.Id);
-            size += SizeOfInt32(2);
             var payloadSize = message.Payload is null ? SizeOfNil() : SizeOfPairIntString_49e45acef9fbb2c2(message.Payload);
             if (payloadSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
@@ -3613,10 +4287,8 @@ public sealed partial class GoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
-            size += SizeOfInt32(1);
+            var size = 3;
             size += SizeOfInt32(message.First);
-            size += SizeOfInt32(2);
             size += SizeOfString(message.Second);
             return size;
         }
@@ -3664,17 +4336,60 @@ public sealed partial class GoldenSerializer
         return new global::GoldenSample.Pair<int, string>(First: first, Second: second!);
     }
 
+    private int SizeOfEvtA_38d7d2f848eac00d(global::GoldenSample.EvtA message)
+    {
+        checked
+        {
+            var size = 2;
+            if (message.Id is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::GoldenSample.EvtA] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
+            size += SizeOfString(message.Id);
+            return size;
+        }
+    }
+
+    private void WriteEvtA_38d7d2f848eac00d(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.EvtA message)
+    {
+        writer.WriteMapHeader(1);
+        if (message.Id is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::GoldenSample.EvtA] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
+        writer.Write(1);
+        writer.Write(message.Id);
+    }
+
+    private global::GoldenSample.EvtA ReadEvtA_38d7d2f848eac00d(ref global::MessagePack.MessagePackReader reader)
+    {
+        var __fieldCount = reader.ReadMapHeader();
+        string? id = null;
+        var __hasId = false;
+        for (var __entryIndex = 0; __entryIndex < __fieldCount; __entryIndex++)
+        {
+            var __fieldId = reader.ReadInt32();
+            switch (__fieldId)
+            {
+                case 1:
+                    id = reader.ReadString();
+                    __hasId = true;
+                    break;
+                default:
+                    reader.Skip();
+                    break;
+            }
+        }
+
+        if (!__hasId)
+            throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Id] with index [1] while deserializing [global::GoldenSample.EvtA].");
+        return new global::GoldenSample.EvtA(Id: id!);
+    }
+
     private int SizeOfReading_bc591f9c394af069(global::GoldenSample.Reading message)
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
+            var size = 12;
             if (message.Sensor is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Sensor] on [global::GoldenSample.Reading] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.Sensor);
-            size += SizeOfInt32(2);
-            size += SizeOfDouble(message.Value);
             return size;
         }
     }
@@ -3727,11 +4442,7 @@ public sealed partial class GoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
-            size += SizeOfInt32(1);
-            size += SizeOfDouble(message.Lat);
-            size += SizeOfInt32(2);
-            size += SizeOfDouble(message.Lon);
+            var size = 21;
             return size;
         }
     }
@@ -3782,10 +4493,9 @@ public sealed partial class GoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
+            var size = 2;
             if (message.OrderId is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::GoldenSample.OrderPlaced] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.OrderId);
             return size;
         }
@@ -3829,12 +4539,10 @@ public sealed partial class GoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
+            var size = 3;
             if (message.OrderId is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::GoldenSample.OrderCancelled] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.OrderId);
-            size += SizeOfInt32(2);
             size += SizeOfString(message.Reason);
             return size;
         }
@@ -3884,8 +4592,7 @@ public sealed partial class GoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
-            size += SizeOfInt32(1);
+            var size = 2;
             size += SizeOfInt64(message.ExpiredAtTicks);
             return size;
         }
@@ -3921,6 +4628,75 @@ public sealed partial class GoldenSerializer
         if (!__hasExpiredAtTicks)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [ExpiredAtTicks] with index [1] while deserializing [global::GoldenSample.OrderExpired].");
         return new global::GoldenSample.OrderExpired(ExpiredAtTicks: expiredAtTicks);
+    }
+
+    private void WriteUnion_IEvtString(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.IEvt<string> value)
+    {
+        var runtimeType = value.GetType();
+        if (runtimeType == typeof(global::GoldenSample.EvtA))
+        {
+            writer.WriteMapHeader(2);
+            writer.Write(1);
+            writer.Write("evt-a-v1");
+            writer.Write(2);
+            WriteEvtA_38d7d2f848eac00d(ref writer, (global::GoldenSample.EvtA)value);
+            return;
+        }
+
+        throw new global::System.Runtime.Serialization.SerializationException($"Type [{runtimeType}] is not a declared union member for union [global::GoldenSample.IEvt<string>].");
+    }
+
+    private global::GoldenSample.IEvt<string> ReadUnion_IEvtString(ref global::MessagePack.MessagePackReader reader)
+    {
+        var fieldCount = reader.ReadMapHeader();
+        string? manifest = null;
+        global::GoldenSample.IEvt<string>? result = default;
+        var hasPayload = false;
+        for (var entryIndex = 0; entryIndex < fieldCount; entryIndex++)
+        {
+            var fieldId = reader.ReadInt32();
+            switch (fieldId)
+            {
+                case 1:
+                    manifest = reader.ReadString();
+                    break;
+                case 2:
+                    switch (manifest)
+                    {
+                        case "evt-a-v1":
+                            result = ReadEvtA_38d7d2f848eac00d(ref reader);
+                            break;
+                        case null:
+                            throw new global::System.Runtime.Serialization.SerializationException("Union manifest must precede the payload for union [global::GoldenSample.IEvt<string>].");
+                        default:
+                            throw new global::System.Runtime.Serialization.SerializationException($"Unknown union manifest [{manifest}] for union [global::GoldenSample.IEvt<string>].");
+                    }
+
+                    hasPayload = true;
+                    break;
+                default:
+                    reader.Skip();
+                    break;
+            }
+        }
+
+        if (!hasPayload || result is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Missing union payload for union [global::GoldenSample.IEvt<string>].");
+        return result;
+    }
+
+    private int SizeOfUnion_IEvtString(global::GoldenSample.IEvt<string> value)
+    {
+        var runtimeType = value.GetType();
+        if (runtimeType == typeof(global::GoldenSample.EvtA))
+        {
+            var payloadSize = SizeOfEvtA_38d7d2f848eac00d((global::GoldenSample.EvtA)value);
+            if (payloadSize < 0)
+                return global::Akka.Serialization.SerializerV2.UnknownSize;
+            return checked(SizeOfMapHeader(2) + SizeOfInt32(1) + SizeOfString("evt-a-v1") + SizeOfInt32(2) + payloadSize);
+        }
+
+        return global::Akka.Serialization.SerializerV2.UnknownSize;
     }
 
     private void WriteUnion_IOrderEvent(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.IOrderEvent value)

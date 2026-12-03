@@ -137,7 +137,14 @@ public sealed class GeneratorGoldenOutputSpec
             [property: AkkaField(1)] TA First,
             [property: AkkaField(2)] TB Second);
 
-        // ---- generic message with an unconstrained T? member ----
+        // ---- generic union interface and generic message with an unconstrained T? member ----
+
+        public interface IEvt<T>
+        {
+        }
+
+        [AkkaSerializable(Manifest = "evt-a-v1")]
+        public sealed record EvtA([property: AkkaField(1)] string Id) : IEvt<string>;
 
         [AkkaSerializable]
         public sealed record Box<T>([property: AkkaField(1)] T? One);
@@ -145,6 +152,28 @@ public sealed class GeneratorGoldenOutputSpec
         [AkkaSerializable(Manifest = "box-holder-v1")]
         public sealed record BoxHolderMessage(
             [property: AkkaField(1)] Box<int> IntBox) : IProtocol;
+
+        // Nullable reference type arguments reach shared helpers named by the unannotated type.
+        [AkkaSerializable]
+        public readonly record struct GStruct<T>([property: AkkaField(1)] T One);
+
+        [AkkaSerializable(Manifest = "nullable-struct-args-v1")]
+        public sealed record NullableStructArgsMessage(
+            [property: AkkaField(1)] List<GStruct<string?>?> Items,
+            [property: AkkaField(2)] Akka.Util.Option<GStruct<string?>> Maybe,
+            [property: AkkaField(3)] GStruct<string?> Direct) : IProtocol;
+
+        [AkkaSerializable(Manifest = "nullable-args-v1")]
+        public sealed record NullableArgsMessage(
+            [property: AkkaField(1)] IEvt<string?> Evt,
+            [property: AkkaField(2)] List<IEvt<string?>?> Evts,
+            [property: AkkaField(3)] Dictionary<string, IEvt<string?>> EvtMap,
+            [property: AkkaField(4)] Box<string?> StringBox,
+            [property: AkkaField(5)] IEvt<string?>? MaybeEvt,
+            [property: AkkaField(6)] List<List<IEvt<string?>>> NestedEvts,
+            [property: AkkaField(7)] Box<string?>? MaybeStringBox,
+            [property: AkkaField(8)] Dictionary<string, Box<string?>?> BoxMap,
+            [property: AkkaField(9)] Box<string?>[] BoxArray) : IProtocol;
 
         public enum Color
         {
@@ -304,6 +333,8 @@ public sealed class GeneratorGoldenOutputSpec
         [AkkaSerializerFormatter<Temperature, TemperatureFormatter>]
         [AkkaSerializerIncludes<Wrapper<int>>(Manifest = "wrapper-int-v1")]
         [AkkaSerializerIncludes<Box<int>>(Manifest = "box-int-v1")]
+        [AkkaSerializerIncludes<Box<string>>(Manifest = "box-string-v1")]
+        [AkkaSerializerIncludes<GStruct<string>>(Manifest = "gstruct-string-v1")]
         [AkkaSerializerIncludes<Wrapper<GeoPoint>>(Manifest = "wrapper-geo-v1")]
         [AkkaSerializerIncludes<Wrapper<Pair<int, string>>>(Manifest = "wrapper-pair-v1")]
         // Decision 18: a registration is now unconditionally a top-level message too (the adoption

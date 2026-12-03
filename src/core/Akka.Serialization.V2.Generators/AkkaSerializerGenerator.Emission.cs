@@ -1670,22 +1670,22 @@ public sealed partial class AkkaSerializerGenerator
                 w.Raw("SizeOfEnvelopePayload(").Value(value).Raw(")");
                 break;
             case FieldKind.Union when field.IsCSharpUnion && field.IsNullable:
-                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(").Value(value).Raw(".Value)");
+                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(").Value(Bridged(field.Mapping, value.Member("Value"))).Raw(")");
                 break;
             case FieldKind.Union when (field.IsNullable || !field.RejectsNull) && !field.IsCSharpUnion:
-                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(").Value(value).Raw(")");
+                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(").Value(Bridged(field.Mapping, value)).Raw(")");
                 break;
             case FieldKind.Union:
-                w.Raw("SizeOf").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(").Value(value).Raw(")");
+                w.Raw("SizeOf").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(").Value(Bridged(field.Mapping, value)).Raw(")");
                 break;
             case FieldKind.Object when IsNullableValueField(field):
-                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(GetObjectMethodName(field.Mapping)).Raw("(").Value(value).Raw(".Value)");
+                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(GetObjectMethodName(field.Mapping)).Raw("(").Value(Bridged(field.Mapping, value.Member("Value"))).Raw(")");
                 break;
             case FieldKind.Object when (field.IsNullable || !field.RejectsNull) && IsReferenceLike(field):
-                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(GetObjectMethodName(field.Mapping)).Raw("(").Value(value).Raw(")");
+                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(GetObjectMethodName(field.Mapping)).Raw("(").Value(Bridged(field.Mapping, value)).Raw(")");
                 break;
             case FieldKind.Object:
-                w.Raw("SizeOf").Identifier(GetObjectMethodName(field.Mapping)).Raw("(").Value(value).Raw(")");
+                w.Raw("SizeOf").Identifier(GetObjectMethodName(field.Mapping)).Raw("(").Value(Bridged(field.Mapping, value)).Raw(")");
                 break;
             case FieldKind.Formatted when IsNullableValueField(field):
                 w.Value(value).Raw(" is null ? SizeOfNil() : ").Identifier(GetFormatterFieldName(field.Formatter!)).Raw(".SizeOf(").Value(value).Raw(".Value)");
@@ -1821,7 +1821,9 @@ public sealed partial class AkkaSerializerGenerator
             var alloc = new NameAlloc();
             foreach (var field in message.Fields)
             {
-                w.Type(TypeName.Global(field.DeclaredTypeFullName));
+                // A union or included generic with annotated arguments keeps its annotations on the local, so the
+                // constructor argument is checked against the real parameter type; the helper result is bridged instead.
+                w.Type(TypeName.Global(field.Mapping.NeedsNullabilityBridge && !field.IsOption ? field.Mapping.AnnotatedTypeName : field.DeclaredTypeFullName));
                 if (IsReferenceLike(field))
                     w.Raw("?");
                 w.Raw(" ").Local(Local.ForField(field.Name)).Raw(" = ").Raw(DefaultValue(field)).Line(";");
@@ -2256,7 +2258,8 @@ public sealed partial class AkkaSerializerGenerator
         w.Raw("if (").Value(value).Line(" is null)");
         using (w.Indented())
         {
-            var memberType = field.TypeFullName.StartsWith("global::", StringComparison.Ordinal) ? field.TypeFullName.Substring(8) : field.TypeFullName;
+            var fullName = field.Mapping.NeedsNullabilityBridge ? field.Mapping.AnnotatedTypeName : field.TypeFullName;
+            var memberType = fullName.StartsWith("global::", StringComparison.Ordinal) ? fullName.Substring(8) : fullName;
             w.Raw("throw new global::System.Runtime.Serialization.SerializationException(\"Field [")
                 .LiteralText(field.Name).Raw("] on [").LiteralText(message.FullyQualifiedName)
                 .Raw("] is null but is not declared nullable. Declare it ").LiteralText(memberType)
@@ -2361,11 +2364,11 @@ public sealed partial class AkkaSerializerGenerator
                         w.Line("writer.WriteNil();");
                     w.Line("else");
                     using (w.Indented())
-                        w.Raw("Write").Identifier(GetObjectMethodName(field.Mapping)).Raw("(ref writer, ").Value(value).Line(");");
+                        w.Raw("Write").Identifier(GetObjectMethodName(field.Mapping)).Raw("(ref writer, ").Value(Bridged(field.Mapping, value)).Line(");");
                 }
                 else
                 {
-                    w.Raw("Write").Identifier(GetObjectMethodName(field.Mapping)).Raw("(ref writer, ").Value(value).Line(");");
+                    w.Raw("Write").Identifier(GetObjectMethodName(field.Mapping)).Raw("(ref writer, ").Value(Bridged(field.Mapping, value)).Line(");");
                 }
                 break;
             case FieldKind.Formatted:
@@ -2395,11 +2398,11 @@ public sealed partial class AkkaSerializerGenerator
                         w.Line("writer.WriteNil();");
                     w.Line("else");
                     using (w.Indented())
-                        w.Raw("Write").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(ref writer, ").Value(value).Line(");");
+                        w.Raw("Write").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(ref writer, ").Value(Bridged(field.Mapping, value)).Line(");");
                 }
                 else
                 {
-                    w.Raw("Write").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(ref writer, ").Value(value).Line(");");
+                    w.Raw("Write").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(ref writer, ").Value(Bridged(field.Mapping, value)).Line(");");
                 }
                 break;
         }
@@ -2428,7 +2431,7 @@ public sealed partial class AkkaSerializerGenerator
                 var innerIsReference = IsReferenceLike(inner);
                 w.Type(TypeName.Global(inner.TypeFullName)).Raw(innerIsReference ? "? " : " ").Local(innerLocal).Line(" = default!;");
                 GenerateReadFieldValue(w, unionHelpers, inner, innerLocal, alloc);
-                w.Local(target).Raw(" = ").Type(TypeName.Global(field.OptionTypeFullName)).Raw(".Create(").Local(innerLocal).Raw(innerIsReference ? "!" : "").Line(");");
+                w.Local(target).Raw(" = ").Type(TypeName.Global(field.OptionTypeFullName)).Raw(".Create(").Local(innerLocal).Raw(innerIsReference || inner.Mapping.NeedsNullabilityBridge ? "!" : "").Line(");");
             }
 
             return;
@@ -2558,13 +2561,13 @@ public sealed partial class AkkaSerializerGenerator
                 w.Local(target).Raw(" = (").Type(TypeName.Global(field.Mapping.TypeFullName)).Line(")reader.ReadInt32();");
                 break;
             case FieldKind.Object:
-                w.Local(target).Raw(" = Read").Identifier(GetObjectMethodName(field.Mapping)).Line("(ref reader);");
+                w.Local(target).Raw(" = Read").Identifier(GetObjectMethodName(field.Mapping)).Raw("(ref reader)").Raw(field.Mapping.NeedsNullabilityBridge ? "!" : "").Line(";");
                 break;
             case FieldKind.Formatted:
                 w.Local(target).Raw(" = ").Identifier(GetFormatterFieldName(field.Formatter!)).Line(".Read(ref reader);");
                 break;
             case FieldKind.Union:
-                w.Local(target).Raw(" = Read").Identifier(unionHelpers[BuildUnionSignature(field)]).Line("(ref reader);");
+                w.Local(target).Raw(" = Read").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(ref reader)").Raw(field.Mapping.NeedsNullabilityBridge ? "!" : "").Line(";");
                 break;
         }
     }
@@ -2637,7 +2640,10 @@ public sealed partial class AkkaSerializerGenerator
     /// local without a nullability mismatch (CS8619/CS8620). A dictionary KEY never gets it (CS8714).
     /// </summary>
     private static string ElementTypeText(TypeMapping mapping, bool isKey = false)
-        => !isKey && mapping.IsNullable && ElementIsReference(mapping) ? mapping.DeclaredTypeName + "?" : mapping.DeclaredTypeName;
+    {
+        var name = mapping.NeedsNullabilityBridge ? mapping.AnnotatedTypeName : mapping.DeclaredTypeName;
+        return !isKey && mapping.IsNullable && ElementIsReference(mapping) ? name + "?" : name;
+    }
 
     /// <summary>
     /// Whether a value of this element mapping is stored as a reference in its strongly-typed collection
@@ -2667,8 +2673,16 @@ public sealed partial class AkkaSerializerGenerator
         };
     }
 
+    /// <summary>
+    /// A union or included generic whose type arguments carry nullable annotations shares its helper under the
+    /// unannotated name, so a value of the annotated type is bridged to the helper's parameter with a
+    /// null-forgiving <c>!</c> (a runtime no-op), which also silences the CS8620 an annotated argument raises.
+    /// </summary>
+    private static ValueExpr Bridged(TypeMapping mapping, ValueExpr value)
+        => mapping.NeedsNullabilityBridge ? value.NullForgiven() : value;
+
     private static ValueExpr ElementStore(TypeMapping mapping, ValueExpr valueExpr)
-        => ElementIsReference(mapping) ? valueExpr.NullForgiven() : valueExpr;
+        => ElementIsReference(mapping) || mapping.NeedsNullabilityBridge ? valueExpr.NullForgiven() : valueExpr;
 
     private static bool IsScalarValueKind(FieldKind kind)
         => kind is FieldKind.Int32 or FieldKind.Int64 or FieldKind.Boolean or FieldKind.Double
@@ -2830,7 +2844,7 @@ public sealed partial class AkkaSerializerGenerator
         {
             if (mapping.IsValueType && !mapping.IsNullable)
             {
-                w.Raw("Write").Identifier(GetObjectMethodName(mapping)).Raw("(ref writer, ").Value(value).Line(");");
+                w.Raw("Write").Identifier(GetObjectMethodName(mapping)).Raw("(ref writer, ").Value(Bridged(mapping, value)).Line(");");
                 return;
             }
 
@@ -2840,7 +2854,7 @@ public sealed partial class AkkaSerializerGenerator
                 w.Line("writer.WriteNil();");
             w.Line("else");
             using (w.Indented())
-                w.Raw("Write").Identifier(GetObjectMethodName(mapping)).Raw("(ref writer, ").Value(writeValue).Line(");");
+                w.Raw("Write").Identifier(GetObjectMethodName(mapping)).Raw("(ref writer, ").Value(Bridged(mapping, writeValue)).Line(");");
             return;
         }
 
@@ -2853,7 +2867,7 @@ public sealed partial class AkkaSerializerGenerator
             var helperName = unionHelpers[BuildUnionSignature(mapping)];
             if (mapping.IsCSharpUnion && !mapping.IsNullable)
             {
-                w.Raw("Write").Identifier(helperName).Raw("(ref writer, ").Value(value).Line(");");
+                w.Raw("Write").Identifier(helperName).Raw("(ref writer, ").Value(Bridged(mapping, value)).Line(");");
                 return;
             }
 
@@ -2863,7 +2877,7 @@ public sealed partial class AkkaSerializerGenerator
                 w.Line("writer.WriteNil();");
             w.Line("else");
             using (w.Indented())
-                w.Raw("Write").Identifier(helperName).Raw("(ref writer, ").Value(unionValue).Line(");");
+                w.Raw("Write").Identifier(helperName).Raw("(ref writer, ").Value(Bridged(mapping, unionValue)).Line(");");
             return;
         }
 
@@ -3388,12 +3402,12 @@ public sealed partial class AkkaSerializerGenerator
             w.Raw("var ").Local(elementSize).Raw(" = ");
             if (mapping.IsValueType && !mapping.IsNullable)
             {
-                w.Raw("SizeOf").Identifier(GetObjectMethodName(mapping)).Raw("(").Value(value).Raw(")");
+                w.Raw("SizeOf").Identifier(GetObjectMethodName(mapping)).Raw("(").Value(Bridged(mapping, value)).Raw(")");
             }
             else
             {
                 var sizedValue = mapping.IsValueType ? value.Member("Value") : value;
-                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(GetObjectMethodName(mapping)).Raw("(").Value(sizedValue).Raw(")");
+                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(GetObjectMethodName(mapping)).Raw("(").Value(Bridged(mapping, sizedValue)).Raw(")");
             }
 
             w.Line(";");
@@ -3412,12 +3426,12 @@ public sealed partial class AkkaSerializerGenerator
             w.Raw("var ").Local(elementSize).Raw(" = ");
             if (mapping.IsCSharpUnion && !mapping.IsNullable)
             {
-                w.Raw("SizeOf").Identifier(helperName).Raw("(").Value(value).Raw(")");
+                w.Raw("SizeOf").Identifier(helperName).Raw("(").Value(Bridged(mapping, value)).Raw(")");
             }
             else
             {
                 var sizedValue = mapping.IsCSharpUnion ? value.Member("Value") : value;
-                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(helperName).Raw("(").Value(sizedValue).Raw(")");
+                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(helperName).Raw("(").Value(Bridged(mapping, sizedValue)).Raw(")");
             }
 
             w.Line(";");

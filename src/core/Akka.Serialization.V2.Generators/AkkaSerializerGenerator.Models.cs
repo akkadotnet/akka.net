@@ -1540,7 +1540,7 @@ public sealed partial class AkkaSerializerGenerator
         /// </remarks>
         public FieldInfo WithUnion(ImmutableArray<UnionMemberInfo> unionMembers, bool isDiscovered = false)
         {
-            return new FieldInfo(Index, Name, TypeFullName, new TypeMapping(FieldKind.Union, Mapping.Key), IsNullable, Formatter, unionMembers, isDiscoveredUnion: isDiscovered, optionTypeFullName: OptionTypeFullName, rejectsNull: RejectsNull);
+            return new FieldInfo(Index, Name, TypeFullName, new TypeMapping(FieldKind.Union, Mapping.Key, annotatedTypeName: Mapping.AnnotatedTypeName), IsNullable, Formatter, unionMembers, isDiscoveredUnion: isDiscovered, optionTypeFullName: OptionTypeFullName, rejectsNull: RejectsNull);
         }
 
         public bool Equals(FieldInfo? other)
@@ -1597,12 +1597,14 @@ public sealed partial class AkkaSerializerGenerator
             bool isGenericConstruction = false,
             FormatterInfo? formatter = null,
             ImmutableArray<UnionMemberInfo> unionMembers = default,
-            bool isDiscoveredUnion = false)
+            bool isDiscoveredUnion = false,
+            string annotatedTypeName = "")
         {
             Kind = kind;
             Key = key;
             IsValueType = isValueType;
             DeclaredTypeName = declaredTypeName;
+            AnnotatedTypeName = annotatedTypeName;
             IsNullable = isNullable;
             TypeArguments = typeArguments.IsDefault ? ImmutableArray<TypeMapping>.Empty : typeArguments;
             EnumUnderlyingTypeName = enumUnderlyingTypeName;
@@ -1646,6 +1648,18 @@ public sealed partial class AkkaSerializerGenerator
         /// <c>int?</c>); for a reference element it is the non-nullable form.
         /// </summary>
         public string DeclaredTypeName { get; }
+
+        /// <summary>
+        /// For a union or an included closed generic whose type arguments carry nullable annotations
+        /// (<c>IEvt&lt;string?&gt;</c>): the type as written, with those annotations. Such a type is identified
+        /// by, and shares its generated helper under, its unannotated name (<see cref="DeclaredTypeName"/>),
+        /// so every place the annotated and unannotated forms meet bridges with a null-forgiving
+        /// <c>!</c> instead of splitting the helper. Empty when the two forms are identical.
+        /// </summary>
+        public string AnnotatedTypeName { get; }
+
+        /// <summary>Whether this mapping needs the nullable-annotation bridge described on <see cref="AnnotatedTypeName"/>.</summary>
+        public bool NeedsNullabilityBridge => AnnotatedTypeName.Length > 0;
 
         /// <summary>
         /// For a collection element/key/value mapping: whether the element may be MessagePack <c>nil</c>.
@@ -1724,18 +1738,22 @@ public sealed partial class AkkaSerializerGenerator
         public string UnionTypeFullName => IsCSharpUnion ? TypeFullName : DeclaredTypeName;
 
         public TypeMapping WithKey(TypeKey key)
-            => new(Kind, key, IsValueType, DeclaredTypeName, IsNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, UnionMembers, IsDiscoveredUnion);
+            => new(Kind, key, IsValueType, DeclaredTypeName, IsNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, UnionMembers, IsDiscoveredUnion, AnnotatedTypeName);
 
-        public TypeMapping AsCollectionElement(string declaredTypeName, bool isNullable)
-            => new(Kind, Key, IsValueType, declaredTypeName, isNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, UnionMembers, IsDiscoveredUnion);
+        public TypeMapping AsCollectionElement(string declaredTypeName, bool isNullable, string annotatedTypeName = "")
+            => new(Kind, Key, IsValueType, declaredTypeName, isNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, UnionMembers, IsDiscoveredUnion, annotatedTypeName);
+
+        /// <summary>Sets <see cref="AnnotatedTypeName"/>, keeping everything else.</summary>
+        public TypeMapping WithAnnotatedTypeName(string annotatedTypeName)
+            => new(Kind, Key, IsValueType, DeclaredTypeName, IsNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, UnionMembers, IsDiscoveredUnion, annotatedTypeName);
 
         /// <summary>Replaces the child mappings of a collection kind, keeping everything else.</summary>
         public TypeMapping WithTypeArguments(ImmutableArray<TypeMapping> typeArguments)
-            => new(Kind, Key, IsValueType, DeclaredTypeName, IsNullable, typeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, UnionMembers, IsDiscoveredUnion);
+            => new(Kind, Key, IsValueType, DeclaredTypeName, IsNullable, typeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, UnionMembers, IsDiscoveredUnion, AnnotatedTypeName);
 
         /// <summary>Attaches a resolved member set to a <see cref="FieldKind.Union"/> element mapping, keeping everything else.</summary>
         public TypeMapping WithUnion(ImmutableArray<UnionMemberInfo> unionMembers, bool isDiscovered)
-            => new(Kind, Key, IsValueType, DeclaredTypeName, IsNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, unionMembers, isDiscovered);
+            => new(Kind, Key, IsValueType, DeclaredTypeName, IsNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, unionMembers, isDiscovered, AnnotatedTypeName);
 
         // Explicit IEquatable implementation: the compiler-provided struct equality would compare
         // the TypeArguments ImmutableArray by underlying-array REFERENCE, breaking value equality
@@ -1747,6 +1765,7 @@ public sealed partial class AkkaSerializerGenerator
                 && IsValueType == other.IsValueType
                 && string.Equals(DeclaredTypeName, other.DeclaredTypeName, StringComparison.Ordinal)
                 && IsNullable == other.IsNullable
+                && string.Equals(AnnotatedTypeName, other.AnnotatedTypeName, StringComparison.Ordinal)
                 && string.Equals(EnumUnderlyingTypeName, other.EnumUnderlyingTypeName, StringComparison.Ordinal)
                 && string.Equals(ForeignAssemblyName, other.ForeignAssemblyName, StringComparison.Ordinal)
                 && SuggestsEnvelopeOrUnion == other.SuggestsEnvelopeOrUnion
@@ -1767,6 +1786,7 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, IsValueType);
             hash = ValueEquality.Combine(hash, DeclaredTypeName);
             hash = ValueEquality.Combine(hash, IsNullable);
+            hash = ValueEquality.Combine(hash, AnnotatedTypeName);
             hash = ValueEquality.Combine(hash, EnumUnderlyingTypeName);
             hash = ValueEquality.Combine(hash, ForeignAssemblyName);
             hash = ValueEquality.Combine(hash, SuggestsEnvelopeOrUnion);
