@@ -63,15 +63,26 @@ public sealed class EnvelopeDepthGuardSpec : AkkaSpec
         return (AttributeInnerEnvelope)payload;
     }
 
-    [Fact(DisplayName = "A shallow envelope chain still round-trips (the guard does not disturb normal nesting)")]
-    public void Shallow_envelope_chain_round_trips()
+    [Theory(DisplayName = "A shallow envelope chain still round-trips, with every nested size hint exact (bin8, bin16 and bin32 headers)")]
+    [InlineData(10)]
+    [InlineData(300)]
+    [InlineData(70000)]
+    public void Shallow_envelope_chain_round_trips(int leafTextLength)
     {
-        var shallow = BuildChain(5);
+        var generated = (GeneratedTestSerializer)Sys.Serialization.FindSerializerForType(typeof(AttributeInnerEnvelope));
+        var leaf = new SparseFieldMessage(1, new string('x', leafTextLength));
+        var middle = new AttributeInnerEnvelope("middle", leaf);
+        var shallow = new AttributeInnerEnvelope("outer", middle);
 
         var bytes = Sys.Serialization.Serialize(shallow);
         var recovered = Sys.Serialization.Deserialize(bytes, GeneratedTestSerializerId, InnerEnvelopeManifest);
 
         recovered.Should().Be(shallow);
+        // Nested payloads are written straight into the outer writer behind a bin header sized from SizeHint,
+        // so SizeHint must equal the bytes actually written at every level or the stream is corrupt.
+        generated.SizeHint(shallow).Should().Be(bytes.Length);
+        generated.SizeHint(middle).Should().Be(generated.ToBinary(middle).Length);
+        generated.SizeHint(leaf).Should().Be(generated.ToBinary(leaf).Length);
     }
 
     [Fact(DisplayName = "Serializing a self-nesting envelope past the depth limit throws instead of overflowing the stack")]

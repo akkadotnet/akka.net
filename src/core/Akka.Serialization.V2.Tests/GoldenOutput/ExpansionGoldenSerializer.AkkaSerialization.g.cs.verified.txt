@@ -68,7 +68,7 @@ public sealed partial class ExpansionGoldenSerializer
         return checked((int)countingWriter.BytesWritten);
     }
 
-    private void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
     {
         switch (obj)
         {

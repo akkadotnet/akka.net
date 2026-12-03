@@ -61,6 +61,9 @@ public class GeneratedMessagePackSerializerBenchmarks
     private BenchmarkReadOnlyList _collectionArray = null!;
     private ArrayBufferWriter<byte> _collectionWriter = null!;
     private PooledPayloadWriter _pooledCollectionWriter = null!;
+    private PooledPayloadWriter _envelopeWriter = null!;
+    private SerializerV2 _envelopeSerializerV2 = null!;
+    private BenchmarkInnerEnvelope _singleLevelEnvelope = null!;
     private OpaqueBufferWriter _opaqueCollectionWriter = null!;
 
     [GlobalSetup]
@@ -139,6 +142,9 @@ public class GeneratedMessagePackSerializerBenchmarks
         _collectionWriter = new ArrayBufferWriter<byte>(4096);
         _pooledCollectionWriter = new PooledPayloadWriter(4096);
         _opaqueCollectionWriter = new OpaqueBufferWriter(_collectionWriter);
+        _envelopeWriter = new PooledPayloadWriter(4096);
+        _envelopeSerializerV2 = (SerializerV2)_envelopeSerializer;
+        _singleLevelEnvelope = new BenchmarkInnerEnvelope("single-generated", _message);
         var listBytes = _collectionSerializer.ToBinary(_collectionList);
         var arrayBytes = _collectionSerializer.ToBinary(_collectionArray);
         if (!listBytes.AsSpan().SequenceEqual(arrayBytes)
@@ -177,6 +183,7 @@ public class GeneratedMessagePackSerializerBenchmarks
     {
         _pooledCollectionWriter.Dispose();
         _arteryShapedWriter.Dispose();
+        _envelopeWriter.Dispose();
         await Task.WhenAll(_generatedSystem.Terminate(), _jsonSystem.Terminate());
     }
 
@@ -321,6 +328,22 @@ public class GeneratedMessagePackSerializerBenchmarks
     public byte[] NestedEnvelope_generated_payload_serialize()
     {
         return _generatedSystem.Serialization.Serialize(_generatedNestedEnvelope);
+    }
+
+    // Artery-style write: a reused PooledPayloadWriter, no result array. The object field forces
+    // one envelope-payload write (single level) or a re-entrant one (outer envelope holding an inner envelope).
+    [Benchmark]
+    public int Envelope_object_field_buffer_write()
+    {
+        _envelopeWriter.Reset();
+        return _envelopeSerializerV2.Serialize(_singleLevelEnvelope, _envelopeWriter);
+    }
+
+    [Benchmark]
+    public int NestedEnvelope_generated_payload_buffer_write()
+    {
+        _envelopeWriter.Reset();
+        return _envelopeSerializerV2.Serialize(_generatedNestedEnvelope, _envelopeWriter);
     }
 
     [Benchmark]

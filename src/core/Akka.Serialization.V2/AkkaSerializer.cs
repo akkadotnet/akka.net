@@ -53,6 +53,19 @@ public abstract class AkkaSerializer : SerializerV2
     {
     }
 
+    /// <summary>
+    /// Writes <paramref name="obj"/> (the message itself, not an envelope) into <paramref name="writer"/>.
+    /// Implemented by the source generator; lets an enclosing envelope serialize a nested payload straight
+    /// into its own writer. The base implementation is a staged fallback for serializers the generator did not
+    /// emit an override for.
+    /// </summary>
+    protected virtual void SerializeMessagePack(object obj, ref MessagePackWriter writer)
+    {
+        using var staged = new PooledPayloadWriter(256);
+        Serialize(obj, staged);
+        writer.WriteRaw(staged.WrittenSpan);
+    }
+
     protected IActorRef? ReadActorRef(ref MessagePackReader reader)
     {
         var path = reader.ReadString();
@@ -75,31 +88,66 @@ public abstract class AkkaSerializer : SerializerV2
         var serializer = system.Serialization.FindSerializerFor(payload);
         var manifest = Serialization.ManifestFor(serializer, payload);
 
-        if (serializer is SerializerV2 serializerV2)
+        if (serializer is AkkaSerializer akkaSerializer)
         {
-            using var buffer = new AkkaPooledBufferWriter();
-            int bytesWritten;
+            // Direct path: the exact size is known up front, so the bin header can be written first and the
+            // payload serialized straight into this writer with no staging copy.
+            int exactSize;
             EnterEnvelopePayload();
             try
             {
-                bytesWritten = serializerV2.Serialize(payload, buffer);
+                exactSize = akkaSerializer.SizeHint(payload);
+                if (exactSize >= 0)
+                {
+                    writer.WriteMapHeader(3);
+                    writer.Write(1);
+                    writer.Write(serializer.Identifier);
+                    writer.Write(2);
+                    writer.Write(manifest);
+                    writer.Write(3);
+                    writer.WriteBinHeader(exactSize);
+                    akkaSerializer.SerializeMessagePack(payload, ref writer);
+                    return;
+                }
             }
             finally
             {
                 ExitEnvelopePayload();
             }
+        }
 
-            if (bytesWritten != buffer.WrittenCount)
-                throw new SerializationException(
-                    $"Serializer [{serializer.GetType()}] reported [{bytesWritten}] bytes but wrote [{buffer.WrittenCount}] bytes.");
+        if (serializer is SerializerV2 serializerV2)
+        {
+            var buffer = new PooledPayloadWriter(256);
+            try
+            {
+                int bytesWritten;
+                EnterEnvelopePayload();
+                try
+                {
+                    bytesWritten = serializerV2.Serialize(payload, buffer);
+                }
+                finally
+                {
+                    ExitEnvelopePayload();
+                }
 
-            writer.WriteMapHeader(3);
-            writer.Write(1);
-            writer.Write(serializer.Identifier);
-            writer.Write(2);
-            writer.Write(manifest);
-            writer.Write(3);
-            WriteBytes(ref writer, buffer.WrittenSpan);
+                if (bytesWritten != buffer.WrittenCount)
+                    throw new SerializationException(
+                        $"Serializer [{serializer.GetType()}] reported [{bytesWritten}] bytes but wrote [{buffer.WrittenCount}] bytes.");
+
+                writer.WriteMapHeader(3);
+                writer.Write(1);
+                writer.Write(serializer.Identifier);
+                writer.Write(2);
+                writer.Write(manifest);
+                writer.Write(3);
+                WriteBytes(ref writer, buffer.WrittenSpan);
+            }
+            finally
+            {
+                buffer.Dispose();
+            }
         }
         else
         {
@@ -227,68 +275,6 @@ public abstract class AkkaSerializer : SerializerV2
     protected static int SizeOfActorRef(IActorRef? actorRef) => MessagePackSizes.SizeOfActorRef(actorRef);
 
     protected static int SizeOfBinHeader(int byteCount) => MessagePackSizes.SizeOfBinHeader(byteCount);
-
-    private sealed class AkkaPooledBufferWriter : IBufferWriter<byte>, IDisposable
-    {
-        private byte[] _buffer;
-        private int _written;
-
-        public AkkaPooledBufferWriter()
-        {
-            _buffer = ArrayPool<byte>.Shared.Rent(256);
-        }
-
-        public int WrittenCount => _written;
-
-        public ReadOnlySpan<byte> WrittenSpan => new(_buffer, 0, _written);
-
-        public void Advance(int count)
-        {
-            if (count < 0 || _written > _buffer.Length - count)
-                throw new ArgumentOutOfRangeException(nameof(count));
-
-            _written += count;
-        }
-
-        public Memory<byte> GetMemory(int sizeHint = 0)
-        {
-            EnsureCapacity(sizeHint);
-            return _buffer.AsMemory(_written);
-        }
-
-        public Span<byte> GetSpan(int sizeHint = 0)
-        {
-            EnsureCapacity(sizeHint);
-            return _buffer.AsSpan(_written);
-        }
-
-        public void Dispose()
-        {
-            var buffer = _buffer;
-            _buffer = Array.Empty<byte>();
-            _written = 0;
-            if (buffer.Length > 0)
-                ArrayPool<byte>.Shared.Return(buffer);
-        }
-
-        private void EnsureCapacity(int sizeHint)
-        {
-            if (sizeHint < 0)
-                throw new ArgumentOutOfRangeException(nameof(sizeHint));
-
-            if (sizeHint == 0)
-                sizeHint = 1;
-
-            if (sizeHint <= _buffer.Length - _written)
-                return;
-
-            var newSize = Math.Max(_buffer.Length * 2, _written + sizeHint);
-            var newBuffer = ArrayPool<byte>.Shared.Rent(newSize);
-            _buffer.AsSpan(0, _written).CopyTo(newBuffer);
-            ArrayPool<byte>.Shared.Return(_buffer);
-            _buffer = newBuffer;
-        }
-    }
 
     protected TPayload ReadEnvelopePayload<TPayload>(ref MessagePackReader reader)
     {

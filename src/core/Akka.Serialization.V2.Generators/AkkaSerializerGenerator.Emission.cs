@@ -1099,7 +1099,7 @@ public sealed partial class AkkaSerializerGenerator
 
     private static void GenerateSerializeDirect(CodeWriter w, ClosedSet messages, string generatingAssemblyName)
     {
-        w.Line("private void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)");
+        w.Line("protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)");
         using (w.Block())
         {
             w.Line("switch (obj)");

@@ -298,6 +298,12 @@ namespace Akka.Serialization
             _disposed = false;
         }
 
+        /// <summary>INTERNAL API. The length of the currently rented array.</summary>
+        internal int Capacity => _buffer?.Length ?? 0;
+
+        /// <summary>INTERNAL API. True once the writer has been detached or disposed.</summary>
+        internal bool IsSpent => _detached || _disposed;
+
         /// <summary>
         /// INTERNAL API. Discards everything written after the first <paramref name="count"/> bytes, keeping the buffer.
         /// </summary>
