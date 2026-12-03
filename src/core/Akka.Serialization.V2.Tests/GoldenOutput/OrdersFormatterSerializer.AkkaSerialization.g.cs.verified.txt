@@ -231,6 +231,8 @@ public sealed partial class OrdersFormatterSerializer
         checked
         {
             var size = SizeOfMapHeader(1);
+            if (message.Id is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::FormatterBackedSample.Order] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             size += SizeOfString(message.Id);
             return size;
@@ -240,6 +242,8 @@ public sealed partial class OrdersFormatterSerializer
     private void WriteOrder_de12dc78c35d9409(ref global::MessagePack.MessagePackWriter writer, global::FormatterBackedSample.Order message)
     {
         writer.WriteMapHeader(1);
+        if (message.Id is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::FormatterBackedSample.Order] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.Id);
     }
@@ -264,7 +268,7 @@ public sealed partial class OrdersFormatterSerializer
             }
         }
 
-        if (!__hasId || id is null)
+        if (!__hasId)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Id] with index [1] while deserializing [global::FormatterBackedSample.Order].");
         return new global::FormatterBackedSample.Order(Id: id!);
     }
@@ -274,6 +278,8 @@ public sealed partial class OrdersFormatterSerializer
         checked
         {
             var size = SizeOfMapHeader(1);
+            if (message.Id is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::FormatterBackedSample.Clash] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             size += SizeOfString(message.Id);
             return size;
@@ -283,6 +289,8 @@ public sealed partial class OrdersFormatterSerializer
     private void WriteClash_3c2cca926a7ecc3e(ref global::MessagePack.MessagePackWriter writer, global::FormatterBackedSample.Clash message)
     {
         writer.WriteMapHeader(1);
+        if (message.Id is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::FormatterBackedSample.Clash] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.Id);
     }
@@ -307,7 +315,7 @@ public sealed partial class OrdersFormatterSerializer
             }
         }
 
-        if (!__hasId || id is null)
+        if (!__hasId)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Id] with index [1] while deserializing [global::FormatterBackedSample.Clash].");
         return new global::FormatterBackedSample.Clash(Id: id!);
     }

@@ -129,6 +129,8 @@ public sealed partial class FormatterPositionsSerializer
         checked
         {
             var size = SizeOfMapHeader(6);
+            if (message.ListOfAddress is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [ListOfAddress] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::Akka.Actor.Address>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(1);
             int __size0;
             if (message.ListOfAddress is null)
@@ -147,6 +149,8 @@ public sealed partial class FormatterPositionsSerializer
                 }
             }
             size += __size0;
+            if (message.NullableAddressElements is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [NullableAddressElements] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::Akka.Actor.Address>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(2);
             int __size3;
             if (message.NullableAddressElements is null)
@@ -165,6 +169,8 @@ public sealed partial class FormatterPositionsSerializer
                 }
             }
             size += __size3;
+            if (message.AddressByCelsiusKey is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [AddressByCelsiusKey] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<global::FormatterGolden.Celsius, global::Akka.Actor.Address>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(3);
             int __size6;
             if (message.AddressByCelsiusKey is null)
@@ -187,6 +193,8 @@ public sealed partial class FormatterPositionsSerializer
                 }
             }
             size += __size6;
+            if (message.ListOfNullableCelsius is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [ListOfNullableCelsius] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::FormatterGolden.Celsius?>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(4);
             int __size10;
             if (message.ListOfNullableCelsius is null)
@@ -205,6 +213,8 @@ public sealed partial class FormatterPositionsSerializer
                 }
             }
             size += __size10;
+            if (message.MapOfTagLists is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [MapOfTagLists] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<string, global::System.Collections.Generic.List<global::FormatterGolden.Tag>>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(5);
             int __size13;
             if (message.MapOfTagLists is null)
@@ -237,6 +247,8 @@ public sealed partial class FormatterPositionsSerializer
                 }
             }
             size += __size13;
+            if (message.ListOfRef is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [ListOfRef] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::Akka.Actor.IActorRef>? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfInt32(6);
             int __size18;
             if (message.ListOfRef is null)
@@ -262,6 +274,8 @@ public sealed partial class FormatterPositionsSerializer
     private void WritePositions_e67b34a2915bc257(ref global::MessagePack.MessagePackWriter writer, global::FormatterGolden.Positions message)
     {
         writer.WriteMapHeader(6);
+        if (message.ListOfAddress is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [ListOfAddress] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::Akka.Actor.Address>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         if (message.ListOfAddress is null)
         {
@@ -278,6 +292,8 @@ public sealed partial class FormatterPositionsSerializer
                     _akkaFormatter_Akka_Actor_Address.Write(ref writer, __item0);
             }
         }
+        if (message.NullableAddressElements is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [NullableAddressElements] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::Akka.Actor.Address>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(2);
         if (message.NullableAddressElements is null)
         {
@@ -294,6 +310,8 @@ public sealed partial class FormatterPositionsSerializer
                     _akkaFormatter_Akka_Actor_Address.Write(ref writer, __item1);
             }
         }
+        if (message.AddressByCelsiusKey is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [AddressByCelsiusKey] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<global::FormatterGolden.Celsius, global::Akka.Actor.Address>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(3);
         if (message.AddressByCelsiusKey is null)
         {
@@ -311,6 +329,8 @@ public sealed partial class FormatterPositionsSerializer
                     _akkaFormatter_Akka_Actor_Address.Write(ref writer, __kvp2.Value);
             }
         }
+        if (message.ListOfNullableCelsius is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [ListOfNullableCelsius] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::FormatterGolden.Celsius?>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(4);
         if (message.ListOfNullableCelsius is null)
         {
@@ -327,6 +347,8 @@ public sealed partial class FormatterPositionsSerializer
                     _akkaFormatter_FormatterGolden_Celsius.Write(ref writer, __item3.Value);
             }
         }
+        if (message.MapOfTagLists is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [MapOfTagLists] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<string, global::System.Collections.Generic.List<global::FormatterGolden.Tag>>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(5);
         if (message.MapOfTagLists is null)
         {
@@ -355,6 +377,8 @@ public sealed partial class FormatterPositionsSerializer
                 }
             }
         }
+        if (message.ListOfRef is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [ListOfRef] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::Akka.Actor.IActorRef>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(6);
         if (message.ListOfRef is null)
         {
@@ -550,17 +574,17 @@ public sealed partial class FormatterPositionsSerializer
             }
         }
 
-        if (!__hasListOfAddress || listOfAddress is null)
+        if (!__hasListOfAddress)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [ListOfAddress] with index [1] while deserializing [global::FormatterGolden.Positions].");
-        if (!__hasNullableAddressElements || nullableAddressElements is null)
+        if (!__hasNullableAddressElements)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [NullableAddressElements] with index [2] while deserializing [global::FormatterGolden.Positions].");
-        if (!__hasAddressByCelsiusKey || addressByCelsiusKey is null)
+        if (!__hasAddressByCelsiusKey)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [AddressByCelsiusKey] with index [3] while deserializing [global::FormatterGolden.Positions].");
-        if (!__hasListOfNullableCelsius || listOfNullableCelsius is null)
+        if (!__hasListOfNullableCelsius)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [ListOfNullableCelsius] with index [4] while deserializing [global::FormatterGolden.Positions].");
-        if (!__hasMapOfTagLists || mapOfTagLists is null)
+        if (!__hasMapOfTagLists)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [MapOfTagLists] with index [5] while deserializing [global::FormatterGolden.Positions].");
-        if (!__hasListOfRef || listOfRef is null)
+        if (!__hasListOfRef)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [ListOfRef] with index [6] while deserializing [global::FormatterGolden.Positions].");
         return new global::FormatterGolden.Positions(ListOfAddress: listOfAddress!, NullableAddressElements: nullableAddressElements!, AddressByCelsiusKey: addressByCelsiusKey!, ListOfNullableCelsius: listOfNullableCelsius!, MapOfTagLists: mapOfTagLists!, ListOfRef: listOfRef!);
     }

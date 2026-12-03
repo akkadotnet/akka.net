@@ -250,11 +250,17 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
             .WithMessage("*Missing required field [Name] with index [1]*");
 
         // Inherited required members: absent (older bytes), absent despite a constructor default, and nil.
-        foreach (var stored in new[] { Map((4, "leaf")), Map((1, "id"), (3, "middle"), (4, "leaf")), Map((1, null), (2, 1), (3, "middle"), (4, "leaf")) })
+        foreach (var stored in new[] { Map((4, "leaf")), Map((1, "id"), (3, "middle"), (4, "leaf")) })
         {
             Action read = () => _serializer.FromBinary(stored, "inh-leaf-v1");
             read.Should().Throw<SerializationException>();
         }
+
+        // A nil inherited member reads as null (reads are lenient); writing null for a non-nullable one throws.
+        var nilId = (InhLeaf)_serializer.FromBinary(Map((1, null), (2, 1), (3, "middle"), (4, "leaf")), "inh-leaf-v1");
+        nilId.Id.Should().BeNull();
+        Action write = () => _serializer.ToBinary(new InhLeaf(null!, "middle", "leaf"));
+        write.Should().Throw<SerializationException>();
     }
 
     [Fact(DisplayName = "Generated serializer should report bytes written")]
