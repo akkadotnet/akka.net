@@ -2008,7 +2008,10 @@ public sealed partial class AkkaSerializerGenerator
         UnionImplementorNotSerializable,
         SerializableOnCSharpUnion,
         ManifestOnNonGenericInclude,
-        NestedValueHasSubclasses
+        NestedValueHasSubclasses,
+        RedeclaredAnnotatedMember,
+        InheritedFieldMembersSerialized,
+        HidesAnnotatedMember
     }
 
     /// <summary>

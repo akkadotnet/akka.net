@@ -316,6 +316,67 @@ class, so it cannot name a type declared `private` or `protected`, or nested ins
 nested in another class must be `internal` or `public`, and so must every type that contains it.
 **AKKASG045** reports a violation at the type declaration.
 
+### Inherited Members
+
+A class also serializes the `[AkkaField]` members it inherits. The generator walks the base chain up
+to `object`, and the base class does not need `[AkkaSerializable]`. A base in a referenced assembly,
+including core `Akka`, works the same way:
+
+```csharp
+public abstract class PoolBase
+{
+    protected PoolBase(int nrOfInstances) { NrOfInstances = nrOfInstances; }
+
+    [AkkaField(1)] public int NrOfInstances { get; }
+}
+
+[AkkaSerializable(Manifest = "my-pool-v1")]
+public sealed class MyPool : PoolBase
+{
+    public MyPool(int nrOfInstances, double metric = 0) : base(nrOfInstances) { Metric = metric; }
+
+    [AkkaField(2)] public double Metric { get; }
+}
+```
+
+* **One index space.** Base and derived members share a single set of indices. A clash is
+  **AKKASG005**, reported at the derived type.
+* **Same rules as declared members.** Inherited members must be accessible to the generated
+  serializer, so a `protected` base member is **AKKASG028**. A get-only inherited member must be
+  covered by a constructor parameter of the derived type (matched by name, exactly like a declared
+  member); a settable one can be assigned in the object initializer.
+* **Hiding and overriding.** When the derived type re-declares a member with the same name (`new` or
+  `override`), only the most-derived declaration counts. An `override` without its own `[AkkaField]`
+  inherits the base annotation. If both declarations carry `[AkkaField]`, it fails the build with
+  **AKKASG055**; keep the annotation on one of them. A `new` member without `[AkkaField]` removes the
+  base member from the message and reports **AKKASG057**; annotate the new member to keep the value.
+* **Unmarked bases.** AKKASG046 does not apply to inherited members, and AKKASG047 does not fire for an
+  abstract class, or for a concrete class that an `[AkkaSerializable]` type in the same project derives
+  from.
+
+Earlier 1.6 betas ignored inherited members, so a type that inherits `[AkkaField]` members changed its
+bytes. The temporary warning **AKKASG056** names each affected type.
+
+#### Migration Prompt for Coding Agents
+
+Paste this into a coding agent working in your repository to review every affected type.
+
+```text
+In this Akka.NET 1.6 beta (the one whose release notes contain this text), `[AkkaField]` members declared on a base class are serialized as part of every derived `[AkkaSerializable]` type. Earlier 1.6 betas ignored them, so the bytes of those types change. Migrate this repository:
+
+1. Find every affected type. Run `dotnet build --no-incremental -p:TreatWarningsAsErrors=false` and collect AKKASG005, AKKASG026, AKKASG028, AKKASG055, AKKASG056 and AKKASG057. An error stops dependent projects from building, so fix and rebuild until everything compiles. The warning does not cover everything: types included from a referenced assembly, and closed generic constructions, are not reported. So also list every `[AkkaSerializable]` type that has an annotated base class, or overrides an annotated member, at any level, and treat each as affected whether or not it warned.
+2. Resolve clashes between base and derived members (AKKASG005, AKKASG055). The derived member's index is already in existing bytes: never change it. Change the base member's index (AKKASG005) or remove its annotation (AKKASG055); this affects every type deriving from it. If the base type is itself sent or stored, either choice breaks existing bytes: let the human decide. AKKASG028 on an inherited member means the generated code cannot read it (for example it is `protected`); it was silently ignored before. Do not change the base's visibility or remove its annotation yourself: let the human decide. AKKASG057 means a `new` member without `[AkkaField]` hides an annotated base member and drops its data: put `[AkkaField]` with the base member's index on the `new` member.
+3. Fix constructors that miss an inherited member (AKKASG026): add a constructor parameter named like the member (matching is case-insensitive), or make the member settable in its declaring class (only where you own that class). List the required inherited members: a member is optional on read only if its type is nullable (`T?` with nullable reference types enabled, or a nullable value type). A constructor default does not make it optional. A new reader throws on old bytes that lack a required member.
+4. Ask the human; do not decide yourself: are all nodes upgraded together, is it a rolling upgrade, and is any of this data persisted (journal, snapshots, durable state)?
+   - Upgraded together and nothing persisted: no further change.
+   - Rolling upgrade, nothing persisted: make required inherited members and their constructor parameters nullable, and handle null. They may become required again once every node is upgraded.
+   - Persisted data, however nodes are upgraded: make them nullable, and keep them nullable for as long as any old record can be read. Upgrading nodes does not rewrite stored bytes.
+   - The base class is in an assembly you do not own, so you cannot make its members nullable: leave it alone. Either keep the old bytes by registering a formatter for the derived type, or do not upgrade the nodes or data that exchange it. Ask the human which.
+5. Verify: no new build diagnostics, and serialization tests pass. Expect wire snapshots of affected types to change; review each diff.
+
+Do not suppress AKKASG056 before reviewing a type. After review, use `#pragma warning disable`, `NoWarn` or `.editorconfig`. Do not remove any other `[AkkaField]` to silence it.
+```
+
 ### Structs
 
 A `struct`, including a `readonly record struct`, can carry `[AkkaSerializable]` and `[AkkaField]`
@@ -1379,11 +1440,14 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG044 | Warning | Serializer has no messages | A serializer has no messages here, in any referenced assembly, or in its own registrations -- often a sign the serializer is placed upstream of its messages. See [Serializer Placement](#serializer-placement). |
 | AKKASG045 | Error | Message type is not accessible to generated code | An `[AkkaSerializable]` type, or a type that contains it, is `private`, `protected`, or `private protected`. The generated serializer cannot name it. Make it `internal` or `public`. |
 | AKKASG046 | Warning | Stored property or field is not serialized | A public declared auto-property, positional record property or public instance field has no `[AkkaField]`. Add a field index, or suppress this diagnostic if omission is intentional. Computed properties, static members, non-public fields, and inherited members are outside this check. |
-| AKKASG047 | Warning | Field annotations on an unmarked type are ignored | A type declares `[AkkaField]` properties or fields without `[AkkaSerializable]`. Add the type marker, including for nested payloads. If a custom formatter handles the type, remove the unused annotations or suppress the warning. |
+| AKKASG047 | Warning | Field annotations on an unmarked type are ignored | A type declares `[AkkaField]` properties or fields without `[AkkaSerializable]`. Add the type marker, including for nested payloads. If a custom formatter handles the type, remove the unused annotations or suppress the warning. Abstract classes, and concrete classes with an `[AkkaSerializable]` subclass in the same project, are exempt because their annotations are [inherited](#inherited-members). |
 | AKKASG048 | Error | Union implementor is not [AkkaSerializable] | A concrete type in this compilation derives from or implements a union property's type but isn't `[AkkaSerializable]`, so the union leaves it out and it fails when first serialized. See [Member Requirements](#member-requirements). |
 | AKKASG051 | Error | A C# union requires a manifest | Set an explicit `Manifest` on `[AkkaSerializable]` when marking a C# 15 union declaration. |
 | AKKASG052 | Error | Nested value type has subclasses | A property writes a concrete `[AkkaSerializable]` class that is not sealed as a nested value (as its own type, or as a collection element, key, or value), and a class in this compilation derives from it. A nested value is written as the base class's own fields, so a subclass value would lose its own. Seal the class; for the property's own type, a collection element, or a dictionary value you can instead make it abstract and remove its `[AkkaSerializable]` so it becomes a [union](#unions). |
 | AKKASG053 | Error | Manifest belongs on the included type | `[AkkaSerializerIncludes<T>]` sets `Manifest`, but `T` is not generic. A non-generic type declares its manifest on its own `[AkkaSerializable]`; remove `Manifest` from the include and declare it there. See [Including Messages Outside the Protocol](#including-messages-outside-the-protocol). |
+| AKKASG055 | Error | Annotated member re-declares an annotated base member | A `new` or `override` member has `[AkkaField]` and so does the base member it re-declares. Keep one annotation. See [Inherited Members](#inherited-members). |
+| AKKASG056 | Warning | Inherited `[AkkaField]` members are now serialized | An `[AkkaSerializable]` type inherits `[AkkaField]` members from a base class, so its bytes now include them; earlier 1.6 betas ignored inherited members. One warning per derived type lists every inherited member by declaring type. **Temporary**: removed before the 1.6 release candidate. Suppress it like any warning (`#pragma warning disable AKKASG056`, `NoWarn`, or `.editorconfig`) once you have accounted for the wire change. See [Inherited Members](#inherited-members). |
+| AKKASG057 | Warning | Member hides an annotated base member | A `new` member without `[AkkaField]` has the name of a base member that has one, so the base member is no longer serialized and its data is dropped. Put `[AkkaField]` on the new member (same index) or rename it. See [Inherited Members](#inherited-members). |
 
 ## Limitations Today and Planned Changes
 
