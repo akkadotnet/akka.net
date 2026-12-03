@@ -1316,9 +1316,10 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
     }
 
     [Theory(DisplayName = "Generator should report AKKASG026 when a member not covered by the constructor cannot be assigned")]
-    [InlineData("public string B { get; } = string.Empty;")]
-    [InlineData("public readonly string B = string.Empty;")]
-    public void Generator_should_report_AKKASG026_when_leftover_property_is_unsettable(string declaration)
+    [InlineData("[AkkaField(2)] public string B { get; } = string.Empty;", "")]
+    [InlineData("[AkkaField(2)] public readonly string B = string.Empty;", "")]
+    [InlineData("", "[AkkaField(2)] public string B { get; } = string.Empty;")]
+    public void Generator_should_report_AKKASG026_when_leftover_property_is_unsettable(string declaration, string baseDeclaration)
     {
         var source = $$"""
             #nullable enable
@@ -1337,8 +1338,13 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
                 public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
             }
 
+            public class UnsettableBase
+            {
+                {{baseDeclaration}}
+            }
+
             [AkkaSerializable(Manifest = "unsettable-v1")]
-            public sealed class UnsettableLeftoverMessage : IProtocol
+            public sealed class UnsettableLeftoverMessage : UnsettableBase, IProtocol
             {
                 public UnsettableLeftoverMessage(string a)
                 {
@@ -1347,7 +1353,7 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
 
                 [AkkaField(1)] public string A { get; }
 
-                [AkkaField(2)] {{declaration}}
+                {{declaration}}
             }
             """;
 

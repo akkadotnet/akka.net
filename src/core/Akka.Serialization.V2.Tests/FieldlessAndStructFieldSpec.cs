@@ -167,6 +167,11 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
         var readBack = RoundTrip(withField);
         readBack.Value.Should().Be("kept");
         readBack.Should().NotBeSameAs(GapFieldOnlyMessage.Instance);
+
+        // Likewise a type whose only [AkkaField] member is inherited.
+        var inherited = new InhOnlyInherited { Name = "only" };
+        _serializer.ToBinary(inherited).Should().NotEqual(new byte[] { 0x80 });
+        RoundTrip(inherited).Name.Should().Be("only");
     }
 
     [Fact(DisplayName = "Required [AkkaSerializable] struct nested field should compile and round-trip")]
@@ -407,6 +412,14 @@ public sealed record GapOptionalHandshakeMessage(
 {
     public const string ManifestName = "gap-optional-handshake-v1";
 }
+
+#pragma warning disable AKKASG056
+/// <summary>No own [AkkaField]: the inherited one makes it a message with a field, not a fieldless one.</summary>
+[AkkaSerializable(Manifest = "inh-only-inherited-v1")]
+public sealed class InhOnlyInherited : InhMutableBase, IGapFixProtocol
+{
+}
+#pragma warning restore AKKASG056
 
 [AkkaSerializer<IGapFixProtocol>("gap-fix", 120801)]
 [AkkaSerializerFormatter<Address, AddressFormatter>]

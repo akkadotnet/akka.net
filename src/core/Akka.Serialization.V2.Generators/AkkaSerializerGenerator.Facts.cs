@@ -734,7 +734,7 @@ public sealed partial class AkkaSerializerGenerator
         ImmutableArray<TypeKey>.Builder? keys = null;
         foreach (var property in GetFieldCandidateMembers(type, knownTypes))
         {
-            if (!property.GetAttributes().Any(attr => SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.FieldAttribute)))
+            if (GetFieldAttribute(property, knownTypes, out _) == null)
                 continue;
 
             // An Option<T> field is a union (or a collection of unions) of the option's inner type.

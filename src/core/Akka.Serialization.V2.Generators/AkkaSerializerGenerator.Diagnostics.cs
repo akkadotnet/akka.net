@@ -553,6 +553,48 @@ public sealed partial class AkkaSerializerGenerator
         isEnabledByDefault: true);
 
     /// <summary>
+    /// A member that re-declares (<c>new</c> or <c>override</c>) a base member and carries its own
+    /// <c>[AkkaField]</c> while the base member is annotated too. Two annotations would claim one name
+    /// with potentially different indices; annotate only one of them (an <c>override</c> needs none: it
+    /// inherits the base annotation). Reported at the re-declaring member.
+    /// </summary>
+    private static readonly DiagnosticDescriptor RedeclaredAnnotatedMember = new(
+        "AKKASG055",
+        "Annotated member re-declares an annotated base member",
+        "Member '{0}' on type '{1}' has [AkkaField] but re-declares a member of '{2}' that is also annotated. Keep the annotation on one of them; an override without its own [AkkaField] inherits the base annotation.",
+        "Akka.Serialization.V2",
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    /// <summary>
+    /// TEMPORARY, removed before the 1.6 release candidate: [AkkaField] members declared on a base class
+    /// are now part of every derived [AkkaSerializable] type. Earlier 1.6 betas ignored them, so the
+    /// bytes of an affected type changed. One report per derived type, listing every inherited member
+    /// (grouped by declaring type), at the derived type's declaration. A warning, so it is suppressible
+    /// the normal way.
+    /// </summary>
+    private static readonly DiagnosticDescriptor InheritedFieldMembersSerialized = new(
+        "AKKASG056",
+        "Inherited [AkkaField] members are now serialized",
+        "[AkkaSerializable] type '{0}' now serializes [AkkaField] members inherited from its base types ({1}). Earlier 1.6 betas ignored inherited members, so the bytes of '{0}' changed; see BREAKING_CHANGES_V1.6.md. This warning is temporary and will be removed before the 1.6 release candidate.",
+        "Akka.Serialization.V2",
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    /// <summary>
+    /// A <c>new</c> member without <c>[AkkaField]</c> hides an annotated base member of the same name.
+    /// Only the most-derived declaration counts, so the base member is no longer serialized and its data
+    /// is dropped. Reported at the hiding member.
+    /// </summary>
+    private static readonly DiagnosticDescriptor HidesAnnotatedMember = new(
+        "AKKASG057",
+        "Member hides an annotated base member",
+        "Member '{0}' on type '{1}' hides a member of '{2}' that has [AkkaField], so the base member is not serialized. Put [AkkaField] on '{0}' (reusing the index) to keep the value, or rename it.",
+        "Akka.Serialization.V2",
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    /// <summary>
     /// Resolves a <see cref="DiagnosticKey"/> to the exact <see cref="DiagnosticDescriptor"/> field
     /// above it names, and turns a <see cref="DiagnosticSpec"/> into a real <see cref="Diagnostic"/>
     /// -- the ONE place in this generator that happens. Private, not a cached pipeline model: it
@@ -615,6 +657,9 @@ public sealed partial class AkkaSerializerGenerator
             DiagnosticKey.SerializableOnCSharpUnion => SerializableOnCSharpUnion,
             DiagnosticKey.ManifestOnNonGenericInclude => ManifestOnNonGenericInclude,
             DiagnosticKey.NestedValueHasSubclasses => NestedValueHasSubclasses,
+            DiagnosticKey.RedeclaredAnnotatedMember => RedeclaredAnnotatedMember,
+            DiagnosticKey.InheritedFieldMembersSerialized => InheritedFieldMembersSerialized,
+            DiagnosticKey.HidesAnnotatedMember => HidesAnnotatedMember,
             _ => throw new ArgumentOutOfRangeException(nameof(key), key, "Unknown DiagnosticKey: add a case mapping it to its DiagnosticDescriptor.")
         };
 

@@ -489,6 +489,40 @@ public sealed class CrossAssemblyBaselineSpec
         generatedSource.Should().BeEmpty("AKKASG039 is an error, so the pipeline skips AddSource for ShopSerializer");
     }
 
+    [Theory(DisplayName = "Cross-assembly baseline: a protected internal [AkkaField] member on a base class in a referenced assembly is serialized only with InternalsVisibleTo, else AKKASG028")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Inherited_protected_internal_member_needs_InternalsVisibleTo(bool visible)
+    {
+        // Roslyn does not import a plain internal member without InternalsVisibleTo at all, so use a
+        // protected internal one: always imported, but reachable from generated code only with InternalsVisibleTo.
+        var sourceA = $$"""
+            using Akka.Serialization.V2;
+            {{(visible ? "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"AkkaSerializationGeneratorHarness\")]" : "")}}
+            namespace InternalCross.AssemblyA;
+            public abstract class InternalBase { [AkkaField(1)] protected internal int Hidden { get; set; } }
+            """;
+        const string sourceB = """
+            #nullable enable
+            using Akka.Serialization.V2;
+            using InternalCross.AssemblyA;
+            namespace InternalCross.AssemblyB;
+            public interface IProto { }
+            [AkkaSerializable(Manifest = "internal")] public sealed class Derived : InternalBase, IProto { [AkkaField(2)] public int B { get; set; } }
+            [AkkaSerializer<IProto>("internal", 130213)]
+            public sealed partial class InternalSerializer : AkkaSerializer
+            { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
+            """;
+
+        var (generatorDiagnostics, compileDiagnostics, generatedSource) = RunGeneratorAgainstB(
+            sourceB, CompileAssemblyAToReference(sourceA, "InternalCross.A"), "InternalCross.B");
+
+        generatorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.Id).Should().Equal(visible ? Array.Empty<string>() : new[] { "AKKASG028" });
+        if (visible)
+            compileDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        generatedSource.Contains("Hidden", StringComparison.Ordinal).Should().Be(visible);
+    }
+
     [Fact(DisplayName = "Cross-assembly baseline: an internal implementor in a referenced assembly is not discovered, and the public one still is")]
     public void Internal_implementor_in_referenced_assembly_is_not_discovered()
     {
