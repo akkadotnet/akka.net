@@ -1,4 +1,29 @@
-﻿Type: global::GoldenSample.CollectionMessage
+﻿Type: global::GoldenSample.Box
+SimpleName: Box
+Manifest: (none)
+AllowEmpty: True
+IsGenericDefinition: True
+DefinitionFullName: global::GoldenSample.Box
+Protocols: global::System.IEquatable<global::GoldenSample.Box<T>>
+Fields:
+  (none)
+ConstructionPlan: valid=True
+
+================================================================================
+Type: global::GoldenSample.BoxHolderMessage
+SimpleName: BoxHolderMessage
+Manifest: box-holder-v1
+AllowEmpty: False
+IsGenericDefinition: False
+Protocols: global::GoldenSample.IProtocol, global::System.IEquatable<global::GoldenSample.BoxHolderMessage>
+Fields:
+  [1] IntBox: kind=Object, type=global::GoldenSample.Box<int> (nullable: False)
+ConstructionPlan: valid=True
+  Arguments:
+    IntBox <- IntBox
+
+================================================================================
+Type: global::GoldenSample.CollectionMessage
 SimpleName: CollectionMessage
 Manifest: collections-v1
 AllowEmpty: False

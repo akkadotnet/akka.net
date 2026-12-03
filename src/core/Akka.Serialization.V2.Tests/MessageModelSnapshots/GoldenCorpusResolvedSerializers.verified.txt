@@ -2,6 +2,7 @@
 Protocol: global::GoldenSample.IProtocol
 IsEmittable: True
 TopLevelMessages (closed set, declaration order):
+  global::GoldenSample.BoxHolderMessage (manifest=box-holder-v1, method=BoxHolderMessage_23a7140c0dfece02)
   global::GoldenSample.ScalarMessage (manifest=scalars-v1, method=ScalarMessage_0cff499cdb0b31ce)
   global::GoldenSample.CollectionMessage (manifest=collections-v1, method=CollectionMessage_c8218f1253c00ea2)
   global::GoldenSample.UnionMessage (manifest=union-v1, method=UnionMessage_f4c965afe72b140e)
@@ -13,10 +14,12 @@ TopLevelMessages (closed set, declaration order):
   global::GoldenSample.StructMessage (manifest=struct-msg-v1, method=StructMessage_8cba7794b9d04c1d)
   global::GoldenSample.EscapedManifestMessage (manifest=esc-"quote"-\-v1, method=EscapedManifestMessage_caca4f1f93f7e5f3)
   global::GoldenSample.Wrapper<int> (manifest=wrapper-int-v1, method=WrapperInt_8f156262e28f43c2)
+  global::GoldenSample.Box<int> (manifest=box-int-v1, method=BoxInt_aee40f5543cf1896)
   global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint> (manifest=wrapper-geo-v1, method=WrapperGeoPoint_7bf1bee1797e06ad)
   global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>> (manifest=wrapper-pair-v1, method=WrapperPairIntString_a9600d95fb2635e5)
   global::GoldenSample.Pair<int, string> (manifest=pair-int-string-v1, method=PairIntString_49e45acef9fbb2c2)
-ReachableMessages (19, reachability-walk order):
+ReachableMessages (21, reachability-walk order):
+  global::GoldenSample.BoxHolderMessage
   global::GoldenSample.ScalarMessage
   global::GoldenSample.CollectionMessage
   global::GoldenSample.UnionMessage
@@ -28,6 +31,7 @@ ReachableMessages (19, reachability-walk order):
   global::GoldenSample.StructMessage
   global::GoldenSample.EscapedManifestMessage
   global::GoldenSample.Wrapper<int>
+  global::GoldenSample.Box<int>
   global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint>
   global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>>
   global::GoldenSample.Pair<int, string>
@@ -37,6 +41,8 @@ ReachableMessages (19, reachability-walk order):
   global::GoldenSample.OrderCancelled
   global::GoldenSample.OrderExpired
 ResolvedMessagesByType keys (sorted):
+  global::GoldenSample.Box<int>
+  global::GoldenSample.BoxHolderMessage
   global::GoldenSample.CollectionMessage
   global::GoldenSample.EnvelopeListMessage
   global::GoldenSample.EnvelopeMessage
@@ -58,6 +64,7 @@ ResolvedMessagesByType keys (sorted):
   global::GoldenSample.Wrapper<int>
 ResolvedClosedGenericRegistrations:
   global::GoldenSample.Wrapper<int> -> global::GoldenSample.Wrapper<int>
+  global::GoldenSample.Box<int> -> global::GoldenSample.Box<int>
   global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint> -> global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint>
   global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>> -> global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>>
   global::GoldenSample.Pair<int, string> -> global::GoldenSample.Pair<int, string>

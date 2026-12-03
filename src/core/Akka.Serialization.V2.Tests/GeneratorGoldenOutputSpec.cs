@@ -137,6 +137,15 @@ public sealed class GeneratorGoldenOutputSpec
             [property: AkkaField(1)] TA First,
             [property: AkkaField(2)] TB Second);
 
+        // ---- generic message with an unconstrained T? member ----
+
+        [AkkaSerializable]
+        public sealed record Box<T>([property: AkkaField(1)] T? One);
+
+        [AkkaSerializable(Manifest = "box-holder-v1")]
+        public sealed record BoxHolderMessage(
+            [property: AkkaField(1)] Box<int> IntBox) : IProtocol;
+
         public enum Color
         {
             Red = 0,
@@ -294,6 +303,7 @@ public sealed class GeneratorGoldenOutputSpec
         [AkkaSerializerFormatter<Foreign, ForeignFormatter>]
         [AkkaSerializerFormatter<Temperature, TemperatureFormatter>]
         [AkkaSerializerIncludes<Wrapper<int>>(Manifest = "wrapper-int-v1")]
+        [AkkaSerializerIncludes<Box<int>>(Manifest = "box-int-v1")]
         [AkkaSerializerIncludes<Wrapper<GeoPoint>>(Manifest = "wrapper-geo-v1")]
         [AkkaSerializerIncludes<Wrapper<Pair<int, string>>>(Manifest = "wrapper-pair-v1")]
         // Decision 18: a registration is now unconditionally a top-level message too (the adoption

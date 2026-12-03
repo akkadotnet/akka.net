@@ -1308,7 +1308,11 @@ public sealed partial class AkkaSerializerGenerator
             // unwrapped and falls through as an unsupported generic type (AKKASG003).
             var optionInner = TryGetOptionInnerType(memberType, knownTypes);
             var fieldType = optionInner ?? memberType;
-            var isNullable = optionInner != null || GetMemberNullableAnnotation(member) == NullableAnnotation.Annotated || IsNullableValueType(memberType);
+            // An unconstrained `T? One` closed over a value type (Box<int>) is plain int, not Nullable<int>:
+            // its annotation stays Annotated but only a reference type can honor it.
+            var isNullable = optionInner != null
+                || (GetMemberNullableAnnotation(member) == NullableAnnotation.Annotated && !memberType.IsValueType)
+                || IsNullableValueType(memberType);
             // A property whose static type is `object` (nullable or not), after generic
             // substitution, is always the envelope-payload boundary: the type alone carries that
             // meaning, with no attribute involved.

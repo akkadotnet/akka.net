@@ -24,6 +24,7 @@ public sealed partial class GoldenSerializer
             new GoldenSerializer(system),
             global::System.Collections.Immutable.ImmutableHashSet.Create<global::System.Type>(
                 typeof(global::GoldenSample.IProtocol),
+                typeof(global::GoldenSample.Box<int>),
                 typeof(global::GoldenSample.Pair<int, string>),
                 typeof(global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint>),
                 typeof(global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>>),
@@ -34,6 +35,7 @@ public sealed partial class GoldenSerializer
     {
         return obj switch
         {
+            global::GoldenSample.BoxHolderMessage => "box-holder-v1",
             global::GoldenSample.ScalarMessage => "scalars-v1",
             global::GoldenSample.CollectionMessage => "collections-v1",
             global::GoldenSample.UnionMessage => "union-v1",
@@ -45,6 +47,7 @@ public sealed partial class GoldenSerializer
             global::GoldenSample.StructMessage => "struct-msg-v1",
             global::GoldenSample.EscapedManifestMessage => "esc-\"quote\"-\\-v1",
             global::GoldenSample.Wrapper<int> => "wrapper-int-v1",
+            global::GoldenSample.Box<int> => "box-int-v1",
             global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint> => "wrapper-geo-v1",
             global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>> => "wrapper-pair-v1",
             global::GoldenSample.Pair<int, string> => "pair-int-string-v1",
@@ -70,6 +73,9 @@ public sealed partial class GoldenSerializer
     {
         switch (obj)
         {
+            case global::GoldenSample.BoxHolderMessage message:
+                WriteBoxHolderMessage_23a7140c0dfece02(ref writer, message);
+                break;
             case global::GoldenSample.ScalarMessage message:
                 WriteScalarMessage_0cff499cdb0b31ce(ref writer, message);
                 break;
@@ -103,6 +109,9 @@ public sealed partial class GoldenSerializer
             case global::GoldenSample.Wrapper<int> message:
                 WriteWrapperInt_8f156262e28f43c2(ref writer, message);
                 break;
+            case global::GoldenSample.Box<int> message:
+                WriteBoxInt_aee40f5543cf1896(ref writer, message);
+                break;
             case global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint> message:
                 WriteWrapperGeoPoint_7bf1bee1797e06ad(ref writer, message);
                 break;
@@ -122,49 +131,55 @@ public sealed partial class GoldenSerializer
         int arm;
         switch (manifest)
         {
-            case "scalars-v1":
+            case "box-holder-v1":
                 arm = 0;
                 break;
-            case "collections-v1":
+            case "scalars-v1":
                 arm = 1;
                 break;
-            case "union-v1":
+            case "collections-v1":
                 arm = 2;
                 break;
-            case "envelope-v1":
+            case "union-v1":
                 arm = 3;
                 break;
-            case "envelope-list-v1":
+            case "envelope-v1":
                 arm = 4;
                 break;
-            case "hybrid-v1":
+            case "envelope-list-v1":
                 arm = 5;
                 break;
-            case "nested-v1":
+            case "hybrid-v1":
                 arm = 6;
+                break;
+            case "nested-v1":
+                arm = 7;
                 break;
             case "ping-v1":
                 if (AkkaGeneratedIsEmptyMapPayload(in bytes))
                     return new global::GoldenSample.Ping();
-                arm = 7;
-                break;
-            case "struct-msg-v1":
                 arm = 8;
                 break;
-            case "esc-\"quote\"-\\-v1":
+            case "struct-msg-v1":
                 arm = 9;
                 break;
-            case "wrapper-int-v1":
+            case "esc-\"quote\"-\\-v1":
                 arm = 10;
                 break;
-            case "wrapper-geo-v1":
+            case "wrapper-int-v1":
                 arm = 11;
                 break;
-            case "wrapper-pair-v1":
+            case "box-int-v1":
                 arm = 12;
                 break;
-            case "pair-int-string-v1":
+            case "wrapper-geo-v1":
                 arm = 13;
+                break;
+            case "wrapper-pair-v1":
+                arm = 14;
+                break;
+            case "pair-int-string-v1":
+                arm = 15;
                 break;
             default:
                 throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].");
@@ -173,32 +188,36 @@ public sealed partial class GoldenSerializer
         switch (arm)
         {
             case 0:
-                return ReadScalarMessage_0cff499cdb0b31ce(ref reader);
+                return ReadBoxHolderMessage_23a7140c0dfece02(ref reader);
             case 1:
-                return ReadCollectionMessage_c8218f1253c00ea2(ref reader);
+                return ReadScalarMessage_0cff499cdb0b31ce(ref reader);
             case 2:
-                return ReadUnionMessage_f4c965afe72b140e(ref reader);
+                return ReadCollectionMessage_c8218f1253c00ea2(ref reader);
             case 3:
-                return ReadEnvelopeMessage_c3a85f5c62ed7533(ref reader);
+                return ReadUnionMessage_f4c965afe72b140e(ref reader);
             case 4:
-                return ReadEnvelopeListMessage_a37cb1020f361af1(ref reader);
+                return ReadEnvelopeMessage_c3a85f5c62ed7533(ref reader);
             case 5:
-                return ReadHybridMessage_0dae6980678443e5(ref reader);
+                return ReadEnvelopeListMessage_a37cb1020f361af1(ref reader);
             case 6:
-                return ReadNestedMessage_875b410232607e0c(ref reader);
+                return ReadHybridMessage_0dae6980678443e5(ref reader);
             case 7:
-                return ReadPing_f8aeaaa9c761e1ea(ref reader);
+                return ReadNestedMessage_875b410232607e0c(ref reader);
             case 8:
-                return ReadStructMessage_8cba7794b9d04c1d(ref reader);
+                return ReadPing_f8aeaaa9c761e1ea(ref reader);
             case 9:
-                return ReadEscapedManifestMessage_caca4f1f93f7e5f3(ref reader);
+                return ReadStructMessage_8cba7794b9d04c1d(ref reader);
             case 10:
-                return ReadWrapperInt_8f156262e28f43c2(ref reader);
+                return ReadEscapedManifestMessage_caca4f1f93f7e5f3(ref reader);
             case 11:
-                return ReadWrapperGeoPoint_7bf1bee1797e06ad(ref reader);
+                return ReadWrapperInt_8f156262e28f43c2(ref reader);
             case 12:
-                return ReadWrapperPairIntString_a9600d95fb2635e5(ref reader);
+                return ReadBoxInt_aee40f5543cf1896(ref reader);
             case 13:
+                return ReadWrapperGeoPoint_7bf1bee1797e06ad(ref reader);
+            case 14:
+                return ReadWrapperPairIntString_a9600d95fb2635e5(ref reader);
+            case 15:
                 return ReadPairIntString_49e45acef9fbb2c2(ref reader);
             default:
                 throw new global::System.InvalidOperationException();
@@ -218,14 +237,14 @@ public sealed partial class GoldenSerializer
                     {
                         if (AkkaGeneratedIsEmptyMapPayload(in bytes))
                             return new global::GoldenSample.Ping();
-                        arm = 7;
+                        arm = 8;
                         goto AkkaMatched;
                     }
                     break;
                 case 8:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "union-v1"u8))
                     {
-                        arm = 2;
+                        arm = 3;
                         goto AkkaMatched;
                     }
                     break;
@@ -235,38 +254,62 @@ public sealed partial class GoldenSerializer
                         case 104:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "hybrid-v1"u8))
                             {
-                                arm = 5;
+                                arm = 6;
                                 goto AkkaMatched;
                             }
                             break;
                         case 110:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "nested-v1"u8))
                             {
-                                arm = 6;
+                                arm = 7;
                                 goto AkkaMatched;
                             }
                             break;
                     }
                     break;
                 case 10:
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "scalars-v1"u8))
+                    switch (manifestBytes[0])
                     {
-                        arm = 0;
-                        goto AkkaMatched;
+                        case 98:
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "box-int-v1"u8))
+                            {
+                                arm = 12;
+                                goto AkkaMatched;
+                            }
+                            break;
+                        case 115:
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "scalars-v1"u8))
+                            {
+                                arm = 1;
+                                goto AkkaMatched;
+                            }
+                            break;
                     }
                     break;
                 case 11:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "envelope-v1"u8))
                     {
-                        arm = 3;
+                        arm = 4;
                         goto AkkaMatched;
                     }
                     break;
                 case 13:
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "struct-msg-v1"u8))
+                    switch (manifestBytes[0])
                     {
-                        arm = 8;
-                        goto AkkaMatched;
+                        case 98:
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "box-holder-v1"u8))
+                            {
+                                arm = 0;
+                                goto AkkaMatched;
+                            }
+                            break;
+                        case 115:
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "struct-msg-v1"u8))
+                            {
+                                arm = 9;
+                                goto AkkaMatched;
+                            }
+                            break;
                     }
                     break;
                 case 14:
@@ -275,21 +318,21 @@ public sealed partial class GoldenSerializer
                         case 103:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "wrapper-geo-v1"u8))
                             {
-                                arm = 11;
+                                arm = 13;
                                 goto AkkaMatched;
                             }
                             break;
                         case 105:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "wrapper-int-v1"u8))
                             {
-                                arm = 10;
+                                arm = 11;
                                 goto AkkaMatched;
                             }
                             break;
                         case 111:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "collections-v1"u8))
                             {
-                                arm = 1;
+                                arm = 2;
                                 goto AkkaMatched;
                             }
                             break;
@@ -298,7 +341,7 @@ public sealed partial class GoldenSerializer
                 case 15:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "wrapper-pair-v1"u8))
                     {
-                        arm = 12;
+                        arm = 14;
                         goto AkkaMatched;
                     }
                     break;
@@ -308,14 +351,14 @@ public sealed partial class GoldenSerializer
                         case 110:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "envelope-list-v1"u8))
                             {
-                                arm = 4;
+                                arm = 5;
                                 goto AkkaMatched;
                             }
                             break;
                         case 115:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "esc-\"quote\"-\\-v1"u8))
                             {
-                                arm = 9;
+                                arm = 10;
                                 goto AkkaMatched;
                             }
                             break;
@@ -324,7 +367,7 @@ public sealed partial class GoldenSerializer
                 case 18:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "pair-int-string-v1"u8))
                     {
-                        arm = 13;
+                        arm = 15;
                         goto AkkaMatched;
                     }
                     break;
@@ -335,32 +378,36 @@ public sealed partial class GoldenSerializer
             switch (arm)
             {
                 case 0:
-                    return ReadScalarMessage_0cff499cdb0b31ce(ref reader);
+                    return ReadBoxHolderMessage_23a7140c0dfece02(ref reader);
                 case 1:
-                    return ReadCollectionMessage_c8218f1253c00ea2(ref reader);
+                    return ReadScalarMessage_0cff499cdb0b31ce(ref reader);
                 case 2:
-                    return ReadUnionMessage_f4c965afe72b140e(ref reader);
+                    return ReadCollectionMessage_c8218f1253c00ea2(ref reader);
                 case 3:
-                    return ReadEnvelopeMessage_c3a85f5c62ed7533(ref reader);
+                    return ReadUnionMessage_f4c965afe72b140e(ref reader);
                 case 4:
-                    return ReadEnvelopeListMessage_a37cb1020f361af1(ref reader);
+                    return ReadEnvelopeMessage_c3a85f5c62ed7533(ref reader);
                 case 5:
-                    return ReadHybridMessage_0dae6980678443e5(ref reader);
+                    return ReadEnvelopeListMessage_a37cb1020f361af1(ref reader);
                 case 6:
-                    return ReadNestedMessage_875b410232607e0c(ref reader);
+                    return ReadHybridMessage_0dae6980678443e5(ref reader);
                 case 7:
-                    return ReadPing_f8aeaaa9c761e1ea(ref reader);
+                    return ReadNestedMessage_875b410232607e0c(ref reader);
                 case 8:
-                    return ReadStructMessage_8cba7794b9d04c1d(ref reader);
+                    return ReadPing_f8aeaaa9c761e1ea(ref reader);
                 case 9:
-                    return ReadEscapedManifestMessage_caca4f1f93f7e5f3(ref reader);
+                    return ReadStructMessage_8cba7794b9d04c1d(ref reader);
                 case 10:
-                    return ReadWrapperInt_8f156262e28f43c2(ref reader);
+                    return ReadEscapedManifestMessage_caca4f1f93f7e5f3(ref reader);
                 case 11:
-                    return ReadWrapperGeoPoint_7bf1bee1797e06ad(ref reader);
+                    return ReadWrapperInt_8f156262e28f43c2(ref reader);
                 case 12:
-                    return ReadWrapperPairIntString_a9600d95fb2635e5(ref reader);
+                    return ReadBoxInt_aee40f5543cf1896(ref reader);
                 case 13:
+                    return ReadWrapperGeoPoint_7bf1bee1797e06ad(ref reader);
+                case 14:
+                    return ReadWrapperPairIntString_a9600d95fb2635e5(ref reader);
+                case 15:
                     return ReadPairIntString_49e45acef9fbb2c2(ref reader);
             }
         }
@@ -372,6 +419,7 @@ public sealed partial class GoldenSerializer
     {
         return obj switch
         {
+            global::GoldenSample.BoxHolderMessage message => SizeOfBoxHolderMessage_23a7140c0dfece02(message),
             global::GoldenSample.ScalarMessage message => SizeOfScalarMessage_0cff499cdb0b31ce(message),
             global::GoldenSample.CollectionMessage message => SizeOfCollectionMessage_c8218f1253c00ea2(message),
             global::GoldenSample.UnionMessage message => SizeOfUnionMessage_f4c965afe72b140e(message),
@@ -383,6 +431,7 @@ public sealed partial class GoldenSerializer
             global::GoldenSample.StructMessage message => SizeOfStructMessage_8cba7794b9d04c1d(message),
             global::GoldenSample.EscapedManifestMessage message => SizeOfEscapedManifestMessage_caca4f1f93f7e5f3(message),
             global::GoldenSample.Wrapper<int> message => SizeOfWrapperInt_8f156262e28f43c2(message),
+            global::GoldenSample.Box<int> message => SizeOfBoxInt_aee40f5543cf1896(message),
             global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint> message => SizeOfWrapperGeoPoint_7bf1bee1797e06ad(message),
             global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>> message => SizeOfWrapperPairIntString_a9600d95fb2635e5(message),
             global::GoldenSample.Pair<int, string> message => SizeOfPairIntString_49e45acef9fbb2c2(message),
@@ -434,6 +483,59 @@ public sealed partial class GoldenSerializer
             return false;
         var span = bytes.FirstSpan;
         return span.Length == 1 && span[0] == 0x80;
+    }
+
+    private int SizeOfBoxHolderMessage_23a7140c0dfece02(global::GoldenSample.BoxHolderMessage message)
+    {
+        checked
+        {
+            var size = SizeOfMapHeader(1);
+            if (message.IntBox is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [IntBox] on [global::GoldenSample.BoxHolderMessage] is null but is not declared nullable. Declare it GoldenSample.Box<int>? if null is a valid value (for example, if older data can contain null here).");
+            size += SizeOfInt32(1);
+            var intBoxSize = SizeOfBoxInt_aee40f5543cf1896(message.IntBox);
+            if (intBoxSize < 0)
+                return global::Akka.Serialization.SerializerV2.UnknownSize;
+            size += intBoxSize;
+            return size;
+        }
+    }
+
+    private void WriteBoxHolderMessage_23a7140c0dfece02(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.BoxHolderMessage message)
+    {
+        writer.WriteMapHeader(1);
+        if (message.IntBox is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [IntBox] on [global::GoldenSample.BoxHolderMessage] is null but is not declared nullable. Declare it GoldenSample.Box<int>? if null is a valid value (for example, if older data can contain null here).");
+        writer.Write(1);
+        WriteBoxInt_aee40f5543cf1896(ref writer, message.IntBox);
+    }
+
+    private global::GoldenSample.BoxHolderMessage ReadBoxHolderMessage_23a7140c0dfece02(ref global::MessagePack.MessagePackReader reader)
+    {
+        var __fieldCount = reader.ReadMapHeader();
+        global::GoldenSample.Box<int>? intBox = null;
+        var __hasIntBox = false;
+        for (var __entryIndex = 0; __entryIndex < __fieldCount; __entryIndex++)
+        {
+            var __fieldId = reader.ReadInt32();
+            switch (__fieldId)
+            {
+                case 1:
+                    if (reader.TryReadNil())
+                        intBox = null;
+                    else
+                        intBox = ReadBoxInt_aee40f5543cf1896(ref reader);
+                    __hasIntBox = true;
+                    break;
+                default:
+                    reader.Skip();
+                    break;
+            }
+        }
+
+        if (!__hasIntBox)
+            throw new global::System.Runtime.Serialization.SerializationException("Missing required field [IntBox] with index [1] while deserializing [global::GoldenSample.BoxHolderMessage].");
+        return new global::GoldenSample.BoxHolderMessage(IntBox: intBox!);
     }
 
     private int SizeOfScalarMessage_0cff499cdb0b31ce(global::GoldenSample.ScalarMessage message)
@@ -3332,6 +3434,49 @@ public sealed partial class GoldenSerializer
         if (!__hasPayload)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Payload] with index [2] while deserializing [global::GoldenSample.Wrapper<int>].");
         return new global::GoldenSample.Wrapper<int>(Id: id!, Payload: payload);
+    }
+
+    private int SizeOfBoxInt_aee40f5543cf1896(global::GoldenSample.Box<int> message)
+    {
+        checked
+        {
+            var size = SizeOfMapHeader(1);
+            size += SizeOfInt32(1);
+            size += SizeOfInt32(message.One);
+            return size;
+        }
+    }
+
+    private void WriteBoxInt_aee40f5543cf1896(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.Box<int> message)
+    {
+        writer.WriteMapHeader(1);
+        writer.Write(1);
+        writer.Write(message.One);
+    }
+
+    private global::GoldenSample.Box<int> ReadBoxInt_aee40f5543cf1896(ref global::MessagePack.MessagePackReader reader)
+    {
+        var __fieldCount = reader.ReadMapHeader();
+        int one = 0;
+        var __hasOne = false;
+        for (var __entryIndex = 0; __entryIndex < __fieldCount; __entryIndex++)
+        {
+            var __fieldId = reader.ReadInt32();
+            switch (__fieldId)
+            {
+                case 1:
+                    one = reader.ReadInt32();
+                    __hasOne = true;
+                    break;
+                default:
+                    reader.Skip();
+                    break;
+            }
+        }
+
+        if (!__hasOne)
+            throw new global::System.Runtime.Serialization.SerializationException("Missing required field [One] with index [1] while deserializing [global::GoldenSample.Box<int>].");
+        return new global::GoldenSample.Box<int>(One: one);
     }
 
     private int SizeOfWrapperGeoPoint_7bf1bee1797e06ad(global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint> message)
