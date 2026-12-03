@@ -2809,6 +2809,19 @@ public sealed partial class AkkaSerializerGenerator
     {
         if (IsCollectionKind(mapping.Kind))
         {
+            // A nullable ImmutableArray<T>? element is a Nullable<ImmutableArray<T>>: peel the wrapper
+            // off before the body touches .IsDefault/.Length (null and default both write nil).
+            if (IsStructCollectionKind(mapping.Kind) && mapping.IsNullable)
+            {
+                w.Raw("if (").Value(value).Line(" is null)");
+                using (w.Block())
+                    w.Line("writer.WriteNil();");
+                w.Line("else");
+                using (w.Block())
+                    EmitWriteCollectionBody(w, unionHelpers, mapping, value.Member("Value"), alloc);
+                return;
+            }
+
             EmitWriteCollectionBody(w, unionHelpers, mapping, value, alloc);
             return;
         }
@@ -3345,7 +3358,26 @@ public sealed partial class AkkaSerializerGenerator
         if (IsCollectionKind(mapping.Kind))
         {
             var innerSize = alloc.Next("size");
-            EmitSizeCollectionBody(w, unionHelpers, mapping, value, innerSize, alloc);
+            if (IsStructCollectionKind(mapping.Kind) && mapping.IsNullable)
+            {
+                // Nullable<ImmutableArray<T>> element: unwrap before the body (see EmitWriteElement).
+                var unwrappedSize = alloc.Next("size");
+                w.Raw("int ").Local(innerSize).Line(";");
+                w.Raw("if (").Value(value).Line(" is null)");
+                using (w.Block())
+                    w.Local(innerSize).Line(" = SizeOfNil();");
+                w.Line("else");
+                using (w.Block())
+                {
+                    EmitSizeCollectionBody(w, unionHelpers, mapping, value.Member("Value"), unwrappedSize, alloc);
+                    w.Local(innerSize).Raw(" = ").Local(unwrappedSize).Line(";");
+                }
+            }
+            else
+            {
+                EmitSizeCollectionBody(w, unionHelpers, mapping, value, innerSize, alloc);
+            }
+
             w.Local(sizeVar).Raw(" += ").Local(innerSize).Line(";");
             return;
         }

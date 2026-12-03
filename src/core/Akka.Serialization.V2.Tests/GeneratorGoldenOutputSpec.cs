@@ -203,7 +203,9 @@ public sealed class GeneratorGoldenOutputSpec
             [property: AkkaField(23)] ImmutableArray<string?> SparseNameArray,
             [property: AkkaField(24)] Dictionary<string, string?>? SparseNameMap,
             [property: AkkaField(25)] Akka.Util.Option<List<string?>> OptionalSparseNames,
-            [property: AkkaField(26)] List<Reading?>? NullableSparseReadings) : IProtocol;
+            [property: AkkaField(26)] List<Reading?>? NullableSparseReadings,
+            [property: AkkaField(27)] List<ImmutableArray<int>?> NullableArrayElements,
+            [property: AkkaField(28)] List<ImmutableArray<string?>?>? NullableAnnotatedArrayElements) : IProtocol;
 
         // ---- union field (required and nullable) ----
 

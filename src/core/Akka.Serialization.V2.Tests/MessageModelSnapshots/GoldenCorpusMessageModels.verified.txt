@@ -31,6 +31,8 @@ Fields:
   [24] SparseNameMap: kind=Dictionary, type=global::System.Collections.Generic.Dictionary<string, string?> (nullable: True)
   [25] OptionalSparseNames: kind=List, type=global::System.Collections.Generic.List<string?> (nullable: True)
   [26] NullableSparseReadings: kind=List, type=global::System.Collections.Generic.List<global::GoldenSample.Reading?> (nullable: True)
+  [27] NullableArrayElements: kind=List, type=global::System.Collections.Generic.List<global::System.Collections.Immutable.ImmutableArray<int>?> (nullable: False)
+  [28] NullableAnnotatedArrayElements: kind=List, type=global::System.Collections.Generic.List<global::System.Collections.Immutable.ImmutableArray<string?>?> (nullable: True)
 ConstructionPlan: valid=True
   Arguments:
     Codes <- Codes
@@ -59,6 +61,8 @@ ConstructionPlan: valid=True
     SparseNameMap <- SparseNameMap
     OptionalSparseNames <- OptionalSparseNames
     NullableSparseReadings <- NullableSparseReadings
+    NullableArrayElements <- NullableArrayElements
+    NullableAnnotatedArrayElements <- NullableAnnotatedArrayElements
 
 ================================================================================
 Type: global::GoldenSample.EnvelopeListMessage
