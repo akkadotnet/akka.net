@@ -1315,10 +1315,13 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
         generated.AllDiagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Should().Be(!expectUsed);
     }
 
-    [Fact(DisplayName = "Generator should report AKKASG026 when a property not covered by the constructor has no accessible setter")]
-    public void Generator_should_report_AKKASG026_when_leftover_property_is_unsettable()
+    [Theory(DisplayName = "Generator should report AKKASG026 when a member not covered by the constructor cannot be assigned")]
+    [InlineData("[AkkaField(2)] public string B { get; } = string.Empty;", "")]
+    [InlineData("[AkkaField(2)] public readonly string B = string.Empty;", "")]
+    [InlineData("", "[AkkaField(2)] public string B { get; } = string.Empty;")]
+    public void Generator_should_report_AKKASG026_when_leftover_property_is_unsettable(string declaration, string baseDeclaration)
     {
-        const string source = """
+        var source = $$"""
             #nullable enable
             using Akka.Actor;
             using Akka.Serialization.V2;
@@ -1335,8 +1338,13 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
                 public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
             }
 
+            public class UnsettableBase
+            {
+                {{baseDeclaration}}
+            }
+
             [AkkaSerializable(Manifest = "unsettable-v1")]
-            public sealed class UnsettableLeftoverMessage : IProtocol
+            public sealed class UnsettableLeftoverMessage : UnsettableBase, IProtocol
             {
                 public UnsettableLeftoverMessage(string a)
                 {
@@ -1345,13 +1353,13 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
 
                 [AkkaField(1)] public string A { get; }
 
-                [AkkaField(2)] public string B { get; } = string.Empty;
+                {{declaration}}
             }
             """;
 
         var diagnostics = RunGenerator(source);
 
-        // "a" maps to "A" (unique case-insensitive match); "B" is left over with no setter at all.
+        // "a" maps to "A" (unique case-insensitive match); "B" is left over and cannot be assigned.
         diagnostics.Should().Contain(diagnostic =>
             diagnostic.Id == "AKKASG026" &&
             diagnostic.Severity == DiagnosticSeverity.Error &&

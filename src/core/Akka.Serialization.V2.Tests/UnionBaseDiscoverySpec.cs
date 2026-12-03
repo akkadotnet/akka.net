@@ -194,12 +194,16 @@ public sealed class UnionBaseDiscoverySpec
     [InlineData("System.Collections.Generic.List<IDestination>")]
     [InlineData("System.Collections.Generic.Dictionary<string, IDestination>")]
     [InlineData("Akka.Util.Option<IDestination>")]
+    [InlineData("field:IDestination")]
     public void Should_DiscoverImplementors_When_MessageWithInterfaceFieldIsInAImplementorsInBAndSerializerInC(string fieldType)
     {
         // The message itself comes from A's metadata. Its IDestination field's key must still be
         // requested from the referenced-assembly walk, or B's implementors are never collected and
         // the union resolves empty (AKKASG019).
-        var assemblyA = GeneratorTestHarness.CompileToReference(Header + "namespace ThreeWay.Case2.A;\npublic interface IDestination { }\n" + EnvelopeMessageOf(fieldType), "ThreeWay.Case2.A");
+        var envelope = fieldType.StartsWith("field:", StringComparison.Ordinal)
+            ? "public interface IEnvelopeProtocol { }\n[AkkaSerializable(Manifest = \"envelope-v1\")]\npublic sealed class Envelope : IEnvelopeProtocol { [AkkaField(1)] public " + fieldType.Substring("field:".Length) + " Destination; }\n"
+            : EnvelopeMessageOf(fieldType);
+        var assemblyA = GeneratorTestHarness.CompileToReference(Header + "namespace ThreeWay.Case2.A;\npublic interface IDestination { }\n" + envelope, "ThreeWay.Case2.A");
         var assemblyB = GeneratorTestHarness.CompileToReference(Header + "using ThreeWay.Case2.A;\nnamespace ThreeWay.Case2.B;\n" + DestinationImplementations, "ThreeWay.Case2.B", assemblyA);
 
         var result = GeneratorTestHarness.Run(Header + "using ThreeWay.Case2.A;\nnamespace ThreeWay.Case2.C;\n" + EnvelopeSerializer, assemblyA, assemblyB);

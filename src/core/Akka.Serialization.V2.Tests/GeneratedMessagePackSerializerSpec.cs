@@ -226,6 +226,13 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         var deserialized = _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), OptionalMessage.ManifestName);
 
         deserialized.Should().Be(new OptionalMessage("optional-1", null, null, null, null, null, null));
+
+        // Inherited nullable members read as null from bytes that predate them, and keep their keys when written.
+        var older = (InhOptional)_serializer.FromBinary(Map((3, "own")), "inh-optional-v1");
+        older.Id.Should().BeNull();
+        older.Version.Should().BeNull();
+        older.Extra.Should().Be("own");
+        _serializer.ToBinary(new InhOptional("id-1", 7, "x")).Should().Equal(Map((1, "id-1"), (2, 7), (3, "x")));
     }
 
     [Fact(DisplayName = "Generated serializer should reject missing non-nullable required fields")]
@@ -242,6 +249,13 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
 
         deserialize.Should().Throw<SerializationException>()
             .WithMessage("*Missing required field [Name] with index [1]*");
+
+        // Inherited required members: absent (older bytes), absent despite a constructor default, and nil.
+        foreach (var stored in new[] { Map((4, "leaf")), Map((1, "id"), (3, "middle"), (4, "leaf")), Map((1, null), (2, 1), (3, "middle"), (4, "leaf")) })
+        {
+            Action read = () => _serializer.FromBinary(stored, "inh-leaf-v1");
+            read.Should().Throw<SerializationException>();
+        }
     }
 
     [Fact(DisplayName = "Generated serializer should report bytes written")]
@@ -666,6 +680,21 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         roundTripped.Notes.Should().Be("handle with care");
     }
 
+    [Fact(DisplayName = "Generated serializer should round-trip [AkkaField] fields beside properties, populated and null")]
+    public void Generated_serializer_should_round_trip_field_members()
+    {
+        var populated = new FieldShapeMessage("id", 3, "tag", new FieldShapeNested("n"), new FieldShapePoint(3, 4), "state", "note", 9) { Tail = "tail" };
+        var empty = new FieldShapeMessage("id", 0, "tag", new FieldShapeNested("n"), default, null, null, null);
+
+        foreach (var message in new[] { populated, empty })
+        {
+            var roundTripped = RoundTrip(message);
+
+            roundTripped.Should().BeEquivalentTo(message);
+            roundTripped.Tag.Should().Be(message.Tag);
+        }
+    }
+
     [Fact(DisplayName = "Generated serializer should round-trip properties whose names collide with generator-owned read-method locals")]
     public void Generated_serializer_should_round_trip_adversarial_property_names()
     {
@@ -682,6 +711,76 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         var roundTripped = RoundTrip(message);
 
         roundTripped.Event.Should().Be("something-happened");
+    }
+
+    public static IEnumerable<object[]> InheritedMessages()
+    {
+        // Three levels: a get-only property and a readonly field set through base constructors.
+        yield return new object[] { new InhLeaf("id", "middle", "leaf", 1), new[] { 1, 2, 3, 4 } };
+        // A mutable inherited property no constructor parameter covers.
+        yield return new object[] { new InhMutable { Name = "n", Count = 4 }, new[] { 1, 2 } };
+        // An override without its own annotation inherits the base annotation.
+        yield return new object[] { new InhOverride("overridden", 3), new[] { 1, 2 } };
+        // A `new` member hides the annotated base member (index 1): only the derived type's own field is written.
+        yield return new object[] { new InhHiding(5), new[] { 2 } };
+        // A closed generic base.
+        yield return new object[] { new InhClosedGeneric { Value = 8, B = 9 }, new[] { 1, 2 } };
+        // A base that is itself [AkkaSerializable] writes its own members only; the derived type adds to them.
+        yield return new object[] { new InhPair { Id = "p" }, new[] { 1 } };
+        yield return new object[] { new InhDerivedPair { Id = "p", Own = 2 }, new[] { 1, 2 } };
+    }
+
+    [Theory(DisplayName = "Generated serializer should write and read [AkkaField] members inherited from base classes")]
+    [MemberData(nameof(InheritedMessages))]
+    public void Generated_serializer_should_round_trip_inherited_members(IGeneratedTestProtocol message, int[] expectedKeys)
+    {
+        var bytes = _serializer.ToBinary(message);
+        var result = _serializer.FromBinary(bytes, _serializer.Manifest(message));
+
+        result.Should().BeEquivalentTo(message, options => options.RespectingRuntimeTypes());
+        MapKeys(bytes).Should().Equal(expectedKeys);
+        if (message is InhHiding)
+            ((InhHidingBase)result).Name.Should().Be("base-name");
+    }
+
+    private static byte[] Map(params (int Key, object? Value)[] entries)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        var writer = new MessagePackWriter(buffer);
+        writer.WriteMapHeader(entries.Length);
+        foreach (var (key, value) in entries)
+        {
+            writer.Write(key);
+            switch (value)
+            {
+                case null:
+                    writer.WriteNil();
+                    break;
+                case string text:
+                    writer.Write(text);
+                    break;
+                default:
+                    writer.Write((int)value);
+                    break;
+            }
+        }
+
+        writer.Flush();
+        return buffer.WrittenSpan.ToArray();
+    }
+
+    private static int[] MapKeys(byte[] bytes)
+    {
+        var reader = new MessagePackReader(bytes);
+        var keys = new int[reader.ReadMapHeader()];
+        for (var i = 0; i < keys.Length; i++)
+        {
+            keys[i] = reader.ReadInt32();
+            reader.Skip();
+        }
+
+        Array.Sort(keys);
+        return keys;
     }
 
     private static DateTime ReadDateTime(ref MessagePackReader reader)
@@ -1032,6 +1131,51 @@ public sealed class MixedShapeMessage : IGeneratedTestProtocol
     [AkkaField(3)] public string? Notes { get; set; }
 }
 
+[AkkaSerializable]
+public sealed class FieldShapeNested
+{
+    public FieldShapeNested(string name) { Name = name; }
+
+    [AkkaField(1)] public readonly string Name;
+}
+
+[AkkaSerializable]
+public readonly struct FieldShapePoint
+{
+    public FieldShapePoint(int x, int y) { X = x; Y = y; }
+
+    [AkkaField(1)] public readonly int X;
+    [AkkaField(2)] public readonly int Y;
+}
+
+/// <summary>Readonly and internal fields supplied through the constructor beside a get-only property,
+/// and a mutable field assigned through the object initializer.</summary>
+[AkkaSerializable(Manifest = "field-shape-v1")]
+public sealed class FieldShapeMessage : IGeneratedTestProtocol
+{
+    public FieldShapeMessage(string id, int quantity, string tag, FieldShapeNested nested, FieldShapePoint point, object? state, string? note, int? count)
+    {
+        Id = id;
+        Quantity = quantity;
+        Tag = tag;
+        Nested = nested;
+        Point = point;
+        State = state;
+        Note = note;
+        Count = count;
+    }
+
+    [AkkaField(1)] public readonly string Id;
+    [AkkaField(2)] public int Quantity { get; }
+    [AkkaField(3)] internal readonly string Tag;
+    [AkkaField(4)] public readonly FieldShapeNested Nested;
+    [AkkaField(5)] public readonly FieldShapePoint Point;
+    [AkkaField(6)] public readonly object? State;
+    [AkkaField(7)] public readonly string? Note;
+    [AkkaField(8)] public readonly int? Count;
+    [AkkaField(9)] public string Tail = string.Empty;
+}
+
 /// <summary>Property names that collide with the generator's OWN read-method locals
 /// (__fieldCount/__entryIndex, and the has-guard for a differently-named field) before the C4
 /// hygiene fix: FieldCount/EntryIndex camel-case into "fieldCount"/"entryIndex", and Foo's
@@ -1057,4 +1201,141 @@ public sealed class KeywordNamedMessage : IGeneratedTestProtocol
     }
 
     [AkkaField(1)] public string Event { get; }
+}
+
+// These fixtures exercise inherited and hidden members, so the temporary inherited-members warning (AKKASG056)
+// and the hiding warning (AKKASG057) are expected here.
+#pragma warning disable AKKASG056, AKKASG057
+/// <summary>An unmarked abstract base: its annotations exist to be inherited.</summary>
+public abstract class InhBase
+{
+    protected InhBase(string id, int version)
+    {
+        Id = id;
+        Version = version;
+    }
+
+    [AkkaField(1)] public string Id { get; }
+    [AkkaField(2)] public readonly int Version;
+}
+
+public abstract class InhMiddle : InhBase
+{
+    protected InhMiddle(string id, int version, string middle) : base(id, version)
+    {
+        Middle = middle;
+    }
+
+    [AkkaField(3)] public string Middle { get; }
+}
+
+[AkkaSerializable(Manifest = "inh-leaf-v1")]
+public sealed class InhLeaf : InhMiddle, IGeneratedTestProtocol
+{
+    // The default does not make a missing member readable (see the missing-required-field test).
+    public InhLeaf(string id, string middle, string leaf, int version = 5) : base(id, version, middle)
+    {
+        Leaf = leaf;
+    }
+
+    [AkkaField(4)] public string Leaf { get; }
+}
+
+public abstract class InhMutableBase
+{
+    [AkkaField(1)] public string Name { get; set; } = string.Empty;
+}
+
+[AkkaSerializable(Manifest = "inh-mutable-v1")]
+public sealed class InhMutable : InhMutableBase, IGeneratedTestProtocol
+{
+    [AkkaField(2)] public int Count { get; set; }
+}
+
+public abstract class InhOverrideBase
+{
+    [AkkaField(1)] public abstract string Label { get; }
+}
+
+[AkkaSerializable(Manifest = "inh-override-v1")]
+public sealed class InhOverride : InhOverrideBase, IGeneratedTestProtocol
+{
+    public InhOverride(string label, int other)
+    {
+        Label = label;
+        Other = other;
+    }
+
+    public override string Label { get; }
+
+    [AkkaField(2)] public int Other { get; }
+}
+
+public class InhHidingBase
+{
+    [AkkaField(1)] public string Name { get; set; } = "base-name";
+}
+
+[AkkaSerializable(Manifest = "inh-hiding-v1")]
+public sealed class InhHiding : InhHidingBase, IGeneratedTestProtocol
+{
+    public InhHiding(int other)
+    {
+        Other = other;
+    }
+
+    // Hides the annotated base member without annotating itself (AKKASG057): the base member is not
+    // serialized, so after a round trip the base Name keeps its default.
+    public new string Name => "hidden";
+
+    [AkkaField(2)] public int Other { get; }
+}
+
+public abstract class InhGenericBase<T>
+{
+    [AkkaField(1)] public T Value { get; set; } = default!;
+}
+
+[AkkaSerializable(Manifest = "inh-closed-generic-v1")]
+public sealed class InhClosedGeneric : InhGenericBase<int>, IGeneratedTestProtocol
+{
+    [AkkaField(2)] public int B { get; set; }
+}
+
+// The generated dispatch tests types in an order that must put the subclass first: the derived type is named
+// and declared ahead of its base for that reason (a marked base with a marked subclass is not reordered).
+[AkkaSerializable(Manifest = "inh-pair-derived-v1")]
+public sealed class InhDerivedPair : InhPair
+{
+    [AkkaField(2)] public int Own { get; set; }
+}
+
+[AkkaSerializable(Manifest = "inh-pair-v1")]
+public class InhPair : IGeneratedTestProtocol
+{
+    [AkkaField(1)] public string Id { get; set; } = string.Empty;
+}
+
+/// <summary>The same members as <see cref="InhBase"/> made nullable, which is what makes a missing one readable.</summary>
+public abstract class InhOptionalBase
+{
+    protected InhOptionalBase(string? id, int? version)
+    {
+        Id = id;
+        Version = version;
+    }
+
+    [AkkaField(1)] public string? Id { get; }
+    [AkkaField(2)] public int? Version { get; }
+}
+
+[AkkaSerializable(Manifest = "inh-optional-v1")]
+public sealed class InhOptional : InhOptionalBase, IGeneratedTestProtocol
+{
+    public InhOptional(string? id, int? version, string extra) : base(id, version)
+    {
+        Extra = extra;
+    }
+
+    [AkkaField(3)] public string Extra { get; }
 }

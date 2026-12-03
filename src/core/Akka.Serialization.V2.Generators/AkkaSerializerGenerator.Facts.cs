@@ -732,13 +732,14 @@ public sealed partial class AkkaSerializerGenerator
             return ImmutableArray<TypeKey>.Empty;
 
         ImmutableArray<TypeKey>.Builder? keys = null;
-        foreach (var property in type.GetMembers().OfType<IPropertySymbol>())
+        foreach (var property in GetFieldCandidateMembers(type, knownTypes))
         {
-            if (!property.GetAttributes().Any(attr => SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.FieldAttribute)))
+            if (GetFieldAttribute(property, knownTypes, out _) == null)
                 continue;
 
             // An Option<T> field is a union (or a collection of unions) of the option's inner type.
-            var propertyType = TryGetOptionInnerType(property.Type, knownTypes) ?? property.Type;
+            var memberType = GetMemberType(property);
+            var propertyType = TryGetOptionInnerType(memberType, knownTypes) ?? memberType;
             var mapping = MapType(propertyType, knownTypes);
             if (propertyType is INamedTypeSymbol fieldType && IsInferredUnionBase(fieldType, mapping, knownTypes))
             {

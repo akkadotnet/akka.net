@@ -159,6 +159,19 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
         // 0x80 is only special for fieldless manifests: a message with a required field still reports it missing.
         Action empty = () => _serializer.Deserialize(new ReadOnlySequence<byte>(new byte[] { 0x80 }), "gap-plain-v1");
         empty.Should().Throw<System.Runtime.Serialization.SerializationException>();
+
+        // A type whose only [AkkaField] is a FIELD is not fieldless, even with a shareable Instance:
+        // it writes its value (not the bare 0x80) and reads back a new object, not the Instance.
+        var withField = new GapFieldOnlyMessage("kept");
+        _serializer.ToBinary(withField).Should().NotEqual(new byte[] { 0x80 });
+        var readBack = RoundTrip(withField);
+        readBack.Value.Should().Be("kept");
+        readBack.Should().NotBeSameAs(GapFieldOnlyMessage.Instance);
+
+        // Likewise a type whose only [AkkaField] member is inherited.
+        var inherited = new InhOnlyInherited { Name = "only" };
+        _serializer.ToBinary(inherited).Should().NotEqual(new byte[] { 0x80 });
+        RoundTrip(inherited).Name.Should().Be("only");
     }
 
     [Fact(DisplayName = "Required [AkkaSerializable] struct nested field should compile and round-trip")]
@@ -330,6 +343,20 @@ public sealed class GapFieldPing : IGapFixProtocol
     }
 }
 
+/// <summary>The only [AkkaField] is a readonly field: not fieldless, so the shared Instance and the 0x80 fast path must not apply.</summary>
+[AkkaSerializable(Manifest = "gap-field-only-v1")]
+public sealed class GapFieldOnlyMessage : IGapFixProtocol
+{
+    public static readonly GapFieldOnlyMessage Instance = new(string.Empty);
+
+    public GapFieldOnlyMessage(string value)
+    {
+        Value = value;
+    }
+
+    [AkkaField(1)] public readonly string Value;
+}
+
 /// <summary>An Instance anyone can replace is not shared.</summary>
 [AkkaSerializable(Manifest = "gap-settable-ping-v1", AllowEmpty = true)]
 public sealed class GapSettablePing : IGapFixProtocol
@@ -385,6 +412,14 @@ public sealed record GapOptionalHandshakeMessage(
 {
     public const string ManifestName = "gap-optional-handshake-v1";
 }
+
+#pragma warning disable AKKASG056
+/// <summary>No own [AkkaField]: the inherited one makes it a message with a field, not a fieldless one.</summary>
+[AkkaSerializable(Manifest = "inh-only-inherited-v1")]
+public sealed class InhOnlyInherited : InhMutableBase, IGapFixProtocol
+{
+}
+#pragma warning restore AKKASG056
 
 [AkkaSerializer<IGapFixProtocol>("gap-fix", 120801)]
 [AkkaSerializerFormatter<Address, AddressFormatter>]

@@ -10,6 +10,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Concurrent;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Channels;
@@ -194,8 +195,11 @@ namespace Akka.Remote.Artery
         // Per lane: envelopes the lane's ArteryBatchEncodeStage had taken from the channel but not
         // sent when its materialization stopped. The next materialization emits them before reading
         // the channel, so the lane keeps its order; transport shutdown drains them with the channel.
-        // Guarded by locking the array itself.
+        // Two more slots after the lanes do the same for the control and the large-message streams,
+        // whose handshake stage can hand back the one envelope it held. Guarded by locking the array itself.
         private readonly Queue<IOutboundEnvelope>?[] _laneCarryOver;
+        // Per slot: how many materializations of that stream have begun. Guarded by locking _laneCarryOver.
+        private readonly int[] _carryGeneration;
         private readonly Channel<IOutboundEnvelope> _controlChannel;
 
         /// <summary>
@@ -446,7 +450,8 @@ namespace Akka.Remote.Artery
             _state = AssociationState.Create();
 
             _laneChannels = new Channel<IOutboundEnvelope>[OutboundLanes];
-            _laneCarryOver = new Queue<IOutboundEnvelope>?[OutboundLanes];
+            _laneCarryOver = new Queue<IOutboundEnvelope>?[OutboundLanes + 2];
+            _carryGeneration = new int[OutboundLanes + 2];
             for (var i = 0; i < OutboundLanes; i++)
             {
                 _laneChannels[i] = Channel.CreateBounded<IOutboundEnvelope>(new BoundedChannelOptions(outboundQueueCapacity)
@@ -843,6 +848,9 @@ namespace Akka.Remote.Artery
         public bool PrepareControlRestart()
         {
             _systemMessageDeliveryState.ClearQuarantined(CurrentState);
+            lock (_laneCarryOver)
+                if (_laneCarryOver[ControlCarrySlot] is { } carried)
+                    _laneCarryOver[ControlCarrySlot] = new Queue<IOutboundEnvelope>(carried.Where(ShouldSendControl));
             while (_controlChannel.Reader.TryPeek(out var element))
             {
                 if (element.Message is ClearSystemMessageDelivery clear)
@@ -874,26 +882,59 @@ namespace Akka.Remote.Artery
             get
             {
                 lock (_laneCarryOver)
-                    if (Array.Exists(_laneCarryOver, carried => carried is { Count: > 0 }))
-                        return true;
+                    for (var lane = 0; lane < OutboundLanes; lane++)
+                        if (_laneCarryOver[lane] is { Count: > 0 })
+                            return true;
                 return Array.Exists(_laneChannels, channel => channel.Reader.Count > 0);
             }
         }
 
         /// <summary>
-        /// Keeps <paramref name="held"/> -- envelopes a stopped encode stage of ordinary lane
-        /// <paramref name="lane"/> took from the channel and never sent, oldest first -- for the next
-        /// materialization of that lane. Returns <see langword="false"/> once the outbound stream
-        /// is shut down; the caller then reports them as dropped.
+        /// Marks the start of a new materialization of the stream that owns carry-over slot
+        /// <paramref name="slot"/> and returns its generation. The materialization passes the generation
+        /// back to <see cref="TryCarryOver"/> for anything its stages hand back when they stop.
         /// </summary>
-        public bool TryCarryOver(int lane, Queue<IOutboundEnvelope> held)
+        public int BeginCarryGeneration(int slot)
+        {
+            lock (_laneCarryOver)
+                return ++_carryGeneration[slot];
+        }
+
+        /// <summary>
+        /// Keeps <paramref name="held"/> -- envelopes a stopped stage of the stream that owns
+        /// <paramref name="lane"/> (an ordinary lane or the control or large slot) took from the channel
+        /// and never sent, oldest first -- for the next materialization of that stream. Returns
+        /// <see langword="false"/> once the stream is shut down; the caller then reports whatever is
+        /// left in <paramref name="held"/> as dropped.
+        /// </summary>
+        /// <remarks>
+        /// Order: the next materialization emits the slot before its channel, which is right only
+        /// because whatever is returned here is older than anything still in the slot or the channel.
+        /// An element the handshake stage holds exists only while the handshake is incomplete, so
+        /// nothing has yet reached the encode stage within that materialization and the two never
+        /// return together; when both did, a later return would go in front of an older one.
+        /// If <paramref name="generation"/> is not the stream's current one, a newer materialization
+        /// has already read the slot and nothing would read it until a later restart, so the
+        /// envelopes go to the stream's channel instead (late, possibly out of order, never stranded).
+        /// </remarks>
+        public bool TryCarryOver(int lane, Queue<IOutboundEnvelope> held, int generation)
         {
             lock (_laneCarryOver)
             {
-                if (_outboundShutDown)
+                if (lane == ControlCarrySlot ? _controlShutDown : lane == LargeCarrySlot ? _largeShutDown : _outboundShutDown)
                     return false;
 
-                // Anything still carried was read after `held`, so it goes behind it.
+                if (generation != _carryGeneration[lane])
+                {
+                    var writer = lane == ControlCarrySlot ? _controlChannel.Writer
+                        : lane == LargeCarrySlot ? _largeChannel.Writer
+                        : _laneChannels[lane].Writer;
+                    while (held.Count > 0 && writer.TryWrite(held.Peek()))
+                        held.Dequeue();
+                    return held.Count == 0;
+                }
+
+                // What is still carried is newer than `held` (see the remarks), so it goes behind it.
                 if (_laneCarryOver[lane] is { } older)
                     foreach (var envelope in older)
                         held.Enqueue(envelope);
@@ -902,6 +943,12 @@ namespace Akka.Remote.Artery
                 return true;
             }
         }
+
+        /// <summary>The carry-over slot of the control stream, which has no lanes; pass it as <c>lane</c> to the carry-over methods.</summary>
+        public int ControlCarrySlot => OutboundLanes;
+
+        /// <summary>The carry-over slot of the large-message stream; pass it as <c>lane</c> to the carry-over methods.</summary>
+        public int LargeCarrySlot => OutboundLanes + 1;
 
         /// <summary>Whether ordinary lane <paramref name="lane"/> has carried-over envelopes.</summary>
         public bool HasCarryOver(int lane)
@@ -1144,20 +1191,25 @@ namespace Akka.Remote.Artery
             for (var lane = 0; lane < _laneChannels.Length; lane++)
             {
                 // Carried-over envelopes are older than the channel's, so they are reported first.
-                Queue<IOutboundEnvelope>? carried;
-                lock (_laneCarryOver)
-                {
-                    carried = _laneCarryOver[lane];
-                    _laneCarryOver[lane] = null;
-                }
-
-                if (carried is not null)
-                    foreach (var envelope in carried)
-                        onDrained(envelope);
+                DrainCarryOver(lane, onDrained);
 
                 while (_laneChannels[lane].Reader.TryRead(out var envelope))
                     onDrained(envelope);
             }
+        }
+
+        private void DrainCarryOver(int slot, Action<IOutboundEnvelope> onDrained)
+        {
+            Queue<IOutboundEnvelope>? carried;
+            lock (_laneCarryOver)
+            {
+                carried = _laneCarryOver[slot];
+                _laneCarryOver[slot] = null;
+            }
+
+            if (carried is not null)
+                foreach (var envelope in carried)
+                    onDrained(envelope);
         }
 
         /// <summary>
@@ -1165,6 +1217,7 @@ namespace Akka.Remote.Artery
         /// </summary>
         public void DrainControlToDropped(Action<IOutboundEnvelope> onDrained)
         {
+            DrainCarryOver(ControlCarrySlot, onDrained);
             while (_controlChannel.Reader.TryRead(out var envelope))
                 onDrained(envelope);
         }
@@ -1174,6 +1227,7 @@ namespace Akka.Remote.Artery
         /// </summary>
         public void DrainLargeToDropped(Action<IOutboundEnvelope> onDrained)
         {
+            DrainCarryOver(LargeCarrySlot, onDrained);
             while (_largeChannel.Reader.TryRead(out var envelope))
                 onDrained(envelope);
         }

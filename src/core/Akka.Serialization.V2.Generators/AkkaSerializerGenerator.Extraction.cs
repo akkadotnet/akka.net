@@ -770,7 +770,7 @@ public sealed partial class AkkaSerializerGenerator
             AddLocationEntry(declarationLocations, new LocationKey(definitionKey, string.Empty), FirstLocationOrNull(symbol.Locations));
             var declarationDiagnostics = IsDeclaredAsUnion(symbol)
                 ? ImmutableArray<DiagnosticSpec>.Empty
-                : ExtractDeclarationDiagnostics(symbol, definitionKey, allowEmpty, knownTypes, declarationLocations);
+                : ExtractDeclarationDiagnostics(symbol, definitionKey, allowEmpty, knownTypes, compilation, declarationLocations);
             return new ExtractedMessage(definitionInfo, new LocationBag(declarationLocations.ToImmutable()), declarationDiagnostics);
         }
 
@@ -790,41 +790,127 @@ public sealed partial class AkkaSerializerGenerator
     }
 
     private static ImmutableArray<DiagnosticSpec> ExtractDeclarationDiagnostics(
-        INamedTypeSymbol symbol, TypeKey key, bool allowEmpty, KnownTypes knownTypes,
+        INamedTypeSymbol symbol, TypeKey key, bool allowEmpty, KnownTypes knownTypes, Compilation compilation,
         ImmutableArray<LocationEntry>.Builder locations)
     {
         var diagnostics = ImmutableArray.CreateBuilder<DiagnosticSpec>();
         var indices = new List<int>();
         var invalidFields = ImmutableArray.CreateBuilder<InvalidFieldInfo>();
-        foreach (var property in symbol.GetMembers().OfType<IPropertySymbol>())
+        var inheritedMembers = new List<ISymbol>();
+        foreach (var member in GetFieldCandidateMembers(symbol, knownTypes))
         {
-            var attribute = property.GetAttributes().FirstOrDefault(attr =>
-                SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.FieldAttribute));
+            var attribute = GetFieldAttribute(member, knownTypes, out var annotated);
             if (attribute == null)
             {
-                AddOmittedPropertyDiagnostic(property, key, locations, diagnostics);
+                // Only members the type itself declares warn when unannotated (AKKASG046).
+                if (!IsInheritedMember(member, symbol))
+                    AddOmittedMemberDiagnostic(member, key, locations, diagnostics);
+                AddHidesAnnotatedMemberDiagnostic(member, symbol, key, knownTypes, locations, diagnostics);
                 continue;
             }
             if (attribute.ConstructorArguments.Length != 1)
                 continue;
 
-            AddLocationEntry(locations, new LocationKey(key, property.Name), FirstLocationOrNull(property.Locations));
-            var invalidReason = GetInvalidFieldReason(property);
+            var name = GetMemberName(member);
+            AddLocationEntry(locations, new LocationKey(key, name), GetMemberReportLocation(member, symbol));
+            AddRedeclaredAnnotatedDiagnostic(member, key, knownTypes, diagnostics);
+            var invalidReason = GetInvalidFieldReason(member, compilation);
             if (invalidReason.Length > 0)
-                invalidFields.Add(new InvalidFieldInfo(property.Name, invalidReason));
+                invalidFields.Add(new InvalidFieldInfo(name, invalidReason));
             else
+            {
                 indices.Add((int)attribute.ConstructorArguments[0].Value!);
+                if (IsInheritedMember(annotated!, symbol))
+                    inheritedMembers.Add(annotated!);
+            }
         }
 
+        AddInheritedMembersDiagnostic(inheritedMembers, key, diagnostics);
         diagnostics.AddRange(ValidateMessageShape(key, new LocationKey(key, string.Empty), indices, allowEmpty,
             DescribeInaccessibleDeclaration(symbol), invalidFields.ToImmutable()));
         return diagnostics.ToImmutable();
     }
 
-    private static void AddOmittedPropertyDiagnostic(
-        IPropertySymbol property, TypeKey key, ImmutableArray<LocationEntry>.Builder locations,
+    /// <summary>
+    /// AKKASG055: <paramref name="member"/> carries its own <c>[AkkaField]</c> and re-declares a
+    /// member of a base type that is annotated too.
+    /// </summary>
+    private static void AddRedeclaredAnnotatedDiagnostic(
+        ISymbol member, TypeKey key, KnownTypes knownTypes, ImmutableArray<DiagnosticSpec>.Builder diagnostics)
+    {
+        if (FindFieldAttribute(member, knownTypes) == null || FindAnnotatedHiddenMember(member, knownTypes) is not { } hiddenMember)
+            return;
+
+        diagnostics.Add(new DiagnosticSpec(DiagnosticKey.RedeclaredAnnotatedMember,
+            new LocationKey(key, GetMemberName(member)), GetMemberName(member), ToDisplayName(key.DisplayName),
+            hiddenMember.ContainingType.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)));
+    }
+
+    /// <summary>
+    /// AKKASG057: an unannotated <c>new</c> member hides an annotated base member of the same name, so
+    /// the base member (and its data) silently drops out of the message.
+    /// </summary>
+    private static void AddHidesAnnotatedMemberDiagnostic(
+        ISymbol member, INamedTypeSymbol type, TypeKey key, KnownTypes knownTypes,
+        ImmutableArray<LocationEntry>.Builder locations, ImmutableArray<DiagnosticSpec>.Builder diagnostics)
+    {
+        if (member.IsOverride || member is IPropertySymbol { IsIndexer: true }
+            || FindAnnotatedHiddenMember(member, knownTypes) is not { } hiddenMember)
+            return;
+
+        var name = GetMemberName(member);
+        AddLocationEntry(locations, new LocationKey(key, name), GetMemberReportLocation(member, type));
+        diagnostics.Add(new DiagnosticSpec(DiagnosticKey.HidesAnnotatedMember, new LocationKey(key, name),
+            name, ToDisplayName(key.DisplayName), hiddenMember.ContainingType.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)));
+    }
+
+    /// <summary>
+    /// TEMPORARY (remove before the 1.6 release candidate): one AKKASG056 for the derived type,
+    /// listing every inherited <c>[AkkaField]</c> member now serialized, grouped by declaring type.
+    /// Reported at the type's declaration.
+    /// </summary>
+    private static void AddInheritedMembersDiagnostic(
+        List<ISymbol> inheritedMembers, TypeKey key, ImmutableArray<DiagnosticSpec>.Builder diagnostics)
+    {
+        if (inheritedMembers.Count == 0)
+            return;
+
+        var groups = new List<(string Type, List<string> Names)>();
+        foreach (var member in inheritedMembers)
+        {
+            var declaringType = member.ContainingType.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
+            var group = groups.FindIndex(g => g.Type == declaringType);
+            if (group < 0)
+            {
+                groups.Add((declaringType, new List<string> { member.Name }));
+            }
+            else
+            {
+                groups[group].Names.Add(member.Name);
+            }
+        }
+
+        var summary = string.Join("; ", groups.Select(g => g.Type + ": " + string.Join(", ", g.Names)));
+        diagnostics.Add(new DiagnosticSpec(DiagnosticKey.InheritedFieldMembersSerialized,
+            new LocationKey(key, string.Empty), ToDisplayName(key.DisplayName), summary));
+    }
+
+    private static void AddOmittedMemberDiagnostic(
+        ISymbol member, TypeKey key, ImmutableArray<LocationEntry>.Builder locations,
         ImmutableArray<DiagnosticSpec>.Builder diagnostics)
     {
+        if (member is IFieldSymbol field)
+        {
+            // A public instance field is stored state exactly like an auto-property.
+            if (field.IsStatic || field.DeclaredAccessibility != Accessibility.Public)
+                return;
+            var fieldAt = new LocationKey(key, field.Name);
+            AddLocationEntry(locations, fieldAt, FirstLocationOrNull(field.Locations));
+            diagnostics.Add(new DiagnosticSpec(DiagnosticKey.PropertyNotSerialized, fieldAt, field.Name, ToDisplayName(key.DisplayName)));
+            return;
+        }
+
+        var property = (IPropertySymbol)member;
         if (property.IsStatic || property.IsIndexer || property.IsAbstract || property.GetMethod?.IsExtern == true
             || property.DeclaredAccessibility != Accessibility.Public)
             return;
@@ -844,11 +930,167 @@ public sealed partial class AkkaSerializerGenerator
         diagnostics.Add(new DiagnosticSpec(DiagnosticKey.PropertyNotSerialized, at, property.Name, ToDisplayName(key.DisplayName)));
     }
 
-    private static string GetInvalidFieldReason(IPropertySymbol property)
+    /// <summary>
+    /// The members that can carry <c>[AkkaField]</c>: every property and every explicitly declared
+    /// field. A property's compiler-generated backing field is skipped unless it carries
+    /// <c>[AkkaField]</c> itself (<c>[field: AkkaField]</c>), so AKKASG028 can report it. For a class
+    /// the walk continues up the base chain (stopping at <c>object</c>), most-derived declaration
+    /// first, so state kept in a base class -- including one from a referenced assembly -- is part
+    /// of the derived message. A base member whose name a more-derived type re-declares (<c>new</c>
+    /// or <c>override</c>) is hidden and not yielded; the re-declaring member stands in for it (see
+    /// <see cref="GetFieldAttribute"/>). A struct has no base chain to walk.
+    /// </summary>
+    private static IEnumerable<ISymbol> GetFieldCandidateMembers(INamedTypeSymbol type, KnownTypes knownTypes)
     {
+        HashSet<string>? hiddenNames = null;
+        var current = type;
+        while (current != null && current.SpecialType != SpecialType.System_Object)
+        {
+            var levelNames = current.BaseType != null && current.BaseType.SpecialType != SpecialType.System_Object
+                ? new List<string>()
+                : null;
+            foreach (var member in current.GetMembers())
+            {
+                if (!IsCandidateMember(member, knownTypes))
+                    continue;
+                if (member is IPropertySymbol { IsIndexer: true })
+                {
+                    yield return member;
+                    continue;
+                }
+                var name = GetMemberName(member);
+                if (hiddenNames != null && hiddenNames.Contains(name))
+                    continue;
+
+                levelNames?.Add(name);
+                yield return member;
+            }
+
+            if (type.TypeKind != TypeKind.Class || levelNames == null)
+                yield break;
+
+            hiddenNames ??= new HashSet<string>(StringComparer.Ordinal);
+            foreach (var name in levelNames)
+                hiddenNames.Add(name);
+            current = current.BaseType;
+        }
+    }
+
+    /// <summary>Whether <paramref name="member"/> is declared on a base type of <paramref name="type"/> rather than on <paramref name="type"/> itself.</summary>
+    private static bool IsInheritedMember(ISymbol member, INamedTypeSymbol type)
+        => !SymbolEqualityComparer.Default.Equals(member.ContainingType.OriginalDefinition, type.OriginalDefinition);
+
+    /// <summary>
+    /// The <c>[AkkaField]</c> applied to <paramref name="member"/>. An <c>override</c> property that
+    /// carries none inherits the annotation of the virtual member it overrides (the getter is
+    /// dispatched virtually, so the base annotation describes the same value).
+    /// <paramref name="annotated"/> is the symbol that carries the attribute: <paramref name="member"/>
+    /// itself, or the base member an override borrowed it from (so it counts as inherited for AKKASG056).
+    /// </summary>
+    private static AttributeData? GetFieldAttribute(ISymbol member, KnownTypes knownTypes, out ISymbol? annotated)
+    {
+        annotated = member;
+        var attribute = FindFieldAttribute(member, knownTypes);
+        if (attribute != null)
+            return attribute;
+        for (var overridden = (member as IPropertySymbol)?.OverriddenProperty; overridden != null; overridden = overridden.OverriddenProperty)
+        {
+            attribute = FindFieldAttribute(overridden, knownTypes);
+            if (attribute != null)
+            {
+                annotated = overridden;
+                return attribute;
+            }
+        }
+
+        annotated = null;
+        return null;
+    }
+
+    private static AttributeData? FindFieldAttribute(ISymbol member, KnownTypes knownTypes)
+    {
+        foreach (var attribute in member.GetAttributes())
+        {
+            if (SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, knownTypes.FieldAttribute))
+                return attribute;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// A same-named member declared on a base type of <paramref name="member"/>'s own type that also
+    /// carries <c>[AkkaField]</c>, or null. A member that re-declares an annotated base member
+    /// (<c>new</c> or <c>override</c>) and annotates itself is ambiguous: two indices would claim
+    /// one name.
+    /// </summary>
+    private static ISymbol? FindAnnotatedHiddenMember(ISymbol member, KnownTypes knownTypes)
+    {
+        for (var baseType = member.ContainingType.BaseType;
+             baseType != null && baseType.SpecialType != SpecialType.System_Object;
+             baseType = baseType.BaseType)
+        {
+            foreach (var candidate in baseType.GetMembers(GetMemberName(member)))
+            {
+                if (IsCandidateMember(candidate, knownTypes) && FindFieldAttribute(candidate, knownTypes) != null)
+                    return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The location a member diagnostic is reported at. A member declared in source reports at its own
+    /// declaration (a base member in this compilation included); a member from a referenced assembly
+    /// has no source location, so it reports at the derived type's declaration.
+    /// </summary>
+    private static Location? GetMemberReportLocation(ISymbol member, INamedTypeSymbol type)
+    {
+        var location = FirstLocationOrNull(GetMemberLocations(member));
+        return location is { SourceTree: not null } ? location : FirstLocationOrNull(type.Locations);
+    }
+
+    private static bool IsCandidateMember(ISymbol member, KnownTypes knownTypes)
+    {
+        if (member is IPropertySymbol)
+            return true;
+        if (member is not IFieldSymbol field)
+            return false;
+        return field.AssociatedSymbol != null
+            ? field.GetAttributes().Any(attr => SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.FieldAttribute))
+            : !field.IsImplicitlyDeclared;
+    }
+
+    private static string GetMemberName(ISymbol member)
+        => member is IFieldSymbol { AssociatedSymbol: { } associated } ? associated.Name : member.Name;
+
+    private static ImmutableArray<Location> GetMemberLocations(ISymbol member)
+        => member is IFieldSymbol { AssociatedSymbol: { } associated } ? associated.Locations : member.Locations;
+
+    private static ITypeSymbol GetMemberType(ISymbol member)
+        => member is IFieldSymbol field ? field.Type : ((IPropertySymbol)member).Type;
+
+    private static NullableAnnotation GetMemberNullableAnnotation(ISymbol member)
+        => member is IFieldSymbol field ? field.NullableAnnotation : ((IPropertySymbol)member).NullableAnnotation;
+
+    private static string GetInvalidFieldReason(ISymbol member, Compilation? compilation)
+    {
+        if (member is IFieldSymbol field)
+        {
+            if (field.AssociatedSymbol != null)
+                return "has [AkkaField] on its compiler-generated backing field; use [property: AkkaField]";
+            if (field.IsStatic)
+                return "is static; [AkkaField] requires an instance property or field";
+            return IsMemberAccessibleFromGeneratedCode(field.DeclaredAccessibility, field, compilation)
+                ? string.Empty
+                : "is not accessible to the generated serializer";
+        }
+
+        var property = (IPropertySymbol)member;
         if (property.IsStatic)
-            return "is static; [AkkaField] requires an instance property";
-        return property.GetMethod == null || !IsAccessibleFromGeneratedCode(property.GetMethod.DeclaredAccessibility)
+            return "is static; [AkkaField] requires an instance property or field";
+        return property.GetMethod == null || !IsMemberAccessibleFromGeneratedCode(property.GetMethod.DeclaredAccessibility, property.GetMethod, compilation)
             ? "has no accessible getter"
             : string.Empty;
     }
@@ -954,16 +1196,19 @@ public sealed partial class AkkaSerializerGenerator
         }
 
         var fields = new List<FieldInfo>();
-        var fieldSymbols = new List<IPropertySymbol>();
+        var fieldSymbols = new List<ISymbol>();
         var invalidFields = ImmutableArray.CreateBuilder<InvalidFieldInfo>();
-        foreach (var member in symbol.GetMembers().OfType<IPropertySymbol>())
+        var inheritedMembers = new List<ISymbol>();
+        foreach (var member in GetFieldCandidateMembers(symbol, knownTypes))
         {
-            var fieldAttribute = member.GetAttributes()
-                .FirstOrDefault(attr => SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.FieldAttribute));
+            var fieldAttribute = GetFieldAttribute(member, knownTypes, out var annotated);
             if (fieldAttribute == null)
             {
+                // AKKASG046 covers only what the type itself declares; a base member is its own type's business.
+                if (!IsInheritedMember(member, symbol) && locationEntries != null && declarationDiagnostics != null)
+                    AddOmittedMemberDiagnostic(member, key, locationEntries, declarationDiagnostics);
                 if (locationEntries != null && declarationDiagnostics != null)
-                    AddOmittedPropertyDiagnostic(member, key, locationEntries, declarationDiagnostics);
+                    AddHidesAnnotatedMemberDiagnostic(member, symbol, key, knownTypes, locationEntries, declarationDiagnostics);
                 continue;
             }
             if (fieldAttribute.ConstructorArguments.Length != 1)
@@ -975,30 +1220,40 @@ public sealed partial class AkkaSerializerGenerator
             // static/getter checks below can still reject it), so AKKASG028 always finds its site.
             // For a closed generic construction's SUBSTITUTED member, Locations still resolves back
             // to the GENERIC DEFINITION's own declared property -- the right site, since the
-            // construction itself has no separate syntax.
+            // construction itself has no separate syntax. An inherited member from a referenced
+            // assembly has no source site, so it reports at the derived type.
             if (locationEntries != null)
-                AddLocationEntry(locationEntries, new LocationKey(key, member.Name), FirstLocationOrNull(member.Locations));
+                AddLocationEntry(locationEntries, new LocationKey(key, GetMemberName(member)), GetMemberReportLocation(member, symbol));
+
+            // Re-declaring (new/override) a member that is itself annotated is ambiguous: report it
+            // and carry on with the most-derived declaration.
+            if (declarationDiagnostics != null)
+                AddRedeclaredAnnotatedDiagnostic(member, key, knownTypes, declarationDiagnostics);
 
             // A static or getter-inaccessible [AkkaField] property can never be read by the
             // generated Write path (`message.Property`) -- record it as invalid (AKKASG028) instead
             // of emitting uncompilable code, and exclude it from both ordinary field extraction and
             // constructor selection below.
-            var invalidReason = GetInvalidFieldReason(member);
+            var invalidReason = GetInvalidFieldReason(member, compilation);
             if (invalidReason.Length > 0)
             {
-                invalidFields.Add(new InvalidFieldInfo(member.Name, invalidReason));
+                invalidFields.Add(new InvalidFieldInfo(GetMemberName(member), invalidReason));
                 continue;
             }
 
+            if (declarationDiagnostics != null && IsInheritedMember(annotated!, symbol))
+                inheritedMembers.Add(annotated!);
+
             var index = (int)fieldAttribute.ConstructorArguments[0].Value!;
+            var memberType = GetMemberType(member);
             // Akka.Util.Option<T> is written exactly as an optional T (None is nil, Some(v) is what a
             // non-nullable T field writes), so everything below maps the INNER type; the field carries
             // the option type separately (FieldInfo.OptionTypeFullName). An option whose inner type
             // cannot be an optional value (Option<Option<T>>, Option<T?>, Option<object>) is not
             // unwrapped and falls through as an unsupported generic type (AKKASG003).
-            var optionInner = TryGetOptionInnerType(member.Type, knownTypes);
-            var fieldType = optionInner ?? member.Type;
-            var isNullable = optionInner != null || member.NullableAnnotation == NullableAnnotation.Annotated || IsNullableValueType(member.Type);
+            var optionInner = TryGetOptionInnerType(memberType, knownTypes);
+            var fieldType = optionInner ?? memberType;
+            var isNullable = optionInner != null || GetMemberNullableAnnotation(member) == NullableAnnotation.Annotated || IsNullableValueType(memberType);
             // A property whose static type is `object` (nullable or not), after generic
             // substitution, is always the envelope-payload boundary: the type alone carries that
             // meaning, with no attribute involved.
@@ -1035,9 +1290,12 @@ public sealed partial class AkkaSerializerGenerator
                 mapping,
                 isNullable,
                 unionMembers: unionMembers,
-                optionTypeFullName: optionInner != null ? member.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) : string.Empty));
+                optionTypeFullName: optionInner != null ? memberType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) : string.Empty));
             fieldSymbols.Add(member);
         }
+
+        if (declarationDiagnostics != null)
+            AddInheritedMembersDiagnostic(inheritedMembers, key, declarationDiagnostics);
 
         var constructionPlan = SelectConstructor(symbol, fields, fieldSymbols, compilation);
 
@@ -1117,6 +1375,24 @@ public sealed partial class AkkaSerializerGenerator
     }
 
     /// <summary>
+    /// <see cref="IsAccessibleFromGeneratedCode(Accessibility)"/>, additionally requiring that an
+    /// internal (or protected internal) member declared in ANOTHER assembly -- an inherited base member
+    /// -- is one that assembly shares with this compilation via <c>[InternalsVisibleTo]</c>.
+    /// </summary>
+    private static bool IsMemberAccessibleFromGeneratedCode(Accessibility accessibility, ISymbol member, Compilation? compilation)
+    {
+        if (!IsAccessibleFromGeneratedCode(accessibility))
+            return false;
+        if (accessibility == Accessibility.Public || compilation == null)
+            return true;
+
+        var owner = member.ContainingAssembly;
+        return owner == null
+            || SymbolEqualityComparer.Default.Equals(owner, compilation.Assembly)
+            || owner.GivesAccessTo(compilation.Assembly);
+    }
+
+    /// <summary>
     /// Selects the constructor used to reconstruct <paramref name="symbol"/> on deserialize and
     /// plans how each valid [AkkaField] property is supplied: as a NAMED constructor argument (when
     /// it maps to a parameter of the chosen constructor) or as an object-initializer assignment
@@ -1127,7 +1403,7 @@ public sealed partial class AkkaSerializerGenerator
     private static ConstructionPlan SelectConstructor(
         INamedTypeSymbol symbol,
         IReadOnlyList<FieldInfo> fields,
-        IReadOnlyList<IPropertySymbol> fieldSymbols,
+        IReadOnlyList<ISymbol> fieldSymbols,
         Compilation compilation)
     {
         // A message with no fields that exposes a usable static Instance is never constructed: the
@@ -1187,7 +1463,7 @@ public sealed partial class AkkaSerializerGenerator
                 ImmutableArray<ConstructorArgumentPlan>.Empty,
                 ImmutableArray<string>.Empty,
                 ImmutableArray<string>.Empty,
-                ImmutableArray.Create("no accessible constructor maps every non-default parameter to an [AkkaField] property by name with an assignable type"));
+                ImmutableArray.Create("no accessible constructor maps every non-default parameter to an [AkkaField] property or field by name with an assignable type"));
         }
 
         // Most field-mapped parameters wins (fewer leftover properties needing initializer
@@ -1208,12 +1484,25 @@ public sealed partial class AkkaSerializerGenerator
             if (mappedFieldNames.Contains(field.Name))
                 continue;
 
-            var property = fieldSymbols[i];
-            var hasAccessibleSetter = property.SetMethod != null && IsAccessibleFromGeneratedCode(property.SetMethod.DeclaredAccessibility);
-            if (!hasAccessibleSetter)
+            if (fieldSymbols[i] is IFieldSymbol fieldMember)
             {
-                errors.Add($"property '{field.Name}' is not covered by the selected constructor and has no accessible 'set' or 'init' accessor");
-                continue;
+                // A mutable field is assigned in the object initializer; a readonly one can only be
+                // supplied through a constructor parameter.
+                if (fieldMember.IsReadOnly)
+                {
+                    errors.Add($"field '{field.Name}' is readonly and is not covered by the selected constructor");
+                    continue;
+                }
+            }
+            else
+            {
+                var property = (IPropertySymbol)fieldSymbols[i];
+                var hasAccessibleSetter = property.SetMethod != null && IsMemberAccessibleFromGeneratedCode(property.SetMethod.DeclaredAccessibility, property.SetMethod, compilation);
+                if (!hasAccessibleSetter)
+                {
+                    errors.Add($"property '{field.Name}' is not covered by the selected constructor and has no accessible 'set' or 'init' accessor");
+                    continue;
+                }
             }
 
             initializerFieldNames.Add(field.Name);
@@ -1277,13 +1566,13 @@ public sealed partial class AkkaSerializerGenerator
     private static int MatchParameterToFieldIndex(
         IParameterSymbol parameter,
         IReadOnlyList<FieldInfo> fields,
-        IReadOnlyList<IPropertySymbol> fieldSymbols,
+        IReadOnlyList<ISymbol> fieldSymbols,
         Compilation compilation)
     {
         for (var i = 0; i < fields.Count; i++)
         {
             if (string.Equals(fields[i].Name, parameter.Name, StringComparison.Ordinal))
-                return compilation.HasImplicitConversion(fieldSymbols[i].Type, parameter.Type) ? i : -1;
+                return compilation.HasImplicitConversion(GetMemberType(fieldSymbols[i]), parameter.Type) ? i : -1;
         }
 
         var matchIndex = -1;
@@ -1301,7 +1590,7 @@ public sealed partial class AkkaSerializerGenerator
         if (matchIndex < 0)
             return -1;
 
-        return compilation.HasImplicitConversion(fieldSymbols[matchIndex].Type, parameter.Type) ? matchIndex : -1;
+        return compilation.HasImplicitConversion(GetMemberType(fieldSymbols[matchIndex]), parameter.Type) ? matchIndex : -1;
     }
 
     /// <summary>
