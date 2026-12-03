@@ -135,10 +135,9 @@ public sealed partial class RootSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
+            var size = 2;
             if (message.Value is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Value] on [global::RootMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.Value);
             return size;
         }

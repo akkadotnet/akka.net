@@ -148,8 +148,7 @@ public sealed partial class ExpansionGoldenCrossAssemblySerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
-            size += SizeOfInt32(1);
+            var size = 2;
             size += SizeOfInt32(message.Value);
             return size;
         }
@@ -191,10 +190,9 @@ public sealed partial class ExpansionGoldenCrossAssemblySerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
+            var size = 2;
             if (message.ActorPath is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [ActorPath] on [global::ExpansionGoldenCrossAssembly.AssemblyA.AuditStamp] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.ActorPath);
             return size;
         }

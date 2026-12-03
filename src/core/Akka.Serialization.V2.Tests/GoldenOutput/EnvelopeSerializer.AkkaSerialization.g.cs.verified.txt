@@ -137,10 +137,9 @@ public sealed partial class EnvelopeSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
+            var size = 2;
             if (message.Destination is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Destination] on [global::MarkedUnionGolden.AssemblyB.Envelope] is null but is not declared nullable. Declare it MarkedUnionGolden.AssemblyA.IDestination? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             var destinationSize = SizeOfUnion_IDestination(message.Destination);
             if (destinationSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
@@ -190,10 +189,9 @@ public sealed partial class EnvelopeSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
+            var size = 2;
             if (message.Cluster is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Cluster] on [global::MarkedUnionGolden.AssemblyB.TechDestination] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.Cluster);
             return size;
         }
@@ -237,10 +235,9 @@ public sealed partial class EnvelopeSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
+            var size = 2;
             if (message.Host is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Host] on [global::MarkedUnionGolden.AssemblyA.CommsDestination] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.Host);
             return size;
         }
