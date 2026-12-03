@@ -185,11 +185,9 @@ public abstract class AkkaSerializer : SerializerV2
             return SerializerV2.UnknownSize;
 
         var manifest = Serialization.ManifestFor(serializer, payload);
+        // 4 = the three-entry map header plus the one-byte keys 1, 2 and 3
         return checked(
-            SizeOfMapHeader(3) +
-            SizeOfInt32(1) + SizeOfInt32(serializer.Identifier) +
-            SizeOfInt32(2) + SizeOfString(manifest) +
-            SizeOfInt32(3) + SizeOfBinHeader(payloadSize) + payloadSize);
+            4 + SizeOfInt32(serializer.Identifier) + SizeOfString(manifest) + SizeOfBinHeader(payloadSize) + payloadSize);
     }
 
     protected static int SizeOfNil() => MessagePackSizes.SizeOfNil();
