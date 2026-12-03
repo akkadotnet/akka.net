@@ -1880,17 +1880,16 @@ namespace Akka.Remote.Artery
         /// obsolete best-effort control messages are not returned either, since handshake and
         /// acknowledgment timers regenerate them without sustaining an idle restart loop. Publishes
         /// a <see cref="Dropped"/> event, exactly like every other full-queue path in this class, when
-        /// that channel has no room (or is already closed) -- never a silent discard.
+        /// the stream is shut down (or, late, the channel has no room) -- never a silent discard.
         ///
         /// <para>
-        /// The re-offer lands at the channel's TAIL, behind everything enqueued while the handshake
-        /// gated this element -- <see cref="System.Threading.Channels.Channel{T}"/> has no head-insert
-        /// operation. See <see cref="IOutboundContext.ReturnUndelivered"/>'s ordering remarks for what
-        /// that means for an unwrapped <c>DaemonMsgCreate</c>.
+        /// The element goes back in front of everything in the stream's channel, via the stream's
+        /// carry-over slot (see <see cref="Association.TryCarryOver"/>). If a newer materialization
+        /// has already started, it goes to the channel's tail instead, late and possibly out of order.
         /// </para>
         /// </summary>
         private void ReturnUndeliveredOutboundElement(
-            Address remoteAddress, Association association, ArteryStreamId streamId, IOutboundEnvelope envelope, int lane = 0)
+            Address remoteAddress, Association association, ArteryStreamId streamId, IOutboundEnvelope envelope, int carryGeneration, int lane = 0)
         {
             // On the CONTROL stream, SystemMessageDeliveryStage sits UPSTREAM of
             // OutboundHandshakeStage (see MaterializeControlOutbound), so a held element can
@@ -1908,12 +1907,15 @@ namespace Akka.Remote.Artery
                 (Association.IsBestEffortControlMessage(envelope.Message) || !association.ShouldSendControl(envelope)))
                 return;
 
-            var requeued = streamId switch
+            // The held envelope is older than everything still in its stream's channel, so it goes back
+            // in front of them, as carried-over envelopes do, not behind them.
+            var slot = streamId switch
             {
-                ArteryStreamId.Control => association.TryEnqueueControl(envelope),
-                ArteryStreamId.Large => association.TryEnqueueLarge(envelope),
-                _ => association.TryEnqueueOutbound(envelope, lane)
+                ArteryStreamId.Control => association.ControlCarrySlot,
+                ArteryStreamId.Large => association.LargeCarrySlot,
+                _ => lane
             };
+            var requeued = association.TryCarryOver(slot, new Queue<IOutboundEnvelope>(new[] { envelope }), carryGeneration);
 
             if (requeued)
             {
@@ -1939,13 +1941,13 @@ namespace Akka.Remote.Artery
             }
 
             _log.Debug(
-                "Outbound Artery {0} queue to [{1}] had no room to return an undelivered {2} held by a stopped " +
-                "handshake-stage materialization; dropping it.",
+                "Outbound Artery {0} stream to [{1}] is shut down, so the undelivered {2} held by a stopped " +
+                "handshake-stage materialization cannot be returned; dropping it.",
                 streamId, remoteAddress, envelope.Message.GetType());
 
             System.EventStream.Publish(new Dropped(
                 envelope.Message,
-                $"Outbound Artery {streamId} queue to [{remoteAddress}] had no room to return an element held by a stopped handshake stage",
+                $"Outbound Artery {streamId} stream to [{remoteAddress}] was shut down before an element held by a stopped handshake stage could be returned",
                 ActorRefs.NoSender,
                 System.DeadLetters));
         }
@@ -1963,9 +1965,10 @@ namespace Akka.Remote.Artery
         /// or, once the transport has drained its queues for shutdown, reports each one as dropped
         /// exactly like that drain does.
         /// </summary>
-        private void CarryOverHeldEnvelopes(Address remoteAddress, Association association, int lane, Queue<IOutboundEnvelope> held)
+        private void CarryOverHeldEnvelopes(
+            Address remoteAddress, Association association, int lane, int carryGeneration, Queue<IOutboundEnvelope> held)
         {
-            if (association.TryCarryOver(lane, held))
+            if (association.TryCarryOver(lane, held, carryGeneration))
                 return;
 
             foreach (var envelope in held)
@@ -1978,9 +1981,13 @@ namespace Akka.Remote.Artery
         /// Carried-over envelopes are taken one per pull, so any not yet taken when this
         /// materialization stops stay carried over.
         /// </summary>
-        private static Source<IOutboundEnvelope, NotUsed> OrdinaryLaneSource(Association association, int lane)
+        private static Source<IOutboundEnvelope, NotUsed> OrdinaryLaneSource(Association association, int lane) =>
+            CarryOverSource(association, lane, association.LaneReader(lane));
+
+        internal static Source<IOutboundEnvelope, NotUsed> CarryOverSource(
+            Association association, int lane, System.Threading.Channels.ChannelReader<IOutboundEnvelope> reader)
         {
-            var channel = ChannelSource.FromReader(association.LaneReader(lane));
+            var channel = ChannelSource.FromReader(reader);
             if (!association.HasCarryOver(lane))
                 return channel;
 
@@ -2206,6 +2213,7 @@ namespace Akka.Remote.Artery
                     // returns to THAT lane's own channel, not whatever lane the loop variable has
                     // reached by the time a materialization actually stops.
                     var lane = i;
+                    var carryGeneration = association.BeginCarryGeneration(lane);
 
                     // A lane-specific context (not the shared outboundContext used for
                     // OutboundTestStage above/below) purely so ReturnUndelivered targets this
@@ -2220,7 +2228,7 @@ namespace Akka.Remote.Artery
                         unsubscribeControl: UnsubscribeControl,
                         quarantine: (address, uid) => Quarantine(address, uid),
                         returnUndelivered: envelope =>
-                            ReturnUndeliveredOutboundElement(remoteAddress, association, ArteryStreamId.Ordinary, envelope, lane));
+                            ReturnUndeliveredOutboundElement(remoteAddress, association, ArteryStreamId.Ordinary, envelope, carryGeneration, lane));
 
                     var handshakeStage = new OutboundHandshakeStage(
                         laneHandshakeContext, _settings.HandshakeRetryInterval, _settings.HandshakeTimeout,
@@ -2230,7 +2238,7 @@ namespace Akka.Remote.Artery
                     var encodeStage = new ArteryBatchEncodeStage(
                         () => System.Serialization, _localUniqueAddress.Uid, OrdinaryEncodeBatchMaxFrames,
                         LaneWriteBatchMaxBytes, _laneEncodeBufferPools![i],
-                        held => CarryOverHeldEnvelopes(remoteAddress, association, lane, held), DefaultAddress);
+                        held => CarryOverHeldEnvelopes(remoteAddress, association, lane, carryGeneration, held), DefaultAddress);
 
                     // RecoverWithRetries sits AFTER WatchTermination -- the ordering is load-bearing:
                     // the termination task (upstream of the recovery) must still observe the lane's
@@ -2453,6 +2461,14 @@ namespace Akka.Remote.Artery
                 _ => association.OutboundReader
             };
 
+            var carrySlot = streamId switch
+            {
+                ArteryStreamId.Control => association.ControlCarrySlot,
+                ArteryStreamId.Large => association.LargeCarrySlot,
+                _ => 0
+            };
+            var carryGeneration = association.BeginCarryGeneration(carrySlot);
+
             var outboundContext = new AssociationRegistryOutboundContext(
                 _registry,
                 _localUniqueAddress,
@@ -2461,7 +2477,7 @@ namespace Akka.Remote.Artery
                 subscribeControl: SubscribeControl,
                 unsubscribeControl: UnsubscribeControl,
                 quarantine: (address, uid) => Quarantine(address, uid),
-                returnUndelivered: envelope => ReturnUndeliveredOutboundElement(remoteAddress, association, streamId, envelope));
+                returnUndelivered: envelope => ReturnUndeliveredOutboundElement(remoteAddress, association, streamId, envelope, carryGeneration));
 
             var handshakeStage = new OutboundHandshakeStage(
                 outboundContext, _settings.HandshakeRetryInterval, _settings.HandshakeTimeout,
@@ -2489,14 +2505,12 @@ namespace Akka.Remote.Artery
                 ? (IGraph<FlowShape<IOutboundEnvelope, ReadOnlySequence<byte>>, NotUsed>)new ArteryBatchEncodeStage(
                     () => System.Serialization, _localUniqueAddress.Uid, OrdinaryEncodeBatchMaxFrames,
                     LaneWriteBatchMaxBytes, _encodeBufferPool,
-                    held => CarryOverHeldEnvelopes(remoteAddress, association, 0, held), DefaultAddress)
+                    held => CarryOverHeldEnvelopes(remoteAddress, association, 0, carryGeneration, held), DefaultAddress)
                 : new ArteryEncodeStage(
                     () => System.Serialization, _localUniqueAddress.Uid, DefaultAddress,
                     isLargeStream ? _largeEncodeBufferPool : _encodeBufferPool);
 
-            var source = streamId == ArteryStreamId.Ordinary
-                ? OrdinaryLaneSource(association, 0)
-                : ChannelSource.FromReader(reader);
+            var source = CarryOverSource(association, carrySlot, reader);
 
             // advanced.test-mode failure injection, ORDINARY/LARGE placement: the
             // OutboundTestStage sits UPSTREAM of the handshake stage (Pekko Association.scala's
@@ -2824,7 +2838,7 @@ namespace Akka.Remote.Artery
                     // configured 1/second (build 131174, attempts 10 -> 230 in 42.7s).
                     var hasUnacknowledgedMessages = association.PrepareControlRestart();
                     association.ResetControlGate();
-                    if (hasUnacknowledgedMessages || association.ControlQueueCount > 0)
+                    if (hasUnacknowledgedMessages || association.ControlQueueCount > 0 || association.HasCarryOver(association.ControlCarrySlot))
                         association.EnsureControlOutboundMaterialized(a => MaterializeControlOutbound(remoteAddress, a, isRestart: a.HasControlEverRestarted));
                 });
 
@@ -2863,7 +2877,7 @@ namespace Akka.Remote.Artery
                     // has actually elapsed, so an on-demand large-message enqueue during the
                     // backoff window cannot re-materialize early and bypass outbound-restart-backoff.
                     association.ResetLargeGate();
-                    if (association.LargeQueueCount > 0)
+                    if (association.LargeQueueCount > 0 || association.HasCarryOver(association.LargeCarrySlot))
                         association.EnsureLargeOutboundMaterialized(a => MaterializeLargeOutbound(remoteAddress, a, isRestart: a.HasLargeEverRestarted));
                 });
 
