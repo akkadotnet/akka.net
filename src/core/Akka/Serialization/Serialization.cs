@@ -655,6 +655,13 @@ namespace Akka.Serialization
             }
         }
 
+        /// <summary>
+        /// Returns the "serializer is missing" hint for <paramref name="serializerId"/>, or an empty string when a
+        /// serializer is registered for that id (in which case a deserialization failure came from the serializer itself).
+        /// </summary>
+        internal string GetMissingSerializerHint(int serializerId)
+            => _serializersById.ContainsKey(serializerId) ? string.Empty : Serializer.GetErrorForSerializerId(serializerId);
+
         internal Serializer GetSerializerById(int serializerId)
         {
             return _serializersById[serializerId];
