@@ -1099,7 +1099,9 @@ public sealed partial class AkkaSerializerGenerator
 
     private static void GenerateSerializeDirect(CodeWriter w, ClosedSet messages, string generatingAssemblyName)
     {
-        w.Line("private void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)");
+        w.Line("protected override bool WritesInlinePayload => true;");
+        w.BlankLine();
+        w.Line("protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)");
         using (w.Block())
         {
             w.Line("switch (obj)");
@@ -1951,9 +1953,9 @@ public sealed partial class AkkaSerializerGenerator
     // member's ordinary inline field map> }. The manifest is the discriminator -- the same
     // serializer-owned manifest the member would carry as a top-level message -- so a value reads
     // identically whether it arrived through union dispatch or ordinary manifest dispatch. Contrast
-    // with an object-typed envelope field's { 1: serializerId, 2: manifest, 3: opaque bytes }: the
-    // union omits the serializer id (every member is owned by this serializer) and inlines the member's
-    // fields directly instead of double-buffering them into a length-prefixed blob.
+    // with an object-typed envelope field's { 1: serializerId, 2: manifest, 4: inline payload } (or
+    // 3: opaque bytes for a non-generated payload serializer): the union omits the serializer id (every
+    // member is owned by this serializer).
     //
     // Write dispatch matches the runtime type EXACTLY (value.GetType() == typeof(Member)) rather
     // than pattern matching, so an undeclared subtype of a declared member fails serialization
