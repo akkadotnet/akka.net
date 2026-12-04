@@ -1116,7 +1116,8 @@ public sealed partial class AkkaSerializerGenerator
     /// <see cref="GetAnnotatedTypeName"/>, except for a union or an included closed generic: those are
     /// identified by (and share generated helpers under) their unannotated name, so
     /// <c>IEvt&lt;string?&gt;</c> and <c>IEvt&lt;string&gt;</c> stay one helper. Their nullable type
-    /// arguments are not carried into generated code (the same CS8620/CS8619 as before, and no duplicate helpers).
+    /// arguments live on <see cref="TypeMapping.AnnotatedTypeName"/> instead, and the emitter bridges to the
+    /// shared helper with a null-forgiving <c>!</c> (no duplicate helpers).
     /// </summary>
     private static string GetMappedTypeName(ITypeSymbol type, TypeMapping mapping)
         => mapping.Kind == FieldKind.Union || (mapping.Kind == FieldKind.Object && mapping.IsGenericConstruction)
@@ -1308,7 +1309,11 @@ public sealed partial class AkkaSerializerGenerator
             // unwrapped and falls through as an unsupported generic type (AKKASG003).
             var optionInner = TryGetOptionInnerType(memberType, knownTypes);
             var fieldType = optionInner ?? memberType;
-            var isNullable = optionInner != null || GetMemberNullableAnnotation(member) == NullableAnnotation.Annotated || IsNullableValueType(memberType);
+            // An unconstrained `T? One` closed over a value type (Box<int>) is plain int, not Nullable<int>:
+            // its annotation stays Annotated but only a reference type can honor it.
+            var isNullable = optionInner != null
+                || (GetMemberNullableAnnotation(member) == NullableAnnotation.Annotated && !memberType.IsValueType)
+                || IsNullableValueType(memberType);
             // A property whose static type is `object` (nullable or not), after generic
             // substitution, is always the envelope-payload boundary: the type alone carries that
             // meaning, with no attribute involved.
@@ -1336,6 +1341,11 @@ public sealed partial class AkkaSerializerGenerator
                 mapping = MapType(fieldType, knownTypes);
                 if (fieldType is INamedTypeSymbol namedFieldType && IsInferredUnionBase(namedFieldType, mapping, knownTypes))
                     mapping = new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(namedFieldType));
+
+                // A union or included generic is named by its unannotated identity (GetMappedTypeName); keep
+                // the annotated text so the call sites can bridge to it.
+                if (mapping.Kind == FieldKind.Union || (mapping.Kind == FieldKind.Object && mapping.IsGenericConstruction))
+                    mapping = mapping.WithAnnotatedTypeName(BridgeName(GetAnnotatedTypeName(fieldType), fieldType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
             }
 
             fields.Add(new FieldInfo(
@@ -2221,9 +2231,13 @@ public sealed partial class AkkaSerializerGenerator
             // for a Nullable<TUnion> property.
             TypeMapping? underlyingFallback = null;
             if (!isKeyPosition && TryMapUnionElement(underlyingType, knownTypes, out underlyingFallback) is { } nullableUnion)
-                return nullableUnion.AsCollectionElement(plainTypeName, isNullable: true);
+                return nullableUnion.AsCollectionElement(plainTypeName, isNullable: true, BridgeName(declaredTypeName, plainTypeName));
 
-            return (underlyingFallback ?? WithFallbackKey(MapTypeCore(underlyingType, knownTypes), underlyingType)).AsCollectionElement(declaredTypeName, isNullable: true);
+            var underlyingMapping = underlyingFallback ?? WithFallbackKey(MapTypeCore(underlyingType, knownTypes), underlyingType);
+            var isGenericStruct = underlyingMapping.Kind == FieldKind.Object && underlyingMapping.IsGenericConstruction;
+            return underlyingMapping.AsCollectionElement(
+                isGenericStruct ? plainTypeName : declaredTypeName, isNullable: true,
+                isGenericStruct ? BridgeName(declaredTypeName, plainTypeName) : string.Empty);
         }
 
         var isNullable = type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated;
@@ -2256,12 +2270,19 @@ public sealed partial class AkkaSerializerGenerator
         // a nested collection does not re-map its leaf at every level.
         TypeMapping? fallback = null;
         if (!isKeyPosition && TryMapUnionElement(type, knownTypes, out fallback) is { } union)
-            return union.AsCollectionElement(plainTypeName, isNullable);
+            return union.AsCollectionElement(plainTypeName, isNullable, BridgeName(declaredTypeName, plainTypeName));
 
         fallback ??= WithFallbackKey(MapTypeCore(type, knownTypes), type);
+        var isGenericConstruction = fallback.Value.Kind == FieldKind.Object && fallback.Value.IsGenericConstruction;
         return fallback.Value.AsCollectionElement(
-            fallback.Value.Kind == FieldKind.Object && fallback.Value.IsGenericConstruction ? plainTypeName : declaredTypeName, isNullable);
+            isGenericConstruction ? plainTypeName : declaredTypeName, isNullable,
+            isGenericConstruction ? BridgeName(declaredTypeName, plainTypeName) : string.Empty);
     }
+
+    // The annotated name of a type whose generated helpers are shared by its unannotated name, or empty when
+    // the two are the same text (see TypeMapping.AnnotatedTypeName).
+    private static string BridgeName(string annotatedTypeName, string plainTypeName)
+        => string.Equals(annotatedTypeName, plainTypeName, StringComparison.Ordinal) ? string.Empty : annotatedTypeName;
 
     /// <summary>
     /// The <see cref="FieldKind.Union"/> mapping for <paramref name="type"/> when it is a union at
