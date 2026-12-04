@@ -93,8 +93,9 @@ public sealed partial class AkkaSerializerGenerator
             {
                 // A union (a field's own type, or a collection element or dictionary value) whose
                 // static type is not a named type has a default key with a null MetadataName; there
-                // is no hierarchy to walk for it.
-                foreach (var site in field.EnumerateUnionSites())
+                // is no hierarchy to walk for it. A position a message formatter default claims is
+                // written by that formatter, so it has no hierarchy to walk either.
+                foreach (var site in EnumerateUnformattedUnionSites(field, message.Formatters))
                 {
                     if (!site.Members.IsEmpty || string.IsNullOrEmpty(site.Key.MetadataName))
                         continue;
@@ -158,7 +159,7 @@ public sealed partial class AkkaSerializerGenerator
         {
             foreach (var field in message.Fields)
             {
-                foreach (var nested in EnumerateNestedValueMappings(field.Mapping))
+                foreach (var nested in EnumerateNestedValueMappings(field.Mapping, message.Formatters))
                 {
                     if (unsealed.Contains(nested.Key))
                         used.Add(nested.Key);
@@ -195,14 +196,55 @@ public sealed partial class AkkaSerializerGenerator
     /// depth. Each one is written as that class's own fields, so a subclass value in any of these
     /// positions would lose its own fields (AKKASG052).
     /// </summary>
-    internal static IEnumerable<TypeMapping> EnumerateNestedValueMappings(TypeMapping mapping)
+    internal static IEnumerable<TypeMapping> EnumerateNestedValueMappings(TypeMapping mapping, ImmutableArray<FormatterInfo> messageFormatters = default)
     {
+        if (FindFormatter(mapping, messageFormatters) != null)
+            yield break;
+
         if (mapping.Kind == FieldKind.Object && !mapping.IsValueType)
             yield return mapping;
 
         foreach (var argument in mapping.TypeArguments)
         {
-            foreach (var nested in EnumerateNestedValueMappings(argument))
+            foreach (var nested in EnumerateNestedValueMappings(argument, messageFormatters))
+                yield return nested;
+        }
+    }
+
+    /// <summary>
+    /// <see cref="FieldInfo.EnumerateUnionSites"/>, minus every position a formatter claims (a message
+    /// formatter default, or a serializer registration when <paramref name="serializerFormatters"/> is
+    /// given): the formatter writes that position, so it is not a union.
+    /// </summary>
+    private static IEnumerable<UnionSite> EnumerateUnformattedUnionSites(
+        FieldInfo field, ImmutableArray<FormatterInfo> messageFormatters, Dictionary<TypeKey, FormatterInfo>? serializerFormatters = null)
+    {
+        if (messageFormatters.IsDefaultOrEmpty && (serializerFormatters == null || serializerFormatters.Count == 0))
+            return field.EnumerateUnionSites();
+
+        if (FindFormatter(field.Mapping, messageFormatters, serializerFormatters) != null)
+            return Enumerable.Empty<UnionSite>();
+
+        return field.Mapping.Kind == FieldKind.Union
+            ? field.EnumerateUnionSites()
+            : EnumerateUnformattedElementUnionSites(field.Mapping, messageFormatters, serializerFormatters);
+    }
+
+    private static IEnumerable<UnionSite> EnumerateUnformattedElementUnionSites(
+        TypeMapping mapping, ImmutableArray<FormatterInfo> messageFormatters, Dictionary<TypeKey, FormatterInfo>? serializerFormatters)
+    {
+        foreach (var argument in mapping.TypeArguments)
+        {
+            if (FindFormatter(argument, messageFormatters, serializerFormatters) != null)
+                continue;
+
+            if (argument.Kind == FieldKind.Union)
+            {
+                yield return new UnionSite(argument.Key, argument.UnionTypeFullName, argument.UnionMembers, argument.IsDiscoveredUnion, argument.IsCSharpUnion);
+                continue;
+            }
+
+            foreach (var nested in EnumerateUnformattedElementUnionSites(argument, messageFormatters, serializerFormatters))
                 yield return nested;
         }
     }
