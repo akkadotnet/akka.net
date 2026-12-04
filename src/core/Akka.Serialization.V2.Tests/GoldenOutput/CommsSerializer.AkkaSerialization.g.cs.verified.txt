@@ -169,10 +169,9 @@ public sealed partial class CommsSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
+            var size = 2;
             if (message.OrderId is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::PrefixExpansionGolden.AssemblyB.OrderCancelled] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.OrderId);
             return size;
         }
@@ -216,15 +215,13 @@ public sealed partial class CommsSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
-            size += SizeOfInt32(1);
+            var size = 3;
             var messageSize = message.Message is null ? SizeOfNil() : SizeOfOrderCancelled_f92c83bfc7963b08(message.Message);
             if (messageSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += messageSize;
             if (message.TraceId is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [TraceId] on [global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyB.OrderCancelled>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(2);
             size += SizeOfString(message.TraceId);
             return size;
         }
@@ -284,15 +281,13 @@ public sealed partial class CommsSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
-            size += SizeOfInt32(1);
+            var size = 3;
             var messageSize = message.Message is null ? SizeOfNil() : SizeOfOrderPlaced_3f74bbb2f9ee3eba(message.Message);
             if (messageSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += messageSize;
             if (message.TraceId is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [TraceId] on [global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyA.OrderPlaced>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(2);
             size += SizeOfString(message.TraceId);
             return size;
         }
@@ -352,10 +347,9 @@ public sealed partial class CommsSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
+            var size = 2;
             if (message.OrderId is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::PrefixExpansionGolden.AssemblyA.OrderPlaced] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.OrderId);
             return size;
         }

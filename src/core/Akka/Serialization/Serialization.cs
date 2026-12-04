@@ -1365,26 +1365,8 @@ namespace Akka.Serialization
             if (IgnoreActorRef.IsIgnoreRefPath(path))
                 return IgnoreActorRef.PathUtf8Length;
 
-            var prefixBytes = Encoding.UTF8.GetByteCount(
-                path.Address is { Host: not null, Port: not null } ? path.Address.ToString() : address.ToString());
-
-            if (path.Depth == 0)
-                return prefixBytes + 1;
-
-            var total = prefixBytes;
-            var p = path;
-            while (p.Depth > 0)
-            {
-                // '/' + element name
-                total += Encoding.UTF8.GetByteCount(p.Name) + 1;
-                p = p.Parent;
-            }
-
-            // '#' + ASCII digits of the uid
-            if (path.Uid != ActorCell.UndefinedUid)
-                total += SpanHacks.Int64SizeInCharacters(path.Uid) + 1;
-
-            return total;
+            var prefixAddress = path.Address is { Host: not null, Port: not null } ? path.Address : address;
+            return prefixAddress.ToStringUtf8Length + path.ElementsWithUidUtf8Length;
         }
 
         internal Serializer GetSerializerById(int serializerId)

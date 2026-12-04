@@ -380,6 +380,17 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         _serializer.SizeHint(optional).Should().Be(_serializer.ToBinary(optional).Length);
         _serializer.SizeHint(optionalNulls).Should().Be(_serializer.ToBinary(optionalNulls).Length);
         _serializer.SizeHint(envelope).Should().Be(_serializer.ToBinary(envelope).Length);
+
+        // a whole-minute offset that is neither whole hours nor positive-hours-only
+        foreach (var offset in new[] { TimeSpan.FromMinutes(345), TimeSpan.FromHours(-5) })
+        {
+            var offsetPrimitive = primitive with { TimestampOffset = new DateTimeOffset(2026, 6, 3, 4, 45, 0, offset) };
+            _serializer.SizeHint(offsetPrimitive).Should().Be(_serializer.ToBinary(offsetPrimitive).Length);
+        }
+
+        // 16 fields, the first count that needs a map16 header, with keys that cross the 1-byte boundaries on both sides of zero
+        var wide = new WideIndexMessage(true, -7, 1.5d, "s", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, true, 99);
+        _serializer.SizeHint(wide).Should().Be(_serializer.ToBinary(wide).Length);
     }
 
     [Fact(DisplayName = "Generated serializer should use manifest dispatch")]
@@ -989,6 +1000,25 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         reader.Consumed.Should().Be(envelopeBytes.Length);
     }
 }
+
+[AkkaSerializable(Manifest = "wide-index-v1")]
+public sealed record WideIndexMessage(
+    [property: AkkaField(-100)] bool A,
+    [property: AkkaField(-40)] int B,
+    [property: AkkaField(-1)] double C,
+    [property: AkkaField(0)] string D,
+    [property: AkkaField(1)] int E1,
+    [property: AkkaField(2)] int E2,
+    [property: AkkaField(3)] int E3,
+    [property: AkkaField(4)] int E4,
+    [property: AkkaField(5)] int E5,
+    [property: AkkaField(6)] int E6,
+    [property: AkkaField(7)] int E7,
+    [property: AkkaField(8)] int E8,
+    [property: AkkaField(9)] int E9,
+    [property: AkkaField(10)] int E10,
+    [property: AkkaField(128)] bool F,
+    [property: AkkaField(300)] long G) : IGeneratedTestProtocol;
 
 public interface IGeneratedTestProtocol
 {

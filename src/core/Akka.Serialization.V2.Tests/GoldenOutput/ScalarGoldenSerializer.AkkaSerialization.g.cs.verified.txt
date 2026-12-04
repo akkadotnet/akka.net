@@ -162,24 +162,14 @@ public sealed partial class ScalarGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(9);
-            size += SizeOfInt32(1);
+            var size = 15;
             size += SizeOfInt64(message.Span.Ticks);
-            size += SizeOfInt32(2);
-            size += SizeOfSingle(message.Single);
-            size += SizeOfInt32(3);
             size += SizeOfInt32((int)message.Int16);
-            size += SizeOfInt32(4);
             size += SizeOfInt32((int)message.Byte);
-            size += SizeOfInt32(5);
             size += SizeOfInt32((int)message.SByte);
-            size += SizeOfInt32(6);
             size += SizeOfInt32((int)message.UInt16);
-            size += SizeOfInt32(7);
             size += SizeOfInt64((long)message.UInt32);
-            size += SizeOfInt32(8);
             size += SizeOfUInt64(message.UInt64);
-            size += SizeOfInt32(9);
             size += SizeOfInt32((int)message.Char);
             return size;
         }
@@ -301,24 +291,15 @@ public sealed partial class ScalarGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(9);
-            size += SizeOfInt32(1);
+            var size = 10;
             size += message.Span is null ? SizeOfNil() : SizeOfInt64(message.Span.Value.Ticks);
-            size += SizeOfInt32(2);
             size += message.Single is null ? SizeOfNil() : SizeOfSingle(message.Single.Value);
-            size += SizeOfInt32(3);
             size += message.Int16 is null ? SizeOfNil() : SizeOfInt32((int)message.Int16.Value);
-            size += SizeOfInt32(4);
             size += message.Byte is null ? SizeOfNil() : SizeOfInt32((int)message.Byte.Value);
-            size += SizeOfInt32(5);
             size += message.SByte is null ? SizeOfNil() : SizeOfInt32((int)message.SByte.Value);
-            size += SizeOfInt32(6);
             size += message.UInt16 is null ? SizeOfNil() : SizeOfInt32((int)message.UInt16.Value);
-            size += SizeOfInt32(7);
             size += message.UInt32 is null ? SizeOfNil() : SizeOfInt64((long)message.UInt32.Value);
-            size += SizeOfInt32(8);
             size += message.UInt64 is null ? SizeOfNil() : SizeOfUInt64(message.UInt64.Value);
-            size += SizeOfInt32(9);
             size += message.Char is null ? SizeOfNil() : SizeOfInt32((int)message.Char.Value);
             return size;
         }
@@ -458,10 +439,9 @@ public sealed partial class ScalarGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(4);
+            var size = 5;
             if (message.Spans is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Spans] on [global::ScalarGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::System.TimeSpan>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             int __size0;
             if (message.Spans is null)
             {
@@ -478,7 +458,6 @@ public sealed partial class ScalarGoldenSerializer
             size += __size0;
             if (message.NullableShorts is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [NullableShorts] on [global::ScalarGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<short?>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(2);
             int __size2;
             if (message.NullableShorts is null)
             {
@@ -495,7 +474,6 @@ public sealed partial class ScalarGoldenSerializer
             size += __size2;
             if (message.ByChar is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [ByChar] on [global::ScalarGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<char, ulong>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(3);
             int __size4;
             if (message.ByChar is null)
             {
@@ -513,7 +491,6 @@ public sealed partial class ScalarGoldenSerializer
             size += __size4;
             if (message.NullableFloatBySpan is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [NullableFloatBySpan] on [global::ScalarGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<global::System.TimeSpan, float?>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(4);
             int __size6;
             if (message.NullableFloatBySpan is null)
             {

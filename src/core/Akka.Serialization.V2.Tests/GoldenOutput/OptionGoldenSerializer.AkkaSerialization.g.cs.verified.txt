@@ -147,10 +147,9 @@ public sealed partial class OptionGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
+            var size = 2;
             if (message.Name is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Name] on [global::OptionGolden.Child] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.Name);
             return size;
         }
@@ -194,17 +193,13 @@ public sealed partial class OptionGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(4);
-            size += SizeOfInt32(1);
+            var size = 5;
             var childSize = !message.Child.HasValue ? SizeOfNil() : SizeOfChild_1a3d25faa911bae1(message.Child.Value);
             if (childSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += childSize;
-            size += SizeOfInt32(2);
             size += !message.Text.HasValue ? SizeOfNil() : SizeOfString(message.Text.Value);
-            size += SizeOfInt32(3);
             size += !message.Number.HasValue ? SizeOfNil() : SizeOfInt32(message.Number.Value);
-            size += SizeOfInt32(4);
             int __size0;
             if (!message.Numbers.HasValue)
             {

@@ -137,17 +137,15 @@ public sealed partial class UnionElementsSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(5);
+            var size = 6;
             if (message.Shape is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Shape] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it UnionElementsGolden.IShape? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             var shapeSize = SizeOfUnion_IShape(message.Shape);
             if (shapeSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += shapeSize;
             if (message.ShapeArray is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [ShapeArray] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it UnionElementsGolden.IShape[]? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(2);
             int __size0;
             if (message.ShapeArray is null)
             {
@@ -165,7 +163,6 @@ public sealed partial class UnionElementsSerializer
                 }
             }
             size += __size0;
-            size += SizeOfInt32(3);
             int __size3;
             if (message.Animals.IsDefault)
             {
@@ -185,7 +182,6 @@ public sealed partial class UnionElementsSerializer
             size += __size3;
             if (message.ShapesByName is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [ShapesByName] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<string, global::UnionElementsGolden.IShape>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(4);
             int __size6;
             if (message.ShapesByName is null)
             {
@@ -206,7 +202,6 @@ public sealed partial class UnionElementsSerializer
             size += __size6;
             if (message.AnimalGroups is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [AnimalGroups] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it System.Collections.Generic.IReadOnlyList<global::System.Collections.Generic.List<global::UnionElementsGolden.Animal>>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(5);
             int __size9;
             if (message.AnimalGroups is null)
             {
@@ -485,9 +480,7 @@ public sealed partial class UnionElementsSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
-            size += SizeOfInt32(1);
-            size += SizeOfDouble(message.Radius);
+            var size = 11;
             return size;
         }
     }
@@ -528,9 +521,7 @@ public sealed partial class UnionElementsSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
-            size += SizeOfInt32(1);
-            size += SizeOfDouble(message.Side);
+            var size = 11;
             return size;
         }
     }
@@ -571,10 +562,9 @@ public sealed partial class UnionElementsSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
+            var size = 2;
             if (message.Name is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Name] on [global::UnionElementsGolden.Dog] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.Name);
             return size;
         }
@@ -618,8 +608,7 @@ public sealed partial class UnionElementsSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
-            size += SizeOfInt32(1);
+            var size = 2;
             size += SizeOfInt32(message.Lives);
             return size;
         }

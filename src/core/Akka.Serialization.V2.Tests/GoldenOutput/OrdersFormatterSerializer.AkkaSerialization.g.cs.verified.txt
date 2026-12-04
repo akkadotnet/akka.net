@@ -230,10 +230,9 @@ public sealed partial class OrdersFormatterSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
+            var size = 2;
             if (message.Id is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::FormatterBackedSample.Order] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.Id);
             return size;
         }
@@ -277,10 +276,9 @@ public sealed partial class OrdersFormatterSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
+            var size = 2;
             if (message.Id is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::FormatterBackedSample.Clash] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.Id);
             return size;
         }
@@ -324,7 +322,7 @@ public sealed partial class OrdersFormatterSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(0);
+            var size = 1;
             return size;
         }
     }

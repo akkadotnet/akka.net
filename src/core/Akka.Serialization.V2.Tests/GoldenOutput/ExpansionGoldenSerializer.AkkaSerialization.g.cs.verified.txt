@@ -202,8 +202,7 @@ public sealed partial class ExpansionGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
-            size += SizeOfInt32(1);
+            var size = 2;
             size += SizeOfInt32(message.Layer);
             return size;
         }
@@ -245,10 +244,9 @@ public sealed partial class ExpansionGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
+            var size = 2;
             if (message.Text is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Text] on [global::ExpansionGolden.Notice] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.Text);
             return size;
         }
@@ -292,15 +290,13 @@ public sealed partial class ExpansionGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
-            size += SizeOfInt32(1);
+            var size = 3;
             var messageSize = message.Message is null ? SizeOfNil() : SizeOfUnion_IComms(message.Message);
             if (messageSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += messageSize;
             if (message.TraceId is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [TraceId] on [global::ExpansionGolden.Envelope<global::ExpansionGolden.IComms>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(2);
             size += SizeOfString(message.TraceId);
             return size;
         }
@@ -360,15 +356,13 @@ public sealed partial class ExpansionGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
-            size += SizeOfInt32(1);
+            var size = 3;
             var messageSize = message.Message is null ? SizeOfNil() : SizeOfNotice_f843c0b53d323017(message.Message);
             if (messageSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += messageSize;
             if (message.TraceId is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [TraceId] on [global::ExpansionGolden.Envelope<global::ExpansionGolden.Notice>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(2);
             size += SizeOfString(message.TraceId);
             return size;
         }
@@ -428,15 +422,13 @@ public sealed partial class ExpansionGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
-            size += SizeOfInt32(1);
+            var size = 3;
             var messageSize = message.Message is null ? SizeOfNil() : SizeOfCassette_4bdc6a9e228a3ee8(message.Message);
             if (messageSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += messageSize;
             if (message.TraceId is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [TraceId] on [global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(2);
             size += SizeOfString(message.TraceId);
             return size;
         }
@@ -496,13 +488,11 @@ public sealed partial class ExpansionGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
-            size += SizeOfInt32(1);
+            var size = 3;
             var firstSize = message.First is null ? SizeOfNil() : SizeOfCassette_4bdc6a9e228a3ee8(message.First);
             if (firstSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += firstSize;
-            size += SizeOfInt32(2);
             var secondSize = message.Second is null ? SizeOfNil() : SizeOfEnvelopeCassette_08f82fc0022c9673(message.Second);
             if (secondSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
@@ -569,13 +559,11 @@ public sealed partial class ExpansionGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
-            size += SizeOfInt32(1);
+            var size = 3;
             var firstSize = message.First is null ? SizeOfNil() : SizeOfNotice_f843c0b53d323017(message.First);
             if (firstSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += firstSize;
-            size += SizeOfInt32(2);
             var secondSize = message.Second is null ? SizeOfNil() : SizeOfEnvelopeCassette_08f82fc0022c9673(message.Second);
             if (secondSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;

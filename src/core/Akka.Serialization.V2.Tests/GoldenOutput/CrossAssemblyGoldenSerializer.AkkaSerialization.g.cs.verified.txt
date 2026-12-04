@@ -168,10 +168,9 @@ public sealed partial class CrossAssemblyGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
+            var size = 2;
             if (message.Amount is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Amount] on [global::CrossAssemblyGolden.AssemblyB.Pay] is null but is not declared nullable. Declare it CrossAssemblyGolden.AssemblyA.Money? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             var amountSize = SizeOfMoney_03727203466ac988(message.Amount);
             if (amountSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
@@ -221,10 +220,9 @@ public sealed partial class CrossAssemblyGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
+            var size = 2;
             if (message.Event is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Event] on [global::CrossAssemblyGolden.AssemblyB.OrderNotice] is null but is not declared nullable. Declare it CrossAssemblyGolden.AssemblyA.IOrderEvent? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             var @eventSize = SizeOfUnion_IOrderEvent(message.Event);
             if (@eventSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
@@ -274,10 +272,9 @@ public sealed partial class CrossAssemblyGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
+            var size = 2;
             if (message.Count is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Count] on [global::CrossAssemblyGolden.AssemblyB.Holder] is null but is not declared nullable. Declare it CrossAssemblyGolden.AssemblyA.Wrapper<int>? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             var countSize = SizeOfWrapperInt_caa436395c8a15b6(message.Count);
             if (countSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
@@ -327,12 +324,10 @@ public sealed partial class CrossAssemblyGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
+            var size = 3;
             if (message.Id is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::CrossAssemblyGolden.AssemblyA.Wrapper<int>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.Id);
-            size += SizeOfInt32(2);
             size += SizeOfInt32(message.Payload);
             return size;
         }
@@ -386,8 +381,7 @@ public sealed partial class CrossAssemblyGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
-            size += SizeOfInt32(1);
+            var size = 2;
             size += SizeOfInt64(message.Cents);
             return size;
         }
@@ -429,10 +423,9 @@ public sealed partial class CrossAssemblyGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
+            var size = 2;
             if (message.OrderId is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::CrossAssemblyGolden.AssemblyA.Cancelled] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.OrderId);
             return size;
         }
@@ -476,10 +469,9 @@ public sealed partial class CrossAssemblyGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
+            var size = 2;
             if (message.OrderId is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::CrossAssemblyGolden.AssemblyA.Placed] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-            size += SizeOfInt32(1);
             size += SizeOfString(message.OrderId);
             return size;
         }

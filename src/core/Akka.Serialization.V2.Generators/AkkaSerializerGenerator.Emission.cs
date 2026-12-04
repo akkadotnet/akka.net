@@ -1489,7 +1489,12 @@ public sealed partial class AkkaSerializerGenerator
             w.Line("checked");
             using (w.Block())
             {
-                w.Raw("var size = SizeOfMapHeader(").Number(message.Fields.Length).Line(");");
+                // The map header, every field-index key and every fixed-width field are known at generation
+                // time, so they fold into one constant instead of a helper call apiece.
+                var fixedSize = MapHeaderSize(message.Fields.Length);
+                foreach (var field in message.Fields)
+                    fixedSize += IntSize(field.Index) + (FixedValueSize(field) ?? 0);
+                w.Raw("var size = ").Number(fixedSize).Line(";");
                 var alloc = new NameAlloc();
                 foreach (var field in message.Fields)
                     GenerateSizeField(w, unionHelpers, message, field, alloc);
@@ -1500,12 +1505,41 @@ public sealed partial class AkkaSerializerGenerator
         w.BlankLine();
     }
 
+    // Mirrors MessagePackSizes.SizeOfMapHeader.
+    private static int MapHeaderSize(int count) => count <= 15 ? 1 : count <= ushort.MaxValue ? 3 : 5;
+
+    // Mirrors MessagePackSizes.SizeOfInt32 (MessagePack's own int encoding), including the negative field indexes AkkaField allows.
+    private static int IntSize(int value) => value >= 0
+        ? (value <= 127 ? 1 : value <= byte.MaxValue ? 2 : value <= ushort.MaxValue ? 3 : 5)
+        : (value >= -32 ? 1 : value >= sbyte.MinValue ? 2 : value >= short.MinValue ? 3 : 5);
+
+    /// <summary>
+    /// The encoded size of a field whose size never depends on its value (never null, no variable-width
+    /// encoding), or null when it has to be computed at runtime. Mirrors MessagePackSizes.
+    /// </summary>
+    private static int? FixedValueSize(FieldInfo field)
+    {
+        if (field.IsOption || field.IsNullable || IsNullableValueField(field))
+            return null;
+
+        return field.Mapping.Kind switch
+        {
+            FieldKind.Boolean => 1,
+            FieldKind.Double => 9,
+            FieldKind.Single => 5,
+            FieldKind.Guid => 18, // bin8 header + 16 bytes
+            _ => null
+        };
+    }
+
     private static void GenerateSizeField(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, MessageInfo message, FieldInfo field, NameAlloc alloc)
     {
         var value = ValueExpr.GeneratorOwned("message").Member(field.Name);
         EmitRejectNull(w, message, field, value);
         var localName = Local.ForField(field.Name).WithSuffix("Size");
-        w.Raw("size += SizeOfInt32(").Number(field.Index).Line(");");
+        // The key size and any fixed-width value are already part of the constant the method starts from.
+        if (FixedValueSize(field) is not null)
+            return;
         if (field.IsOption)
         {
             GenerateSizeOptionField(w, unionHelpers, field, value, localName, alloc);
