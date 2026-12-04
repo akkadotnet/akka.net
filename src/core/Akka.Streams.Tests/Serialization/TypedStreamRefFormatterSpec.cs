@@ -3,6 +3,7 @@
 #nullable enable
 using System;
 using System.Buffers;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Runtime.Serialization;
 using System.Threading.Tasks;
@@ -95,12 +96,12 @@ public sealed class TypedStreamRefFormatterSpec : AkkaSpec
     {
         var serializer = new TypedRefSerializer((ExtendedActorSystem)Sys);
         var offer = new TypedRefOffer(new SourceRefImpl<TypedRefOrder>(TestActor), new SinkRefImpl<TypedRefOrder>(TestActor),
-            present ? new SourceRefImpl<int>(TestActor) : null);
+            present ? new SourceRefImpl<int>(TestActor) : null, [new SinkRefImpl<TypedRefOrder>(TestActor)]);
 
         var bytes = serializer.ToBinary(offer);
         var reader = new MessagePackReader(bytes);
         var actorPath = AkkaSerialization.SerializedActorPath(TestActor);
-        Assert.Equal(3, reader.ReadMapHeader());
+        Assert.Equal(6, reader.ReadMapHeader());
         Assert.Equal(1, reader.ReadInt32());
         Assert.Equal(actorPath, reader.ReadString());
         Assert.Equal(2, reader.ReadInt32());
@@ -110,15 +111,36 @@ public sealed class TypedStreamRefFormatterSpec : AkkaSpec
             Assert.Equal(actorPath, reader.ReadString());
         else
             Assert.True(reader.TryReadNil());
+        Assert.Equal(4, reader.ReadInt32());
+        Assert.Equal(1, reader.ReadArrayHeader());
+        Assert.Equal(actorPath, reader.ReadString());
+        Assert.Equal(5, reader.ReadInt32());
+        Assert.True(reader.TryReadNil());
+        Assert.Equal(6, reader.ReadInt32());
+        Assert.True(reader.TryReadNil());
         Assert.True(reader.End);
 
         var decoded = Assert.IsType<TypedRefOffer>(serializer.FromBinary(bytes, serializer.Manifest(offer)));
         Assert.Equal(bytes.Length, serializer.SizeHint(offer));
+
         Assert.Same(TestActor, Assert.IsType<SourceRefImpl<TypedRefOrder>>(decoded.SourceRef).InitialPartnerRef);
+        Assert.Same(TestActor, Assert.IsType<SinkRefImpl<TypedRefOrder>>(Assert.Single(decoded.SinkRefs!)).InitialPartnerRef);
         if (present)
             Assert.Same(TestActor, Assert.IsType<SourceRefImpl<int>>(decoded.OptionalSourceRef).InitialPartnerRef);
         else
             Assert.Null(decoded.OptionalSourceRef);
+    }
+
+    [Fact(DisplayName = "Should_UseTheMessageFormatter_When_ItTargetsTheSameTypeAsTheBuiltInDefault")]
+    public void Should_UseTheMessageFormatter_When_ItTargetsTheSameTypeAsTheBuiltInDefault()
+    {
+        var serializer = new TypedRefSerializer((ExtendedActorSystem)Sys);
+        var offer = new TypedRefExplicitOffer(new SourceRefImpl<TypedRefOrder>(TestActor));
+
+        var reader = new MessagePackReader(serializer.ToBinary(offer));
+        Assert.Equal(1, reader.ReadMapHeader());
+        Assert.Equal(1, reader.ReadInt32());
+        Assert.Equal(42, reader.ReadInt32());
     }
 
     [Fact(DisplayName = "Should_UseTheSerializerFormatter_When_BothScopesRegisterTheSameType")]
@@ -198,13 +220,18 @@ internal interface ITypedRefProtocol
 internal sealed record TypedRefOrder([property: AkkaField(1)] int Number) : ITypedRefProtocol;
 
 [AkkaSerializable(Manifest = "typed-refs")]
-[AkkaMessageFormatter<ISourceRef<TypedRefOrder>, SourceRefFormatter<TypedRefOrder>>]
-[AkkaMessageFormatter<ISinkRef<TypedRefOrder>, SinkRefFormatter<TypedRefOrder>>]
-[AkkaMessageFormatter<ISourceRef<int>, SourceRefFormatter<int>>]
 internal sealed record TypedRefOffer(
     [property: AkkaField(1)] ISourceRef<TypedRefOrder> SourceRef,
     [property: AkkaField(2)] ISinkRef<TypedRefOrder> SinkRef,
-    [property: AkkaField(3)] ISourceRef<int>? OptionalSourceRef = null) : ITypedRefProtocol;
+    [property: AkkaField(3)] ISourceRef<int>? OptionalSourceRef = null,
+    [property: AkkaField(4)] IReadOnlyList<ISinkRef<TypedRefOrder>>? SinkRefs = null,
+    [property: AkkaField(5)] ISourceRef<string>? PlainText = null,
+    [property: AkkaField(6)] ISourceRef<string?>? NullableText = null) : ITypedRefProtocol;
+
+[AkkaSerializable(Manifest = "typed-refs-explicit")]
+[AkkaMessageFormatter<ISourceRef<TypedRefOrder>, MarkerSourceRefFormatter>]
+internal sealed record TypedRefExplicitOffer(
+    [property: AkkaField(1)] ISourceRef<TypedRefOrder> SourceRef) : ITypedRefProtocol;
 
 [AkkaSerializer<ITypedRefProtocol>("typed-refs", 18310)]
 internal sealed partial class TypedRefSerializer : AkkaSerializer
@@ -217,7 +244,6 @@ internal interface ITypedRefOverrideProtocol
 }
 
 [AkkaSerializable(Manifest = "typed-ref-override")]
-[AkkaMessageFormatter<ISourceRef<TypedRefOrder>, SourceRefFormatter<TypedRefOrder>>]
 internal sealed record TypedRefOverrideOffer(
     [property: AkkaField(1)] ISourceRef<TypedRefOrder> SourceRef) : ITypedRefOverrideProtocol;
 
