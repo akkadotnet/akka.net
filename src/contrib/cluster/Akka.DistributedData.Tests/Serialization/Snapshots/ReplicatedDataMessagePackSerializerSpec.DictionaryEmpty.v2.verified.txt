@@ -1,0 +1,12 @@
+﻿case: DictionaryEmpty
+message-type: ORDictionary<String, GCounter>
+manifest: H
+serializer-id: 51
+byte-count: 91
+
+0000  1f 8b 08 00 00 00 00 00  00 03 6b 61 6c 66 6c 63  |..........kalflc|
+0010  6c 62 64 62 3a c0 34 81  79 02 cb 04 d6 09 6c 13  |lbdb:.4.y.....l.|
+0020  98 1a 98 27 30 61 88 32  37 31 b2 30 dd 34 76 cc  |...'0a.271.0.4v.|
+0030  ce 4e d4 73 c9 2c 2e 29  ca 4c 2a 2d 49 4d 71 49  |.N.s.,.).L*-IMqI|
+0040  2c 49 d4 73 77 ce 2f cd  2b 49 2d d2 51 c0 26 cd  |,I.sw./.+I-.Q.&.|
+0050  32 01 00 ec 2f 68 6f 67  00 00 00                 |2.../hog...|

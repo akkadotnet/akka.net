@@ -1,0 +1,10 @@
+﻿case: PNCounterDictionaryEmpty
+message-type: PNCounterDictionary<String>
+manifest: J
+serializer-id: 51
+byte-count: 51
+
+0000  1f 8b 08 00 00 00 00 00  00 03 6b 66 6c 66 6c 63  |..........kflflc|
+0010  6c 62 64 62 3a c0 34 81  79 02 cb 04 d6 09 6c 13  |lbdb:.4.y.....l.|
+0020  98 1a 98 27 30 61 88 32  4f 00 00 cc 24 de e2 2d  |...'0a.2O...$..-|
+0030  00 00 00                                          |...|

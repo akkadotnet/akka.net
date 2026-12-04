@@ -1,0 +1,10 @@
+﻿case: MultiDictionaryEmpty
+message-type: ORMultiValueDictionary<String, String>
+manifest: K
+serializer-id: 51
+byte-count: 56
+
+0000  1f 8b 08 00 00 00 00 00  00 03 6b 65 6c 66 6c 63  |..........kelflc|
+0010  6c 62 64 62 3a c0 34 81  79 02 cb 04 d6 09 6c 13  |lbdb:.4.y.....l.|
+0020  98 1a 98 27 30 61 88 32  83 f9 2c 13 58 0f 01 00  |...'0a.2..,.X...|
+0030  57 94 e9 d3 35 00 00 00                           |W...5...|

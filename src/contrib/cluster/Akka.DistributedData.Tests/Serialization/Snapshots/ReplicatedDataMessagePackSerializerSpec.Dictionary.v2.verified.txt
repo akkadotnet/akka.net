@@ -1,0 +1,17 @@
+﻿case: Dictionary
+message-type: ORDictionary<String, GCounter>
+manifest: H
+serializer-id: 51
+byte-count: 168
+
+0000  1f 8b 08 00 00 00 00 00  00 03 6b 61 6c 66 6c 63  |..........kalflc|
+0010  6c 62 64 62 3a c0 34 81  79 02 cb c4 c5 d9 a9 95  |lbdb:.4.y.......|
+0020  ac 13 d8 26 30 35 4e 65  5c 99 5c 94 52 a2 5b 9e  |...&05Ne\.\.R.[.|
+0030  59 94 ba 3e 39 bf 34 af  24 b5 48 2f b5 22 31 b7  |Y..>9.4.$.H/."1.|
+0040  20 27 f5 2c e7 8f f3 0c  0c 8c 0c 20 20 c8 3c 91  | '.,.......  .<.|
+0050  78 b5 4c 58 2d 63 6e 62  64 61 ba 69 ec 98 9d 9d  |x.LX-cnbda.i....|
+0060  a8 e7 92 59 5c 52 94 99  54 5a 92 9a e2 92 58 92  |...Y\R..TZ....X.|
+0070  a8 e7 ee 0c 31 4e 47 01  9b 34 cb c4 66 46 6e a6  |....1NG..4..fFn.|
+0080  85 6e cc 47 b4 b9 34 b9  64 b9 44 b8 f8 d1 ac 17  |.n.G..4.d.D.....|
+0090  f8 21 2c d0 00 02 0a 42  1c ec 60 47 30 30 00 00  |.!,....B..`G00..|
+00a0  62 d2 6b 3a f6 00 00 00                           |b.k:....|
