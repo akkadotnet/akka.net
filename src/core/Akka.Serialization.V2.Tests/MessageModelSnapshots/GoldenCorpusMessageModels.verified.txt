@@ -19,13 +19,18 @@ Fields:
   [12] MaybeNumbers: kind=List, type=global::System.Collections.Generic.List<int> (nullable: True)
   [13] Matrix: kind=List, type=global::System.Collections.Generic.List<global::System.Collections.Generic.List<int>> (nullable: False)
   [14] History: kind=Dictionary, type=global::System.Collections.Generic.Dictionary<string, global::System.Collections.Generic.List<global::GoldenSample.Reading>> (nullable: False)
-  [15] SparseReadings: kind=List, type=global::System.Collections.Generic.List<global::GoldenSample.Reading> (nullable: False)
+  [15] SparseReadings: kind=List, type=global::System.Collections.Generic.List<global::GoldenSample.Reading?> (nullable: False)
   [16] Track: kind=List, type=global::System.Collections.Generic.List<global::GoldenSample.GeoPoint> (nullable: False)
   [17] SparseTrack: kind=List, type=global::System.Collections.Generic.List<global::GoldenSample.GeoPoint?> (nullable: False)
   [18] SparseCodes: kind=List, type=global::System.Collections.Generic.List<int?> (nullable: False)
-  [19] SparseNames: kind=List, type=global::System.Collections.Generic.List<string> (nullable: False)
+  [19] SparseNames: kind=List, type=global::System.Collections.Generic.List<string?> (nullable: False)
   [20] Jagged: kind=Array, type=int[][] (nullable: False)
   [21] Palette: kind=List, type=global::System.Collections.Generic.List<global::GoldenSample.Color> (nullable: False)
+  [22] NullableSparseNames: kind=List, type=global::System.Collections.Generic.List<string?> (nullable: True)
+  [23] SparseNameArray: kind=ImmutableArray, type=global::System.Collections.Immutable.ImmutableArray<string?> (nullable: False)
+  [24] SparseNameMap: kind=Dictionary, type=global::System.Collections.Generic.Dictionary<string, string?> (nullable: True)
+  [25] OptionalSparseNames: kind=List, type=global::System.Collections.Generic.List<string?> (nullable: True)
+  [26] NullableSparseReadings: kind=List, type=global::System.Collections.Generic.List<global::GoldenSample.Reading?> (nullable: True)
 ConstructionPlan: valid=True
   Arguments:
     Codes <- Codes
@@ -49,6 +54,11 @@ ConstructionPlan: valid=True
     SparseNames <- SparseNames
     Jagged <- Jagged
     Palette <- Palette
+    NullableSparseNames <- NullableSparseNames
+    SparseNameArray <- SparseNameArray
+    SparseNameMap <- SparseNameMap
+    OptionalSparseNames <- OptionalSparseNames
+    NullableSparseReadings <- NullableSparseReadings
 
 ================================================================================
 Type: global::GoldenSample.EnvelopeListMessage

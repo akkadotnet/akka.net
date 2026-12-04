@@ -700,7 +700,7 @@ public sealed partial class GoldenSerializer
     {
         checked
         {
-            var size = 24;
+            var size = 29;
             if (message.Codes is null)
                 throw new global::System.Runtime.Serialization.SerializationException("Field [Codes] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it int[]? if null is a valid value (for example, if older data can contain null here).");
             int __size0;
@@ -989,7 +989,7 @@ public sealed partial class GoldenSerializer
             }
             size += __size37;
             if (message.SparseReadings is null)
-                throw new global::System.Runtime.Serialization.SerializationException("Field [SparseReadings] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::GoldenSample.Reading>? if null is a valid value (for example, if older data can contain null here).");
+                throw new global::System.Runtime.Serialization.SerializationException("Field [SparseReadings] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::GoldenSample.Reading?>? if null is a valid value (for example, if older data can contain null here).");
             int __size42;
             if (message.SparseReadings is null)
             {
@@ -1062,7 +1062,7 @@ public sealed partial class GoldenSerializer
             }
             size += __size51;
             if (message.SparseNames is null)
-                throw new global::System.Runtime.Serialization.SerializationException("Field [SparseNames] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<string>? if null is a valid value (for example, if older data can contain null here).");
+                throw new global::System.Runtime.Serialization.SerializationException("Field [SparseNames] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<string?>? if null is a valid value (for example, if older data can contain null here).");
             int __size53;
             if (message.SparseNames is null)
             {
@@ -1122,13 +1122,96 @@ public sealed partial class GoldenSerializer
                 }
             }
             size += __size59;
+            int __size61;
+            if (message.NullableSparseNames is null)
+            {
+                __size61 = SizeOfNil();
+            }
+            else
+            {
+                __size61 = SizeOfArrayHeader(message.NullableSparseNames.Count);
+                foreach (var __item62 in message.NullableSparseNames)
+                {
+                    __size61 += SizeOfString(__item62);
+                }
+            }
+            size += __size61;
+            int __size63;
+            if (message.SparseNameArray.IsDefault)
+            {
+                __size63 = SizeOfNil();
+            }
+            else
+            {
+                __size63 = SizeOfArrayHeader(message.SparseNameArray.Length);
+                foreach (var __item64 in message.SparseNameArray)
+                {
+                    __size63 += SizeOfString(__item64);
+                }
+            }
+            size += __size63;
+            int __size65;
+            if (message.SparseNameMap is null)
+            {
+                __size65 = SizeOfNil();
+            }
+            else
+            {
+                __size65 = SizeOfMapHeader(message.SparseNameMap.Count);
+                foreach (var __kvp66 in message.SparseNameMap)
+                {
+                    __size65 += SizeOfString(__kvp66.Key);
+                    __size65 += SizeOfString(__kvp66.Value);
+                }
+            }
+            size += __size65;
+            int __size67;
+            if (!message.OptionalSparseNames.HasValue)
+            {
+                __size67 = SizeOfNil();
+            }
+            else
+            {
+                int __size68;
+                if (message.OptionalSparseNames.Value is null)
+                {
+                    __size68 = SizeOfNil();
+                }
+                else
+                {
+                    __size68 = SizeOfArrayHeader(message.OptionalSparseNames.Value.Count);
+                    foreach (var __item69 in message.OptionalSparseNames.Value)
+                    {
+                        __size68 += SizeOfString(__item69);
+                    }
+                }
+                __size67 = __size68;
+            }
+            size += __size67;
+            int __size70;
+            if (message.NullableSparseReadings is null)
+            {
+                __size70 = SizeOfNil();
+            }
+            else
+            {
+                __size70 = SizeOfArrayHeader(message.NullableSparseReadings.Count);
+                foreach (var __item71 in message.NullableSparseReadings)
+                {
+                    var __size72 = __item71 is null ? SizeOfNil() : SizeOfReading_bc591f9c394af069(__item71);
+                    if (__size72 < 0)
+                        return global::Akka.Serialization.SerializerV2.UnknownSize;
+                    __size70 += __size72;
+                }
+            }
+            size += __size70;
             return size;
         }
     }
 
     private void WriteCollectionMessage_c8218f1253c00ea2(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.CollectionMessage message)
     {
-        writer.WriteMapHeader(21);
+        writer.WriteMapHeader(26);
         if (message.Codes is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [Codes] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it int[]? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
@@ -1390,7 +1473,7 @@ public sealed partial class GoldenSerializer
             }
         }
         if (message.SparseReadings is null)
-            throw new global::System.Runtime.Serialization.SerializationException("Field [SparseReadings] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::GoldenSample.Reading>? if null is a valid value (for example, if older data can contain null here).");
+            throw new global::System.Runtime.Serialization.SerializationException("Field [SparseReadings] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::GoldenSample.Reading?>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(15);
         if (message.SparseReadings is null)
         {
@@ -1459,7 +1542,7 @@ public sealed partial class GoldenSerializer
             }
         }
         if (message.SparseNames is null)
-            throw new global::System.Runtime.Serialization.SerializationException("Field [SparseNames] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<string>? if null is a valid value (for example, if older data can contain null here).");
+            throw new global::System.Runtime.Serialization.SerializationException("Field [SparseNames] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<string?>? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(19);
         if (message.SparseNames is null)
         {
@@ -1514,6 +1597,80 @@ public sealed partial class GoldenSerializer
                 writer.Write((int)__item28);
             }
         }
+        writer.Write(22);
+        if (message.NullableSparseNames is null)
+        {
+            writer.WriteNil();
+        }
+        else
+        {
+            writer.WriteArrayHeader(message.NullableSparseNames.Count);
+            foreach (var __item29 in message.NullableSparseNames)
+            {
+                writer.Write(__item29);
+            }
+        }
+        writer.Write(23);
+        if (message.SparseNameArray.IsDefault)
+        {
+            writer.WriteNil();
+        }
+        else
+        {
+            writer.WriteArrayHeader(message.SparseNameArray.Length);
+            foreach (var __item30 in message.SparseNameArray)
+            {
+                writer.Write(__item30);
+            }
+        }
+        writer.Write(24);
+        if (message.SparseNameMap is null)
+        {
+            writer.WriteNil();
+        }
+        else
+        {
+            writer.WriteMapHeader(message.SparseNameMap.Count);
+            foreach (var __kvp31 in message.SparseNameMap)
+            {
+                writer.Write(__kvp31.Key);
+                writer.Write(__kvp31.Value);
+            }
+        }
+        writer.Write(25);
+        if (!message.OptionalSparseNames.HasValue)
+            writer.WriteNil();
+        else
+        {
+            if (message.OptionalSparseNames.Value is null)
+            {
+                writer.WriteNil();
+            }
+            else
+            {
+                writer.WriteArrayHeader(message.OptionalSparseNames.Value.Count);
+                foreach (var __item32 in message.OptionalSparseNames.Value)
+                {
+                    writer.Write(__item32);
+                }
+            }
+        }
+        writer.Write(26);
+        if (message.NullableSparseReadings is null)
+        {
+            writer.WriteNil();
+        }
+        else
+        {
+            writer.WriteArrayHeader(message.NullableSparseReadings.Count);
+            foreach (var __item33 in message.NullableSparseReadings)
+            {
+                if (__item33 is null)
+                    writer.WriteNil();
+                else
+                    WriteReading_bc591f9c394af069(ref writer, __item33);
+            }
+        }
     }
 
     private global::GoldenSample.CollectionMessage ReadCollectionMessage_c8218f1253c00ea2(ref global::MessagePack.MessagePackReader reader)
@@ -1545,7 +1702,7 @@ public sealed partial class GoldenSerializer
         var __hasMatrix = false;
         global::System.Collections.Generic.Dictionary<string, global::System.Collections.Generic.List<global::GoldenSample.Reading>>? history = default;
         var __hasHistory = false;
-        global::System.Collections.Generic.List<global::GoldenSample.Reading>? sparseReadings = default;
+        global::System.Collections.Generic.List<global::GoldenSample.Reading?>? sparseReadings = default;
         var __hasSparseReadings = false;
         global::System.Collections.Generic.List<global::GoldenSample.GeoPoint>? track = default;
         var __hasTrack = false;
@@ -1553,12 +1710,18 @@ public sealed partial class GoldenSerializer
         var __hasSparseTrack = false;
         global::System.Collections.Generic.List<int?>? sparseCodes = default;
         var __hasSparseCodes = false;
-        global::System.Collections.Generic.List<string>? sparseNames = default;
+        global::System.Collections.Generic.List<string?>? sparseNames = default;
         var __hasSparseNames = false;
         int[][]? jagged = default;
         var __hasJagged = false;
         global::System.Collections.Generic.List<global::GoldenSample.Color>? palette = default;
         var __hasPalette = false;
+        global::System.Collections.Generic.List<string?>? nullableSparseNames = null;
+        global::System.Collections.Immutable.ImmutableArray<string?> sparseNameArray = default;
+        var __hasSparseNameArray = false;
+        global::System.Collections.Generic.Dictionary<string, string?>? sparseNameMap = null;
+        global::Akka.Util.Option<global::System.Collections.Generic.List<string?>> optionalSparseNames = default;
+        global::System.Collections.Generic.List<global::GoldenSample.Reading?>? nullableSparseReadings = null;
         for (var __entryIndex = 0; __entryIndex < __fieldCount; __entryIndex++)
         {
             var __fieldId = reader.ReadInt32();
@@ -1883,7 +2046,7 @@ public sealed partial class GoldenSerializer
                     else
                     {
                         var __len68 = reader.ReadArrayHeader();
-                        var __col69 = new global::System.Collections.Generic.List<global::GoldenSample.Reading>(__len68);
+                        var __col69 = new global::System.Collections.Generic.List<global::GoldenSample.Reading?>(__len68);
                         for (var __i70 = 0; __i70 < __len68; __i70++)
                         {
                             global::GoldenSample.Reading? __item71;
@@ -1968,7 +2131,7 @@ public sealed partial class GoldenSerializer
                     else
                     {
                         var __len84 = reader.ReadArrayHeader();
-                        var __col85 = new global::System.Collections.Generic.List<string>(__len84);
+                        var __col85 = new global::System.Collections.Generic.List<string?>(__len84);
                         for (var __i86 = 0; __i86 < __len84; __i86++)
                         {
                             string? __item87;
@@ -2032,6 +2195,109 @@ public sealed partial class GoldenSerializer
                     }
                     __hasPalette = true;
                     break;
+                case 22:
+                    if (reader.TryReadNil())
+                    {
+                        nullableSparseNames = null;
+                    }
+                    else
+                    {
+                        var __len100 = reader.ReadArrayHeader();
+                        var __col101 = new global::System.Collections.Generic.List<string?>(__len100);
+                        for (var __i102 = 0; __i102 < __len100; __i102++)
+                        {
+                            string? __item103;
+                            __item103 = reader.ReadString();
+                            __col101.Add(__item103!);
+                        }
+                        nullableSparseNames = __col101;
+                    }
+                    break;
+                case 23:
+                    if (reader.TryReadNil())
+                    {
+                        sparseNameArray = default;
+                    }
+                    else
+                    {
+                        var __len104 = reader.ReadArrayHeader();
+                        var __col105 = global::System.Collections.Immutable.ImmutableArray.CreateBuilder<string?>(__len104);
+                        for (var __i106 = 0; __i106 < __len104; __i106++)
+                        {
+                            string? __item107;
+                            __item107 = reader.ReadString();
+                            __col105.Add(__item107!);
+                        }
+                        sparseNameArray = __col105.MoveToImmutable();
+                    }
+                    __hasSparseNameArray = true;
+                    break;
+                case 24:
+                    if (reader.TryReadNil())
+                    {
+                        sparseNameMap = null;
+                    }
+                    else
+                    {
+                        var __len108 = reader.ReadMapHeader();
+                        var __col109 = new global::System.Collections.Generic.Dictionary<string, string?>(__len108);
+                        for (var __i110 = 0; __i110 < __len108; __i110++)
+                        {
+                            string? __key111;
+                            __key111 = reader.ReadString();
+                            string? __val112;
+                            __val112 = reader.ReadString();
+                            __col109[__key111!] = __val112!;
+                        }
+                        sparseNameMap = __col109;
+                    }
+                    break;
+                case 25:
+                    if (reader.TryReadNil())
+                        optionalSparseNames = default;
+                    else
+                    {
+                        global::System.Collections.Generic.List<string?>? __option113 = default!;
+                        if (reader.TryReadNil())
+                        {
+                            __option113 = null;
+                        }
+                        else
+                        {
+                            var __len114 = reader.ReadArrayHeader();
+                            var __col115 = new global::System.Collections.Generic.List<string?>(__len114);
+                            for (var __i116 = 0; __i116 < __len114; __i116++)
+                            {
+                                string? __item117;
+                                __item117 = reader.ReadString();
+                                __col115.Add(__item117!);
+                            }
+                            __option113 = __col115;
+                        }
+                        optionalSparseNames = global::Akka.Util.Option<global::System.Collections.Generic.List<string?>>.Create(__option113!);
+                    }
+                    break;
+                case 26:
+                    if (reader.TryReadNil())
+                    {
+                        nullableSparseReadings = null;
+                    }
+                    else
+                    {
+                        var __len118 = reader.ReadArrayHeader();
+                        var __col119 = new global::System.Collections.Generic.List<global::GoldenSample.Reading?>(__len118);
+                        for (var __i120 = 0; __i120 < __len118; __i120++)
+                        {
+                            global::GoldenSample.Reading? __item121;
+                            if (reader.TryReadNil())
+                                __item121 = null;
+                            else
+                                __item121 = ReadReading_bc591f9c394af069(ref reader);
+                            __col119.Add(__item121!);
+                        }
+                        nullableSparseReadings = __col119;
+                    }
+                    break;
                 default:
                     reader.Skip();
                     break;
@@ -2076,7 +2342,9 @@ public sealed partial class GoldenSerializer
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Jagged] with index [20] while deserializing [global::GoldenSample.CollectionMessage].");
         if (!__hasPalette)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Palette] with index [21] while deserializing [global::GoldenSample.CollectionMessage].");
-        return new global::GoldenSample.CollectionMessage(Codes: codes!, Names: names!, Samples: samples!, Ids: ids!, Tags: tags!, ReadingsById: readingsById!, Points: points, Readings: readings!, Labels: labels!, Counters: counters!, MaybeTrack: maybeTrack, MaybeNumbers: maybeNumbers, Matrix: matrix!, History: history!, SparseReadings: sparseReadings!, Track: track!, SparseTrack: sparseTrack!, SparseCodes: sparseCodes!, SparseNames: sparseNames!, Jagged: jagged!, Palette: palette!);
+        if (!__hasSparseNameArray)
+            throw new global::System.Runtime.Serialization.SerializationException("Missing required field [SparseNameArray] with index [23] while deserializing [global::GoldenSample.CollectionMessage].");
+        return new global::GoldenSample.CollectionMessage(Codes: codes!, Names: names!, Samples: samples!, Ids: ids!, Tags: tags!, ReadingsById: readingsById!, Points: points, Readings: readings!, Labels: labels!, Counters: counters!, MaybeTrack: maybeTrack, MaybeNumbers: maybeNumbers, Matrix: matrix!, History: history!, SparseReadings: sparseReadings!, Track: track!, SparseTrack: sparseTrack!, SparseCodes: sparseCodes!, SparseNames: sparseNames!, Jagged: jagged!, Palette: palette!, NullableSparseNames: nullableSparseNames, SparseNameArray: sparseNameArray, SparseNameMap: sparseNameMap, OptionalSparseNames: optionalSparseNames, NullableSparseReadings: nullableSparseReadings);
     }
 
     private int SizeOfUnionMessage_f4c965afe72b140e(global::GoldenSample.UnionMessage message)

@@ -1071,6 +1071,61 @@ public sealed partial class AkkaSerializerGenerator
     private static ITypeSymbol GetMemberType(ISymbol member)
         => member is IFieldSymbol field ? field.Type : ((IPropertySymbol)member).Type;
 
+    private static readonly SymbolDisplayFormat AnnotatedTypeFormat = SymbolDisplayFormat.FullyQualifiedFormat
+        .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+
+    private static readonly SymbolDisplayFormat UnqualifiedGenericsFormat = SymbolDisplayFormat.FullyQualifiedFormat
+        .WithGenericsOptions(SymbolDisplayGenericsOptions.None);
+
+    /// <summary>
+    /// A field's or collection element's type as written in source, keeping nullable annotations on NESTED type arguments
+    /// (<c>List&lt;string?&gt;</c>) so a read local passed to the constructor matches its parameter
+    /// (CS8620 otherwise). The top level carries no <c>?</c> (emission adds it where the field is
+    /// nullable, and it must not be doubled), and neither does a dictionary KEY at any depth:
+    /// <c>Dictionary&lt;string?, T&gt;</c> breaks TKey's notnull constraint (CS8714).
+    /// </summary>
+    private static string GetAnnotatedTypeName(ITypeSymbol type) => RenderAnnotated(type, annotate: false);
+
+    private static string RenderAnnotated(ITypeSymbol type, bool annotate)
+    {
+        var suffix = annotate && type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated ? "?" : string.Empty;
+        switch (type)
+        {
+            case IArrayTypeSymbol { Rank: 1 } array:
+                return RenderAnnotated(array.ElementType, annotate: true) + "[]" + suffix;
+            case INamedTypeSymbol { IsGenericType: true, IsTupleType: false } named
+                when named.ContainingType is null || !named.ContainingType.IsGenericType:
+            {
+                if (named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+                    return RenderAnnotated(named.TypeArguments[0], annotate: true) + "?";
+
+                // The first argument of a two-argument *Dictionary is the key.
+                var hasKey = named.TypeArguments.Length == 2 && named.Name.EndsWith("Dictionary", StringComparison.Ordinal);
+                var arguments = new string[named.TypeArguments.Length];
+                for (var i = 0; i < arguments.Length; i++)
+                    arguments[i] = RenderAnnotated(named.TypeArguments[i], annotate: !(hasKey && i == 0));
+
+                return named.ToDisplayString(UnqualifiedGenericsFormat) + "<" + string.Join(", ", arguments) + ">" + suffix;
+            }
+            default:
+                return type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + suffix;
+        }
+    }
+
+    /// <summary>
+    /// <see cref="GetAnnotatedTypeName"/>, except for a union or an included closed generic: those are
+    /// identified by (and share generated helpers under) their unannotated name, so
+    /// <c>IEvt&lt;string?&gt;</c> and <c>IEvt&lt;string&gt;</c> stay one helper. Their nullable type
+    /// arguments are not carried into generated code (the same CS8620/CS8619 as before, and no duplicate helpers).
+    /// </summary>
+    private static string GetMappedTypeName(ITypeSymbol type, TypeMapping mapping)
+        => mapping.Kind == FieldKind.Union || (mapping.Kind == FieldKind.Object && mapping.IsGenericConstruction)
+            ? type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+            : GetAnnotatedTypeName(type);
+
+    // An option's own type is written out in full (Option<List<string?>>), with its top level kept.
+    private static string GetOptionTypeName(ITypeSymbol optionType) => RenderAnnotated(optionType, annotate: true);
+
     private static NullableAnnotation GetMemberNullableAnnotation(ISymbol member)
         => member is IFieldSymbol field ? field.NullableAnnotation : ((IPropertySymbol)member).NullableAnnotation;
 
@@ -1286,11 +1341,11 @@ public sealed partial class AkkaSerializerGenerator
             fields.Add(new FieldInfo(
                 index,
                 member.Name,
-                fieldType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                GetMappedTypeName(fieldType, mapping),
                 mapping,
                 isNullable,
                 unionMembers: unionMembers,
-                optionTypeFullName: optionInner != null ? memberType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) : string.Empty,
+                optionTypeFullName: optionInner != null ? GetOptionTypeName(memberType) : string.Empty,
                 rejectsNull: optionInner == null
                     && memberType.IsReferenceType
                     && memberType.TypeKind != TypeKind.TypeParameter
@@ -2156,7 +2211,8 @@ public sealed partial class AkkaSerializerGenerator
     /// </summary>
     private static TypeMapping MapCollectionElement(ITypeSymbol type, KnownTypes knownTypes, bool isKeyPosition = false)
     {
-        var declaredTypeName = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        var declaredTypeName = GetAnnotatedTypeName(type);
+        var plainTypeName = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 
         if (TryGetNullableValueType(type, out var underlyingType))
         {
@@ -2165,7 +2221,7 @@ public sealed partial class AkkaSerializerGenerator
             // for a Nullable<TUnion> property.
             TypeMapping? underlyingFallback = null;
             if (!isKeyPosition && TryMapUnionElement(underlyingType, knownTypes, out underlyingFallback) is { } nullableUnion)
-                return nullableUnion.AsCollectionElement(declaredTypeName, isNullable: true);
+                return nullableUnion.AsCollectionElement(plainTypeName, isNullable: true);
 
             return (underlyingFallback ?? WithFallbackKey(MapTypeCore(underlyingType, knownTypes), underlyingType)).AsCollectionElement(declaredTypeName, isNullable: true);
         }
@@ -2200,10 +2256,11 @@ public sealed partial class AkkaSerializerGenerator
         // a nested collection does not re-map its leaf at every level.
         TypeMapping? fallback = null;
         if (!isKeyPosition && TryMapUnionElement(type, knownTypes, out fallback) is { } union)
-            return union.AsCollectionElement(declaredTypeName, isNullable);
+            return union.AsCollectionElement(plainTypeName, isNullable);
 
         fallback ??= WithFallbackKey(MapTypeCore(type, knownTypes), type);
-        return fallback.Value.AsCollectionElement(declaredTypeName, isNullable);
+        return fallback.Value.AsCollectionElement(
+            fallback.Value.Kind == FieldKind.Object && fallback.Value.IsGenericConstruction ? plainTypeName : declaredTypeName, isNullable);
     }
 
     /// <summary>

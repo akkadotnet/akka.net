@@ -198,7 +198,12 @@ public sealed class GeneratorGoldenOutputSpec
             [property: AkkaField(18)] List<int?> SparseCodes,
             [property: AkkaField(19)] List<string?> SparseNames,
             [property: AkkaField(20)] int[][] Jagged,
-            [property: AkkaField(21)] List<Color> Palette) : IProtocol;
+            [property: AkkaField(21)] List<Color> Palette,
+            [property: AkkaField(22)] List<string?>? NullableSparseNames,
+            [property: AkkaField(23)] ImmutableArray<string?> SparseNameArray,
+            [property: AkkaField(24)] Dictionary<string, string?>? SparseNameMap,
+            [property: AkkaField(25)] Akka.Util.Option<List<string?>> OptionalSparseNames,
+            [property: AkkaField(26)] List<Reading?>? NullableSparseReadings) : IProtocol;
 
         // ---- union field (required and nullable) ----
 
@@ -398,10 +403,13 @@ public sealed class GeneratorGoldenOutputSpec
         runResult.Diagnostics.Should().BeEmpty("the golden corpus is designed to be diagnostics-clean");
         runResult.GeneratedTrees.Should().HaveCount(ExpectedHintNames.Length);
 
-        var errors = outputCompilation.GetDiagnostics()
-            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+        // Warnings count too: a nullability mismatch in generated code (CS8619/CS8620) is only a warning here
+        // but breaks a user's build under warnings-as-errors.
+        var problems = outputCompilation.GetDiagnostics()
+            .Where(diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning && diagnostic.Id != "CS1701")
+            .Select(diagnostic => diagnostic.ToString())
             .ToImmutableArray();
-        errors.Should().BeEmpty("the corpus plus the generated serializers must form a valid compilation");
+        problems.Should().BeEmpty("the corpus plus the generated serializers must form a clean compilation");
     }
 
     private static GeneratorDriverRunResult RunGenerator(out Compilation outputCompilation)

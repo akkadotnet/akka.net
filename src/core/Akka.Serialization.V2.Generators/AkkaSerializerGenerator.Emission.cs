@@ -2631,6 +2631,15 @@ public sealed partial class AkkaSerializerGenerator
     private static string CollectionCountMember(FieldKind kind) => kind is FieldKind.Array or FieldKind.ImmutableArray ? "Length" : "Count";
 
     /// <summary>
+    /// The element's type as a type ARGUMENT or array element: <see cref="TypeMapping.DeclaredTypeName"/>
+    /// carries no top-level <c>?</c>, so a nullable-annotated reference element (<c>string?</c>) gets
+    /// it back here, keeping <c>new List&lt;string?&gt;</c> assignable to a <c>List&lt;string?&gt;</c>
+    /// local without a nullability mismatch (CS8619/CS8620). A dictionary KEY never gets it (CS8714).
+    /// </summary>
+    private static string ElementTypeText(TypeMapping mapping, bool isKey = false)
+        => !isKey && mapping.IsNullable && ElementIsReference(mapping) ? mapping.DeclaredTypeName + "?" : mapping.DeclaredTypeName;
+
+    /// <summary>
     /// Whether a value of this element mapping is stored as a reference in its strongly-typed collection
     /// slot. Reference elements are declared as nullable read temporaries and stored with the
     /// null-forgiving operator (a runtime no-op) so the generated code stays warning-clean under
@@ -2724,8 +2733,8 @@ public sealed partial class AkkaSerializerGenerator
 
         var typed = alloc.Next("concrete");
         w.Raw("if (").Value(value).Raw(" is ").Raw(concrete)
-            .Type(TypeName.Global(mapping.TypeArguments[0].DeclaredTypeName)).Raw(", ")
-            .Type(TypeName.Global(mapping.TypeArguments[1].DeclaredTypeName)).Raw("> ").Local(typed).Line(")");
+            .Type(TypeName.Global(ElementTypeText(mapping.TypeArguments[0], isKey: true))).Raw(", ")
+            .Type(TypeName.Global(ElementTypeText(mapping.TypeArguments[1]))).Raw("> ").Local(typed).Line(")");
         using (w.Block())
             EmitCollectionForeach(w, typed, alloc, emitEntry, "kvp");
         w.Line("else");
@@ -2749,7 +2758,7 @@ public sealed partial class AkkaSerializerGenerator
         {
             var typed = alloc.Next("concrete");
             w.Raw("if (").Value(value).Raw(" is ").Raw(immutableConcrete)
-                .Type(TypeName.Global(mapping.TypeArguments[0].DeclaredTypeName)).Raw("> ").Local(typed).Line(")");
+                .Type(TypeName.Global(ElementTypeText(mapping.TypeArguments[0]))).Raw("> ").Local(typed).Line(")");
             using (w.Block())
                 EmitCollectionForeach(w, typed, alloc, emitElement);
             w.Line("else");
@@ -2769,7 +2778,7 @@ public sealed partial class AkkaSerializerGenerator
         var collection = alloc.Next("collection");
         var list = alloc.Next("list");
         var array = alloc.Next("array");
-        var elementType = TypeName.Global(mapping.TypeArguments[0].DeclaredTypeName);
+        var elementType = TypeName.Global(ElementTypeText(mapping.TypeArguments[0]));
 
         // Evaluate the traversal source once, where the original foreach evaluated it. The header's
         // Count read stays before this capture, including for properties with observable getters.
@@ -2960,7 +2969,7 @@ public sealed partial class AkkaSerializerGenerator
                 var keyVar = alloc.Next("key");
                 var valVar = alloc.Next("val");
                 w.Raw("var ").Local(length).Line(" = reader.ReadMapHeader();");
-                EmitMapLikeAllocation(w, mapping.Kind, key.DeclaredTypeName, val.DeclaredTypeName, collection, length);
+                EmitMapLikeAllocation(w, mapping.Kind, ElementTypeText(key, isKey: true), ElementTypeText(val), collection, length);
                 w.Raw("for (var ").Local(index).Raw(" = 0; ").Local(index).Raw(" < ").Local(length).Raw("; ").Local(index).Line("++)");
                 using (w.Block())
                 {
@@ -2977,7 +2986,7 @@ public sealed partial class AkkaSerializerGenerator
                 var element = mapping.TypeArguments[0];
                 var itemVar = alloc.Next("item");
                 w.Raw("var ").Local(length).Line(" = reader.ReadArrayHeader();");
-                EmitListLikeAllocation(w, mapping.Kind, element.DeclaredTypeName, collection, length);
+                EmitListLikeAllocation(w, mapping.Kind, ElementTypeText(element), collection, length);
                 w.Raw("for (var ").Local(index).Raw(" = 0; ").Local(index).Raw(" < ").Local(length).Raw("; ").Local(index).Line("++)");
                 using (w.Block())
                 {
@@ -3120,6 +3129,9 @@ public sealed partial class AkkaSerializerGenerator
             suffix += "[]";
         }
 
+        // A nullable-annotated array element ("string?[]?") ends in '?' and so peels no pairs above: the
+        // allocation is then "new string?[]?[len]", which C# accepts (the '?' on an array type is
+        // annotation only) and which allocates the same string?[][] as the unannotated form.
         w.Raw("new ").Type(TypeName.Global(core)).Raw("[").Local(lengthVar).Raw("]").Raw(suffix);
     }
 
