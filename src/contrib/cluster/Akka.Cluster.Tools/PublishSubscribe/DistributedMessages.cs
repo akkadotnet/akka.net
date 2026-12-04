@@ -10,6 +10,8 @@ using Akka.Actor;
 using Akka.Event;
 using System.Collections.Immutable;
 using System.Linq;
+using Akka.Cluster.Tools.PublishSubscribe.Serialization;
+using Akka.Serialization.V2;
 
 namespace Akka.Cluster.Tools.PublishSubscribe
 {
@@ -353,19 +355,23 @@ namespace Akka.Cluster.Tools.PublishSubscribe
     /// Publishes a message to subscribers of a topic.
     /// </summary>
     [Serializable]
-    public sealed class Publish : IDistributedPubSubMessage, IEquatable<Publish>, IWrappedMessage
+    [AkkaSerializable(Manifest = DistributedPubSubMessageSerializer.PublishManifest)]
+    public sealed class Publish : IDistributedPubSubMessage, IEquatable<Publish>, IWrappedMessage, IDistributedPubSubWireMessage
     {
         /// <summary>
         /// Topic to which the message is published.
         /// </summary>
+        [AkkaField(1)]
         public string Topic { get; }
         /// <summary>
         /// Message delivered to topic subscribers.
         /// </summary>
+        [AkkaField(3)]
         public object Message { get; }
         /// <summary>
         /// Whether to route the publication separately within each subscriber group instead of to ordinary topic subscribers.
         /// </summary>
+        [AkkaField(4)]
         public bool SendOneMessageToEachGroup { get; }
 
         /// <summary>
@@ -451,19 +457,23 @@ namespace Akka.Cluster.Tools.PublishSubscribe
     /// Requests delivery to registrations matching the path using the mediator's configured routing logic.
     /// </summary>
     [Serializable]
-    public sealed class Send : IDistributedPubSubMessage, IEquatable<Send>, IWrappedMessage
+    [AkkaSerializable(Manifest = DistributedPubSubMessageSerializer.SendManifest)]
+    public sealed class Send : IDistributedPubSubMessage, IEquatable<Send>, IWrappedMessage, IDistributedPubSubWireMessage
     {
         /// <summary>
         /// Actor path used to select a registered recipient.
         /// </summary>
+        [AkkaField(1)]
         public string Path { get; }
         /// <summary>
         /// Message forwarded to the selected recipient.
         /// </summary>
+        [AkkaField(3)]
         public object Message { get; }
         /// <summary>
         /// Whether to prefer a matching recipient in the same local actor system as the mediator.
         /// </summary>
+        [AkkaField(2)]
         public bool LocalAffinity { get; }
 
         /// <summary>
@@ -518,21 +528,25 @@ namespace Akka.Cluster.Tools.PublishSubscribe
     /// Sends a message to every actor registered at a matching path.
     /// </summary>
     [Serializable]
-    public sealed class SendToAll : IDistributedPubSubMessage, IEquatable<SendToAll>, IWrappedMessage
+    [AkkaSerializable(Manifest = DistributedPubSubMessageSerializer.SendToAllManifest)]
+    public sealed class SendToAll : IDistributedPubSubMessage, IEquatable<SendToAll>, IWrappedMessage, IDistributedPubSubWireMessage
     {
         /// <summary>
         /// Actor path used to select registered recipients.
         /// </summary>
+        [AkkaField(1)]
         public string Path { get; }
 
         /// <summary>
         /// Message forwarded to each matching recipient.
         /// </summary>
+        [AkkaField(3)]
         public object Message { get; }
 
         /// <summary>
         /// Whether to omit matching recipients on the mediator's local cluster node.
         /// </summary>
+        [AkkaField(2)]
         public bool ExcludeSelf { get; }
 
         /// <summary>
