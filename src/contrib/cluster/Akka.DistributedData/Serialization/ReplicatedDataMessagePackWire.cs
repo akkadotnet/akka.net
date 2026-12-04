@@ -5,7 +5,6 @@
 #nullable enable
 using Akka.Actor;
 using Akka.Cluster;
-using Akka.Cluster.Serialization;
 using Akka.DistributedData.Internal;
 using Akka.Serialization;
 using Akka.Serialization.V2;
@@ -26,7 +25,7 @@ internal interface IReplicatedDataWireMessage
 [AkkaSerializerFormatter<Flag, FlagFormatter>]
 [AkkaSerializerFormatter<GCounter, GCounterFormatter>]
 [AkkaSerializerFormatter<PNCounter, PNCounterFormatter>]
-[AkkaSerializerFormatter<UniqueAddress, UniqueAddressFormatter>]
+[AkkaSerializerFormatter<UniqueAddress, DDataUniqueAddressFormatter>]
 [AkkaSerializerFormatter<VersionVector, VersionVectorFormatter>]
 internal sealed partial class ReplicatedDataMessagePackCodec : AkkaSerializer
 {
