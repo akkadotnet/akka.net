@@ -58,7 +58,9 @@ public sealed partial class OrdersSerializer
         return checked((int)countingWriter.BytesWritten);
     }
 
-    private void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    protected override bool WritesInlinePayload => true;
+
+    protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
     {
         switch (obj)
         {
@@ -103,6 +105,26 @@ public sealed partial class OrdersSerializer
             }
         }
         return base.Deserialize(bytes, manifest);
+    }
+
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            switch (manifestBytes.Length)
+            {
+                case 9:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "placed-v1"u8))
+                        return ReadOrderPlaced_895260b19dd97303(ref reader);
+                    break;
+                case 12:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "cancelled-v1"u8))
+                        return ReadOrderCancelled_62f3666a0e7cf58b(ref reader);
+                    break;
+            }
+        }
+        return base.DeserializeMessagePack(ref reader, manifest);
     }
 
     public override int SizeHint(object obj)

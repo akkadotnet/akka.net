@@ -1168,18 +1168,30 @@ public sealed record BenchmarkInnerEnvelope(
 var inner = (BenchmarkInnerEnvelope)outer.Inner;
 ```
 
-The wire frame is a 3-entry map: `{1: serializerId, 2: manifest, 3: bytes}`. This is deliberately
-different from a union's `{1: manifest, 2: member fields}` frame. A union member is encoded inline
-at compile time. An envelope payload instead goes through Akka's ordinary serializer lookup at
-runtime. This is the same contract `Akka.Remote`'s `WrappedPayloadSupport` and
-`Akka.Persistence`'s wrapper messages already use for opaque payloads.
+The wire frame is a 3-entry map, and the payload entry has two forms. When the payload's serializer is
+a source-generated serializer that gets the fast manifest read, the payload is written inline: `{1: serializerId, 2: manifest, 4: payload}`,
+where `payload` is the nested message as one MessagePack value, with no length prefix and no copy. A generated
+serializer gets the fast manifest read when its declaration is `sealed`, it has no user
+`Deserialize(ReadOnlySequence<byte>, ReadOnlySequence<byte>)` override, and it has 1 to 128 messages. For any
+other serializer (a generated one that does not qualify, a hand-written `SerializerV2` or a classic
+`Serializer`) the payload is opaque bytes: `{1: serializerId, 2: manifest, 3: bytes}`. Readers always accept
+both forms. This is deliberately different from a
+union's `{1: manifest, 2: member fields}` frame. A union member is encoded inline at compile time. An
+envelope payload instead goes through Akka's ordinary serializer lookup at runtime. The key-3 form is the same
+contract `Akka.Remote`'s `WrappedPayloadSupport` and `Akka.Persistence`'s wrapper messages already use for
+opaque payloads; the inline key-4 form is specific to generated serializers.
+
+Because an inline payload has no length prefix, the reader trusts the payload's own encoding to find where
+it ends. A top-level type backed by an `[AkkaFormatter]` therefore must have its `Read` consume exactly one
+MessagePack value, as its `Write` writes exactly one. Under key 3 a formatter that read too little was bounded
+by the `bin` length; inline, it would leave the outer reader in the wrong place.
 
 That runtime lookup has a real cost. This is why an envelope payload is not the default choice. It
-needs a serializer lookup on every write and read. It needs a staging buffer, since the inner
-payload's byte length must be measured before the outer `bin` field is written. It can also report
-an [`UnknownSize`](xref:Akka.Serialization.SerializerV2) hint, whenever the inner serializer cannot
-report an exact size. Unknown size is transitive. One unknown-size payload makes every enclosing
-serializer's `SizeHint` report unknown too.
+needs a serializer lookup on every write and read. An opaque-bytes payload also needs a staging buffer,
+since the inner payload's byte length must be measured before the outer `bin` field is written; an inline
+payload does not. An envelope can also report an [`UnknownSize`](xref:Akka.Serialization.SerializerV2)
+hint, whenever the inner serializer cannot report an exact size. Unknown size is transitive. One
+unknown-size payload makes every enclosing serializer's `SizeHint` report unknown too.
 
 Envelope payloads legitimately nest a level or two. A delivery message might wrap a user payload
 that is itself enveloped. Unbounded nesting is only reachable when a message type declares itself,

@@ -51,7 +51,9 @@ public sealed partial class OrdersFormatterSerializer
         return checked((int)countingWriter.BytesWritten);
     }
 
-    private void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    protected override bool WritesInlinePayload => true;
+
+    protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
     {
         switch (obj)
         {
@@ -166,6 +168,34 @@ public sealed partial class OrdersFormatterSerializer
         }
         AkkaNoMatch:
         return base.Deserialize(bytes, manifest);
+    }
+
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            switch (manifestBytes.Length)
+            {
+                case 5:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "money"u8))
+                        return ReadMoney_0fbd9521fe820c27(ref reader);
+                    break;
+                case 7:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "ping-v1"u8))
+                        return ReadPing_257698afd827e71b(ref reader);
+                    break;
+                case 8:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "order-v1"u8))
+                        return ReadOrder_de12dc78c35d9409(ref reader);
+                    break;
+                case 11:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "money-clash"u8))
+                        return ReadClash_3c2cca926a7ecc3e(ref reader);
+                    break;
+            }
+        }
+        return base.DeserializeMessagePack(ref reader, manifest);
     }
 
     public override int SizeHint(object obj)

@@ -48,7 +48,9 @@ public sealed partial class FormatterPositionsSerializer
         return checked((int)countingWriter.BytesWritten);
     }
 
-    private void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    protected override bool WritesInlinePayload => true;
+
+    protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
     {
         switch (obj)
         {
@@ -85,6 +87,22 @@ public sealed partial class FormatterPositionsSerializer
             }
         }
         return base.Deserialize(bytes, manifest);
+    }
+
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            switch (manifestBytes.Length)
+            {
+                case 12:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "positions-v1"u8))
+                        return ReadPositions_e67b34a2915bc257(ref reader);
+                    break;
+            }
+        }
+        return base.DeserializeMessagePack(ref reader, manifest);
     }
 
     public override int SizeHint(object obj)

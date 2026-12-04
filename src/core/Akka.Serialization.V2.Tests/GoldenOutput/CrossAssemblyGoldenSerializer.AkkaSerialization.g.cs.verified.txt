@@ -61,7 +61,9 @@ public sealed partial class CrossAssemblyGoldenSerializer
         return checked((int)countingWriter.BytesWritten);
     }
 
-    private void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    protected override bool WritesInlinePayload => true;
+
+    protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
     {
         switch (obj)
         {
@@ -122,6 +124,34 @@ public sealed partial class CrossAssemblyGoldenSerializer
             }
         }
         return base.Deserialize(bytes, manifest);
+    }
+
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            switch (manifestBytes.Length)
+            {
+                case 6:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "pay-v1"u8))
+                        return ReadPay_384df7fd858f6f7f(ref reader);
+                    break;
+                case 9:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "holder-v1"u8))
+                        return ReadHolder_cb3017c4c200fc62(ref reader);
+                    break;
+                case 14:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "wrapper-int-v1"u8))
+                        return ReadWrapperInt_caa436395c8a15b6(ref reader);
+                    break;
+                case 15:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "order-notice-v1"u8))
+                        return ReadOrderNotice_3def97761e06e807(ref reader);
+                    break;
+            }
+        }
+        return base.DeserializeMessagePack(ref reader, manifest);
     }
 
     public override int SizeHint(object obj)

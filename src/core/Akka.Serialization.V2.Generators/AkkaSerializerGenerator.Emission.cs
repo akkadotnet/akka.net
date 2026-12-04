@@ -810,10 +810,16 @@ public sealed partial class AkkaSerializerGenerator
             GenerateManifest(w, resolved.TopLevelMessages, serializer.CompilationAssemblyName);
             GenerateSerialize(w, usedFormatters.IsEmpty && !resolved.ReachableMessages
                 .Any(message => message.Fields.Any(field => ContainsEnvelopePayload(field.Mapping))), resolved.TopLevelMessages);
-            GenerateSerializeDirect(w, resolved.TopLevelMessages, serializer.CompilationAssemblyName);
+            // Inline writing is only on when the read hook is emitted too: a serializer without the hook would
+            // write inline and then read through the slower skip-and-slice fallback.
+            var emitsInlineHooks = serializer.CanGenerateUtf8Deserialize && Utf8Candidates(resolved.TopLevelMessages).Length > 0;
+            GenerateSerializeDirect(w, resolved.TopLevelMessages, serializer.CompilationAssemblyName, emitsInlineHooks);
             GenerateDeserialize(w, resolved.TopLevelMessages);
             if (serializer.CanGenerateUtf8Deserialize)
-                GenerateUtf8Deserialize(w, resolved.TopLevelMessages);
+            {
+                GenerateUtf8Deserialize(w, resolved.TopLevelMessages, inlineRead: false);
+                GenerateUtf8Deserialize(w, resolved.TopLevelMessages, inlineRead: true);
+            }
             GenerateSizeHint(w, resolved.TopLevelMessages);
             GenerateCountingBufferWriter(w);
             GenerateFieldlessHelpers(w, resolved.TopLevelMessages);
@@ -1097,9 +1103,15 @@ public sealed partial class AkkaSerializerGenerator
         w.BlankLine();
     }
 
-    private static void GenerateSerializeDirect(CodeWriter w, ClosedSet messages, string generatingAssemblyName)
+    private static void GenerateSerializeDirect(CodeWriter w, ClosedSet messages, string generatingAssemblyName, bool writesInlinePayload)
     {
-        w.Line("private void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)");
+        if (writesInlinePayload)
+        {
+            w.Line("protected override bool WritesInlinePayload => true;");
+            w.BlankLine();
+        }
+
+        w.Line("protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)");
         using (w.Block())
         {
             w.Line("switch (obj)");
@@ -1269,7 +1281,8 @@ public sealed partial class AkkaSerializerGenerator
     // call than decoding the manifest. Larger closed sets keep string dispatch.
     private const int MaxUtf8Candidates = 128;
 
-    private static void GenerateUtf8Deserialize(CodeWriter w, ClosedSet messages)
+    // The messages whose manifests are matched as UTF-8 bytes; empty when the closed set keeps string dispatch.
+    private static Utf8Candidate[] Utf8Candidates(ClosedSet messages)
     {
         // A malformed UTF-16 literal can replacement-encode to another, valid manifest.
         // Preserve string decoding for every alias in such a group, not just the invalid literal.
@@ -1279,11 +1292,22 @@ public sealed partial class AkkaSerializerGenerator
             .Select(group => new Utf8Candidate(group.Single(), SafeUtf8Manifest(group.Single().Manifest)))
             .Where(candidate => candidate.Bytes.Length != 0)
             .ToArray();
-        if (candidates.Length is 0 or > MaxUtf8Candidates)
+        return candidates.Length is 0 or > MaxUtf8Candidates ? Array.Empty<Utf8Candidate>() : candidates;
+    }
+
+    // inlineRead emits the DeserializeMessagePack hook instead: the same manifest match, but the payload is
+    // parsed straight from the caller's reader (an envelope's inline payload), so there is no reader to build,
+    // no fieldless byte shortcut and no arm selector. Whatever does not match falls back to the base hook.
+    private static void GenerateUtf8Deserialize(CodeWriter w, ClosedSet messages, bool inlineRead)
+    {
+        var candidates = Utf8Candidates(messages);
+        if (candidates.Length == 0)
             return;
 
-        var hasFieldless = candidates.Any(candidate => candidate.Message.IsFieldless);
-        w.Line("public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)");
+        var hasFieldless = !inlineRead && candidates.Any(candidate => candidate.Message.IsFieldless);
+        w.Line(inlineRead
+            ? "protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)"
+            : "public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)");
         using (w.Block())
         {
             w.Line("if (manifest.IsSingleSegment)");
@@ -1296,7 +1320,7 @@ public sealed partial class AkkaSerializerGenerator
                     // payload of [0x80]); the reader is built once afterwards.
                     w.Line("int arm;");
                 }
-                else
+                else if (!inlineRead)
                 {
                     // One reader for every match. A reader per match gives the JIT a separate large struct to zero
                     // in the prologue for each one it inlines, on every call.
@@ -1336,7 +1360,9 @@ public sealed partial class AkkaSerializerGenerator
             // Retain UTF-8 replacement fallback, unknown-manifest errors and segmented-input behavior.
             if (hasFieldless)
                 w.Line("AkkaNoMatch:");
-            w.Line("return base.Deserialize(bytes, manifest);");
+            w.Line(inlineRead
+                ? "return base.DeserializeMessagePack(ref reader, manifest);"
+                : "return base.Deserialize(bytes, manifest);");
         }
         w.BlankLine();
     }
@@ -1953,9 +1979,9 @@ public sealed partial class AkkaSerializerGenerator
     // member's ordinary inline field map> }. The manifest is the discriminator -- the same
     // serializer-owned manifest the member would carry as a top-level message -- so a value reads
     // identically whether it arrived through union dispatch or ordinary manifest dispatch. Contrast
-    // with an object-typed envelope field's { 1: serializerId, 2: manifest, 3: opaque bytes }: the
-    // union omits the serializer id (every member is owned by this serializer) and inlines the member's
-    // fields directly instead of double-buffering them into a length-prefixed blob.
+    // with an object-typed envelope field's { 1: serializerId, 2: manifest, 4: inline payload } (or
+    // 3: opaque bytes for a non-generated payload serializer): the union omits the serializer id (every
+    // member is owned by this serializer).
     //
     // Write dispatch matches the runtime type EXACTLY (value.GetType() == typeof(Member)) rather
     // than pattern matching, so an undeclared subtype of a declared member fails serialization

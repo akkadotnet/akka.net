@@ -1024,6 +1024,12 @@ public interface IGeneratedTestProtocol
 {
 }
 
+[AkkaSerializable(Manifest = "fieldless-test-v1", AllowEmpty = true)]
+public sealed record FieldlessTestMessage() : IGeneratedTestProtocol
+{
+    public static FieldlessTestMessage Instance { get; } = new();
+}
+
 [AkkaSerializer<IGeneratedTestProtocol>("generated-test", 120101)]
 public sealed partial class GeneratedTestSerializer : AkkaSerializer
 {

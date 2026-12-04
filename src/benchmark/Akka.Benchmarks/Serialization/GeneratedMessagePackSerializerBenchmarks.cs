@@ -61,6 +61,9 @@ public class GeneratedMessagePackSerializerBenchmarks
     private BenchmarkReadOnlyList _collectionArray = null!;
     private ArrayBufferWriter<byte> _collectionWriter = null!;
     private PooledPayloadWriter _pooledCollectionWriter = null!;
+    private PooledPayloadWriter _envelopeWriter = null!;
+    private SerializerV2 _envelopeSerializerV2 = null!;
+    private BenchmarkInnerEnvelope _singleLevelEnvelope = null!;
     private OpaqueBufferWriter _opaqueCollectionWriter = null!;
 
     [GlobalSetup]
@@ -139,6 +142,9 @@ public class GeneratedMessagePackSerializerBenchmarks
         _collectionWriter = new ArrayBufferWriter<byte>(4096);
         _pooledCollectionWriter = new PooledPayloadWriter(4096);
         _opaqueCollectionWriter = new OpaqueBufferWriter(_collectionWriter);
+        _envelopeWriter = new PooledPayloadWriter(4096);
+        _envelopeSerializerV2 = (SerializerV2)_envelopeSerializer;
+        _singleLevelEnvelope = new BenchmarkInnerEnvelope("single-generated", _message);
         var listBytes = _collectionSerializer.ToBinary(_collectionList);
         var arrayBytes = _collectionSerializer.ToBinary(_collectionArray);
         if (!listBytes.AsSpan().SequenceEqual(arrayBytes)
@@ -177,6 +183,7 @@ public class GeneratedMessagePackSerializerBenchmarks
     {
         _pooledCollectionWriter.Dispose();
         _arteryShapedWriter.Dispose();
+        _envelopeWriter.Dispose();
         await Task.WhenAll(_generatedSystem.Terminate(), _jsonSystem.Terminate());
     }
 
@@ -323,6 +330,33 @@ public class GeneratedMessagePackSerializerBenchmarks
         return _generatedSystem.Serialization.Serialize(_generatedNestedEnvelope);
     }
 
+    // Artery-style write: a reused PooledPayloadWriter, no result array. The object field forces
+    // one envelope-payload write (single level) or a re-entrant one (outer envelope holding an inner envelope).
+    [Benchmark]
+    public int Envelope_object_field_buffer_write()
+    {
+        _envelopeWriter.Reset();
+        return _envelopeSerializerV2.Serialize(_singleLevelEnvelope, _envelopeWriter);
+    }
+
+    [Benchmark]
+    public int NestedEnvelope_generated_payload_buffer_write()
+    {
+        _envelopeWriter.Reset();
+        return _envelopeSerializerV2.Serialize(_generatedNestedEnvelope, _envelopeWriter);
+    }
+
+    // Read from a ReadOnlySequence through the serializer's Deserialize(ReadOnlySequence<byte>, string) overload, with no
+    // byte[] copy and no serializer-id lookup.
+    [Benchmark]
+    public object NestedEnvelope_generated_payload_sequence_read()
+    {
+        var envelope = (BenchmarkOuterEnvelope)_envelopeSerializerV2.Deserialize(
+            new ReadOnlySequence<byte>(_generatedNestedEnvelopeBytes),
+            _nestedEnvelopeManifest);
+        return ((BenchmarkInnerEnvelope)envelope.Inner).Payload;
+    }
+
     [Benchmark]
     public object NestedEnvelope_generated_payload_deserialize_and_recover()
     {
@@ -420,6 +454,69 @@ public interface IOrderBenchmarkProtocol
 {
 }
 
+/// <summary>
+/// DData-shaped nesting: a chain of object-field envelopes (delta/write wrappers around a user payload),
+/// written into one reused PooledPayloadWriter as the Artery path does, ending in a generated leaf so the whole
+/// chain takes the generated path. Uses only public types so the same file compiles against builds with
+/// different envelope write strategies.
+/// </summary>
+[MemoryDiagnoser]
+[Config(typeof(MicroBenchmarkConfig))]
+public class DDataShapedEnvelopeBenchmarks
+{
+    private ExtendedActorSystem _system = null!;
+    private PooledPayloadWriter _writer = null!;
+    private SerializerV2 _serializer = null!;
+    private BenchmarkOuterEnvelope _chain = null!;
+    private byte[] _chainBytes = null!;
+
+    // Number of object-field envelope messages in the chain (outermost is a BenchmarkOuterEnvelope).
+    [Params(3, 4)]
+    public int Depth { get; set; }
+
+    // Approximate size in bytes of the innermost payload.
+    [Params(100, 1024, 65536)]
+    public int PayloadBytes { get; set; }
+
+    [GlobalSetup]
+    public void Setup()
+    {
+        var setup = ActorSystemSetup.Create(Akka.Serialization.SerializationSetup.Create(system =>
+            ImmutableHashSet.Create(EnvelopeBenchmarkSerializer.CreateSerializerDetails(system))));
+        _system = (ExtendedActorSystem)ActorSystem.Create("ddata-shaped-envelope-bench", setup);
+
+        object payload = new BenchmarkBytesLeaf(new byte[PayloadBytes]);
+        for (var level = 1; level < Depth; level++)
+            payload = new BenchmarkInnerEnvelope($"level-{level}", payload);
+        _chain = new BenchmarkOuterEnvelope("outer", payload);
+
+        _serializer = (SerializerV2)_system.Serialization.FindSerializerFor(_chain);
+        _writer = new PooledPayloadWriter(4096);
+        _chainBytes = _serializer.ToBinary(_chain);
+    }
+
+    [GlobalCleanup]
+    public async Task Cleanup()
+    {
+        _writer.Dispose();
+        await _system.Terminate();
+    }
+
+    [Benchmark]
+    public int DData_shaped_envelope_chain_buffer_write()
+    {
+        _writer.Reset();
+        return _serializer.Serialize(_chain, _writer);
+    }
+
+    // Artery-style read of the same chain from a ReadOnlySequence.
+    [Benchmark]
+    public object DData_shaped_envelope_chain_buffer_read()
+    {
+        return _serializer.Deserialize(new ReadOnlySequence<byte>(_chainBytes), _serializer.Manifest(_chain));
+    }
+}
+
 /// <summary>A ref whose path carries a remote address, so serializing it never takes the local-address branch.</summary>
 public sealed class RemoteLookingActorRef : MinimalActorRef
 {
@@ -476,6 +573,10 @@ public sealed record BenchmarkCollectionReading(
 public sealed record BenchmarkEnvelope(
     [property: AkkaField(0)] string EnvelopeId,
     [property: AkkaField(1)] BenchmarkSerializedPayload Payload) : IEnvelopeBenchmarkProtocol;
+
+[AkkaSerializable(Manifest = "benchmark-bytes-leaf-v1")]
+public sealed record BenchmarkBytesLeaf(
+    [property: AkkaField(0)] byte[] Bytes) : IEnvelopeBenchmarkProtocol;
 
 [AkkaSerializable]
 public sealed record BenchmarkSerializedPayload(
