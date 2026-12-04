@@ -1,15 +1,18 @@
-﻿//-----------------------------------------------------------------------
+//-----------------------------------------------------------------------
 // <copyright file="Messages.cs" company="Akka.NET Project">
 //     Copyright (C) 2009-2022 Lightbend Inc. <http://www.lightbend.com>
 //     Copyright (C) 2013-2025 .NET Foundation <https://github.com/akkadotnet/akka.net>
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable annotations
 using System;
 using System.Collections.Immutable;
 using System.Runtime.Serialization;
+using Akka.DistributedData.Serialization;
 using Akka.Actor;
 using Akka.DistributedData.Internal;
+using Akka.Serialization.V2;
 
 namespace Akka.DistributedData.Durable
 {
@@ -98,8 +101,20 @@ namespace Akka.DistributedData.Durable
         }
     }
 
+    [AkkaSerializable(Manifest = "P")]
     public sealed class DurableDataEnvelope : IReplicatorMessage, IEquatable<DurableDataEnvelope>
     {
+        [AkkaField(1)]
+        internal object WireData => Data;
+
+        [AkkaField(2)]
+        internal PruningEntries WirePruning => new(DataEnvelope.Pruning, PerformedOnly: true);
+
+        internal DurableDataEnvelope(object wireData, PruningEntries wirePruning)
+            : this(new DataEnvelope((IReplicatedData)wireData, wirePruning.Entries))
+        {
+        }
+
         internal DataEnvelope DataEnvelope { get; }
         public IReplicatedData Data => DataEnvelope.Data;
 
