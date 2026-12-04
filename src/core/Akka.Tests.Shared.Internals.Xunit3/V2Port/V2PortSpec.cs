@@ -84,6 +84,14 @@ public abstract class V2PortSpec : AkkaSpec
         _sourceFile = sourceFile;
     }
 
+    /// <param name="system">A system with a stable name for fixtures that serialize address system names.</param>
+    /// <param name="output">Forwarded to <see cref="AkkaSpec"/> so actor system logs reach the test output.</param>
+    /// <param name="sourceFile">Filled in by the compiler with the derived spec's source path. Leave it out.</param>
+    protected V2PortSpec(ActorSystem system, ITestOutputHelper output, [CallerFilePath] string sourceFile = "") : base(system, output)
+    {
+        _sourceFile = sourceFile;
+    }
+
     /// <summary>Builds the legacy serializer.</summary>
     protected abstract Serializer CreateLegacy(ExtendedActorSystem system);
 
