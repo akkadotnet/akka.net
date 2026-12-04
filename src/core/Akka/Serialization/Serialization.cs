@@ -195,6 +195,8 @@ namespace Akka.Serialization
         // Deserialize/GetSerializerById hot path. Registration after startup is not supported.
         private readonly Dictionary<int, SerializerV2> _serializersById = new();
         private readonly Dictionary<string, SerializerV2> _serializersByName = new();
+        // Map exact module instances so an application serializer with the same id or type keeps its format.
+        private readonly Dictionary<SerializerV2, string> _legacySerializerAliases = new(ReferenceEqualityComparer.Instance);
 
         // Aliases/types currently holding a module default, not a HOCON or Setup registration, plus (for an
         // id) which alias registered it as a default - overriding one of these never logs the "serializer
@@ -366,6 +368,10 @@ namespace Akka.Serialization
 
                 if (serializationV2 && built.Takeovers.Count > 0)
                     (takeoverModules ??= new List<LoadedModule>()).Add(built);
+
+                // An explicit configuration binding can select the V2 row even with the switch off.
+                foreach (var takeover in built.Takeovers)
+                    _legacySerializerAliases.Add(takeover.V2.SerializerV2, takeover.Legacy.Alias);
 
                 foreach (var details in built.Details)
                 {
@@ -1388,5 +1394,20 @@ namespace Akka.Serialization
         {
             return AsPublicSerializer(_serializersById[serializerId]);
         }
+
+#nullable enable
+        // Canonical digests and headerless durable records follow the existing wire format even when
+        // a built-in V2 serializer takes over network bindings. Honor replacements of the legacy alias.
+        internal Serializer FindSerializerForLegacyFormat(object? message)
+            => GetLegacyFormatSerializer(FindSerializerV2For(message));
+
+        internal Serializer FindSerializerForTypeInLegacyFormat(Type messageType)
+            => GetLegacyFormatSerializer(FindSerializerV2ForType(messageType));
+
+        private Serializer GetLegacyFormatSerializer(SerializerV2 selected)
+            => AsPublicSerializer(_legacySerializerAliases.TryGetValue(selected, out var alias)
+                ? _serializersByName[alias]
+                : selected);
+#nullable restore
     }
 }
