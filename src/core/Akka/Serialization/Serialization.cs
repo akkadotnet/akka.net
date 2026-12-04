@@ -969,14 +969,19 @@ namespace Akka.Serialization
         private void LogSerializationV2(ExtendedActorSystem system, List<LoadedModule> takeoverModules)
         {
             var takeovers = (takeoverModules ?? Enumerable.Empty<LoadedModule>())
-                .SelectMany(m => m.Takeovers)
-                .OrderBy(t => t.Legacy.Alias, StringComparer.Ordinal)
-                .Select(t =>
+                .SelectMany(m => m.Takeovers.Select(t => (Module: m, Takeover: t)))
+                .OrderBy(x => x.Takeover.Legacy.Alias, StringComparer.Ordinal)
+                .Select(x =>
                 {
-                    var moved = t.Legacy.UseFor.Count(type =>
+                    var t = x.Takeover;
+                    // types the module keeps on the legacy row never take part in the takeover
+                    var candidates = t.Legacy.UseFor.Except(x.Module.KeptOnLegacy).ToList();
+                    var moved = candidates.Count(type =>
                         _serializerMap.TryGetValue(type, out var now) && ReferenceEquals(now, t.V2.SerializerV2));
-                    var kept = t.Legacy.UseFor.Count - moved;
-                    return $"[{t.Legacy.Alias}] -> [{t.V2.Alias}] ({moved} of {t.Legacy.UseFor.Count} bindings" +
+                    var kept = candidates.Count - moved;
+                    var stay = t.Legacy.UseFor.Count - candidates.Count;
+                    return $"[{t.Legacy.Alias}] -> [{t.V2.Alias}] ({moved} of {candidates.Count} bindings" +
+                           (stay > 0 ? $", {stay} stay on legacy" : "") +
                            (kept > 0 ? $", {kept} kept by user configuration)" : ")");
                 })
                 .ToList();

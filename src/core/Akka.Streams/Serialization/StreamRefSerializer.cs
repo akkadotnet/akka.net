@@ -26,13 +26,13 @@ namespace Akka.Streams.Serialization
     {
         private readonly ExtendedActorSystem _system;
 
-        private const string SequencedOnNextManifest = "A";
-        private const string CumulativeDemandManifest = "B";
-        private const string RemoteSinkFailureManifest = "C";
-        private const string RemoteSinkCompletedManifest = "D";
-        private const string SourceRefManifest = "E";
-        private const string SinkRefManifest = "F";
-        private const string OnSubscribeHandshakeManifest = "G";
+        internal const string SequencedOnNextManifest = "A";
+        internal const string CumulativeDemandManifest = "B";
+        internal const string RemoteSinkFailureManifest = "C";
+        internal const string RemoteSinkCompletedManifest = "D";
+        internal const string SourceRefManifest = "E";
+        internal const string SinkRefManifest = "F";
+        internal const string OnSubscribeHandshakeManifest = "G";
 
         public StreamRefSerializer(ExtendedActorSystem system) : base(system)
         {

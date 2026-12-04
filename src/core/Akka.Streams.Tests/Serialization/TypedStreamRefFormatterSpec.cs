@@ -32,16 +32,20 @@ public sealed class TypedStreamRefFormatterSpec : AkkaSpec
     }
 
     [Theory(DisplayName = "Should_TransferAndMaterializeTypedRefs_When_AFormattedOfferCrossesRemoting")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Should_TransferAndMaterializeTypedRefs_When_AFormattedOfferCrossesRemoting(bool artery)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Should_TransferAndMaterializeTypedRefs_When_AFormattedOfferCrossesRemoting(bool artery, bool senderWritesV2)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var sender = CreateRemoteSystem("typed-refs-sender", artery);
+        // with senderWritesV2 the sender has the V2 switch on and the receiver is off, so the stream ref protocol
+        // crosses the wire as V2 one way and legacy the other, in both directions of the transfer below
+        var sender = CreateRemoteSystem("typed-refs-sender", artery, senderWritesV2);
         ActorSystem? receiver = null;
         try
         {
-            receiver = CreateRemoteSystem("typed-refs-receiver", artery);
+            receiver = CreateRemoteSystem("typed-refs-receiver", artery, false);
             var probe = CreateTestProbe(receiver);
             var address = ((ExtendedActorSystem)receiver).Provider.DefaultAddress;
             var destination = await sender.ActorSelection(probe.Ref.Path.ToSerializationFormatWithAddress(address))
@@ -69,6 +73,17 @@ public sealed class TypedStreamRefFormatterSpec : AkkaSpec
             Source.From(returnedOrders).RunWith(received.SinkRef.Sink, receiverMaterializer);
             Assert.Equal(offeredOrders, await receivedFromSource.WaitAsync(OperationTimeout, cancellationToken));
             Assert.Equal(returnedOrders, await receivedAtSink.WaitAsync(OperationTimeout, cancellationToken));
+
+            // protocol messages follow the switch
+            Assert.Equal(senderWritesV2 ? 70 : 30, sender.Serialization.FindSerializerFor(new CumulativeDemand(1)).Identifier);
+
+            // a bare ref told on its own still reaches the other node and streams, with the switch on or off
+            var bareRef = await Source.From(offeredOrders).RunWith(StreamRefs.SourceRef<TypedRefOrder>(), senderMaterializer)
+                .WaitAsync(OperationTimeout, cancellationToken);
+            destination.Tell(bareRef);
+            var receivedBare = await probe.ExpectMsgAsync<ISourceRef<TypedRefOrder>>(OperationTimeout, cancellationToken: cancellationToken);
+            Assert.Equal(offeredOrders, await receivedBare.Source.RunWith(Sink.Seq<TypedRefOrder>(), receiverMaterializer)
+                .WaitAsync(OperationTimeout, cancellationToken));
         }
         finally
         {
@@ -157,11 +172,12 @@ public sealed class TypedStreamRefFormatterSpec : AkkaSpec
         Assert.Same(system.DeadLetters, Assert.IsType<SourceRefImpl<TypedRefOrder>>(received.SourceRef).InitialPartnerRef);
     }
 
-    private static ActorSystem CreateRemoteSystem(string name, bool artery)
+    private static ActorSystem CreateRemoteSystem(string name, bool artery, bool serializationV2)
     {
         var config = ConfigurationFactory.ParseString($$"""
             akka.actor.provider = remote
             akka.actor.serialize-messages = off
+            akka.actor.serialization-v2 = {{(serializationV2 ? "on" : "off")}}
             akka.remote.artery.enabled = {{(artery ? "on" : "off")}}
             akka.remote.artery.canonical.hostname = "127.0.0.1"
             akka.remote.artery.canonical.port = 0
