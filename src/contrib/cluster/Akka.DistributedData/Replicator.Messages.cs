@@ -5,7 +5,6 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-#nullable enable annotations
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
@@ -78,26 +77,31 @@ namespace Akka.DistributedData
     public sealed class Get : ICommand, IEquatable<Get>, IReplicatorMessage
     {
         private readonly IKey _key;
+        private readonly object _request;
 
         [AkkaField(1)]
         internal object WireKey => Key;
 
-        internal Get(object wireKey, IReadConsistency consistency, object? request = null)
-            : this((IKey)wireKey, consistency, request)
+#nullable enable
+        [AkkaField(3)]
+        internal object? WireRequest => _request;
+
+        internal Get(object wireKey, IReadConsistency consistency, object? wireRequest = null)
+            : this((IKey)wireKey, consistency, wireRequest)
         {
         }
+#nullable restore
 
         public IKey Key => _key;
         [AkkaField(2)]
         public IReadConsistency Consistency { get; }
-        [AkkaField(3)]
-        public object? Request { get; }
+        public object Request => _request;
 
-        public Get(IKey key, IReadConsistency consistency, object? request = null)
+        public Get(IKey key, IReadConsistency consistency, object request = null)
         {
             _key = key;
             Consistency = consistency;
-            Request = request;
+            _request = request;
         }
 
         
@@ -184,8 +188,8 @@ namespace Akka.DistributedData
     public sealed class GetSuccess : IGetResponse, IEquatable<GetSuccess>, IReplicatorMessage
     {
         private readonly IReplicatedData _data;
-
         private readonly IKey _key;
+        private readonly object _request;
 
         [AkkaField(1)]
         internal object WireKey => Key;
@@ -193,23 +197,27 @@ namespace Akka.DistributedData
         [AkkaField(3)]
         internal object WireData => Data;
 
-        internal GetSuccess(object wireKey, object? request, object wireData)
-            : this((IKey)wireKey, request, (IReplicatedData)wireData)
+#nullable enable
+        [AkkaField(2)]
+        internal object? WireRequest => _request;
+
+        internal GetSuccess(object wireKey, object? wireRequest, object wireData)
+            : this((IKey)wireKey, wireRequest, (IReplicatedData)wireData)
         {
         }
+#nullable restore
 
         public IKey Key => _key;
-        [AkkaField(2)]
-        public object? Request { get; }
+        public object Request => _request;
         public IReplicatedData Data => _data;
 
         /// <summary>
         /// Reply from <see cref="Get"/>. The data value is retrieved with <see cref="Data"/>.
         /// </summary>
-        public GetSuccess(IKey key, object? request, IReplicatedData data)
+        public GetSuccess(IKey key, object request, IReplicatedData data)
         {
             _key = key;
-            Request = request;
+            _request = request;
             _data = data;
         }
 
@@ -257,24 +265,29 @@ namespace Akka.DistributedData
     public sealed class NotFound : IGetResponse, IEquatable<NotFound>, IReplicatorMessage
     {
         private readonly IKey _key;
+        private readonly object _request;
 
         [AkkaField(1)]
         internal object WireKey => Key;
 
-        internal NotFound(object wireKey, object? request)
-            : this((IKey)wireKey, request)
+#nullable enable
+        [AkkaField(2)]
+        internal object? WireRequest => _request;
+
+        internal NotFound(object wireKey, object? wireRequest)
+            : this((IKey)wireKey, wireRequest)
         {
         }
+#nullable restore
 
         public IKey Key => _key;
 
-        [AkkaField(2)]
-        public object? Request { get; }
+        public object Request => _request;
 
-        public NotFound(IKey key, object? request)
+        public NotFound(IKey key, object request)
         {
             _key = key;
-            Request = request;
+            _request = request;
         }
 
         public bool Equals(NotFound other)
@@ -319,23 +332,28 @@ namespace Akka.DistributedData
     public sealed class GetFailure : IGetResponse, IEquatable<GetFailure>, IReplicatorMessage
     {
         private readonly IKey _key;
+        private readonly object _request;
 
         [AkkaField(1)]
         internal object WireKey => Key;
 
-        internal GetFailure(object wireKey, object? request)
-            : this((IKey)wireKey, request)
+#nullable enable
+        [AkkaField(2)]
+        internal object? WireRequest => _request;
+
+        internal GetFailure(object wireKey, object? wireRequest)
+            : this((IKey)wireKey, wireRequest)
         {
         }
+#nullable restore
 
         public IKey Key => _key;
-        [AkkaField(2)]
-        public object? Request { get; }
+        public object Request => _request;
 
-        public GetFailure(IKey key, object? request)
+        public GetFailure(IKey key, object request)
         {
             _key = key;
-            Request = request;
+            _request = request;
         }
 
         

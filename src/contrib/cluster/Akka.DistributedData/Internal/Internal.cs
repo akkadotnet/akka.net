@@ -5,7 +5,6 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-#nullable enable annotations
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
@@ -101,6 +100,7 @@ namespace Akka.DistributedData.Internal
     /// <summary>
     /// Internal message carrying a replicated-data write to another replicator.
     /// </summary>
+#nullable enable
     [Serializable]
     [AkkaSerializable(Manifest = "I")]
     internal sealed class Write : IReplicatorMessage, IEquatable<Write>, ISendingSystemUid
@@ -134,7 +134,7 @@ namespace Akka.DistributedData.Internal
         }
 
         /// <inheritdoc/>
-        public bool Equals(Write other)
+        public bool Equals(Write? other)
         {
             if (ReferenceEquals(other, null)) return false;
             if (ReferenceEquals(this, other)) return true;
@@ -143,7 +143,7 @@ namespace Akka.DistributedData.Internal
         }
 
         /// <inheritdoc/>
-        public override bool Equals(object obj) => obj is Write write && Equals(write);
+        public override bool Equals(object? obj) => obj is Write write && Equals(write);
 
         /// <inheritdoc/>
         public override int GetHashCode()
@@ -157,6 +157,7 @@ namespace Akka.DistributedData.Internal
         /// <inheritdoc/>
         public override string ToString() => $"Write(key={Key}, envelope={Envelope})";
     }
+#nullable restore
 
     /// <summary>
     /// Internal acknowledgment that a remote replicator accepted a write.
@@ -222,6 +223,7 @@ namespace Akka.DistributedData.Internal
     /// <summary>
     /// Internal request for a replicator to return the current value for a key.
     /// </summary>
+#nullable enable
     [Serializable]
     [AkkaSerializable(Manifest = "K")]
     internal sealed class Read : IReplicatorMessage, IEquatable<Read>, ISendingSystemUid
@@ -248,13 +250,13 @@ namespace Akka.DistributedData.Internal
         }
 
         /// <inheritdoc/>
-        public bool Equals(Read other)
+        public bool Equals(Read? other)
         {
             return other != null && Key == other.Key;
         }
 
         /// <inheritdoc/>
-        public override bool Equals(object obj) => obj is Read read && Equals(read);
+        public override bool Equals(object? obj) => obj is Read read && Equals(read);
 
         /// <inheritdoc/>
         public override int GetHashCode() => Key?.GetHashCode() ?? 0;
@@ -262,10 +264,12 @@ namespace Akka.DistributedData.Internal
         /// <inheritdoc/>
         public override string ToString() => $"Read(key={Key})";
     }
+#nullable restore
 
     /// <summary>
     /// Result of a replicator read, carrying the local data envelope when the key has a local value.
     /// </summary>
+#nullable enable
     [Serializable]
     [AkkaSerializable(Manifest = "L")]
     internal sealed class ReadResult : IReplicatorMessage, IEquatable<ReadResult>, IDeadLetterSuppression
@@ -285,7 +289,7 @@ namespace Akka.DistributedData.Internal
         }
 
         /// <inheritdoc/>
-        public bool Equals(ReadResult other)
+        public bool Equals(ReadResult? other)
         {
             if (ReferenceEquals(other, null)) return false;
             if (ReferenceEquals(this, other)) return true;
@@ -294,7 +298,7 @@ namespace Akka.DistributedData.Internal
         }
 
         /// <inheritdoc/>
-        public override bool Equals(object obj) => obj is ReadResult result && Equals(result);
+        public override bool Equals(object? obj) => obj is ReadResult result && Equals(result);
 
         /// <inheritdoc/>
         public override int GetHashCode() => Envelope?.GetHashCode() ?? 0;
@@ -302,6 +306,7 @@ namespace Akka.DistributedData.Internal
         /// <inheritdoc/>
         public override string ToString() => $"ReadResult(envelope={Envelope})";
     }
+#nullable restore
 
     /// <summary>
     /// Internal message asking a replicator to merge a value observed during a read.

@@ -5,7 +5,6 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-#nullable enable annotations
 using System;
 using System.Collections.Immutable;
 using System.Runtime.Serialization;
