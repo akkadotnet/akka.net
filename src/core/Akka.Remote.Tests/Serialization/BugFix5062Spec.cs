@@ -60,8 +60,26 @@ namespace Akka.Remote.Tests.Serialization
             var o = new object();
             o.Invoking(_ => MessageSerializer.Deserialize((ExtendedActorSystem)Sys, serialized)).Should()
                 .Throw<SerializationException>()
-                .WithMessage($"Failed to deserialize payload object when deserializing {nameof(ActorSelectionMessage)} with payload [SerializerId=13, Manifest=SM] addressed to [{childName}]. {Serializer.GetErrorForSerializerId(13)}")
+                .WithMessage($"Failed to deserialize payload object when deserializing {nameof(ActorSelectionMessage)} with payload [SerializerId=13, Manifest=SM] addressed to [{childName}].")
                 .WithInnerExceptionExactly<NotImplementedException>();
+
+            // serializer 13 is registered here and threw, so the message must not claim it is missing
+            Record.Exception(() => MessageSerializer.Deserialize((ExtendedActorSystem)Sys, serialized))
+                .Message.Should().NotContain("Could not find any internal Akka.NET serializer")
+                .And.NotContain(SerializerErrorCode.ErrorCodes[13].ToString());
+
+            // a system with no serializer registered for id 13 still gets the hint
+            var other = ActorSystem.Create("NoSerializer13", RemoteConfigFactory.Default());
+            try
+            {
+                o.Invoking(_ => MessageSerializer.Deserialize((ExtendedActorSystem)other, serialized)).Should()
+                    .Throw<SerializationException>()
+                    .WithMessage($"Failed to deserialize payload object when deserializing {nameof(ActorSelectionMessage)} with payload [SerializerId=13, Manifest=SM] addressed to [{childName}]. {Serializer.GetErrorForSerializerId(13)}");
+            }
+            finally
+            {
+                Shutdown(other);
+            }
         }
 
         [Fact(DisplayName = "MessageSerializer should throw SerializationException When a serializer returns null")]

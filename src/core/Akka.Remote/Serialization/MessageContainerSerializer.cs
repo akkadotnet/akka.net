@@ -101,7 +101,7 @@ namespace Akka.Remote.Serialization
                 throw new SerializationException(
                     $"Failed to deserialize payload object when deserializing {nameof(ActorSelectionMessage)} with " +
                     $"payload [SerializerId={payload.SerializerId}, Manifest={manifest}] addressed to [" +
-                    $"{string.Join(",", elements.Select(e => e.ToString()))}]. {GetErrorForSerializerId(payload.SerializerId)}", ex);
+                    $"{string.Join(",", elements.Select(e => e.ToString()))}]. {system.Serialization.GetMissingSerializerHint(payload.SerializerId)}".TrimEnd(), ex);
             }
 
             return new ActorSelectionMessage(message, elements);

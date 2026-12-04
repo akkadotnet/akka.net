@@ -1887,7 +1887,7 @@ namespace Akka.Remote
               sm.SerializerId,
               sm.MessageManifest.IsEmpty ? "" : sm.MessageManifest.ToStringUtf8(),
               error.Message,
-              Serializer.GetErrorForSerializerId(sm.SerializerId));
+              Context.System.Serialization.GetMissingSerializerHint(sm.SerializerId));
         }
 
         private void NotReading()
