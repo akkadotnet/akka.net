@@ -654,6 +654,91 @@ public sealed partial class AkkaSerializerGenerator
         return formatters?.ToImmutable() ?? ImmutableArray<FormatterInfo>.Empty;
     }
 
+    /// <summary>
+    /// Appends the built-in <c>SourceRefFormatter&lt;T&gt;</c>/<c>SinkRefFormatter&lt;T&gt;</c> for every closed
+    /// <c>ISourceRef&lt;T&gt;</c>/<c>ISinkRef&lt;T&gt;</c> the message's fields mention (directly, or as a collection
+    /// element, dictionary key or value, or option/nullable position), exactly as if the message carried the matching
+    /// <c>[AkkaMessageFormatter]</c>. They go after the declared message formatters, so a declared formatter for the same
+    /// target wins; a serializer-level registration wins over both (see <see cref="FindFormatter"/>).
+    /// </summary>
+    private static ImmutableArray<FormatterInfo> AddBuiltInStreamRefFormatters(
+        ImmutableArray<FormatterInfo> declared,
+        List<ISymbol> fieldSymbols,
+        KnownTypes knownTypes,
+        Compilation compilation)
+    {
+        if (knownTypes.SourceRefOfT == null && knownTypes.SinkRefOfT == null)
+            return declared;
+
+        ImmutableArray<FormatterInfo>.Builder? builtIn = null;
+        HashSet<TypeKey>? seen = null;
+        foreach (var member in fieldSymbols)
+            CollectBuiltInStreamRefFormatters(GetMemberType(member), knownTypes, compilation, declared, ref seen, ref builtIn);
+
+        if (builtIn == null)
+            return declared;
+
+        return declared.IsDefaultOrEmpty ? builtIn.ToImmutable() : declared.AddRange(builtIn);
+    }
+
+    private static void CollectBuiltInStreamRefFormatters(
+        ITypeSymbol type,
+        KnownTypes knownTypes,
+        Compilation compilation,
+        ImmutableArray<FormatterInfo> declared,
+        ref HashSet<TypeKey>? seen,
+        ref ImmutableArray<FormatterInfo>.Builder? builtIn)
+    {
+        if (type is IArrayTypeSymbol array)
+        {
+            CollectBuiltInStreamRefFormatters(array.ElementType, knownTypes, compilation, declared, ref seen, ref builtIn);
+            return;
+        }
+
+        if (type is not INamedTypeSymbol { IsGenericType: true } named)
+            return;
+
+        var definition = named.OriginalDefinition;
+        var formatterDefinition = SymbolEqualityComparer.Default.Equals(definition, knownTypes.SourceRefOfT)
+            ? knownTypes.SourceRefFormatterOfT
+            : SymbolEqualityComparer.Default.Equals(definition, knownTypes.SinkRefOfT)
+                ? knownTypes.SinkRefFormatterOfT
+                : null;
+
+        if (formatterDefinition != null)
+        {
+            if (!IsFormatterTarget(named))
+                return;
+
+            var targetKey = TypeKey.FromFormatterSymbol(named);
+            if (seen == null)
+            {
+                seen = new HashSet<TypeKey>();
+                if (!declared.IsDefaultOrEmpty)
+                    seen.UnionWith(declared.Select(f => f.TargetTypeKey));
+            }
+
+            if (!seen.Add(targetKey))
+                return;
+
+            var formatter = formatterDefinition.Construct(named.TypeArguments[0]);
+            builtIn ??= ImmutableArray.CreateBuilder<FormatterInfo>();
+            builtIn.Add(new FormatterInfo(
+                targetKey,
+                isTargetValueType: false,
+                TypeKey.FromFormatterSymbol(formatter),
+                formatter.IsAbstract,
+                GetFormatterCtorKind(formatter, knownTypes.ExtendedActorSystem),
+                isTargetSupported: true,
+                IsFormatterTypeNameable(formatter, compilation, compilation.Assembly) && IsFormatterTypeNameable(named, compilation, compilation.Assembly),
+                isMessageDefault: true));
+            return;
+        }
+
+        foreach (var argument in named.TypeArguments)
+            CollectBuiltInStreamRefFormatters(argument, knownTypes, compilation, declared, ref seen, ref builtIn);
+    }
+
     private static bool IsFormatterTarget(ITypeSymbol type) =>
         type is INamedTypeSymbol { TypeKind: not TypeKind.Error, IsUnboundGenericType: false } named
         && !IsNullableValueType(named)
@@ -1359,6 +1444,7 @@ public sealed partial class AkkaSerializerGenerator
             AddInheritedMembersDiagnostic(inheritedMembers, key, declarationDiagnostics);
 
         var constructionPlan = SelectConstructor(symbol, fields, fieldSymbols, compilation);
+        formatters = AddBuiltInStreamRefFormatters(formatters, fieldSymbols, knownTypes, compilation);
 
         return new MessageInfo(
             symbol.Name,
@@ -2439,6 +2525,10 @@ public sealed partial class AkkaSerializerGenerator
             TimeSpan = compilation.GetTypeByMetadataName("System.TimeSpan");
             ActorRef = compilation.GetTypeByMetadataName("Akka.Actor.IActorRef");
             OptionOfT = compilation.GetTypeByMetadataName("Akka.Util.Option`1");
+            SourceRefOfT = compilation.GetTypeByMetadataName("Akka.Streams.ISourceRef`1");
+            SinkRefOfT = compilation.GetTypeByMetadataName("Akka.Streams.ISinkRef`1");
+            SourceRefFormatterOfT = compilation.GetTypeByMetadataName("Akka.Streams.Serialization.SourceRefFormatter`1");
+            SinkRefFormatterOfT = compilation.GetTypeByMetadataName("Akka.Streams.Serialization.SinkRefFormatter`1");
             ListOfT = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1");
             ReadOnlyListOfT = compilation.GetTypeByMetadataName("System.Collections.Generic.IReadOnlyList`1");
             ReadOnlyCollectionOfT = compilation.GetTypeByMetadataName("System.Collections.Generic.IReadOnlyCollection`1");
@@ -2482,6 +2572,16 @@ public sealed partial class AkkaSerializerGenerator
 
         /// <summary><c>Akka.Util.Option&lt;T&gt;</c>; null when the compilation does not reference Akka, which turns option-field support off.</summary>
         public INamedTypeSymbol? OptionOfT { get; }
+
+        /// <summary>
+        /// <c>Akka.Streams.ISourceRef&lt;T&gt;</c>, <c>ISinkRef&lt;T&gt;</c> and their built-in formatters. Each is null when the
+        /// compilation does not reference Akka.Streams (or a version that ships the formatters), which turns the
+        /// built-in stream ref default off.
+        /// </summary>
+        public INamedTypeSymbol? SourceRefOfT { get; }
+        public INamedTypeSymbol? SinkRefOfT { get; }
+        public INamedTypeSymbol? SourceRefFormatterOfT { get; }
+        public INamedTypeSymbol? SinkRefFormatterOfT { get; }
         public INamedTypeSymbol? ListOfT { get; }
         public INamedTypeSymbol? ReadOnlyListOfT { get; }
         public INamedTypeSymbol? ReadOnlyCollectionOfT { get; }

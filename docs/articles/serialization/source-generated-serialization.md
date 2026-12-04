@@ -1428,24 +1428,26 @@ keys and values on that message. An explicit registration for the same target on
 takes precedence. When a serializer embeds a message from another assembly, it can use the
 default declared in that message's schema. Each nested message supplies its own defaults.
 
-Akka.Streams provides `SourceRefFormatter<T>` and `SinkRefFormatter<T>` for typed stream
-references. A registered serializer for `IOrderProtocol` can include the following message.
+When the project references Akka.Streams, the generator handles `ISourceRef<T>` and
+`ISinkRef<T>` fields on its own, including collections of them. It uses `SourceRefFormatter<T>`
+and `SinkRefFormatter<T>` for the field's element type. No attribute is needed. A serializer
+for `IOrderProtocol` can include the following message as written.
 
 ```csharp
 using Akka.Serialization.V2;
 using Akka.Streams;
-using Akka.Streams.Serialization;
 
 [AkkaSerializable(Manifest = "orders-available")]
-[AkkaMessageFormatter<ISourceRef<Order>, SourceRefFormatter<Order>>]
 public sealed record OrdersAvailable(
     [property: AkkaField(1)] ISourceRef<Order> Orders) : IOrderProtocol;
 ```
 
 The formatter writes the partner actor path. The reader resolves it through the receiving
 actor system and constructs the reference with the field's element type. This typed path
-supports dynamic type loading disabled. An `object` field uses the runtime serializer
-envelope, which has the same dynamic loading requirements as a bare stream reference.
+supports dynamic type loading disabled. An `[AkkaMessageFormatter]` for the same type on the
+message replaces this default, and a registration on the serializer replaces both. An `object`
+field uses the runtime serializer envelope, and a bare stream reference sent with `Tell` uses the
+stream ref serializer. Both need dynamic type loading.
 
 ## Wire Format
 

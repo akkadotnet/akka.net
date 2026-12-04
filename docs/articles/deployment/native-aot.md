@@ -124,8 +124,11 @@ type, so no `TrimmerRootDescriptor` is needed (#8731).
 
 With the switch off, these do not work:
 
-* **Stream refs received over remoting.** See the stream refs entry under
-  [Not Supported Yet](#not-supported-yet) (#8673).
+* **Bare stream refs received over remoting.** A stream ref that is a field of a source-generated
+  message works with the switch off, see
+  [Formatter Defaults on a Message](xref:source-generated-serialization#formatter-defaults-on-a-message).
+  A ref sent on its own (`Tell(sourceRef)`) or inside a Newtonsoft, Hyperion or `object` field still
+  needs it. See the stream refs entry under [Not Supported Yet](#not-supported-yet) (#8673).
 * **Your own ports or untyped wrappers.** A subclass of `Inlet` or `Outlet` other than `Inlet<T>` and
   `Outlet<T>`, or your own `IUntypedPublisher` or `IUntypedSubscriber` handed to the materializer
   through a custom `MaterializerSession` or `SinkModule`. The materializer cannot learn their element
@@ -221,9 +224,12 @@ the way core names its first-party extensions, and registers nothing when Akka.C
 * **Custom mailboxes and dispatchers.** With the switch off these can only be the built-in ones.
   Unlike loggers and extensions - see [What Works Today](#what-works-today) - there is no `Setup` API
   yet for supplying a custom mailbox or dispatcher as a factory delegate instead of a type name.
-* **Stream refs with the switch off.** `SerializationTools.TypeFromString` has no built-in table for
+* **Bare stream refs with the switch off.** `SerializationTools.TypeFromString` has no built-in table for
   a stream ref's element type - it is generic over any type the application chooses - so it throws:
-  "stream refs need Akka.DynamicTypeLoading enabled at publish time" (#8673).
+  "stream refs need Akka.DynamicTypeLoading enabled at publish time" (#8673). This applies to refs sent
+  on their own or inside Newtonsoft, Hyperion or `object` fields. Stream refs that are fields of
+  source-generated messages do not use that path, see
+  [Formatter Defaults on a Message](xref:source-generated-serialization#formatter-defaults-on-a-message).
 * **The default JSON serializer.** Core does not register `json` or its `System.Object` binding when
   the switch is off, so message types need serializers you register yourself. Newtonsoft.Json is
   then trimmed away as a result - that is the consequence, not the cause.

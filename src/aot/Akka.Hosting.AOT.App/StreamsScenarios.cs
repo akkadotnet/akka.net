@@ -181,8 +181,6 @@ internal interface ITypedRefProtocol
 internal sealed record Order(int Number);
 
 [AkkaSerializable(Manifest = "stream-offer")]
-[AkkaMessageFormatter<ISourceRef<Order>, SourceRefFormatter<Order>>]
-[AkkaMessageFormatter<ISinkRef<Order>, SinkRefFormatter<Order>>]
 internal sealed record StreamOffer(
     [property: AkkaField(1)] ISourceRef<Order> SourceRef,
     [property: AkkaField(2)] ISinkRef<Order> SinkRef) : ITypedRefProtocol;
