@@ -79,3 +79,7 @@ module Akka.Streams
     Akka.Streams.Implementation.StreamRef.IStreamRefsProtocol, Akka.Streams
     Akka.Streams.Implementation.StreamRef.SinkRefImpl, Akka.Streams
     Akka.Streams.Implementation.StreamRef.SourceRefImpl, Akka.Streams
+  akka-stream-ref-v2: Akka.Streams.Serialization.StreamRefMessagePackSerializer, Akka.Streams (id 70) supersedes akka-stream-ref
+  kept on legacy when the switch is on
+    Akka.Streams.Implementation.StreamRef.SinkRefImpl, Akka.Streams
+    Akka.Streams.Implementation.StreamRef.SourceRefImpl, Akka.Streams
