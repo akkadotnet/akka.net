@@ -69,6 +69,19 @@ public abstract class AkkaSerializer : SerializerV2
     protected virtual void SerializeMessagePack(object obj, ref MessagePackWriter writer)
         => throw new NotSupportedException($"Serializer [{GetType()}] does not write inline payloads.");
 
+    /// <summary>
+    /// Reads one message, written by <see cref="SerializeMessagePack"/>, from <paramref name="reader"/>, leaving
+    /// the reader just past it. <paramref name="manifest"/> is a borrowed UTF-8 manifest that must not be retained.
+    /// Overridden by the source generator so an envelope can parse an inline payload once, in place. The base
+    /// implementation is the fallback: it skips over the value to find its extent and deserializes that slice.
+    /// </summary>
+    protected virtual object DeserializeMessagePack(ref MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    {
+        var start = reader.Position;
+        reader.Skip();
+        return Deserialize(reader.Sequence.Slice(start, reader.Position), manifest);
+    }
+
     protected IActorRef? ReadActorRef(ref MessagePackReader reader)
     {
         var path = reader.ReadString();
@@ -160,6 +173,8 @@ public abstract class AkkaSerializer : SerializerV2
         // Borrowed from the frame: the manifest bytes must not be retained past the Deserialize call.
         var manifest = default(ReadOnlySequence<byte>);
         ReadOnlySequence<byte>? bytes = null;
+        object? inlineValue = null;
+        var hasInlineValue = false;
 
         for (var entryIndex = 0; entryIndex < fieldCount; entryIndex++)
         {
@@ -176,8 +191,30 @@ public abstract class AkkaSerializer : SerializerV2
                     bytes = reader.ReadBytes();
                     break;
                 case 4:
-                    // Inline payload: one MessagePack value. Skip over it to find its extent, then hand the
-                    // slice to the serializer exactly as the bin form hands over its bytes.
+                    // Inline payload: one MessagePack value. The writer emits keys 1 and 2 first, so the
+                    // serializer is normally known here and parses the value in place.
+                    if (serializerId is { } inlineId && !manifest.IsEmpty &&
+                        system.Serialization.TryGetSerializerById(inlineId) is AkkaSerializer inlineSerializer)
+                    {
+                        EnterEnvelopePayload();
+                        var oldInfo = Serialization.CurrentTransportInformation;
+                        try
+                        {
+                            if (oldInfo == null)
+                                Serialization.CurrentTransportInformation = system.Provider.SerializationInformation;
+                            inlineValue = inlineSerializer.DeserializeMessagePack(ref reader, manifest);
+                            hasInlineValue = true;
+                            break;
+                        }
+                        finally
+                        {
+                            Serialization.CurrentTransportInformation = oldInfo;
+                            ExitEnvelopePayload();
+                        }
+                    }
+
+                    // Otherwise skip over it to find its extent and hand the slice over as the bin form
+                    // hands over its bytes.
                     var start = reader.Position;
                     reader.Skip();
                     bytes = reader.Sequence.Slice(start, reader.Position);
@@ -190,6 +227,8 @@ public abstract class AkkaSerializer : SerializerV2
 
         if (serializerId is null)
             throw new SerializationException("Missing envelope payload serializer id.");
+        if (hasInlineValue)
+            return inlineValue;
         if (bytes is null)
             throw new SerializationException("Missing envelope payload bytes.");
 

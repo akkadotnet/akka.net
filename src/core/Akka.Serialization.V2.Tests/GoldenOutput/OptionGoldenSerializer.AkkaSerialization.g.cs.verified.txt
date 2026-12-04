@@ -107,6 +107,26 @@ public sealed partial class OptionGoldenSerializer
         return base.Deserialize(bytes, manifest);
     }
 
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            switch (manifestBytes.Length)
+            {
+                case 8:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "child-v1"u8))
+                        return ReadChild_1a3d25faa911bae1(ref reader);
+                    break;
+                case 9:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "parent-v1"u8))
+                        return ReadParent_5cbd1d8b07eef81c(ref reader);
+                    break;
+            }
+        }
+        return base.DeserializeMessagePack(ref reader, manifest);
+    }
+
     public override int SizeHint(object obj)
     {
         return obj switch

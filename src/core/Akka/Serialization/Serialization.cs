@@ -1120,6 +1120,9 @@ namespace Akka.Serialization
             }
         }
 
+        internal SerializerV2 TryGetSerializerById(int serializerId)
+            => _serializersById.TryGetValue(serializerId, out var serializer) ? serializer : null;
+
         /// <summary>
         /// Deserializes sequence-backed bytes using a borrowed UTF-8 manifest, which must not be retained by the serializer.
         /// </summary>

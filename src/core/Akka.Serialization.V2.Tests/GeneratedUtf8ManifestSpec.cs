@@ -134,8 +134,10 @@ public sealed class GeneratedUtf8ManifestSpec : IAsyncLifetime
         var result = GeneratorTestHarness.RunIncremental(Source, Source.Replace("// CUSTOM", custom));
         result.Before.AllDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         result.After.AllDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
-        result.Before.GeneratedSources.Values.Single().Should().Contain("ReadOnlySequence<byte> manifest)");
-        result.After.GeneratedSources.Values.Single().Should().NotContain("ReadOnlySequence<byte> manifest)");
+        result.Before.GeneratedSources.Values.Single().Should().Contain("ReadOnlySequence<byte> manifest)")
+            .And.Contain("DeserializeMessagePack").And.Contain("WritesInlinePayload");
+        result.After.GeneratedSources.Values.Single().Should().NotContain("ReadOnlySequence<byte> manifest)")
+            .And.NotContain("DeserializeMessagePack").And.NotContain("WritesInlinePayload");
     }
 
     [Fact(DisplayName = "Nonsealed declarations should retain virtual fallback and generated code should retain CSharp11 compatibility")]
@@ -146,7 +148,8 @@ public sealed class GeneratedUtf8ManifestSpec : IAsyncLifetime
         result.AllDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         var unsealed = GeneratorTestHarness.Run(Source.Replace("public sealed partial class", "public partial class"));
         unsealed.AllDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
-        unsealed.GeneratedSources.Values.Single().Should().NotContain("ReadOnlySequence<byte> manifest)");
+        unsealed.GeneratedSources.Values.Single().Should().NotContain("ReadOnlySequence<byte> manifest)")
+            .And.NotContain("DeserializeMessagePack").And.NotContain("WritesInlinePayload");
     }
 
     [Fact(DisplayName = "A malformed UTF16 manifest without a valid twin should dispatch like the string overload")]
@@ -215,6 +218,9 @@ public sealed class GeneratedUtf8ManifestSpec : IAsyncLifetime
             $"\n[AkkaSerializable(Manifest = \"m{i}\")] public sealed record M{i}([property: AkkaField(1)] int Value) : IProtocol;")));
         result.AllDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         result.GeneratedSources.Values.Single().Contains("ReadOnlySequence<byte> manifest)", StringComparison.Ordinal).Should().Be(expected);
+        // Inline envelope writing is on only together with the read hook.
+        result.GeneratedSources.Values.Single().Contains("WritesInlinePayload", StringComparison.Ordinal).Should().Be(expected);
+        result.GeneratedSources.Values.Single().Contains("DeserializeMessagePack", StringComparison.Ordinal).Should().Be(expected);
     }
 
     /// <summary>Generates, compiles and instantiates the sample serializer, failing if it has no byte overload of its own.</summary>
