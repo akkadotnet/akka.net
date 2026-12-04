@@ -520,16 +520,38 @@ public sealed partial class GoldenSerializer
                     }
                     break;
                 case 10:
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "scalars-v1"u8))
-                        return ReadScalarMessage_0cff499cdb0b31ce(ref reader);
+                    switch (manifestBytes[0])
+                    {
+                        case 98:
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "box-int-v1"u8))
+                                return ReadBoxInt_aee40f5543cf1896(ref reader);
+                            break;
+                        case 115:
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "scalars-v1"u8))
+                                return ReadScalarMessage_0cff499cdb0b31ce(ref reader);
+                            break;
+                    }
                     break;
                 case 11:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "envelope-v1"u8))
                         return ReadEnvelopeMessage_c3a85f5c62ed7533(ref reader);
                     break;
                 case 13:
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "struct-msg-v1"u8))
-                        return ReadStructMessage_8cba7794b9d04c1d(ref reader);
+                    switch (manifestBytes[4])
+                    {
+                        case 99:
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "struct-msg-v1"u8))
+                                return ReadStructMessage_8cba7794b9d04c1d(ref reader);
+                            break;
+                        case 104:
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "box-holder-v1"u8))
+                                return ReadBoxHolderMessage_23a7140c0dfece02(ref reader);
+                            break;
+                        case 115:
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "box-string-v1"u8))
+                                return ReadBoxString_4cfd8f2060e11b04(ref reader);
+                            break;
+                    }
                     break;
                 case 14:
                     switch (manifestBytes[8])
@@ -563,11 +585,23 @@ public sealed partial class GoldenSerializer
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "esc-\"quote\"-\\-v1"u8))
                                 return ReadEscapedManifestMessage_caca4f1f93f7e5f3(ref reader);
                             break;
+                        case 117:
+                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "nullable-args-v1"u8))
+                                return ReadNullableArgsMessage_99814298aa8a0726(ref reader);
+                            break;
                     }
+                    break;
+                case 17:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "gstruct-string-v1"u8))
+                        return ReadGStructString_8278c6bcbc1eb8ee(ref reader);
                     break;
                 case 18:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "pair-int-string-v1"u8))
                         return ReadPairIntString_49e45acef9fbb2c2(ref reader);
+                    break;
+                case 23:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "nullable-struct-args-v1"u8))
+                        return ReadNullableStructArgsMessage_76e02bc709defc8b(ref reader);
                     break;
             }
         }
