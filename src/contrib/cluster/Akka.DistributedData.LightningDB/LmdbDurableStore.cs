@@ -5,10 +5,13 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
 using Akka.Actor;
 using Akka.Configuration;
@@ -16,8 +19,6 @@ using Akka.DistributedData.Durable;
 using Akka.Event;
 using Akka.Serialization;
 using LightningDB;
-using System.Diagnostics;
-using System.Linq;
 
 namespace Akka.DistributedData.LightningDB
 {
@@ -49,14 +50,13 @@ namespace Akka.DistributedData.LightningDB
         }
 
         private readonly Config _config;
-        private readonly Akka.Serialization.Serialization _serialization;
         private readonly Serializer _serializer;
         private readonly string _manifest;
         private readonly long _mapSize;
 
         private readonly TimeSpan _writeBehindInterval;
         private readonly string _path;
-        private string _dir;
+        private string? _dir;
 
         private readonly Dictionary<string, DurableDataEnvelope> _pending = new();
         private readonly ILoggingAdapter _log;
@@ -69,8 +69,9 @@ namespace Akka.DistributedData.LightningDB
 
             _log = Context.GetLogger();
 
-            _serialization = Context.System.Serialization;
-            _serializer = _serialization.FindSerializerForType(typeof(DurableDataEnvelope));
+            // LMDB stores only payload bytes. Keep the original durable format when a built-in V2
+            // serializer takes over the network binding, including custom replacements of the legacy alias.
+            _serializer = Context.System.Serialization.FindSerializerForTypeInLegacyFormat(typeof(DurableDataEnvelope));
             _manifest = Akka.Serialization.Serialization.ManifestFor(_serializer, new DurableDataEnvelope(GCounter.Empty));
 
             var useWriteBehind = _config.GetString("write-behind-interval", "").ToLowerInvariant();
@@ -110,7 +111,7 @@ namespace Akka.DistributedData.LightningDB
             base.PreStart();
 
             _dir = _path.EndsWith(DatabaseName)
-                ? Path.GetFullPath($"{_path}-{Context.System.Name}-{Self.Path.Parent.Name}-{Cluster.Cluster.Get(Context.System).SelfAddress.Port}")
+                ? Path.GetFullPath($"{_path}-{Context.System.Name}-{Self.Path.Parent?.Name}-{Cluster.Cluster.Get(Context.System).SelfAddress.Port}")
                 : Path.GetFullPath(_path);
             if (!Directory.Exists(_dir))
                 Directory.CreateDirectory(_dir);
@@ -122,7 +123,7 @@ namespace Akka.DistributedData.LightningDB
         {
             var t0 = Stopwatch.StartNew();      
          
-            var env = new LightningEnvironment(_dir)
+            var env = new LightningEnvironment(_dir ?? throw new InvalidOperationException("The LMDB directory is not initialized."))
             {
                 MapSize = _mapSize,
                 MaxDatabases = 1
@@ -275,6 +276,6 @@ namespace Akka.DistributedData.LightningDB
             }
         }
 
-        public ITimerScheduler Timers { get; set; }
+        public ITimerScheduler Timers { get; set; } = null!; // Injected by the actor system.
     }
 }
