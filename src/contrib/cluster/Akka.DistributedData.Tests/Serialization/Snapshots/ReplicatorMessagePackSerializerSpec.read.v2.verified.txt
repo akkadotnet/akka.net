@@ -1,0 +1,11 @@
+﻿case: read
+message-type: Read
+manifest: K
+serializer-id: 52
+byte-count: 66
+
+0000  82 01 a7 63 6f 75 6e 74  65 72 02 82 01 94 a8 61  |...counter.....a|
+0010  6b 6b 61 2e 74 63 70 af  72 65 70 6c 69 63 61 74  |kka.tcp.replicat|
+0020  6f 72 2d 70 6f 72 74 ad  66 69 72 73 74 2e 65 78  |or-port.first.ex|
+0030  61 6d 70 6c 65 cd 09 f8  02 cf 00 00 01 00 00 00  |ample...........|
+0040  00 00                                             |..|

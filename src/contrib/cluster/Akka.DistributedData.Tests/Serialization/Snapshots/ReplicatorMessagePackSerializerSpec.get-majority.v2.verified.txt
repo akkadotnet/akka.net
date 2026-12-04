@@ -1,0 +1,9 @@
+﻿case: get-majority
+message-type: Get
+manifest: A
+serializer-id: 52
+byte-count: 33
+
+0000  83 01 83 01 0b 02 a1 66  03 c4 0b 0a 07 63 6f 75  |.......f.....cou|
+0010  6e 74 65 72 10 02 02 93  02 ce 01 31 2d 00 03 03  |nter.......1-...|
+0020  c0                                                |.|

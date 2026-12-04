@@ -1,0 +1,8 @@
+﻿case: gossip-empty
+message-type: Gossip
+manifest: N
+serializer-id: 52
+byte-count: 29
+
+0000  1f 8b 08 00 00 00 00 00  00 03 6b 61 6c 60 3a c4  |..........kal`:.|
+0010  7c 80 45 18 00 45 08 d9  24 09 00 00 00           ||.E..E..$....|
