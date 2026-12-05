@@ -247,15 +247,13 @@ jobs:
           echo "Hosting AOT canary: exit code 0 and '[canary-hosting] OK' on stdout."
         displayName: 'Run the Hosting AOT canary'
 
-      # Fails on any IL2xxx/IL3xxx warning from src/contrib/hosting/, src/contrib/dependencyinjection/
-      # or src/core/Akka.Streams/ that is not in this canary's own baseline. src/core/Akka/ is
-      # deliberately left out of --scope: AotCanary's baseline already watches it, and gating on it
-      # here too would just be two baselines to update for the same warning.
+      # Gate the Hosting, Streams and built-in codec dependency surfaces on one baseline.
+      # The rooted Core publish already covers src/core/Akka/.
       - bash: |
           dotnet run scripts/CheckAotWarnings.cs -- \
             --log "$(Agent.TempDirectory)/hosting-aot-publish.log" \
             --baseline src/aot/Akka.Hosting.AOT.App/aot-warnings.baseline.txt \
-            --scope "src/contrib/hosting/,src/contrib/dependencyinjection/,src/core/Akka.Streams/" \
+            --scope "src/contrib/hosting/,src/contrib/dependencyinjection/,src/core/Akka.Streams/,src/core/Akka.Remote/,src/core/Akka.Cluster/,src/contrib/cluster/Akka.Cluster.Tools/,src/contrib/cluster/Akka.Cluster.Metrics/" \
             --repo-root "$(Build.SourcesDirectory)"
         displayName: 'Compare Hosting AOT warnings against the baseline'
 
