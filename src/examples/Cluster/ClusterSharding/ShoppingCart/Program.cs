@@ -87,6 +87,7 @@ namespace ShoppingCart
                     break;
                 
                 case BackEndRole:
+                    Akka.Delivery.DeliverySerialization.Register<Customer.ICustomerCommand>(system);
                     // <LaunchShardRegion>
                     // Depending on the role, we will start a shard or a shard proxy
                     await sharding.StartAsync(

@@ -74,6 +74,7 @@ public static class ConsumerController
 
     private static Props ConsumerControllerProps<T>(ActorSystem system, Option<IActorRef> producerControllerReference, Settings? settings = null,  Func<object, double>? fuzzing = null)
     {
+        DeliverySerialization.Register<T>(system);
         var realSettings = settings ?? ConsumerController.Settings.Create(system);
         // need to set the stash size equal to the flow control window
         return Props.Create(() => new ConsumerController<T>(producerControllerReference, realSettings, fuzzing))

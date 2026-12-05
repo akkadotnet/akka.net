@@ -88,6 +88,7 @@ public static class ProducerController
         Option<Props> durableProducerQueue, Settings? settings = null,
         Action<ConsumerController.SequencedMessage<T>>? sendAdapter = null, Func<object, double>? fuzzing = null)
     {
+        DeliverySerialization.Register<T>(actorSystem);
         if (sendAdapter == null)
             return Props.Create(() => new ProducerController<T>(producerId, durableProducerQueue, settings,
                 actorSystem.Scheduler, fuzzing));
