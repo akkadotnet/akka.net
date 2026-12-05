@@ -268,7 +268,7 @@ public sealed partial class AkkaSerializerGenerator
         var validationDiagnostics = ImmutableArray.CreateBuilder<DiagnosticSpec>();
         ValidateResolved(serializer, resolved, facts, validationDiagnostics);
 
-        var topLevelMessages = BuildClosedSet(resolved.TopLevelMessages);
+        var topLevelMessages = BuildClosedSet(OrderTypeTestsMostDerivedFirst(resolved.TopLevelMessages));
         var usedFormatters = CollectUsedFormatters(resolved.ReachableMessages);
 
         // PlanUnionHelpers looks up against resolved.ResolvedMessagesByType -- the FULL,
@@ -865,6 +865,62 @@ public sealed partial class AkkaSerializerGenerator
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// Orders top-level dispatch members so a subtype's type-test arm is always emitted before the
+    /// arm of any base class or interface it can also match. C# type-test switches are first-match
+    /// and reject a narrower arm after a wider one as unreachable (CS8510/CS8120), so declaration
+    /// order alone cannot be emitted directly when a serializer handles both types. Insertion into
+    /// the output preserves the input order exactly whenever no such relationship exists; when one
+    /// does, only the subtype is moved ahead of its already-emitted ancestors.
+    /// </summary>
+    private static ImmutableArray<MessageInfo> OrderTypeTestsMostDerivedFirst(ImmutableArray<MessageInfo> messages)
+    {
+        if (messages.Length < 2)
+            return messages;
+
+        var topLevelTypeNames = new HashSet<string>(messages.Select(message => message.FullyQualifiedName), StringComparer.Ordinal);
+        var hasInheritancePair = false;
+        foreach (var message in messages)
+        {
+            if (message.BaseTypeNames.Any(topLevelTypeNames.Contains) || message.Protocols.Any(topLevelTypeNames.Contains))
+            {
+                hasInheritancePair = true;
+                break;
+            }
+        }
+
+        if (!hasInheritancePair)
+            return messages;
+
+        var ordered = new List<MessageInfo>(messages.Length);
+        foreach (var message in messages)
+        {
+            var insertIndex = -1;
+            for (var i = 0; i < ordered.Count; i++)
+            {
+                if (IsTypeTestBaseOf(ordered[i], message))
+                {
+                    insertIndex = i;
+                    break;
+                }
+            }
+
+            if (insertIndex >= 0)
+                ordered.Insert(insertIndex, message);
+            else
+                ordered.Add(message);
+        }
+
+        return ordered.ToImmutableArray();
+    }
+
+    private static bool IsTypeTestBaseOf(MessageInfo candidateBase, MessageInfo candidateSubtype)
+    {
+        var candidateBaseName = candidateBase.FullyQualifiedName;
+        return candidateSubtype.BaseTypeNames.Contains(candidateBaseName)
+            || candidateSubtype.Protocols.Contains(candidateBaseName);
     }
 
     /// <summary>
