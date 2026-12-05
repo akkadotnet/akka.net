@@ -100,9 +100,8 @@ jobs:
   # would re-report the same list for twice the agent minutes. Windows/macOS lanes can be added if a
   # platform-specific AOT problem ever actually shows up.
   #
-  # Blocking from day one (no continueOnError, unlike the new MNTR lanes): this job has no timing,
-  # ports or cluster formation in it. It publishes, runs one process, and compares two sorted lists
-  # of strings. If it goes red, something really did change.
+  # Blocking from day one. The Hosting executable binds two OS-assigned loopback ports for its
+  # Artery scenario and uses bounded waits for cluster formation and message delivery.
   - job: AotCanary
     displayName: "AOT canaries (Linux)"
     timeoutInMinutes: 60
@@ -253,7 +252,7 @@ jobs:
           dotnet run scripts/CheckAotWarnings.cs -- \
             --log "$(Agent.TempDirectory)/hosting-aot-publish.log" \
             --baseline src/aot/Akka.Hosting.AOT.App/aot-warnings.baseline.txt \
-            --scope "src/contrib/hosting/,src/contrib/dependencyinjection/,src/core/Akka.Streams/,src/core/Akka.Remote/,src/core/Akka.Cluster/,src/contrib/cluster/Akka.Cluster.Tools/,src/contrib/cluster/Akka.Cluster.Metrics/" \
+            --scope "src/contrib/hosting/,src/contrib/dependencyinjection/,src/core/Akka.Streams/,src/core/Akka.Remote/,src/core/Akka.Cluster/,src/contrib/cluster/Akka.Cluster.Tools/,src/contrib/cluster/Akka.Cluster.Metrics/,src/core/Akka.Coordination/" \
             --repo-root "$(Build.SourcesDirectory)"
         displayName: 'Compare Hosting AOT warnings against the baseline'
 
