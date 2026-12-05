@@ -11,6 +11,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using System.Runtime.Serialization;
+using System.Text.RegularExpressions;
 using Akka.Actor;
 using Akka.Delivery.Internal;
 using Akka.Util;
@@ -23,6 +24,11 @@ namespace Akka.Delivery;
 public static class DeliverySerialization
 {
     private static readonly ConditionalWeakTable<ActorSystem, ConcurrentDictionary<string, MessageFactory>> Registrations = new();
+
+    private static readonly string CoreLibraryName = typeof(object).Assembly.GetName().Name!;
+    private static readonly Regex CoreLibraryAlias = new(
+        @",\s*(?:mscorlib|System\.Private\.CoreLib)(?=\s*(?:\]|$))",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     /// <summary>
     /// Registers <typeparamref name="T"/> as a Reliable Delivery payload type on this actor system.
@@ -42,10 +48,17 @@ public static class DeliverySerialization
 
     internal static MessageFactory Resolve(ActorSystem system, string? name)
     {
-        if (name is not null && Registrations.TryGetValue(system, out var registrations)
-            && (registrations.TryGetValue(name, out var factory)
-                || registrations.TryGetValue(TypeExtensions.StripAssemblyIdentity(name), out factory)))
-            return factory;
+        if (name is not null && Registrations.TryGetValue(system, out var registrations))
+        {
+            if (registrations.TryGetValue(name, out var factory))
+                return factory;
+
+            var normalized = TypeExtensions.StripAssemblyIdentity(name);
+            // Durable records can cross between .NET Framework and .NET.
+            if (registrations.TryGetValue(normalized, out factory) ||
+                registrations.TryGetValue(CoreLibraryAlias.Replace(normalized, ", " + CoreLibraryName), out factory))
+                return factory;
+        }
 
         throw new SerializationException(
             $"Reliable Delivery payload type [{name}] is unregistered. Register it in code with DeliverySerialization.Register<T>(system).");
