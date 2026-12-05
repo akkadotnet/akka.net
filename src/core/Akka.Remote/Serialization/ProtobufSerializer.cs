@@ -15,6 +15,7 @@ using Akka.Actor;
 using Akka.Serialization;
 using Akka.Util;
 using Google.Protobuf;
+using Google.Protobuf.Reflection;
 
 namespace Akka.Remote.Serialization
 {
@@ -24,7 +25,7 @@ namespace Akka.Remote.Serialization
     public class ProtobufSerializer : Serializer
     {
         private static readonly ConcurrentDictionary<string, MessageParser> TypeLookup = new();
-        private readonly Dictionary<string, MessageParser> _registeredParsers = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, MessageDescriptor> _registeredMessages = new(StringComparer.Ordinal);
 
         /// <summary>
         /// Initializes a new instance of the <see cref="ProtobufSerializer"/> class.
@@ -38,8 +39,8 @@ namespace Akka.Remote.Serialization
 
             foreach (var descriptor in setup.Value.MessageDescriptors)
             {
-                _registeredParsers[descriptor.ClrType.TypeQualifiedName()] = descriptor.Parser;
-                _registeredParsers[descriptor.ClrType.FullName!] = descriptor.Parser;
+                _registeredMessages[descriptor.ClrType.TypeQualifiedName()] = descriptor;
+                _registeredMessages[descriptor.ClrType.FullName!] = descriptor;
             }
         }
 
@@ -67,10 +68,10 @@ namespace Akka.Remote.Serialization
         /// <inheritdoc />
         public override object FromBinary(byte[] bytes, string manifest)
         {
-            if (_registeredParsers.Count != 0 && manifest is not null
-                && (_registeredParsers.TryGetValue(manifest, out var parser)
-                    || _registeredParsers.TryGetValue(TypeExtensions.StripAssemblyIdentity(manifest), out parser)))
-                return parser.ParseFrom(bytes);
+            if (_registeredMessages.Count != 0 && manifest is not null
+                && (_registeredMessages.TryGetValue(manifest, out var descriptor)
+                    || _registeredMessages.TryGetValue(TypeExtensions.StripAssemblyIdentity(manifest), out descriptor)))
+                return FromBinary(bytes, descriptor.ClrType);
 
             if (!AkkaFeatures.IsDynamicTypeLoadingSupported)
                 throw UnregisteredMessage(manifest);
@@ -81,8 +82,9 @@ namespace Akka.Remote.Serialization
         /// <inheritdoc />
         public override object FromBinary(byte[] bytes, Type type)
         {
-            if (_registeredParsers.TryGetValue(type.TypeQualifiedName(), out var parser))
-                return parser.ParseFrom(bytes);
+            if (_registeredMessages.TryGetValue(type.TypeQualifiedName(), out var descriptor)
+                && descriptor.ClrType == type)
+                return descriptor.Parser.ParseFrom(bytes);
 
             if (!AkkaFeatures.IsDynamicTypeLoadingSupported)
                 throw UnregisteredMessage(type.TypeQualifiedName());

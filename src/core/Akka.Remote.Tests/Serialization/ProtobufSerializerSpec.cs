@@ -75,6 +75,20 @@ namespace Akka.Remote.Tests.Serialization
             });
         }
 
+        [Fact(DisplayName = "ProtobufSerializer should call a subclass override for registered manifests")]
+        public async Task Should_PreserveTypedOverride_When_ReadingRegisteredManifest()
+        {
+            await WithSwitchAsync(false, () =>
+            {
+                var message = new RegisteredMessage { Text = "subclass" };
+                var serializer = new TrackingProtobufSerializer((ExtendedActorSystem)Sys);
+
+                serializer.FromBinary(serializer.ToBinary(message), serializer.Manifest(message)).Should().Be(message);
+                serializer.DeserializedType.Should().Be(typeof(RegisteredMessage));
+                return Task.CompletedTask;
+            });
+        }
+
         [Fact(DisplayName = "ProtobufSerializer should reject unregistered messages even when reflection caches are warm")]
         public async Task Should_reject_unregistered_messages_When_dynamic_type_loading_is_disabled()
         {
@@ -182,6 +196,17 @@ namespace Akka.Remote.Tests.Serialization
             finally
             {
                 AppContext.SetSwitch(switchName, !hadSwitch || previous);
+            }
+        }
+
+        private sealed class TrackingProtobufSerializer(ExtendedActorSystem system) : ProtobufSerializer(system)
+        {
+            public Type? DeserializedType { get; private set; }
+
+            public override object FromBinary(byte[] bytes, Type type)
+            {
+                DeserializedType = type;
+                return base.FromBinary(bytes, type);
             }
         }
 
