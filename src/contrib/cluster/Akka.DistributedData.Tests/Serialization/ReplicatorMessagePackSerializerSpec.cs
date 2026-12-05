@@ -108,24 +108,77 @@ public sealed class ReplicatorMessagePackSerializerSpec : V2PortSpec
         };
     }
 
-    [Fact(DisplayName = "Should_KeepGossipCompressed_When_UsingV2")]
-    public void Should_KeepGossipCompressed_When_UsingV2()
+    [Theory(DisplayName = "Should_KeepGossipCompressed_When_UsingV2")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Should_KeepGossipCompressed_When_UsingV2(bool large)
     {
         var serializer = CreateV2((ExtendedActorSystem)Sys);
-        var gossip = Cases.Single(c => c.Name == "gossip");
-        var bytes = serializer.ToBinary(gossip.Message);
+        var fixture = (Gossip)Cases.Single(c => c.Name == "gossip").Message;
+        var gossip = large
+            ? new Gossip(Enumerable.Range(0, 100).ToImmutableDictionary(i => $"key-{i}", _ => fixture.UpdatedData["b"]),
+                fixture.SendBack, fixture.ToSystemUid, fixture.FromSystemUid)
+            : fixture;
+        var bytes = serializer.ToBinary(gossip);
         Assert.Equal(0x1f, bytes[0]);
         Assert.Equal(0x8b, bytes[1]);
         using var compressed = new MemoryStream(bytes);
         using var gzip = new GZipStream(compressed, CompressionMode.Decompress);
         using var payload = new MemoryStream();
         gzip.CopyTo(payload);
-        Assert.True(payload.Length > 0);
+        Assert.True(payload.Length > (large ? 4096 : 0));
         var first = new Segment(bytes.AsMemory(0, 1));
         var last = first.Append(bytes.AsMemory(1));
         var segmented = new ReadOnlySequence<byte>(first, 0, last, last.Memory.Length);
-        serializer.Deserialize(segmented, new ReadOnlySequence<byte>("N"u8.ToArray())).Should().BeEquivalentTo(gossip.Message,
+        serializer.Deserialize(segmented, new ReadOnlySequence<byte>("N"u8.ToArray())).Should().BeEquivalentTo(gossip,
             options => options.RespectingRuntimeTypes().ComparingByMembers<Gossip>());
+    }
+
+    [Fact(DisplayName = "Should_PreserveOptionalDeltaMetadata_When_ReadingSegmentedV2Bytes")]
+    public void Should_PreserveOptionalDeltaMetadata_When_ReadingSegmentedV2Bytes()
+    {
+        var serializer = CreateV2((ExtendedActorSystem)Sys);
+        var delta = (DeltaPropagation)Cases.Single(c => c.Name == "delta-propagation").Message;
+        var writer = new ArrayBufferWriter<byte>();
+        writer.Write(new byte[] { 0xff });
+        var written = serializer.Serialize(delta, writer);
+        Assert.Equal(writer.WrittenCount - 1, written);
+        Assert.Equal(0xff, writer.WrittenSpan[0]);
+
+        var payload = writer.WrittenMemory[1..];
+        var first = new Segment(payload[..2]);
+        var last = first.Append(payload[2..]);
+        var bytes = new ReadOnlySequence<byte>(first, 0, last, last.Memory.Length);
+        var actual = Assert.IsType<DeltaPropagation>(
+            serializer.Deserialize(bytes, new ReadOnlySequence<byte>("Q"u8.ToArray())));
+        Assert.Equal(delta, actual);
+        Assert.Empty(actual.Deltas["a"].DataEnvelope.Pruning);
+        Assert.True(actual.Deltas["a"].DataEnvelope.DeltaVersions.IsEmpty);
+        var expectedMeta = delta.Deltas["b"].DataEnvelope;
+        var actualMeta = actual.Deltas["b"].DataEnvelope;
+        actualMeta.Pruning.Should().BeEquivalentTo(expectedMeta.Pruning);
+        Assert.Equal(expectedMeta.DeltaVersions, actualMeta.DeltaVersions);
+    }
+
+    [Fact(DisplayName = "Should_ReadMapEncodedDeltas_When_ReceivingBytesFromTheFirstV2Draft")]
+    public void Should_ReadMapEncodedDeltas_When_ReceivingBytesFromTheFirstV2Draft()
+    {
+        var system = (ExtendedActorSystem)Sys;
+        var delta = (DeltaPropagation)Cases.Single(c => c.Name == "delta-propagation").Message;
+        var bytes = new ReplicatorMessagePackCodec(system).ToBinary(delta);
+        Assert.Equal(delta, CreateV2(system).FromBinary(bytes, "Q"));
+    }
+
+    [Fact(DisplayName = "Should_PreserveUnicodeKeys_When_CompactDeltasShareAPrefix")]
+    public void Should_PreserveUnicodeKeys_When_CompactDeltasShareAPrefix()
+    {
+        var serializer = CreateV2((ExtendedActorSystem)Sys);
+        var template = (DeltaPropagation)Cases.Single(c => c.Name == "delta-propagation").Message;
+        var expected = new DeltaPropagation(template.FromNode, template.ShouldReply, ImmutableDictionary<string, Delta>.Empty
+            .Add("shard-😀", template.Deltas["a"]).Add("shard-😃", template.Deltas["b"]));
+
+        var actual = Assert.IsType<DeltaPropagation>(serializer.FromBinary(serializer.ToBinary(expected), "Q"));
+        Assert.Equal(expected, actual);
     }
 
     [Fact(DisplayName = "Should_ProduceTheSameDigest_When_UnorderedEnvelopeMetadataHasDifferentInsertionOrder")]

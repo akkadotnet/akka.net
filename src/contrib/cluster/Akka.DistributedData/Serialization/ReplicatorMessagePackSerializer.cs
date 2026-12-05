@@ -4,6 +4,7 @@ using System;
 using System.Buffers;
 using Akka.Actor;
 using Akka.Cluster;
+using Akka.DistributedData.Internal;
 using Akka.Serialization;
 using Akka.Serialization.V2;
 using Google.Protobuf;
@@ -19,31 +20,44 @@ internal sealed class ReplicatorMessagePackSerializer(ExtendedActorSystem system
 {
     internal const int SerializerId = 52;
     private const string GossipManifest = "N";
+    private const string DeltaManifest = "Q";
     private readonly ReplicatorMessagePackCodec _codec = new(system);
 
     public override int Identifier => SerializerId;
 
-    public override string Manifest(object obj) => _codec.Manifest(obj);
+    public override string Manifest(object obj) => obj is DeltaPropagation ? DeltaManifest : _codec.Manifest(obj);
 
-    public override int SizeHint(object obj) => obj is Gossip ? UnknownSize : _codec.SizeHint(obj);
+    public override int SizeHint(object obj) => obj is Gossip or DeltaPropagation ? UnknownSize : _codec.SizeHint(obj);
 
-    public override byte[] ToBinary(object obj) => obj is Gossip ? base.ToBinary(obj) : _codec.ToBinary(obj);
+    public override byte[] ToBinary(object obj)
+        => obj is Gossip or DeltaPropagation ? base.ToBinary(obj) : _codec.ToBinary(obj);
 
-    public override int Serialize(object obj, IBufferWriter<byte> writer)
-        => obj is Gossip
-            ? DDataMessagePackCompression.Serialize(_codec, obj, writer)
-            : _codec.Serialize(obj, writer);
+    public override int Serialize(object obj, IBufferWriter<byte> writer) => obj switch
+    {
+        Gossip => DDataMessagePackCompression.Serialize(_codec, obj, writer),
+        DeltaPropagation delta => _codec.SerializeDelta(delta, writer),
+        _ => _codec.Serialize(obj, writer)
+    };
 
-    public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
-        => manifest == GossipManifest ? DeserializeGossip(bytes) : _codec.Deserialize(bytes, manifest);
+    public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest) => manifest switch
+    {
+        GossipManifest => DeserializeGossip(bytes),
+        DeltaManifest => _codec.DeserializeDelta(bytes),
+        _ => _codec.Deserialize(bytes, manifest)
+    };
 
     public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
     {
         if (manifest.Length == 1)
         {
             var reader = new SequenceReader<byte>(manifest);
-            if (reader.TryRead(out var token) && token == (byte)'N')
-                return DeserializeGossip(bytes);
+            if (reader.TryRead(out var token))
+            {
+                if (token == (byte)'N')
+                    return DeserializeGossip(bytes);
+                if (token == (byte)'Q')
+                    return _codec.DeserializeDelta(bytes);
+            }
         }
 
         return _codec.Deserialize(bytes, manifest);

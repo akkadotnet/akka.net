@@ -18,27 +18,97 @@ internal static class DDataMessagePackCompression
     {
         using var payload = new PooledPayloadWriter();
         codec.Serialize(value, payload);
-        using var output = new MemoryStream();
+        using var output = new BufferWriterStream(writer);
         using (var gzip = new GZipStream(output, CompressionMode.Compress, leaveOpen: true))
         {
-            if (!MemoryMarshal.TryGetArray(payload.WrittenMemory, out var bytes))
-                throw new InvalidOperationException("The pooled payload has no backing array.");
+            var bytes = GetArray(payload.WrittenMemory);
             gzip.Write(bytes.Array!, bytes.Offset, bytes.Count);
         }
 
-        var length = checked((int)output.Length);
-        writer.Write(output.GetBuffer().AsSpan(0, length));
-        return length;
+        return output.WrittenCount;
     }
 
     internal static object Deserialize(SerializerV2 codec, ReadOnlySequence<byte> bytes, string manifest)
     {
-        using var input = bytes.IsSingleSegment && MemoryMarshal.TryGetArray(bytes.First, out var segment)
+        using Stream input = bytes.IsSingleSegment && MemoryMarshal.TryGetArray(bytes.First, out var segment)
             ? new MemoryStream(segment.Array!, segment.Offset, segment.Count, writable: false)
-            : new MemoryStream(bytes.ToArray(), writable: false);
+            : new SequenceStream(bytes);
         using var gzip = new GZipStream(input, CompressionMode.Decompress);
-        using var output = new MemoryStream();
-        gzip.CopyTo(output);
-        return codec.Deserialize(new ReadOnlySequence<byte>(output.GetBuffer(), 0, checked((int)output.Length)), manifest);
+        using var output = new PooledPayloadWriter(initialCapacityHint: 4096);
+        while (true)
+        {
+#if NETSTANDARD2_0
+            var space = GetArray(output.GetMemory(1));
+            var read = gzip.Read(space.Array!, space.Offset, space.Count);
+#else
+            var read = gzip.Read(output.GetSpan(1));
+#endif
+            if (read == 0)
+                return codec.Deserialize(new ReadOnlySequence<byte>(output.WrittenMemory), manifest);
+            output.Advance(read);
+        }
+    }
+
+    private static ArraySegment<byte> GetArray(ReadOnlyMemory<byte> memory)
+        => MemoryMarshal.TryGetArray(memory, out var array)
+            ? array
+            : throw new InvalidOperationException("The pooled payload has no backing array.");
+
+    private sealed class BufferWriterStream(IBufferWriter<byte> writer) : Stream
+    {
+        public int WrittenCount { get; private set; }
+
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => WriteToBuffer(buffer.AsSpan(offset, count));
+
+#if !NETSTANDARD2_0
+        public override void Write(ReadOnlySpan<byte> buffer) => WriteToBuffer(buffer);
+#endif
+
+        private void WriteToBuffer(ReadOnlySpan<byte> bytes)
+        {
+            writer.Write(bytes);
+            WrittenCount = checked(WrittenCount + bytes.Length);
+        }
+    }
+
+    private sealed class SequenceStream(ReadOnlySequence<byte> bytes) : Stream
+    {
+        private ReadOnlySequence<byte> _remaining = bytes;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => ReadFromSequence(buffer.AsSpan(offset, count));
+
+#if !NETSTANDARD2_0
+        public override int Read(Span<byte> buffer) => ReadFromSequence(buffer);
+#endif
+
+        private int ReadFromSequence(Span<byte> destination)
+        {
+            var count = (int)Math.Min(destination.Length, _remaining.Length);
+            if (count == 0)
+                return 0;
+
+            var end = _remaining.GetPosition(count);
+            _remaining.Slice(0, end).CopyTo(destination);
+            _remaining = _remaining.Slice(end);
+            return count;
+        }
     }
 }
