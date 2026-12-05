@@ -201,16 +201,26 @@ those methods registered is harmless; a hand-written binding of any other type f
 does not reference Akka.Cluster.Sharding, so it names the adapter and the event type by compile-time literals,
 the way core names its first-party extensions, and registers nothing when Akka.Cluster.Sharding is absent.
 
+## Artery TCP and Cluster
+
+The Hosting canary runs two hosted Cluster nodes over experimental Artery TCP
+(`akka.remote.artery.enabled = on`) with `Akka.DynamicTypeLoading` off. They join with the default
+split-brain resolver and failure detectors, exchange generated messages, and observe remote actor
+termination. One node writes legacy Cluster messages and the other writes V2 Cluster messages.
+
+With dynamic type loading off, Cluster recognizes the built-in `SplitBrainResolverProvider`,
+`NoDowning` and `AutoDowning` types. Remote and Cluster recognize the built-in
+`DeadlineFailureDetector` and `PhiAccrualFailureDetector`. Use source-generated serializers for
+application messages and register them in code.
+
 ## Not Supported Yet
 
-* **Akka.Remote with classic DotNetty remoting.** Does not work under Native AOT: transport,
-  failure-detector and adapter classes still load from HOCON by `Type.GetType`, so startup fails with
-  `Cannot instantiate transport [...TcpTransport,Akka.Remote]`. Artery (`akka.remote.artery.enabled =
-  on`, experimental) is the target transport for AOT; no CI canary covers it yet.
-* **Akka.Cluster and the cluster tools.** Their serializers resolve from built-in tables, but other
-  HOCON type names they read still go through `Type.GetType` with no switch guard
-  (`downing-provider-class`, the DData durable store, a custom sharding state store). Treat them as
-  unsupported under Native AOT for now.
+* **Akka.Remote with classic DotNetty remoting.** Transport and adapter classes still load from
+  HOCON by `Type.GetType`. Native AOT startup can fail with
+  `Cannot instantiate transport [...TcpTransport,Akka.Remote]`.
+* **Cluster tools and custom Cluster providers.** The codecs for Cluster Metrics, Singleton, and
+  PubSub have a native serialization check. The DData durable store, custom sharding state stores,
+  and custom downing and lease providers that load by type name still require dynamic type loading.
 * **Remote deployment.** Not supported with the switch off: the receiving node would have to resolve
   the actor type by name and construct it by reflection. The deploying node logs an error and does not
   send the request; a receiving node logs an error and drops any request it gets, even if the node
@@ -235,4 +245,5 @@ the way core names its first-party extensions, and registers nothing when Akka.C
   then trimmed away as a result - that is the consequence, not the cause.
   [Source-generated MessagePack serialization](xref:source-generated-serialization) is built for
   trimming and Native AOT instead - no reflection, registration through a generated
-  `CreateSerializerDetails(system)`/`SerializationSetup.Create` - though no AOT canary covers it yet.
+  `CreateSerializerDetails(system)`/`SerializationSetup.Create`. The Hosting canary registers and
+  exercises application codecs through Akka.Hosting.
