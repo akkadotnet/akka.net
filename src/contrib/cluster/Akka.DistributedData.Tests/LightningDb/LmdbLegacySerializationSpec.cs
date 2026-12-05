@@ -16,7 +16,6 @@ using Akka.Configuration;
 using Akka.DistributedData.Durable;
 using Akka.DistributedData.LightningDB;
 using Akka.DistributedData.Serialization;
-using Akka.TestKit;
 using LightningDB;
 using Xunit;
 using ActorTestKit = Akka.TestKit.Xunit.TestKit;
@@ -25,13 +24,13 @@ using RegisterProto = Akka.DistributedData.Serialization.Proto.Msg.LWWRegister;
 
 namespace Akka.DistributedData.Tests.LightningDb;
 
-public sealed class LmdbLegacySerializationSpec : AkkaSpec
+public sealed class LmdbLegacySerializationSpec
 {
     private const int MapSize = 100 * 1024 * 1024;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
     private readonly ITestOutputHelper _output;
 
-    public LmdbLegacySerializationSpec(ITestOutputHelper output) : base(output)
+    public LmdbLegacySerializationSpec(ITestOutputHelper output)
     {
         _output = output;
     }
