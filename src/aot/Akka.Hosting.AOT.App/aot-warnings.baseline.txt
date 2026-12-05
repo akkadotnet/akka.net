@@ -1,19 +1,28 @@
 # Trim/AOT warning baseline for the Hosting Native AOT canary (src/aot/Akka.Hosting.AOT.App).
-#
-# Same format and checker as the plain-core canary's baseline
-# (src/aot/Akka.AOT.App/aot-warnings.baseline.txt) - see that file for the key format and how
-# added/gone entries are handled. Scope differs: --scope passes three prefixes, comma-separated -
-#
-#   src/contrib/hosting/             - Akka.Hosting itself
-#   src/contrib/dependencyinjection/ - Akka.DependencyInjection
-#   src/core/Akka.Streams/           - not covered by the core canary, which never references
-#                                       Akka.Streams. Hosting does, registers the stream-ref
-#                                       serializer unconditionally at startup, and the canary runs
-#                                       streams across island boundaries (StreamsScenarios.cs).
-#
-# src/core/Akka/ is deliberately OUT of scope - the plain-core canary's baseline already covers it.
-#
-# Empty since #8671 put the Akka.Streams stream-ref reflection behind Akka.DynamicTypeLoading, and
-# #8731 stopped the materializer building island-boundary types with MakeGenericType. Any
-# new entry is a place where Hosting's dependency surface reaches for a type by name, or builds
-# one reflectively, in a way the trimmer cannot see.
+# See build-system/pr-validation.yaml for the checked scopes. The rooted Core publish
+# independently covers src/core/Akka/. The entries below are existing diagnostics exposed
+# by including the Remote and Cluster modules in the codec canary.
+
+# Remote/Cluster startup reads failure detector and downing provider types from HOCON.
+# The codec scenarios use the local provider. See #7246 for the native startup work.
+IL2057|src/core/Akka.Cluster/ClusterSettings.cs|Akka.Cluster.ClusterSettings.ClusterSettings(Config,String)|Unrecognizedvaluepassedtotheparameter'typeName'ofmethod'System.Type.GetType(String,Boolean)'.It'snotpossibletoguaranteetheavailabilityofthetargettype.
+IL2057|src/core/Akka.Remote/FailureDetectorRegistry.cs|Akka.Remote.FailureDetectorLoader.Load(String,Config,ActorSystem)|Unrecognizedvaluepassedtotheparameter'typeName'ofmethod'System.Type.GetType(String)'.It'snotpossibletoguaranteetheavailabilityofthetargettype.
+IL2067|src/core/Akka.Cluster/DowningProvider.cs|Akka.Cluster.DowningProvider.Load(Type,ActorSystem,Cluster)|'type'argumentdoesnotsatisfy'DynamicallyAccessedMemberTypes.PublicConstructors'incallto'System.Activator.CreateInstance(Type,Object[])'.Theparameter'downingProviderType'ofmethod'Akka.Cluster.DowningProvider.Load(Type,ActorSystem,Cluster)'doesnothavematchingannotations.Thesourcevaluemustdeclareatleastthesamerequirementsasthosedeclaredonthetargetlocationitisassignedto.
+
+# Classic DotNetty remoting loads the configured transport and adapters by type name.
+IL2057|src/core/Akka.Remote/EndpointManager.cs|Akka.Remote.EndpointManager.Listens.get|Unrecognizedvaluepassedtotheparameter'typeName'ofmethod'System.Type.GetType(String)'.It'snotpossibletoguaranteetheavailabilityofthetargettype.
+IL2057|src/core/Akka.Remote/Transport/TransportAdapters.cs|Akka.Remote.Transport.TransportAdapters.AdaptersTable()|Unrecognizedvaluepassedtotheparameter'typeName'ofmethod'System.Type.GetType(String)'.It'snotpossibletoguaranteetheavailabilityofthetargettype.
+
+# User Protobuf messages use the legacy reflection-based construction path. See #8696.
+IL2067|src/core/Akka.Remote/Serialization/ProtobufSerializer.cs|Akka.Remote.Serialization.ProtobufSerializer.FromBinary(Byte[],Type)|'type'argumentdoesnotsatisfy'DynamicallyAccessedMemberTypes.PublicParameterlessConstructor'incallto'System.Activator.CreateInstance(Type)'.Theparameter'type'ofmethod'Akka.Remote.Serialization.ProtobufSerializer.FromBinary(Byte[],Type)'doesnothavematchingannotations.Thesourcevaluemustdeclareatleastthesamerequirementsasthosedeclaredonthetargetlocationitisassignedto.
+
+# Reliable Delivery reconstructs generic message and queue state at runtime. See #8677.
+IL2057|src/core/Akka.Cluster/Serialization/ReliableDeliverySerializer.cs|Akka.Cluster.Serialization.ReliableDeliverySerializer.GetTypeFromDescriptor(TypeDescriptor)|Unrecognizedvaluepassedtotheparameter'typeName'ofmethod'System.Type.GetType(String,Boolean)'.It'snotpossibletoguaranteetheavailabilityofthetargettype.
+IL3050|src/core/Akka.Cluster/Serialization/ReliableDeliverySerializer.cs|Akka.Cluster.Serialization.ReliableDeliverySerializer.DurableQueueMessageSentFromProto(MessageSent)|Usingmember'System.Reflection.MethodInfo.MakeGenericMethod(Type[])'whichhas'RequiresDynamicCodeAttribute'canbreakfunctionalitywhenAOTcompiling.Thenativecodeforthisinstantiationmightnotbeavailableatruntime.
+IL3050|src/core/Akka.Cluster/Serialization/ReliableDeliverySerializer.cs|Akka.Cluster.Serialization.ReliableDeliverySerializer.DurableQueueMessageSentToProto(DurableProducerQueue.IMessageSent)|Usingmember'System.Reflection.MethodInfo.MakeGenericMethod(Type[])'whichhas'RequiresDynamicCodeAttribute'canbreakfunctionalitywhenAOTcompiling.Thenativecodeforthisinstantiationmightnotbeavailableatruntime.
+IL3050|src/core/Akka.Cluster/Serialization/ReliableDeliverySerializer.cs|Akka.Cluster.Serialization.ReliableDeliverySerializer.DurableQueueStateFromProto(State)|Usingmember'System.Reflection.MethodInfo.MakeGenericMethod(Type[])'whichhas'RequiresDynamicCodeAttribute'canbreakfunctionalitywhenAOTcompiling.Thenativecodeforthisinstantiationmightnotbeavailableatruntime.
+IL3050|src/core/Akka.Cluster/Serialization/ReliableDeliverySerializer.cs|Akka.Cluster.Serialization.ReliableDeliverySerializer.DurableQueueStateToProto(DurableProducerQueue.IState)|Usingmember'System.Reflection.MethodInfo.MakeGenericMethod(Type[])'whichhas'RequiresDynamicCodeAttribute'canbreakfunctionalitywhenAOTcompiling.Thenativecodeforthisinstantiationmightnotbeavailableatruntime.
+IL3050|src/core/Akka.Cluster/Serialization/ReliableDeliverySerializer.cs|Akka.Cluster.Serialization.ReliableDeliverySerializer.RegisterConsumerFromProto(RegisterConsumer)|Usingmember'System.Type.MakeGenericType(Type[])'whichhas'RequiresDynamicCodeAttribute'canbreakfunctionalitywhenAOTcompiling.Thenativecodeforthisinstantiationmightnotbeavailableatruntime.
+IL3050|src/core/Akka.Cluster/Serialization/ReliableDeliverySerializer.cs|Akka.Cluster.Serialization.ReliableDeliverySerializer.RegisterConsumerToProto(ProducerController.IRegisterConsumer)|Usingmember'System.Reflection.MethodInfo.MakeGenericMethod(Type[])'whichhas'RequiresDynamicCodeAttribute'canbreakfunctionalitywhenAOTcompiling.Thenativecodeforthisinstantiationmightnotbeavailableatruntime.
+IL3050|src/core/Akka.Cluster/Serialization/ReliableDeliverySerializer.cs|Akka.Cluster.Serialization.ReliableDeliverySerializer.SequencedMessageFromBinary(Byte[])|Usingmember'System.Reflection.MethodInfo.MakeGenericMethod(Type[])'whichhas'RequiresDynamicCodeAttribute'canbreakfunctionalitywhenAOTcompiling.Thenativecodeforthisinstantiationmightnotbeavailableatruntime.
+IL3050|src/core/Akka.Cluster/Serialization/ReliableDeliverySerializer.cs|Akka.Cluster.Serialization.ReliableDeliverySerializer.SequencedMessageToProto(ConsumerController.ISequencedMessage)|Usingmember'System.Reflection.MethodInfo.MakeGenericMethod(Type[])'whichhas'RequiresDynamicCodeAttribute'canbreakfunctionalitywhenAOTcompiling.Thenativecodeforthisinstantiationmightnotbeavailableatruntime.

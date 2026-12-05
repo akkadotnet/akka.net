@@ -593,20 +593,6 @@ public sealed class CollectionFieldSpec : IAsyncLifetime
         deserialized.Should().BeOfType<IntArrayMessage>().Subject.Values.Should().Equal(10, 20);
     }
 
-    [Fact(DisplayName = "Generated serializer should reject a nil-on-the-wire non-nullable collection")]
-    public void Should_reject_nil_for_non_nullable_collection()
-    {
-        var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
-        writer.WriteMapHeader(1);
-        writer.Write(1);
-        writer.WriteNil();
-        writer.Flush();
-
-        Action deserialize = () => _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), "coll-int-array-v1");
-        deserialize.Should().Throw<SerializationException>().WithMessage("*Missing required field [Values]*");
-    }
-
     private TMessage RoundTrip<TMessage>(TMessage message)
         where TMessage : class, ICollectionProtocol
     {

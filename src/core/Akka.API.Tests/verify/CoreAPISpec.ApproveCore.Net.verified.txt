@@ -5305,6 +5305,7 @@ namespace Akka.Serialization
         public void AddSerializer(Akka.Serialization.SerializerV2 serializer) { }
         public void AddSerializer(string name, Akka.Serialization.Serializer serializer) { }
         public void AddSerializer(string name, Akka.Serialization.SerializerV2 serializer) { }
+        public object Deserialize(System.Buffers.ReadOnlySequence<byte> bytes, int serializerId, System.Buffers.ReadOnlySequence<byte> manifest) { }
         public object Deserialize(System.Buffers.ReadOnlySequence<byte> bytes, int serializerId, string manifest) { }
         public object Deserialize(byte[] bytes, int serializerId, System.Type type) { }
         public object Deserialize(byte[] bytes, int serializerId, string manifest) { }
@@ -5368,6 +5369,7 @@ namespace Akka.Serialization
     {
         public const int UnknownSize = -1;
         protected SerializerV2(Akka.Actor.ExtendedActorSystem system) { }
+        public virtual object Deserialize(System.Buffers.ReadOnlySequence<byte> bytes, System.Buffers.ReadOnlySequence<byte> manifest) { }
         public abstract object Deserialize(System.Buffers.ReadOnlySequence<byte> bytes, string manifest);
         public override object FromBinary(byte[] bytes, string manifest) { }
         public abstract override string Manifest(object obj) { }
@@ -5382,6 +5384,22 @@ namespace Akka.Serialization
         public override sealed object FromBinary(byte[] bytes, System.Type type) { }
         public abstract override object FromBinary(byte[] bytes, string manifest) { }
         public abstract override string Manifest(object o) { }
+    }
+}
+namespace Akka.Serialization.V2
+{
+    [System.AttributeUsage(System.AttributeTargets.Property | System.AttributeTargets.Field, AllowMultiple=false, Inherited=false)]
+    public sealed class AkkaFieldAttribute : System.Attribute
+    {
+        public AkkaFieldAttribute(int index) { }
+        public int Index { get; }
+    }
+    [System.AttributeUsage(System.AttributeTargets.Class | System.AttributeTargets.Struct, AllowMultiple=false, Inherited=false)]
+    public sealed class AkkaSerializableAttribute : System.Attribute
+    {
+        public AkkaSerializableAttribute() { }
+        public bool AllowEmpty { get; init; }
+        public string? Manifest { get; init; }
     }
 }
 namespace Akka.Util

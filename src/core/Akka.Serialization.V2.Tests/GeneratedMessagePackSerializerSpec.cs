@@ -11,6 +11,7 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Linq;
 using System.Runtime.Serialization;
 using System.Text;
 using System.Threading.Tasks;
@@ -123,6 +124,13 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         reader.ReadInt32().Should().Be(17);
         reader.ReadInt32().Should().Be(10);
         reader.ReadString().Should().Be("alpha");
+
+        var buffer = new ArrayBufferWriter<byte>();
+        _serializer.Serialize(message, buffer);
+        bytes.Should().Equal(buffer.WrittenMemory.ToArray());
+        var again = _serializer.ToBinary(message);
+        again.Should().Equal(bytes);
+        again.Should().NotBeSameAs(bytes);
     }
 
     [Fact(DisplayName = "Generated serializer should skip unknown field IDs")]
@@ -218,6 +226,13 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         var deserialized = _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), OptionalMessage.ManifestName);
 
         deserialized.Should().Be(new OptionalMessage("optional-1", null, null, null, null, null, null));
+
+        // Inherited nullable members read as null from bytes that predate them, and keep their keys when written.
+        var older = (InhOptional)_serializer.FromBinary(Map((3, "own")), "inh-optional-v1");
+        older.Id.Should().BeNull();
+        older.Version.Should().BeNull();
+        older.Extra.Should().Be("own");
+        _serializer.ToBinary(new InhOptional("id-1", 7, "x")).Should().Equal(Map((1, "id-1"), (2, 7), (3, "x")));
     }
 
     [Fact(DisplayName = "Generated serializer should reject missing non-nullable required fields")]
@@ -234,6 +249,86 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
 
         deserialize.Should().Throw<SerializationException>()
             .WithMessage("*Missing required field [Name] with index [1]*");
+
+        // Inherited required members: absent with no constructor default throws; absent with one uses the default.
+        Action read = () => _serializer.FromBinary(Map((4, "leaf")), "inh-leaf-v1");
+        read.Should().Throw<SerializationException>();
+        ((InhLeaf)_serializer.FromBinary(Map((1, "id"), (3, "middle"), (4, "leaf")), "inh-leaf-v1")).Version.Should().Be(5);
+
+        // A nil inherited member reads as null (reads are lenient); writing null for a non-nullable one throws.
+        var nilId = (InhLeaf)_serializer.FromBinary(Map((1, null), (2, 1), (3, "middle"), (4, "leaf")), "inh-leaf-v1");
+        nilId.Id.Should().BeNull();
+        Action write = () => _serializer.ToBinary(new InhLeaf(null!, "middle", "leaf"));
+        write.Should().Throw<SerializationException>();
+    }
+
+    [Fact(DisplayName = "Generated serializer should read missing constructor fields as their C# defaults")]
+    public void Generated_serializer_should_read_missing_constructor_fields_as_their_csharp_defaults()
+    {
+        // Bytes written by an older release that only knew field 1.
+        var bytes = WriteMap((ref MessagePackWriter w) =>
+        {
+            w.WriteMapHeader(1);
+            w.Write(1);
+            w.Write("order-1");
+        });
+
+        var deserialized = _serializer.Deserialize(new ReadOnlySequence<byte>(bytes), DefaultedMessage.ManifestName)
+            .Should().BeOfType<DefaultedMessage>().Subject;
+
+        deserialized.Should().Be(new DefaultedMessage("order-1"));
+        deserialized.Retries.Should().Be(3);
+        deserialized.Region.Should().Be("us \"{east}\"\n\\");
+        deserialized.Status.Should().Be(SampleStatus.Rejected);
+        deserialized.Ratio.Should().Be(double.NegativeInfinity);
+        deserialized.Limit.Should().Be(-9000000000L);
+        deserialized.Price.Should().Be(1.50m);
+        deserialized.Grade.Should().Be('\'');
+        deserialized.Enabled.Should().BeTrue();
+        deserialized.Burst.Should().Be(5);
+        deserialized.Mask.Should().Be(DefaultedMask.Read | DefaultedMask.Execute);
+        deserialized.Big.Should().Be(ulong.MaxValue);
+        deserialized.Gain.Should().Be(0.1f);
+        deserialized.Floor.Should().Be(double.MinValue);
+        deserialized.Id.Should().Be(Guid.Empty);
+        deserialized.Label.Should().Be("label");
+
+        // A present key wins over the default, and a present nil is not "missing": it reads as null
+        // for a nullable field and for a defaulted reference field alike, never as the default.
+        var present = WriteMap((ref MessagePackWriter w) =>
+        {
+            w.WriteMapHeader(3);
+            w.Write(1);
+            w.Write("order-2");
+            w.Write(2);
+            w.Write(9);
+            w.Write(10);
+            w.WriteNil();
+        });
+        var overridden = (DefaultedMessage)_serializer.Deserialize(new ReadOnlySequence<byte>(present), DefaultedMessage.ManifestName);
+        overridden.Retries.Should().Be(9);
+        overridden.Burst.Should().BeNull();
+
+        var nilLabel = WriteMap((ref MessagePackWriter w) =>
+        {
+            w.WriteMapHeader(2);
+            w.Write(1);
+            w.Write("order-3");
+            w.Write(16);
+            w.WriteNil();
+        });
+        var nilLabelMessage = (DefaultedMessage)_serializer.Deserialize(new ReadOnlySequence<byte>(nilLabel), DefaultedMessage.ManifestName);
+        nilLabelMessage.Label.Should().BeNull();
+
+        // A field with no default stays required.
+        var noName = WriteMap((ref MessagePackWriter w) =>
+        {
+            w.WriteMapHeader(1);
+            w.Write(2);
+            w.Write(5);
+        });
+        Action missingName = () => _serializer.Deserialize(new ReadOnlySequence<byte>(noName), DefaultedMessage.ManifestName);
+        missingName.Should().Throw<SerializationException>().WithMessage("*Missing required field [Name] with index [1]*");
     }
 
     [Fact(DisplayName = "Generated serializer should report bytes written")]
@@ -285,6 +380,17 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         _serializer.SizeHint(optional).Should().Be(_serializer.ToBinary(optional).Length);
         _serializer.SizeHint(optionalNulls).Should().Be(_serializer.ToBinary(optionalNulls).Length);
         _serializer.SizeHint(envelope).Should().Be(_serializer.ToBinary(envelope).Length);
+
+        // a whole-minute offset that is neither whole hours nor positive-hours-only
+        foreach (var offset in new[] { TimeSpan.FromMinutes(345), TimeSpan.FromHours(-5) })
+        {
+            var offsetPrimitive = primitive with { TimestampOffset = new DateTimeOffset(2026, 6, 3, 4, 45, 0, offset) };
+            _serializer.SizeHint(offsetPrimitive).Should().Be(_serializer.ToBinary(offsetPrimitive).Length);
+        }
+
+        // 16 fields, the first count that needs a map16 header, with keys that cross the 1-byte boundaries on both sides of zero
+        var wide = new WideIndexMessage(true, -7, 1.5d, "s", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, true, 99);
+        _serializer.SizeHint(wide).Should().Be(_serializer.ToBinary(wide).Length);
     }
 
     [Fact(DisplayName = "Generated serializer should use manifest dispatch")]
@@ -292,10 +398,15 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
     {
         var message = new RequiredMessage("order-1", 42);
         var bytes = _serializer.ToBinary(message);
+        var payload = new ReadOnlySequence<byte>(bytes);
 
         _serializer.Manifest(message).Should().Be(RequiredMessage.ManifestName);
+        _serializer.Deserialize(payload, new ReadOnlySequence<byte>("required-v1"u8.ToArray())).Should().Be(message);
         Action deserialize = () => _serializer.FromBinary(bytes, "unknown-v1");
         deserialize.Should().Throw<SerializationException>()
+            .WithMessage("*Unknown generated serializer manifest [unknown-v1]*");
+        Action deserializeBorrowed = () => _serializer.Deserialize(payload, new ReadOnlySequence<byte>("unknown-v1"u8.ToArray()));
+        deserializeBorrowed.Should().Throw<SerializationException>()
             .WithMessage("*Unknown generated serializer manifest [unknown-v1]*");
     }
 
@@ -417,6 +528,97 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         var message = new ReplyMessage("order-1", ActorRefs.NoSender);
 
         RoundTrip(message).Should().Be(message);
+    }
+
+    [Fact(DisplayName = "SizeOfActorRef should equal the size of the serialized actor path string")]
+    public async Task SizeOfActorRef_should_equal_the_size_of_the_serialized_actor_path_string()
+    {
+        var system = (ExtendedActorSystem)_system;
+        var otherSystem = (ExtendedActorSystem)ActorSystem.Create("size-of-actor-ref-other");
+        try
+        {
+            var shortRoot = new RootActorPath(new Address("a", "s", "h", 1));
+            var remoteRoot = new RootActorPath(new Address("akka.tcp", "remote-system", "remote-host.example.com", 4053));
+            var localRoot = system.Provider.RootPath;
+            var refs = new List<IActorRef?>
+            {
+                ActorRefs.NoSender,
+                ActorRefs.Nobody,
+                new SizedPathRef(system.Provider, ActorPath.Parse("akka://local/ignore")),
+                system.DeadLetters,
+                system.ActorOf(Props.Empty, "size-of-actor-ref-local"),
+                otherSystem.ActorOf(Props.Empty, "size-of-actor-ref-foreign"),
+                new SizedPathRef(system.Provider, system.Provider.TempPath()),
+                new SizedPathRef(system.Provider, localRoot / "user" / "parent" / "child" / "grandchild"),
+                new SizedPathRef(system.Provider, (localRoot / "user" / "with-uid").WithUid(42)),
+                new SizedPathRef(system.Provider, remoteRoot / "user" / "worker"),
+                new SizedPathRef(system.Provider, (remoteRoot / "user" / "worker").WithUid(long.MaxValue)),
+                new SizedPathRef(system.Provider, remoteRoot),
+                new SizedPathRef(system.Provider, (remoteRoot / "user" / "caf\u00e9" / "\u20ac\U0001F600").WithUid(7)),
+            };
+
+            // Sweep element lengths so the total crosses 31/32 (fixstr to str8) and 255/256 (str8 to str16),
+            // with ASCII, 2-byte and 3-byte characters, with and without a uid.
+            foreach (var unit in new[] { "x", "\u00e9", "\u20ac" })
+            {
+                for (var length = 1; length <= 300; length++)
+                {
+                    var name = string.Concat(Enumerable.Repeat(unit, length));
+                    refs.Add(new SizedPathRef(system.Provider, shortRoot / name));
+                    refs.Add(new SizedPathRef(system.Provider, (shortRoot / name).WithUid(1234567)));
+                }
+            }
+
+            // str16 to str32 at 65535/65536 bytes
+            for (var length = 65_526; length <= 65_536; length++)
+                refs.Add(new SizedPathRef(system.Provider, shortRoot / new string('y', length)));
+
+            var transport = new Address("akka.tcp", "generated-messagepack-serializer-spec", "transport-host", 9999);
+#pragma warning disable CS0618 // the obsolete overload is the public way to pin a transport address
+            foreach (var actorRef in refs)
+            {
+                // no transport information in scope
+                MessagePackSizes.SizeOfActorRef(actorRef)
+                    .Should().Be(MessagePackSizes.SizeOfString(Serialization.SerializedActorPath(actorRef)));
+
+                // transport information whose address differs from the local one; the assertion runs inside
+                // the scope, so capture its failure and rethrow after the thread-static has been restored
+                Exception? failure = null;
+                try
+                {
+                    Serialization.WithTransport(system, transport, () =>
+                    {
+                        try
+                        {
+                            MessagePackSizes.SizeOfActorRef(actorRef)
+                                .Should().Be(MessagePackSizes.SizeOfString(Serialization.SerializedActorPath(actorRef)));
+                        }
+                        catch (Exception ex)
+                        {
+                            failure = ex;
+                        }
+
+                        return 0;
+                    });
+                }
+                finally
+                {
+                    failure?.Should().BeNull();
+                }
+            }
+#pragma warning restore CS0618
+        }
+        finally
+        {
+            await otherSystem.Terminate();
+        }
+    }
+
+    private sealed class SizedPathRef(IActorRefProvider provider, ActorPath path) : MinimalActorRef
+    {
+        public override ActorPath Path => path;
+
+        public override IActorRefProvider Provider => provider;
     }
 
     [Fact(DisplayName = "Generated serializer should round-trip a live IActorRef through Akka serialization")]
@@ -562,6 +764,21 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         roundTripped.Notes.Should().Be("handle with care");
     }
 
+    [Fact(DisplayName = "Generated serializer should round-trip [AkkaField] fields beside properties, populated and null")]
+    public void Generated_serializer_should_round_trip_field_members()
+    {
+        var populated = new FieldShapeMessage("id", 3, "tag", new FieldShapeNested("n"), new FieldShapePoint(3, 4), "state", "note", 9) { Tail = "tail" };
+        var empty = new FieldShapeMessage("id", 0, "tag", new FieldShapeNested("n"), default, null, null, null);
+
+        foreach (var message in new[] { populated, empty })
+        {
+            var roundTripped = RoundTrip(message);
+
+            roundTripped.Should().BeEquivalentTo(message);
+            roundTripped.Tag.Should().Be(message.Tag);
+        }
+    }
+
     [Fact(DisplayName = "Generated serializer should round-trip properties whose names collide with generator-owned read-method locals")]
     public void Generated_serializer_should_round_trip_adversarial_property_names()
     {
@@ -578,6 +795,76 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         var roundTripped = RoundTrip(message);
 
         roundTripped.Event.Should().Be("something-happened");
+    }
+
+    public static IEnumerable<object[]> InheritedMessages()
+    {
+        // Three levels: a get-only property and a readonly field set through base constructors.
+        yield return new object[] { new InhLeaf("id", "middle", "leaf", 1), new[] { 1, 2, 3, 4 } };
+        // A mutable inherited property no constructor parameter covers.
+        yield return new object[] { new InhMutable { Name = "n", Count = 4 }, new[] { 1, 2 } };
+        // An override without its own annotation inherits the base annotation.
+        yield return new object[] { new InhOverride("overridden", 3), new[] { 1, 2 } };
+        // A `new` member hides the annotated base member (index 1): only the derived type's own field is written.
+        yield return new object[] { new InhHiding(5), new[] { 2 } };
+        // A closed generic base.
+        yield return new object[] { new InhClosedGeneric { Value = 8, B = 9 }, new[] { 1, 2 } };
+        // A base that is itself [AkkaSerializable] writes its own members only; the derived type adds to them.
+        yield return new object[] { new InhPair { Id = "p" }, new[] { 1 } };
+        yield return new object[] { new InhDerivedPair { Id = "p", Own = 2 }, new[] { 1, 2 } };
+    }
+
+    [Theory(DisplayName = "Generated serializer should write and read [AkkaField] members inherited from base classes")]
+    [MemberData(nameof(InheritedMessages))]
+    public void Generated_serializer_should_round_trip_inherited_members(IGeneratedTestProtocol message, int[] expectedKeys)
+    {
+        var bytes = _serializer.ToBinary(message);
+        var result = _serializer.FromBinary(bytes, _serializer.Manifest(message));
+
+        result.Should().BeEquivalentTo(message, options => options.RespectingRuntimeTypes());
+        MapKeys(bytes).Should().Equal(expectedKeys);
+        if (message is InhHiding)
+            ((InhHidingBase)result).Name.Should().Be("base-name");
+    }
+
+    private static byte[] Map(params (int Key, object? Value)[] entries)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        var writer = new MessagePackWriter(buffer);
+        writer.WriteMapHeader(entries.Length);
+        foreach (var (key, value) in entries)
+        {
+            writer.Write(key);
+            switch (value)
+            {
+                case null:
+                    writer.WriteNil();
+                    break;
+                case string text:
+                    writer.Write(text);
+                    break;
+                default:
+                    writer.Write((int)value);
+                    break;
+            }
+        }
+
+        writer.Flush();
+        return buffer.WrittenSpan.ToArray();
+    }
+
+    private static int[] MapKeys(byte[] bytes)
+    {
+        var reader = new MessagePackReader(bytes);
+        var keys = new int[reader.ReadMapHeader()];
+        for (var i = 0; i < keys.Length; i++)
+        {
+            keys[i] = reader.ReadInt32();
+            reader.Skip();
+        }
+
+        Array.Sort(keys);
+        return keys;
     }
 
     private static DateTime ReadDateTime(ref MessagePackReader reader)
@@ -655,6 +942,17 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         writer.Advance(16);
     }
 
+    private delegate void MapWriter(ref MessagePackWriter writer);
+
+    private static byte[] WriteMap(MapWriter write)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        var writer = new MessagePackWriter(buffer);
+        write(ref writer);
+        writer.Flush();
+        return buffer.WrittenSpan.ToArray();
+    }
+
     private TMessage RoundTrip<TMessage>(TMessage message)
         where TMessage : class, IGeneratedTestProtocol
     {
@@ -703,8 +1001,33 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
     }
 }
 
+[AkkaSerializable(Manifest = "wide-index-v1")]
+public sealed record WideIndexMessage(
+    [property: AkkaField(-100)] bool A,
+    [property: AkkaField(-40)] int B,
+    [property: AkkaField(-1)] double C,
+    [property: AkkaField(0)] string D,
+    [property: AkkaField(1)] int E1,
+    [property: AkkaField(2)] int E2,
+    [property: AkkaField(3)] int E3,
+    [property: AkkaField(4)] int E4,
+    [property: AkkaField(5)] int E5,
+    [property: AkkaField(6)] int E6,
+    [property: AkkaField(7)] int E7,
+    [property: AkkaField(8)] int E8,
+    [property: AkkaField(9)] int E9,
+    [property: AkkaField(10)] int E10,
+    [property: AkkaField(128)] bool F,
+    [property: AkkaField(300)] long G) : IGeneratedTestProtocol;
+
 public interface IGeneratedTestProtocol
 {
+}
+
+[AkkaSerializable(Manifest = "fieldless-test-v1", AllowEmpty = true)]
+public sealed record FieldlessTestMessage() : IGeneratedTestProtocol
+{
+    public static FieldlessTestMessage Instance { get; } = new();
 }
 
 [AkkaSerializer<IGeneratedTestProtocol>("generated-test", 120101)]
@@ -740,6 +1063,37 @@ public sealed record RequiredMessage(
     [property: AkkaField(2)] int Quantity) : IGeneratedTestProtocol
 {
     public const string ManifestName = "required-v1";
+}
+
+[Flags]
+public enum DefaultedMask
+{
+    None = 0,
+    Read = 1,
+    Write = 2,
+    Execute = 4
+}
+
+[AkkaSerializable(Manifest = "defaulted-v2")]
+public sealed record DefaultedMessage(
+    [property: AkkaField(1)] string Name,
+    [property: AkkaField(2)] int Retries = 3,
+    [property: AkkaField(3)] string Region = "us \"{east}\"\n\\",
+    [property: AkkaField(4)] SampleStatus Status = SampleStatus.Rejected,
+    [property: AkkaField(5)] double Ratio = double.NegativeInfinity,
+    [property: AkkaField(6)] long Limit = -9000000000L,
+    [property: AkkaField(7)] decimal Price = 1.50m,
+    [property: AkkaField(8)] char Grade = '\'',
+    [property: AkkaField(9)] bool Enabled = true,
+    [property: AkkaField(10)] int? Burst = 5,
+    [property: AkkaField(11)] DefaultedMask Mask = DefaultedMask.Read | DefaultedMask.Execute,
+    [property: AkkaField(12)] ulong Big = ulong.MaxValue,
+    [property: AkkaField(13)] float Gain = 0.1f,
+    [property: AkkaField(14)] double Floor = double.MinValue,
+    [property: AkkaField(15)] Guid Id = default,
+    [property: AkkaField(16)] string Label = "label") : IGeneratedTestProtocol
+{
+    public const string ManifestName = "defaulted-v2";
 }
 
 [AkkaSerializable(Manifest = "opaque-envelope-v1")]
@@ -928,6 +1282,51 @@ public sealed class MixedShapeMessage : IGeneratedTestProtocol
     [AkkaField(3)] public string? Notes { get; set; }
 }
 
+[AkkaSerializable]
+public sealed class FieldShapeNested
+{
+    public FieldShapeNested(string name) { Name = name; }
+
+    [AkkaField(1)] public readonly string Name;
+}
+
+[AkkaSerializable]
+public readonly struct FieldShapePoint
+{
+    public FieldShapePoint(int x, int y) { X = x; Y = y; }
+
+    [AkkaField(1)] public readonly int X;
+    [AkkaField(2)] public readonly int Y;
+}
+
+/// <summary>Readonly and internal fields supplied through the constructor beside a get-only property,
+/// and a mutable field assigned through the object initializer.</summary>
+[AkkaSerializable(Manifest = "field-shape-v1")]
+public sealed class FieldShapeMessage : IGeneratedTestProtocol
+{
+    public FieldShapeMessage(string id, int quantity, string tag, FieldShapeNested nested, FieldShapePoint point, object? state, string? note, int? count)
+    {
+        Id = id;
+        Quantity = quantity;
+        Tag = tag;
+        Nested = nested;
+        Point = point;
+        State = state;
+        Note = note;
+        Count = count;
+    }
+
+    [AkkaField(1)] public readonly string Id;
+    [AkkaField(2)] public int Quantity { get; }
+    [AkkaField(3)] internal readonly string Tag;
+    [AkkaField(4)] public readonly FieldShapeNested Nested;
+    [AkkaField(5)] public readonly FieldShapePoint Point;
+    [AkkaField(6)] public readonly object? State;
+    [AkkaField(7)] public readonly string? Note;
+    [AkkaField(8)] public readonly int? Count;
+    [AkkaField(9)] public string Tail = string.Empty;
+}
+
 /// <summary>Property names that collide with the generator's OWN read-method locals
 /// (__fieldCount/__entryIndex, and the has-guard for a differently-named field) before the C4
 /// hygiene fix: FieldCount/EntryIndex camel-case into "fieldCount"/"entryIndex", and Foo's
@@ -953,4 +1352,141 @@ public sealed class KeywordNamedMessage : IGeneratedTestProtocol
     }
 
     [AkkaField(1)] public string Event { get; }
+}
+
+// These fixtures exercise inherited and hidden members, so the temporary inherited-members warning (AKKASG056)
+// and the hiding warning (AKKASG057) are expected here.
+#pragma warning disable AKKASG056, AKKASG057
+/// <summary>An unmarked abstract base: its annotations exist to be inherited.</summary>
+public abstract class InhBase
+{
+    protected InhBase(string id, int version)
+    {
+        Id = id;
+        Version = version;
+    }
+
+    [AkkaField(1)] public string Id { get; }
+    [AkkaField(2)] public readonly int Version;
+}
+
+public abstract class InhMiddle : InhBase
+{
+    protected InhMiddle(string id, int version, string middle) : base(id, version)
+    {
+        Middle = middle;
+    }
+
+    [AkkaField(3)] public string Middle { get; }
+}
+
+[AkkaSerializable(Manifest = "inh-leaf-v1")]
+public sealed class InhLeaf : InhMiddle, IGeneratedTestProtocol
+{
+    // The default is used when the inherited member is missing from older data (see the missing-required-field test).
+    public InhLeaf(string id, string middle, string leaf, int version = 5) : base(id, version, middle)
+    {
+        Leaf = leaf;
+    }
+
+    [AkkaField(4)] public string Leaf { get; }
+}
+
+public abstract class InhMutableBase
+{
+    [AkkaField(1)] public string Name { get; set; } = string.Empty;
+}
+
+[AkkaSerializable(Manifest = "inh-mutable-v1")]
+public sealed class InhMutable : InhMutableBase, IGeneratedTestProtocol
+{
+    [AkkaField(2)] public int Count { get; set; }
+}
+
+public abstract class InhOverrideBase
+{
+    [AkkaField(1)] public abstract string Label { get; }
+}
+
+[AkkaSerializable(Manifest = "inh-override-v1")]
+public sealed class InhOverride : InhOverrideBase, IGeneratedTestProtocol
+{
+    public InhOverride(string label, int other)
+    {
+        Label = label;
+        Other = other;
+    }
+
+    public override string Label { get; }
+
+    [AkkaField(2)] public int Other { get; }
+}
+
+public class InhHidingBase
+{
+    [AkkaField(1)] public string Name { get; set; } = "base-name";
+}
+
+[AkkaSerializable(Manifest = "inh-hiding-v1")]
+public sealed class InhHiding : InhHidingBase, IGeneratedTestProtocol
+{
+    public InhHiding(int other)
+    {
+        Other = other;
+    }
+
+    // Hides the annotated base member without annotating itself (AKKASG057): the base member is not
+    // serialized, so after a round trip the base Name keeps its default.
+    public new string Name => "hidden";
+
+    [AkkaField(2)] public int Other { get; }
+}
+
+public abstract class InhGenericBase<T>
+{
+    [AkkaField(1)] public T Value { get; set; } = default!;
+}
+
+[AkkaSerializable(Manifest = "inh-closed-generic-v1")]
+public sealed class InhClosedGeneric : InhGenericBase<int>, IGeneratedTestProtocol
+{
+    [AkkaField(2)] public int B { get; set; }
+}
+
+// The generated dispatch tests types in an order that must put the subclass first: the derived type is named
+// and declared ahead of its base for that reason (a marked base with a marked subclass is not reordered).
+[AkkaSerializable(Manifest = "inh-pair-derived-v1")]
+public sealed class InhDerivedPair : InhPair
+{
+    [AkkaField(2)] public int Own { get; set; }
+}
+
+[AkkaSerializable(Manifest = "inh-pair-v1")]
+public class InhPair : IGeneratedTestProtocol
+{
+    [AkkaField(1)] public string Id { get; set; } = string.Empty;
+}
+
+/// <summary>The same members as <see cref="InhBase"/> made nullable, which is what makes a missing one readable.</summary>
+public abstract class InhOptionalBase
+{
+    protected InhOptionalBase(string? id, int? version)
+    {
+        Id = id;
+        Version = version;
+    }
+
+    [AkkaField(1)] public string? Id { get; }
+    [AkkaField(2)] public int? Version { get; }
+}
+
+[AkkaSerializable(Manifest = "inh-optional-v1")]
+public sealed class InhOptional : InhOptionalBase, IGeneratedTestProtocol
+{
+    public InhOptional(string? id, int? version, string extra) : base(id, version)
+    {
+        Extra = extra;
+    }
+
+    [AkkaField(3)] public string Extra { get; }
 }

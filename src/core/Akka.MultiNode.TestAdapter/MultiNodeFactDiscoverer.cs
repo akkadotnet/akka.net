@@ -61,7 +61,8 @@ namespace Akka.MultiNode.TestAdapter
 
             testCase.Load();
 
-            if (testCase.InitializationException != null)
+            // A spec that is skipped on purpose stays skipped, even when its roles cannot be worked out
+            if (testCase.InitializationException != null && string.IsNullOrEmpty(testCase.SkipReason))
             {
                 return new ValueTask<IReadOnlyCollection<IXunitTestCase>>(new IXunitTestCase[]
                 {

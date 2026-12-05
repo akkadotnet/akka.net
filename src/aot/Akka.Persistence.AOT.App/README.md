@@ -2,7 +2,7 @@
 
 A Native AOT canary for Akka.NET persistence, built the way a user builds it: with `Akka.Hosting` and
 the `Akka.Persistence.Hosting` builders. It references `Akka.Persistence.Hosting`, sets the
-`Akka.DynamicTypeLoading` feature switch to `false` with `Trim="true"`, and runs two scenarios (`Program.cs`):
+`Akka.DynamicTypeLoading` feature switch to `false` with `Trim="true"`, and runs three scenarios (`Program.cs`):
 
 1. **A Hosting app with every plugin supplied through the builders.** `CanaryJournalOptions` and
    `CanarySnapshotOptions` are what a plugin author writes: an identifier, a default config, and a base class
@@ -26,6 +26,7 @@ the `Akka.Persistence.Hosting` builders. It references `Akka.Persistence.Hosting
 2. **A Hosting app whose journal options name no type in code.** The options name their class in HOCON only, so starting
    that journal has to throw a `ConfigurationException` that names the HOCON setting, the
    `Akka.DynamicTypeLoading` switch and Akka.Persistence.Hosting.
+3. **A legacy remote exception record.** `RemoteExceptionScenario.cs` decodes a frozen legacy `Status.Failure` and checks the cause arrives as `Akka.Remote.RemoteException` with the original type name, message and inner chain.
 
 ## Publish and run
 

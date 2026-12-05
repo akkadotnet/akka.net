@@ -38,8 +38,10 @@ internal readonly struct ResolvedSerializerMessages
     public ResolvedSerializerMessages(
         ImmutableArray<AkkaSerializerGenerator.MessageInfo> topLevelMessages,
         ImmutableArray<AkkaSerializerGenerator.MessageInfo> reachableMessages,
-        ImmutableDictionary<AkkaSerializerGenerator.TypeKey, AkkaSerializerGenerator.MessageInfo> resolvedMessagesByType)
+        ImmutableDictionary<AkkaSerializerGenerator.TypeKey, AkkaSerializerGenerator.MessageInfo> resolvedMessagesByType,
+        ImmutableDictionary<AkkaSerializerGenerator.TypeKey, AkkaSerializerGenerator.AccessibilityFailure> accessibilityFailuresByType)
     {
+        AccessibilityFailuresByType = accessibilityFailuresByType;
         TopLevelMessages = topLevelMessages;
         ReachableMessages = reachableMessages;
         ResolvedMessagesByType = resolvedMessagesByType;
@@ -48,6 +50,7 @@ internal readonly struct ResolvedSerializerMessages
     public ImmutableArray<AkkaSerializerGenerator.MessageInfo> TopLevelMessages { get; }
     public ImmutableArray<AkkaSerializerGenerator.MessageInfo> ReachableMessages { get; }
     public ImmutableDictionary<AkkaSerializerGenerator.TypeKey, AkkaSerializerGenerator.MessageInfo> ResolvedMessagesByType { get; }
+    public ImmutableDictionary<AkkaSerializerGenerator.TypeKey, AkkaSerializerGenerator.AccessibilityFailure> AccessibilityFailuresByType { get; }
 }
 
 public sealed partial class AkkaSerializerGenerator
@@ -263,7 +266,7 @@ public sealed partial class AkkaSerializerGenerator
 
         var resolved = ResolveSerializerMessages(serializer, declaredMessages, metadataSchemas, facts);
         var validationDiagnostics = ImmutableArray.CreateBuilder<DiagnosticSpec>();
-        ValidateResolved(serializer, resolved, metadataSchemas, facts, validationDiagnostics);
+        ValidateResolved(serializer, resolved, facts, validationDiagnostics);
 
         var topLevelMessages = BuildClosedSet(resolved.TopLevelMessages);
         var usedFormatters = CollectUsedFormatters(resolved.ReachableMessages);
@@ -331,7 +334,7 @@ public sealed partial class AkkaSerializerGenerator
             return ImmutableDictionary<TypeKey, MessageInfo>.Empty;
 
         var schemasByKey = serializer.ClosedGenericSchemas.ToImmutableDictionary(message => message.Key);
-        return ResolveMessages(schemasByKey, serializer.Formatters, protocolTypeFullName: string.Empty, allMessagesForProtocolScan: ImmutableArray<MessageInfo>.Empty);
+        return ResolveMessages(schemasByKey, BuildFormatterLookup(serializer.Formatters), protocolTypeFullName: string.Empty, allMessagesForProtocolScan: ImmutableArray<MessageInfo>.Empty);
     }
 
     /// <summary>
@@ -452,11 +455,15 @@ public sealed partial class AkkaSerializerGenerator
             ? allMessages.ToImmutableDictionary(message => message.Key)
             : MergeWithMetadataSchemas(allMessages, metadataSchemas.SchemasByType);
 
-        // ResolveMessages scans `allMessages` for a closed set ONLY if it actually needs to
-        // reclassify a protocol-interface field (Decision 18) or a discovered-mode union field
-        // (Decision 21) -- lazily, so a serializer with neither (the overwhelming common case)
-        // never pays for that scan at all.
-        var resolvedMessagesByType = ResolveMessages(allMessagesByType, serializer.Formatters, serializer.ProtocolTypeFullName, allMessages);
+        var formattersByTarget = BuildFormatterLookup(serializer.Formatters);
+        var accessibilityFailures = metadataSchemas.AccessibilityFailuresByType;
+        if (!accessibilityFailures.IsEmpty && !metadataSchemas.SchemasByType.IsEmpty)
+        {
+            (allMessagesByType, accessibilityFailures) = PropagateNestedFailures(allMessagesByType, metadataSchemas, formattersByTarget);
+            allMessages = allMessages.Where(message => allMessagesByType.ContainsKey(message.Key)).ToImmutableArray();
+        }
+
+        var resolvedMessagesByType = ResolveMessages(allMessagesByType, formattersByTarget, serializer.ProtocolTypeFullName, allMessages);
 
         // Decision 18's adoption rule: a registration on the serializer -- hand-written or
         // ManifestPrefix-expanded -- makes its construction a top-level message unconditionally,
@@ -480,7 +487,7 @@ public sealed partial class AkkaSerializerGenerator
             .ToImmutableArray();
         var reachableMessages = CollectReachableMessages(topLevelMessages, resolvedMessagesByType);
 
-        return new ResolvedSerializerMessages(topLevelMessages, reachableMessages, resolvedMessagesByType);
+        return new ResolvedSerializerMessages(topLevelMessages, reachableMessages, resolvedMessagesByType, accessibilityFailures);
     }
 
     /// <summary>
@@ -533,6 +540,14 @@ public sealed partial class AkkaSerializerGenerator
         return builder.ToImmutable();
     }
 
+    private static Dictionary<TypeKey, FormatterInfo> BuildFormatterLookup(ImmutableArray<FormatterInfo> formatters)
+    {
+        var formattersByTarget = new Dictionary<TypeKey, FormatterInfo>();
+        foreach (var formatter in formatters)
+            formattersByTarget[formatter.TargetTypeKey] = formatter;
+        return formattersByTarget;
+    }
+
     /// <summary>
     /// Resolves formatter overrides (unchanged); reclassifies a field whose static type is EXACTLY
     /// <paramref name="protocolTypeFullName"/> from <see cref="FieldKind.Unsupported"/> to a union
@@ -551,14 +566,10 @@ public sealed partial class AkkaSerializerGenerator
     /// </summary>
     private static ImmutableDictionary<TypeKey, MessageInfo> ResolveMessages(
         ImmutableDictionary<TypeKey, MessageInfo> allMessagesByType,
-        ImmutableArray<FormatterInfo> formatters,
+        Dictionary<TypeKey, FormatterInfo> formattersByTarget,
         string protocolTypeFullName,
         ImmutableArray<MessageInfo> allMessagesForProtocolScan)
     {
-        var formattersByTarget = new Dictionary<TypeKey, FormatterInfo>();
-        foreach (var formatter in formatters)
-            formattersByTarget[formatter.TargetTypeKey] = formatter;
-
         // Built lazily, per distinct closed-set key, on the FIRST field that actually needs it: the
         // overwhelming common case has no field typed as a closed-set key at all, so most
         // compilations never scan for one, let alone allocate one. One cache serves both the
@@ -604,12 +615,10 @@ public sealed partial class AkkaSerializerGenerator
                 if (field.Mapping.Kind == FieldKind.Union && field.UnionMembers.IsEmpty)
                     return true;
 
-                if (field.Mapping.Kind != FieldKind.EnvelopePayload &&
-                    field.Mapping.TypeFullName.Length > 0 &&
-                    formattersByTarget.ContainsKey(field.Mapping.Key))
+                if (FindFormatter(field.Mapping, message.Formatters, formattersByTarget) != null)
                     return true;
 
-                if (IsCollectionKind(field.Mapping.Kind) && CollectionNeedsFormatter(field.Mapping, formattersByTarget))
+                if (IsCollectionKind(field.Mapping.Kind) && CollectionNeedsResolution(field.Mapping, message.Formatters, formattersByTarget))
                     return true;
             }
 
@@ -631,19 +640,15 @@ public sealed partial class AkkaSerializerGenerator
             var resolvedFields = ImmutableArray.CreateBuilder<FieldInfo>(message.Fields.Length);
             foreach (var field in message.Fields)
             {
-                if (field.Mapping.Kind == FieldKind.Unsupported &&
+                if (FindFormatter(field.Mapping, message.Formatters, formattersByTarget) is { } formatter)
+                {
+                    resolvedFields.Add(field.WithFormatter(new TypeMapping(FieldKind.Formatted, formatter.TargetTypeKey), formatter));
+                }
+                else if (field.Mapping.Kind == FieldKind.Unsupported &&
                     protocolTypeFullName.Length > 0 &&
                     string.Equals(field.TypeFullName, protocolTypeFullName, StringComparison.Ordinal))
                 {
                     resolvedFields.Add(field.WithUnion(GetClosedSetMembers(protocolTypeFullName)));
-                }
-                else if (field.Mapping.Kind != FieldKind.EnvelopePayload &&
-                    field.Mapping.TypeFullName.Length > 0 &&
-                    formattersByTarget.TryGetValue(field.Mapping.Key, out var formatter))
-                {
-                    // Ahead of union discovery: a formatter registered for an interface or abstract
-                    // base claims every field of that type, exactly as it does for any other type.
-                    resolvedFields.Add(field.WithFormatter(new TypeMapping(FieldKind.Formatted, field.Mapping.Key), formatter));
                 }
                 else if (field.Mapping.Kind == FieldKind.Union && field.UnionMembers.IsEmpty)
                 {
@@ -658,13 +663,15 @@ public sealed partial class AkkaSerializerGenerator
                     var isProtocol = protocolTypeFullName.Length > 0 && string.Equals(closedSetKey, protocolTypeFullName, StringComparison.Ordinal);
                     resolvedFields.Add(closedSetKey.Length == 0 ? field : field.WithUnion(GetClosedSetMembers(closedSetKey), isDiscovered: !isProtocol));
                 }
-                else if (IsCollectionKind(field.Mapping.Kind) && CollectionNeedsFormatter(field.Mapping, formattersByTarget))
+                else if (IsCollectionKind(field.Mapping.Kind) && CollectionNeedsResolution(field.Mapping, message.Formatters, formattersByTarget))
                 {
                     // A formatter serves a collection's element, dictionary key, and dictionary value
                     // exactly as it serves a field: the position changes where the formatter is called,
                     // never what it writes, so the wire form is the array/map the collection already
-                    // is, with each element exactly what the formatter writes at field position.
-                    resolvedFields.Add(field.WithMapping(ResolveCollectionFormatters(field.Mapping, formattersByTarget)));
+                    // is, with each element exactly what the formatter writes at field position. A
+                    // union element or dictionary value resolves to its member set the same way an
+                    // inferred-union field does, and a formatter registered for its type wins first.
+                    resolvedFields.Add(field.WithMapping(ResolveCollectionPositions(field.Mapping, message.Formatters, formattersByTarget, protocolTypeFullName, GetClosedSetMembers)));
                 }
                 else
                 {
@@ -678,28 +685,46 @@ public sealed partial class AkkaSerializerGenerator
         return builder?.ToImmutable() ?? allMessagesByType;
     }
 
-    /// <summary>
-    /// Whether a registered formatter can serve this mapping when it sits in an element, key, or value
-    /// position -- the same rule <see cref="ResolveMessages"/> applies at field position: the mapping
-    /// names a type (<see cref="TypeMapping.TypeFullName"/>), and is not the object-typed envelope
-    /// boundary, which no formatter may claim.
-    /// </summary>
-    private static bool CanBeFormatted(TypeMapping mapping)
-        => mapping.Kind != FieldKind.EnvelopePayload && mapping.TypeFullName.Length > 0;
+    private static FormatterInfo? FindFormatter(TypeMapping mapping,
+        ImmutableArray<FormatterInfo> messageFormatters,
+        Dictionary<TypeKey, FormatterInfo>? serializerFormatters = null)
+    {
+        if (mapping.Kind == FieldKind.EnvelopePayload || mapping.FormatterTarget.MetadataName == null)
+            return null;
+
+        if (serializerFormatters != null && serializerFormatters.TryGetValue(mapping.FormatterTarget, out var registered))
+            return registered;
+
+        if (messageFormatters.IsDefaultOrEmpty)
+            return null;
+
+        foreach (var formatter in messageFormatters)
+        {
+            if (formatter.TargetTypeKey.Equals(mapping.FormatterTarget))
+                return formatter;
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// Whether any element, dictionary key, or dictionary value anywhere inside this collection mapping
-    /// (including nested collections) has a registered formatter. Cheap and allocation-free: it lets
-    /// <see cref="ResolveMessages"/> skip every collection field in the common no-formatter case.
+    /// (including nested collections) has a registered formatter, or is a union whose member set is
+    /// still to be resolved. Cheap and allocation-free: it lets <see cref="ResolveMessages"/> skip every
+    /// collection field in the common case with neither.
     /// </summary>
-    private static bool CollectionNeedsFormatter(TypeMapping collection, Dictionary<TypeKey, FormatterInfo> formattersByTarget)
+    private static bool CollectionNeedsResolution(TypeMapping collection,
+        ImmutableArray<FormatterInfo> messageFormatters, Dictionary<TypeKey, FormatterInfo> serializerFormatters)
     {
         foreach (var child in collection.TypeArguments)
         {
-            if (CanBeFormatted(child) && formattersByTarget.ContainsKey(child.Key))
+            if (FindFormatter(child, messageFormatters, serializerFormatters) != null)
                 return true;
 
-            if (IsCollectionKind(child.Kind) && CollectionNeedsFormatter(child, formattersByTarget))
+            if (child.Kind == FieldKind.Union && child.UnionMembers.IsEmpty)
+                return true;
+
+            if (IsCollectionKind(child.Kind) && CollectionNeedsResolution(child, messageFormatters, serializerFormatters))
                 return true;
         }
 
@@ -712,25 +737,39 @@ public sealed partial class AkkaSerializerGenerator
     /// nested collections. The replacement keeps the position's declared type name and nullability (the
     /// read temporaries and the nil handling depend on them) and takes its value-type-ness from the
     /// formatter's target, mirroring <see cref="FormatterInfo.IsTargetValueType"/> at field position.
+    /// A <see cref="FieldKind.Union"/> element with no members yet takes its closed set from
+    /// <paramref name="getClosedSetMembers"/>, marked discovered unless it is the serializer's own
+    /// protocol interface -- the same rule an inferred-union field follows.
     /// </summary>
-    private static TypeMapping ResolveCollectionFormatters(TypeMapping collection, Dictionary<TypeKey, FormatterInfo> formattersByTarget)
+    private static TypeMapping ResolveCollectionPositions(
+        TypeMapping collection,
+        ImmutableArray<FormatterInfo> messageFormatters,
+        Dictionary<TypeKey, FormatterInfo> serializerFormatters,
+        string protocolTypeFullName,
+        Func<string, ImmutableArray<UnionMemberInfo>> getClosedSetMembers)
     {
         var resolved = ImmutableArray.CreateBuilder<TypeMapping>(collection.TypeArguments.Length);
         foreach (var child in collection.TypeArguments)
         {
-            if (CanBeFormatted(child) && formattersByTarget.TryGetValue(child.Key, out var formatter))
+            if (FindFormatter(child, messageFormatters, serializerFormatters) is { } formatter)
             {
                 resolved.Add(new TypeMapping(
                     FieldKind.Formatted,
-                    child.Key,
+                    formatter.TargetTypeKey,
                     isValueType: formatter.IsTargetValueType,
                     declaredTypeName: child.DeclaredTypeName,
                     isNullable: child.IsNullable,
                     formatter: formatter));
             }
+            else if (child.Kind == FieldKind.Union && child.UnionMembers.IsEmpty)
+            {
+                var closedSetKey = child.Key.DisplayName ?? string.Empty;
+                var isProtocol = protocolTypeFullName.Length > 0 && string.Equals(closedSetKey, protocolTypeFullName, StringComparison.Ordinal);
+                resolved.Add(closedSetKey.Length == 0 ? child : child.WithUnion(getClosedSetMembers(closedSetKey), isDiscovered: !isProtocol));
+            }
             else if (IsCollectionKind(child.Kind))
             {
-                resolved.Add(ResolveCollectionFormatters(child, formattersByTarget));
+                resolved.Add(ResolveCollectionPositions(child, messageFormatters, serializerFormatters, protocolTypeFullName, getClosedSetMembers));
             }
             else
             {
@@ -756,6 +795,11 @@ public sealed partial class AkkaSerializerGenerator
         var w = new CodeWriter(sb);
         w.Line("// <auto-generated />");
         w.Line("#nullable enable");
+        // A formatter field is keyed by TypeKey, which ignores nullable annotations, so one
+        // IAkkaMessagePackFormatter<ISourceRef<string>> serves both ISourceRef<string> and
+        // ISourceRef<string?> fields. The generic target is invariant, hence the nullability-only warnings.
+        if (usedFormatters.Any(static f => !f.TargetTypeKey.TypeArguments.IsEmpty))
+            w.Line("#pragma warning disable CS8619, CS8620");
         w.Line("using System;");
         w.Line("using System.Buffers;");
         w.BlankLine();
@@ -790,11 +834,20 @@ public sealed partial class AkkaSerializerGenerator
             GenerateRegistration(w, serializer);
             GenerateManifest(w, resolved.TopLevelMessages, serializer.CompilationAssemblyName);
             GenerateSerialize(w, usedFormatters.IsEmpty && !resolved.ReachableMessages
-                .Any(message => message.Fields.Any(field => ContainsEnvelopePayload(field.Mapping))));
-            GenerateSerializeDirect(w, resolved.TopLevelMessages, serializer.CompilationAssemblyName);
+                .Any(message => message.Fields.Any(field => ContainsEnvelopePayload(field.Mapping))), resolved.TopLevelMessages);
+            // Inline writing is only on when the read hook is emitted too: a serializer without the hook would
+            // write inline and then read through the slower skip-and-slice fallback.
+            var emitsInlineHooks = serializer.CanGenerateUtf8Deserialize && Utf8Candidates(resolved.TopLevelMessages).Length > 0;
+            GenerateSerializeDirect(w, resolved.TopLevelMessages, serializer.CompilationAssemblyName, emitsInlineHooks);
             GenerateDeserialize(w, resolved.TopLevelMessages);
+            if (serializer.CanGenerateUtf8Deserialize)
+            {
+                GenerateUtf8Deserialize(w, resolved.TopLevelMessages, inlineRead: false);
+                GenerateUtf8Deserialize(w, resolved.TopLevelMessages, inlineRead: true);
+            }
             GenerateSizeHint(w, resolved.TopLevelMessages);
             GenerateCountingBufferWriter(w);
+            GenerateFieldlessHelpers(w, resolved.TopLevelMessages);
 
             // The union plan was already resolved to (signature -> helper name) once, in
             // ResolveSerializer; this dictionary is just that view, rebuilt here for the per-field
@@ -827,20 +880,42 @@ public sealed partial class AkkaSerializerGenerator
     {
         var builder = ImmutableArray.CreateBuilder<ClosedSetMember>(messages.Length);
         foreach (var message in messages)
-            builder.Add(new ClosedSetMember(message.Key, message.Manifest, GetMessageMethodName(message)));
+        {
+            // Fieldless: a concrete message with no [AkkaField] fields and a buildable read. Its wire
+            // form is always the single byte 0x80, which the dispatch methods short-circuit. A message
+            // backed by a formatter also has no fields, but the formatter owns its bytes (which may be
+            // anything, including 0x80), so it keeps the ordinary Write/Read path. Excluding it here also
+            // excludes it from the shared-Instance rule and from the helper-emission condition, which both
+            // read IsFieldless.
+            var isFieldless = !message.IsFormatterBacked
+                && message.Fields.IsEmpty
+                && !message.IsGenericDefinition
+                && !message.IsAbstract
+                && message.ConstructionPlan.Errors.IsDefaultOrEmpty;
+            builder.Add(new ClosedSetMember(
+                message.Key,
+                message.Manifest,
+                GetMessageMethodName(message),
+                isFieldless,
+                message.IsSealed,
+                isFieldless ? message.ConstructionPlan.SharedInstanceName : string.Empty));
+        }
 
         return new ClosedSet(builder.ToImmutable());
     }
 
     private static ImmutableArray<FormatterInfo> CollectUsedFormatters(ImmutableArray<MessageInfo> reachableMessages)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var seen = new HashSet<(TypeKey Target, TypeKey Formatter)>();
         var used = ImmutableArray.CreateBuilder<FormatterInfo>();
         foreach (var message in reachableMessages)
         {
+            if (message.BackingFormatter is { } backingFormatter && seen.Add((backingFormatter.TargetTypeKey, backingFormatter.FormatterTypeKey)))
+                used.Add(backingFormatter);
+
             foreach (var field in message.Fields)
             {
-                if (field.Mapping.Kind == FieldKind.Formatted && field.Formatter is { } formatter && seen.Add(formatter.TargetTypeFullName))
+                if (field.Mapping.Kind == FieldKind.Formatted && field.Formatter is { } formatter && seen.Add((formatter.TargetTypeKey, formatter.FormatterTypeKey)))
                     used.Add(formatter);
 
                 if (IsCollectionKind(field.Mapping.Kind))
@@ -851,14 +926,18 @@ public sealed partial class AkkaSerializerGenerator
         if (used.Count == 0)
             return ImmutableArray<FormatterInfo>.Empty;
 
-        return used.ToImmutable().Sort((a, b) => string.CompareOrdinal(a.TargetTypeFullName, b.TargetTypeFullName));
+        return used.ToImmutable().Sort(static (a, b) =>
+        {
+            var target = string.CompareOrdinal(a.TargetTypeFullName, b.TargetTypeFullName);
+            return target != 0 ? target : string.CompareOrdinal(a.FormatterTypeFullName, b.FormatterTypeFullName);
+        });
     }
 
-    private static void CollectCollectionFormatters(TypeMapping collection, HashSet<string> seen, ImmutableArray<FormatterInfo>.Builder used)
+    private static void CollectCollectionFormatters(TypeMapping collection, HashSet<(TypeKey Target, TypeKey Formatter)> seen, ImmutableArray<FormatterInfo>.Builder used)
     {
         foreach (var child in collection.TypeArguments)
         {
-            if (child.Kind == FieldKind.Formatted && child.Formatter is { } formatter && seen.Add(formatter.TargetTypeFullName))
+            if (child.Kind == FieldKind.Formatted && child.Formatter is { } formatter && seen.Add((formatter.TargetTypeKey, formatter.FormatterTypeKey)))
                 used.Add(formatter);
             else if (IsCollectionKind(child.Kind))
                 CollectCollectionFormatters(child, seen, used);
@@ -965,11 +1044,54 @@ public sealed partial class AkkaSerializerGenerator
     private static bool ContainsEnvelopePayload(TypeMapping mapping)
         => mapping.Kind == FieldKind.EnvelopePayload || mapping.TypeArguments.Any(ContainsEnvelopePayload);
 
-    private static void GenerateSerialize(CodeWriter w, bool useWriterCounts)
+    // The most fieldless types the write fast path tests for before the ordinary dispatch.
+    private const int MaxFieldlessWriteChecks = 8;
+
+    private static void GenerateSerialize(CodeWriter w, bool useWriterCounts, ClosedSet messages)
     {
         w.Line("public override int Serialize(object obj, IBufferWriter<byte> writer)");
         using (w.Block())
         {
+            // A fieldless message is the single byte 0x80 (an empty map). Test for it before any
+            // writer-type check or MessagePackWriter construction. An unsealed type matches by exact
+            // type so a subclass still reaches its own entry in the dispatch switch below.
+            //
+            // Why a short pre-check and not an arm of the SerializeMessagePack switch: that switch runs
+            // after the writer is built, so a fieldless arm there would still pay for the writer, which
+            // is most of what this path saves. Building the writer inside each arm instead puts one
+            // MessagePackWriter temporary per arm into this method's prolog, zeroed on every call (the
+            // same frame growth the read dispatch avoids). A C# type switch is a linear run of type tests
+            // either way, so the test itself costs the same as a chain. Every other message pays one
+            // type test per entry here, so the chain stops at MaxFieldlessWriteChecks types; any
+            // fieldless type beyond that is still correct, as it takes the ordinary Write arm (which
+            // emits the same 0x80) in the switch below.
+            var fieldless = messages.Members.Where(member => member.IsFieldless).Take(MaxFieldlessWriteChecks).ToArray();
+            if (fieldless.Length > 0)
+            {
+                w.Raw("if (");
+                for (var i = 0; i < fieldless.Length; i++)
+                {
+                    if (i > 0)
+                        w.Raw(" || ");
+                    if (fieldless[i].IsSealed)
+                    {
+                        w.Raw("obj is ").Type(TypeName.Global(fieldless[i].TypeFullName));
+                    }
+                    else
+                    {
+                        w.Raw("obj.GetType() == typeof(").Type(TypeName.Global(fieldless[i].TypeFullName)).Raw(")");
+                    }
+                }
+
+                w.Line(")");
+                using (w.Block())
+                {
+                    w.Line("return AkkaGeneratedWriteEmptyMap(writer);");
+                }
+
+                w.BlankLine();
+            }
+
             // Formatter and envelope callbacks can commit via another alias after Flush;
             // preserve the original per-wrapper accounting for those serializers.
             if (useWriterCounts)
@@ -1010,9 +1132,15 @@ public sealed partial class AkkaSerializerGenerator
         w.BlankLine();
     }
 
-    private static void GenerateSerializeDirect(CodeWriter w, ClosedSet messages, string generatingAssemblyName)
+    private static void GenerateSerializeDirect(CodeWriter w, ClosedSet messages, string generatingAssemblyName, bool writesInlinePayload)
     {
-        w.Line("private void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)");
+        if (writesInlinePayload)
+        {
+            w.Line("protected override bool WritesInlinePayload => true;");
+            w.BlankLine();
+        }
+
+        w.Line("protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)");
         using (w.Block())
         {
             w.Line("switch (obj)");
@@ -1040,17 +1168,308 @@ public sealed partial class AkkaSerializerGenerator
         w.Line("public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)");
         using (w.Block())
         {
-            w.Line("var reader = new global::MessagePack.MessagePackReader(bytes);");
-            w.Line("return manifest switch");
-            using (w.ExpressionBlock())
+            if (messages.Members.Any(member => member.IsFieldless))
             {
-                foreach (var message in messages.Members)
-                    w.StringLiteral(message.Manifest).Raw(" => Read").Identifier(message.MethodName).Line("(ref reader),");
-                w.Line("_ => throw new global::System.Runtime.Serialization.SerializationException($\"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].\")");
+                GenerateSelectorDeserialize(w, messages);
+            }
+            else
+            {
+                w.Line("var reader = new global::MessagePack.MessagePackReader(bytes);");
+                w.Line("return manifest switch");
+                using (w.ExpressionBlock())
+                {
+                    foreach (var message in messages.Members)
+                        w.StringLiteral(message.Manifest).Raw(" => Read").Identifier(message.MethodName).Line("(ref reader),");
+                    w.Line("_ => throw new global::System.Runtime.Serialization.SerializationException($\"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].\")");
+                }
             }
         }
 
         w.BlankLine();
+    }
+
+    // The string overload of a serializer with fieldless messages. The manifest is dispatched once, to an
+    // arm number; a fieldless arm first returns for a payload of exactly [0x80]. The reader is then built at
+    // ONE place, as in a serializer with no fieldless messages, and a small switch on the arm number calls the
+    // read method.
+    //
+    // Why not build the reader inside each arm: the JIT keeps a MessagePackReader temporary per construction
+    // site, and every one of them is zeroed in the method prolog on every call. The frame then grows with the
+    // number of messages (measured: 616 -> 1464 bytes of frame with six messages, against 616 unchanged here),
+    // and each message pays for it, not just the fieldless ones.
+    //
+    // The two-stage dispatch (manifest to arm number, then arm number to read) costs a non-fieldless message
+    // a second jump table. Interleaved runs of a one-field message through this shape and through the old
+    // single switch differed by less than the run-to-run noise, so it stays this simple.
+    private static void GenerateSelectorDeserialize(CodeWriter w, ClosedSet messages)
+    {
+        w.Line("int arm;");
+        w.Line("switch (manifest)");
+        using (var sw = w.Switch())
+        {
+            for (var i = 0; i < messages.Members.Length; i++)
+            {
+                using (sw.CaseStringLiteral(messages.Members[i].Manifest))
+                {
+                    GenerateFieldlessReturn(w, messages.Members[i]);
+                    w.Raw("arm = ").Number(i).Line(";");
+                    w.Line("break;");
+                }
+            }
+
+            using (sw.Default())
+                w.Line("throw new global::System.Runtime.Serialization.SerializationException($\"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].\");");
+        }
+
+        GenerateSelectorReads(w, messages);
+    }
+
+    // Builds the reader once and calls the read method for the arm number set by the dispatch above.
+    private static void GenerateSelectorReads(CodeWriter w, ClosedSet messages)
+    {
+        w.Line("var reader = new global::MessagePack.MessagePackReader(bytes);");
+        w.Line("switch (arm)");
+        using (var sw = w.Switch())
+        {
+            for (var i = 0; i < messages.Members.Length; i++)
+            {
+                using (sw.CaseNumber(i))
+                    w.Raw("return Read").Identifier(messages.Members[i].MethodName).Line("(ref reader);");
+            }
+
+            using (sw.Default())
+                w.Line("throw new global::System.InvalidOperationException();");
+        }
+    }
+
+    // A fieldless arm returns its value without a reader when the payload is exactly [0x80].
+    private static void GenerateFieldlessReturn(CodeWriter w, ClosedSetMember message)
+    {
+        if (!message.IsFieldless)
+            return;
+
+        w.Line("if (AkkaGeneratedIsEmptyMapPayload(in bytes))");
+        using (w.Indented())
+        {
+            w.Raw("return ");
+            WriteFieldlessValue(w, message);
+            w.Line(";");
+        }
+    }
+
+    // The two helpers behind the fieldless fast path, emitted only for a serializer that has a fieldless
+    // message. They are NoInlining on purpose: the Span locals they need (GetSpan, FirstSpan) are
+    // byref-like, and a JIT that inlined them would put those locals back in the frame of Serialize and
+    // Deserialize, which the JIT zero-initializes on every call, fieldless message or not. Out of line,
+    // the hot methods hold only a call. The names carry the generator's "AkkaGenerated" prefix, which no
+    // message method (Write/Read/SizeOf plus a hash) can collide with.
+    private static void GenerateFieldlessHelpers(CodeWriter w, ClosedSet messages)
+    {
+        if (!messages.Members.Any(member => member.IsFieldless))
+            return;
+
+        w.Line("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
+        w.Line("private static int AkkaGeneratedWriteEmptyMap(IBufferWriter<byte> writer)");
+        using (w.Block())
+        {
+            w.Line("var span = writer.GetSpan(1);");
+            w.Line("span[0] = 0x80;");
+            w.Line("writer.Advance(1);");
+            w.Line("return 1;");
+        }
+
+        w.BlankLine();
+        w.Line("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
+        w.Line("private static bool AkkaGeneratedIsEmptyMapPayload(in ReadOnlySequence<byte> bytes)");
+        using (w.Block())
+        {
+            w.Line("if (!bytes.IsSingleSegment)");
+            using (w.Indented())
+                w.Line("return false;");
+            w.Line("var span = bytes.FirstSpan;");
+            w.Line("return span.Length == 1 && span[0] == 0x80;");
+        }
+
+        w.BlankLine();
+    }
+
+    // The value a fieldless message reads back as: its shared Instance member when it has one,
+    // otherwise a new instance (the same construction GenerateReadMessageConstruction emits).
+    private static void WriteFieldlessValue(CodeWriter w, ClosedSetMember message)
+    {
+        if (message.SharedInstanceName.Length > 0)
+        {
+            w.Type(TypeName.Global(message.TypeFullName)).Raw(".").Identifier(message.SharedInstanceName);
+            return;
+        }
+
+        w.Raw("new ").Type(TypeName.Global(message.TypeFullName)).Raw("()");
+    }
+
+    // Every match below lives in one method, and a JIT-compiled method with hundreds of them gets slower per
+    // call than decoding the manifest. Larger closed sets keep string dispatch.
+    private const int MaxUtf8Candidates = 128;
+
+    // The messages whose manifests are matched as UTF-8 bytes; empty when the closed set keeps string dispatch.
+    private static Utf8Candidate[] Utf8Candidates(ClosedSet messages)
+    {
+        // A malformed UTF-16 literal can replacement-encode to another, valid manifest.
+        // Preserve string decoding for every alias in such a group, not just the invalid literal.
+        var candidates = messages.Members
+            .GroupBy(message => Convert.ToBase64String(Encoding.UTF8.GetBytes(message.Manifest)), StringComparer.Ordinal)
+            .Where(group => group.Count() == 1)
+            .Select(group => new Utf8Candidate(group.Single(), SafeUtf8Manifest(group.Single().Manifest)))
+            .Where(candidate => candidate.Bytes.Length != 0)
+            .ToArray();
+        return candidates.Length is 0 or > MaxUtf8Candidates ? Array.Empty<Utf8Candidate>() : candidates;
+    }
+
+    // inlineRead emits the DeserializeMessagePack hook instead: the same manifest match, but the payload is
+    // parsed straight from the caller's reader (an envelope's inline payload), so there is no reader to build,
+    // no fieldless byte shortcut and no arm selector. Whatever does not match falls back to the base hook.
+    private static void GenerateUtf8Deserialize(CodeWriter w, ClosedSet messages, bool inlineRead)
+    {
+        var candidates = Utf8Candidates(messages);
+        if (candidates.Length == 0)
+            return;
+
+        var hasFieldless = !inlineRead && candidates.Any(candidate => candidate.Message.IsFieldless);
+        w.Line(inlineRead
+            ? "protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)"
+            : "public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)");
+        using (w.Block())
+        {
+            w.Line("if (manifest.IsSingleSegment)");
+            using (w.Block())
+            {
+                w.Line("var manifestBytes = manifest.FirstSpan;");
+                if (hasFieldless)
+                {
+                    // See GenerateSelectorDeserialize: the match only picks an arm (or returns for a fieldless
+                    // payload of [0x80]); the reader is built once afterwards.
+                    w.Line("int arm;");
+                }
+                else if (!inlineRead)
+                {
+                    // One reader for every match. A reader per match gives the JIT a separate large struct to zero
+                    // in the prologue for each one it inlines, on every call.
+                    w.Line("var reader = new global::MessagePack.MessagePackReader(bytes);");
+                }
+
+                w.Line("switch (manifestBytes.Length)");
+                using (var lengths = w.Switch())
+                {
+                    foreach (var group in candidates.GroupBy(candidate => candidate.Bytes.Length).OrderBy(group => group.Key))
+                    {
+                        using (lengths.CaseNumber(group.Key))
+                        {
+                            GenerateUtf8Match(w, group.ToArray(), hasFieldless ? messages : null);
+                            w.Line("break;");
+                        }
+                    }
+                }
+
+                if (hasFieldless)
+                {
+                    w.Line("goto AkkaNoMatch;");
+                    w.Line("AkkaMatched:");
+                    w.Line("var reader = new global::MessagePack.MessagePackReader(bytes);");
+                    w.Line("switch (arm)");
+                    using (var arms = w.Switch())
+                    {
+                        foreach (var candidate in candidates)
+                        {
+                            using (arms.CaseNumber(messages.Members.IndexOf(candidate.Message)))
+                                w.Raw("return Read").Identifier(candidate.Message.MethodName).Line("(ref reader);");
+                        }
+                    }
+                }
+            }
+
+            // Retain UTF-8 replacement fallback, unknown-manifest errors and segmented-input behavior.
+            if (hasFieldless)
+                w.Line("AkkaNoMatch:");
+            w.Line(inlineRead
+                ? "return base.DeserializeMessagePack(ref reader, manifest);"
+                : "return base.Deserialize(bytes, manifest);");
+        }
+        w.BlankLine();
+    }
+
+    // Candidates all have the same length. Two or more are first split on the byte position that has
+    // the most distinct values, so one lookup compares at most one whole manifest. Distinct byte
+    // strings of equal length differ somewhere, so every split makes the groups smaller.
+    // A non-null selectorMessages is the serializer's message set when it has fieldless messages: a match
+    // then sets the arm number and jumps to the one place that builds the reader.
+    private static void GenerateUtf8Match(CodeWriter w, Utf8Candidate[] candidates, ClosedSet? selectorMessages = null)
+    {
+        if (candidates.Length == 1)
+        {
+            // The compiler embeds a UTF-8 literal in the assembly as static data, so it costs neither a heap
+            // allocation nor a stack copy per call. It needs C# 11, as does the generic [AkkaSerializer<T>].
+            w.Raw("if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, ")
+                .StringLiteral(candidates[0].Message.Manifest).Line("u8))");
+            if (selectorMessages is not null)
+            {
+                using (w.Block())
+                {
+                    GenerateFieldlessReturn(w, candidates[0].Message);
+                    w.Raw("arm = ").Number(selectorMessages.Members.IndexOf(candidates[0].Message)).Line(";");
+                    w.Line("goto AkkaMatched;");
+                }
+            }
+            else
+            {
+                using (w.Indented())
+                    w.Raw("return Read").Identifier(candidates[0].Message.MethodName).Line("(ref reader);");
+            }
+
+            return;
+        }
+
+        var position = Enumerable.Range(0, candidates[0].Bytes.Length)
+            .OrderByDescending(index => candidates.Select(candidate => candidate.Bytes[index]).Distinct().Count())
+            .First();
+        w.Raw("switch (manifestBytes[").Number(position).Line("])");
+        using (var values = w.Switch())
+        {
+            foreach (var group in candidates.GroupBy(candidate => candidate.Bytes[position]).OrderBy(group => group.Key))
+            {
+                using (values.CaseNumber(group.Key))
+                {
+                    GenerateUtf8Match(w, group.ToArray(), selectorMessages);
+                    w.Line("break;");
+                }
+            }
+        }
+    }
+
+    private readonly struct Utf8Candidate
+    {
+        public Utf8Candidate(ClosedSetMember message, byte[] bytes)
+        {
+            Message = message;
+            Bytes = bytes;
+        }
+
+        public ClosedSetMember Message { get; }
+
+        public byte[] Bytes { get; }
+    }
+
+    // Empty means the manifest keeps string dispatch.
+    private static byte[] SafeUtf8Manifest(string manifest)
+    {
+        try
+        {
+            var bytes = new UTF8Encoding(false, true).GetBytes(manifest);
+            return bytes.Length <= 128 ? bytes : Array.Empty<byte>();
+        }
+        catch (EncoderFallbackException)
+        {
+            // Invalid UTF-16 literals cannot safely be mapped back from replacement-decoded UTF-8.
+            return Array.Empty<byte>();
+        }
     }
 
     private static void GenerateSizeHint(CodeWriter w, ClosedSet messages)
@@ -1112,6 +1531,11 @@ public sealed partial class AkkaSerializerGenerator
             .Raw("(").Type(TypeName.Global(message.FullyQualifiedName)).Line(" message)");
         using (w.Block())
         {
+            if (message.BackingFormatter is { } sizeFormatter)
+            {
+                w.Raw("return ").Identifier(GetFormatterFieldName(sizeFormatter)).Line(".SizeOf(message);");
+                return;
+            }
             if (message.IsTopLevelUnion)
             {
                 w.Raw("return SizeOf").Identifier(unionHelpers[BuildUnionSignature(message.Fields[0])]).Line("(message);");
@@ -1120,10 +1544,15 @@ public sealed partial class AkkaSerializerGenerator
             w.Line("checked");
             using (w.Block())
             {
-                w.Raw("var size = SizeOfMapHeader(").Number(message.Fields.Length).Line(");");
+                // The map header, every field-index key and every fixed-width field are known at generation
+                // time, so they fold into one constant instead of a helper call apiece.
+                var fixedSize = MapHeaderSize(message.Fields.Length);
+                foreach (var field in message.Fields)
+                    fixedSize += IntSize(field.Index) + (FixedValueSize(field) ?? 0);
+                w.Raw("var size = ").Number(fixedSize).Line(";");
                 var alloc = new NameAlloc();
                 foreach (var field in message.Fields)
-                    GenerateSizeField(w, unionHelpers, field, alloc);
+                    GenerateSizeField(w, unionHelpers, message, field, alloc);
                 w.Line("return size;");
             }
         }
@@ -1131,11 +1560,47 @@ public sealed partial class AkkaSerializerGenerator
         w.BlankLine();
     }
 
-    private static void GenerateSizeField(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, FieldInfo field, NameAlloc alloc)
+    // Mirrors MessagePackSizes.SizeOfMapHeader.
+    private static int MapHeaderSize(int count) => count <= 15 ? 1 : count <= ushort.MaxValue ? 3 : 5;
+
+    // Mirrors MessagePackSizes.SizeOfInt32 (MessagePack's own int encoding), including the negative field indexes AkkaField allows.
+    private static int IntSize(int value) => value >= 0
+        ? (value <= 127 ? 1 : value <= byte.MaxValue ? 2 : value <= ushort.MaxValue ? 3 : 5)
+        : (value >= -32 ? 1 : value >= sbyte.MinValue ? 2 : value >= short.MinValue ? 3 : 5);
+
+    /// <summary>
+    /// The encoded size of a field whose size never depends on its value (never null, no variable-width
+    /// encoding), or null when it has to be computed at runtime. Mirrors MessagePackSizes.
+    /// </summary>
+    private static int? FixedValueSize(FieldInfo field)
+    {
+        if (field.IsOption || field.IsNullable || IsNullableValueField(field))
+            return null;
+
+        return field.Mapping.Kind switch
+        {
+            FieldKind.Boolean => 1,
+            FieldKind.Double => 9,
+            FieldKind.Single => 5,
+            FieldKind.Guid => 18, // bin8 header + 16 bytes
+            _ => null
+        };
+    }
+
+    private static void GenerateSizeField(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, MessageInfo message, FieldInfo field, NameAlloc alloc)
     {
         var value = ValueExpr.GeneratorOwned("message").Member(field.Name);
+        EmitRejectNull(w, message, field, value);
         var localName = Local.ForField(field.Name).WithSuffix("Size");
-        w.Raw("size += SizeOfInt32(").Number(field.Index).Line(");");
+        // The key size and any fixed-width value are already part of the constant the method starts from.
+        if (FixedValueSize(field) is not null)
+            return;
+        if (field.IsOption)
+        {
+            GenerateSizeOptionField(w, unionHelpers, field, value, localName, alloc);
+            return;
+        }
+
         if (IsCollectionKind(field.Mapping.Kind))
         {
             var fieldSize = alloc.Next("size");
@@ -1158,13 +1623,13 @@ public sealed partial class AkkaSerializerGenerator
                 w.Line("else");
                 using (w.Block())
                 {
-                    EmitSizeCollectionBody(w, field.Mapping, value.Member("Value"), unwrappedSize, alloc);
+                    EmitSizeCollectionBody(w, unionHelpers, field.Mapping, value.Member("Value"), unwrappedSize, alloc);
                     w.Local(fieldSize).Raw(" = ").Local(unwrappedSize).Line(";");
                 }
             }
             else
             {
-                EmitSizeCollectionBody(w, field.Mapping, value, fieldSize, alloc);
+                EmitSizeCollectionBody(w, unionHelpers, field.Mapping, value, fieldSize, alloc);
             }
 
             w.Raw("size += ").Local(fieldSize).Line(";");
@@ -1176,6 +1641,50 @@ public sealed partial class AkkaSerializerGenerator
 
         w.Raw("var ").Local(localName).Raw(" = ");
         GenerateSizeExpression(w, unionHelpers, field, value);
+        w.Line(";");
+        w.Raw("if (").Local(localName).Line(" < 0)");
+        using (w.Indented())
+            w.Line("return global::Akka.Serialization.SerializerV2.UnknownSize;");
+        w.Raw("size += ").Local(localName).Line(";");
+    }
+
+    /// <summary>
+    /// An <c>Akka.Util.Option&lt;T&gt;</c> field sizes as nil for None, else exactly as a non-nullable
+    /// field of the inner type does for <c>.Value</c>.
+    /// </summary>
+    private static void GenerateSizeOptionField(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, FieldInfo field, ValueExpr value, Local localName, NameAlloc alloc)
+    {
+        var inner = field.AsOptionInner();
+        var innerValue = value.Member("Value");
+        if (IsCollectionKind(inner.Mapping.Kind))
+        {
+            var fieldSize = alloc.Next("size");
+            w.Raw("int ").Local(fieldSize).Line(";");
+            w.Raw("if (!").Value(value.Member("HasValue")).Line(")");
+            using (w.Block())
+                w.Local(fieldSize).Line(" = SizeOfNil();");
+            w.Line("else");
+            using (w.Block())
+            {
+                var innerSize = alloc.Next("size");
+                EmitSizeCollectionBody(w, unionHelpers, inner.Mapping, innerValue, innerSize, alloc);
+                w.Local(fieldSize).Raw(" = ").Local(innerSize).Line(";");
+            }
+
+            w.Raw("size += ").Local(fieldSize).Line(";");
+            return;
+        }
+
+        if (inner.Mapping.Kind is not (FieldKind.Formatted or FieldKind.Object or FieldKind.EnvelopePayload or FieldKind.Union))
+        {
+            w.Raw("size += !").Value(value.Member("HasValue")).Raw(" ? SizeOfNil() : ");
+            EmitScalarSizeExpression(w, inner.Mapping, innerValue);
+            w.Line(";");
+            return;
+        }
+
+        w.Raw("var ").Local(localName).Raw(" = !").Value(value.Member("HasValue")).Raw(" ? SizeOfNil() : ");
+        GenerateSizeExpression(w, unionHelpers, inner, innerValue);
         w.Line(";");
         w.Raw("if (").Local(localName).Line(" < 0)");
         using (w.Indented())
@@ -1216,22 +1725,22 @@ public sealed partial class AkkaSerializerGenerator
                 w.Raw("SizeOfEnvelopePayload(").Value(value).Raw(")");
                 break;
             case FieldKind.Union when field.IsCSharpUnion && field.IsNullable:
-                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(").Value(value).Raw(".Value)");
+                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(").Value(Bridged(field.Mapping, value.Member("Value"))).Raw(")");
                 break;
-            case FieldKind.Union when field.IsNullable && !field.IsCSharpUnion:
-                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(").Value(value).Raw(")");
+            case FieldKind.Union when (field.IsNullable || !field.RejectsNull) && !field.IsCSharpUnion:
+                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(").Value(Bridged(field.Mapping, value)).Raw(")");
                 break;
             case FieldKind.Union:
-                w.Raw("SizeOf").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(").Value(value).Raw(")");
+                w.Raw("SizeOf").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(").Value(Bridged(field.Mapping, value)).Raw(")");
                 break;
             case FieldKind.Object when IsNullableValueField(field):
-                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(GetObjectMethodName(field.Mapping)).Raw("(").Value(value).Raw(".Value)");
+                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(GetObjectMethodName(field.Mapping)).Raw("(").Value(Bridged(field.Mapping, value.Member("Value"))).Raw(")");
                 break;
-            case FieldKind.Object when field.IsNullable:
-                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(GetObjectMethodName(field.Mapping)).Raw("(").Value(value).Raw(")");
+            case FieldKind.Object when (field.IsNullable || !field.RejectsNull) && IsReferenceLike(field):
+                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(GetObjectMethodName(field.Mapping)).Raw("(").Value(Bridged(field.Mapping, value)).Raw(")");
                 break;
             case FieldKind.Object:
-                w.Raw("SizeOf").Identifier(GetObjectMethodName(field.Mapping)).Raw("(").Value(value).Raw(")");
+                w.Raw("SizeOf").Identifier(GetObjectMethodName(field.Mapping)).Raw("(").Value(Bridged(field.Mapping, value)).Raw(")");
                 break;
             case FieldKind.Formatted when IsNullableValueField(field):
                 w.Value(value).Raw(" is null ? SizeOfNil() : ").Identifier(GetFormatterFieldName(field.Formatter!)).Raw(".SizeOf(").Value(value).Raw(".Value)");
@@ -1321,6 +1830,11 @@ public sealed partial class AkkaSerializerGenerator
             .Raw("(ref global::MessagePack.MessagePackWriter writer, ").Type(TypeName.Global(message.FullyQualifiedName)).Line(" message)");
         using (w.Block())
         {
+            if (message.BackingFormatter is { } writeFormatter)
+            {
+                w.Identifier(GetFormatterFieldName(writeFormatter)).Line(".Write(ref writer, message);");
+                return;
+            }
             if (message.IsTopLevelUnion)
             {
                 w.Line("if (message.Value is null)");
@@ -1332,7 +1846,7 @@ public sealed partial class AkkaSerializerGenerator
             w.Raw("writer.WriteMapHeader(").Number(message.Fields.Length).Line(");");
             var alloc = new NameAlloc();
             foreach (var field in message.Fields)
-                GenerateWriteField(w, unionHelpers, field, alloc);
+                GenerateWriteField(w, unionHelpers, message, field, alloc);
         }
 
         w.BlankLine();
@@ -1344,6 +1858,11 @@ public sealed partial class AkkaSerializerGenerator
             .Line("(ref global::MessagePack.MessagePackReader reader)");
         using (w.Block())
         {
+            if (message.BackingFormatter is { } readFormatter)
+            {
+                w.Raw("return ").Identifier(GetFormatterFieldName(readFormatter)).Line(".Read(ref reader);");
+                return;
+            }
             if (message.IsTopLevelUnion)
             {
                 w.Raw("return Read").Identifier(unionHelpers[BuildUnionSignature(message.Fields[0])]).Line("(ref reader);");
@@ -1357,11 +1876,13 @@ public sealed partial class AkkaSerializerGenerator
             var alloc = new NameAlloc();
             foreach (var field in message.Fields)
             {
-                w.Type(TypeName.Global(field.TypeFullName));
+                // A union or included generic with annotated arguments keeps its annotations on the local, so the
+                // constructor argument is checked against the real parameter type; the helper result is bridged instead.
+                w.Type(TypeName.Global(field.Mapping.NeedsNullabilityBridge && !field.IsOption ? field.Mapping.AnnotatedTypeName : field.DeclaredTypeFullName));
                 if (IsReferenceLike(field))
                     w.Raw("?");
                 w.Raw(" ").Local(Local.ForField(field.Name)).Raw(" = ").Raw(DefaultValue(field)).Line(";");
-                if (IsRequired(field))
+                if (TracksPresence(message, field))
                     w.Raw("var ").Local(GetHasLocal(field)).Line(" = false;");
             }
 
@@ -1377,7 +1898,7 @@ public sealed partial class AkkaSerializerGenerator
                         using (sw.CaseNumber(field.Index))
                         {
                             GenerateReadField(w, unionHelpers, field, alloc);
-                            if (IsRequired(field))
+                            if (TracksPresence(message, field))
                                 w.Local(GetHasLocal(field)).Line(" = true;");
                             w.Line("break;");
                         }
@@ -1393,25 +1914,40 @@ public sealed partial class AkkaSerializerGenerator
 
             w.BlankLine();
 
-            foreach (var field in message.Fields.Where(IsRequired))
+            foreach (var field in message.Fields.Where(field => TracksPresence(message, field)))
             {
-                var target = Local.ForField(field.Name);
-                w.Raw("if (!").Local(GetHasLocal(field));
-                if (IsReferenceLike(field))
-                    w.Raw(" || ").Local(target).Raw(" is null");
-                w.Line(")");
-                using (w.Indented())
+                var constructorDefault = message.ConstructionPlan.GetConstructorDefault(field.Name);
+                if (constructorDefault != null)
                 {
-                    w.Raw("throw new global::System.Runtime.Serialization.SerializationException(\"Missing required field [")
-                        .LiteralText(field.Name).Raw("] with index [").Number(field.Index).Raw("] while deserializing [")
-                        .LiteralText(message.FullyQualifiedName).Line("].\");");
+                    // A missing key takes the constructor parameter's C# default. A present key keeps
+                    // whatever was read, and a present nil reads as null (it does not take the default).
+                    w.Raw("if (!").Local(GetHasLocal(field)).Line(")");
+                    using (w.Block())
+                        w.Local(Local.ForField(field.Name)).Raw(" = ").ConstantLiteral(constructorDefault).Line(";");
+                    continue;
                 }
+
+                w.Raw("if (!").Local(GetHasLocal(field));
+                // Only a missing key is an error: a key that holds nil reads as null, and so does a
+                // formatter result of null.
+                w.Line(")");
+                EmitMissingRequiredFieldThrow(w, message, field);
             }
 
             GenerateReadMessageConstruction(w, message);
         }
 
         w.BlankLine();
+    }
+
+    private static void EmitMissingRequiredFieldThrow(CodeWriter w, MessageInfo message, FieldInfo field)
+    {
+        using (w.Indented())
+        {
+            w.Raw("throw new global::System.Runtime.Serialization.SerializationException(\"Missing required field [")
+                .LiteralText(field.Name).Raw("] with index [").Number(field.Index).Raw("] while deserializing [")
+                .LiteralText(message.FullyQualifiedName).Line("].\");");
+        }
     }
 
     /// <summary>
@@ -1427,6 +1963,12 @@ public sealed partial class AkkaSerializerGenerator
     {
         var fieldsByName = message.Fields.ToDictionary(field => field.Name, StringComparer.Ordinal);
         var plan = message.ConstructionPlan;
+
+        if (plan.SharedInstanceName.Length > 0)
+        {
+            w.Raw("return ").Type(TypeName.Global(message.FullyQualifiedName)).Raw(".").Identifier(plan.SharedInstanceName).Line(";");
+            return;
+        }
 
         w.Raw("return new ").Type(TypeName.Global(message.FullyQualifiedName)).Raw("(");
         var firstArgument = true;
@@ -1466,9 +2008,9 @@ public sealed partial class AkkaSerializerGenerator
     // member's ordinary inline field map> }. The manifest is the discriminator -- the same
     // serializer-owned manifest the member would carry as a top-level message -- so a value reads
     // identically whether it arrived through union dispatch or ordinary manifest dispatch. Contrast
-    // with an object-typed envelope field's { 1: serializerId, 2: manifest, 3: opaque bytes }: the
-    // union omits the serializer id (every member is owned by this serializer) and inlines the member's
-    // fields directly instead of double-buffering them into a length-prefixed blob.
+    // with an object-typed envelope field's { 1: serializerId, 2: manifest, 4: inline payload } (or
+    // 3: opaque bytes for a non-generated payload serializer): the union omits the serializer id (every
+    // member is owned by this serializer).
     //
     // Write dispatch matches the runtime type EXACTLY (value.GetType() == typeof(Member)) rather
     // than pattern matching, so an undeclared subtype of a declared member fails serialization
@@ -1485,7 +2027,18 @@ public sealed partial class AkkaSerializerGenerator
     /// </summary>
     private static string BuildUnionSignature(FieldInfo field)
     {
-        return field.UnionTypeFullName + "|" + string.Join("|", field.UnionMembers.Select(member => member.TypeFullName));
+        return BuildUnionSignature(field.UnionTypeFullName, field.UnionMembers);
+    }
+
+    /// <summary>The signature of a union collection element or dictionary value: the same text a property of that union gets, so the two share one helper.</summary>
+    private static string BuildUnionSignature(TypeMapping element)
+    {
+        return BuildUnionSignature(element.UnionTypeFullName, element.UnionMembers);
+    }
+
+    private static string BuildUnionSignature(string unionTypeFullName, ImmutableArray<UnionMemberInfo> members)
+    {
+        return unionTypeFullName + "|" + string.Join("|", members.Select(member => member.TypeFullName));
     }
 
     /// <summary>
@@ -1503,26 +2056,29 @@ public sealed partial class AkkaSerializerGenerator
     /// </summary>
     private static UnionPlan PlanUnionHelpers(ImmutableArray<MessageInfo> reachableMessages, ImmutableDictionary<TypeKey, MessageInfo> messagesByType)
     {
-        var representatives = new Dictionary<string, FieldInfo>(StringComparer.Ordinal);
+        var representatives = new Dictionary<string, UnionSite>(StringComparer.Ordinal);
         foreach (var message in reachableMessages)
         {
-            foreach (var field in message.Fields.Where(field => field.Mapping.Kind == FieldKind.Union))
+            foreach (var field in message.Fields)
             {
-                var signature = BuildUnionSignature(field);
-                if (!representatives.ContainsKey(signature))
-                    representatives[signature] = field;
+                foreach (var site in field.EnumerateUnionSites())
+                {
+                    var signature = BuildUnionSignature(site.TypeFullName, site.Members);
+                    if (!representatives.ContainsKey(signature))
+                        representatives[signature] = site;
+                }
             }
         }
 
         var helpers = ImmutableArray.CreateBuilder<UnionHelperPlan>();
-        foreach (var group in representatives.GroupBy(pair => FoldTypeName(pair.Value.UnionTypeFullName), StringComparer.Ordinal))
+        foreach (var group in representatives.GroupBy(pair => FoldTypeName(pair.Value.TypeFullName), StringComparer.Ordinal))
         {
             var ordered = group.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToList();
             for (var i = 0; i < ordered.Count; i++)
             {
                 var helperName = i == 0 ? "Union_" + group.Key : "Union_" + group.Key + "_" + (i + 1);
-                var field = ordered[i].Value;
-                helpers.Add(new UnionHelperPlan(ordered[i].Key, helperName, field.UnionTypeFullName, BuildUnionMembers(field, messagesByType), field.IsCSharpUnion));
+                var site = ordered[i].Value;
+                helpers.Add(new UnionHelperPlan(ordered[i].Key, helperName, site.TypeFullName, BuildUnionMembers(site.Members, messagesByType), site.IsCSharpUnion));
             }
         }
 
@@ -1533,15 +2089,15 @@ public sealed partial class AkkaSerializerGenerator
     }
 
     /// <summary>
-    /// The declared members of one union field, filtered to the supported/known ones (mirrors the
+    /// The declared members of one union, filtered to the supported/known ones (mirrors the
     /// old inline filter in <see cref="GenerateUnionHelpers"/>: <c>member.IsSupported &amp;&amp;
     /// messagesByType.ContainsKey(...)</c>) and reduced to the (type name, manifest, method name)
     /// triple every union write/read/size helper actually needs -- exactly a <see cref="ClosedSet"/>.
     /// </summary>
-    private static ClosedSet BuildUnionMembers(FieldInfo field, ImmutableDictionary<TypeKey, MessageInfo> messagesByType)
+    private static ClosedSet BuildUnionMembers(ImmutableArray<UnionMemberInfo> members, ImmutableDictionary<TypeKey, MessageInfo> messagesByType)
     {
         var builder = ImmutableArray.CreateBuilder<ClosedSetMember>();
-        foreach (var member in field.UnionMembers)
+        foreach (var member in members)
         {
             if (!member.IsSupported || !messagesByType.TryGetValue(member.Key, out var memberMessage))
                 continue;
@@ -1744,10 +2300,46 @@ public sealed partial class AkkaSerializerGenerator
         w.BlankLine();
     }
 
-    private static void GenerateWriteField(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, FieldInfo field, NameAlloc alloc)
+    /// <summary>
+    /// A reference member declared non-nullable (nullable context enabled) must not hold null. The check
+    /// is emitted only for those members, so nullable, oblivious and unknown-nullability members pay
+    /// nothing. A member backed by a hand-written formatter owns its own representation.
+    /// </summary>
+    private static void EmitRejectNull(CodeWriter w, MessageInfo message, FieldInfo field, ValueExpr value)
+    {
+        if (!field.RejectsNull || field.Mapping.Kind == FieldKind.Formatted || field.Formatter is not null)
+            return;
+
+        w.Raw("if (").Value(value).Line(" is null)");
+        using (w.Indented())
+        {
+            var fullName = field.Mapping.NeedsNullabilityBridge ? field.Mapping.AnnotatedTypeName : field.TypeFullName;
+            var memberType = fullName.StartsWith("global::", StringComparison.Ordinal) ? fullName.Substring(8) : fullName;
+            w.Raw("throw new global::System.Runtime.Serialization.SerializationException(\"Field [")
+                .LiteralText(field.Name).Raw("] on [").LiteralText(message.FullyQualifiedName)
+                .Raw("] is null but is not declared nullable. Declare it ").LiteralText(memberType)
+                .Line("? if null is a valid value (for example, if older data can contain null here).\");");
+        }
+    }
+
+    private static void GenerateWriteField(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, MessageInfo message, FieldInfo field, NameAlloc alloc)
     {
         var value = ValueExpr.GeneratorOwned("message").Member(field.Name);
+        EmitRejectNull(w, message, field, value);
+
         w.Raw("writer.Write(").Number(field.Index).Line(");");
+        if (field.IsOption)
+        {
+            // None writes nil; Some(v) writes v exactly as a non-nullable field of the inner type.
+            w.Raw("if (!").Value(value.Member("HasValue")).Line(")");
+            using (w.Indented())
+                w.Line("writer.WriteNil();");
+            w.Line("else");
+            using (w.Block())
+                GenerateWriteFieldValue(w, unionHelpers, field.AsOptionInner(), value.Member("Value"), alloc);
+            return;
+        }
+
         if (IsNullableValueField(field))
         {
             w.Raw("if (").Value(value).Line(" is null)");
@@ -1766,7 +2358,7 @@ public sealed partial class AkkaSerializerGenerator
     {
         if (IsCollectionKind(field.Mapping.Kind))
         {
-            EmitWriteCollectionBody(w, field.Mapping, value, alloc);
+            EmitWriteCollectionBody(w, unionHelpers, field.Mapping, value, alloc);
             return;
         }
 
@@ -1820,18 +2412,18 @@ public sealed partial class AkkaSerializerGenerator
                 // (GenerateWriteField's IsNullableValueField branch), so no further null-check is
                 // possible (or needed) here -- only a genuinely nullable REFERENCE nested type
                 // needs the runtime "is null" guard.
-                if (field.IsNullable && IsReferenceLike(field))
+                if ((field.IsNullable || !field.RejectsNull) && IsReferenceLike(field))
                 {
                     w.Raw("if (").Value(value).Line(" is null)");
                     using (w.Indented())
                         w.Line("writer.WriteNil();");
                     w.Line("else");
                     using (w.Indented())
-                        w.Raw("Write").Identifier(GetObjectMethodName(field.Mapping)).Raw("(ref writer, ").Value(value).Line(");");
+                        w.Raw("Write").Identifier(GetObjectMethodName(field.Mapping)).Raw("(ref writer, ").Value(Bridged(field.Mapping, value)).Line(");");
                 }
                 else
                 {
-                    w.Raw("Write").Identifier(GetObjectMethodName(field.Mapping)).Raw("(ref writer, ").Value(value).Line(");");
+                    w.Raw("Write").Identifier(GetObjectMethodName(field.Mapping)).Raw("(ref writer, ").Value(Bridged(field.Mapping, value)).Line(");");
                 }
                 break;
             case FieldKind.Formatted:
@@ -1854,18 +2446,18 @@ public sealed partial class AkkaSerializerGenerator
                 // base), so only the nullable-reference guard is needed here. A C# union is a struct:
                 // its helper writes nil for default(TUnion) itself, and GenerateWriteField already
                 // unwrapped a Nullable<TUnion>.
-                if (field.IsNullable && !field.IsCSharpUnion)
+                if ((field.IsNullable || !field.RejectsNull) && !field.IsCSharpUnion)
                 {
                     w.Raw("if (").Value(value).Line(" is null)");
                     using (w.Indented())
                         w.Line("writer.WriteNil();");
                     w.Line("else");
                     using (w.Indented())
-                        w.Raw("Write").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(ref writer, ").Value(value).Line(");");
+                        w.Raw("Write").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(ref writer, ").Value(Bridged(field.Mapping, value)).Line(");");
                 }
                 else
                 {
-                    w.Raw("Write").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(ref writer, ").Value(value).Line(");");
+                    w.Raw("Write").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(ref writer, ").Value(Bridged(field.Mapping, value)).Line(");");
                 }
                 break;
         }
@@ -1875,10 +2467,35 @@ public sealed partial class AkkaSerializerGenerator
     {
         var target = Local.ForField(field.Name);
 
+        if (field.IsOption)
+        {
+            // nil is None; otherwise read the inner value exactly as a non-nullable field of the
+            // inner type is read, then wrap it.
+            var inner = field.AsOptionInner();
+            var innerLocal = alloc.Next("option");
+            w.Line("if (reader.TryReadNil())");
+            using (w.Indented())
+                w.Local(target).Line(" = default;");
+            w.Line("else");
+            using (w.Block())
+            {
+                // Reference-like inner values are read into a nullable local (the read helpers
+                // return nullable references) and handed to Create with the null-forgiving
+                // operator: the wire carried a value. A null from a hand-written formatter would
+                // make Option<T>.Create return None.
+                var innerIsReference = IsReferenceLike(inner);
+                w.Type(TypeName.Global(inner.TypeFullName)).Raw(innerIsReference ? "? " : " ").Local(innerLocal).Line(" = default!;");
+                GenerateReadFieldValue(w, unionHelpers, inner, innerLocal, alloc);
+                w.Local(target).Raw(" = ").Type(TypeName.Global(field.OptionTypeFullName)).Raw(".Create(").Local(innerLocal).Raw(innerIsReference || inner.Mapping.NeedsNullabilityBridge ? "!" : "").Line(");");
+            }
+
+            return;
+        }
+
         // Collection fields own their MessagePack nil handling end-to-end (EmitReadCollectionBody
         // does its own TryReadNil), so they are read directly regardless of the field's nullability:
-        // a nil-on-the-wire assigns null, and the post-loop required-field guard rejects a null in a
-        // non-nullable collection slot exactly as it does for any other non-nullable reference field.
+        // a nil-on-the-wire assigns null, and a required collection accepts that null like any other
+        // required reference-like field; only a missing key fails the post-loop guard.
         if (IsCollectionKind(field.Mapping.Kind))
         {
             GenerateReadFieldValue(w, unionHelpers, field, target, alloc);
@@ -1901,7 +2518,13 @@ public sealed partial class AkkaSerializerGenerator
             || (field.Mapping.Kind == FieldKind.Object && IsReferenceLike(field))
             || (field.Mapping.Kind == FieldKind.Formatted && IsReferenceLike(field));
 
-        if (isNullableReferenceLikeSlot && field.IsNullable)
+        // A required slot accepts nil too, because stored bytes cannot be repaired. Strings, byte arrays,
+        // collections and object payloads write nil for a null, and a null IActorRef is stored as "" and
+        // reads back as null. A null nested message or union throws on the sender, so a nil there comes from
+        // another writer or from a field that used to be nullable.
+        // A required FORMATTED slot is the exception: the generator owns nil only for nullable fields, so
+        // there the nil may be the formatter's own encoding of a real value.
+        if (isNullableReferenceLikeSlot && (field.IsNullable || field.Mapping.Kind != FieldKind.Formatted))
         {
             w.Line("if (reader.TryReadNil())");
             using (w.Indented())
@@ -1919,7 +2542,7 @@ public sealed partial class AkkaSerializerGenerator
     {
         if (IsCollectionKind(field.Mapping.Kind))
         {
-            EmitReadCollectionBody(w, field.Mapping, target, alloc);
+            EmitReadCollectionBody(w, unionHelpers, field.Mapping, target, alloc);
             return;
         }
 
@@ -1993,13 +2616,13 @@ public sealed partial class AkkaSerializerGenerator
                 w.Local(target).Raw(" = (").Type(TypeName.Global(field.Mapping.TypeFullName)).Line(")reader.ReadInt32();");
                 break;
             case FieldKind.Object:
-                w.Local(target).Raw(" = Read").Identifier(GetObjectMethodName(field.Mapping)).Line("(ref reader);");
+                w.Local(target).Raw(" = Read").Identifier(GetObjectMethodName(field.Mapping)).Raw("(ref reader)").Raw(field.Mapping.NeedsNullabilityBridge ? "!" : "").Line(";");
                 break;
             case FieldKind.Formatted:
                 w.Local(target).Raw(" = ").Identifier(GetFormatterFieldName(field.Formatter!)).Line(".Read(ref reader);");
                 break;
             case FieldKind.Union:
-                w.Local(target).Raw(" = Read").Identifier(unionHelpers[BuildUnionSignature(field)]).Line("(ref reader);");
+                w.Local(target).Raw(" = Read").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(ref reader)").Raw(field.Mapping.NeedsNullabilityBridge ? "!" : "").Line(";");
                 break;
         }
     }
@@ -2066,6 +2689,18 @@ public sealed partial class AkkaSerializerGenerator
     private static string CollectionCountMember(FieldKind kind) => kind is FieldKind.Array or FieldKind.ImmutableArray ? "Length" : "Count";
 
     /// <summary>
+    /// The element's type as a type ARGUMENT or array element: <see cref="TypeMapping.DeclaredTypeName"/>
+    /// carries no top-level <c>?</c>, so a nullable-annotated reference element (<c>string?</c>) gets
+    /// it back here, keeping <c>new List&lt;string?&gt;</c> assignable to a <c>List&lt;string?&gt;</c>
+    /// local without a nullability mismatch (CS8619/CS8620). A dictionary KEY never gets it (CS8714).
+    /// </summary>
+    private static string ElementTypeText(TypeMapping mapping, bool isKey = false)
+    {
+        var name = mapping.NeedsNullabilityBridge ? mapping.AnnotatedTypeName : mapping.DeclaredTypeName;
+        return !isKey && mapping.IsNullable && ElementIsReference(mapping) ? name + "?" : name;
+    }
+
+    /// <summary>
     /// Whether a value of this element mapping is stored as a reference in its strongly-typed collection
     /// slot. Reference elements are declared as nullable read temporaries and stored with the
     /// null-forgiving operator (a runtime no-op) so the generated code stays warning-clean under
@@ -2088,12 +2723,21 @@ public sealed partial class AkkaSerializerGenerator
             FieldKind.String or FieldKind.ByteArray or FieldKind.ActorRef or FieldKind.EnvelopePayload => true,
             FieldKind.Object => !mapping.IsValueType,
             FieldKind.Formatted => !mapping.IsValueType,
+            FieldKind.Union => !mapping.IsValueType,
             _ => false
         };
     }
 
+    /// <summary>
+    /// A union or included generic whose type arguments carry nullable annotations shares its helper under the
+    /// unannotated name, so a value of the annotated type is bridged to the helper's parameter with a
+    /// null-forgiving <c>!</c> (a runtime no-op), which also silences the CS8620 an annotated argument raises.
+    /// </summary>
+    private static ValueExpr Bridged(TypeMapping mapping, ValueExpr value)
+        => mapping.NeedsNullabilityBridge ? value.NullForgiven() : value;
+
     private static ValueExpr ElementStore(TypeMapping mapping, ValueExpr valueExpr)
-        => ElementIsReference(mapping) ? valueExpr.NullForgiven() : valueExpr;
+        => ElementIsReference(mapping) || mapping.NeedsNullabilityBridge ? valueExpr.NullForgiven() : valueExpr;
 
     private static bool IsScalarValueKind(FieldKind kind)
         => kind is FieldKind.Int32 or FieldKind.Int64 or FieldKind.Boolean or FieldKind.Double
@@ -2103,7 +2747,7 @@ public sealed partial class AkkaSerializerGenerator
 
     // ----- WRITE -----
 
-    private static void EmitWriteCollectionBody(CodeWriter w, TypeMapping mapping, ValueExpr value, NameAlloc alloc)
+    private static void EmitWriteCollectionBody(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, TypeMapping mapping, ValueExpr value, NameAlloc alloc)
     {
         w.Raw("if (").Value(value).Line(IsStructCollectionKind(mapping.Kind) ? ".IsDefault)" : " is null)");
         using (w.Block())
@@ -2113,22 +2757,58 @@ public sealed partial class AkkaSerializerGenerator
         {
             if (IsMapLikeKind(mapping.Kind))
             {
-                var kvp = alloc.Next("kvp");
                 w.Raw("writer.WriteMapHeader(").Value(value).Line(".Count);");
-                w.Raw("foreach (var ").Local(kvp).Raw(" in ").Value(value).Line(")");
-                using (w.Block())
+                EmitMapEntries(w, mapping, value, alloc, kvp =>
                 {
-                    EmitWriteElement(w, mapping.TypeArguments[0], ((ValueExpr)kvp).Member("Key"), alloc);
-                    EmitWriteElement(w, mapping.TypeArguments[1], ((ValueExpr)kvp).Member("Value"), alloc);
-                }
+                    EmitWriteElement(w, unionHelpers, mapping.TypeArguments[0], ((ValueExpr)kvp).Member("Key"), alloc);
+                    EmitWriteElement(w, unionHelpers, mapping.TypeArguments[1], ((ValueExpr)kvp).Member("Value"), alloc);
+                });
             }
             else
             {
                 w.Raw("writer.WriteArrayHeader(").Value(value.Member(CollectionCountMember(mapping.Kind))).Line(");");
                 EmitCollectionElements(w, mapping, value, alloc,
-                    item => EmitWriteElement(w, mapping.TypeArguments[0], item, alloc));
+                    item => EmitWriteElement(w, unionHelpers, mapping.TypeArguments[0], item, alloc));
             }
         }
+    }
+
+    /// <summary>
+    /// The concrete default type an <c>IImmutable*</c> interface kind materializes on read, used as the
+    /// write-side type-test fast path (interface enumeration boxes the struct enumerator; the concrete
+    /// type's own struct enumerator does not). Null for every other kind.
+    /// </summary>
+    private static string? ImmutableInterfaceConcreteType(FieldKind kind) => kind switch
+    {
+        FieldKind.IImmutableSet => "global::System.Collections.Immutable.ImmutableHashSet<",
+        FieldKind.IImmutableList => "global::System.Collections.Immutable.ImmutableList<",
+        FieldKind.IImmutableDictionary => "global::System.Collections.Immutable.ImmutableDictionary<",
+        _ => null
+    };
+
+    /// <summary>
+    /// Emits the traversal of a map-like collection's entries. For <see cref="FieldKind.IImmutableDictionary"/>
+    /// whose values are not themselves collections, the runtime ImmutableDictionary default is tested for
+    /// first so the common case enumerates without boxing; otherwise a single interface foreach is emitted.
+    /// </summary>
+    private static void EmitMapEntries(CodeWriter w, TypeMapping mapping, ValueExpr value, NameAlloc alloc, Action<Local> emitEntry)
+    {
+        var concrete = ImmutableInterfaceConcreteType(mapping.Kind);
+        if (concrete == null || IsCollectionKind(mapping.TypeArguments[0].Kind) || IsCollectionKind(mapping.TypeArguments[1].Kind))
+        {
+            EmitCollectionForeach(w, value, alloc, emitEntry, "kvp");
+            return;
+        }
+
+        var typed = alloc.Next("concrete");
+        w.Raw("if (").Value(value).Raw(" is ").Raw(concrete)
+            .Type(TypeName.Global(ElementTypeText(mapping.TypeArguments[0], isKey: true))).Raw(", ")
+            .Type(TypeName.Global(ElementTypeText(mapping.TypeArguments[1]))).Raw("> ").Local(typed).Line(")");
+        using (w.Block())
+            EmitCollectionForeach(w, typed, alloc, emitEntry, "kvp");
+        w.Line("else");
+        using (w.Block())
+            EmitCollectionForeach(w, value, alloc, emitEntry, "kvp");
     }
 
     /// <summary>
@@ -2138,6 +2818,24 @@ public sealed partial class AkkaSerializerGenerator
     private static void EmitCollectionElements(CodeWriter w, TypeMapping mapping, ValueExpr value,
         NameAlloc alloc, Action<Local> emitElement)
     {
+        // IImmutableSet/IImmutableList: type-test the concrete default (what the reader materializes and
+        // what virtually every writer assigns) so its struct enumerator is used; any other implementation
+        // keeps interface enumeration. Elements that are themselves collections skip the split, for the
+        // same duplication reason as below.
+        var immutableConcrete = ImmutableInterfaceConcreteType(mapping.Kind);
+        if (immutableConcrete != null && !IsCollectionKind(mapping.TypeArguments[0].Kind))
+        {
+            var typed = alloc.Next("concrete");
+            w.Raw("if (").Value(value).Raw(" is ").Raw(immutableConcrete)
+                .Type(TypeName.Global(ElementTypeText(mapping.TypeArguments[0]))).Raw("> ").Local(typed).Line(")");
+            using (w.Block())
+                EmitCollectionForeach(w, typed, alloc, emitElement);
+            w.Line("else");
+            using (w.Block())
+                EmitCollectionForeach(w, value, alloc, emitElement);
+            return;
+        }
+
         // Native collection element bodies are emitted inline. Specializing their outer traversal
         // would multiply nested branches by three at every level; specialize only leaf traversals.
         if (mapping.Kind != FieldKind.ReadOnlyList || IsCollectionKind(mapping.TypeArguments[0].Kind))
@@ -2149,7 +2847,7 @@ public sealed partial class AkkaSerializerGenerator
         var collection = alloc.Next("collection");
         var list = alloc.Next("list");
         var array = alloc.Next("array");
-        var elementType = TypeName.Global(mapping.TypeArguments[0].DeclaredTypeName);
+        var elementType = TypeName.Global(ElementTypeText(mapping.TypeArguments[0]));
 
         // Evaluate the traversal source once, where the original foreach evaluated it. The header's
         // Count read stays before this capture, including for properties with observable getters.
@@ -2168,19 +2866,32 @@ public sealed partial class AkkaSerializerGenerator
     }
 
     private static void EmitCollectionForeach(CodeWriter w, ValueExpr collection, NameAlloc alloc,
-        Action<Local> emitElement)
+        Action<Local> emitElement, string loopVariablePrefix = "item")
     {
-        var item = alloc.Next("item");
+        var item = alloc.Next(loopVariablePrefix);
         w.Raw("foreach (var ").Local(item).Raw(" in ").Value(collection).Line(")");
         using (w.Block())
             emitElement(item);
     }
 
-    private static void EmitWriteElement(CodeWriter w, TypeMapping mapping, ValueExpr value, NameAlloc alloc)
+    private static void EmitWriteElement(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, TypeMapping mapping, ValueExpr value, NameAlloc alloc)
     {
         if (IsCollectionKind(mapping.Kind))
         {
-            EmitWriteCollectionBody(w, mapping, value, alloc);
+            // A nullable ImmutableArray<T>? element is a Nullable<ImmutableArray<T>>: peel the wrapper
+            // off before the body touches .IsDefault/.Length (null and default both write nil).
+            if (IsStructCollectionKind(mapping.Kind) && mapping.IsNullable)
+            {
+                w.Raw("if (").Value(value).Line(" is null)");
+                using (w.Block())
+                    w.Line("writer.WriteNil();");
+                w.Line("else");
+                using (w.Block())
+                    EmitWriteCollectionBody(w, unionHelpers, mapping, value.Member("Value"), alloc);
+                return;
+            }
+
+            EmitWriteCollectionBody(w, unionHelpers, mapping, value, alloc);
             return;
         }
 
@@ -2188,7 +2899,7 @@ public sealed partial class AkkaSerializerGenerator
         {
             if (mapping.IsValueType && !mapping.IsNullable)
             {
-                w.Raw("Write").Identifier(GetObjectMethodName(mapping)).Raw("(ref writer, ").Value(value).Line(");");
+                w.Raw("Write").Identifier(GetObjectMethodName(mapping)).Raw("(ref writer, ").Value(Bridged(mapping, value)).Line(");");
                 return;
             }
 
@@ -2198,7 +2909,30 @@ public sealed partial class AkkaSerializerGenerator
                 w.Line("writer.WriteNil();");
             w.Line("else");
             using (w.Indented())
-                w.Raw("Write").Identifier(GetObjectMethodName(mapping)).Raw("(ref writer, ").Value(writeValue).Line(");");
+                w.Raw("Write").Identifier(GetObjectMethodName(mapping)).Raw("(ref writer, ").Value(Bridged(mapping, writeValue)).Line(");");
+            return;
+        }
+
+        // A union element or dictionary value: exactly what a union-typed property writes, through
+        // the same per-union helper. A hierarchy union is a reference, so a null element writes nil
+        // (as a null Object element does); a C# union struct's helper writes nil for default(TUnion)
+        // itself, and only a Nullable<TUnion> element needs its own guard and unwrap.
+        if (mapping.Kind == FieldKind.Union)
+        {
+            var helperName = unionHelpers[BuildUnionSignature(mapping)];
+            if (mapping.IsCSharpUnion && !mapping.IsNullable)
+            {
+                w.Raw("Write").Identifier(helperName).Raw("(ref writer, ").Value(Bridged(mapping, value)).Line(");");
+                return;
+            }
+
+            var unionValue = mapping.IsCSharpUnion ? value.Member("Value") : value;
+            w.Raw("if (").Value(value).Line(" is null)");
+            using (w.Indented())
+                w.Line("writer.WriteNil();");
+            w.Line("else");
+            using (w.Indented())
+                w.Raw("Write").Identifier(helperName).Raw("(ref writer, ").Value(Bridged(mapping, unionValue)).Line(");");
             return;
         }
 
@@ -2298,7 +3032,7 @@ public sealed partial class AkkaSerializerGenerator
 
     // ----- READ -----
 
-    private static void EmitReadCollectionBody(CodeWriter w, TypeMapping mapping, Local target, NameAlloc alloc)
+    private static void EmitReadCollectionBody(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, TypeMapping mapping, Local target, NameAlloc alloc)
     {
         w.Line("if (reader.TryReadNil())");
         using (w.Block())
@@ -2317,12 +3051,12 @@ public sealed partial class AkkaSerializerGenerator
                 var keyVar = alloc.Next("key");
                 var valVar = alloc.Next("val");
                 w.Raw("var ").Local(length).Line(" = reader.ReadMapHeader();");
-                EmitMapLikeAllocation(w, mapping.Kind, key.DeclaredTypeName, val.DeclaredTypeName, collection, length);
+                EmitMapLikeAllocation(w, mapping.Kind, ElementTypeText(key, isKey: true), ElementTypeText(val), collection, length);
                 w.Raw("for (var ").Local(index).Raw(" = 0; ").Local(index).Raw(" < ").Local(length).Raw("; ").Local(index).Line("++)");
                 using (w.Block())
                 {
-                    EmitReadElement(w, key, keyVar, alloc);
-                    EmitReadElement(w, val, valVar, alloc);
+                    EmitReadElement(w, unionHelpers, key, keyVar, alloc);
+                    EmitReadElement(w, unionHelpers, val, valVar, alloc);
                     // Last-write-wins on a duplicate key, matching Dictionary<K,V>'s own indexer semantics
                     // -- true for the plain Dictionary allocation above AND for ImmutableDictionary.Builder's
                     // indexer (verified: Builder[key] = value overwrites an existing entry, same as Dictionary).
@@ -2334,11 +3068,11 @@ public sealed partial class AkkaSerializerGenerator
                 var element = mapping.TypeArguments[0];
                 var itemVar = alloc.Next("item");
                 w.Raw("var ").Local(length).Line(" = reader.ReadArrayHeader();");
-                EmitListLikeAllocation(w, mapping.Kind, element.DeclaredTypeName, collection, length);
+                EmitListLikeAllocation(w, mapping.Kind, ElementTypeText(element), collection, length);
                 w.Raw("for (var ").Local(index).Raw(" = 0; ").Local(index).Raw(" < ").Local(length).Raw("; ").Local(index).Line("++)");
                 using (w.Block())
                 {
-                    EmitReadElement(w, element, itemVar, alloc);
+                    EmitReadElement(w, unionHelpers, element, itemVar, alloc);
                     if (mapping.Kind == FieldKind.Array)
                         w.Local(collection).Raw("[").Local(index).Raw("] = ").Value(ElementStore(element, itemVar)).Line(";");
                     else
@@ -2393,9 +3127,11 @@ public sealed partial class AkkaSerializerGenerator
                 w.Raw("var ").Local(collectionVar).Raw(" = global::System.Collections.Immutable.ImmutableArray.CreateBuilder<").Type(TypeName.Global(elementTypeName)).Raw(">(").Local(lengthVar).Line(");");
                 break;
             case FieldKind.ImmutableList:
+            case FieldKind.IImmutableList:
                 w.Raw("var ").Local(collectionVar).Raw(" = global::System.Collections.Immutable.ImmutableList.CreateBuilder<").Type(TypeName.Global(elementTypeName)).Line(">();");
                 break;
             case FieldKind.ImmutableHashSet:
+            case FieldKind.IImmutableSet:
                 w.Raw("var ").Local(collectionVar).Raw(" = global::System.Collections.Immutable.ImmutableHashSet.CreateBuilder<").Type(TypeName.Global(elementTypeName)).Line(">();");
                 break;
             default:
@@ -2413,7 +3149,7 @@ public sealed partial class AkkaSerializerGenerator
     /// </summary>
     private static void EmitMapLikeAllocation(CodeWriter w, FieldKind kind, string keyTypeName, string valueTypeName, Local collectionVar, Local lengthVar)
     {
-        if (kind == FieldKind.ImmutableDictionary)
+        if (kind is FieldKind.ImmutableDictionary or FieldKind.IImmutableDictionary)
         {
             w.Raw("var ").Local(collectionVar).Raw(" = global::System.Collections.Immutable.ImmutableDictionary.CreateBuilder<")
                 .Type(TypeName.Global(keyTypeName)).Raw(", ").Type(TypeName.Global(valueTypeName)).Line(">();");
@@ -2445,6 +3181,9 @@ public sealed partial class AkkaSerializerGenerator
             case FieldKind.ImmutableList:
             case FieldKind.ImmutableHashSet:
             case FieldKind.ImmutableDictionary:
+            case FieldKind.IImmutableList:
+            case FieldKind.IImmutableSet:
+            case FieldKind.IImmutableDictionary:
                 w.Local(collectionVar).Raw(".ToImmutable()");
                 break;
             default:
@@ -2472,10 +3211,13 @@ public sealed partial class AkkaSerializerGenerator
             suffix += "[]";
         }
 
+        // A nullable-annotated array element ("string?[]?") ends in '?' and so peels no pairs above: the
+        // allocation is then "new string?[]?[len]", which C# accepts (the '?' on an array type is
+        // annotation only) and which allocates the same string?[][] as the unannotated form.
         w.Raw("new ").Type(TypeName.Global(core)).Raw("[").Local(lengthVar).Raw("]").Raw(suffix);
     }
 
-    private static void EmitReadElement(CodeWriter w, TypeMapping mapping, Local resultVar, NameAlloc alloc)
+    private static void EmitReadElement(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, TypeMapping mapping, Local resultVar, NameAlloc alloc)
     {
         // The read temporary's declared type: reference elements get the nullable form and are
         // stored with the null-forgiving operator (see ElementIsReference/ElementStore).
@@ -2486,7 +3228,7 @@ public sealed partial class AkkaSerializerGenerator
 
         if (IsCollectionKind(mapping.Kind))
         {
-            EmitReadCollectionBody(w, mapping, resultVar, alloc);
+            EmitReadCollectionBody(w, unionHelpers, mapping, resultVar, alloc);
             return;
         }
 
@@ -2507,28 +3249,34 @@ public sealed partial class AkkaSerializerGenerator
             return;
         }
 
-        if (mapping.Kind == FieldKind.EnvelopePayload)
+        if (mapping.Kind == FieldKind.Union)
         {
-            // Mirrors the field-level FieldKind.EnvelopePayload case in GenerateReadFieldValue/
-            // GenerateReadField: a nullable element pre-checks nil itself and assigns null directly,
-            // never calling the generic ReadEnvelopePayload<TPayload> helper for a nil payload --
-            // "null is TPayload" always fails the runtime pattern match (even for TPayload == object),
-            // so routing a nullable element's nil through the generic helper would throw instead of
-            // producing null. A non-nullable element skips the pre-check and calls the helper
-            // directly; if the wire unexpectedly holds nil there, the same "not assignable" exception
-            // is exactly the desired failure for a slot that promised never to be null.
-            if (mapping.IsNullable)
+            var helperName = unionHelpers[BuildUnionSignature(mapping)];
+            if (mapping.IsCSharpUnion && !mapping.IsNullable)
             {
-                w.Line("if (reader.TryReadNil())");
-                using (w.Indented())
-                    w.Local(resultVar).Line(" = null;");
-                w.Line("else");
-                using (w.Indented())
-                    w.Local(resultVar).Raw(" = ReadEnvelopePayload<").Type(TypeName.Global(mapping.DeclaredTypeName)).Line(">(ref reader);");
+                w.Local(resultVar).Raw(" = Read").Identifier(helperName).Line("(ref reader);");
                 return;
             }
 
-            w.Local(resultVar).Raw(" = ReadEnvelopePayload<").Type(TypeName.Global(mapping.DeclaredTypeName)).Line(">(ref reader);");
+            w.Line("if (reader.TryReadNil())");
+            using (w.Indented())
+                w.Local(resultVar).Line(" = null;");
+            w.Line("else");
+            using (w.Indented())
+                w.Local(resultVar).Raw(" = Read").Identifier(helperName).Line("(ref reader);");
+            return;
+        }
+
+        if (mapping.Kind == FieldKind.EnvelopePayload)
+        {
+            // Nil is checked first, like for every other reference element: ReadEnvelopePayload<TPayload>
+            // rejects a null payload even for TPayload == object, because "null is TPayload" is never true.
+            w.Line("if (reader.TryReadNil())");
+            using (w.Indented())
+                w.Local(resultVar).Line(" = null;");
+            w.Line("else");
+            using (w.Indented())
+                w.Local(resultVar).Raw(" = ReadEnvelopePayload<").Type(TypeName.Global(mapping.DeclaredTypeName)).Line(">(ref reader);");
             return;
         }
 
@@ -2647,7 +3395,7 @@ public sealed partial class AkkaSerializerGenerator
 
     // ----- SIZE -----
 
-    private static void EmitSizeCollectionBody(CodeWriter w, TypeMapping mapping, ValueExpr value, Local sizeVar, NameAlloc alloc)
+    private static void EmitSizeCollectionBody(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, TypeMapping mapping, ValueExpr value, Local sizeVar, NameAlloc alloc)
     {
         w.Raw("int ").Local(sizeVar).Line(";");
         w.Raw("if (").Value(value).Line(IsStructCollectionKind(mapping.Kind) ? ".IsDefault)" : " is null)");
@@ -2658,30 +3406,47 @@ public sealed partial class AkkaSerializerGenerator
         {
             if (IsMapLikeKind(mapping.Kind))
             {
-                var kvp = alloc.Next("kvp");
                 w.Local(sizeVar).Raw(" = SizeOfMapHeader(").Value(value).Line(".Count);");
-                w.Raw("foreach (var ").Local(kvp).Raw(" in ").Value(value).Line(")");
-                using (w.Block())
+                EmitMapEntries(w, mapping, value, alloc, kvp =>
                 {
-                    EmitSizeElement(w, mapping.TypeArguments[0], ((ValueExpr)kvp).Member("Key"), sizeVar, alloc);
-                    EmitSizeElement(w, mapping.TypeArguments[1], ((ValueExpr)kvp).Member("Value"), sizeVar, alloc);
-                }
+                    EmitSizeElement(w, unionHelpers, mapping.TypeArguments[0], ((ValueExpr)kvp).Member("Key"), sizeVar, alloc);
+                    EmitSizeElement(w, unionHelpers, mapping.TypeArguments[1], ((ValueExpr)kvp).Member("Value"), sizeVar, alloc);
+                });
             }
             else
             {
                 w.Local(sizeVar).Raw(" = SizeOfArrayHeader(").Value(value.Member(CollectionCountMember(mapping.Kind))).Line(");");
                 EmitCollectionElements(w, mapping, value, alloc,
-                    item => EmitSizeElement(w, mapping.TypeArguments[0], item, sizeVar, alloc));
+                    item => EmitSizeElement(w, unionHelpers, mapping.TypeArguments[0], item, sizeVar, alloc));
             }
         }
     }
 
-    private static void EmitSizeElement(CodeWriter w, TypeMapping mapping, ValueExpr value, Local sizeVar, NameAlloc alloc)
+    private static void EmitSizeElement(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, TypeMapping mapping, ValueExpr value, Local sizeVar, NameAlloc alloc)
     {
         if (IsCollectionKind(mapping.Kind))
         {
             var innerSize = alloc.Next("size");
-            EmitSizeCollectionBody(w, mapping, value, innerSize, alloc);
+            if (IsStructCollectionKind(mapping.Kind) && mapping.IsNullable)
+            {
+                // Nullable<ImmutableArray<T>> element: unwrap before the body (see EmitWriteElement).
+                var unwrappedSize = alloc.Next("size");
+                w.Raw("int ").Local(innerSize).Line(";");
+                w.Raw("if (").Value(value).Line(" is null)");
+                using (w.Block())
+                    w.Local(innerSize).Line(" = SizeOfNil();");
+                w.Line("else");
+                using (w.Block())
+                {
+                    EmitSizeCollectionBody(w, unionHelpers, mapping, value.Member("Value"), unwrappedSize, alloc);
+                    w.Local(innerSize).Raw(" = ").Local(unwrappedSize).Line(";");
+                }
+            }
+            else
+            {
+                EmitSizeCollectionBody(w, unionHelpers, mapping, value, innerSize, alloc);
+            }
+
             w.Local(sizeVar).Raw(" += ").Local(innerSize).Line(";");
             return;
         }
@@ -2692,12 +3457,36 @@ public sealed partial class AkkaSerializerGenerator
             w.Raw("var ").Local(elementSize).Raw(" = ");
             if (mapping.IsValueType && !mapping.IsNullable)
             {
-                w.Raw("SizeOf").Identifier(GetObjectMethodName(mapping)).Raw("(").Value(value).Raw(")");
+                w.Raw("SizeOf").Identifier(GetObjectMethodName(mapping)).Raw("(").Value(Bridged(mapping, value)).Raw(")");
             }
             else
             {
                 var sizedValue = mapping.IsValueType ? value.Member("Value") : value;
-                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(GetObjectMethodName(mapping)).Raw("(").Value(sizedValue).Raw(")");
+                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(GetObjectMethodName(mapping)).Raw("(").Value(Bridged(mapping, sizedValue)).Raw(")");
+            }
+
+            w.Line(";");
+            w.Raw("if (").Local(elementSize).Line(" < 0)");
+            using (w.Indented())
+                w.Line("return global::Akka.Serialization.SerializerV2.UnknownSize;");
+            w.Local(sizeVar).Raw(" += ").Local(elementSize).Line(";");
+            return;
+        }
+
+        // A union element: the same helper a union property sizes with, which can report UnknownSize.
+        if (mapping.Kind == FieldKind.Union)
+        {
+            var elementSize = alloc.Next("size");
+            var helperName = unionHelpers[BuildUnionSignature(mapping)];
+            w.Raw("var ").Local(elementSize).Raw(" = ");
+            if (mapping.IsCSharpUnion && !mapping.IsNullable)
+            {
+                w.Raw("SizeOf").Identifier(helperName).Raw("(").Value(Bridged(mapping, value)).Raw(")");
+            }
+            else
+            {
+                var sizedValue = mapping.IsCSharpUnion ? value.Member("Value") : value;
+                w.Value(value).Raw(" is null ? SizeOfNil() : SizeOf").Identifier(helperName).Raw("(").Value(Bridged(mapping, sizedValue)).Raw(")");
             }
 
             w.Line(";");
@@ -2766,11 +3555,12 @@ public sealed partial class AkkaSerializerGenerator
     private static bool IsCollectionKind(FieldKind kind)
         => kind is FieldKind.Array or FieldKind.List or FieldKind.ReadOnlyList or FieldKind.Dictionary
             or FieldKind.ReadOnlyCollection or FieldKind.ReadOnlyDictionary
-            or FieldKind.ImmutableArray or FieldKind.ImmutableList or FieldKind.ImmutableHashSet or FieldKind.ImmutableDictionary;
+            or FieldKind.ImmutableArray or FieldKind.ImmutableList or FieldKind.ImmutableHashSet or FieldKind.ImmutableDictionary
+            or FieldKind.IImmutableList or FieldKind.IImmutableSet or FieldKind.IImmutableDictionary;
 
     /// <summary>Whether a collection kind encodes as a MessagePack MAP (key/value pairs) rather than an ARRAY.</summary>
     private static bool IsMapLikeKind(FieldKind kind)
-        => kind is FieldKind.Dictionary or FieldKind.ReadOnlyDictionary or FieldKind.ImmutableDictionary;
+        => kind is FieldKind.Dictionary or FieldKind.ReadOnlyDictionary or FieldKind.ImmutableDictionary or FieldKind.IImmutableDictionary;
 
     /// <summary>
     /// Whether a collection kind is a VALUE type (struct) rather than a reference type. Only
@@ -2787,6 +3577,10 @@ public sealed partial class AkkaSerializerGenerator
 
     private static string DefaultValue(FieldInfo field)
     {
+        // default(Option<T>) is None.
+        if (field.IsOption)
+            return "default";
+
         if (field.IsNullable)
             return "null";
 
@@ -2816,8 +3610,21 @@ public sealed partial class AkkaSerializerGenerator
         return !field.IsNullable;
     }
 
+    /// <summary>
+    /// Whether the read loop records that this field's key was seen: required fields (to throw when
+    /// missing) and fields with a C# default (to apply it when missing). Fields with neither pay nothing.
+    /// </summary>
+    private static bool TracksPresence(MessageInfo message, FieldInfo field)
+    {
+        return IsRequired(field) || message.ConstructionPlan.GetConstructorDefault(field.Name) != null;
+    }
+
     private static bool IsReferenceLike(FieldInfo field)
     {
+        // Akka.Util.Option<T> is a struct whatever T is; the emitters handle the inner T themselves.
+        if (field.IsOption)
+            return false;
+
         // ImmutableArray<T> is a collection kind but a VALUE type (struct): a required field is
         // handled like any other non-nullable struct kind (Guid, DateTime, ...) below -- only the
         // "has this field index been seen" guard applies, never a "target is null" check (which
@@ -2928,13 +3735,18 @@ public sealed partial class AkkaSerializerGenerator
 
     private static string GetFormatterFieldName(FormatterInfo formatter)
     {
-        return "_akkaFormatter_" + SanitizeNonGenericFormatterTypeName(formatter.TargetTypeFullName);
+        if (!formatter.IsMessageDefault && formatter.TargetTypeKey.TypeArguments.IsEmpty)
+            return "_akkaFormatter_" + SanitizeNonGenericFormatterTypeName(formatter.TargetTypeFullName);
+
+        return "_akkaScopedFormatter_" + GetTypeIdentitySuffix(formatter.TargetTypeKey) +
+            "_" + GetTypeIdentitySuffix(formatter.FormatterTypeKey);
     }
 
     private static string SanitizeNonGenericFormatterTypeName(string typeFullName)
     {
         return typeFullName
             .Replace("global::", string.Empty)
+            .Replace("@", string.Empty)
             .Replace("_", "__")
             .Replace(".", "_")
             .Replace("+", "_");
@@ -2947,15 +3759,19 @@ public sealed partial class AkkaSerializerGenerator
 
     private static string GetGeneratedMethodName(TypeKey key)
     {
+        return FoldTypeName(key.DisplayName) + "_" + GetTypeIdentitySuffix(key);
+    }
+
+    private static string GetTypeIdentitySuffix(TypeKey key)
+    {
         var identity = new StringBuilder();
         AppendIdentity(key, identity);
         using var sha256 = SHA256.Create();
         var hash = sha256.ComputeHash(Encoding.UTF8.GetBytes(identity.ToString()));
-        var name = new StringBuilder(FoldTypeName(key.DisplayName));
-        name.Append('_');
+        var suffix = new StringBuilder(16);
         for (var i = 0; i < 8; i++)
-            name.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
-        return name.ToString();
+            suffix.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
+        return suffix.ToString();
     }
 
     private static void AppendIdentity(TypeKey key, StringBuilder builder)

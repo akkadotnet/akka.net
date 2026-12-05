@@ -151,8 +151,11 @@ type, so no `TrimmerRootDescriptor` is needed (#8731).
 
 With the switch off, these do not work:
 
-* **Stream refs received over remoting.** See the stream refs entry under
-  [Not Supported Yet](#not-supported-yet) (#8673).
+* **Bare stream refs received over remoting.** A stream ref that is a field of a source-generated
+  message works with the switch off, see
+  [Formatter Defaults on a Message](xref:source-generated-serialization#formatter-defaults-on-a-message).
+  A ref sent on its own (`Tell(sourceRef)`) or inside a Newtonsoft, Hyperion or `object` field still
+  needs it. See the stream refs entry under [Not Supported Yet](#not-supported-yet) (#8673).
 * **Your own ports or untyped wrappers.** A subclass of `Inlet` or `Outlet` other than `Inlet<T>` and
   `Outlet<T>`, or your own `IUntypedPublisher` or `IUntypedSubscriber` handed to the materializer
   through a custom `MaterializerSession` or `SinkModule`. The materializer cannot learn their element
@@ -235,17 +238,25 @@ the way core names its first-party extensions, and registers nothing when Akka.C
   HOCON type names they read still go through `Type.GetType` with no switch guard
   (`downing-provider-class`, the DData durable store, a custom sharding state store). Treat them as
   unsupported under Native AOT for now.
-* **Remote deployment.** Akka.Remote's `DaemonMsgCreateSerializer` resolves a remotely deployed
-  actor's implementation type from the wire with `Type.GetType(protoProps.Clazz)` in
-  `PropsFromProto` - no built-in table, no switch guard. `Props.TypeName` and the `Props` surrogate
-  are a related but separate path: what a serializer such as the default JSON one uses whenever it
-  has to carry a `Props` value directly.
+* **Remote deployment.** Not supported with the switch off: the receiving node would have to resolve
+  the actor type by name and construct it by reflection. The deploying node logs an error and does not
+  send the request; a receiving node logs an error and drops any request it gets, even if the node
+  that sent it has the switch on. Nothing throws. `ActorOf` still returns an ordinary-looking
+  `IActorRef`, and the parent only finds out through `Terminated`; the reason is in the deploying
+  node's log. A cluster pool tries again on each membership event and logs once per attempt, and a
+  `RemoteRouterConfig` pool with a resizer tries again on each resize. Create the actor on the node
+  where it runs and message it instead. `Props.TypeName` and the `Props` surrogate are a related but
+  separate path: what a serializer such as the default JSON one uses whenever it has to carry a
+  `Props` value directly.
 * **Custom mailboxes and dispatchers.** With the switch off these can only be the built-in ones.
   Unlike loggers and extensions - see [What Works Today](#what-works-today) - there is no `Setup` API
   yet for supplying a custom mailbox or dispatcher as a factory delegate instead of a type name.
-* **Stream refs with the switch off.** `SerializationTools.TypeFromString` has no built-in table for
+* **Bare stream refs with the switch off.** `SerializationTools.TypeFromString` has no built-in table for
   a stream ref's element type - it is generic over any type the application chooses - so it throws:
-  "stream refs need Akka.DynamicTypeLoading enabled at publish time" (#8673).
+  "stream refs need Akka.DynamicTypeLoading enabled at publish time" (#8673). This applies to refs sent
+  on their own or inside Newtonsoft, Hyperion or `object` fields. Stream refs that are fields of
+  source-generated messages do not use that path, see
+  [Formatter Defaults on a Message](xref:source-generated-serialization#formatter-defaults-on-a-message).
 * **The default JSON serializer.** Core does not register `json` or its `System.Object` binding when
   the switch is off, so message types need serializers you register yourself. Newtonsoft.Json is
   then trimmed away as a result - that is the consequence, not the cause.

@@ -70,7 +70,7 @@ namespace Akka.IO
         /// <summary>
         /// Self-tell: a background task failed with an exception.
         /// </summary>
-        private sealed class IoTaskFailed : INoSerializationVerificationNeeded
+        internal sealed class IoTaskFailed : INoSerializationVerificationNeeded
         {
             public Exception Cause { get; }
             public IoTaskFailed(Exception cause) { Cause = cause; }
@@ -88,21 +88,42 @@ namespace Akka.IO
         /// <summary>
         /// Self-tell: PipeReader.ReadAsync completed with data.
         /// </summary>
-        private sealed class PipeReadCompleted : INoSerializationVerificationNeeded
+        /// <remarks>
+        /// <see cref="PipeReadToActor"/> sends the same instance for every read of its connection. It refills it only
+        /// for the next read, and the connection starts the next read only after it has handled this one.
+        /// </remarks>
+        internal sealed class PipeReadCompleted : INoSerializationVerificationNeeded
         {
-            public ReadOnlySequence<byte> Data { get; }
-            public bool IsCompleted { get; }
-            public bool IsCanceled { get; }
+            public ReadOnlySequence<byte> Data { get; private set; }
+            public bool IsCompleted { get; private set; }
+            public bool IsCanceled { get; private set; }
 
             public PipeReadCompleted(ReadOnlySequence<byte> data, bool isCompleted, bool isCanceled)
+            {
+                Set(data, isCompleted, isCanceled);
+            }
+
+            internal PipeReadCompleted Set(ReadOnlySequence<byte> data, bool isCompleted, bool isCanceled)
             {
                 Data = data;
                 IsCompleted = isCompleted;
                 IsCanceled = isCanceled;
+                return this;
+            }
+
+            /// <summary>
+            /// Returns <see cref="Data"/> and drops this message's reference to it, so the reused message does not
+            /// keep the last read's array alive.
+            /// </summary>
+            internal ReadOnlySequence<byte> TakeData()
+            {
+                var data = Data;
+                Data = ReadOnlySequence<byte>.Empty;
+                return data;
             }
         }
 
-        private sealed class PipeReadCanceled : INoSerializationVerificationNeeded
+        internal sealed class PipeReadCanceled : INoSerializationVerificationNeeded
         {
             public static readonly PipeReadCanceled Instance = new();
             private PipeReadCanceled() { }
@@ -243,6 +264,7 @@ namespace Akka.IO
 
         // Reading flow control — all state managed in actor thread, no synchronization needed
         private bool _readingAllowed;
+        private PipeReadToActor? _pipeReader;
         private bool _readPending; // true when a PipeReader.ReadAsync is in flight
 
         // Actor references
@@ -503,6 +525,7 @@ namespace Akka.IO
             transport.Start();
             _transportStarted = true;
             _cts = new CancellationTokenSource();
+            _pipeReader = new PipeReadToActor(transport.Input, _cts.Token, Self);
 
             // Monitor the read pump for completion/errors
             var self = Self;
@@ -572,14 +595,23 @@ namespace Akka.IO
         }
 
         /// <summary>
+        /// Applies an internal input-segment floor without reducing the configured frame-size floor.
+        /// </summary>
+        internal static int ResolveInputPipeSegmentSize(TcpSettings settings, IEnumerable<Inet.SocketOption> options) =>
+            Math.Max(settings.MaxFrameSizeBytes,
+                options.OfType<Inet.SO.PipeBufferSize>().LastOrDefault()?.MinimumReadSegmentSize ?? 0);
+
+        /// <summary>
         /// Output pipe options: watermarks from <see cref="Inet.SO.PipeBufferSize"/> when set (pause at 2x,
-        /// resume at 1x), else pause at 64 KB and resume at 32 KB; segments sized by <see cref="TcpSettings.MaxFrameSizeBytes"/>.
+        /// resume at 1x), else pause at 64 KB and resume at 32 KB; an internal opt-in can raise the frame-size segment floor.
         /// </summary>
         internal static PipeOptions ResolveOutputPipeOptions(TcpSettings settings, IEnumerable<Inet.SocketOption> options)
         {
-            var s = options.OfType<Inet.SO.PipeBufferSize>().LastOrDefault()?.Size ?? 32 * 1024;
+            var option = options.OfType<Inet.SO.PipeBufferSize>().LastOrDefault();
+            var s = option?.Size ?? 32 * 1024;
             return new PipeOptions(pauseWriterThreshold: s * 2L, resumeWriterThreshold: s,
-                minimumSegmentSize: settings.MaxFrameSizeBytes, useSynchronizationContext: false);
+                minimumSegmentSize: Math.Max(settings.MaxFrameSizeBytes, option?.MinimumWriteSegmentSize ?? 0),
+                useSynchronizationContext: false);
         }
 
         /* ================================================================= */
@@ -923,12 +955,12 @@ namespace Akka.IO
         /// </summary>
         private void RequestPipeRead()
         {
-            if (_readPending || _transport == null || _cts == null) return;
+            if (_readPending || _pipeReader == null) return;
             _readPending = true;
 
             if (_traceLogging) Log.Debug("RequestPipeRead: kicking off pipe read");
 
-            _ = ReadPipeAndSendAsync(_transport.Input, _cts.Token, Self);
+            _pipeReader.Start();
         }
 
         /// <summary>
@@ -938,7 +970,7 @@ namespace Akka.IO
         private void HandlePipeRead(PipeReadCompleted msg)
         {
             _readPending = false;
-            var data = msg.Data;
+            var data = msg.TakeData();
 
             if (data.Length > 0)
             {
@@ -1006,45 +1038,125 @@ namespace Akka.IO
                 Log.Debug("Pipe read cancelled");
         }
 
-        private static async Task ReadPipeAndSendAsync(PipeReader reader, CancellationToken ct, IActorRef self)
+        /// <summary>
+        /// Reads the input pipe until it yields data (or completes) and tells the result to the actor. One instance
+        /// per connection with one cached continuation, so a read that has to wait allocates no async state machine.
+        /// At most one read is in flight (<see cref="_readPending"/>).
+        /// </summary>
+        internal sealed class PipeReadToActor
         {
-            try
+            // Fresh receiver-owned arrays stay below the 85,000-byte LOH threshold, including headers.
+            internal const int ReadCopyChunkSize = 80 * 1024;
+
+            // Links are set only while building a delivery, before it is published to the receiver.
+            // Keep these separate from write-owned segments: write coalescing must wrap, never move them.
+            private sealed class ReadSequenceSegment : ReadOnlySequenceSegment<byte>
             {
-                while (true)
+                public ReadSequenceSegment(ReadOnlyMemory<byte> memory, ReadSequenceSegment? previous)
                 {
-                    var result = await reader.ReadAsync(ct).ConfigureAwait(false);
-                    var buffer = result.Buffer;
-
-                    // Tell is asynchronous, so consumers must own stable bytes before AdvanceTo
-                    // returns the pipe's segments to its pool. Keep this copy on the ordinary TCP path.
-                    ReadOnlySequence<byte> data;
-                    if (buffer.Length > 0)
+                    Memory = memory;
+                    if (previous is not null)
                     {
-                        var array = new byte[checked((int)buffer.Length)];
-                        buffer.CopyTo(array);
-                        data = new ReadOnlySequence<byte>(array);
-                    }
-                    else
-                    {
-                        data = ReadOnlySequence<byte>.Empty;
-                    }
-
-                    reader.AdvanceTo(buffer.End);
-
-                    if (data.Length > 0 || result.IsCompleted || result.IsCanceled)
-                    {
-                        self.Tell(new PipeReadCompleted(data, result.IsCompleted, result.IsCanceled));
-                        return;
+                        RunningIndex = previous.RunningIndex + previous.Memory.Length;
+                        previous.Next = this;
                     }
                 }
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+
+            private readonly PipeReader _reader;
+            private readonly CancellationToken _ct;
+            private readonly IActorRef _self;
+            private readonly Action _onCompleted;
+            private ValueTask<ReadResult> _pending;
+
+            // Sent for every read; see PipeReadCompleted's remarks for why reusing it is safe.
+            private readonly PipeReadCompleted _completed = new(ReadOnlySequence<byte>.Empty, false, false);
+
+            public PipeReadToActor(PipeReader reader, CancellationToken ct, IActorRef self)
             {
-                self.Tell(PipeReadCanceled.Instance);
+                _reader = reader;
+                _ct = ct;
+                _self = self;
+                _onCompleted = () => Read(resumed: true);
             }
-            catch (Exception ex)
+
+            public void Start() => Read(resumed: false);
+
+            private void Read(bool resumed)
             {
-                self.Tell(new IoTaskFailed(ex));
+                try
+                {
+                    while (true)
+                    {
+                        if (!resumed)
+                        {
+                            _pending = _reader.ReadAsync(_ct);
+                            if (!_pending.IsCompleted)
+                            {
+                                _pending.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(_onCompleted);
+                                return;
+                            }
+                        }
+                        resumed = false;
+
+                        // Clear the field before consuming the read. Touching a stale _pending again would not throw: Pipe reuses
+                        // token 0 for every waiting read, and a read that completed synchronously still holds a buffer that
+                        // AdvanceTo has released to the pool. A cleared ValueTask yields an empty result instead.
+                        var pending = _pending;
+                        _pending = default;
+                        var result = pending.GetAwaiter().GetResult();
+                        var buffer = result.Buffer;
+
+                        // Tell is asynchronous, so consumers must own stable bytes before AdvanceTo
+                        // returns the pipe's segments to its pool. Keep this copy on the ordinary TCP path.
+                        ReadOnlySequence<byte> data;
+                        if (buffer.Length > ReadCopyChunkSize)
+                        {
+                            ReadSequenceSegment? head = null;
+                            ReadSequenceSegment? tail = null;
+                            while (!buffer.IsEmpty)
+                            {
+                                var length = (int)Math.Min(buffer.Length, ReadCopyChunkSize);
+                                var array = new byte[length];
+                                buffer.Slice(0, length).CopyTo(array);
+                                // No pool or disposable owner: these fresh arrays belong to the receiver indefinitely.
+                                var segment = new ReadSequenceSegment(array, tail);
+                                head ??= segment;
+                                tail = segment;
+                                buffer = buffer.Slice(length);
+                            }
+                            data = new ReadOnlySequence<byte>(head!, 0, tail!, tail!.Memory.Length);
+                        }
+                        else if (buffer.Length > 0)
+                        {
+                            var array = new byte[checked((int)buffer.Length)];
+                            buffer.CopyTo(array);
+                            data = new ReadOnlySequence<byte>(array);
+                        }
+                        else
+                        {
+                            data = ReadOnlySequence<byte>.Empty;
+                        }
+
+                        _reader.AdvanceTo(buffer.End);
+
+                        if (data.Length > 0 || result.IsCompleted || result.IsCanceled)
+                        {
+                            // Must be the last statement: once the actor sees this it may call Start() immediately,
+                            // reusing this instance and overwriting _pending on another thread.
+                            _self.Tell(_completed.Set(data, result.IsCompleted, result.IsCanceled));
+                            return;
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (_ct.IsCancellationRequested)
+                {
+                    _self.Tell(PipeReadCanceled.Instance);
+                }
+                catch (Exception ex)
+                {
+                    _self.Tell(new IoTaskFailed(ex));
+                }
             }
         }
 

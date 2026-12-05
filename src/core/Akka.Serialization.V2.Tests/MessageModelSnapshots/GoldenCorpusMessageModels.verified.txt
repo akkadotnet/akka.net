@@ -1,4 +1,29 @@
-﻿Type: global::GoldenSample.CollectionMessage
+﻿Type: global::GoldenSample.Box
+SimpleName: Box
+Manifest: (none)
+AllowEmpty: True
+IsGenericDefinition: True
+DefinitionFullName: global::GoldenSample.Box
+Protocols: global::System.IEquatable<global::GoldenSample.Box<T>>
+Fields:
+  (none)
+ConstructionPlan: valid=True
+
+================================================================================
+Type: global::GoldenSample.BoxHolderMessage
+SimpleName: BoxHolderMessage
+Manifest: box-holder-v1
+AllowEmpty: False
+IsGenericDefinition: False
+Protocols: global::GoldenSample.IProtocol, global::System.IEquatable<global::GoldenSample.BoxHolderMessage>
+Fields:
+  [1] IntBox: kind=Object, type=global::GoldenSample.Box<int> (nullable: False)
+ConstructionPlan: valid=True
+  Arguments:
+    IntBox <- IntBox
+
+================================================================================
+Type: global::GoldenSample.CollectionMessage
 SimpleName: CollectionMessage
 Manifest: collections-v1
 AllowEmpty: False
@@ -19,13 +44,20 @@ Fields:
   [12] MaybeNumbers: kind=List, type=global::System.Collections.Generic.List<int> (nullable: True)
   [13] Matrix: kind=List, type=global::System.Collections.Generic.List<global::System.Collections.Generic.List<int>> (nullable: False)
   [14] History: kind=Dictionary, type=global::System.Collections.Generic.Dictionary<string, global::System.Collections.Generic.List<global::GoldenSample.Reading>> (nullable: False)
-  [15] SparseReadings: kind=List, type=global::System.Collections.Generic.List<global::GoldenSample.Reading> (nullable: False)
+  [15] SparseReadings: kind=List, type=global::System.Collections.Generic.List<global::GoldenSample.Reading?> (nullable: False)
   [16] Track: kind=List, type=global::System.Collections.Generic.List<global::GoldenSample.GeoPoint> (nullable: False)
   [17] SparseTrack: kind=List, type=global::System.Collections.Generic.List<global::GoldenSample.GeoPoint?> (nullable: False)
   [18] SparseCodes: kind=List, type=global::System.Collections.Generic.List<int?> (nullable: False)
-  [19] SparseNames: kind=List, type=global::System.Collections.Generic.List<string> (nullable: False)
+  [19] SparseNames: kind=List, type=global::System.Collections.Generic.List<string?> (nullable: False)
   [20] Jagged: kind=Array, type=int[][] (nullable: False)
   [21] Palette: kind=List, type=global::System.Collections.Generic.List<global::GoldenSample.Color> (nullable: False)
+  [22] NullableSparseNames: kind=List, type=global::System.Collections.Generic.List<string?> (nullable: True)
+  [23] SparseNameArray: kind=ImmutableArray, type=global::System.Collections.Immutable.ImmutableArray<string?> (nullable: False)
+  [24] SparseNameMap: kind=Dictionary, type=global::System.Collections.Generic.Dictionary<string, string?> (nullable: True)
+  [25] OptionalSparseNames: kind=List, type=global::System.Collections.Generic.List<string?> (nullable: True)
+  [26] NullableSparseReadings: kind=List, type=global::System.Collections.Generic.List<global::GoldenSample.Reading?> (nullable: True)
+  [27] NullableArrayElements: kind=List, type=global::System.Collections.Generic.List<global::System.Collections.Immutable.ImmutableArray<int>?> (nullable: False)
+  [28] NullableAnnotatedArrayElements: kind=List, type=global::System.Collections.Generic.List<global::System.Collections.Immutable.ImmutableArray<string?>?> (nullable: True)
 ConstructionPlan: valid=True
   Arguments:
     Codes <- Codes
@@ -49,6 +81,13 @@ ConstructionPlan: valid=True
     SparseNames <- SparseNames
     Jagged <- Jagged
     Palette <- Palette
+    NullableSparseNames <- NullableSparseNames
+    SparseNameArray <- SparseNameArray
+    SparseNameMap <- SparseNameMap
+    OptionalSparseNames <- OptionalSparseNames
+    NullableSparseReadings <- NullableSparseReadings
+    NullableArrayElements <- NullableArrayElements
+    NullableAnnotatedArrayElements <- NullableAnnotatedArrayElements
 
 ================================================================================
 Type: global::GoldenSample.EnvelopeListMessage
@@ -92,6 +131,31 @@ Fields:
 ConstructionPlan: valid=True
   Arguments:
     Text <- Text
+
+================================================================================
+Type: global::GoldenSample.EvtA
+SimpleName: EvtA
+Manifest: evt-a-v1
+AllowEmpty: False
+IsGenericDefinition: False
+Protocols: global::GoldenSample.IEvt<string>, global::System.IEquatable<global::GoldenSample.EvtA>
+Fields:
+  [1] Id: kind=String, type=string (nullable: False)
+ConstructionPlan: valid=True
+  Arguments:
+    Id <- Id
+
+================================================================================
+Type: global::GoldenSample.GStruct
+SimpleName: GStruct
+Manifest: (none)
+AllowEmpty: True
+IsGenericDefinition: True
+DefinitionFullName: global::GoldenSample.GStruct
+Protocols: global::System.IEquatable<global::GoldenSample.GStruct<T>>
+Fields:
+  (none)
+ConstructionPlan: valid=True
 
 ================================================================================
 Type: global::GoldenSample.GeoPoint
@@ -169,6 +233,52 @@ ConstructionPlan: valid=True
     Temperature <- Temperature
     MaybeTemperature <- MaybeTemperature
     WrappedCount <- WrappedCount
+
+================================================================================
+Type: global::GoldenSample.NullableArgsMessage
+SimpleName: NullableArgsMessage
+Manifest: nullable-args-v1
+AllowEmpty: False
+IsGenericDefinition: False
+Protocols: global::GoldenSample.IProtocol, global::System.IEquatable<global::GoldenSample.NullableArgsMessage>
+Fields:
+  [1] Evt: kind=Union, type=global::GoldenSample.IEvt<string> (nullable: False)
+  [2] Evts: kind=List, type=global::System.Collections.Generic.List<global::GoldenSample.IEvt<string?>?> (nullable: False)
+  [3] EvtMap: kind=Dictionary, type=global::System.Collections.Generic.Dictionary<string, global::GoldenSample.IEvt<string?>> (nullable: False)
+  [4] StringBox: kind=Object, type=global::GoldenSample.Box<string> (nullable: False)
+  [5] MaybeEvt: kind=Union, type=global::GoldenSample.IEvt<string> (nullable: True)
+  [6] NestedEvts: kind=List, type=global::System.Collections.Generic.List<global::System.Collections.Generic.List<global::GoldenSample.IEvt<string?>>> (nullable: False)
+  [7] MaybeStringBox: kind=Object, type=global::GoldenSample.Box<string> (nullable: True)
+  [8] BoxMap: kind=Dictionary, type=global::System.Collections.Generic.Dictionary<string, global::GoldenSample.Box<string?>?> (nullable: False)
+  [9] BoxArray: kind=Array, type=global::GoldenSample.Box<string?>[] (nullable: False)
+ConstructionPlan: valid=True
+  Arguments:
+    Evt <- Evt
+    Evts <- Evts
+    EvtMap <- EvtMap
+    StringBox <- StringBox
+    MaybeEvt <- MaybeEvt
+    NestedEvts <- NestedEvts
+    MaybeStringBox <- MaybeStringBox
+    BoxMap <- BoxMap
+    BoxArray <- BoxArray
+
+================================================================================
+Type: global::GoldenSample.NullableStructArgsMessage
+SimpleName: NullableStructArgsMessage
+Manifest: nullable-struct-args-v1
+AllowEmpty: False
+IsGenericDefinition: False
+Protocols: global::GoldenSample.IProtocol, global::System.IEquatable<global::GoldenSample.NullableStructArgsMessage>
+Fields:
+  [1] Items: kind=List, type=global::System.Collections.Generic.List<global::GoldenSample.GStruct<string?>?> (nullable: False)
+  [2] Maybe: kind=Object, type=global::GoldenSample.GStruct<string> (nullable: True, valueType)
+  [3] Direct: kind=Object, type=global::GoldenSample.GStruct<string> (nullable: False, valueType)
+ConstructionPlan: valid=True
+  Arguments:
+    Items <- Items
+    Maybe <- Maybe
+    Direct <- Direct
 
 ================================================================================
 Type: global::GoldenSample.OrderCancelled

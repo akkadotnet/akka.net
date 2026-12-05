@@ -15,6 +15,7 @@ using Akka.TestKit;
 using Akka.TestKit.TestActors;
 using Akka.Util.Internal;
 using FluentAssertions;
+using Google.Protobuf;
 using Xunit;
 
 namespace Akka.Remote.Tests.Serialization
@@ -57,8 +58,13 @@ namespace Akka.Remote.Tests.Serialization
             var message = new Create(new ActorInitializationException(actorRef, "Failed"));
             var actual = AssertAndReturn(message);
             actual.Failure.Message.Should().Be(message.Failure.Message);
-            actual.Failure.Actor.Should().NotBeNull();
-            actual.Failure.Actor.Should().Be(actorRef);
+            actual.Failure.Actor.Should().BeNull();
+
+            // a peer may put any exception in a Create; it still reads
+            var serializer = new SystemMessageSerializer((ExtendedActorSystem)Sys);
+            var other = new Akka.Remote.Serialization.Proto.Msg.CreateData { Cause = new ExceptionSupport((ExtendedActorSystem)Sys).ExceptionToProto(new ArgumentException("other")) };
+            ((Create)serializer.FromBinary(other.ToByteArray(), typeof(Create))).Failure.Should().BeOfType<ActorInitializationException>()
+                .Which.InnerException.Should().BeOfType<RemoteException>();
         }
 
         [Fact]
@@ -66,7 +72,7 @@ namespace Akka.Remote.Tests.Serialization
         {
             var message = new Recreate(new ArgumentException("test1"));
             var actual = AssertAndReturn(message);
-            actual.Cause.Should().BeOfType<ArgumentException>();
+            actual.Cause.Should().BeOfType<RemoteException>().Which.OriginalTypeName.Should().StartWith("System.ArgumentException,");
             actual.Cause.Message.Should().Be(message.Cause.Message);
         }
 
@@ -75,7 +81,7 @@ namespace Akka.Remote.Tests.Serialization
         {
             var message = new Recreate(new ArgumentException("test1", new ArgumentNullException()));
             var actual = AssertAndReturn(message);
-            actual.Cause.Should().BeOfType<ArgumentException>();
+            actual.Cause.Should().BeOfType<RemoteException>().Which.OriginalTypeName.Should().StartWith("System.ArgumentException,");
             actual.Cause.Message.Should().Be(message.Cause.Message);
         }
 
@@ -90,7 +96,7 @@ namespace Akka.Remote.Tests.Serialization
             {
                 var message = new Recreate(e);
                 var actual = AssertAndReturn(message);
-                actual.Cause.Should().BeOfType<ArgumentException>();
+                actual.Cause.Should().BeOfType<RemoteException>().Which.OriginalTypeName.Should().StartWith("System.ArgumentException,");
                 actual.Cause.Message.Should().Be(message.Cause.Message);
             }
         }
@@ -107,7 +113,7 @@ namespace Akka.Remote.Tests.Serialization
         {
             var message = new Resume(new ArgumentException("test2"));
             var actual = AssertAndReturn(message);
-            actual.CausedByFailure.Should().BeOfType<ArgumentException>();
+            actual.CausedByFailure.Should().BeOfType<RemoteException>().Which.OriginalTypeName.Should().StartWith("System.ArgumentException,");
             actual.CausedByFailure.Message.Should().Be(message.CausedByFailure.Message);
         }
 
@@ -152,7 +158,7 @@ namespace Akka.Remote.Tests.Serialization
             var actorRef = ActorOf<BlackHoleActor>();
             var message = new Failed(actorRef, new ArgumentException("test2"), 435345);
             var actual = AssertAndReturn(message);
-            actual.Cause.Should().BeOfType<ArgumentException>();
+            actual.Cause.Should().BeOfType<RemoteException>().Which.OriginalTypeName.Should().StartWith("System.ArgumentException,");
             actual.Cause.Message.Should().Be(message.Cause.Message);
             actual.Child.Should().Be(actorRef);
             actual.Uid.Should().Be(message.Uid);

@@ -380,8 +380,20 @@ public sealed class ImmutableCollectionFieldSpec : IAsyncLifetime
     [Fact(DisplayName = "Generated serializer should round-trip an ImmutableList of nullable value elements")]
     public void Should_round_trip_immutable_list_of_nullable_elements()
     {
-        var message = new NullableElementImmutableListMessage(ImmutableList.Create<int?>(1, null, 3, null));
-        RoundTrip(message).OptionalInts.Should().Equal(1, null, 3, null);
+        var message = new NullableElementImmutableListMessage(
+            ImmutableList.Create<int?>(1, null, 3, null),
+            new List<ImmutableArray<int>?> { null, default(ImmutableArray<int>), ImmutableArray<int>.Empty, ImmutableArray.Create(1, 2) });
+        var restored = RoundTrip(message);
+        restored.OptionalInts.Should().Equal(1, null, 3, null);
+
+        // A null and a default nullable ImmutableArray element both write nil and read back as null.
+        restored.Arrays.Should().HaveCount(4);
+        restored.Arrays[0].Should().BeNull();
+        restored.Arrays[1].Should().BeNull();
+        restored.Arrays[2].Should().NotBeNull();
+        restored.Arrays[2]!.Value.IsDefault.Should().BeFalse();
+        restored.Arrays[2]!.Value.Should().BeEmpty();
+        restored.Arrays[3]!.Value.Should().Equal(1, 2);
     }
 
     [Fact(DisplayName = "Generated serializer should round-trip a null Nullable<ImmutableArray<T>> field as null")]
@@ -511,7 +523,8 @@ public sealed record NullableImmutableMessage(
 
 [AkkaSerializable(Manifest = "imm-nullable-elements-v1")]
 public sealed record NullableElementImmutableListMessage(
-    [property: AkkaField(1)] ImmutableList<int?> OptionalInts) : IImmutableCollectionProtocol;
+    [property: AkkaField(1)] ImmutableList<int?> OptionalInts,
+    [property: AkkaField(2)] List<ImmutableArray<int>?> Arrays) : IImmutableCollectionProtocol;
 
 [AkkaSerializable(Manifest = "imm-nullable-wrapped-array-v1")]
 public sealed record NullableWrappedImmutableArrayMessage(

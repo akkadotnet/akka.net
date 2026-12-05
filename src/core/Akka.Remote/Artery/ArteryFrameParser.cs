@@ -146,12 +146,23 @@ namespace Akka.Remote.Artery
         {
             frame = ReadOnlySequence<byte>.Empty;
 
-            if (!TryPeek(LengthFieldSize, out var lengthSequence))
+            if (_bufferedLength < LengthFieldSize)
                 return false;
 
-            Span<byte> lengthBytes = stackalloc byte[LengthFieldSize];
-            lengthSequence.CopyTo(lengthBytes);
-            var declaredLength = BinaryPrimitives.ReadUInt32LittleEndian(lengthBytes);
+            var headChunk = _pending.Peek();
+            var headAvailable = headChunk.Length - _headOffset;
+            uint declaredLength;
+            if (headAvailable >= LengthFieldSize)
+            {
+                declaredLength = BinaryPrimitives.ReadUInt32LittleEndian(headChunk.Span.Slice(_headOffset, LengthFieldSize));
+            }
+            else
+            {
+                TryPeek(LengthFieldSize, out var lengthSequence);
+                Span<byte> lengthBytes = stackalloc byte[LengthFieldSize];
+                lengthSequence.CopyTo(lengthBytes);
+                declaredLength = BinaryPrimitives.ReadUInt32LittleEndian(lengthBytes);
+            }
 
             if (declaredLength > (uint)_maxFrameLength)
                 throw new ArteryFramingException(
@@ -162,6 +173,22 @@ namespace Akka.Remote.Artery
 
             if (_bufferedLength < LengthFieldSize + (long)bodyLength)
                 return false;
+
+            var frameLength = LengthFieldSize + bodyLength;
+            if (headAvailable >= frameLength)
+            {
+                if (bodyLength != 0)
+                    frame = new ReadOnlySequence<byte>(headChunk.Slice(_headOffset + LengthFieldSize, bodyLength));
+
+                _bufferedLength -= frameLength;
+                _headOffset += frameLength;
+                if (_headOffset == headChunk.Length)
+                {
+                    _pending.Dequeue();
+                    _headOffset = 0;
+                }
+                return true;
+            }
 
             Advance(LengthFieldSize);
 

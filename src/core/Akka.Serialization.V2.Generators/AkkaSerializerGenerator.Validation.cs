@@ -144,7 +144,7 @@ public sealed partial class AkkaSerializerGenerator
         if (!ValidateProtocolType(serializer, diagnostics))
             return new SerializerGate(false, diagnostics.ToImmutable());
 
-        if (!ValidateFormatters(serializer, diagnostics))
+        if (!ValidateFormatters(serializer.Formatters, serializer.ClassName, new LocationKey(serializer.Key, string.Empty), isSerializer: true, diagnostics))
             return new SerializerGate(false, diagnostics.ToImmutable());
 
         if (!ValidateClosedGenericRegistrations(serializer, diagnostics))
@@ -173,7 +173,7 @@ public sealed partial class AkkaSerializerGenerator
         var effectiveFacts = facts ?? CompilationFacts.Empty;
         var resolved = ResolveSerializerMessages(serializer, messages, schemas, effectiveFacts);
         var diagnostics = ImmutableArray.CreateBuilder<DiagnosticSpec>();
-        ValidateResolved(serializer, resolved, schemas, effectiveFacts, diagnostics);
+        ValidateResolved(serializer, resolved, effectiveFacts, diagnostics);
         return diagnostics.ToImmutable();
     }
 
@@ -208,9 +208,9 @@ public sealed partial class AkkaSerializerGenerator
     /// protocol -- the "registration has no effect" condition AKKASG034 used to guard can no longer
     /// occur.
     /// </summary>
-    private static void ValidateResolved(SerializerInfo serializer, ResolvedSerializerMessages resolved, MetadataSchemaTable metadataSchemas, CompilationFacts facts, ImmutableArray<DiagnosticSpec>.Builder diagnostics)
+    private static void ValidateResolved(SerializerInfo serializer, ResolvedSerializerMessages resolved, CompilationFacts facts, ImmutableArray<DiagnosticSpec>.Builder diagnostics)
     {
-        ValidateMessages(serializer, resolved.TopLevelMessages, resolved.ReachableMessages, resolved.ResolvedMessagesByType, metadataSchemas.AccessibilityFailuresByType, facts.UnionHierarchies, diagnostics);
+        ValidateMessages(serializer, resolved.TopLevelMessages, resolved.ReachableMessages, resolved.ResolvedMessagesByType, resolved.AccessibilityFailuresByType, facts.UnionHierarchies, diagnostics);
     }
 
     /// <summary>
@@ -418,51 +418,72 @@ public sealed partial class AkkaSerializerGenerator
         }
     }
 
-    private static bool ValidateFormatters(SerializerInfo serializer, ImmutableArray<DiagnosticSpec>.Builder diagnostics)
+    private static bool ValidateFormatters(
+        ImmutableArray<FormatterInfo> formatters,
+        string ownerName,
+        LocationKey ownerLocation,
+        bool isSerializer,
+        ImmutableArray<DiagnosticSpec>.Builder diagnostics)
     {
-        if (serializer.Formatters.IsDefaultOrEmpty)
+        if (formatters.IsDefaultOrEmpty)
             return true;
 
-        var isValid = true;
-        foreach (var formatter in serializer.Formatters)
-        {
-            // Every formatter diagnostic reports at ITS OWN [AkkaSerializerFormatter<TTarget,
-            // TFormatter>] attribute application, not the serializer's main attribute -- see
-            // FormatterLocationMember in AkkaSerializerGenerator.Locations.cs.
-            var at = new LocationKey(serializer.Key, FormatterLocationMember(formatter.TargetTypeFullName));
+        var scope = isSerializer ? $"serializer '{ownerName}'" : $"message '{ownerName}'";
+        LocationKey RegistrationLocation(string target) => isSerializer
+            ? new LocationKey(ownerLocation.Owner, FormatterLocationMember(target))
+            : ownerLocation;
 
+        var isValid = true;
+        foreach (var formatter in formatters)
+        {
+            var at = RegistrationLocation(formatter.TargetTypeFullName);
             if (!formatter.IsTargetSupported)
             {
-                diagnostics.Add(new DiagnosticSpec(DiagnosticKey.FormatterTargetNotSupported, at, ToDisplayName(formatter.TargetTypeFullName), serializer.ClassName));
+                diagnostics.Add(new DiagnosticSpec(DiagnosticKey.FormatterTargetNotSupported, at, ToDisplayName(formatter.TargetTypeFullName), scope));
                 isValid = false;
                 continue;
             }
 
             if (formatter.IsAbstract)
             {
-                diagnostics.Add(new DiagnosticSpec(DiagnosticKey.InvalidFormatterType, at, ToDisplayName(formatter.FormatterTypeFullName), serializer.ClassName, ToDisplayName(formatter.TargetTypeFullName)));
+                diagnostics.Add(new DiagnosticSpec(DiagnosticKey.InvalidFormatterType, at, ToDisplayName(formatter.FormatterTypeFullName), scope, ToDisplayName(formatter.TargetTypeFullName)));
                 isValid = false;
                 continue;
             }
 
             if (formatter.CtorKind == FormatterCtorKind.None)
             {
-                diagnostics.Add(new DiagnosticSpec(DiagnosticKey.FormatterConstructorNotUsable, at, ToDisplayName(formatter.FormatterTypeFullName), serializer.ClassName));
+                diagnostics.Add(new DiagnosticSpec(DiagnosticKey.FormatterConstructorNotUsable, at, ToDisplayName(formatter.FormatterTypeFullName), scope));
                 isValid = false;
             }
         }
 
-        foreach (var duplicate in serializer.Formatters
+        foreach (var duplicate in formatters
                      .Where(formatter => formatter.IsTargetSupported)
-                     .GroupBy(formatter => formatter.TargetTypeFullName, StringComparer.Ordinal)
+                     .GroupBy(formatter => formatter.TargetTypeKey)
                      .Where(group => group.Count() > 1))
         {
-            var at = new LocationKey(serializer.Key, FormatterLocationMember(duplicate.Key));
-            diagnostics.Add(new DiagnosticSpec(DiagnosticKey.DuplicateFormatterRegistration, at, serializer.ClassName, ToDisplayName(duplicate.Key)));
+            var target = duplicate.Key.DisplayName;
+            var at = RegistrationLocation(target);
+            diagnostics.Add(new DiagnosticSpec(DiagnosticKey.DuplicateFormatterRegistration, at, scope, ToDisplayName(target)));
             isValid = false;
         }
 
         return isValid;
+    }
+
+    private static FormatterInfo? FindInaccessibleFormatter(TypeMapping mapping)
+    {
+        if (mapping.Formatter is { IsAccessible: false } formatter)
+            return formatter;
+
+        foreach (var argument in mapping.TypeArguments)
+        {
+            if (FindInaccessibleFormatter(argument) is { } inaccessible)
+                return inaccessible;
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -610,10 +631,13 @@ public sealed partial class AkkaSerializerGenerator
 
                 // Union members are reachable exactly like nested Object fields: each member needs
                 // its Write/Read/SizeOf methods generated for the union dispatch to call into.
-                foreach (var unionMember in field.UnionMembers)
+                foreach (var site in field.EnumerateUnionSites())
                 {
-                    if (unionMember.IsSupported)
-                        referencedObjectTypes.Add(unionMember.Key);
+                    foreach (var unionMember in site.Members)
+                    {
+                        if (unionMember.IsSupported)
+                            referencedObjectTypes.Add(unionMember.Key);
+                    }
                 }
             }
 
@@ -770,6 +794,28 @@ public sealed partial class AkkaSerializerGenerator
             // ConstructorParameterNotCovered, DuplicateFieldIndex below) redirect to that
             // construction's own registration attribute -- see MessageTypeLocationKey's doc comment.
             var messageAt = MessageTypeLocationKey(serializer, message);
+            var formatterAt = message.ForeignAssemblyName.Length == 0
+                ? messageAt
+                : new LocationKey(serializer.Key, string.Empty);
+            if (!ValidateFormatters(message.Formatters, ToDisplayName(message.FullyQualifiedName), formatterAt, isSerializer: false, diagnostics))
+                isValid = false;
+
+            foreach (var field in message.Fields)
+            {
+                var inaccessible = field.Formatter is { IsAccessible: false } formatter
+                    ? formatter
+                    : FindInaccessibleFormatter(field.Mapping);
+                if (inaccessible == null)
+                    continue;
+
+                var at = message.ForeignAssemblyName.Length == 0 && !message.IsTopLevelUnion
+                    ? new LocationKey(message.Key, field.Name)
+                    : formatterAt;
+                diagnostics.Add(new DiagnosticSpec(DiagnosticKey.FormatterTypeNotAccessible, at,
+                    ToDisplayName(inaccessible.FormatterTypeFullName), ToDisplayName(inaccessible.TargetTypeFullName),
+                    ToDisplayName(message.FullyQualifiedName), serializer.ClassName));
+                isValid = false;
+            }
 
             var shapeDiagnostics = ValidateMessageShape(message.Key, messageAt,
                 message.Fields.Select(field => field.Index), message.AllowEmpty,
@@ -801,8 +847,8 @@ public sealed partial class AkkaSerializerGenerator
             {
                 var at = new LocationKey(message.Key, field.Name);
                 diagnostics.Add(field.Mapping.SuggestsEnvelopeOrUnion
-                    ? new DiagnosticSpec(DiagnosticKey.UnsupportedFieldTypePolymorphic, at, field.Name, ToDisplayName(message.FullyQualifiedName), ToDisplayName(field.TypeFullName))
-                    : new DiagnosticSpec(DiagnosticKey.UnsupportedFieldType, at, field.Name, ToDisplayName(message.FullyQualifiedName), ToDisplayName(field.TypeFullName)));
+                    ? new DiagnosticSpec(DiagnosticKey.UnsupportedFieldTypePolymorphic, at, field.Name, ToDisplayName(message.FullyQualifiedName), ToDisplayName(field.DeclaredTypeFullName))
+                    : new DiagnosticSpec(DiagnosticKey.UnsupportedFieldType, at, field.Name, ToDisplayName(message.FullyQualifiedName), ToDisplayName(field.DeclaredTypeFullName)));
                 isValid = false;
             }
 
@@ -821,10 +867,13 @@ public sealed partial class AkkaSerializerGenerator
                 isValid = false;
             }
 
-            foreach (var field in message.Fields.Where(field => field.Mapping.Kind == FieldKind.Union))
+            foreach (var field in message.Fields)
             {
-                if (!ValidateUnionField(message, field, messagesByType, accessibilityFailuresByType, unionHierarchies, serializer.ClassName, diagnostics))
-                    isValid = false;
+                foreach (var site in field.EnumerateUnionSites())
+                {
+                    if (!ValidateUnionField(message, field.Name, site, messagesByType, accessibilityFailuresByType, unionHierarchies, serializer.ClassName, diagnostics))
+                        isValid = false;
+                }
             }
 
             // AKKASG052: a nested value -- the field itself, or a collection element, key, or value
@@ -841,7 +890,9 @@ public sealed partial class AkkaSerializerGenerator
                     var subclassNames = string.Join(", ", subclasses.Select(subclass => "'" + ToDisplayName(subclass.DisplayName ?? string.Empty) + "'"));
                     var fix = field.Mapping.Kind == FieldKind.Object
                         ? $"Seal '{typeName}', or make it abstract and remove its [AkkaSerializable] so the property becomes a union of its [AkkaSerializable] subclasses"
-                        : $"Seal '{typeName}'; a union is not supported as a collection element, key, or value";
+                        : AppearsOutsideDictionaryKey(field.Mapping, nested.Key, isKey: false)
+                            ? $"Seal '{typeName}', or make it abstract and remove its [AkkaSerializable] so a collection element or dictionary value becomes a union of its [AkkaSerializable] subclasses (a dictionary key cannot be a union)"
+                            : $"Seal '{typeName}'";
                     diagnostics.Add(new DiagnosticSpec(DiagnosticKey.NestedValueHasSubclasses, new LocationKey(message.Key, field.Name),
                         field.Name, ToDisplayName(message.FullyQualifiedName), typeName, subclassNames, fix));
                     isValid = false;
@@ -957,9 +1008,30 @@ public sealed partial class AkkaSerializerGenerator
             : new DiagnosticSpec(DiagnosticKey.UnionMemberNotSerializable, at, ToDisplayName(member.TypeFullName), fieldName, ToDisplayName(message.FullyQualifiedName)));
     }
 
+    /// <summary>
+    /// Whether <paramref name="key"/> is written anywhere in <paramref name="mapping"/> other than as a
+    /// dictionary key. Only then can a collection element or dictionary value become a union; a type
+    /// that appears solely as a key has no union fix.
+    /// </summary>
+    private static bool AppearsOutsideDictionaryKey(TypeMapping mapping, TypeKey key, bool isKey)
+    {
+        if (!isKey && mapping.Kind == FieldKind.Object && mapping.Key.Equals(key))
+            return true;
+
+        var isDictionary = mapping.TypeArguments.Length == 2;
+        for (var i = 0; i < mapping.TypeArguments.Length; i++)
+        {
+            if (AppearsOutsideDictionaryKey(mapping.TypeArguments[i], key, isDictionary && i == 0))
+                return true;
+        }
+
+        return false;
+    }
+
     private static bool ValidateUnionField(
         MessageInfo message,
-        FieldInfo field,
+        string fieldName,
+        UnionSite site,
         ImmutableDictionary<TypeKey, MessageInfo> messagesByType,
         ImmutableDictionary<TypeKey, AccessibilityFailure> accessibilityFailuresByType,
         UnionHierarchyFacts unionHierarchies,
@@ -970,19 +1042,19 @@ public sealed partial class AkkaSerializerGenerator
 
         // Every union diagnostic below reports at the FIELD carrying the union -- not at any one
         // member's own declaration, which may not even be in this compilation.
-        var at = new LocationKey(message.Key, field.Name);
-        var unionKey = field.Mapping.Key;
-        var unionDisplayName = ToDisplayName(unionKey.DisplayName ?? field.UnionTypeFullName);
+        var at = new LocationKey(message.Key, fieldName);
+        var unionKey = site.Key;
+        var unionDisplayName = ToDisplayName(unionKey.DisplayName ?? site.TypeFullName);
 
         // AKKASG048: a discovered set only sees [AkkaSerializable] types, so a derived type that
         // forgot the attribute silently drops out of dispatch and fails on its first write.
         var hasUnmarkedImplementor = false;
-        if (field.IsDiscoveredUnion && unionHierarchies.UnmarkedImplementorsByKey.TryGetValue(unionKey, out var unmarkedImplementors))
+        if (site.IsDiscovered && unionHierarchies.UnmarkedImplementorsByKey.TryGetValue(unionKey, out var unmarkedImplementors))
         {
             foreach (var implementor in unmarkedImplementors)
             {
                 diagnostics.Add(new DiagnosticSpec(DiagnosticKey.UnionImplementorNotSerializable, at,
-                    ToDisplayName(implementor.DisplayName ?? string.Empty), unionDisplayName, field.Name, ToDisplayName(message.FullyQualifiedName)));
+                    ToDisplayName(implementor.DisplayName ?? string.Empty), unionDisplayName, fieldName, ToDisplayName(message.FullyQualifiedName)));
                 hasUnmarkedImplementor = true;
             }
 
@@ -994,11 +1066,11 @@ public sealed partial class AkkaSerializerGenerator
         // class nothing [AkkaSerializable] implements. Generating a dispatch helper with no arms only
         // produces dead code that throws on every call. When the set is empty BECAUSE its
         // implementors are unmarked, AKKASG048 above already names the fix.
-        if (field.UnionMembers.IsEmpty)
+        if (site.Members.IsEmpty)
         {
             if (!hasUnmarkedImplementor)
             {
-                diagnostics.Add(new DiagnosticSpec(DiagnosticKey.InvalidUnionMemberSet, at, field.Name, ToDisplayName(message.FullyQualifiedName),
+                diagnostics.Add(new DiagnosticSpec(DiagnosticKey.InvalidUnionMemberSet, at, fieldName, ToDisplayName(message.FullyQualifiedName),
                     $"no [AkkaSerializable] type derives from or implements '{unionDisplayName}', so the union has no members; mark its implementations [AkkaSerializable] with a Manifest, or type the property as object for an envelope payload"));
             }
 
@@ -1007,20 +1079,20 @@ public sealed partial class AkkaSerializerGenerator
 
         // Grouped by TypeKey (not display text) so two distinct types that happen to render the
         // same display string are never mistaken for a duplicate declaration of one type.
-        foreach (var duplicate in field.UnionMembers
+        foreach (var duplicate in site.Members
                      .GroupBy(member => member.Key)
                      .Where(group => group.Count() > 1))
         {
-            diagnostics.Add(new DiagnosticSpec(DiagnosticKey.InvalidUnionMemberSet, at, field.Name, ToDisplayName(message.FullyQualifiedName), $"member type '{ToDisplayName(duplicate.Key.DisplayName ?? string.Empty)}' is declared more than once"));
+            diagnostics.Add(new DiagnosticSpec(DiagnosticKey.InvalidUnionMemberSet, at, fieldName, ToDisplayName(message.FullyQualifiedName), $"member type '{ToDisplayName(duplicate.Key.DisplayName ?? string.Empty)}' is declared more than once"));
             isValid = false;
         }
 
         var manifests = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        foreach (var member in field.UnionMembers)
+        foreach (var member in site.Members)
         {
             if (!member.IsSupported || !messagesByType.TryGetValue(member.Key, out var memberMessage))
             {
-                ReportUnionMemberNotSerializable(message, field.Name, member, serializerClassName, accessibilityFailuresByType, diagnostics);
+                ReportUnionMemberNotSerializable(message, fieldName, member, serializerClassName, accessibilityFailuresByType, diagnostics);
                 isValid = false;
                 continue;
             }
@@ -1033,13 +1105,13 @@ public sealed partial class AkkaSerializerGenerator
             // An abstract member fires AKKASG036 ONLY: it is definitionally unsealed, and stacking
             // the weaker AKKASG025 on top of it would be noise.
             if (member.IsAbstract)
-                diagnostics.Add(new DiagnosticSpec(DiagnosticKey.UnionMemberAbstract, at, ToDisplayName(member.TypeFullName), field.Name, ToDisplayName(message.FullyQualifiedName)));
+                diagnostics.Add(new DiagnosticSpec(DiagnosticKey.UnionMemberAbstract, at, ToDisplayName(member.TypeFullName), fieldName, ToDisplayName(message.FullyQualifiedName)));
             else if (!member.IsSealed)
-                diagnostics.Add(new DiagnosticSpec(DiagnosticKey.UnionMemberNotSealed, at, ToDisplayName(member.TypeFullName), field.Name, ToDisplayName(message.FullyQualifiedName)));
+                diagnostics.Add(new DiagnosticSpec(DiagnosticKey.UnionMemberNotSealed, at, ToDisplayName(member.TypeFullName), fieldName, ToDisplayName(message.FullyQualifiedName)));
 
             if (string.IsNullOrWhiteSpace(memberMessage.Manifest))
             {
-                diagnostics.Add(new DiagnosticSpec(DiagnosticKey.UnionMemberMissingManifest, at, ToDisplayName(member.TypeFullName), field.Name, ToDisplayName(message.FullyQualifiedName)));
+                diagnostics.Add(new DiagnosticSpec(DiagnosticKey.UnionMemberMissingManifest, at, ToDisplayName(member.TypeFullName), fieldName, ToDisplayName(message.FullyQualifiedName)));
                 isValid = false;
                 continue;
             }
@@ -1055,7 +1127,7 @@ public sealed partial class AkkaSerializerGenerator
 
         foreach (var collision in manifests.Where(pair => pair.Value.Distinct(StringComparer.Ordinal).Count() > 1))
         {
-            diagnostics.Add(new DiagnosticSpec(DiagnosticKey.UnionMemberManifestCollision, at, field.Name, ToDisplayName(message.FullyQualifiedName), collision.Key, string.Join(", ", collision.Value.Select(ToDisplayName))));
+            diagnostics.Add(new DiagnosticSpec(DiagnosticKey.UnionMemberManifestCollision, at, fieldName, ToDisplayName(message.FullyQualifiedName), collision.Key, string.Join(", ", collision.Value.Select(ToDisplayName))));
             isValid = false;
         }
 

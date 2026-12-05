@@ -68,7 +68,9 @@ public sealed partial class ExpansionGoldenSerializer
         return checked((int)countingWriter.BytesWritten);
     }
 
-    private void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    protected override bool WritesInlinePayload => true;
+
+    protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
     {
         switch (obj)
         {
@@ -112,6 +114,87 @@ public sealed partial class ExpansionGoldenSerializer
             "pair/notice-v1/env-cassette-v1" => ReadPairNoticeEnvelopeCassette_d58f37ca5fd78c52(ref reader),
             _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
         };
+    }
+
+    public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            var reader = new global::MessagePack.MessagePackReader(bytes);
+            switch (manifestBytes.Length)
+            {
+                case 7:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env-any"u8))
+                        return ReadEnvelopeIComms_e248a202263adb26(ref reader);
+                    break;
+                case 9:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "notice-v1"u8))
+                        return ReadNotice_f843c0b53d323017(ref reader);
+                    break;
+                case 11:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "cassette-v1"u8))
+                        return ReadCassette_4bdc6a9e228a3ee8(ref reader);
+                    break;
+                case 13:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env/notice-v1"u8))
+                        return ReadEnvelopeNotice_475b77b9a42b5388(ref reader);
+                    break;
+                case 15:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env-cassette-v1"u8))
+                        return ReadEnvelopeCassette_08f82fc0022c9673(ref reader);
+                    break;
+                case 30:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "pair/notice-v1/env-cassette-v1"u8))
+                        return ReadPairNoticeEnvelopeCassette_d58f37ca5fd78c52(ref reader);
+                    break;
+                case 32:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "pair/cassette-v1/env-cassette-v1"u8))
+                        return ReadPairCassetteEnvelopeCassette_8cd1964eb419015a(ref reader);
+                    break;
+            }
+        }
+        return base.Deserialize(bytes, manifest);
+    }
+
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            switch (manifestBytes.Length)
+            {
+                case 7:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env-any"u8))
+                        return ReadEnvelopeIComms_e248a202263adb26(ref reader);
+                    break;
+                case 9:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "notice-v1"u8))
+                        return ReadNotice_f843c0b53d323017(ref reader);
+                    break;
+                case 11:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "cassette-v1"u8))
+                        return ReadCassette_4bdc6a9e228a3ee8(ref reader);
+                    break;
+                case 13:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env/notice-v1"u8))
+                        return ReadEnvelopeNotice_475b77b9a42b5388(ref reader);
+                    break;
+                case 15:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env-cassette-v1"u8))
+                        return ReadEnvelopeCassette_08f82fc0022c9673(ref reader);
+                    break;
+                case 30:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "pair/notice-v1/env-cassette-v1"u8))
+                        return ReadPairNoticeEnvelopeCassette_d58f37ca5fd78c52(ref reader);
+                    break;
+                case 32:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "pair/cassette-v1/env-cassette-v1"u8))
+                        return ReadPairCassetteEnvelopeCassette_8cd1964eb419015a(ref reader);
+                    break;
+            }
+        }
+        return base.DeserializeMessagePack(ref reader, manifest);
     }
 
     public override int SizeHint(object obj)
@@ -161,8 +244,7 @@ public sealed partial class ExpansionGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
-            size += SizeOfInt32(1);
+            var size = 2;
             size += SizeOfInt32(message.Layer);
             return size;
         }
@@ -204,8 +286,9 @@ public sealed partial class ExpansionGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
-            size += SizeOfInt32(1);
+            var size = 2;
+            if (message.Text is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Text] on [global::ExpansionGolden.Notice] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfString(message.Text);
             return size;
         }
@@ -214,6 +297,8 @@ public sealed partial class ExpansionGoldenSerializer
     private void WriteNotice_f843c0b53d323017(ref global::MessagePack.MessagePackWriter writer, global::ExpansionGolden.Notice message)
     {
         writer.WriteMapHeader(1);
+        if (message.Text is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Text] on [global::ExpansionGolden.Notice] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.Text);
     }
@@ -238,7 +323,7 @@ public sealed partial class ExpansionGoldenSerializer
             }
         }
 
-        if (!__hasText || text is null)
+        if (!__hasText)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Text] with index [1] while deserializing [global::ExpansionGolden.Notice].");
         return new global::ExpansionGolden.Notice(Text: text!);
     }
@@ -247,13 +332,13 @@ public sealed partial class ExpansionGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
-            size += SizeOfInt32(1);
-            var messageSize = SizeOfUnion_IComms(message.Message);
+            var size = 3;
+            var messageSize = message.Message is null ? SizeOfNil() : SizeOfUnion_IComms(message.Message);
             if (messageSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += messageSize;
-            size += SizeOfInt32(2);
+            if (message.TraceId is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [TraceId] on [global::ExpansionGolden.Envelope<global::ExpansionGolden.IComms>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfString(message.TraceId);
             return size;
         }
@@ -263,7 +348,12 @@ public sealed partial class ExpansionGoldenSerializer
     {
         writer.WriteMapHeader(2);
         writer.Write(1);
-        WriteUnion_IComms(ref writer, message.Message);
+        if (message.Message is null)
+            writer.WriteNil();
+        else
+            WriteUnion_IComms(ref writer, message.Message);
+        if (message.TraceId is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [TraceId] on [global::ExpansionGolden.Envelope<global::ExpansionGolden.IComms>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(2);
         writer.Write(message.TraceId);
     }
@@ -281,7 +371,10 @@ public sealed partial class ExpansionGoldenSerializer
             switch (__fieldId)
             {
                 case 1:
-                    message = ReadUnion_IComms(ref reader);
+                    if (reader.TryReadNil())
+                        message = null;
+                    else
+                        message = ReadUnion_IComms(ref reader);
                     __hasMessage = true;
                     break;
                 case 2:
@@ -294,9 +387,9 @@ public sealed partial class ExpansionGoldenSerializer
             }
         }
 
-        if (!__hasMessage || message is null)
+        if (!__hasMessage)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Message] with index [1] while deserializing [global::ExpansionGolden.Envelope<global::ExpansionGolden.IComms>].");
-        if (!__hasTraceId || traceId is null)
+        if (!__hasTraceId)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [TraceId] with index [2] while deserializing [global::ExpansionGolden.Envelope<global::ExpansionGolden.IComms>].");
         return new global::ExpansionGolden.Envelope<global::ExpansionGolden.IComms>(Message: message!, TraceId: traceId!);
     }
@@ -305,13 +398,13 @@ public sealed partial class ExpansionGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
-            size += SizeOfInt32(1);
-            var messageSize = SizeOfNotice_f843c0b53d323017(message.Message);
+            var size = 3;
+            var messageSize = message.Message is null ? SizeOfNil() : SizeOfNotice_f843c0b53d323017(message.Message);
             if (messageSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += messageSize;
-            size += SizeOfInt32(2);
+            if (message.TraceId is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [TraceId] on [global::ExpansionGolden.Envelope<global::ExpansionGolden.Notice>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfString(message.TraceId);
             return size;
         }
@@ -321,7 +414,12 @@ public sealed partial class ExpansionGoldenSerializer
     {
         writer.WriteMapHeader(2);
         writer.Write(1);
-        WriteNotice_f843c0b53d323017(ref writer, message.Message);
+        if (message.Message is null)
+            writer.WriteNil();
+        else
+            WriteNotice_f843c0b53d323017(ref writer, message.Message);
+        if (message.TraceId is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [TraceId] on [global::ExpansionGolden.Envelope<global::ExpansionGolden.Notice>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(2);
         writer.Write(message.TraceId);
     }
@@ -339,7 +437,10 @@ public sealed partial class ExpansionGoldenSerializer
             switch (__fieldId)
             {
                 case 1:
-                    message = ReadNotice_f843c0b53d323017(ref reader);
+                    if (reader.TryReadNil())
+                        message = null;
+                    else
+                        message = ReadNotice_f843c0b53d323017(ref reader);
                     __hasMessage = true;
                     break;
                 case 2:
@@ -352,9 +453,9 @@ public sealed partial class ExpansionGoldenSerializer
             }
         }
 
-        if (!__hasMessage || message is null)
+        if (!__hasMessage)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Message] with index [1] while deserializing [global::ExpansionGolden.Envelope<global::ExpansionGolden.Notice>].");
-        if (!__hasTraceId || traceId is null)
+        if (!__hasTraceId)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [TraceId] with index [2] while deserializing [global::ExpansionGolden.Envelope<global::ExpansionGolden.Notice>].");
         return new global::ExpansionGolden.Envelope<global::ExpansionGolden.Notice>(Message: message!, TraceId: traceId!);
     }
@@ -363,13 +464,13 @@ public sealed partial class ExpansionGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
-            size += SizeOfInt32(1);
-            var messageSize = SizeOfCassette_4bdc6a9e228a3ee8(message.Message);
+            var size = 3;
+            var messageSize = message.Message is null ? SizeOfNil() : SizeOfCassette_4bdc6a9e228a3ee8(message.Message);
             if (messageSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += messageSize;
-            size += SizeOfInt32(2);
+            if (message.TraceId is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [TraceId] on [global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfString(message.TraceId);
             return size;
         }
@@ -379,7 +480,12 @@ public sealed partial class ExpansionGoldenSerializer
     {
         writer.WriteMapHeader(2);
         writer.Write(1);
-        WriteCassette_4bdc6a9e228a3ee8(ref writer, message.Message);
+        if (message.Message is null)
+            writer.WriteNil();
+        else
+            WriteCassette_4bdc6a9e228a3ee8(ref writer, message.Message);
+        if (message.TraceId is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [TraceId] on [global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(2);
         writer.Write(message.TraceId);
     }
@@ -397,7 +503,10 @@ public sealed partial class ExpansionGoldenSerializer
             switch (__fieldId)
             {
                 case 1:
-                    message = ReadCassette_4bdc6a9e228a3ee8(ref reader);
+                    if (reader.TryReadNil())
+                        message = null;
+                    else
+                        message = ReadCassette_4bdc6a9e228a3ee8(ref reader);
                     __hasMessage = true;
                     break;
                 case 2:
@@ -410,9 +519,9 @@ public sealed partial class ExpansionGoldenSerializer
             }
         }
 
-        if (!__hasMessage || message is null)
+        if (!__hasMessage)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Message] with index [1] while deserializing [global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>].");
-        if (!__hasTraceId || traceId is null)
+        if (!__hasTraceId)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [TraceId] with index [2] while deserializing [global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>].");
         return new global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>(Message: message!, TraceId: traceId!);
     }
@@ -421,14 +530,12 @@ public sealed partial class ExpansionGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
-            size += SizeOfInt32(1);
-            var firstSize = SizeOfCassette_4bdc6a9e228a3ee8(message.First);
+            var size = 3;
+            var firstSize = message.First is null ? SizeOfNil() : SizeOfCassette_4bdc6a9e228a3ee8(message.First);
             if (firstSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += firstSize;
-            size += SizeOfInt32(2);
-            var secondSize = SizeOfEnvelopeCassette_08f82fc0022c9673(message.Second);
+            var secondSize = message.Second is null ? SizeOfNil() : SizeOfEnvelopeCassette_08f82fc0022c9673(message.Second);
             if (secondSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += secondSize;
@@ -440,9 +547,15 @@ public sealed partial class ExpansionGoldenSerializer
     {
         writer.WriteMapHeader(2);
         writer.Write(1);
-        WriteCassette_4bdc6a9e228a3ee8(ref writer, message.First);
+        if (message.First is null)
+            writer.WriteNil();
+        else
+            WriteCassette_4bdc6a9e228a3ee8(ref writer, message.First);
         writer.Write(2);
-        WriteEnvelopeCassette_08f82fc0022c9673(ref writer, message.Second);
+        if (message.Second is null)
+            writer.WriteNil();
+        else
+            WriteEnvelopeCassette_08f82fc0022c9673(ref writer, message.Second);
     }
 
     private global::ExpansionGolden.Pair<global::ExpansionGolden.Cassette, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>> ReadPairCassetteEnvelopeCassette_8cd1964eb419015a(ref global::MessagePack.MessagePackReader reader)
@@ -458,11 +571,17 @@ public sealed partial class ExpansionGoldenSerializer
             switch (__fieldId)
             {
                 case 1:
-                    first = ReadCassette_4bdc6a9e228a3ee8(ref reader);
+                    if (reader.TryReadNil())
+                        first = null;
+                    else
+                        first = ReadCassette_4bdc6a9e228a3ee8(ref reader);
                     __hasFirst = true;
                     break;
                 case 2:
-                    second = ReadEnvelopeCassette_08f82fc0022c9673(ref reader);
+                    if (reader.TryReadNil())
+                        second = null;
+                    else
+                        second = ReadEnvelopeCassette_08f82fc0022c9673(ref reader);
                     __hasSecond = true;
                     break;
                 default:
@@ -471,9 +590,9 @@ public sealed partial class ExpansionGoldenSerializer
             }
         }
 
-        if (!__hasFirst || first is null)
+        if (!__hasFirst)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [First] with index [1] while deserializing [global::ExpansionGolden.Pair<global::ExpansionGolden.Cassette, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>>].");
-        if (!__hasSecond || second is null)
+        if (!__hasSecond)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Second] with index [2] while deserializing [global::ExpansionGolden.Pair<global::ExpansionGolden.Cassette, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>>].");
         return new global::ExpansionGolden.Pair<global::ExpansionGolden.Cassette, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>>(First: first!, Second: second!);
     }
@@ -482,14 +601,12 @@ public sealed partial class ExpansionGoldenSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
-            size += SizeOfInt32(1);
-            var firstSize = SizeOfNotice_f843c0b53d323017(message.First);
+            var size = 3;
+            var firstSize = message.First is null ? SizeOfNil() : SizeOfNotice_f843c0b53d323017(message.First);
             if (firstSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += firstSize;
-            size += SizeOfInt32(2);
-            var secondSize = SizeOfEnvelopeCassette_08f82fc0022c9673(message.Second);
+            var secondSize = message.Second is null ? SizeOfNil() : SizeOfEnvelopeCassette_08f82fc0022c9673(message.Second);
             if (secondSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += secondSize;
@@ -501,9 +618,15 @@ public sealed partial class ExpansionGoldenSerializer
     {
         writer.WriteMapHeader(2);
         writer.Write(1);
-        WriteNotice_f843c0b53d323017(ref writer, message.First);
+        if (message.First is null)
+            writer.WriteNil();
+        else
+            WriteNotice_f843c0b53d323017(ref writer, message.First);
         writer.Write(2);
-        WriteEnvelopeCassette_08f82fc0022c9673(ref writer, message.Second);
+        if (message.Second is null)
+            writer.WriteNil();
+        else
+            WriteEnvelopeCassette_08f82fc0022c9673(ref writer, message.Second);
     }
 
     private global::ExpansionGolden.Pair<global::ExpansionGolden.Notice, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>> ReadPairNoticeEnvelopeCassette_d58f37ca5fd78c52(ref global::MessagePack.MessagePackReader reader)
@@ -519,11 +642,17 @@ public sealed partial class ExpansionGoldenSerializer
             switch (__fieldId)
             {
                 case 1:
-                    first = ReadNotice_f843c0b53d323017(ref reader);
+                    if (reader.TryReadNil())
+                        first = null;
+                    else
+                        first = ReadNotice_f843c0b53d323017(ref reader);
                     __hasFirst = true;
                     break;
                 case 2:
-                    second = ReadEnvelopeCassette_08f82fc0022c9673(ref reader);
+                    if (reader.TryReadNil())
+                        second = null;
+                    else
+                        second = ReadEnvelopeCassette_08f82fc0022c9673(ref reader);
                     __hasSecond = true;
                     break;
                 default:
@@ -532,9 +661,9 @@ public sealed partial class ExpansionGoldenSerializer
             }
         }
 
-        if (!__hasFirst || first is null)
+        if (!__hasFirst)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [First] with index [1] while deserializing [global::ExpansionGolden.Pair<global::ExpansionGolden.Notice, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>>].");
-        if (!__hasSecond || second is null)
+        if (!__hasSecond)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Second] with index [2] while deserializing [global::ExpansionGolden.Pair<global::ExpansionGolden.Notice, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>>].");
         return new global::ExpansionGolden.Pair<global::ExpansionGolden.Notice, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>>(First: first!, Second: second!);
     }

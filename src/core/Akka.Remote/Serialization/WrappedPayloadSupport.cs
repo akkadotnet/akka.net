@@ -5,6 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+using System.Runtime.Serialization;
 using Akka.Actor;
 using Google.Protobuf;
 
@@ -27,7 +28,7 @@ namespace Akka.Remote.Serialization
             var payloadProto = new Proto.Msg.Payload();
             var serializer = _system.Serialization.FindSerializerFor(payload);
 
-            payloadProto.Message = ByteString.CopyFrom(serializer.ToBinary(payload));
+            payloadProto.Message = UnsafeByteOperations.UnsafeWrap(serializer.ToBinary(payload) ?? throw new SerializationException($"Serializer {serializer.GetType()} returned null for {payload?.GetType()}"));
             payloadProto.SerializerId = serializer.Identifier;
 
             // get manifest

@@ -1,0 +1,10 @@
+﻿case: OnSubscribeHandshake
+message-type: OnSubscribeHandshake
+manifest: G
+serializer-id: 70
+byte-count: 57
+
+0000  81 01 d9 35 61 6b 6b 61  2e 74 63 70 3a 2f 2f 73  |...5akka.tcp://s|
+0010  74 72 65 61 6d 2d 72 65  66 73 40 31 30 2e 30 2e  |tream-refs@10.0.|
+0020  30 2e 31 3a 32 35 35 32  2f 75 73 65 72 2f 74 61  |0.1:2552/user/ta|
+0030  72 67 65 74 23 31 37 32  34                       |rget#1724|

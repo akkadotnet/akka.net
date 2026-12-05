@@ -81,7 +81,7 @@ namespace Akka.IO
             var inputPipeOptions = new PipeOptions(
                 pauseWriterThreshold: pipeBufferSize * 2,
                 resumeWriterThreshold: pipeBufferSize,
-                minimumSegmentSize: Settings.MaxFrameSizeBytes,
+                minimumSegmentSize: ResolveInputPipeSegmentSize(Settings, _options),
                 useSynchronizationContext: false);
 
             return TcpTransportConnection.CreateForIncoming(Socket, existingStream, inputPipeOptions,

@@ -230,6 +230,12 @@ namespace Akka.Remote
         public void UnregisterTempActor(Akka.Actor.ActorPath path) { }
         public void UseActorOnNode(Akka.Remote.RemoteActorRef actor, Akka.Actor.Props props, Akka.Actor.Deploy deploy, Akka.Actor.IInternalActorRef supervisor) { }
     }
+    public sealed class RemoteException : Akka.Actor.AkkaException
+    {
+        public RemoteException(string originalTypeName, string? message, System.Exception? innerException) { }
+        public string OriginalTypeName { get; }
+        public override string ToString() { }
+    }
     public class RemoteSettings
     {
         public static readonly string AkkaScheme;
@@ -395,8 +401,10 @@ namespace Akka.Remote
     public sealed class ThisActorSystemQuarantinedEvent : Akka.Remote.RemotingLifecycleEvent
     {
         public ThisActorSystemQuarantinedEvent(Akka.Actor.Address localAddress, Akka.Actor.Address remoteAddress) { }
+        public ThisActorSystemQuarantinedEvent(Akka.Actor.Address localAddress, Akka.Actor.Address remoteAddress, long? remoteUid) { }
         public Akka.Actor.Address LocalAddress { get; }
         public Akka.Actor.Address RemoteAddress { get; }
+        public long? RemoteUid { get; }
         public override Akka.Event.LogLevel LogLevel() { }
         public override string ToString() { }
     }
@@ -475,6 +483,7 @@ namespace Akka.Remote.Serialization
     {
         public PrimitiveSerializers(Akka.Actor.ExtendedActorSystem system, Akka.Configuration.Config config) { }
         public override int Identifier { get; }
+        public override object Deserialize(System.Buffers.ReadOnlySequence<byte> bytes, System.Buffers.ReadOnlySequence<byte> manifest) { }
         public override object Deserialize(System.Buffers.ReadOnlySequence<byte> bytes, string manifest) { }
         public override string Manifest(object obj) { }
         public override int Serialize(object obj, System.Buffers.IBufferWriter<byte> writer) { }

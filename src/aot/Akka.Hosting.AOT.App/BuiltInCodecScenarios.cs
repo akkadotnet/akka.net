@@ -1,0 +1,165 @@
+//-----------------------------------------------------------------------
+// <copyright file="BuiltInCodecScenarios.cs" company="Akka.NET Project">
+//     Copyright (C) 2009-2025 Lightbend Inc. <http://www.lightbend.com>
+//     Copyright (C) 2013-2025 .NET Foundation <https://github.com/akkadotnet/akka.net>
+// </copyright>
+//-----------------------------------------------------------------------
+
+#nullable enable
+using System.Buffers;
+using System.Runtime.Serialization;
+using Akka.Actor;
+using Akka.Actor.Setup;
+using Akka.AOT.Shared;
+using Akka.Cluster.Metrics.Serialization;
+using Akka.Cluster.Tools.PublishSubscribe;
+using Akka.Configuration;
+using Akka.Event;
+using Akka.Serialization;
+
+namespace Akka.Hosting.AOT.App;
+
+internal static class BuiltInCodecScenarios
+{
+    private sealed record Fixture(string Name, string Manifest, int LegacyId, string LegacyHex, int V2Id, string V2Hex);
+
+    private static readonly Fixture[] Fixtures =
+    [
+        // Same records as the representative Leave, Publish, HandOverToMe and SequencedOnNextString port snapshots.
+        new("Cluster leave", "Akka.Cluster.ClusterUserAction+Leave, Akka.Cluster", 5,
+            "0A07636C757374657212056E6F64653118F8132208616B6B612E746370", 45,
+            "810194A8616B6B612E746370A7636C7573746572A56E6F646531CD09F8"),
+        new("PubSub publish", "E", 9,
+            "0A066F72646572731A300A0568656C6C6F10111A2553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C69622001",
+            49,
+            "8301A66F72646572730383011102D92553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C696203C40568656C6C6F04C3"),
+        new("Metrics gossip", "a", 10,
+            "0A180A076D65747269637312046E6F646518F8132204616B6B61122B0A180A076D65747269637312046E6F646518F8132204616B6B6112036370751A0A107B1A0612040803102A1801",
+            50,
+            "830194A4616B6B61A76D657472696373A46E6F6465CD09F802820191A36370750291830194A4616B6B61A76D657472696373A46E6F6465CD09F8027B0491820100022A03C3"),
+        new("Singleton handover", "A", 14, "", 54, "80"),
+        new("Stream element", "A", 30,
+            "081112300A0568656C6C6F10111A2553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C6962", 70,
+            "8201110283011102D92553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C696203C40568656C6C6F"),
+    ];
+
+    private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(10);
+
+    public static async Task RunAsync()
+    {
+        Require(AppContext.TryGetSwitch("Akka.DynamicTypeLoading", out var enabled) && !enabled,
+            "Built-in codec checks require Akka.DynamicTypeLoading=false.");
+
+        await VerifyBindingsAsync("default", "", expectedV2: false);
+        await VerifyBindingsAsync("v2", "akka.actor.serialization-v2 = on", expectedV2: true);
+        await VerifyBindingsAsync("pinned", """
+            akka.actor.serialization-v2 = on
+            akka.actor.serialization-bindings {
+                "Akka.Cluster.Tools.PublishSubscribe.IDistributedPubSubMessage, Akka.Cluster.Tools" = akka-pubsub
+            }
+            """, expectedV2: true, pinPubSub: true);
+    }
+
+    private static async Task VerifyBindingsAsync(string name, string config, bool expectedV2, bool pinPubSub = false)
+    {
+        var watchdog = new LogWatchdogFilter();
+        var setup = ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(ConfigurationFactory.ParseString(config)),
+            new LogFilterSetup([watchdog]));
+        var system = ActorSystem.Create("codecs-" + name, setup);
+        try
+        {
+            Require(system.Settings.Config.GetBoolean("akka.actor.serialization-v2") == expectedV2, $"{name}: unexpected V2 switch.");
+            foreach (var fixture in Fixtures)
+            {
+                var expectedId = expectedV2 && !(pinPubSub && fixture.LegacyId == 9) ? fixture.V2Id : fixture.LegacyId;
+                VerifyFixture(system, fixture, expectedId);
+            }
+
+            VerifyBareStreamRefGuard(system);
+        }
+        finally
+        {
+            await system.Terminate().WaitAsync(StopTimeout);
+        }
+
+        watchdog.ThrowIfAnyProblems(name, "codec checks");
+        Console.WriteLine($"[built-in-codecs] {name} OK");
+    }
+
+    private static void VerifyFixture(ActorSystem system, Fixture fixture, int expectedWriterId)
+    {
+        var serialization = system.Serialization;
+        var legacyBytes = Convert.FromHexString(fixture.LegacyHex);
+        var v2Bytes = Convert.FromHexString(fixture.V2Hex);
+        var expectedBytes = expectedWriterId == fixture.V2Id ? v2Bytes : legacyBytes;
+        var legacyMessage = serialization.Deserialize(legacyBytes, fixture.LegacyId, fixture.Manifest);
+        var v2Message = serialization.Deserialize(new ReadOnlySequence<byte>(v2Bytes), fixture.V2Id, fixture.Manifest);
+
+        foreach (var message in new[] { legacyMessage, v2Message })
+        {
+            var writer = serialization.FindSerializerFor(message);
+            Require(writer.Identifier == expectedWriterId && Serialization.Serialization.ManifestFor(writer, message) == fixture.Manifest,
+                $"{fixture.Name}: expected writer {expectedWriterId}/{fixture.Manifest}, got {writer.Identifier}.");
+
+            if (expectedWriterId == fixture.V2Id)
+            {
+                if (writer is not SerializerV2 nativeWriter)
+                    throw new InvalidOperationException($"{fixture.Name}: V2 binding did not select a native buffer writer.");
+
+                var buffer = new ArrayBufferWriter<byte>();
+                var written = nativeWriter.Serialize(message, buffer);
+                Require(written == buffer.WrittenCount && buffer.WrittenSpan.SequenceEqual(expectedBytes),
+                    $"{fixture.Name}: V2 writer changed the wire bytes.");
+            }
+            else
+            {
+                Require(writer.ToBinary(message).AsSpan().SequenceEqual(expectedBytes),
+                    $"{fixture.Name}: legacy writer changed the wire bytes.");
+            }
+        }
+
+        if (fixture.LegacyId == 10)
+        {
+            foreach (var message in new[] { legacyMessage, v2Message })
+            {
+                var gossip = (MetricsGossipEnvelope)message;
+                var node = gossip.Gossip.Nodes.Single();
+                var metric = node.Metrics.Single();
+                Require(gossip.Reply && node.Timestamp == 123 && metric.Name == "cpu" && metric.Value.LongValue == 42,
+                    $"{fixture.Name}: reconstructed metric changed.");
+            }
+        }
+
+        if (fixture.LegacyId == 9)
+        {
+            var expected = new Publish("orders", "hello", sendOneMessageToEachGroup: true);
+            Require(expected.Equals(legacyMessage) && expected.Equals(v2Message), $"{fixture.Name}: nested payload changed.");
+        }
+    }
+
+    private static void VerifyBareStreamRefGuard(ActorSystem system)
+    {
+        // Legacy SourceRef/SinkRef record for System.Int32, with an empty origin. The parser
+        // reaches generic type reconstruction before resolving the actor path.
+        var bytes = Convert.FromHexString("0A0012260A2453797374656D2E496E7433322C2053797374656D2E507269766174652E436F72654C6962");
+        foreach (var manifest in new[] { "E", "F" })
+        {
+            try
+            {
+                system.Serialization.Deserialize(bytes, 30, manifest);
+            }
+            catch (SerializationException ex) when (ex.Message.Contains("Akka.DynamicTypeLoading", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            throw new InvalidOperationException($"Bare stream ref {manifest} bypassed the dynamic-loading guard.");
+        }
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition)
+            throw new InvalidOperationException(message);
+    }
+}

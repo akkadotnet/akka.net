@@ -51,12 +51,12 @@ public sealed partial class AkkaSerializerGenerator
         isEnabledByDefault: true);
 
     // Same id/title/severity as UnsupportedFieldType. Used for an interface, abstract class, or type
-    // parameter that is not a union: a framework type, a collection element, key, or value, or an
+    // parameter that is not a union: a framework type, a dictionary key, or an
     // unsubstituted type parameter. A property typed that way should usually be typed object.
     private static readonly DiagnosticDescriptor UnsupportedFieldTypePolymorphic = new(
         "AKKASG003",
         "Unsupported field type",
-        "Property '{0}' on type '{1}' has unsupported generated serializer field type '{2}'. A property typed as an interface or abstract class is a union of its [AkkaSerializable] implementations, which does not apply to framework types, collection elements, or type parameters; type the property as object for an envelope payload.",
+        "Property '{0}' on type '{1}' has unsupported generated serializer field type '{2}'. A property typed as an interface or abstract class is a union of its [AkkaSerializable] implementations, which does not apply to framework types, dictionary keys, or type parameters; type the property as object for an envelope payload.",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -64,7 +64,7 @@ public sealed partial class AkkaSerializerGenerator
     private static readonly DiagnosticDescriptor MissingFields = new(
         "AKKASG004",
         "No serializable fields",
-        "[AkkaSerializable] type '{0}' must declare at least one [AkkaField] property, or set AllowEmpty = true if the message is deliberately fieldless",
+        "[AkkaSerializable] type '{0}' must declare at least one [AkkaField] property or field, or set AllowEmpty = true if the message is deliberately fieldless",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -80,15 +80,15 @@ public sealed partial class AkkaSerializerGenerator
     private static readonly DiagnosticDescriptor MissingManifest = new(
         "AKKASG006",
         "Top-level message manifest is required",
-        "[AkkaSerializable] top-level protocol message '{0}' must specify Manifest for serializer dispatch",
+        "Top-level message '{0}' must specify Manifest for serializer dispatch: on its [AkkaSerializable] attribute, or, for a type with no [AkkaSerializable] that the serializer includes with a registered formatter, on its [AkkaSerializerIncludes<T>] attribute",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor PropertyNotSerialized = new(
         "AKKASG046",
-        "Stored property is not serialized",
-        "Public stored property '{0}' on [AkkaSerializable] type '{1}' has no [AkkaField] and is not serialized. Add [AkkaField(n)], or suppress AKKASG046 if the omission is intentional.",
+        "Stored property or field is not serialized",
+        "Public stored property or field '{0}' on [AkkaSerializable] type '{1}' has no [AkkaField] and is not serialized. Add [AkkaField(n)], or suppress AKKASG046 if the omission is intentional.",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
@@ -128,7 +128,7 @@ public sealed partial class AkkaSerializerGenerator
     private static readonly DiagnosticDescriptor InvalidFormatterType = new(
         "AKKASG008",
         "Formatter type must not be abstract",
-        "Formatter '{0}' on serializer '{1}' must not be abstract: it cannot be instantiated as the runtime IAkkaMessagePackFormatter<{2}>",
+        "Formatter '{0}' on {1} must not be abstract: it cannot be instantiated as the runtime IAkkaMessagePackFormatter<{2}>",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -136,7 +136,7 @@ public sealed partial class AkkaSerializerGenerator
     private static readonly DiagnosticDescriptor DuplicateFormatterRegistration = new(
         "AKKASG009",
         "Duplicate formatter registration",
-        "Serializer '{0}' registers multiple formatters for type '{1}'",
+        "The {0} registers multiple formatters for type '{1}'",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -144,7 +144,7 @@ public sealed partial class AkkaSerializerGenerator
     private static readonly DiagnosticDescriptor FormatterConstructorNotUsable = new(
         "AKKASG010",
         "Formatter constructor not usable",
-        "Formatter '{0}' on serializer '{1}' must have a public parameterless constructor or a public constructor taking ExtendedActorSystem",
+        "Formatter '{0}' on {1} must have a public parameterless constructor or a public constructor taking ExtendedActorSystem",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -152,7 +152,7 @@ public sealed partial class AkkaSerializerGenerator
     private static readonly DiagnosticDescriptor FormatterTargetNotSupported = new(
         "AKKASG011",
         "Formatter target type is not supported",
-        "Formatter target type '{0}' on serializer '{1}' must be a non-generic, non-array named type",
+        "Formatter target type '{0}' on {1} must be a closed, non-array named type other than Nullable<T>. Register the underlying type for nullable values.",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -230,7 +230,7 @@ public sealed partial class AkkaSerializerGenerator
     private static readonly DiagnosticDescriptor InvalidClosedGenericRegistration = new(
         "AKKASG020",
         "Closed generic registration is invalid",
-        "[AkkaSerializerIncludes<T>] registration '{0}' on serializer '{1}' must name an [AkkaSerializable] type, or a closed generic construction of one",
+        "[AkkaSerializerIncludes<T>] registration '{0}' on serializer '{1}' must name an [AkkaSerializable] type or a closed generic construction of one, or register [AkkaSerializerFormatter<{0}, TFormatter>] for it on '{1}' and set Manifest on the include",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -286,15 +286,15 @@ public sealed partial class AkkaSerializerGenerator
     private static readonly DiagnosticDescriptor ConstructorParameterNotCovered = new(
         "AKKASG027",
         "Constructor parameter not covered by [AkkaField]",
-        "Constructor parameter '{0}' of [AkkaSerializable] type '{1}' has a default value and is not covered by any [AkkaField] property; it silently resets to its default value on every deserialize",
+        "Constructor parameter '{0}' of [AkkaSerializable] type '{1}' has a default value and is not covered by any [AkkaField] property or field; it silently resets to its default value on every deserialize",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor FieldPropertyNotAccessible = new(
         "AKKASG028",
-        "[AkkaField] must be on an accessible instance property",
-        "[AkkaField] property '{0}' on type '{1}' {2}",
+        "[AkkaField] must be on an accessible instance property or field",
+        "[AkkaField] member '{0}' on type '{1}' {2}",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -367,7 +367,7 @@ public sealed partial class AkkaSerializerGenerator
     private static readonly DiagnosticDescriptor NestedFieldNotAccessibleCrossAssembly = new(
         "AKKASG039",
         "Referenced type or member is not accessible",
-        "Property '{0}' on type '{1}' uses nested value object type '{2}' from assembly '{3}', but {4}. " +
+        "Member '{0}' on type '{1}' uses nested value object type '{2}' from assembly '{3}', but {4}. " +
         "Make it public, or internal with [InternalsVisibleTo] granted to this assembly, or register [AkkaSerializerFormatter<{2}, TFormatter>] on '{5}'.",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
@@ -493,7 +493,7 @@ public sealed partial class AkkaSerializerGenerator
     private static readonly DiagnosticDescriptor IgnoredFieldAnnotations = new(
         "AKKASG047",
         "Field annotations on an unmarked type are ignored",
-        "Type '{0}' declares [AkkaField] properties but has no [AkkaSerializable] attribute. Generated serialization ignores these field annotations. Add [AkkaSerializable], or remove the unused [AkkaField] annotations if a custom formatter handles the type.",
+        "Type '{0}' declares [AkkaField] properties or fields but has no [AkkaSerializable] attribute. Generated serialization ignores these field annotations. Add [AkkaSerializable], or remove the unused [AkkaField] annotations if a custom formatter handles the type.",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
@@ -550,6 +550,56 @@ public sealed partial class AkkaSerializerGenerator
         "Property '{0}' on type '{1}' writes '{2}' as a nested value, but '{2}' is not sealed and {3} derive from it. A nested value is written as '{2}''s own fields, so a subclass value would lose its own fields. {4}.",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor FormatterTypeNotAccessible = new(
+        "AKKASG054",
+        "Selected formatter cannot be named by the generated serializer",
+        "Formatter '{0}' for '{1}' in message '{2}' cannot be named from generated serializer '{3}'",
+        "Akka.Serialization.V2",
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    /// <summary>
+    /// A member that re-declares (<c>new</c> or <c>override</c>) a base member and carries its own
+    /// <c>[AkkaField]</c> while the base member is annotated too. Two annotations would claim one name
+    /// with potentially different indices; annotate only one of them (an <c>override</c> needs none: it
+    /// inherits the base annotation). Reported at the re-declaring member.
+    /// </summary>
+    private static readonly DiagnosticDescriptor RedeclaredAnnotatedMember = new(
+        "AKKASG055",
+        "Annotated member re-declares an annotated base member",
+        "Member '{0}' on type '{1}' has [AkkaField] but re-declares a member of '{2}' that is also annotated. Keep the annotation on one of them; an override without its own [AkkaField] inherits the base annotation.",
+        "Akka.Serialization.V2",
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    /// <summary>
+    /// TEMPORARY, removed before the 1.6 release candidate: [AkkaField] members declared on a base class
+    /// are now part of every derived [AkkaSerializable] type. Earlier 1.6 betas ignored them, so the
+    /// bytes of an affected type changed. One report per derived type, listing every inherited member
+    /// (grouped by declaring type), at the derived type's declaration. A warning, so it is suppressible
+    /// the normal way.
+    /// </summary>
+    private static readonly DiagnosticDescriptor InheritedFieldMembersSerialized = new(
+        "AKKASG056",
+        "Inherited [AkkaField] members are now serialized",
+        "[AkkaSerializable] type '{0}' now serializes [AkkaField] members inherited from its base types ({1}). Earlier 1.6 betas ignored inherited members, so the bytes of '{0}' changed; see BREAKING_CHANGES_V1.6.md. This warning is temporary and will be removed before the 1.6 release candidate.",
+        "Akka.Serialization.V2",
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    /// <summary>
+    /// A <c>new</c> member without <c>[AkkaField]</c> hides an annotated base member of the same name.
+    /// Only the most-derived declaration counts, so the base member is no longer serialized and its data
+    /// is dropped. Reported at the hiding member.
+    /// </summary>
+    private static readonly DiagnosticDescriptor HidesAnnotatedMember = new(
+        "AKKASG057",
+        "Member hides an annotated base member",
+        "Member '{0}' on type '{1}' hides a member of '{2}' that has [AkkaField], so the base member is not serialized. Put [AkkaField] on '{0}' (reusing the index) to keep the value, or rename it.",
+        "Akka.Serialization.V2",
+        DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
     /// <summary>
@@ -615,6 +665,10 @@ public sealed partial class AkkaSerializerGenerator
             DiagnosticKey.SerializableOnCSharpUnion => SerializableOnCSharpUnion,
             DiagnosticKey.ManifestOnNonGenericInclude => ManifestOnNonGenericInclude,
             DiagnosticKey.NestedValueHasSubclasses => NestedValueHasSubclasses,
+            DiagnosticKey.RedeclaredAnnotatedMember => RedeclaredAnnotatedMember,
+            DiagnosticKey.InheritedFieldMembersSerialized => InheritedFieldMembersSerialized,
+            DiagnosticKey.HidesAnnotatedMember => HidesAnnotatedMember,
+            DiagnosticKey.FormatterTypeNotAccessible => FormatterTypeNotAccessible,
             _ => throw new ArgumentOutOfRangeException(nameof(key), key, "Unknown DiagnosticKey: add a case mapping it to its DiagnosticDescriptor.")
         };
 

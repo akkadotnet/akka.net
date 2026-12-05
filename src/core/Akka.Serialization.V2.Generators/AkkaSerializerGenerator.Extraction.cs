@@ -29,6 +29,7 @@ public sealed partial class AkkaSerializerGenerator
 
     private const string GenericSerializableAttributeFullName = "Akka.Serialization.V2.AkkaSerializerIncludesAttribute`1";
 
+    private const string MessageFormatterAttributeFullName = "Akka.Serialization.V2.AkkaMessageFormatterAttribute`2";
     private const string FormatterAttributeFullName = "Akka.Serialization.V2.AkkaSerializerFormatterAttribute`2";
 
     private const string ExtendedActorSystemFullName = "Akka.Actor.ExtendedActorSystem";
@@ -115,11 +116,10 @@ public sealed partial class AkkaSerializerGenerator
         var protocolTypeKey = protocolType != null ? TypeKey.FromSymbol(protocolType) : default;
         var protocolTypeIsInterface = protocolType?.TypeKind == TypeKind.Interface;
 
-        var extendedActorSystemType = compilation.GetTypeByMetadataName(ExtendedActorSystemFullName);
-        var formatters = ExtractFormatters(symbol, knownTypes.FormatterAttribute, extendedActorSystemType);
+        var formatters = ExtractFormatters(symbol, knownTypes.FormatterAttribute, knownTypes.ExtendedActorSystem, compilation);
         var serializerKey = TypeKey.FromSymbol(symbol);
         var (closedGenericRegistrations, closedGenericSchemas, prefixExpansions, explicitManifestsByTarget) =
-            ExtractClosedGenericRegistrations(symbol, compilation, knownTypes, protocolType, cancellationToken, locationEntries);
+            ExtractClosedGenericRegistrations(symbol, compilation, knownTypes, protocolType, formatters, cancellationToken, locationEntries);
 
         return new SerializerInfo(
             GetNamespace(symbol),
@@ -139,7 +139,31 @@ public sealed partial class AkkaSerializerGenerator
             DerivesFromAkkaSerializerBase(symbol, compilation),
             compilationAssemblyName: compilation.AssemblyName ?? string.Empty,
             prefixExpansions: prefixExpansions,
-            explicitManifestsByTarget: explicitManifestsByTarget);
+            explicitManifestsByTarget: explicitManifestsByTarget,
+            canGenerateUtf8Deserialize: CanGenerateUtf8Deserialize(symbol, compilation));
+    }
+
+    // Never bypass user dispatch. Requiring an explicitly sealed input also keeps a future
+    // unsealed generated serializer's inherited byte overload from bypassing a derived string override.
+    private static bool CanGenerateUtf8Deserialize(INamedTypeSymbol symbol, Compilation compilation)
+    {
+        if (!symbol.IsSealed)
+            return false;
+
+        var sequence = compilation.GetTypeByMetadataName("System.Buffers.ReadOnlySequence`1");
+        var defaultBase = compilation.GetTypeByMetadataName("Akka.Serialization.SerializerV2");
+        if (sequence is null || defaultBase is null)
+            return false;
+        var bytes = sequence.Construct(compilation.GetSpecialType(SpecialType.System_Byte));
+        for (var type = symbol; type is not null && !SymbolEqualityComparer.Default.Equals(type, defaultBase); type = type.BaseType)
+        {
+            foreach (var method in type.GetMembers("Deserialize").OfType<IMethodSymbol>())
+                if (method.Parameters.Length == 2 &&
+                    SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, bytes) &&
+                    SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, bytes))
+                    return false;
+        }
+        return true;
     }
 
     /// <summary>
@@ -215,6 +239,7 @@ public sealed partial class AkkaSerializerGenerator
         Compilation compilation,
         KnownTypes knownTypes,
         INamedTypeSymbol? protocolType,
+        ImmutableArray<FormatterInfo> formatters,
         CancellationToken cancellationToken,
         ImmutableArray<LocationEntry>.Builder? locationEntries = null)
     {
@@ -269,11 +294,20 @@ public sealed partial class AkkaSerializerGenerator
             // one place to declare it. A Manifest set here anyway is kept aside for AKKASG053. Only a
             // closed generic construction, which has no declaration of its own, takes its manifest
             // from the registration.
-            var isNonGenericTarget = target is { IsGenericType: false };
-            var misplacedManifest = isNonGenericTarget ? registrationManifest : string.Empty;
-            var manifest = isNonGenericTarget ? GetOwnManifest(target!, knownTypes) ?? string.Empty : registrationManifest;
             var serializableAttribute = target?.OriginalDefinition.GetAttributes()
                 .FirstOrDefault(attr => SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.SerializableAttribute));
+
+            // An unannotated, closed target is still valid when THIS serializer registers
+            // [AkkaSerializerFormatter<T, TFormatter>] for exactly that type: the formatter decides
+            // the bytes, so nothing about the target's shape is inferred. It has no
+            // [AkkaSerializable] to supply a manifest, so the registration's own Manifest is the
+            // manifest (a missing one is reported as AKKASG006, not AKKASG053).
+            var backingFormatter = target is { IsUnboundGenericType: false } && serializableAttribute == null && IsFullyClosed(target)
+                ? FindSupportedFormatter(formatters, TypeKey.FromFormatterSymbol(target))
+                : null;
+            var isNonGenericTarget = target is { IsGenericType: false } && backingFormatter == null;
+            var misplacedManifest = isNonGenericTarget ? registrationManifest : string.Empty;
+            var manifest = isNonGenericTarget ? GetOwnManifest(target!, knownTypes) ?? string.Empty : registrationManifest;
 
             // Decision 18: a target no longer needs to be generic to be adopted -- only that its
             // definition (itself, for a non-generic type) carries [AkkaSerializable] and every type
@@ -281,13 +315,20 @@ public sealed partial class AkkaSerializerGenerator
             var isValidTarget = target is { IsUnboundGenericType: false }
                 && IsFullyClosed(target)
                 && serializableAttribute != null;
+            var isFormatterBacked = backingFormatter != null;
 
             // "Manifest alone" or "neither property" registers (or attempts to register) the literal
             // target, exactly as before Decision 18. "ManifestPrefix alone" does NOT register the
             // literal construction -- only its expansion, below.
             if (registrationManifest.Length > 0 || manifestPrefix.Length == 0)
             {
-                if (!isValidTarget)
+                if (isFormatterBacked)
+                {
+                    var targetTypeKey = TypeKey.FromSymbol(target!);
+                    schemasBuilder.Add(CreateFormatterBackedMessage(target!, targetTypeKey, manifest, backingFormatter!, knownTypes));
+                    registrationsBuilder.Add(new ClosedGenericRegistrationInfo(targetTypeKey, manifest, allowEmpty: true, manifestPrefix: manifestPrefix, misplacedManifest: misplacedManifest));
+                }
+                else if (!isValidTarget)
                 {
                     var targetKey = TypeKey.FromSymbol(attribute.AttributeClass!.TypeArguments[0]);
                     registrationsBuilder.Add(new ClosedGenericRegistrationInfo(targetKey, manifest: string.Empty, allowEmpty: false, manifestPrefix: manifestPrefix, misplacedManifest: misplacedManifest));
@@ -341,6 +382,46 @@ public sealed partial class AkkaSerializerGenerator
         }
 
         return (registrationsBuilder.ToImmutable(), schemasBuilder.ToImmutable(), prefixExpansionsBuilder.ToImmutable(), explicitManifestsBuilder.ToImmutable());
+    }
+
+    private static FormatterInfo? FindSupportedFormatter(ImmutableArray<FormatterInfo> formatters, TypeKey target)
+    {
+        foreach (var formatter in formatters)
+        {
+            if (formatter.IsTargetSupported && formatter.TargetTypeKey.Equals(target))
+                return formatter;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The schema of an unannotated type adopted through <c>[AkkaSerializerIncludes&lt;T&gt;]</c> plus a
+    /// registered formatter: no fields (the formatter owns the bytes), <c>AllowEmpty</c> so the
+    /// fieldless checks stay quiet, and <see cref="MessageInfo.BackingFormatter"/> telling emission to
+    /// delegate Write/Read/SizeOf to it.
+    /// </summary>
+    private static MessageInfo CreateFormatterBackedMessage(
+        INamedTypeSymbol target, TypeKey key, string manifest, FormatterInfo formatter, KnownTypes knownTypes)
+    {
+        return new MessageInfo(
+            target.Name,
+            key,
+            manifest,
+            ImmutableArray<FieldInfo>.Empty,
+            GetProtocolNames(target),
+            allowEmpty: true,
+            invalidFields: ImmutableArray<InvalidFieldInfo>.Empty,
+            constructionPlan: ConstructionPlan.Empty,
+            isGenericDefinition: false,
+            definitionFullName: string.Empty,
+            isSealed: target.IsSealed || target.TypeKind == TypeKind.Struct,
+            isAbstract: target.IsAbstract,
+            isValueType: target.IsValueType,
+            foreignAssemblyName: GetForeignAssemblyName(target, knownTypes),
+            baseTypeNames: GetBaseTypeNames(target),
+            inaccessibleReason: DescribeInaccessibleDeclaration(target),
+            backingFormatter: formatter);
     }
 
     private static string? ReadStringNamedArgument(AttributeData attribute, string name)
@@ -524,90 +605,162 @@ public sealed partial class AkkaSerializerGenerator
     /// <c>Wrapper&lt;Pair&lt;Foo, Bar&gt;&gt;</c> qualify; <c>Wrapper&lt;T&gt;</c> inside another
     /// generic declaration does not.
     /// </summary>
-    private static bool IsFullyClosed(INamedTypeSymbol type)
-    {
-        foreach (var argument in type.TypeArguments)
-        {
-            switch (argument)
-            {
-                case ITypeParameterSymbol:
-                    return false;
-                case INamedTypeSymbol { IsGenericType: true } nested when !IsFullyClosed(nested):
-                    return false;
-            }
-        }
+    private static bool IsFullyClosed(INamedTypeSymbol type) =>
+        !type.IsUnboundGenericType
+        && (type.ContainingType == null || IsFullyClosed(type.ContainingType))
+        && type.TypeArguments.All(IsClosedTypeArgument);
 
-        return true;
-    }
+    private static bool IsClosedTypeArgument(ITypeSymbol type) => type switch
+    {
+        ITypeParameterSymbol => false,
+        IArrayTypeSymbol array => IsClosedTypeArgument(array.ElementType),
+        INamedTypeSymbol named => IsFullyClosed(named),
+        _ => true
+    };
 
     private static ImmutableArray<FormatterInfo> ExtractFormatters(
         INamedTypeSymbol symbol,
         INamedTypeSymbol? formatterAttributeType,
-        INamedTypeSymbol? extendedActorSystemType)
+        INamedTypeSymbol? extendedActorSystemType,
+        Compilation compilation,
+        bool isMessageDefault = false)
     {
         if (formatterAttributeType == null)
             return ImmutableArray<FormatterInfo>.Empty;
 
-        // AkkaSerializerFormatterAttribute<TTarget, TFormatter> where TFormatter :
-        // IAkkaMessagePackFormatter<TTarget> -- a constructed generic attribute, so matching
-        // requires comparing against OriginalDefinition (the same pattern used for
-        // AkkaSerializerIncludesAttribute<TMessage> in ExtractClosedGenericRegistrations).
-        var formatterAttributes = symbol.GetAttributes()
-            .Where(attr => attr.AttributeClass is { IsGenericType: true } ac && SymbolEqualityComparer.Default.Equals(ac.OriginalDefinition, formatterAttributeType))
-            .ToImmutableArray();
-
-        if (formatterAttributes.IsEmpty)
-            return ImmutableArray<FormatterInfo>.Empty;
-
-        var builder = ImmutableArray.CreateBuilder<FormatterInfo>(formatterAttributes.Length);
-        foreach (var attribute in formatterAttributes)
+        ImmutableArray<FormatterInfo>.Builder? formatters = null;
+        ISymbol within = isMessageDefault ? compilation.Assembly : symbol;
+        foreach (var attribute in symbol.OriginalDefinition.GetAttributes())
         {
-            // TTarget and TFormatter come from the constructed attribute's own type arguments, not
-            // ConstructorArguments -- there is no constructor argument carrying either type
-            // anymore. Both slots are always present for a successfully-compiled two-arity
-            // construction: neither a null target nor an unbound generic target/formatter can be
-            // written here (the compiler rejects both at the attribute usage site), so unlike the
-            // former Type-typed constructor arguments, these can never be "missing" or "not a
-            // type" -- AKKASG011's former null-target check is unreachable and has been removed.
-            var targetTypeSymbol = attribute.AttributeClass!.TypeArguments[0];
-            var formatterTypeSymbol = attribute.AttributeClass!.TypeArguments[1];
+            if (attribute.AttributeClass is not { IsGenericType: true } attributeClass
+                || !SymbolEqualityComparer.Default.Equals(attributeClass.OriginalDefinition, formatterAttributeType))
+                continue;
 
-            // Formatter targets must still be plain named types: arrays are not INamedTypeSymbol,
-            // and CLOSED generic targets (e.g. List<int>) -- now directly expressible as TTarget --
-            // would still collide on the arity-less fully-qualified name used for field matching.
-            // Both remain recorded with IsTargetSupported = false so AKKASG011 fires.
-            var targetNamedType = targetTypeSymbol as INamedTypeSymbol;
-            var isTargetSupported = targetNamedType is { IsGenericType: false };
-            var targetTypeKey = TypeKey.FromSymbol(targetTypeSymbol);
-
-            var formatterNamedType = formatterTypeSymbol as INamedTypeSymbol;
-            var formatterTypeFullName = formatterNamedType != null
-                ? GetFullyQualifiedTypeName(formatterNamedType)
-                : formatterTypeSymbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-
-            // The `where TFormatter : IAkkaMessagePackFormatter<TTarget>` constraint is enforced by
-            // the compiler at the attribute usage site, so AKKASG008's former interface-conformance
-            // check can never fire here and has been removed. A generic constraint cannot express
-            // "and not abstract", though: an abstract TFormatter still satisfies the constraint
-            // (it has no `new()` clause to rule that out either -- formatters with an
-            // ExtendedActorSystem-only constructor are legitimate), so AKKASG008 now guards
-            // abstractness alone.
-            var isAbstract = formatterNamedType?.IsAbstract ?? false;
-
-            var ctorKind = formatterNamedType != null
-                ? GetFormatterCtorKind(formatterNamedType, extendedActorSystemType)
-                : FormatterCtorKind.None;
-
-            builder.Add(new FormatterInfo(
-                targetTypeKey,
-                targetTypeSymbol.IsValueType,
-                formatterTypeFullName,
-                isAbstract,
-                ctorKind,
-                isTargetSupported));
+            var target = attributeClass.TypeArguments[0];
+            var formatter = attributeClass.TypeArguments[1];
+            var formatterNamedType = formatter as INamedTypeSymbol;
+            formatters ??= ImmutableArray.CreateBuilder<FormatterInfo>();
+            formatters.Add(new FormatterInfo(
+                TypeKey.FromFormatterSymbol(target),
+                target.IsValueType,
+                TypeKey.FromFormatterSymbol(formatter),
+                formatterNamedType?.IsAbstract ?? false,
+                formatterNamedType != null ? GetFormatterCtorKind(formatterNamedType, extendedActorSystemType) : FormatterCtorKind.None,
+                IsFormatterTarget(target),
+                IsFormatterTypeNameable(formatter, compilation, within) && IsFormatterTypeNameable(target, compilation, within),
+                isMessageDefault));
         }
 
-        return builder.ToImmutable();
+        return formatters?.ToImmutable() ?? ImmutableArray<FormatterInfo>.Empty;
+    }
+
+    /// <summary>
+    /// Appends the built-in <c>SourceRefFormatter&lt;T&gt;</c>/<c>SinkRefFormatter&lt;T&gt;</c> for every closed
+    /// <c>ISourceRef&lt;T&gt;</c>/<c>ISinkRef&lt;T&gt;</c> the message's fields mention (directly, or as a collection
+    /// element, dictionary key or value, or option/nullable position), exactly as if the message carried the matching
+    /// <c>[AkkaMessageFormatter]</c>. They go after the declared message formatters, so a declared formatter for the same
+    /// target wins; a serializer-level registration wins over both (see <see cref="FindFormatter"/>).
+    /// </summary>
+    private static ImmutableArray<FormatterInfo> AddBuiltInStreamRefFormatters(
+        ImmutableArray<FormatterInfo> declared,
+        List<ISymbol> fieldSymbols,
+        KnownTypes knownTypes,
+        Compilation compilation)
+    {
+        if (knownTypes.SourceRefOfT == null && knownTypes.SinkRefOfT == null)
+            return declared;
+
+        ImmutableArray<FormatterInfo>.Builder? builtIn = null;
+        HashSet<TypeKey>? seen = null;
+        foreach (var member in fieldSymbols)
+            CollectBuiltInStreamRefFormatters(GetMemberType(member), knownTypes, compilation, declared, ref seen, ref builtIn);
+
+        if (builtIn == null)
+            return declared;
+
+        return declared.IsDefaultOrEmpty ? builtIn.ToImmutable() : declared.AddRange(builtIn);
+    }
+
+    private static void CollectBuiltInStreamRefFormatters(
+        ITypeSymbol type,
+        KnownTypes knownTypes,
+        Compilation compilation,
+        ImmutableArray<FormatterInfo> declared,
+        ref HashSet<TypeKey>? seen,
+        ref ImmutableArray<FormatterInfo>.Builder? builtIn)
+    {
+        if (type is IArrayTypeSymbol array)
+        {
+            CollectBuiltInStreamRefFormatters(array.ElementType, knownTypes, compilation, declared, ref seen, ref builtIn);
+            return;
+        }
+
+        if (type is not INamedTypeSymbol { IsGenericType: true } named)
+            return;
+
+        var definition = named.OriginalDefinition;
+        var formatterDefinition = SymbolEqualityComparer.Default.Equals(definition, knownTypes.SourceRefOfT)
+            ? knownTypes.SourceRefFormatterOfT
+            : SymbolEqualityComparer.Default.Equals(definition, knownTypes.SinkRefOfT)
+                ? knownTypes.SinkRefFormatterOfT
+                : null;
+
+        if (formatterDefinition != null)
+        {
+            if (!IsFormatterTarget(named))
+                return;
+
+            var targetKey = TypeKey.FromFormatterSymbol(named);
+            if (seen == null)
+            {
+                seen = new HashSet<TypeKey>();
+                if (!declared.IsDefaultOrEmpty)
+                    seen.UnionWith(declared.Select(f => f.TargetTypeKey));
+            }
+
+            if (!seen.Add(targetKey))
+                return;
+
+            var formatter = formatterDefinition.Construct(named.TypeArguments[0]);
+            builtIn ??= ImmutableArray.CreateBuilder<FormatterInfo>();
+            builtIn.Add(new FormatterInfo(
+                targetKey,
+                isTargetValueType: false,
+                TypeKey.FromFormatterSymbol(formatter),
+                formatter.IsAbstract,
+                GetFormatterCtorKind(formatter, knownTypes.ExtendedActorSystem),
+                isTargetSupported: true,
+                IsFormatterTypeNameable(formatter, compilation, compilation.Assembly) && IsFormatterTypeNameable(named, compilation, compilation.Assembly),
+                isMessageDefault: true));
+            return;
+        }
+
+        foreach (var argument in named.TypeArguments)
+            CollectBuiltInStreamRefFormatters(argument, knownTypes, compilation, declared, ref seen, ref builtIn);
+    }
+
+    private static bool IsFormatterTarget(ITypeSymbol type) =>
+        type is INamedTypeSymbol { TypeKind: not TypeKind.Error, IsUnboundGenericType: false } named
+        && !IsNullableValueType(named)
+        && (!named.IsGenericType || IsFullyClosed(named));
+
+    private static bool IsFormatterTypeNameable(ITypeSymbol type, Compilation compilation, ISymbol within)
+    {
+        if (type is IArrayTypeSymbol array)
+            return IsFormatterTypeNameable(array.ElementType, compilation, within);
+
+        if (type is not INamedTypeSymbol { IsFileLocal: false } named || !compilation.IsSymbolAccessibleWithin(named, within))
+            return false;
+
+        // Emission uses a global-qualified name. An extern-alias-only or ambiguous type cannot be
+        // named that way, even when the original attribute was able to use it.
+        var definition = named.OriginalDefinition;
+        var metadataName = TypeKey.FromSymbol(definition, includeDisplayName: false).MetadataName;
+        if (!SymbolEqualityComparer.Default.Equals(definition, compilation.GetTypeByMetadataName(metadataName)))
+            return false;
+
+        return (named.ContainingType == null || IsFormatterTypeNameable(named.ContainingType, compilation, within))
+            && named.TypeArguments.All(argument => IsFormatterTypeNameable(argument, compilation, within));
     }
 
     private static FormatterCtorKind GetFormatterCtorKind(INamedTypeSymbol formatterType, INamedTypeSymbol? extendedActorSystemType)
@@ -689,7 +842,7 @@ public sealed partial class AkkaSerializerGenerator
             AddLocationEntry(declarationLocations, new LocationKey(definitionKey, string.Empty), FirstLocationOrNull(symbol.Locations));
             var declarationDiagnostics = IsDeclaredAsUnion(symbol)
                 ? ImmutableArray<DiagnosticSpec>.Empty
-                : ExtractDeclarationDiagnostics(symbol, definitionKey, allowEmpty, knownTypes, declarationLocations);
+                : ExtractDeclarationDiagnostics(symbol, definitionKey, allowEmpty, knownTypes, compilation, declarationLocations);
             return new ExtractedMessage(definitionInfo, new LocationBag(declarationLocations.ToImmutable()), declarationDiagnostics);
         }
 
@@ -709,41 +862,127 @@ public sealed partial class AkkaSerializerGenerator
     }
 
     private static ImmutableArray<DiagnosticSpec> ExtractDeclarationDiagnostics(
-        INamedTypeSymbol symbol, TypeKey key, bool allowEmpty, KnownTypes knownTypes,
+        INamedTypeSymbol symbol, TypeKey key, bool allowEmpty, KnownTypes knownTypes, Compilation compilation,
         ImmutableArray<LocationEntry>.Builder locations)
     {
         var diagnostics = ImmutableArray.CreateBuilder<DiagnosticSpec>();
         var indices = new List<int>();
         var invalidFields = ImmutableArray.CreateBuilder<InvalidFieldInfo>();
-        foreach (var property in symbol.GetMembers().OfType<IPropertySymbol>())
+        var inheritedMembers = new List<ISymbol>();
+        foreach (var member in GetFieldCandidateMembers(symbol, knownTypes))
         {
-            var attribute = property.GetAttributes().FirstOrDefault(attr =>
-                SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.FieldAttribute));
+            var attribute = GetFieldAttribute(member, knownTypes, out var annotated);
             if (attribute == null)
             {
-                AddOmittedPropertyDiagnostic(property, key, locations, diagnostics);
+                // Only members the type itself declares warn when unannotated (AKKASG046).
+                if (!IsInheritedMember(member, symbol))
+                    AddOmittedMemberDiagnostic(member, key, locations, diagnostics);
+                AddHidesAnnotatedMemberDiagnostic(member, symbol, key, knownTypes, locations, diagnostics);
                 continue;
             }
             if (attribute.ConstructorArguments.Length != 1)
                 continue;
 
-            AddLocationEntry(locations, new LocationKey(key, property.Name), FirstLocationOrNull(property.Locations));
-            var invalidReason = GetInvalidFieldReason(property);
+            var name = GetMemberName(member);
+            AddLocationEntry(locations, new LocationKey(key, name), GetMemberReportLocation(member, symbol));
+            AddRedeclaredAnnotatedDiagnostic(member, key, knownTypes, diagnostics);
+            var invalidReason = GetInvalidFieldReason(member, compilation);
             if (invalidReason.Length > 0)
-                invalidFields.Add(new InvalidFieldInfo(property.Name, invalidReason));
+                invalidFields.Add(new InvalidFieldInfo(name, invalidReason));
             else
+            {
                 indices.Add((int)attribute.ConstructorArguments[0].Value!);
+                if (IsInheritedMember(annotated!, symbol))
+                    inheritedMembers.Add(annotated!);
+            }
         }
 
+        AddInheritedMembersDiagnostic(inheritedMembers, key, diagnostics);
         diagnostics.AddRange(ValidateMessageShape(key, new LocationKey(key, string.Empty), indices, allowEmpty,
             DescribeInaccessibleDeclaration(symbol), invalidFields.ToImmutable()));
         return diagnostics.ToImmutable();
     }
 
-    private static void AddOmittedPropertyDiagnostic(
-        IPropertySymbol property, TypeKey key, ImmutableArray<LocationEntry>.Builder locations,
+    /// <summary>
+    /// AKKASG055: <paramref name="member"/> carries its own <c>[AkkaField]</c> and re-declares a
+    /// member of a base type that is annotated too.
+    /// </summary>
+    private static void AddRedeclaredAnnotatedDiagnostic(
+        ISymbol member, TypeKey key, KnownTypes knownTypes, ImmutableArray<DiagnosticSpec>.Builder diagnostics)
+    {
+        if (FindFieldAttribute(member, knownTypes) == null || FindAnnotatedHiddenMember(member, knownTypes) is not { } hiddenMember)
+            return;
+
+        diagnostics.Add(new DiagnosticSpec(DiagnosticKey.RedeclaredAnnotatedMember,
+            new LocationKey(key, GetMemberName(member)), GetMemberName(member), ToDisplayName(key.DisplayName),
+            hiddenMember.ContainingType.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)));
+    }
+
+    /// <summary>
+    /// AKKASG057: an unannotated <c>new</c> member hides an annotated base member of the same name, so
+    /// the base member (and its data) silently drops out of the message.
+    /// </summary>
+    private static void AddHidesAnnotatedMemberDiagnostic(
+        ISymbol member, INamedTypeSymbol type, TypeKey key, KnownTypes knownTypes,
+        ImmutableArray<LocationEntry>.Builder locations, ImmutableArray<DiagnosticSpec>.Builder diagnostics)
+    {
+        if (member.IsOverride || member is IPropertySymbol { IsIndexer: true }
+            || FindAnnotatedHiddenMember(member, knownTypes) is not { } hiddenMember)
+            return;
+
+        var name = GetMemberName(member);
+        AddLocationEntry(locations, new LocationKey(key, name), GetMemberReportLocation(member, type));
+        diagnostics.Add(new DiagnosticSpec(DiagnosticKey.HidesAnnotatedMember, new LocationKey(key, name),
+            name, ToDisplayName(key.DisplayName), hiddenMember.ContainingType.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)));
+    }
+
+    /// <summary>
+    /// TEMPORARY (remove before the 1.6 release candidate): one AKKASG056 for the derived type,
+    /// listing every inherited <c>[AkkaField]</c> member now serialized, grouped by declaring type.
+    /// Reported at the type's declaration.
+    /// </summary>
+    private static void AddInheritedMembersDiagnostic(
+        List<ISymbol> inheritedMembers, TypeKey key, ImmutableArray<DiagnosticSpec>.Builder diagnostics)
+    {
+        if (inheritedMembers.Count == 0)
+            return;
+
+        var groups = new List<(string Type, List<string> Names)>();
+        foreach (var member in inheritedMembers)
+        {
+            var declaringType = member.ContainingType.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
+            var group = groups.FindIndex(g => g.Type == declaringType);
+            if (group < 0)
+            {
+                groups.Add((declaringType, new List<string> { member.Name }));
+            }
+            else
+            {
+                groups[group].Names.Add(member.Name);
+            }
+        }
+
+        var summary = string.Join("; ", groups.Select(g => g.Type + ": " + string.Join(", ", g.Names)));
+        diagnostics.Add(new DiagnosticSpec(DiagnosticKey.InheritedFieldMembersSerialized,
+            new LocationKey(key, string.Empty), ToDisplayName(key.DisplayName), summary));
+    }
+
+    private static void AddOmittedMemberDiagnostic(
+        ISymbol member, TypeKey key, ImmutableArray<LocationEntry>.Builder locations,
         ImmutableArray<DiagnosticSpec>.Builder diagnostics)
     {
+        if (member is IFieldSymbol field)
+        {
+            // A public instance field is stored state exactly like an auto-property.
+            if (field.IsStatic || field.DeclaredAccessibility != Accessibility.Public)
+                return;
+            var fieldAt = new LocationKey(key, field.Name);
+            AddLocationEntry(locations, fieldAt, FirstLocationOrNull(field.Locations));
+            diagnostics.Add(new DiagnosticSpec(DiagnosticKey.PropertyNotSerialized, fieldAt, field.Name, ToDisplayName(key.DisplayName)));
+            return;
+        }
+
+        var property = (IPropertySymbol)member;
         if (property.IsStatic || property.IsIndexer || property.IsAbstract || property.GetMethod?.IsExtern == true
             || property.DeclaredAccessibility != Accessibility.Public)
             return;
@@ -763,11 +1002,223 @@ public sealed partial class AkkaSerializerGenerator
         diagnostics.Add(new DiagnosticSpec(DiagnosticKey.PropertyNotSerialized, at, property.Name, ToDisplayName(key.DisplayName)));
     }
 
-    private static string GetInvalidFieldReason(IPropertySymbol property)
+    /// <summary>
+    /// The members that can carry <c>[AkkaField]</c>: every property and every explicitly declared
+    /// field. A property's compiler-generated backing field is skipped unless it carries
+    /// <c>[AkkaField]</c> itself (<c>[field: AkkaField]</c>), so AKKASG028 can report it. For a class
+    /// the walk continues up the base chain (stopping at <c>object</c>), most-derived declaration
+    /// first, so state kept in a base class -- including one from a referenced assembly -- is part
+    /// of the derived message. A base member whose name a more-derived type re-declares (<c>new</c>
+    /// or <c>override</c>) is hidden and not yielded; the re-declaring member stands in for it (see
+    /// <see cref="GetFieldAttribute"/>). A struct has no base chain to walk.
+    /// </summary>
+    private static IEnumerable<ISymbol> GetFieldCandidateMembers(INamedTypeSymbol type, KnownTypes knownTypes)
     {
+        HashSet<string>? hiddenNames = null;
+        var current = type;
+        while (current != null && current.SpecialType != SpecialType.System_Object)
+        {
+            var levelNames = current.BaseType != null && current.BaseType.SpecialType != SpecialType.System_Object
+                ? new List<string>()
+                : null;
+            foreach (var member in current.GetMembers())
+            {
+                if (!IsCandidateMember(member, knownTypes))
+                    continue;
+                if (member is IPropertySymbol { IsIndexer: true })
+                {
+                    yield return member;
+                    continue;
+                }
+                var name = GetMemberName(member);
+                if (hiddenNames != null && hiddenNames.Contains(name))
+                    continue;
+
+                levelNames?.Add(name);
+                yield return member;
+            }
+
+            if (type.TypeKind != TypeKind.Class || levelNames == null)
+                yield break;
+
+            hiddenNames ??= new HashSet<string>(StringComparer.Ordinal);
+            foreach (var name in levelNames)
+                hiddenNames.Add(name);
+            current = current.BaseType;
+        }
+    }
+
+    /// <summary>Whether <paramref name="member"/> is declared on a base type of <paramref name="type"/> rather than on <paramref name="type"/> itself.</summary>
+    private static bool IsInheritedMember(ISymbol member, INamedTypeSymbol type)
+        => !SymbolEqualityComparer.Default.Equals(member.ContainingType.OriginalDefinition, type.OriginalDefinition);
+
+    /// <summary>
+    /// The <c>[AkkaField]</c> applied to <paramref name="member"/>. An <c>override</c> property that
+    /// carries none inherits the annotation of the virtual member it overrides (the getter is
+    /// dispatched virtually, so the base annotation describes the same value).
+    /// <paramref name="annotated"/> is the symbol that carries the attribute: <paramref name="member"/>
+    /// itself, or the base member an override borrowed it from (so it counts as inherited for AKKASG056).
+    /// </summary>
+    private static AttributeData? GetFieldAttribute(ISymbol member, KnownTypes knownTypes, out ISymbol? annotated)
+    {
+        annotated = member;
+        var attribute = FindFieldAttribute(member, knownTypes);
+        if (attribute != null)
+            return attribute;
+        for (var overridden = (member as IPropertySymbol)?.OverriddenProperty; overridden != null; overridden = overridden.OverriddenProperty)
+        {
+            attribute = FindFieldAttribute(overridden, knownTypes);
+            if (attribute != null)
+            {
+                annotated = overridden;
+                return attribute;
+            }
+        }
+
+        annotated = null;
+        return null;
+    }
+
+    private static AttributeData? FindFieldAttribute(ISymbol member, KnownTypes knownTypes)
+    {
+        foreach (var attribute in member.GetAttributes())
+        {
+            if (SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, knownTypes.FieldAttribute))
+                return attribute;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// A same-named member declared on a base type of <paramref name="member"/>'s own type that also
+    /// carries <c>[AkkaField]</c>, or null. A member that re-declares an annotated base member
+    /// (<c>new</c> or <c>override</c>) and annotates itself is ambiguous: two indices would claim
+    /// one name.
+    /// </summary>
+    private static ISymbol? FindAnnotatedHiddenMember(ISymbol member, KnownTypes knownTypes)
+    {
+        for (var baseType = member.ContainingType.BaseType;
+             baseType != null && baseType.SpecialType != SpecialType.System_Object;
+             baseType = baseType.BaseType)
+        {
+            foreach (var candidate in baseType.GetMembers(GetMemberName(member)))
+            {
+                if (IsCandidateMember(candidate, knownTypes) && FindFieldAttribute(candidate, knownTypes) != null)
+                    return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The location a member diagnostic is reported at. A member declared in source reports at its own
+    /// declaration (a base member in this compilation included); a member from a referenced assembly
+    /// has no source location, so it reports at the derived type's declaration.
+    /// </summary>
+    private static Location? GetMemberReportLocation(ISymbol member, INamedTypeSymbol type)
+    {
+        var location = FirstLocationOrNull(GetMemberLocations(member));
+        return location is { SourceTree: not null } ? location : FirstLocationOrNull(type.Locations);
+    }
+
+    private static bool IsCandidateMember(ISymbol member, KnownTypes knownTypes)
+    {
+        if (member is IPropertySymbol)
+            return true;
+        if (member is not IFieldSymbol field)
+            return false;
+        return field.AssociatedSymbol != null
+            ? field.GetAttributes().Any(attr => SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.FieldAttribute))
+            : !field.IsImplicitlyDeclared;
+    }
+
+    private static string GetMemberName(ISymbol member)
+        => member is IFieldSymbol { AssociatedSymbol: { } associated } ? associated.Name : member.Name;
+
+    private static ImmutableArray<Location> GetMemberLocations(ISymbol member)
+        => member is IFieldSymbol { AssociatedSymbol: { } associated } ? associated.Locations : member.Locations;
+
+    private static ITypeSymbol GetMemberType(ISymbol member)
+        => member is IFieldSymbol field ? field.Type : ((IPropertySymbol)member).Type;
+
+    private static readonly SymbolDisplayFormat AnnotatedTypeFormat = SymbolDisplayFormat.FullyQualifiedFormat
+        .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+
+    private static readonly SymbolDisplayFormat UnqualifiedGenericsFormat = SymbolDisplayFormat.FullyQualifiedFormat
+        .WithGenericsOptions(SymbolDisplayGenericsOptions.None);
+
+    /// <summary>
+    /// A field's or collection element's type as written in source, keeping nullable annotations on NESTED type arguments
+    /// (<c>List&lt;string?&gt;</c>) so a read local passed to the constructor matches its parameter
+    /// (CS8620 otherwise). The top level carries no <c>?</c> (emission adds it where the field is
+    /// nullable, and it must not be doubled), and neither does a dictionary KEY at any depth:
+    /// <c>Dictionary&lt;string?, T&gt;</c> breaks TKey's notnull constraint (CS8714).
+    /// </summary>
+    private static string GetAnnotatedTypeName(ITypeSymbol type) => RenderAnnotated(type, annotate: false);
+
+    private static string RenderAnnotated(ITypeSymbol type, bool annotate)
+    {
+        var suffix = annotate && type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated ? "?" : string.Empty;
+        switch (type)
+        {
+            case IArrayTypeSymbol { Rank: 1 } array:
+                return RenderAnnotated(array.ElementType, annotate: true) + "[]" + suffix;
+            case INamedTypeSymbol { IsGenericType: true, IsTupleType: false } named
+                when named.ContainingType is null || !named.ContainingType.IsGenericType:
+            {
+                if (named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+                    return RenderAnnotated(named.TypeArguments[0], annotate: true) + "?";
+
+                // The first argument of a two-argument *Dictionary is the key.
+                var hasKey = named.TypeArguments.Length == 2 && named.Name.EndsWith("Dictionary", StringComparison.Ordinal);
+                var arguments = new string[named.TypeArguments.Length];
+                for (var i = 0; i < arguments.Length; i++)
+                    arguments[i] = RenderAnnotated(named.TypeArguments[i], annotate: !(hasKey && i == 0));
+
+                return named.ToDisplayString(UnqualifiedGenericsFormat) + "<" + string.Join(", ", arguments) + ">" + suffix;
+            }
+            default:
+                return type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + suffix;
+        }
+    }
+
+    /// <summary>
+    /// <see cref="GetAnnotatedTypeName"/>, except for a union or an included closed generic: those are
+    /// identified by (and share generated helpers under) their unannotated name, so
+    /// <c>IEvt&lt;string?&gt;</c> and <c>IEvt&lt;string&gt;</c> stay one helper. Their nullable type
+    /// arguments live on <see cref="TypeMapping.AnnotatedTypeName"/> instead, and the emitter bridges to the
+    /// shared helper with a null-forgiving <c>!</c> (no duplicate helpers).
+    /// </summary>
+    private static string GetMappedTypeName(ITypeSymbol type, TypeMapping mapping)
+        => mapping.Kind == FieldKind.Union || (mapping.Kind == FieldKind.Object && mapping.IsGenericConstruction)
+            ? type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+            : GetAnnotatedTypeName(type);
+
+    // An option's own type is written out in full (Option<List<string?>>), with its top level kept.
+    private static string GetOptionTypeName(ITypeSymbol optionType) => RenderAnnotated(optionType, annotate: true);
+
+    private static NullableAnnotation GetMemberNullableAnnotation(ISymbol member)
+        => member is IFieldSymbol field ? field.NullableAnnotation : ((IPropertySymbol)member).NullableAnnotation;
+
+    private static string GetInvalidFieldReason(ISymbol member, Compilation? compilation)
+    {
+        if (member is IFieldSymbol field)
+        {
+            if (field.AssociatedSymbol != null)
+                return "has [AkkaField] on its compiler-generated backing field; use [property: AkkaField]";
+            if (field.IsStatic)
+                return "is static; [AkkaField] requires an instance property or field";
+            return IsMemberAccessibleFromGeneratedCode(field.DeclaredAccessibility, field, compilation)
+                ? string.Empty
+                : "is not accessible to the generated serializer";
+        }
+
+        var property = (IPropertySymbol)member;
         if (property.IsStatic)
-            return "is static; [AkkaField] requires an instance property";
-        return property.GetMethod == null || !IsAccessibleFromGeneratedCode(property.GetMethod.DeclaredAccessibility)
+            return "is static; [AkkaField] requires an instance property or field";
+        return property.GetMethod == null || !IsMemberAccessibleFromGeneratedCode(property.GetMethod.DeclaredAccessibility, property.GetMethod, compilation)
             ? "has no accessible getter"
             : string.Empty;
     }
@@ -860,6 +1311,8 @@ public sealed partial class AkkaSerializerGenerator
         ImmutableArray<LocationEntry>.Builder? locationEntries = null,
         ImmutableArray<DiagnosticSpec>.Builder? declarationDiagnostics = null)
     {
+        var formatters = ExtractFormatters(symbol, knownTypes.MessageFormatterAttribute,
+            knownTypes.ExtendedActorSystem, compilation, isMessageDefault: true);
         if (IsDeclaredAsUnion(symbol))
         {
             var unionField = new FieldInfo(0, string.Empty, key.DisplayName ?? string.Empty,
@@ -869,20 +1322,23 @@ public sealed partial class AkkaSerializerGenerator
                 GetProtocolNames(symbol), allowEmpty: true, invalidFields: ImmutableArray<InvalidFieldInfo>.Empty,
                 constructionPlan: ConstructionPlan.Empty, definitionFullName: definitionFullName,
                 isSealed: true, isValueType: true, foreignAssemblyName: GetForeignAssemblyName(symbol, knownTypes),
-                inaccessibleReason: DescribeInaccessibleDeclaration(symbol));
+                inaccessibleReason: DescribeInaccessibleDeclaration(symbol), formatters: formatters);
         }
 
         var fields = new List<FieldInfo>();
-        var fieldSymbols = new List<IPropertySymbol>();
+        var fieldSymbols = new List<ISymbol>();
         var invalidFields = ImmutableArray.CreateBuilder<InvalidFieldInfo>();
-        foreach (var member in symbol.GetMembers().OfType<IPropertySymbol>())
+        var inheritedMembers = new List<ISymbol>();
+        foreach (var member in GetFieldCandidateMembers(symbol, knownTypes))
         {
-            var fieldAttribute = member.GetAttributes()
-                .FirstOrDefault(attr => SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.FieldAttribute));
+            var fieldAttribute = GetFieldAttribute(member, knownTypes, out var annotated);
             if (fieldAttribute == null)
             {
+                // AKKASG046 covers only what the type itself declares; a base member is its own type's business.
+                if (!IsInheritedMember(member, symbol) && locationEntries != null && declarationDiagnostics != null)
+                    AddOmittedMemberDiagnostic(member, key, locationEntries, declarationDiagnostics);
                 if (locationEntries != null && declarationDiagnostics != null)
-                    AddOmittedPropertyDiagnostic(member, key, locationEntries, declarationDiagnostics);
+                    AddHidesAnnotatedMemberDiagnostic(member, symbol, key, knownTypes, locationEntries, declarationDiagnostics);
                 continue;
             }
             if (fieldAttribute.ConstructorArguments.Length != 1)
@@ -894,27 +1350,48 @@ public sealed partial class AkkaSerializerGenerator
             // static/getter checks below can still reject it), so AKKASG028 always finds its site.
             // For a closed generic construction's SUBSTITUTED member, Locations still resolves back
             // to the GENERIC DEFINITION's own declared property -- the right site, since the
-            // construction itself has no separate syntax.
+            // construction itself has no separate syntax. An inherited member from a referenced
+            // assembly has no source site, so it reports at the derived type.
             if (locationEntries != null)
-                AddLocationEntry(locationEntries, new LocationKey(key, member.Name), FirstLocationOrNull(member.Locations));
+                AddLocationEntry(locationEntries, new LocationKey(key, GetMemberName(member)), GetMemberReportLocation(member, symbol));
+
+            // Re-declaring (new/override) a member that is itself annotated is ambiguous: report it
+            // and carry on with the most-derived declaration.
+            if (declarationDiagnostics != null)
+                AddRedeclaredAnnotatedDiagnostic(member, key, knownTypes, declarationDiagnostics);
 
             // A static or getter-inaccessible [AkkaField] property can never be read by the
             // generated Write path (`message.Property`) -- record it as invalid (AKKASG028) instead
             // of emitting uncompilable code, and exclude it from both ordinary field extraction and
             // constructor selection below.
-            var invalidReason = GetInvalidFieldReason(member);
+            var invalidReason = GetInvalidFieldReason(member, compilation);
             if (invalidReason.Length > 0)
             {
-                invalidFields.Add(new InvalidFieldInfo(member.Name, invalidReason));
+                invalidFields.Add(new InvalidFieldInfo(GetMemberName(member), invalidReason));
                 continue;
             }
 
+            if (declarationDiagnostics != null && IsInheritedMember(annotated!, symbol))
+                inheritedMembers.Add(annotated!);
+
             var index = (int)fieldAttribute.ConstructorArguments[0].Value!;
-            var isNullable = member.NullableAnnotation == NullableAnnotation.Annotated || IsNullableValueType(member.Type);
+            var memberType = GetMemberType(member);
+            // Akka.Util.Option<T> is written exactly as an optional T (None is nil, Some(v) is what a
+            // non-nullable T field writes), so everything below maps the INNER type; the field carries
+            // the option type separately (FieldInfo.OptionTypeFullName). An option whose inner type
+            // cannot be an optional value (Option<Option<T>>, Option<T?>, Option<object>) is not
+            // unwrapped and falls through as an unsupported generic type (AKKASG003).
+            var optionInner = TryGetOptionInnerType(memberType, knownTypes);
+            var fieldType = optionInner ?? memberType;
+            // An unconstrained `T? One` closed over a value type (Box<int>) is plain int, not Nullable<int>:
+            // its annotation stays Annotated but only a reference type can honor it.
+            var isNullable = optionInner != null
+                || (GetMemberNullableAnnotation(member) == NullableAnnotation.Annotated && !memberType.IsValueType)
+                || IsNullableValueType(memberType);
             // A property whose static type is `object` (nullable or not), after generic
             // substitution, is always the envelope-payload boundary: the type alone carries that
             // meaning, with no attribute involved.
-            var isEnvelopePayload = member.Type.SpecialType == SpecialType.System_Object;
+            var isEnvelopePayload = fieldType.SpecialType == SpecialType.System_Object;
             // Precedence: an `object`-typed field is always the envelope boundary (matching its
             // documented precedence over formatter registrations). A C# 15 union field (TUnion or
             // Nullable<TUnion>) is a union whose cases are the union's own; a Union mapping with
@@ -928,29 +1405,46 @@ public sealed partial class AkkaSerializerGenerator
             {
                 mapping = new TypeMapping(FieldKind.EnvelopePayload);
             }
-            else if (TryGetCSharpUnionType(member.Type, knownTypes) is { } csharpUnionType)
+            else if (TryGetCSharpUnionType(fieldType, knownTypes) is { } csharpUnionType)
             {
                 unionMembers = ExtractCSharpUnionCases(csharpUnionType, knownTypes);
-                mapping = new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(csharpUnionType), isValueType: true);
+                mapping = WithFormatterTarget(new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(csharpUnionType), isValueType: true), csharpUnionType);
             }
             else
             {
-                mapping = MapType(member.Type, knownTypes);
-                if (member.Type is INamedTypeSymbol namedFieldType && IsInferredUnionBase(namedFieldType, mapping, knownTypes))
-                    mapping = new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(namedFieldType));
+                mapping = MapType(fieldType, knownTypes);
+                if (fieldType is INamedTypeSymbol namedFieldType && IsInferredUnionBase(namedFieldType, mapping, knownTypes))
+                    mapping = new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(namedFieldType), formatterTarget: mapping.FormatterTarget);
+
+                // A union or included generic is named by its unannotated identity (GetMappedTypeName); keep
+                // the annotated text so the call sites can bridge to it.
+                if (mapping.Kind == FieldKind.Union || (mapping.Kind == FieldKind.Object && mapping.IsGenericConstruction))
+                    mapping = mapping.WithAnnotatedTypeName(BridgeName(GetAnnotatedTypeName(fieldType), fieldType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
             }
 
             fields.Add(new FieldInfo(
                 index,
                 member.Name,
-                member.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                GetMappedTypeName(fieldType, mapping),
                 mapping,
                 isNullable,
-                unionMembers: unionMembers));
+                unionMembers: unionMembers,
+                optionTypeFullName: optionInner != null ? GetOptionTypeName(memberType) : string.Empty,
+                rejectsNull: optionInner == null
+                    && memberType.IsReferenceType
+                    && memberType.TypeKind != TypeKind.TypeParameter
+                    // A closed generic's substituted member (Wrapper<string>.Payload) is declared as T, whose
+                    // nullability the closing cannot express, so it is exempt like the open definition.
+                    && GetMemberType(member.OriginalDefinition).TypeKind != TypeKind.TypeParameter
+                    && GetMemberNullableAnnotation(member) == NullableAnnotation.NotAnnotated));
             fieldSymbols.Add(member);
         }
 
+        if (declarationDiagnostics != null)
+            AddInheritedMembersDiagnostic(inheritedMembers, key, declarationDiagnostics);
+
         var constructionPlan = SelectConstructor(symbol, fields, fieldSymbols, compilation);
+        formatters = AddBuiltInStreamRefFormatters(formatters, fieldSymbols, knownTypes, compilation);
 
         return new MessageInfo(
             symbol.Name,
@@ -968,7 +1462,7 @@ public sealed partial class AkkaSerializerGenerator
             isValueType: symbol.IsValueType,
             foreignAssemblyName: GetForeignAssemblyName(symbol, knownTypes),
             baseTypeNames: GetBaseTypeNames(symbol),
-            inaccessibleReason: DescribeInaccessibleDeclaration(symbol));
+            inaccessibleReason: DescribeInaccessibleDeclaration(symbol), formatters: formatters);
     }
 
     /// <summary>
@@ -1028,6 +1522,24 @@ public sealed partial class AkkaSerializerGenerator
     }
 
     /// <summary>
+    /// <see cref="IsAccessibleFromGeneratedCode(Accessibility)"/>, additionally requiring that an
+    /// internal (or protected internal) member declared in ANOTHER assembly -- an inherited base member
+    /// -- is one that assembly shares with this compilation via <c>[InternalsVisibleTo]</c>.
+    /// </summary>
+    private static bool IsMemberAccessibleFromGeneratedCode(Accessibility accessibility, ISymbol member, Compilation? compilation)
+    {
+        if (!IsAccessibleFromGeneratedCode(accessibility))
+            return false;
+        if (accessibility == Accessibility.Public || compilation == null)
+            return true;
+
+        var owner = member.ContainingAssembly;
+        return owner == null
+            || SymbolEqualityComparer.Default.Equals(owner, compilation.Assembly)
+            || owner.GivesAccessTo(compilation.Assembly);
+    }
+
+    /// <summary>
     /// Selects the constructor used to reconstruct <paramref name="symbol"/> on deserialize and
     /// plans how each valid [AkkaField] property is supplied: as a NAMED constructor argument (when
     /// it maps to a parameter of the chosen constructor) or as an object-initializer assignment
@@ -1038,9 +1550,21 @@ public sealed partial class AkkaSerializerGenerator
     private static ConstructionPlan SelectConstructor(
         INamedTypeSymbol symbol,
         IReadOnlyList<FieldInfo> fields,
-        IReadOnlyList<IPropertySymbol> fieldSymbols,
+        IReadOnlyList<ISymbol> fieldSymbols,
         Compilation compilation)
     {
+        // A message with no fields that exposes a usable static Instance is never constructed: the
+        // read path returns the shared instance, so a private constructor is fine.
+        if (fields.Count == 0 && FindSharedInstanceName(symbol, compilation) is { Length: > 0 } sharedInstanceName)
+        {
+            return new ConstructionPlan(
+                ImmutableArray<ConstructorArgumentPlan>.Empty,
+                ImmutableArray<string>.Empty,
+                ImmutableArray<string>.Empty,
+                ImmutableArray<string>.Empty,
+                sharedInstanceName);
+        }
+
         var candidates = new List<(IMethodSymbol Ctor, ImmutableArray<ConstructorArgumentPlan> Arguments, ImmutableArray<string> UncoveredDefaulted, int DeclarationOrder)>();
         var declarationOrder = 0;
         foreach (var ctor in symbol.InstanceConstructors)
@@ -1057,7 +1581,10 @@ public sealed partial class AkkaSerializerGenerator
                 var matchIndex = MatchParameterToFieldIndex(parameter, fields, fieldSymbols, compilation);
                 if (matchIndex >= 0)
                 {
-                    argumentsBuilder.Add(new ConstructorArgumentPlan(parameter.Name, fields[matchIndex].Name));
+                    argumentsBuilder.Add(new ConstructorArgumentPlan(
+                        parameter.Name,
+                        fields[matchIndex].Name,
+                        TryGetDefaultLiteral(parameter, fields[matchIndex], fieldSymbols[matchIndex])));
                     continue;
                 }
 
@@ -1086,7 +1613,7 @@ public sealed partial class AkkaSerializerGenerator
                 ImmutableArray<ConstructorArgumentPlan>.Empty,
                 ImmutableArray<string>.Empty,
                 ImmutableArray<string>.Empty,
-                ImmutableArray.Create("no accessible constructor maps every non-default parameter to an [AkkaField] property by name with an assignable type"));
+                ImmutableArray.Create("no accessible constructor maps every non-default parameter to an [AkkaField] property or field by name with an assignable type"));
         }
 
         // Most field-mapped parameters wins (fewer leftover properties needing initializer
@@ -1107,18 +1634,159 @@ public sealed partial class AkkaSerializerGenerator
             if (mappedFieldNames.Contains(field.Name))
                 continue;
 
-            var property = fieldSymbols[i];
-            var hasAccessibleSetter = property.SetMethod != null && IsAccessibleFromGeneratedCode(property.SetMethod.DeclaredAccessibility);
-            if (!hasAccessibleSetter)
+            if (fieldSymbols[i] is IFieldSymbol fieldMember)
             {
-                errors.Add($"property '{field.Name}' is not covered by the selected constructor and has no accessible 'set' or 'init' accessor");
-                continue;
+                // A mutable field is assigned in the object initializer; a readonly one can only be
+                // supplied through a constructor parameter.
+                if (fieldMember.IsReadOnly)
+                {
+                    errors.Add($"field '{field.Name}' is readonly and is not covered by the selected constructor");
+                    continue;
+                }
+            }
+            else
+            {
+                var property = (IPropertySymbol)fieldSymbols[i];
+                var hasAccessibleSetter = property.SetMethod != null && IsMemberAccessibleFromGeneratedCode(property.SetMethod.DeclaredAccessibility, property.SetMethod, compilation);
+                if (!hasAccessibleSetter)
+                {
+                    errors.Add($"property '{field.Name}' is not covered by the selected constructor and has no accessible 'set' or 'init' accessor");
+                    continue;
+                }
             }
 
             initializerFieldNames.Add(field.Name);
         }
 
         return new ConstructionPlan(chosen.Arguments, initializerFieldNames.ToImmutable(), chosen.UncoveredDefaulted, errors.ToImmutable());
+    }
+
+    /// <summary>
+    /// Finds the shared-instance convention member: a static field or static property named
+    /// <c>Instance</c>, declared on <paramref name="symbol"/> itself (a base type's member does not
+    /// count), whose type is exactly <paramref name="symbol"/>, that the generated serializer can
+    /// reach (<see cref="Compilation.IsSymbolAccessibleWithin(ISymbol, ISymbol, ITypeSymbol?)"/>
+    /// against the compilation's assembly, so a referenced-assembly type needs a public member or
+    /// <c>InternalsVisibleTo</c>) and, for a property, with an accessible getter. A shared instance
+    /// must not be replaceable: a field must be <c>readonly</c> and a property must have no setter or
+    /// init accessor the generated code can reach (a private setter is fine). A member annotated
+    /// nullable (<c>Ping? Instance</c>) is rejected because the generated <c>return</c> would warn
+    /// under <c>#nullable enable</c>, and an abstract <paramref name="symbol"/> never qualifies. Returns the member
+    /// name, or an empty string when there is none. Works the same for source and metadata symbols.
+    /// </summary>
+    private static string FindSharedInstanceName(INamedTypeSymbol symbol, Compilation compilation)
+    {
+        // An abstract type is never the thing a read returns, so it never takes the shortcut.
+        if (symbol.IsAbstract)
+            return string.Empty;
+
+        foreach (var member in symbol.GetMembers("Instance"))
+        {
+            if (!member.IsStatic || !compilation.IsSymbolAccessibleWithin(member, compilation.Assembly))
+                continue;
+
+            switch (member)
+            {
+                case IFieldSymbol field when !field.IsImplicitlyDeclared
+                                             && field.IsReadOnly
+                                             && field.NullableAnnotation != NullableAnnotation.Annotated
+                                             && SymbolEqualityComparer.Default.Equals(field.Type, symbol):
+                    return field.Name;
+                case IPropertySymbol property when property.Parameters.Length == 0
+                                                   && property.GetMethod != null
+                                                   && (property.SetMethod is null
+                                                       || !compilation.IsSymbolAccessibleWithin(property.SetMethod, compilation.Assembly))
+                                                   && property.NullableAnnotation != NullableAnnotation.Annotated
+                                                   && compilation.IsSymbolAccessibleWithin(property.GetMethod, compilation.Assembly)
+                                                   && SymbolEqualityComparer.Default.Equals(property.Type, symbol):
+                    return property.Name;
+            }
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary>
+    /// The C# literal for a constructor parameter's explicit default, or null when the parameter has
+    /// none or the default cannot be represented safely (the field then stays required). Only
+    /// defaults whose parameter type is the member's own type qualify, so the literal is valid for
+    /// the field's local. A <c>null</c> default is ignored: for a nullable field it is the missing-key
+    /// behavior already, and for a non-nullable field it would read null into it, so that field stays required.
+    /// </summary>
+    private static string? TryGetDefaultLiteral(IParameterSymbol parameter, FieldInfo field, ISymbol member)
+    {
+        if (!parameter.HasExplicitDefaultValue || field.IsOption)
+            return null;
+
+        if (!SymbolEqualityComparer.Default.Equals(parameter.Type, GetMemberType(member)))
+            return null;
+
+        var literal = FormatDefaultLiteral(parameter.ExplicitDefaultValue, parameter.Type);
+        if (literal is null || literal == "null" || (field.IsNullable && literal == "default"))
+            return null;
+
+        return literal;
+    }
+
+    private static string? FormatDefaultLiteral(object? value, ITypeSymbol type)
+    {
+        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
+        {
+            if (value is null)
+                return "null";
+
+            type = nullable.TypeArguments[0];
+        }
+
+        if (type.TypeKind == TypeKind.Enum)
+        {
+            var enumType = (INamedTypeSymbol)type;
+            var underlying = FormatDefaultLiteral(value, enumType.EnumUnderlyingType!);
+            return underlying is null || value is null
+                ? null
+                : "(" + enumType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + ")(" + underlying + ")";
+        }
+
+        if (value is null)
+        {
+            if (type.IsReferenceType)
+                return "null";
+
+            return type.TypeKind == TypeKind.TypeParameter || type.IsValueType ? "default" : null;
+        }
+
+        var invariant = System.Globalization.CultureInfo.InvariantCulture;
+        switch (value)
+        {
+            case bool b:
+                return b ? "true" : "false";
+            case string s:
+                return SymbolDisplay.FormatLiteral(s, quote: true);
+            case char c:
+                return SymbolDisplay.FormatLiteral(c, quote: true);
+            case sbyte or byte or short or ushort or int:
+                return Convert.ToString(value, invariant);
+            case uint u:
+                return u.ToString(invariant) + "U";
+            case long l:
+                return l.ToString(invariant) + "L";
+            case ulong ul:
+                return ul.ToString(invariant) + "UL";
+            case float f:
+                if (float.IsNaN(f)) return "global::System.Single.NaN";
+                if (float.IsPositiveInfinity(f)) return "global::System.Single.PositiveInfinity";
+                if (float.IsNegativeInfinity(f)) return "global::System.Single.NegativeInfinity";
+                return f.ToString("G9", invariant) + "F";
+            case double d:
+                if (double.IsNaN(d)) return "global::System.Double.NaN";
+                if (double.IsPositiveInfinity(d)) return "global::System.Double.PositiveInfinity";
+                if (double.IsNegativeInfinity(d)) return "global::System.Double.NegativeInfinity";
+                return d.ToString("G17", invariant) + "D";
+            case decimal m:
+                return m.ToString(invariant) + "M";
+            default:
+                return null;
+        }
     }
 
     /// <summary>
@@ -1131,13 +1799,13 @@ public sealed partial class AkkaSerializerGenerator
     private static int MatchParameterToFieldIndex(
         IParameterSymbol parameter,
         IReadOnlyList<FieldInfo> fields,
-        IReadOnlyList<IPropertySymbol> fieldSymbols,
+        IReadOnlyList<ISymbol> fieldSymbols,
         Compilation compilation)
     {
         for (var i = 0; i < fields.Count; i++)
         {
             if (string.Equals(fields[i].Name, parameter.Name, StringComparison.Ordinal))
-                return compilation.HasImplicitConversion(fieldSymbols[i].Type, parameter.Type) ? i : -1;
+                return compilation.HasImplicitConversion(GetMemberType(fieldSymbols[i]), parameter.Type) ? i : -1;
         }
 
         var matchIndex = -1;
@@ -1155,7 +1823,7 @@ public sealed partial class AkkaSerializerGenerator
         if (matchIndex < 0)
             return -1;
 
-        return compilation.HasImplicitConversion(fieldSymbols[matchIndex].Type, parameter.Type) ? matchIndex : -1;
+        return compilation.HasImplicitConversion(GetMemberType(fieldSymbols[matchIndex]), parameter.Type) ? matchIndex : -1;
     }
 
     /// <summary>
@@ -1340,29 +2008,18 @@ public sealed partial class AkkaSerializerGenerator
         if (TryGetNullableValueType(type, out var underlyingType))
             return MapType(underlyingType, knownTypes);
 
-        // Only attach the fallback underlying-type key for NON-GENERIC named types: stamping a key
-        // onto a generic field type (e.g. Result<int>) would let it match a formatter registered for
-        // a same-named non-generic type (Result) and emit ill-typed code -- TypeKey's metadata name
-        // carries the arity suffix, so this guard still matters even though the key is no longer a
-        // bare arity-less string. Generic field types keep a default (empty) key, can never match a
-        // formatter, and still fail with AKKASG003.
-        return WithFallbackKey(MapTypeCore(type, knownTypes), type);
+        return WithFormatterTarget(MapTypeCore(type, knownTypes), type);
     }
 
-    /// <summary>
-    /// Stamps a keyless mapping with the type's own <see cref="TypeKey"/> when the type is a plain,
-    /// non-generic named type, so a formatter registered for it can match (the formatter dictionary is
-    /// keyed by <see cref="TypeKey"/>). Shared by FIELD position (<see cref="MapType"/>) and collection
-    /// ELEMENT/KEY/VALUE position (<see cref="MapCollectionElement"/>), which is what makes formatter
-    /// resolution position-independent. A mapping that already names its type (Object, Enum, ...) keeps
-    /// the key it has; a generic or array type stays keyless and can never match a formatter.
-    /// </summary>
-    private static TypeMapping WithFallbackKey(TypeMapping mapping, ITypeSymbol type)
+    private static TypeMapping WithFormatterTarget(TypeMapping mapping, ITypeSymbol type)
     {
-        if (mapping.TypeFullName.Length == 0 && type is INamedTypeSymbol { IsGenericType: false } namedType)
-            return mapping.WithKey(TypeKey.FromSymbol(namedType));
+        if (type is not INamedTypeSymbol named || !IsFormatterTarget(named))
+            return mapping;
 
-        return mapping;
+        var key = mapping.TypeFullName.Length == 0 && !named.IsGenericType
+            ? TypeKey.FromSymbol(named)
+            : mapping.Key;
+        return mapping.WithFormatterTarget(key, TypeKey.FromFormatterSymbol(named, includeDisplayName: false, schemaKey: key));
     }
 
     private static TypeMapping MapTypeCore(ITypeSymbol type, KnownTypes knownTypes)
@@ -1452,7 +2109,7 @@ public sealed partial class AkkaSerializerGenerator
     }
 
     /// <summary>
-    /// Maps the ten natively-supported collection shapes to their collection <see cref="FieldKind"/>,
+    /// Maps the thirteen natively-supported collection shapes to their collection <see cref="FieldKind"/>,
     /// recursively mapping element/key/value types so collections compose. Single-type-argument shapes
     /// (<c>T[]</c>, <c>List&lt;T&gt;</c>, <c>IReadOnlyList&lt;T&gt;</c>, <c>IReadOnlyCollection&lt;T&gt;</c>,
     /// <c>ImmutableArray&lt;T&gt;</c>, <c>ImmutableList&lt;T&gt;</c>, <c>ImmutableHashSet&lt;T&gt;</c>) and
@@ -1547,6 +2204,18 @@ public sealed partial class AkkaSerializerGenerator
             return true;
         }
 
+        if (knownTypes.ImmutableListInterfaceOfT != null && SymbolEqualityComparer.Default.Equals(definition, knownTypes.ImmutableListInterfaceOfT))
+        {
+            kind = FieldKind.IImmutableList;
+            return true;
+        }
+
+        if (knownTypes.ImmutableSetInterfaceOfT != null && SymbolEqualityComparer.Default.Equals(definition, knownTypes.ImmutableSetInterfaceOfT))
+        {
+            kind = FieldKind.IImmutableSet;
+            return true;
+        }
+
         kind = default;
         return false;
     }
@@ -1569,6 +2238,12 @@ public sealed partial class AkkaSerializerGenerator
         if (knownTypes.ImmutableDictionaryOfKeyValue != null && SymbolEqualityComparer.Default.Equals(definition, knownTypes.ImmutableDictionaryOfKeyValue))
         {
             kind = FieldKind.ImmutableDictionary;
+            return true;
+        }
+
+        if (knownTypes.ImmutableDictionaryInterfaceOfKeyValue != null && SymbolEqualityComparer.Default.Equals(definition, knownTypes.ImmutableDictionaryInterfaceOfKeyValue))
+        {
+            kind = FieldKind.IImmutableDictionary;
             return true;
         }
 
@@ -1610,10 +2285,24 @@ public sealed partial class AkkaSerializerGenerator
     /// </summary>
     private static TypeMapping MapCollectionElement(ITypeSymbol type, KnownTypes knownTypes, bool isKeyPosition = false)
     {
-        var declaredTypeName = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        var declaredTypeName = GetAnnotatedTypeName(type);
+        var plainTypeName = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 
         if (TryGetNullableValueType(type, out var underlyingType))
-            return WithFallbackKey(MapTypeCore(underlyingType, knownTypes), underlyingType).AsCollectionElement(declaredTypeName, isNullable: true);
+        {
+            // A Nullable<TUnion> element: a C# 15 union struct that may be absent.
+            // A default(TUnion) element reads back as null: the nullable wrapper is the nil marker, as
+            // for a Nullable<TUnion> property.
+            TypeMapping? underlyingFallback = null;
+            if (!isKeyPosition && TryMapUnionElement(underlyingType, knownTypes, out underlyingFallback) is { } nullableUnion)
+                return nullableUnion.AsCollectionElement(plainTypeName, isNullable: true, BridgeName(declaredTypeName, plainTypeName));
+
+            var underlyingMapping = underlyingFallback ?? WithFormatterTarget(MapTypeCore(underlyingType, knownTypes), underlyingType);
+            var isGenericStruct = underlyingMapping.Kind == FieldKind.Object && underlyingMapping.IsGenericConstruction;
+            return underlyingMapping.AsCollectionElement(
+                isGenericStruct ? plainTypeName : declaredTypeName, isNullable: true,
+                isGenericStruct ? BridgeName(declaredTypeName, plainTypeName) : string.Empty);
+        }
 
         var isNullable = type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated;
 
@@ -1636,7 +2325,85 @@ public sealed partial class AkkaSerializerGenerator
                 : new TypeMapping(FieldKind.EnvelopePayload).AsCollectionElement(declaredTypeName, isNullable);
         }
 
-        return WithFallbackKey(MapTypeCore(type, knownTypes), type).AsCollectionElement(declaredTypeName, isNullable);
+        // An interface, abstract class, or closed hierarchy base, or a C# 15 union struct, in an element or
+        // dictionary VALUE position is a union exactly as it is at property position: each element is
+        // written as the same {1: manifest, 2: payload} map. A dictionary KEY is never a union: it
+        // stays Unsupported (AKKASG003), since a key needs stable equality and cannot be a dispatch
+        // over runtime types.
+        // The element is mapped once: the union check reuses the fallback mapping it needs anyway, so
+        // a nested collection does not re-map its leaf at every level.
+        TypeMapping? fallback = null;
+        if (!isKeyPosition && TryMapUnionElement(type, knownTypes, out fallback) is { } union)
+            return union.AsCollectionElement(plainTypeName, isNullable, BridgeName(declaredTypeName, plainTypeName));
+
+        fallback ??= WithFormatterTarget(MapTypeCore(type, knownTypes), type);
+        var isGenericConstruction = fallback.Value.Kind == FieldKind.Object && fallback.Value.IsGenericConstruction;
+        return fallback.Value.AsCollectionElement(
+            isGenericConstruction ? plainTypeName : declaredTypeName, isNullable,
+            isGenericConstruction ? BridgeName(declaredTypeName, plainTypeName) : string.Empty);
+    }
+
+    // The annotated name of a type whose generated helpers are shared by its unannotated name, or empty when
+    // the two are the same text (see TypeMapping.AnnotatedTypeName).
+    private static string BridgeName(string annotatedTypeName, string plainTypeName)
+        => string.Equals(annotatedTypeName, plainTypeName, StringComparison.Ordinal) ? string.Empty : annotatedTypeName;
+
+    /// <summary>
+    /// The <see cref="FieldKind.Union"/> mapping for <paramref name="type"/> when it is a union at
+    /// element position (<paramref name="fallback"/> receives the plain mapping when it was computed), using the same rules as property position (see ExtractMessageCore): a C# 15
+    /// union struct carries its cases now; an inferred union carries only its static-type key, and its
+    /// member set is resolved later (see <see cref="ResolveMessages"/>). Null when the type is not a union.
+    /// </summary>
+    private static TypeMapping? TryMapUnionElement(ITypeSymbol type, KnownTypes knownTypes, out TypeMapping? fallback)
+    {
+        fallback = null;
+        if (TryGetCSharpUnionType(type, knownTypes) is { } csharpUnionType)
+        {
+            return WithFormatterTarget(new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(csharpUnionType), isValueType: true,
+                unionMembers: ExtractCSharpUnionCases(csharpUnionType, knownTypes)), csharpUnionType);
+        }
+
+        if (type is INamedTypeSymbol namedType)
+        {
+            fallback = WithFormatterTarget(MapTypeCore(namedType, knownTypes), namedType);
+            if (IsInferredUnionBase(namedType, fallback.Value, knownTypes))
+                return new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(namedType), formatterTarget: fallback.Value.FormatterTarget);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The inner <c>T</c> of an <c>Akka.Util.Option&lt;T&gt;</c>, or null when <paramref name="type"/>
+    /// is not an option or its <c>T</c> cannot be written as an optional value: another option, a
+    /// <c>Nullable&lt;T&gt;</c>, a nullable-annotated reference type, <c>object</c> (the envelope
+    /// boundary, which has its own nil handling), an <c>ImmutableArray&lt;T&gt;</c>, or a C# union struct
+    /// (the last two write nil for their default state, which would make Some(default) read as None).
+    /// </summary>
+    private static ITypeSymbol? TryGetOptionInnerType(ITypeSymbol type, KnownTypes knownTypes)
+    {
+        if (knownTypes.OptionOfT == null
+            || type is not INamedTypeSymbol { IsGenericType: true } namedType
+            || !SymbolEqualityComparer.Default.Equals(namedType.OriginalDefinition, knownTypes.OptionOfT))
+            return null;
+
+        var inner = namedType.TypeArguments[0];
+        if (inner.NullableAnnotation == NullableAnnotation.Annotated
+            || inner.SpecialType == SpecialType.System_Object
+            || IsNullableValueType(inner)
+            || (inner is INamedTypeSymbol { IsGenericType: true } innerNamed
+                && SymbolEqualityComparer.Default.Equals(innerNamed.OriginalDefinition, knownTypes.OptionOfT)))
+            return null;
+
+        // Some(default(T)) must stay distinguishable from None. A struct collection (ImmutableArray<T>)
+        // writes nil for its default state and a C# union struct writes nil for default(TUnion), so
+        // Some(default) would read back as None; both are rejected instead (AKKASG003).
+        if (inner is INamedTypeSymbol { IsValueType: true } innerStruct
+            && ((knownTypes.ImmutableArrayOfT != null && SymbolEqualityComparer.Default.Equals(innerStruct.OriginalDefinition, knownTypes.ImmutableArrayOfT))
+                || IsCSharpUnionStruct(innerStruct, knownTypes)))
+            return null;
+
+        return inner;
     }
 
     private static bool IsNullableValueType(ITypeSymbol type)
@@ -1750,11 +2517,18 @@ public sealed partial class AkkaSerializerGenerator
             SerializableAttribute = compilation.GetTypeByMetadataName(SerializableAttributeFullName);
             SerializerAttribute = compilation.GetTypeByMetadataName(SerializerAttributeFullName);
             FormatterAttribute = compilation.GetTypeByMetadataName(FormatterAttributeFullName);
+            MessageFormatterAttribute = compilation.GetTypeByMetadataName(MessageFormatterAttributeFullName);
+            ExtendedActorSystem = compilation.GetTypeByMetadataName(ExtendedActorSystemFullName);
             GenericSerializableAttribute = compilation.GetTypeByMetadataName(GenericSerializableAttributeFullName);
             Guid = compilation.GetTypeByMetadataName("System.Guid");
             DateTimeOffset = compilation.GetTypeByMetadataName("System.DateTimeOffset");
             TimeSpan = compilation.GetTypeByMetadataName("System.TimeSpan");
             ActorRef = compilation.GetTypeByMetadataName("Akka.Actor.IActorRef");
+            OptionOfT = compilation.GetTypeByMetadataName("Akka.Util.Option`1");
+            SourceRefOfT = compilation.GetTypeByMetadataName("Akka.Streams.ISourceRef`1");
+            SinkRefOfT = compilation.GetTypeByMetadataName("Akka.Streams.ISinkRef`1");
+            SourceRefFormatterOfT = compilation.GetTypeByMetadataName("Akka.Streams.Serialization.SourceRefFormatter`1");
+            SinkRefFormatterOfT = compilation.GetTypeByMetadataName("Akka.Streams.Serialization.SinkRefFormatter`1");
             ListOfT = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1");
             ReadOnlyListOfT = compilation.GetTypeByMetadataName("System.Collections.Generic.IReadOnlyList`1");
             ReadOnlyCollectionOfT = compilation.GetTypeByMetadataName("System.Collections.Generic.IReadOnlyCollection`1");
@@ -1764,6 +2538,9 @@ public sealed partial class AkkaSerializerGenerator
             ImmutableListOfT = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableList`1");
             ImmutableHashSetOfT = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableHashSet`1");
             ImmutableDictionaryOfKeyValue = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableDictionary`2");
+            ImmutableListInterfaceOfT = compilation.GetTypeByMetadataName("System.Collections.Immutable.IImmutableList`1");
+            ImmutableSetInterfaceOfT = compilation.GetTypeByMetadataName("System.Collections.Immutable.IImmutableSet`1");
+            ImmutableDictionaryInterfaceOfKeyValue = compilation.GetTypeByMetadataName("System.Collections.Immutable.IImmutableDictionary`2");
         }
 
         /// <summary>
@@ -1782,6 +2559,8 @@ public sealed partial class AkkaSerializerGenerator
 
         /// <summary>The open <c>AkkaSerializerFormatterAttribute&lt;TTarget, TFormatter&gt;</c> definition -- resolved once per compilation, shared by <see cref="ExtractFormatters"/> and <see cref="BuildSerializerLocationBag"/>.</summary>
         public INamedTypeSymbol? FormatterAttribute { get; }
+        public INamedTypeSymbol? MessageFormatterAttribute { get; }
+        public INamedTypeSymbol? ExtendedActorSystem { get; }
 
         /// <summary>The open <c>AkkaSerializerIncludesAttribute&lt;TMessage&gt;</c> definition -- resolved once per compilation, shared by <see cref="ExtractClosedGenericRegistrations"/> and <see cref="BuildSerializerLocationBag"/>.</summary>
         public INamedTypeSymbol? GenericSerializableAttribute { get; }
@@ -1790,6 +2569,19 @@ public sealed partial class AkkaSerializerGenerator
         public INamedTypeSymbol? DateTimeOffset { get; }
         public INamedTypeSymbol? TimeSpan { get; }
         public INamedTypeSymbol? ActorRef { get; }
+
+        /// <summary><c>Akka.Util.Option&lt;T&gt;</c>; null when the compilation does not reference Akka, which turns option-field support off.</summary>
+        public INamedTypeSymbol? OptionOfT { get; }
+
+        /// <summary>
+        /// <c>Akka.Streams.ISourceRef&lt;T&gt;</c>, <c>ISinkRef&lt;T&gt;</c> and their built-in formatters. Each is null when the
+        /// compilation does not reference Akka.Streams (or a version that ships the formatters), which turns the
+        /// built-in stream ref default off.
+        /// </summary>
+        public INamedTypeSymbol? SourceRefOfT { get; }
+        public INamedTypeSymbol? SinkRefOfT { get; }
+        public INamedTypeSymbol? SourceRefFormatterOfT { get; }
+        public INamedTypeSymbol? SinkRefFormatterOfT { get; }
         public INamedTypeSymbol? ListOfT { get; }
         public INamedTypeSymbol? ReadOnlyListOfT { get; }
         public INamedTypeSymbol? ReadOnlyCollectionOfT { get; }
@@ -1806,6 +2598,9 @@ public sealed partial class AkkaSerializerGenerator
         public INamedTypeSymbol? ImmutableListOfT { get; }
         public INamedTypeSymbol? ImmutableHashSetOfT { get; }
         public INamedTypeSymbol? ImmutableDictionaryOfKeyValue { get; }
+        public INamedTypeSymbol? ImmutableListInterfaceOfT { get; }
+        public INamedTypeSymbol? ImmutableSetInterfaceOfT { get; }
+        public INamedTypeSymbol? ImmutableDictionaryInterfaceOfKeyValue { get; }
 
         public static KnownTypes From(Compilation compilation)
         {
