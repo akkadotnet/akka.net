@@ -630,25 +630,53 @@ public sealed partial class AkkaSerializerGenerator
 
         ImmutableArray<FormatterInfo>.Builder? formatters = null;
         ISymbol within = isMessageDefault ? compilation.Assembly : symbol;
-        foreach (var attribute in symbol.OriginalDefinition.GetAttributes())
-        {
-            if (attribute.AttributeClass is not { IsGenericType: true } attributeClass
-                || !SymbolEqualityComparer.Default.Equals(attributeClass.OriginalDefinition, formatterAttributeType))
-                continue;
+        HashSet<TypeKey>? shadowedTargets = null;
 
-            var target = attributeClass.TypeArguments[0];
-            var formatter = attributeClass.TypeArguments[1];
-            var formatterNamedType = formatter as INamedTypeSymbol;
-            formatters ??= ImmutableArray.CreateBuilder<FormatterInfo>();
-            formatters.Add(new FormatterInfo(
-                TypeKey.FromFormatterSymbol(target),
-                target.IsValueType,
-                TypeKey.FromFormatterSymbol(formatter),
-                formatterNamedType?.IsAbstract ?? false,
-                formatterNamedType != null ? GetFormatterCtorKind(formatterNamedType, extendedActorSystemType) : FormatterCtorKind.None,
-                IsFormatterTarget(target),
-                IsFormatterTypeNameable(formatter, compilation, within) && IsFormatterTypeNameable(target, compilation, within),
-                isMessageDefault));
+        // Walk derived-to-base for message defaults so inherited [AkkaMessageFormatter] attributes
+        // apply to inherited [AkkaField] members while derived declarations override base ones.
+        for (var current = symbol.OriginalDefinition;
+             current != null && current.SpecialType != SpecialType.System_Object && current.SpecialType != SpecialType.System_ValueType;
+             current = isMessageDefault ? current.BaseType : null)
+        {
+            List<TypeKey>? levelTargets = null;
+            foreach (var attribute in current.GetAttributes())
+            {
+                if (attribute.AttributeClass is not { IsGenericType: true } attributeClass
+                    || !SymbolEqualityComparer.Default.Equals(attributeClass.OriginalDefinition, formatterAttributeType))
+                    continue;
+
+                var target = attributeClass.TypeArguments[0];
+                var formatter = attributeClass.TypeArguments[1];
+                var targetKey = TypeKey.FromFormatterSymbol(target);
+                if (shadowedTargets != null && shadowedTargets.Contains(targetKey))
+                    continue;
+
+                var formatterNamedType = formatter as INamedTypeSymbol;
+                var isTargetSupported = IsFormatterTarget(target);
+                formatters ??= ImmutableArray.CreateBuilder<FormatterInfo>();
+                formatters.Add(new FormatterInfo(
+                    targetKey,
+                    target.IsValueType,
+                    TypeKey.FromFormatterSymbol(formatter),
+                    formatterNamedType?.IsAbstract ?? false,
+                    formatterNamedType != null ? GetFormatterCtorKind(formatterNamedType, extendedActorSystemType) : FormatterCtorKind.None,
+                    isTargetSupported,
+                    IsFormatterTypeNameable(formatter, compilation, within) && IsFormatterTypeNameable(target, compilation, within),
+                    isMessageDefault));
+
+                if (isMessageDefault && isTargetSupported)
+                {
+                    levelTargets ??= new List<TypeKey>();
+                    levelTargets.Add(targetKey);
+                }
+            }
+
+            if (levelTargets != null)
+            {
+                shadowedTargets ??= new HashSet<TypeKey>();
+                foreach (var targetKey in levelTargets)
+                    shadowedTargets.Add(targetKey);
+            }
         }
 
         return formatters?.ToImmutable() ?? ImmutableArray<FormatterInfo>.Empty;
@@ -1422,6 +1450,10 @@ public sealed partial class AkkaSerializerGenerator
                     mapping = mapping.WithAnnotatedTypeName(BridgeName(GetAnnotatedTypeName(fieldType), fieldType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
             }
 
+            var optionFormatterTarget = optionInner != null && memberType is INamedTypeSymbol optionNamed && IsFormatterTarget(optionNamed)
+                ? TypeKey.FromFormatterSymbol(optionNamed, includeDisplayName: false)
+                : default;
+
             fields.Add(new FieldInfo(
                 index,
                 member.Name,
@@ -1436,7 +1468,8 @@ public sealed partial class AkkaSerializerGenerator
                     // A closed generic's substituted member (Wrapper<string>.Payload) is declared as T, whose
                     // nullability the closing cannot express, so it is exempt like the open definition.
                     && GetMemberType(member.OriginalDefinition).TypeKind != TypeKind.TypeParameter
-                    && GetMemberNullableAnnotation(member) == NullableAnnotation.NotAnnotated));
+                    && GetMemberNullableAnnotation(member) == NullableAnnotation.NotAnnotated,
+                optionFormatterTarget: optionFormatterTarget));
             fieldSymbols.Add(member);
         }
 
