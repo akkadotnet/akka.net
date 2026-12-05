@@ -159,6 +159,9 @@ public sealed partial class AkkaSerializerGenerator
         {
             foreach (var field in message.Fields)
             {
+                if (FindFieldFormatter(field, message.Formatters, null, out _) != null)
+                    continue;
+
                 foreach (var nested in EnumerateNestedValueMappings(field.Mapping, message.Formatters))
                 {
                     if (unsealed.Contains(nested.Key))
@@ -222,7 +225,7 @@ public sealed partial class AkkaSerializerGenerator
         if (messageFormatters.IsDefaultOrEmpty && (serializerFormatters == null || serializerFormatters.Count == 0))
             return field.EnumerateUnionSites();
 
-        if (FindFormatter(field.Mapping, messageFormatters, serializerFormatters) != null)
+        if (FindFieldFormatter(field, messageFormatters, serializerFormatters, out _) != null)
             return Enumerable.Empty<UnionSite>();
 
         return field.Mapping.Kind == FieldKind.Union

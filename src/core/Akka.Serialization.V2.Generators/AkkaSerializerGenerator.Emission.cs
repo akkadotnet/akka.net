@@ -615,7 +615,7 @@ public sealed partial class AkkaSerializerGenerator
                 if (field.Mapping.Kind == FieldKind.Union && field.UnionMembers.IsEmpty)
                     return true;
 
-                if (FindFormatter(field.Mapping, message.Formatters, formattersByTarget) != null)
+                if (FindFieldFormatter(field, message.Formatters, formattersByTarget, out _) != null)
                     return true;
 
                 if (IsCollectionKind(field.Mapping.Kind) && CollectionNeedsResolution(field.Mapping, message.Formatters, formattersByTarget))
@@ -640,9 +640,11 @@ public sealed partial class AkkaSerializerGenerator
             var resolvedFields = ImmutableArray.CreateBuilder<FieldInfo>(message.Fields.Length);
             foreach (var field in message.Fields)
             {
-                if (FindFormatter(field.Mapping, message.Formatters, formattersByTarget) is { } formatter)
+                if (FindFieldFormatter(field, message.Formatters, formattersByTarget, out var matchesOption) is { } formatter)
                 {
-                    resolvedFields.Add(field.WithFormatter(new TypeMapping(FieldKind.Formatted, formatter.TargetTypeKey), formatter));
+                    resolvedFields.Add(matchesOption
+                        ? field.WithOptionFormatter(new TypeMapping(FieldKind.Formatted, formatter.TargetTypeKey, isValueType: formatter.IsTargetValueType), formatter)
+                        : field.WithFormatter(new TypeMapping(FieldKind.Formatted, formatter.TargetTypeKey, isValueType: formatter.IsTargetValueType), formatter));
                 }
                 else if (field.Mapping.Kind == FieldKind.Unsupported &&
                     protocolTypeFullName.Length > 0 &&
@@ -685,6 +687,23 @@ public sealed partial class AkkaSerializerGenerator
         return builder?.ToImmutable() ?? allMessagesByType;
     }
 
+    private static FormatterInfo? FindFieldFormatter(
+        FieldInfo field,
+        ImmutableArray<FormatterInfo> messageFormatters,
+        Dictionary<TypeKey, FormatterInfo>? serializerFormatters,
+        out bool matchesOption)
+    {
+        if (field.OptionFormatterTarget.MetadataName != null
+            && FindFormatterByTarget(field.OptionFormatterTarget, messageFormatters, serializerFormatters) is { } optionFormatter)
+        {
+            matchesOption = true;
+            return optionFormatter;
+        }
+
+        matchesOption = false;
+        return FindFormatter(field.Mapping, messageFormatters, serializerFormatters);
+    }
+
     private static FormatterInfo? FindFormatter(TypeMapping mapping,
         ImmutableArray<FormatterInfo> messageFormatters,
         Dictionary<TypeKey, FormatterInfo>? serializerFormatters = null)
@@ -692,7 +711,15 @@ public sealed partial class AkkaSerializerGenerator
         if (mapping.Kind == FieldKind.EnvelopePayload || mapping.FormatterTarget.MetadataName == null)
             return null;
 
-        if (serializerFormatters != null && serializerFormatters.TryGetValue(mapping.FormatterTarget, out var registered))
+        return FindFormatterByTarget(mapping.FormatterTarget, messageFormatters, serializerFormatters);
+    }
+
+    private static FormatterInfo? FindFormatterByTarget(
+        TypeKey target,
+        ImmutableArray<FormatterInfo> messageFormatters,
+        Dictionary<TypeKey, FormatterInfo>? serializerFormatters = null)
+    {
+        if (serializerFormatters != null && serializerFormatters.TryGetValue(target, out var registered))
             return registered;
 
         if (messageFormatters.IsDefaultOrEmpty)
@@ -700,7 +727,7 @@ public sealed partial class AkkaSerializerGenerator
 
         foreach (var formatter in messageFormatters)
         {
-            if (formatter.TargetTypeKey.Equals(mapping.FormatterTarget))
+            if (formatter.TargetTypeKey.Equals(target))
                 return formatter;
         }
 
