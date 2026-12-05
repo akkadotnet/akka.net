@@ -1,7 +1,0 @@
-﻿case: VersionVectorEmpty
-message-type: MultiVersionVector
-manifest: L
-serializer-id: 51
-byte-count: 1
-
-0000  80                                                |.|

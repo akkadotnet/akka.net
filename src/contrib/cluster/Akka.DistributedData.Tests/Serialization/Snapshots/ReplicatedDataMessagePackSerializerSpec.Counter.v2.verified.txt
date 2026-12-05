@@ -1,9 +1,0 @@
-﻿case: Counter
-message-type: GCounter
-manifest: F
-serializer-id: 51
-byte-count: 42
-
-0000  81 95 01 a9 63 72 64 74  2d 77 69 72 65 af 63 6f  |....crdt-wire.co|
-0010  75 6e 74 65 72 2e 65 78  61 6d 70 6c 65 cd 09 f8  |unter.example...|
-0020  cf 00 00 01 00 00 00 00  00 07                    |..........|

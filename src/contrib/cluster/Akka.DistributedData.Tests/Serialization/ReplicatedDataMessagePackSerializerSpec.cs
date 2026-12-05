@@ -10,7 +10,6 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
 using Akka.Actor;
-using Akka.Actor.Setup;
 using Akka.Configuration;
 using Akka.Cluster;
 using Akka.DistributedData.Serialization;
@@ -28,18 +27,14 @@ public sealed class ReplicatedDataMessagePackSerializerSpec : V2PortSpec
         akka.remote.dot-netty.tcp.port = 0
         """).WithFallback(DistributedData.DefaultConfig());
 
-    internal static SerializerDetails CodecRegistration(ExtendedActorSystem system) =>
-        SerializerDetails.Create("akka-replicated-data-v2", new ReplicatedDataMessagePackSerializer(system),
-            ImmutableHashSet<Type>.Empty);
-
     public ReplicatedDataMessagePackSerializerSpec(ITestOutputHelper output)
-        : base(ActorSystem.Create("crdt-wire", ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(PortConfig),
-            SerializationSetup.Create(system => ImmutableHashSet.Create(CodecRegistration(system))))), output)
+        : base(ActorSystem.Create("crdt-wire", PortConfig.WithFallback(AkkaSpecConfig)), output)
     {
     }
 
     protected override Serializer CreateLegacy(ExtendedActorSystem system) => new ReplicatedDataSerializer(system);
     protected override SerializerV2 CreateV2(ExtendedActorSystem system) => new ReplicatedDataMessagePackSerializer(system);
+    protected override bool UseCompactGoldenSnapshots => true;
 
     protected override IReadOnlyList<V2PortCase> Cases => ReplicatedDataWireCases.Create(Sys.Name,
         ((ExtendedActorSystem)Sys).Provider.ResolveActorRef, ((ExtendedActorSystem)Sys).Provider.DefaultAddress.Protocol)

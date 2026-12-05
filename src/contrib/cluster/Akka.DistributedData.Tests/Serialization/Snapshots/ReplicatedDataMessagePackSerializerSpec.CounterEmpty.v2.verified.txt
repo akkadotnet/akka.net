@@ -1,7 +1,0 @@
-﻿case: CounterEmpty
-message-type: GCounter
-manifest: F
-serializer-id: 51
-byte-count: 1
-
-0000  80                                                |.|

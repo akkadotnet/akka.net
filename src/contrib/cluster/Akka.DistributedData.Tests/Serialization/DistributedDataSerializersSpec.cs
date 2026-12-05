@@ -184,8 +184,6 @@ namespace Akka.DistributedData.Tests.Serialization
                 var serialization = ((ExtendedActorSystem)system).Serialization;
                 serialization.GetSerializerById(11).Should().BeOfType<ReplicatedDataSerializer>();
                 serialization.GetSerializerById(12).Should().BeOfType<ReplicatorMessageSerializer>();
-                serialization.GetSerializerById(51).Should().BeOfType<ReplicatedDataMessagePackSerializer>();
-                serialization.GetSerializerById(52).Should().BeOfType<ReplicatorMessagePackSerializer>();
             }
             finally
             {

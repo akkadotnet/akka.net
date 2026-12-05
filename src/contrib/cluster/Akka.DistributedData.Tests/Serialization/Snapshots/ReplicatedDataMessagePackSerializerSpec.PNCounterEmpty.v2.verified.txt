@@ -1,7 +1,0 @@
-﻿case: PNCounterEmpty
-message-type: PNCounter
-manifest: G
-serializer-id: 51
-byte-count: 5
-
-0000  82 01 80 02 80                                    |.....|

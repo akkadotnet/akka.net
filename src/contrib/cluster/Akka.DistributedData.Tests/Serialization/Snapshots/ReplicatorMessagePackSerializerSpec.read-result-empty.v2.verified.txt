@@ -1,7 +1,0 @@
-﻿case: read-result-empty
-message-type: ReadResult
-manifest: L
-serializer-id: 52
-byte-count: 3
-
-0000  81 01 c0                                          |...|

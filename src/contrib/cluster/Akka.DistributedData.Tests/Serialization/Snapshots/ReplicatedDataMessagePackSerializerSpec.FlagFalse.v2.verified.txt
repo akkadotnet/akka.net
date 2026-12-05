@@ -1,7 +1,0 @@
-﻿case: FlagFalse
-message-type: Flag
-manifest: D
-serializer-id: 51
-byte-count: 1
-
-0000  c2                                                |.|

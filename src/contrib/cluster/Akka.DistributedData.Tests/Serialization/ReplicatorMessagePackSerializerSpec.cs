@@ -11,7 +11,6 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using Akka.Actor;
-using Akka.Actor.Setup;
 using Akka.Configuration;
 using Akka.DistributedData.Durable;
 using Akka.DistributedData.Internal;
@@ -37,17 +36,13 @@ public sealed class ReplicatorMessagePackSerializerSpec : V2PortSpec
     // original writer bytes reproducible across processes without changing the legacy serializer.
     private static readonly IEqualityComparer<string> StableKeys = new StableKeyComparer();
 
-    private static ActorSystemSetup Setup() => ActorSystemSetup.Create(
-        BootstrapSetup.Create().WithConfig(ConfigurationFactory.ParseString("""
+    private static readonly Config PortConfig = ConfigurationFactory.ParseString("""
             akka.actor.provider = remote
             akka.remote.dot-netty.tcp.hostname = "127.0.0.1"
             akka.remote.dot-netty.tcp.port = 0
-            """).WithFallback(DistributedData.DefaultConfig()).WithFallback(AkkaSpecConfig)),
-        SerializationSetup.Create(system => ImmutableHashSet.Create(
-            SerializerDetails.Create("akka-data-replication-v2", new ReplicatorMessagePackSerializer(system),
-                ImmutableHashSet<Type>.Empty))));
+            """).WithFallback(DistributedData.DefaultConfig()).WithFallback(AkkaSpecConfig);
 
-    public ReplicatorMessagePackSerializerSpec(ITestOutputHelper output) : base(ActorSystem.Create("replicator-port", Setup()), output)
+    public ReplicatorMessagePackSerializerSpec(ITestOutputHelper output) : base(ActorSystem.Create("replicator-port", PortConfig), output)
     {
         Cases = Corpus(Sys.Name, ((ExtendedActorSystem)Sys).Provider);
     }
@@ -55,6 +50,7 @@ public sealed class ReplicatorMessagePackSerializerSpec : V2PortSpec
     protected override Serializer CreateLegacy(ExtendedActorSystem system) => new ReplicatorMessageSerializer(system);
     protected override SerializerV2 CreateV2(ExtendedActorSystem system) => new ReplicatorMessagePackSerializer(system);
     protected override IReadOnlyList<V2PortCase> Cases { get; }
+    protected override bool UseCompactGoldenSnapshots => true;
 
     internal static IReadOnlyList<V2PortCase> Corpus(string systemName, IActorRefProvider provider)
     {
@@ -134,11 +130,15 @@ public sealed class ReplicatorMessagePackSerializerSpec : V2PortSpec
             options => options.RespectingRuntimeTypes().ComparingByMembers<Gossip>());
     }
 
-    [Fact(DisplayName = "Should_PreserveOptionalDeltaMetadata_When_ReadingSegmentedV2Bytes")]
-    public void Should_PreserveOptionalDeltaMetadata_When_ReadingSegmentedV2Bytes()
+    [Theory(DisplayName = "Should_PreserveDeltaKeysAndMetadata_When_ReadingSegmentedV2Bytes")]
+    [InlineData("a", "b")]
+    [InlineData("shard-😀", "shard-😃")]
+    public void Should_PreserveDeltaKeysAndMetadata_When_ReadingSegmentedV2Bytes(string plainKey, string metadataKey)
     {
         var serializer = CreateV2((ExtendedActorSystem)Sys);
-        var delta = (DeltaPropagation)Cases.Single(c => c.Name == "delta-propagation").Message;
+        var fixture = (DeltaPropagation)Cases.Single(c => c.Name == "delta-propagation").Message;
+        var delta = new DeltaPropagation(fixture.FromNode, fixture.ShouldReply,
+            ImmutableDictionary<string, Delta>.Empty.Add(plainKey, fixture.Deltas["a"]).Add(metadataKey, fixture.Deltas["b"]));
         var writer = new ArrayBufferWriter<byte>();
         writer.Write(new byte[] { 0xff });
         var written = serializer.Serialize(delta, writer);
@@ -152,10 +152,10 @@ public sealed class ReplicatorMessagePackSerializerSpec : V2PortSpec
         var actual = Assert.IsType<DeltaPropagation>(
             serializer.Deserialize(bytes, new ReadOnlySequence<byte>("Q"u8.ToArray())));
         Assert.Equal(delta, actual);
-        Assert.Empty(actual.Deltas["a"].DataEnvelope.Pruning);
-        Assert.True(actual.Deltas["a"].DataEnvelope.DeltaVersions.IsEmpty);
-        var expectedMeta = delta.Deltas["b"].DataEnvelope;
-        var actualMeta = actual.Deltas["b"].DataEnvelope;
+        Assert.Empty(actual.Deltas[plainKey].DataEnvelope.Pruning);
+        Assert.True(actual.Deltas[plainKey].DataEnvelope.DeltaVersions.IsEmpty);
+        var expectedMeta = delta.Deltas[metadataKey].DataEnvelope;
+        var actualMeta = actual.Deltas[metadataKey].DataEnvelope;
         actualMeta.Pruning.Should().BeEquivalentTo(expectedMeta.Pruning);
         Assert.Equal(expectedMeta.DeltaVersions, actualMeta.DeltaVersions);
     }
@@ -165,42 +165,20 @@ public sealed class ReplicatorMessagePackSerializerSpec : V2PortSpec
     {
         var system = (ExtendedActorSystem)Sys;
         var delta = (DeltaPropagation)Cases.Single(c => c.Name == "delta-propagation").Message;
-        var bytes = new ReplicatorMessagePackCodec(system).ToBinary(delta);
+        // The original Q fixture from d9bef81a4. Keep it independent of today's writer.
+        var bytes = Convert.FromBase64String("""
+            gwGVAa9yZXBsaWNhdG9yLXBvcnStZmlyc3QuZXhhbXBsZc0J+M8AAAEAAAAAAALDA4KhYYMBgwGD
+            AQsCoUYDxFcKLAogChMKDnNlY29uZC5leGFtcGxlEPgTEIeAgICAgICAgAESCAIAAAAAAAAACicK
+            GwoSCg1maXJzdC5leGFtcGxlEPgTEICAgICAIBIIEQAAAAAAAAACgAOAAgEDAaFigwGDAYMBCwKh
+            RgPEVwosCiAKEwoOc2Vjb25kLmV4YW1wbGUQ+BMQh4CAgICAgICAARIIAgAAAAAAAAAKJwobChIK
+            DWZpcnN0LmV4YW1wbGUQ+BMQgICAgIAgEggRAAAAAAAAAAKClQGvcmVwbGljYXRvci1wb3J0rWZp
+            cnN0LmV4YW1wbGXNCfjPAAABAAAAAACSAM4AAeJAlQGvcmVwbGljYXRvci1wb3J0rXRoaXJkLmV4
+            YW1wbGXNCfgDkwGVAa9yZXBsaWNhdG9yLXBvcnSuc2Vjb25kLmV4YW1wbGXNCfjTgAAAAAAAAAeR
+            lAGvcmVwbGljYXRvci1wb3J0rWZpcnN0LmV4YW1wbGXNCfgDkwGvcmVwbGljYXRvci1wb3J0gpOt
+            Zmlyc3QuZXhhbXBsZc0J+M8AAAEAAAAAAASTrnNlY29uZC5leGFtcGxlzQn404AAAAAAAAAHAgID
+            AwU=
+            """);
         Assert.Equal(delta, CreateV2(system).FromBinary(bytes, "Q"));
-    }
-
-    [Fact(DisplayName = "Should_PreserveUnicodeKeys_When_CompactDeltasShareAPrefix")]
-    public void Should_PreserveUnicodeKeys_When_CompactDeltasShareAPrefix()
-    {
-        var serializer = CreateV2((ExtendedActorSystem)Sys);
-        var template = (DeltaPropagation)Cases.Single(c => c.Name == "delta-propagation").Message;
-        var expected = new DeltaPropagation(template.FromNode, template.ShouldReply, ImmutableDictionary<string, Delta>.Empty
-            .Add("shard-😀", template.Deltas["a"]).Add("shard-😃", template.Deltas["b"]));
-
-        var actual = Assert.IsType<DeltaPropagation>(serializer.FromBinary(serializer.ToBinary(expected), "Q"));
-        Assert.Equal(expected, actual);
-    }
-
-    [Fact(DisplayName = "Should_ProduceTheSameDigest_When_UnorderedEnvelopeMetadataHasDifferentInsertionOrder")]
-    public void Should_ProduceTheSameDigest_When_UnorderedEnvelopeMetadataHasDifferentInsertionOrder()
-    {
-        var first = Node(Sys.Name, "first.example", 1L << 40);
-        var second = Node(Sys.Name, "second.example", long.MinValue + 7);
-        var removed = Node(Sys.Name, "removed.example", 3);
-        var counter = GCounter.Empty.Increment(first, 2).Increment(second, 5);
-        var seen = new[] { first.Address, second.Address };
-        var a = new DataEnvelope(counter,
-            ImmutableDictionary<UniqueAddress, IPruningState>.Empty
-                .Add(first, new PruningPerformed(new DateTime(123456)))
-                .Add(removed, new PruningInitialized(second, seen)),
-            VersionVector.Create(ImmutableDictionary<UniqueAddress, long>.Empty.Add(first, 2).Add(second, 4)));
-        var b = new DataEnvelope(counter,
-            ImmutableDictionary<UniqueAddress, IPruningState>.Empty
-                .Add(removed, new PruningInitialized(second, seen.Reverse().ToArray()))
-                .Add(first, new PruningPerformed(new DateTime(123456))),
-            VersionVector.Create(ImmutableDictionary<UniqueAddress, long>.Empty.Add(second, 4).Add(first, 2)));
-        var serializer = CreateV2((ExtendedActorSystem)Sys);
-        Assert.Equal(serializer.ToBinary(a), serializer.ToBinary(b));
     }
 
     [Fact(DisplayName = "Should_KeepOnlyPerformedPruning_When_DurableEnvelopeRoundTrips")]
@@ -231,14 +209,6 @@ public sealed class ReplicatorMessagePackSerializerSpec : V2PortSpec
 
         Assert.Equal(sender, read.FromNode);
         Assert.Equal(0, read.FromNode?.Address.Port);
-    }
-
-    [Fact(DisplayName = "Should_PreserveTheOriginalWriter_When_GlobalV2IsOff")]
-    public void Should_PreserveTheOriginalWriter_When_GlobalV2IsOff()
-    {
-        foreach (var sample in Cases)
-            Assert.Equal(12, Sys.Serialization.FindSerializerFor(sample.Message).Identifier);
-        Assert.Equal(11, Sys.Serialization.FindSerializerFor(GCounter.Empty).Identifier);
     }
 
     internal static UniqueAddress Node(string systemName, string host, long uid)

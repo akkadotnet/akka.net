@@ -1,7 +1,0 @@
-﻿case: write-nack
-message-type: WriteNack
-manifest: O
-serializer-id: 12
-byte-count: 0
-
-(zero-byte payload)

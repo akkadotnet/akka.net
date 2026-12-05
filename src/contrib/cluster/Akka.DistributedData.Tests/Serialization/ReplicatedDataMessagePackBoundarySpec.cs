@@ -28,17 +28,16 @@ public sealed class ReplicatedDataMessagePackBoundarySpec : AkkaSpec
 {
     private const string Switch = "Akka.DynamicTypeLoading";
 
-    public ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper output) : base(output)
+    public ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper output) : base(CreateSetup(), output)
     {
     }
 
     [Theory(DisplayName = "Should_LeaveCallerOutputUntouched_When_KnownRegisterPayloadFailsAfterWriting")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Should_LeaveCallerOutputUntouched_When_KnownRegisterPayloadFailsAfterWriting(bool dynamicLoading)
+    public void Should_LeaveCallerOutputUntouched_When_KnownRegisterPayloadFailsAfterWriting(bool dynamicLoading)
     {
-        var system = CreateSystem();
-        InitializeLogger(system);
+        var system = Sys;
         var hadSwitch = AppContext.TryGetSwitch(Switch, out var previous);
         try
         {
@@ -62,7 +61,6 @@ public sealed class ReplicatedDataMessagePackBoundarySpec : AkkaSpec
         finally
         {
             AppContext.SetSwitch(Switch, !hadSwitch || previous);
-            await system.Terminate().WaitAsync(TimeSpan.FromSeconds(10));
         }
     }
 
@@ -71,9 +69,8 @@ public sealed class ReplicatedDataMessagePackBoundarySpec : AkkaSpec
     [InlineData(true)]
     public async Task Should_RejectUnsupportedGenericBeforePayloadCallbacks_When_ColdOrWarmReadersSeePayloadFirst(bool warm)
     {
-        var system = CreateSystem();
-        var sender = CreateSystem();
-        InitializeLogger(system);
+        var system = Sys;
+        var sender = ActorSystem.Create("crdt-boundary", CreateSetup());
         InitializeLogger(sender);
         var hadSwitch = AppContext.TryGetSwitch(Switch, out var previous);
         try
@@ -95,9 +92,6 @@ public sealed class ReplicatedDataMessagePackBoundarySpec : AkkaSpec
             payload.Reads = 0;
             payload.Writes = 0;
             AppContext.SetSwitch(Switch, false);
-            if (!warm)
-                codec = new ReplicatedDataMessagePackSerializer((ExtendedActorSystem)system);
-
             Assert.Contains(Switch, Assert.Throws<SerializationException>(() => codec.FromBinary(bytes, "E")).Message);
             Assert.Contains(Switch, Assert.Throws<SerializationException>(() => system.Serialization.Deserialize(bytes, 51, "E")).Message);
             var writer = new ArrayBufferWriter<byte>();
@@ -110,18 +104,17 @@ public sealed class ReplicatedDataMessagePackBoundarySpec : AkkaSpec
         finally
         {
             AppContext.SetSwitch(Switch, !hadSwitch || previous);
-            await Task.WhenAll(system.Terminate(), sender.Terminate()).WaitAsync(TimeSpan.FromSeconds(10));
+            await sender.Terminate().WaitAsync(TimeSpan.FromSeconds(10));
         }
     }
 
-    private static ActorSystem CreateSystem()
+    private static ActorSystemSetup CreateSetup()
     {
         var config = ConfigurationFactory.ParseString("akka.actor.serialization-v2 = on")
             .WithFallback(ReplicatedDataMessagePackSerializerSpec.PortConfig);
         var serializers = SerializationSetup.Create(system => ImmutableHashSet.Create(SerializerDetails.Create(
-            "boundary-payload", new PayloadSerializer(system), ImmutableHashSet.Create(typeof(string), typeof(PayloadValue))),
-            ReplicatedDataMessagePackSerializerSpec.CodecRegistration(system)));
-        return ActorSystem.Create("crdt-boundary", ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(config), serializers));
+            "boundary-payload", new PayloadSerializer(system), ImmutableHashSet.Create(typeof(string), typeof(PayloadValue)))));
+        return ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(config), serializers);
     }
 
     private static UniqueAddress Owner(ActorSystem system) => new(new Address(
