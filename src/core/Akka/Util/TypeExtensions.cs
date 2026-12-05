@@ -48,6 +48,9 @@ namespace Akka.Util
             @"(, Version=([\d\.]+))?(, Culture=[^,\] \t]+)?(, PublicKeyToken=(null|[\da-f]+))?",
             RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
+        internal static string StripAssemblyIdentity(string typeName)
+            => cleanAssemblyVersionRegex.Replace(typeName, string.Empty);
+
         /// <summary>
         /// INTERNAL API
         /// Utility to be used by implementers to create a manifest from the type.
@@ -63,7 +66,7 @@ namespace Akka.Util
                 return shortened;
             }
 
-            shortened = cleanAssemblyVersionRegex.Replace(type.AssemblyQualifiedName, string.Empty);
+            shortened = StripAssemblyIdentity(type.AssemblyQualifiedName);
             ShortenedTypeNames.TryAdd(type, shortened);
             
             return shortened;

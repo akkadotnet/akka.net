@@ -2629,6 +2629,11 @@ namespace Akka.Delivery
         }
     }
     [System.Runtime.CompilerServices.NullableAttribute(0)]
+    public class static DeliverySerialization
+    {
+        public static void Register<[System.Runtime.CompilerServices.NullableAttribute(2)]  T>(Akka.Actor.ActorSystem system) { }
+    }
+    [System.Runtime.CompilerServices.NullableAttribute(0)]
     public class static DurableProducerQueue
     {
         public const string NoQualifier = "";

@@ -8,6 +8,8 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Runtime.Serialization;
+using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Cluster.Configuration;
 using Akka.Cluster.Serialization;
@@ -27,6 +29,8 @@ public class ReliableDeliverySerializerSpecs : AkkaSpec
     public ReliableDeliverySerializerSpecs(ITestOutputHelper outputHelper) : base(ClusterConfigFactory.Default(),
         outputHelper)
     {
+        DeliverySerialization.Register<string>(Sys);
+        DeliverySerialization.Register<(int, double)>(Sys);
         Serializer = new ReliableDeliverySerializer((ExtendedActorSystem)Sys);
         RealActorRef = Sys.ActorOf(BlackHoleActor.Props, "blackhole");
     }
@@ -54,7 +58,7 @@ public class ReliableDeliverySerializerSpecs : AkkaSpec
         yield return new object[]
         {
             "RegisterConsumer", new ProducerController.RegisterConsumer<(int, double)>(ActorRefs
-                .Nobody) // using a nested tuple type to test the serializer's reflection capabilities
+                .Nobody)
         };
         yield return new object[]
         {
@@ -114,6 +118,31 @@ public class ReliableDeliverySerializerSpecs : AkkaSpec
             "DurableProducerQueue.MessageSent-chunked",
             DurableProducerQueue.MessageSent<string>.FromChunked(3L, new ChunkedMessage(ByteString.FromString("abc"), true, true, 20, ""), false, "", Timestamp)
         };
+    }
+
+    [Fact(DisplayName = "Reliable Delivery recovers state with a registration on the receiving system")]
+    public async Task Should_RecoverState_When_ReceivingSystemRegistersPayload()
+    {
+        var persisted = new DurableProducerQueue.State<string>(4, 2,
+            ImmutableDictionary<string, (long, long)>.Empty.Add("q", (2, 123455)),
+            ImmutableList.Create(new DurableProducerQueue.MessageSent<string>(3, "payload", true, "q", 123456)));
+        var bytes = Serializer.ToBinary(persisted);
+        var receiver = ActorSystem.Create("delivery-recovery", ClusterConfigFactory.Default());
+        try
+        {
+            const int serializerId = 36;
+            const string stateManifest = "h";
+            Assert.Throws<SerializationException>(() => receiver.Serialization.Deserialize(bytes, serializerId, stateManifest));
+
+            DeliverySerialization.Register<string>(receiver);
+            var state = Assert.IsType<DurableProducerQueue.State<string>>(
+                receiver.Serialization.Deserialize(bytes, serializerId, stateManifest));
+            Assert.Equal(persisted, state);
+        }
+        finally
+        {
+            await receiver.Terminate();
+        }
     }
 
     [Theory]

@@ -177,6 +177,7 @@ akka.reliable-delivery.sharding.consumer-controller.allow-bypass = true
         
         private IActorRef StartSharding()
         {
+            Akka.Delivery.DeliverySerialization.Register<SlowStopConsumerEntity.Job>(Sys);
             return ClusterSharding.Get(Sys).Start(
                 typeName: TypeName, 
                 entityPropsFactory: e => ShardingConsumerController.Create<SlowStopConsumerEntity.Job>(
