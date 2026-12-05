@@ -1,0 +1,181 @@
+// -----------------------------------------------------------------------
+// Copyright (C) 2013-2026 .NET Foundation <https://github.com/akkadotnet/akka.net>
+// -----------------------------------------------------------------------
+
+#nullable enable
+using Akka.Actor;
+using Akka.Cluster;
+using Akka.DistributedData.Internal;
+using Akka.Serialization;
+using Akka.Serialization.V2;
+
+namespace Akka.DistributedData.Serialization;
+
+internal interface IReplicatedDataWireMessage
+{
+}
+
+[AkkaSerializer<IReplicatedDataWireMessage>("akka-replicated-data-v2", ReplicatedDataMessagePackSerializer.SerializerIdentifier)]
+[AkkaSerializerIncludes<DeletedData>(Manifest = "A")]
+[AkkaSerializerIncludes<Flag>(Manifest = "D")]
+[AkkaSerializerIncludes<GCounter>(Manifest = "F")]
+[AkkaSerializerIncludes<PNCounter>(Manifest = "G")]
+[AkkaSerializerIncludes<VersionVector>(Manifest = "L")]
+[AkkaSerializerFormatter<DeletedData, DeletedDataFormatter>]
+[AkkaSerializerFormatter<Flag, FlagFormatter>]
+[AkkaSerializerFormatter<GCounter, GCounterFormatter>]
+[AkkaSerializerFormatter<PNCounter, PNCounterFormatter>]
+[AkkaSerializerFormatter<UniqueAddress, DDataUniqueAddressFormatter>]
+[AkkaSerializerFormatter<VersionVector, VersionVectorFormatter>]
+internal sealed partial class ReplicatedDataMessagePackCodec : AkkaSerializer
+{
+    public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
+}
+
+[AkkaSerializable(Manifest = "B")]
+internal sealed record CrdtGSetWire([property: AkkaField(1)] CrdtElementsWire Elements) : IReplicatedDataWireMessage;
+
+[AkkaSerializable(Manifest = "C")]
+internal sealed record CrdtORSetWire(
+    [property: AkkaField(1)] CrdtElementsWire Elements,
+    [property: AkkaField(2)] VersionVector Vector,
+    [property: AkkaField(3)] VersionVector[] Dots) : IReplicatedDataWireMessage;
+
+[AkkaSerializable(Manifest = "E")]
+internal sealed record CrdtRegisterWire(
+    [property: AkkaField(1)] CrdtTypeWire Type,
+    [property: AkkaField(2)] CrdtOpaqueValue? Value,
+    [property: AkkaField(3)] UniqueAddress UpdatedBy,
+    [property: AkkaField(4)] long Timestamp) : IReplicatedDataWireMessage;
+
+[AkkaSerializable(Manifest = "H")]
+internal sealed record CrdtDictionaryWire(
+    [property: AkkaField(1)] CrdtORSetWire KeySet,
+    [property: AkkaField(2)] CrdtElementsWire EntryKeys,
+    [property: AkkaField(3)] CrdtTypeWire ValueType,
+    [property: AkkaField(4)] CrdtOpaqueValue?[] Values) : IReplicatedDataWireMessage;
+
+[AkkaSerializable(Manifest = "I")]
+internal sealed record CrdtLWWDictionaryWire(
+    [property: AkkaField(1)] CrdtORSetWire KeySet,
+    [property: AkkaField(2)] CrdtElementsWire EntryKeys,
+    [property: AkkaField(3)] CrdtTypeWire ValueType,
+    [property: AkkaField(4)] CrdtRegisterWire[] Values) : IReplicatedDataWireMessage;
+
+[AkkaSerializable(Manifest = "J")]
+internal sealed record CrdtPNDictionaryWire(
+    [property: AkkaField(1)] CrdtORSetWire KeySet,
+    [property: AkkaField(2)] CrdtElementsWire EntryKeys,
+    [property: AkkaField(3)] PNCounter[] Values) : IReplicatedDataWireMessage;
+
+[AkkaSerializable(Manifest = "K")]
+internal sealed record CrdtMultiDictionaryWire(
+    [property: AkkaField(1)] CrdtORSetWire KeySet,
+    [property: AkkaField(2)] CrdtElementsWire EntryKeys,
+    [property: AkkaField(3)] CrdtTypeWire ValueType,
+    [property: AkkaField(4)] CrdtORSetWire[] Values,
+    [property: AkkaField(5)] bool WithValueDeltas) : IReplicatedDataWireMessage;
+
+[AkkaSerializable(Manifest = "Ca")]
+internal sealed record CrdtORSetAddWire([property: AkkaField(1)] CrdtORSetWire State) : IReplicatedDataWireMessage;
+[AkkaSerializable(Manifest = "Cr")]
+internal sealed record CrdtORSetRemoveWire([property: AkkaField(1)] CrdtORSetWire State) : IReplicatedDataWireMessage;
+[AkkaSerializable(Manifest = "Cf")]
+internal sealed record CrdtORSetFullWire([property: AkkaField(1)] CrdtORSetWire State) : IReplicatedDataWireMessage;
+[AkkaSerializable(Manifest = "Cg")]
+internal sealed record CrdtORSetGroupWire(
+    [property: AkkaField(1)] CrdtTypeWire Type,
+    [property: AkkaField(2)] CrdtORSetOperationWire[] Operations) : IReplicatedDataWireMessage;
+
+[AkkaSerializable(Manifest = "Ha")]
+internal sealed record CrdtDictionaryPutWire([property: AkkaField(1)] CrdtMapOperationsWire Operations) : IReplicatedDataWireMessage;
+[AkkaSerializable(Manifest = "Hr")]
+internal sealed record CrdtDictionaryRemoveWire([property: AkkaField(1)] CrdtMapOperationsWire Operations) : IReplicatedDataWireMessage;
+[AkkaSerializable(Manifest = "Hk")]
+internal sealed record CrdtDictionaryRemoveKeyWire([property: AkkaField(1)] CrdtMapOperationsWire Operations) : IReplicatedDataWireMessage;
+[AkkaSerializable(Manifest = "Hu")]
+internal sealed record CrdtDictionaryUpdateWire([property: AkkaField(1)] CrdtMapOperationsWire Operations) : IReplicatedDataWireMessage;
+[AkkaSerializable(Manifest = "Hg")]
+internal sealed record CrdtDictionaryGroupWire([property: AkkaField(1)] CrdtMapOperationsWire Operations) : IReplicatedDataWireMessage;
+[AkkaSerializable(Manifest = "Ig")]
+internal sealed record CrdtLWWDictionaryDeltaWire([property: AkkaField(1)] CrdtMapOperationsWire Operations) : IReplicatedDataWireMessage;
+[AkkaSerializable(Manifest = "Jo")]
+internal sealed record CrdtPNDictionaryDeltaWire([property: AkkaField(1)] CrdtMapOperationsWire Operations) : IReplicatedDataWireMessage;
+[AkkaSerializable(Manifest = "Ko")]
+internal sealed record CrdtMultiDictionaryDeltaWire(
+    [property: AkkaField(1)] CrdtMapOperationsWire Operations,
+    [property: AkkaField(2)] bool WithValueDeltas) : IReplicatedDataWireMessage;
+
+[AkkaSerializable(Manifest = "b")]
+internal sealed record CrdtGSetKeyWire([property: AkkaField(1)] string Id, [property: AkkaField(2)] CrdtTypeWire Type) : IReplicatedDataWireMessage;
+[AkkaSerializable(Manifest = "c")]
+internal sealed record CrdtORSetKeyWire([property: AkkaField(1)] string Id, [property: AkkaField(2)] CrdtTypeWire Type) : IReplicatedDataWireMessage;
+[AkkaSerializable(Manifest = "d")]
+internal sealed record CrdtFlagKeyWire([property: AkkaField(1)] string Id) : IReplicatedDataWireMessage;
+[AkkaSerializable(Manifest = "e")]
+internal sealed record CrdtRegisterKeyWire([property: AkkaField(1)] string Id, [property: AkkaField(2)] CrdtTypeWire Type) : IReplicatedDataWireMessage;
+[AkkaSerializable(Manifest = "f")]
+internal sealed record CrdtCounterKeyWire([property: AkkaField(1)] string Id) : IReplicatedDataWireMessage;
+[AkkaSerializable(Manifest = "g")]
+internal sealed record CrdtPNCounterKeyWire([property: AkkaField(1)] string Id) : IReplicatedDataWireMessage;
+[AkkaSerializable(Manifest = "h")]
+internal sealed record CrdtDictionaryKeyWire(
+    [property: AkkaField(1)] string Id, [property: AkkaField(2)] CrdtTypeWire KeyType,
+    [property: AkkaField(3)] CrdtTypeWire ValueType) : IReplicatedDataWireMessage;
+[AkkaSerializable(Manifest = "i")]
+internal sealed record CrdtLWWDictionaryKeyWire(
+    [property: AkkaField(1)] string Id, [property: AkkaField(2)] CrdtTypeWire KeyType,
+    [property: AkkaField(3)] CrdtTypeWire ValueType) : IReplicatedDataWireMessage;
+[AkkaSerializable(Manifest = "j")]
+internal sealed record CrdtPNDictionaryKeyWire([property: AkkaField(1)] string Id, [property: AkkaField(2)] CrdtTypeWire Type) : IReplicatedDataWireMessage;
+[AkkaSerializable(Manifest = "k")]
+internal sealed record CrdtMultiDictionaryKeyWire(
+    [property: AkkaField(1)] string Id, [property: AkkaField(2)] CrdtTypeWire KeyType,
+    [property: AkkaField(3)] CrdtTypeWire ValueType) : IReplicatedDataWireMessage;
+
+// Primitive kinds never need type names. Additional CLR types retain their declared name
+// so a managed peer can construct the exact closed CRDT.
+internal enum CrdtTypeKind
+{
+    Int32 = 0,
+    Int64 = 1,
+    String = 2,
+    ActorRef = 3,
+    Other = 4
+}
+
+[AkkaSerializable]
+internal sealed record CrdtTypeWire([property: AkkaField(1)] CrdtTypeKind Kind, [property: AkkaField(2)] string? Name);
+
+[AkkaSerializable]
+internal sealed record CrdtElementsWire(
+    [property: AkkaField(1)] CrdtTypeWire Type,
+    [property: AkkaField(2)] int[] Ints,
+    [property: AkkaField(3)] long[] Longs,
+    [property: AkkaField(4)] string[] Strings,
+    [property: AkkaField(5)] IActorRef?[] Refs,
+    [property: AkkaField(6)] CrdtOpaqueValue?[] Others);
+
+[AkkaSerializable]
+internal sealed record CrdtOpaqueValue(
+    [property: AkkaField(1)] int SerializerId,
+    [property: AkkaField(2)] string Manifest,
+    [property: AkkaField(3)] byte[] Bytes);
+
+[AkkaSerializable]
+internal sealed record CrdtORSetOperationWire(
+    [property: AkkaField(1)] int Operation,
+    [property: AkkaField(2)] CrdtORSetWire State);
+
+[AkkaSerializable]
+internal sealed record CrdtMapOperationsWire(
+    [property: AkkaField(1)] CrdtTypeWire KeyType,
+    [property: AkkaField(2)] CrdtTypeWire ValueType,
+    [property: AkkaField(3)] CrdtMapOperationWire[] Entries);
+
+[AkkaSerializable]
+internal sealed record CrdtMapOperationWire(
+    [property: AkkaField(1)] int Operation,
+    [property: AkkaField(2)] CrdtORSetWire Underlying,
+    [property: AkkaField(3)] CrdtElementsWire Keys,
+    [property: AkkaField(4)] CrdtOpaqueValue?[] Values);

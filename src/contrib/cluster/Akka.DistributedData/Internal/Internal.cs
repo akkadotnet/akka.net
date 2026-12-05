@@ -1,4 +1,4 @@
-﻿//-----------------------------------------------------------------------
+//-----------------------------------------------------------------------
 // <copyright file="Internal.cs" company="Akka.NET Project">
 //     Copyright (C) 2009-2022 Lightbend Inc. <http://www.lightbend.com>
 //     Copyright (C) 2013-2025 .NET Foundation <https://github.com/akkadotnet/akka.net>
@@ -13,7 +13,9 @@ using System.Text;
 using Akka.Actor;
 using Akka.Cluster;
 using Akka.Event;
+using Akka.DistributedData.Serialization;
 using Google.Protobuf;
+using Akka.Serialization.V2;
 
 namespace Akka.DistributedData.Internal
 {
@@ -98,28 +100,33 @@ namespace Akka.DistributedData.Internal
     /// <summary>
     /// Internal message carrying a replicated-data write to another replicator.
     /// </summary>
+#nullable enable
     [Serializable]
+    [AkkaSerializable(Manifest = "I")]
     internal sealed class Write : IReplicatorMessage, IEquatable<Write>, ISendingSystemUid
     {
         /// <summary>
         /// Identifier of the replicated-data key being written.
         /// </summary>
+        [AkkaField(1)]
         public string Key { get; }
         /// <summary>
         /// Replicated data and pruning metadata sent with the write.
         /// </summary>
+        [AkkaField(2)]
         public DataEnvelope Envelope { get; }
         /// <summary>
         /// Address of the node that originated the write, when known.
         /// </summary>
-        public UniqueAddress FromNode { get; }
+        [AkkaField(3)]
+        public UniqueAddress? FromNode { get; }
         /// <summary>
         /// Creates a write message.
         /// </summary>
         /// <param name="key">Identifier of the replicated-data key.</param>
         /// <param name="envelope">Data and pruning state to write.</param>
         /// <param name="fromNode">Originating node address, or <see langword="null"/> when not supplied.</param>
-        public Write(string key, DataEnvelope envelope, UniqueAddress fromNode = null)
+        public Write(string key, DataEnvelope envelope, UniqueAddress? fromNode = null)
         {
             Key = key;
             Envelope = envelope;
@@ -127,7 +134,7 @@ namespace Akka.DistributedData.Internal
         }
 
         /// <inheritdoc/>
-        public bool Equals(Write other)
+        public bool Equals(Write? other)
         {
             if (ReferenceEquals(other, null)) return false;
             if (ReferenceEquals(this, other)) return true;
@@ -136,7 +143,7 @@ namespace Akka.DistributedData.Internal
         }
 
         /// <inheritdoc/>
-        public override bool Equals(object obj) => obj is Write write && Equals(write);
+        public override bool Equals(object? obj) => obj is Write write && Equals(write);
 
         /// <inheritdoc/>
         public override int GetHashCode()
@@ -150,11 +157,13 @@ namespace Akka.DistributedData.Internal
         /// <inheritdoc/>
         public override string ToString() => $"Write(key={Key}, envelope={Envelope})";
     }
+#nullable restore
 
     /// <summary>
     /// Internal acknowledgment that a remote replicator accepted a write.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "J", AllowEmpty = true)]
     internal sealed class WriteAck : IReplicatorMessage, IEquatable<WriteAck>
     {
         /// <summary>
@@ -178,6 +187,7 @@ namespace Akka.DistributedData.Internal
     /// Internal negative acknowledgment that a remote replicator did not accept a write.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "O", AllowEmpty = true)]
     internal sealed class WriteNack : IReplicatorMessage, IEquatable<WriteNack>
     {
         /// <summary>
@@ -213,36 +223,40 @@ namespace Akka.DistributedData.Internal
     /// <summary>
     /// Internal request for a replicator to return the current value for a key.
     /// </summary>
+#nullable enable
     [Serializable]
+    [AkkaSerializable(Manifest = "K")]
     internal sealed class Read : IReplicatorMessage, IEquatable<Read>, ISendingSystemUid
     {
         /// <summary>
         /// Identifier of the replicated-data key being read.
         /// </summary>
+        [AkkaField(1)]
         public string Key { get; }
         /// <summary>
         /// Address of the node that originated the read, when known.
         /// </summary>
-        public UniqueAddress FromNode { get; }
+        [AkkaField(2)]
+        public UniqueAddress? FromNode { get; }
         /// <summary>
         /// Creates a read request.
         /// </summary>
         /// <param name="key">Identifier of the replicated-data key.</param>
         /// <param name="fromNode">Originating node address, or <see langword="null"/> when not supplied.</param>
-        public Read(string key, UniqueAddress fromNode = null)
+        public Read(string key, UniqueAddress? fromNode = null)
         {
             Key = key;
             FromNode = fromNode;
         }
 
         /// <inheritdoc/>
-        public bool Equals(Read other)
+        public bool Equals(Read? other)
         {
             return other != null && Key == other.Key;
         }
 
         /// <inheritdoc/>
-        public override bool Equals(object obj) => obj is Read read && Equals(read);
+        public override bool Equals(object? obj) => obj is Read read && Equals(read);
 
         /// <inheritdoc/>
         public override int GetHashCode() => Key?.GetHashCode() ?? 0;
@@ -250,28 +264,32 @@ namespace Akka.DistributedData.Internal
         /// <inheritdoc/>
         public override string ToString() => $"Read(key={Key})";
     }
+#nullable restore
 
     /// <summary>
     /// Result of a replicator read, carrying the local data envelope when the key has a local value.
     /// </summary>
+#nullable enable
     [Serializable]
+    [AkkaSerializable(Manifest = "L")]
     internal sealed class ReadResult : IReplicatorMessage, IEquatable<ReadResult>, IDeadLetterSuppression
     {
         /// <summary>
         /// Replicated data and pruning metadata returned by the read, or <see langword="null"/> when the key has no local value.
         /// </summary>
-        public DataEnvelope Envelope { get; }
+        [AkkaField(1)]
+        public DataEnvelope? Envelope { get; }
         /// <summary>
         /// Creates a read result.
         /// </summary>
         /// <param name="envelope">Data and pruning state for the requested key, or <see langword="null"/> when no local value exists.</param>
-        public ReadResult(DataEnvelope envelope)
+        public ReadResult(DataEnvelope? envelope)
         {
             Envelope = envelope;
         }
 
         /// <inheritdoc/>
-        public bool Equals(ReadResult other)
+        public bool Equals(ReadResult? other)
         {
             if (ReferenceEquals(other, null)) return false;
             if (ReferenceEquals(this, other)) return true;
@@ -280,7 +298,7 @@ namespace Akka.DistributedData.Internal
         }
 
         /// <inheritdoc/>
-        public override bool Equals(object obj) => obj is ReadResult result && Equals(result);
+        public override bool Equals(object? obj) => obj is ReadResult result && Equals(result);
 
         /// <inheritdoc/>
         public override int GetHashCode() => Envelope?.GetHashCode() ?? 0;
@@ -288,6 +306,7 @@ namespace Akka.DistributedData.Internal
         /// <inheritdoc/>
         public override string ToString() => $"ReadResult(envelope={Envelope})";
     }
+#nullable restore
 
     /// <summary>
     /// Internal message asking a replicator to merge a value observed during a read.
@@ -360,8 +379,24 @@ namespace Akka.DistributedData.Internal
     /// Replicated value together with pruning metadata and delta-version tracking.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "H")]
     public sealed class DataEnvelope : IEquatable<DataEnvelope>, IReplicatorMessage
     {
+        private readonly ImmutableDictionary<UniqueAddress, IPruningState> _pruning;
+
+        private readonly IReplicatedData _data;
+
+        [AkkaField(1)]
+        internal object WireData => Data;
+
+        [AkkaField(2)]
+        internal PruningEntries WirePruning => new(Pruning);
+
+        internal DataEnvelope(object wireData, PruningEntries wirePruning, VersionVector deltaVersions)
+            : this((IReplicatedData)wireData, wirePruning.Entries, deltaVersions)
+        {
+        }
+
         /// <summary>
         /// Gets a tombstone envelope representing deleted data.
         /// </summary>
@@ -369,12 +404,13 @@ namespace Akka.DistributedData.Internal
         /// <summary>
         /// Replicated data carried by this envelope.
         /// </summary>
-        public IReplicatedData Data { get; }
+        public IReplicatedData Data => _data;
         /// <summary>
         /// Pruning state tracked for removed node addresses.
         /// </summary>
-        public ImmutableDictionary<UniqueAddress, IPruningState> Pruning { get; }
+        public ImmutableDictionary<UniqueAddress, IPruningState> Pruning => _pruning;
 
+        [AkkaField(3)]
         public VersionVector DeltaVersions { get; }
         /// <summary>
         /// Creates an envelope around replicated data.
@@ -384,8 +420,8 @@ namespace Akka.DistributedData.Internal
         /// <param name="deltaVersions">Per-node delta version tracking, or <see langword="null"/> for an empty version vector.</param>
         internal DataEnvelope(IReplicatedData data, ImmutableDictionary<UniqueAddress, IPruningState> pruning = null, VersionVector deltaVersions = null)
         {
-            Data = data;
-            Pruning = pruning ?? ImmutableDictionary<UniqueAddress, IPruningState>.Empty;
+            _data = data;
+            _pruning = pruning ?? ImmutableDictionary<UniqueAddress, IPruningState>.Empty;
             DeltaVersions = deltaVersions ?? VersionVector.Empty;
         }
 
@@ -642,27 +678,43 @@ namespace Akka.DistributedData.Internal
     /// Gossip status message containing key digests and chunk coordinates, with optional actor-system identifiers.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "M")]
     internal sealed class Status : IReplicatorMessage, IEquatable<Status>, IDestinationSystemUid
     {
+        private readonly IImmutableDictionary<string, ByteString> _digests;
+
+        [AkkaField(1)]
+        internal IReadOnlyDictionary<string, ByteString> WireDigests => new OrdinalEntries<ByteString>(Digests);
+
+        internal Status(IReadOnlyDictionary<string, ByteString> wireDigests, int chunk, int totalChunks,
+            long? toSystemUid, long? fromSystemUid)
+            : this(wireDigests.ToImmutableDictionary(), chunk, totalChunks, toSystemUid, fromSystemUid)
+        {
+        }
+
         /// <summary>
         /// Digest values indexed by replicated-data key.
         /// </summary>
-        public IImmutableDictionary<string, ByteString> Digests { get; }
+        public IImmutableDictionary<string, ByteString> Digests => _digests;
         /// <summary>
         /// Zero-based index of this status chunk.
         /// </summary>
+        [AkkaField(2)]
         public int Chunk { get; }
         /// <summary>
         /// Total number of chunks in the status exchange.
         /// </summary>
+        [AkkaField(3)]
         public int TotalChunks { get; }
         /// <summary>
         /// Destination actor-system UID, when specified.
         /// </summary>
+        [AkkaField(4)]
         public long? ToSystemUid { get; }
         /// <summary>
         /// Originating actor-system UID, when supplied.
         /// </summary>
+        [AkkaField(5)]
         public long? FromSystemUid { get; }
         /// <summary>
         /// Creates a status message.
@@ -674,7 +726,7 @@ namespace Akka.DistributedData.Internal
         /// <param name="fromSystemUid">Originating actor-system UID, or <see langword="null"/> if not specified.</param>
         public Status(IImmutableDictionary<string, ByteString> digests, int chunk, int totalChunks, long? toSystemUid = null, long? fromSystemUid = null)
         {
-            Digests = digests;
+            _digests = digests;
             Chunk = chunk;
             TotalChunks = totalChunks;
             ToSystemUid = toSystemUid;
@@ -728,23 +780,38 @@ namespace Akka.DistributedData.Internal
     /// Gossip message carrying updated data envelopes between replicators.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "N")]
     internal sealed class Gossip : IReplicatorMessage, IEquatable<Gossip>, IDestinationSystemUid
     {
+        private readonly IImmutableDictionary<string, DataEnvelope> _updatedData;
+
+        [AkkaField(1)]
+        internal IReadOnlyDictionary<string, DataEnvelope> WireUpdatedData => new OrdinalEntries<DataEnvelope>(UpdatedData);
+
+        internal Gossip(IReadOnlyDictionary<string, DataEnvelope> wireUpdatedData, bool sendBack,
+            long? toSystemUid, long? fromSystemUid)
+            : this(wireUpdatedData.ToImmutableDictionary(), sendBack, toSystemUid, fromSystemUid)
+        {
+        }
+
         /// <summary>
         /// Updated data envelopes indexed by replicated-data key.
         /// </summary>
-        public IImmutableDictionary<string, DataEnvelope> UpdatedData { get; }
+        public IImmutableDictionary<string, DataEnvelope> UpdatedData => _updatedData;
         /// <summary>
         /// Whether the receiver should send its differing data back in a reply.
         /// </summary>
+        [AkkaField(2)]
         public bool SendBack { get; }
         /// <summary>
         /// Destination actor-system UID, when specified.
         /// </summary>
+        [AkkaField(3)]
         public long? ToSystemUid { get; }
         /// <summary>
         /// Originating actor-system UID, when supplied.
         /// </summary>
+        [AkkaField(4)]
         public long? FromSystemUid { get; }
         /// <summary>
         /// Creates a gossip message.
@@ -755,7 +822,7 @@ namespace Akka.DistributedData.Internal
         /// <param name="fromSystemUid">Originating actor-system UID, or <see langword="null"/> if not specified.</param>
         public Gossip(IImmutableDictionary<string, DataEnvelope> updatedData, bool sendBack, long? toSystemUid = null, long? fromSystemUid = null)
         {
-            UpdatedData = updatedData;
+            _updatedData = updatedData;
             SendBack = sendBack;
             ToSystemUid = toSystemUid;
             FromSystemUid = fromSystemUid;
@@ -800,10 +867,14 @@ namespace Akka.DistributedData.Internal
         }
     }
 
+    [AkkaSerializable]
     public sealed class Delta : IEquatable<Delta>
     {
+        [AkkaField(1)]
         public DataEnvelope DataEnvelope { get; }
+        [AkkaField(2)]
         public long FromSeqNr { get; }
+        [AkkaField(3)]
         public long ToSeqNr { get; }
 
         public Delta(DataEnvelope dataEnvelope, long fromSeqNr, long toSeqNr)
@@ -841,8 +912,19 @@ namespace Akka.DistributedData.Internal
         }
     }
 
+    [AkkaSerializable(Manifest = "Q")]
     public sealed class DeltaPropagation : IReplicatorMessage, IEquatable<DeltaPropagation>, ISendingSystemUid
     {
+        private readonly ImmutableDictionary<string, Delta> _deltas;
+
+        [AkkaField(3)]
+        internal IReadOnlyDictionary<string, Delta> WireDeltas => new OrdinalEntries<Delta>(Deltas);
+
+        internal DeltaPropagation(UniqueAddress fromNode, bool shouldReply, IReadOnlyDictionary<string, Delta> wireDeltas)
+            : this(fromNode, shouldReply, wireDeltas.ToImmutableDictionary())
+        {
+        }
+
         private sealed class NoDelta : IDeltaReplicatedData<IReplicatedData, IReplicatedDelta>, IRequireCausualDeliveryOfDeltas
         {
             public static readonly NoDelta Instance = new();
@@ -869,15 +951,17 @@ namespace Akka.DistributedData.Internal
         /// </summary>
         public static readonly IReplicatedDelta NoDeltaPlaceholder = NoDelta.Instance;
 
+        [AkkaField(1)]
         public UniqueAddress FromNode { get; }
+        [AkkaField(2)]
         public bool ShouldReply { get; }
-        public ImmutableDictionary<string, Delta> Deltas { get; }
+        public ImmutableDictionary<string, Delta> Deltas => _deltas;
 
         public DeltaPropagation(UniqueAddress fromNode, bool shouldReply, ImmutableDictionary<string, Delta> deltas)
         {
             FromNode = fromNode;
             ShouldReply = shouldReply;
-            Deltas = deltas;
+            _deltas = deltas;
         }
 
         public bool Equals(DeltaPropagation other)
@@ -914,6 +998,7 @@ namespace Akka.DistributedData.Internal
         }
     }
 
+    [AkkaSerializable(Manifest = "R", AllowEmpty = true)]
     public sealed class DeltaNack : IReplicatorMessage, IDeadLetterSuppression, IEquatable<DeltaNack>
     {
         public static readonly DeltaNack Instance = new();

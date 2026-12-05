@@ -52,6 +52,8 @@ public sealed class LmdbLegacySerializationSpec
             await WithStore(false, async (kit, store, loaded) =>
             {
                 Assert.Empty(loaded);
+                Assert.Equal(12, kit.Sys.Serialization.FindSerializerFor(before).Identifier);
+                Assert.Equal(11, kit.Sys.Serialization.FindSerializerFor(before.Data).Identifier);
                 Assert.Equal(9, kit.Sys.Serialization.FindSerializerFor(((LWWRegister<Send>)before.Data).Value).Identifier);
                 await Store(kit, store, "before", before);
             });
@@ -59,6 +61,8 @@ public sealed class LmdbLegacySerializationSpec
             var historical = ReadRecords(directory.FullName)["before"];
             await WithStore(true, async (kit, store, loaded) =>
             {
+                Assert.Equal(52, kit.Sys.Serialization.FindSerializerFor(before).Identifier);
+                Assert.Equal(51, kit.Sys.Serialization.FindSerializerFor(before.Data).Identifier);
                 Assert.Equal(49, kit.Sys.Serialization.FindSerializerFor(((LWWRegister<Send>)before.Data).Value).Identifier);
                 Assert.Equal(before, Assert.Single(loaded).Value);
                 await Store(kit, store, "after", after);
