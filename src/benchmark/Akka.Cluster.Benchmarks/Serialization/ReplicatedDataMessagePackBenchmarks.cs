@@ -9,11 +9,9 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
 using Akka.Actor;
-using Akka.Actor.Setup;
 using Akka.Benchmarks.Configurations;
 using Akka.Configuration;
 using Akka.DistributedData;
-using Akka.DistributedData.Serialization;
 using Akka.Serialization;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
@@ -92,15 +90,9 @@ public class ReplicatedDataMessagePackBenchmarks
     }
 
     private static ExtendedActorSystem CreateSystem(bool writes)
-    {
-        var config = ConfigurationFactory.ParseString("akka.actor.serialization-v2 = off")
-            .WithFallback(Akka.DistributedData.DistributedData.DefaultConfig());
-        var setup = SerializationSetup.Create(system => ImmutableHashSet.Create(SerializerDetails.Create(
-            "akka-replicated-data-v2", new ReplicatedDataMessagePackSerializer(system),
-            writes ? ImmutableHashSet.Create(typeof(IReplicatedDataSerialization)) : ImmutableHashSet<Type>.Empty)));
-        return (ExtendedActorSystem)ActorSystem.Create("crdt-benchmark",
-            ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(config), setup));
-    }
+        => (ExtendedActorSystem)ActorSystem.Create("crdt-benchmark",
+            ConfigurationFactory.ParseString($"akka.actor.serialization-v2 = {(writes ? "on" : "off")}")
+                .WithFallback(Akka.DistributedData.DistributedData.DefaultConfig()));
 
     private void Validate(object decoded)
     {

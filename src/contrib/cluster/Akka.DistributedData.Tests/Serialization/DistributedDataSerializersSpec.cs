@@ -6,10 +6,15 @@
 //-----------------------------------------------------------------------
 
 #nullable enable
+using System;
 using System.Collections.Immutable;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
+using Akka.Cluster;
 using Akka.Configuration;
+using Akka.DistributedData.Internal;
 using Akka.DistributedData.Serialization;
 using Akka.Serialization;
 using Akka.TestKit;
@@ -95,6 +100,75 @@ namespace Akka.DistributedData.Tests.Serialization
             serialization.FindSerializerForType(typeof(Subscribe)).Should().BeOfType<ReplicatorMessageSerializer>();
         }
 
+        [Theory(DisplayName = "Should_read_both_DData_formats_when_nodes_use_opposing_bindings")]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Should_read_both_DData_formats_When_nodes_use_opposing_bindings(bool pinLegacy)
+        {
+            var v2 = ConfigurationFactory.ParseString("akka.actor.serialization-v2 = on");
+            var legacy = pinLegacy
+                ? MixedBindingPair.BindTo("akka-data-replication", typeof(IReplicatorMessage))
+                    .WithFallback(MixedBindingPair.BindTo("akka-replicated-data", typeof(IReplicatedDataSerialization)))
+                    .WithFallback(v2)
+                : ConfigurationFactory.ParseString("akka.actor.serialization-v2 = off");
+
+            await using var pair = MixedBindingPair.CreateWithSameSystemName("ddata-v2-mixed", v2, legacy);
+            var provider = ((ExtendedActorSystem)pair.V2Node).Provider;
+            var address = new UniqueAddress(new Address(provider.DefaultAddress.Protocol,
+                pair.V2Node.Name, "127.0.0.1", 2552), 17);
+            var counter = new GCounter(ImmutableDictionary<UniqueAddress, ulong>.Empty.Add(address, 11));
+
+            pair.AssertRoundTripsBothWays(
+                [new V2PortCase(counter, "F", "GCounter")], 51, 11);
+            pair.AssertRoundTripsBothWays(
+                [new V2PortCase(new DataEnvelope(counter), "H", "DataEnvelopeWithGCounter")], 52, 12);
+        }
+
+        [Theory(DisplayName = "Should_replicate_quorum_writes_both_ways_when_cluster_nodes_use_opposing_bindings")]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Should_replicate_quorum_writes_both_ways_When_cluster_nodes_use_opposing_bindings(bool artery)
+        {
+            var common = ConfigurationFactory.ParseString($$"""
+                akka.actor.provider = cluster
+                akka.remote.dot-netty.tcp.hostname = "127.0.0.1"
+                akka.remote.dot-netty.tcp.port = 0
+                akka.remote.artery.enabled = {{(artery ? "on" : "off")}}
+                akka.remote.artery.canonical.hostname = "127.0.0.1"
+                akka.remote.artery.canonical.port = 0
+                """).WithFallback(DistributedData.DefaultConfig());
+            var v2 = ConfigurationFactory.ParseString("akka.actor.serialization-v2 = on").WithFallback(common);
+            var legacy = ConfigurationFactory.ParseString("akka.actor.serialization-v2 = off").WithFallback(common);
+
+            await using var pair = MixedBindingPair.CreateWithSameSystemName("ddata-v2-cluster", v2, legacy);
+            var v2Cluster = Cluster.Cluster.Get(pair.V2Node);
+            var legacyCluster = Cluster.Cluster.Get(pair.LegacyNode);
+            var v2Replicator = DistributedData.Get(pair.V2Node).Replicator;
+            var legacyReplicator = DistributedData.Get(pair.LegacyNode).Replicator;
+
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            await v2Cluster.JoinAsync(v2Cluster.SelfAddress, deadline.Token);
+            await legacyCluster.JoinAsync(v2Cluster.SelfAddress, deadline.Token);
+            await AwaitAssertAsync(() =>
+            {
+                v2Cluster.State.Members.Count(member => member.Status == MemberStatus.Up).Should().Be(2);
+                legacyCluster.State.Members.Count(member => member.Status == MemberStatus.Up).Should().Be(2);
+            }, TimeSpan.FromSeconds(10));
+
+            var key = new GCounterKey("mixed-wire-counter");
+            var writeAll = new WriteAll(TimeSpan.FromSeconds(6));
+
+            await v2Replicator.Ask<UpdateSuccess>(
+                Dsl.Update(key, GCounter.Empty, writeAll, counter => counter.Increment(v2Cluster, 3)), deadline.Token);
+            var fromV2 = await legacyReplicator.Ask<GetSuccess>(Dsl.Get(key, ReadLocal.Instance), deadline.Token);
+            fromV2.Get(key).Value.Should().Be(3UL);
+
+            await legacyReplicator.Ask<UpdateSuccess>(
+                Dsl.Update(key, GCounter.Empty, writeAll, counter => counter.Increment(legacyCluster, 5)), deadline.Token);
+            var fromLegacy = await v2Replicator.Ask<GetSuccess>(Dsl.Get(key, ReadLocal.Instance), deadline.Token);
+            fromLegacy.Get(key).Value.Should().Be(8UL);
+        }
+
         /// <remarks>
         /// Akka.DistributedData is deployed with this test project, so its module default registers on startup -
         /// a plain system resolves both ids without ever starting the Replicator extension or loading
@@ -110,6 +184,8 @@ namespace Akka.DistributedData.Tests.Serialization
                 var serialization = ((ExtendedActorSystem)system).Serialization;
                 serialization.GetSerializerById(11).Should().BeOfType<ReplicatedDataSerializer>();
                 serialization.GetSerializerById(12).Should().BeOfType<ReplicatorMessageSerializer>();
+                serialization.GetSerializerById(51).Should().BeOfType<ReplicatedDataMessagePackSerializer>();
+                serialization.GetSerializerById(52).Should().BeOfType<ReplicatorMessagePackSerializer>();
             }
             finally
             {

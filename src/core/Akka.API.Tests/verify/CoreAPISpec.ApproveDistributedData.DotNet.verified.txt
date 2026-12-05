@@ -10,10 +10,12 @@
 [assembly: System.Runtime.Versioning.TargetFramework(".NETCoreApp,Version=v10.0", FrameworkDisplayName=".NET 10.0")]
 namespace Akka.DistributedData
 {
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="G")]
     [System.Serializable]
     public sealed class Changed : Akka.DistributedData.IReplicatorMessage, System.IEquatable<Akka.DistributedData.Changed>
     {
         public Changed(Akka.DistributedData.IKey key, object data) { }
+        [Akka.Serialization.V2.AkkaField(2)]
         public object Data { get; }
         public Akka.DistributedData.IKey Key { get; }
         public bool Equals(Akka.DistributedData.Changed other) { }
@@ -226,10 +228,12 @@ namespace Akka.DistributedData
         public Akka.DistributedData.GSet<T> ResetDelta() { }
         public override string ToString() { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="A")]
     [System.Serializable]
     public sealed class Get : Akka.DistributedData.IReplicatorMessage, System.IEquatable<Akka.DistributedData.Get>
     {
         public Get(Akka.DistributedData.IKey key, Akka.DistributedData.IReadConsistency consistency, object request = null) { }
+        [Akka.Serialization.V2.AkkaField(2)]
         public Akka.DistributedData.IReadConsistency Consistency { get; }
         public Akka.DistributedData.IKey Key { get; }
         public object Request { get; }
@@ -238,6 +242,7 @@ namespace Akka.DistributedData
         public override int GetHashCode() { }
         public override string ToString() { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="D")]
     [System.Serializable]
     public sealed class GetFailure : Akka.Actor.INoSerializationVerificationNeeded, Akka.DistributedData.IGetResponse, Akka.DistributedData.IReplicatorMessage, System.IEquatable<Akka.DistributedData.GetFailure>
     {
@@ -276,6 +281,7 @@ namespace Akka.DistributedData
     {
         public static readonly Akka.DistributedData.GetReplicaCount Instance;
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="B")]
     [System.Serializable]
     public sealed class GetSuccess : Akka.Actor.INoSerializationVerificationNeeded, Akka.DistributedData.IGetResponse, Akka.DistributedData.IReplicatorMessage, System.IEquatable<Akka.DistributedData.GetSuccess>
     {
@@ -502,6 +508,7 @@ namespace Akka.DistributedData
         public override string ToString() { }
         public override long VersionAt(Akka.Cluster.UniqueAddress node) { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="C")]
     [System.Serializable]
     public sealed class NotFound : Akka.Actor.INoSerializationVerificationNeeded, Akka.DistributedData.IGetResponse, Akka.DistributedData.IReplicatorMessage, System.IEquatable<Akka.DistributedData.NotFound>
     {
@@ -872,22 +879,26 @@ namespace Akka.DistributedData
         public void ThrowOnFailure() { }
         public override string ToString() { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="E")]
     [System.Serializable]
     public sealed class Subscribe : Akka.DistributedData.IReplicatorMessage, System.IEquatable<Akka.DistributedData.Subscribe>
     {
         public Subscribe(Akka.DistributedData.IKey key, Akka.Actor.IActorRef subscriber) { }
         public Akka.DistributedData.IKey Key { get; }
+        [Akka.Serialization.V2.AkkaField(2)]
         public Akka.Actor.IActorRef Subscriber { get; }
         public bool Equals(Akka.DistributedData.Subscribe other) { }
         public override bool Equals(object obj) { }
         public override int GetHashCode() { }
         public override string ToString() { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="F")]
     [System.Serializable]
     public sealed class Unsubscribe : Akka.DistributedData.IReplicatorMessage, System.IEquatable<Akka.DistributedData.Unsubscribe>
     {
         public Unsubscribe(Akka.DistributedData.IKey key, Akka.Actor.IActorRef subscriber) { }
         public Akka.DistributedData.IKey Key { get; }
+        [Akka.Serialization.V2.AkkaField(2)]
         public Akka.Actor.IActorRef Subscriber { get; }
         public bool Equals(Akka.DistributedData.Unsubscribe other) { }
         public override bool Equals(object obj) { }
@@ -1024,6 +1035,7 @@ namespace Akka.DistributedData
 }
 namespace Akka.DistributedData.Durable
 {
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="P")]
     public sealed class DurableDataEnvelope : Akka.DistributedData.IReplicatorMessage, System.IEquatable<Akka.DistributedData.Durable.DurableDataEnvelope>
     {
         public DurableDataEnvelope(Akka.DistributedData.IReplicatedData data) { }
@@ -1075,10 +1087,12 @@ namespace Akka.DistributedData.Durable
 }
 namespace Akka.DistributedData.Internal
 {
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="H")]
     [System.Serializable]
     public sealed class DataEnvelope : Akka.DistributedData.IReplicatorMessage, System.IEquatable<Akka.DistributedData.Internal.DataEnvelope>
     {
         public Akka.DistributedData.IReplicatedData Data { get; }
+        [Akka.Serialization.V2.AkkaField(3)]
         public Akka.DistributedData.VersionVector DeltaVersions { get; }
         public System.Collections.Immutable.ImmutableDictionary<Akka.Cluster.UniqueAddress, Akka.DistributedData.IPruningState> Pruning { get; }
         public static Akka.DistributedData.Internal.DataEnvelope DeletedEnvelope { get; }
@@ -1087,17 +1101,22 @@ namespace Akka.DistributedData.Internal
         public override int GetHashCode() { }
         public override string ToString() { }
     }
+    [Akka.Serialization.V2.AkkaSerializable]
     public sealed class Delta : System.IEquatable<Akka.DistributedData.Internal.Delta>
     {
         public Delta(Akka.DistributedData.Internal.DataEnvelope dataEnvelope, long fromSeqNr, long toSeqNr) { }
+        [Akka.Serialization.V2.AkkaField(1)]
         public Akka.DistributedData.Internal.DataEnvelope DataEnvelope { get; }
+        [Akka.Serialization.V2.AkkaField(2)]
         public long FromSeqNr { get; }
         public bool RequiresCausalDeliveryOfDeltas { get; }
+        [Akka.Serialization.V2.AkkaField(3)]
         public long ToSeqNr { get; }
         public bool Equals(Akka.DistributedData.Internal.Delta other) { }
         public override bool Equals(object obj) { }
         public override int GetHashCode() { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(AllowEmpty=true, Manifest="R")]
     public sealed class DeltaNack : Akka.DistributedData.IReplicatorMessage, Akka.Event.IDeadLetterSuppression, System.IEquatable<Akka.DistributedData.Internal.DeltaNack>
     {
         public static readonly Akka.DistributedData.Internal.DeltaNack Instance;
@@ -1105,12 +1124,15 @@ namespace Akka.DistributedData.Internal
         public override bool Equals(object obj) { }
         public override int GetHashCode() { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="Q")]
     public sealed class DeltaPropagation : Akka.DistributedData.IReplicatorMessage, System.IEquatable<Akka.DistributedData.Internal.DeltaPropagation>
     {
         public static readonly Akka.DistributedData.IReplicatedDelta NoDeltaPlaceholder;
         public DeltaPropagation(Akka.Cluster.UniqueAddress fromNode, bool shouldReply, System.Collections.Immutable.ImmutableDictionary<string, Akka.DistributedData.Internal.Delta> deltas) { }
         public System.Collections.Immutable.ImmutableDictionary<string, Akka.DistributedData.Internal.Delta> Deltas { get; }
+        [Akka.Serialization.V2.AkkaField(1)]
         public Akka.Cluster.UniqueAddress FromNode { get; }
+        [Akka.Serialization.V2.AkkaField(2)]
         public bool ShouldReply { get; }
         public bool Equals(Akka.DistributedData.Internal.DeltaPropagation other) { }
         public override bool Equals(object obj) { }

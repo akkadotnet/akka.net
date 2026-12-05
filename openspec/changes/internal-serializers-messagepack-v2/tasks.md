@@ -19,11 +19,11 @@
 
 ## 3. Subsystem 2: DistributedData (ids 12->52, 11->51) [headline hot-path]
 
-- [ ] 3.1 DTO mirrors for the `ReplicatorMessage` set; one shared `UniqueAddress`/`VersionVector` wire fragment (G-5, design.md Decision 10); `TimeSpan` and collection formatters from #8715
-- [ ] 3.2 Keep gzip on `Gossip`/`ORSet`/`ORMap` at wrapper level (maintainer decision, 2026-10-02: these objects can be large); `OtherMessage` -> an `object`-typed property (the serializer boundary); deterministic encoding, because nodes compare SHA-1 digests of `DataEnvelope` bytes
-- [ ] 3.3 `ReplicatedData` CRDT mirrors + delta-op serializers; define the `GCounter` value encoding (legacy is platform-endian); generic CRDT types still resolve by name (G-7), gated on `AkkaFeatures.IsDynamicTypeLoadingSupported`
-- [ ] 3.4 Keep LMDB values and DData gossip digests on their legacy protobuf format (#8716), including nested built-in values, independent of the network binding. Verify LMDB recovery across switch settings.
-- [ ] 3.5 Register read-only rows `akka-data-replication-v2` (52) and `akka-replicated-data-v2` (51), with golden V2 and legacy bytes and cross-read tests. Verify that an existing LMDB database recovers with V2 network bindings and can still be read by a legacy writer after writing new values.
+- [x] 3.1 Generate codecs for the Replicator protocol using the shared `UniqueAddress` and `VersionVector` encodings (G-5, design.md Decision 10) and the `TimeSpan` and collection support from #8715
+- [x] 3.2 Keep gzip on `Gossip`/`ORSet`/`ORMap` at wrapper level (maintainer decision, 2026-10-02: these objects can be large); `OtherMessage` -> an `object`-typed property (the serializer boundary); deterministic encoding, because nodes compare SHA-1 digests of `DataEnvelope` bytes
+- [x] 3.3 `ReplicatedData` CRDT mirrors + delta-op serializers; define the `GCounter` value encoding (legacy is platform-endian); generic CRDT types still resolve by name (G-7), gated on `AkkaFeatures.IsDynamicTypeLoadingSupported`
+- [x] 3.4 Keep LMDB values and DData gossip digests on their legacy protobuf format (#8716), including nested built-in values, independent of the network binding. Verify LMDB recovery across switch settings.
+- [x] 3.5 Register read-only rows `akka-data-replication-v2` (52) and `akka-replicated-data-v2` (51), with golden V2 and legacy bytes and cross-read tests. Verify that an existing LMDB database recovers with V2 network bindings and can still be read by a legacy writer after writing new values.
 - [ ] 3.6 Switch-on readiness for DData (after 3.4 is verified): mixed-binding spec, full benchmark run, `## Breaking changes` in the PR body
 
 ## 4. Subsystems 3-4: Cluster tools (9, 15, 14), Metrics (10) and Sharding (13)
