@@ -17,9 +17,11 @@ using Akka.Delivery;
 using Akka.Delivery.Internal;
 using Akka.Event;
 using Akka.IO;
+using ByteString = Akka.IO.ByteString;
 using Akka.TestKit;
 using Akka.TestKit.TestActors;
 using FluentAssertions;
+using Google.Protobuf;
 using Xunit;
 
 namespace Akka.Cluster.Tests.Serialization;
@@ -120,23 +122,33 @@ public class ReliableDeliverySerializerSpecs : AkkaSpec
         };
     }
 
-    [Fact(DisplayName = "Reliable Delivery recovers state with a registration on the receiving system")]
-    public async Task Should_RecoverState_When_ReceivingSystemRegistersPayload()
+    [Theory(DisplayName = "Reliable Delivery recovers state with a registration on the receiving system")]
+    [InlineData("System.Private.CoreLib")]
+    [InlineData("mscorlib")]
+    public async Task Should_RecoverState_When_ReceivingSystemRegistersPayload(string coreLibrary)
     {
         var persisted = new DurableProducerQueue.State<string>(4, 2,
             ImmutableDictionary<string, (long, long)>.Empty.Add("q", (2, 123455)),
             ImmutableList.Create(new DurableProducerQueue.MessageSent<string>(3, "payload", true, "q", 123456)));
         var bytes = Serializer.ToBinary(persisted);
+        var proto = global::Akka.Cluster.Serialization.Proto.Msg.State.Parser.ParseFrom(bytes);
+        var typeName = $"System.String, {coreLibrary}";
+        proto.TypeInfo.TypeName = typeName;
+        var pending = Assert.Single(proto.Unconfirmed);
+        pending.TypeInfo.TypeName = typeName;
+        pending.Message.MessageManifest = Google.Protobuf.ByteString.CopyFromUtf8(typeName);
+        var persistedBytes = proto.ToByteArray();
+
         var receiver = ActorSystem.Create("delivery-recovery", ClusterConfigFactory.Default());
         try
         {
             const int serializerId = 36;
             const string stateManifest = "h";
-            Assert.Throws<SerializationException>(() => receiver.Serialization.Deserialize(bytes, serializerId, stateManifest));
+            Assert.Throws<SerializationException>(() => receiver.Serialization.Deserialize(persistedBytes, serializerId, stateManifest));
 
             DeliverySerialization.Register<string>(receiver);
             var state = Assert.IsType<DurableProducerQueue.State<string>>(
-                receiver.Serialization.Deserialize(bytes, serializerId, stateManifest));
+                receiver.Serialization.Deserialize(persistedBytes, serializerId, stateManifest));
             Assert.Equal(persisted, state);
         }
         finally
