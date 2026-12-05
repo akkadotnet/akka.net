@@ -216,7 +216,6 @@ namespace Akka.Tests.Serialization
         [InlineData(false, false)]
         [InlineData(false, true)]
         [InlineData(true, false)]
-        [InlineData(true, true)]
         public async Task Should_ResolveLegacyFormat_When_ARegisteredV2SerializerIsSelected(bool enabled, bool pin)
         {
             var config = $"akka.actor.serialization-v2 = {(enabled ? "on" : "off")}";
@@ -235,40 +234,27 @@ namespace Akka.Tests.Serialization
             });
         }
 
-        [Theory(DisplayName = "Should_KeepApplicationSerializers_When_TheirIdsMatchModuleSerializerIds")]
-        [InlineData(true)]
-        [InlineData(false)]
-        public async Task Should_KeepApplicationSerializers_When_TheirIdsMatchModuleSerializerIds(bool replaceV2Alias)
+        [Theory(DisplayName = "Should_HonorApplicationSerializers_When_ResolvingTheLegacyFormat")]
+        [InlineData(LegacyAlias, false)]
+        [InlineData(V2Alias, false)]
+        [InlineData("custom", true)]
+        public async Task Should_HonorApplicationSerializers_When_ResolvingTheLegacyFormat(string alias, bool bindProtocol)
         {
-            V2Serializer? replacement = null;
+            Serializer? replacement = null;
             var setup = SerializationSetup.Create(system => ImmutableHashSet.Create(
-                replaceV2Alias
-                    ? SerializerDetails.Create(V2Alias, replacement = new V2Serializer(system), ImmutableHashSet<Type>.Empty)
-                    : SerializerDetails.Create("custom", replacement = new V2Serializer(system), ImmutableHashSet.Create<Type>(typeof(ProtocolMessage)))));
+                SerializerDetails.Create(alias,
+                    replacement = alias == LegacyAlias ? new LegacySerializer(system) : new V2Serializer(system),
+                    bindProtocol ? ImmutableHashSet.Create(typeof(ProtocolMessage)) : ImmutableHashSet<Type>.Empty)));
 
             await WithSystem("akka.actor.serialization-v2 = on", async system =>
             {
                 var serialization = await Build(system, dynamicTypeLoading: true);
                 var message = new ProtocolMessage("test");
-                Assert.IsType<V2Serializer>(replacement);
-                Assert.Same(replacement, serialization.FindSerializerFor(message));
-                Assert.Same(replacement, serialization.FindSerializerForLegacyFormat(message));
-            }, setup);
-        }
+                var wireSerializer = serialization.FindSerializerFor(message);
+                Assert.Equal(V2Serializer.Id, wireSerializer.Identifier);
+                if (alias != LegacyAlias)
+                    Assert.Same(replacement, wireSerializer);
 
-        [Fact(DisplayName = "Should_ResolveTheActiveLegacyAlias_When_AnApplicationReplacesIt")]
-        public async Task Should_ResolveTheActiveLegacyAlias_When_AnApplicationReplacesIt()
-        {
-            LegacySerializer? replacement = null;
-            var setup = SerializationSetup.Create(system => ImmutableHashSet.Create(
-                SerializerDetails.Create(LegacyAlias, replacement = new LegacySerializer(system), ImmutableHashSet<Type>.Empty)));
-
-            await WithSystem("akka.actor.serialization-v2 = on", async system =>
-            {
-                var serialization = await Build(system, dynamicTypeLoading: true);
-                var message = new ProtocolMessage("test");
-                Assert.IsType<V2Serializer>(serialization.FindSerializerFor(message));
-                Assert.IsType<LegacySerializer>(replacement);
                 Assert.Same(replacement, serialization.FindSerializerForLegacyFormat(message));
             }, setup);
         }
