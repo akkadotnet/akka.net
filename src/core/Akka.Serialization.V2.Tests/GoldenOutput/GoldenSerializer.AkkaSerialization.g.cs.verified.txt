@@ -1037,15 +1037,22 @@ public sealed partial class GoldenSerializer
         }
         else
         {
-            writer.WriteMapHeader(message.EvtMap.Count);
-            foreach (var __kvp1 in message.EvtMap)
+            var __count1 = message.EvtMap.Count;
+            writer.WriteMapHeader(__count1);
+            using var __canonical2 = __count1 > 1 ? new CanonicalCollectionBuffer(__count1) : null;
+            var __scratch3 = __canonical2 is null ? default : __canonical2.CreateWriter(ref writer);
+            scoped ref var __entryWriter4 = ref (__canonical2 is null ? ref writer : ref __scratch3);
+            foreach (var __kvp5 in message.EvtMap)
             {
-                writer.Write(__kvp1.Key);
-                if (__kvp1.Value is null)
-                    writer.WriteNil();
+                __entryWriter4.Write(__kvp5.Key);
+                __canonical2?.MarkKey(ref __entryWriter4);
+                if (__kvp5.Value is null)
+                    __entryWriter4.WriteNil();
                 else
-                    WriteUnion_IEvtString(ref writer, __kvp1.Value!);
+                    WriteUnion_IEvtString(ref __entryWriter4, __kvp5.Value!);
+                __canonical2?.AddEntry(ref __entryWriter4);
             }
+            __canonical2?.WriteTo(ref writer);
         }
         if (message.StringBox is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [StringBox] on [global::GoldenSample.NullableArgsMessage] is null but is not declared nullable. Declare it GoldenSample.Box<string?>? if null is a valid value (for example, if older data can contain null here).");
@@ -1066,21 +1073,21 @@ public sealed partial class GoldenSerializer
         else
         {
             writer.WriteArrayHeader(message.NestedEvts.Count);
-            foreach (var __item2 in message.NestedEvts)
+            foreach (var __item6 in message.NestedEvts)
             {
-                if (__item2 is null)
+                if (__item6 is null)
                 {
                     writer.WriteNil();
                 }
                 else
                 {
-                    writer.WriteArrayHeader(__item2.Count);
-                    foreach (var __item3 in __item2)
+                    writer.WriteArrayHeader(__item6.Count);
+                    foreach (var __item7 in __item6)
                     {
-                        if (__item3 is null)
+                        if (__item7 is null)
                             writer.WriteNil();
                         else
-                            WriteUnion_IEvtString(ref writer, __item3!);
+                            WriteUnion_IEvtString(ref writer, __item7!);
                     }
                 }
             }
@@ -1099,15 +1106,22 @@ public sealed partial class GoldenSerializer
         }
         else
         {
-            writer.WriteMapHeader(message.BoxMap.Count);
-            foreach (var __kvp4 in message.BoxMap)
+            var __count8 = message.BoxMap.Count;
+            writer.WriteMapHeader(__count8);
+            using var __canonical9 = __count8 > 1 ? new CanonicalCollectionBuffer(__count8) : null;
+            var __scratch10 = __canonical9 is null ? default : __canonical9.CreateWriter(ref writer);
+            scoped ref var __entryWriter11 = ref (__canonical9 is null ? ref writer : ref __scratch10);
+            foreach (var __kvp12 in message.BoxMap)
             {
-                writer.Write(__kvp4.Key);
-                if (__kvp4.Value is null)
-                    writer.WriteNil();
+                __entryWriter11.Write(__kvp12.Key);
+                __canonical9?.MarkKey(ref __entryWriter11);
+                if (__kvp12.Value is null)
+                    __entryWriter11.WriteNil();
                 else
-                    WriteBoxString_4cfd8f2060e11b04(ref writer, __kvp4.Value!);
+                    WriteBoxString_4cfd8f2060e11b04(ref __entryWriter11, __kvp12.Value!);
+                __canonical9?.AddEntry(ref __entryWriter11);
             }
+            __canonical9?.WriteTo(ref writer);
         }
         if (message.BoxArray is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [BoxArray] on [global::GoldenSample.NullableArgsMessage] is null but is not declared nullable. Declare it GoldenSample.Box<string?>[]? if null is a valid value (for example, if older data can contain null here).");
@@ -1119,12 +1133,12 @@ public sealed partial class GoldenSerializer
         else
         {
             writer.WriteArrayHeader(message.BoxArray.Length);
-            foreach (var __item5 in message.BoxArray)
+            foreach (var __item13 in message.BoxArray)
             {
-                if (__item5 is null)
+                if (__item13 is null)
                     writer.WriteNil();
                 else
-                    WriteBoxString_4cfd8f2060e11b04(ref writer, __item5!);
+                    WriteBoxString_4cfd8f2060e11b04(ref writer, __item13!);
             }
         }
     }
@@ -2268,12 +2282,19 @@ public sealed partial class GoldenSerializer
         }
         else
         {
-            writer.WriteMapHeader(message.Tags.Count);
-            foreach (var __kvp9 in message.Tags)
+            var __count9 = message.Tags.Count;
+            writer.WriteMapHeader(__count9);
+            using var __canonical10 = __count9 > 1 ? new CanonicalCollectionBuffer(__count9) : null;
+            var __scratch11 = __canonical10 is null ? default : __canonical10.CreateWriter(ref writer);
+            scoped ref var __entryWriter12 = ref (__canonical10 is null ? ref writer : ref __scratch11);
+            foreach (var __kvp13 in message.Tags)
             {
-                writer.Write(__kvp9.Key);
-                writer.Write(__kvp9.Value);
+                __entryWriter12.Write(__kvp13.Key);
+                __canonical10?.MarkKey(ref __entryWriter12);
+                __entryWriter12.Write(__kvp13.Value);
+                __canonical10?.AddEntry(ref __entryWriter12);
             }
+            __canonical10?.WriteTo(ref writer);
         }
         if (message.ReadingsById is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [ReadingsById] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.IReadOnlyDictionary<int, global::GoldenSample.Reading>? if null is a valid value (for example, if older data can contain null here).");
@@ -2284,15 +2305,22 @@ public sealed partial class GoldenSerializer
         }
         else
         {
-            writer.WriteMapHeader(message.ReadingsById.Count);
-            foreach (var __kvp10 in message.ReadingsById)
+            var __count14 = message.ReadingsById.Count;
+            writer.WriteMapHeader(__count14);
+            using var __canonical15 = CanonicalCollectionBuffer.ForMap(message.ReadingsById, __count14);
+            var __scratch16 = __canonical15 is null ? default : __canonical15.CreateWriter(ref writer);
+            scoped ref var __entryWriter17 = ref (__canonical15 is null ? ref writer : ref __scratch16);
+            foreach (var __kvp18 in message.ReadingsById)
             {
-                writer.Write(__kvp10.Key);
-                if (__kvp10.Value is null)
-                    writer.WriteNil();
+                __entryWriter17.Write(__kvp18.Key);
+                __canonical15?.MarkKey(ref __entryWriter17);
+                if (__kvp18.Value is null)
+                    __entryWriter17.WriteNil();
                 else
-                    WriteReading_bc591f9c394af069(ref writer, __kvp10.Value);
+                    WriteReading_bc591f9c394af069(ref __entryWriter17, __kvp18.Value);
+                __canonical15?.AddEntry(ref __entryWriter17);
             }
+            __canonical15?.WriteTo(ref writer);
         }
         writer.Write(7);
         if (message.Points.IsDefault)
@@ -2302,9 +2330,9 @@ public sealed partial class GoldenSerializer
         else
         {
             writer.WriteArrayHeader(message.Points.Length);
-            foreach (var __item11 in message.Points)
+            foreach (var __item19 in message.Points)
             {
-                writer.Write(__item11);
+                writer.Write(__item19);
             }
         }
         if (message.Readings is null)
@@ -2317,12 +2345,12 @@ public sealed partial class GoldenSerializer
         else
         {
             writer.WriteArrayHeader(message.Readings.Count);
-            foreach (var __item12 in message.Readings)
+            foreach (var __item20 in message.Readings)
             {
-                if (__item12 is null)
+                if (__item20 is null)
                     writer.WriteNil();
                 else
-                    WriteReading_bc591f9c394af069(ref writer, __item12);
+                    WriteReading_bc591f9c394af069(ref writer, __item20);
             }
         }
         if (message.Labels is null)
@@ -2334,11 +2362,17 @@ public sealed partial class GoldenSerializer
         }
         else
         {
-            writer.WriteArrayHeader(message.Labels.Count);
-            foreach (var __item13 in message.Labels)
+            var __count21 = message.Labels.Count;
+            writer.WriteArrayHeader(__count21);
+            using var __canonical22 = __count21 > 1 ? new CanonicalCollectionBuffer(__count21) : null;
+            var __scratch23 = __canonical22 is null ? default : __canonical22.CreateWriter(ref writer);
+            scoped ref var __entryWriter24 = ref (__canonical22 is null ? ref writer : ref __scratch23);
+            foreach (var __item25 in message.Labels)
             {
-                writer.Write(__item13);
+                __entryWriter24.Write(__item25);
+                __canonical22?.AddEntry(ref __entryWriter24);
             }
+            __canonical22?.WriteTo(ref writer);
         }
         if (message.Counters is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [Counters] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Immutable.ImmutableDictionary<string, long>? if null is a valid value (for example, if older data can contain null here).");
@@ -2349,12 +2383,19 @@ public sealed partial class GoldenSerializer
         }
         else
         {
-            writer.WriteMapHeader(message.Counters.Count);
-            foreach (var __kvp14 in message.Counters)
+            var __count26 = message.Counters.Count;
+            writer.WriteMapHeader(__count26);
+            using var __canonical27 = __count26 > 1 ? new CanonicalCollectionBuffer(__count26) : null;
+            var __scratch28 = __canonical27 is null ? default : __canonical27.CreateWriter(ref writer);
+            scoped ref var __entryWriter29 = ref (__canonical27 is null ? ref writer : ref __scratch28);
+            foreach (var __kvp30 in message.Counters)
             {
-                writer.Write(__kvp14.Key);
-                writer.Write(__kvp14.Value);
+                __entryWriter29.Write(__kvp30.Key);
+                __canonical27?.MarkKey(ref __entryWriter29);
+                __entryWriter29.Write(__kvp30.Value);
+                __canonical27?.AddEntry(ref __entryWriter29);
             }
+            __canonical27?.WriteTo(ref writer);
         }
         writer.Write(11);
         if (message.MaybeTrack is null)
@@ -2367,9 +2408,9 @@ public sealed partial class GoldenSerializer
             else
             {
                 writer.WriteArrayHeader(message.MaybeTrack.Value.Length);
-                foreach (var __item15 in message.MaybeTrack.Value)
+                foreach (var __item31 in message.MaybeTrack.Value)
                 {
-                    WriteGeoPoint_dc8a89e835da1091(ref writer, __item15);
+                    WriteGeoPoint_dc8a89e835da1091(ref writer, __item31);
                 }
             }
         writer.Write(12);
@@ -2380,9 +2421,9 @@ public sealed partial class GoldenSerializer
         else
         {
             writer.WriteArrayHeader(message.MaybeNumbers.Count);
-            foreach (var __item16 in message.MaybeNumbers)
+            foreach (var __item32 in message.MaybeNumbers)
             {
-                writer.Write(__item16);
+                writer.Write(__item32);
             }
         }
         if (message.Matrix is null)
@@ -2395,18 +2436,18 @@ public sealed partial class GoldenSerializer
         else
         {
             writer.WriteArrayHeader(message.Matrix.Count);
-            foreach (var __item17 in message.Matrix)
+            foreach (var __item33 in message.Matrix)
             {
-                if (__item17 is null)
+                if (__item33 is null)
                 {
                     writer.WriteNil();
                 }
                 else
                 {
-                    writer.WriteArrayHeader(__item17.Count);
-                    foreach (var __item18 in __item17)
+                    writer.WriteArrayHeader(__item33.Count);
+                    foreach (var __item34 in __item33)
                     {
-                        writer.Write(__item18);
+                        writer.Write(__item34);
                     }
                 }
             }
@@ -2420,26 +2461,33 @@ public sealed partial class GoldenSerializer
         }
         else
         {
-            writer.WriteMapHeader(message.History.Count);
-            foreach (var __kvp19 in message.History)
+            var __count35 = message.History.Count;
+            writer.WriteMapHeader(__count35);
+            using var __canonical36 = __count35 > 1 ? new CanonicalCollectionBuffer(__count35) : null;
+            var __scratch37 = __canonical36 is null ? default : __canonical36.CreateWriter(ref writer);
+            scoped ref var __entryWriter38 = ref (__canonical36 is null ? ref writer : ref __scratch37);
+            foreach (var __kvp39 in message.History)
             {
-                writer.Write(__kvp19.Key);
-                if (__kvp19.Value is null)
+                __entryWriter38.Write(__kvp39.Key);
+                __canonical36?.MarkKey(ref __entryWriter38);
+                if (__kvp39.Value is null)
                 {
-                    writer.WriteNil();
+                    __entryWriter38.WriteNil();
                 }
                 else
                 {
-                    writer.WriteArrayHeader(__kvp19.Value.Count);
-                    foreach (var __item20 in __kvp19.Value)
+                    __entryWriter38.WriteArrayHeader(__kvp39.Value.Count);
+                    foreach (var __item40 in __kvp39.Value)
                     {
-                        if (__item20 is null)
-                            writer.WriteNil();
+                        if (__item40 is null)
+                            __entryWriter38.WriteNil();
                         else
-                            WriteReading_bc591f9c394af069(ref writer, __item20);
+                            WriteReading_bc591f9c394af069(ref __entryWriter38, __item40);
                     }
                 }
+                __canonical36?.AddEntry(ref __entryWriter38);
             }
+            __canonical36?.WriteTo(ref writer);
         }
         if (message.SparseReadings is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [SparseReadings] on [global::GoldenSample.CollectionMessage] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::GoldenSample.Reading?>? if null is a valid value (for example, if older data can contain null here).");
@@ -2451,12 +2499,12 @@ public sealed partial class GoldenSerializer
         else
         {
             writer.WriteArrayHeader(message.SparseReadings.Count);
-            foreach (var __item21 in message.SparseReadings)
+            foreach (var __item41 in message.SparseReadings)
             {
-                if (__item21 is null)
+                if (__item41 is null)
                     writer.WriteNil();
                 else
-                    WriteReading_bc591f9c394af069(ref writer, __item21);
+                    WriteReading_bc591f9c394af069(ref writer, __item41);
             }
         }
         if (message.Track is null)
@@ -2469,9 +2517,9 @@ public sealed partial class GoldenSerializer
         else
         {
             writer.WriteArrayHeader(message.Track.Count);
-            foreach (var __item22 in message.Track)
+            foreach (var __item42 in message.Track)
             {
-                WriteGeoPoint_dc8a89e835da1091(ref writer, __item22);
+                WriteGeoPoint_dc8a89e835da1091(ref writer, __item42);
             }
         }
         if (message.SparseTrack is null)
@@ -2484,12 +2532,12 @@ public sealed partial class GoldenSerializer
         else
         {
             writer.WriteArrayHeader(message.SparseTrack.Count);
-            foreach (var __item23 in message.SparseTrack)
+            foreach (var __item43 in message.SparseTrack)
             {
-                if (__item23 is null)
+                if (__item43 is null)
                     writer.WriteNil();
                 else
-                    WriteGeoPoint_dc8a89e835da1091(ref writer, __item23.Value);
+                    WriteGeoPoint_dc8a89e835da1091(ref writer, __item43.Value);
             }
         }
         if (message.SparseCodes is null)
@@ -2502,12 +2550,12 @@ public sealed partial class GoldenSerializer
         else
         {
             writer.WriteArrayHeader(message.SparseCodes.Count);
-            foreach (var __item24 in message.SparseCodes)
+            foreach (var __item44 in message.SparseCodes)
             {
-                if (__item24 is null)
+                if (__item44 is null)
                     writer.WriteNil();
                 else
-                    writer.Write(__item24.Value);
+                    writer.Write(__item44.Value);
             }
         }
         if (message.SparseNames is null)
@@ -2520,9 +2568,9 @@ public sealed partial class GoldenSerializer
         else
         {
             writer.WriteArrayHeader(message.SparseNames.Count);
-            foreach (var __item25 in message.SparseNames)
+            foreach (var __item45 in message.SparseNames)
             {
-                writer.Write(__item25);
+                writer.Write(__item45);
             }
         }
         if (message.Jagged is null)
@@ -2535,18 +2583,18 @@ public sealed partial class GoldenSerializer
         else
         {
             writer.WriteArrayHeader(message.Jagged.Length);
-            foreach (var __item26 in message.Jagged)
+            foreach (var __item46 in message.Jagged)
             {
-                if (__item26 is null)
+                if (__item46 is null)
                 {
                     writer.WriteNil();
                 }
                 else
                 {
-                    writer.WriteArrayHeader(__item26.Length);
-                    foreach (var __item27 in __item26)
+                    writer.WriteArrayHeader(__item46.Length);
+                    foreach (var __item47 in __item46)
                     {
-                        writer.Write(__item27);
+                        writer.Write(__item47);
                     }
                 }
             }
@@ -2561,9 +2609,9 @@ public sealed partial class GoldenSerializer
         else
         {
             writer.WriteArrayHeader(message.Palette.Count);
-            foreach (var __item28 in message.Palette)
+            foreach (var __item48 in message.Palette)
             {
-                writer.Write((int)__item28);
+                writer.Write((int)__item48);
             }
         }
         writer.Write(22);
@@ -2574,9 +2622,9 @@ public sealed partial class GoldenSerializer
         else
         {
             writer.WriteArrayHeader(message.NullableSparseNames.Count);
-            foreach (var __item29 in message.NullableSparseNames)
+            foreach (var __item49 in message.NullableSparseNames)
             {
-                writer.Write(__item29);
+                writer.Write(__item49);
             }
         }
         writer.Write(23);
@@ -2587,9 +2635,9 @@ public sealed partial class GoldenSerializer
         else
         {
             writer.WriteArrayHeader(message.SparseNameArray.Length);
-            foreach (var __item30 in message.SparseNameArray)
+            foreach (var __item50 in message.SparseNameArray)
             {
-                writer.Write(__item30);
+                writer.Write(__item50);
             }
         }
         writer.Write(24);
@@ -2599,12 +2647,19 @@ public sealed partial class GoldenSerializer
         }
         else
         {
-            writer.WriteMapHeader(message.SparseNameMap.Count);
-            foreach (var __kvp31 in message.SparseNameMap)
+            var __count51 = message.SparseNameMap.Count;
+            writer.WriteMapHeader(__count51);
+            using var __canonical52 = __count51 > 1 ? new CanonicalCollectionBuffer(__count51) : null;
+            var __scratch53 = __canonical52 is null ? default : __canonical52.CreateWriter(ref writer);
+            scoped ref var __entryWriter54 = ref (__canonical52 is null ? ref writer : ref __scratch53);
+            foreach (var __kvp55 in message.SparseNameMap)
             {
-                writer.Write(__kvp31.Key);
-                writer.Write(__kvp31.Value);
+                __entryWriter54.Write(__kvp55.Key);
+                __canonical52?.MarkKey(ref __entryWriter54);
+                __entryWriter54.Write(__kvp55.Value);
+                __canonical52?.AddEntry(ref __entryWriter54);
             }
+            __canonical52?.WriteTo(ref writer);
         }
         writer.Write(25);
         if (!message.OptionalSparseNames.HasValue)
@@ -2618,9 +2673,9 @@ public sealed partial class GoldenSerializer
             else
             {
                 writer.WriteArrayHeader(message.OptionalSparseNames.Value.Count);
-                foreach (var __item32 in message.OptionalSparseNames.Value)
+                foreach (var __item56 in message.OptionalSparseNames.Value)
                 {
-                    writer.Write(__item32);
+                    writer.Write(__item56);
                 }
             }
         }
@@ -2632,12 +2687,12 @@ public sealed partial class GoldenSerializer
         else
         {
             writer.WriteArrayHeader(message.NullableSparseReadings.Count);
-            foreach (var __item33 in message.NullableSparseReadings)
+            foreach (var __item57 in message.NullableSparseReadings)
             {
-                if (__item33 is null)
+                if (__item57 is null)
                     writer.WriteNil();
                 else
-                    WriteReading_bc591f9c394af069(ref writer, __item33);
+                    WriteReading_bc591f9c394af069(ref writer, __item57);
             }
         }
         if (message.NullableArrayElements is null)
@@ -2650,24 +2705,24 @@ public sealed partial class GoldenSerializer
         else
         {
             writer.WriteArrayHeader(message.NullableArrayElements.Count);
-            foreach (var __item34 in message.NullableArrayElements)
+            foreach (var __item58 in message.NullableArrayElements)
             {
-                if (__item34 is null)
+                if (__item58 is null)
                 {
                     writer.WriteNil();
                 }
                 else
                 {
-                    if (__item34.Value.IsDefault)
+                    if (__item58.Value.IsDefault)
                     {
                         writer.WriteNil();
                     }
                     else
                     {
-                        writer.WriteArrayHeader(__item34.Value.Length);
-                        foreach (var __item35 in __item34.Value)
+                        writer.WriteArrayHeader(__item58.Value.Length);
+                        foreach (var __item59 in __item58.Value)
                         {
-                            writer.Write(__item35);
+                            writer.Write(__item59);
                         }
                     }
                 }
@@ -2681,24 +2736,24 @@ public sealed partial class GoldenSerializer
         else
         {
             writer.WriteArrayHeader(message.NullableAnnotatedArrayElements.Count);
-            foreach (var __item36 in message.NullableAnnotatedArrayElements)
+            foreach (var __item60 in message.NullableAnnotatedArrayElements)
             {
-                if (__item36 is null)
+                if (__item60 is null)
                 {
                     writer.WriteNil();
                 }
                 else
                 {
-                    if (__item36.Value.IsDefault)
+                    if (__item60.Value.IsDefault)
                     {
                         writer.WriteNil();
                     }
                     else
                     {
-                        writer.WriteArrayHeader(__item36.Value.Length);
-                        foreach (var __item37 in __item36.Value)
+                        writer.WriteArrayHeader(__item60.Value.Length);
+                        foreach (var __item61 in __item60.Value)
                         {
-                            writer.Write(__item37);
+                            writer.Write(__item61);
                         }
                     }
                 }

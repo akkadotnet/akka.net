@@ -2198,6 +2198,12 @@ public sealed partial class AkkaSerializerGenerator
             return true;
         }
 
+        if (knownTypes.HashSetOfT != null && SymbolEqualityComparer.Default.Equals(definition, knownTypes.HashSetOfT))
+        {
+            kind = FieldKind.HashSet;
+            return true;
+        }
+
         if (knownTypes.ImmutableHashSetOfT != null && SymbolEqualityComparer.Default.Equals(definition, knownTypes.ImmutableHashSetOfT))
         {
             kind = FieldKind.ImmutableHashSet;
@@ -2530,6 +2536,7 @@ public sealed partial class AkkaSerializerGenerator
             SourceRefFormatterOfT = compilation.GetTypeByMetadataName("Akka.Streams.Serialization.SourceRefFormatter`1");
             SinkRefFormatterOfT = compilation.GetTypeByMetadataName("Akka.Streams.Serialization.SinkRefFormatter`1");
             ListOfT = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1");
+            HashSetOfT = compilation.GetTypeByMetadataName("System.Collections.Generic.HashSet`1");
             ReadOnlyListOfT = compilation.GetTypeByMetadataName("System.Collections.Generic.IReadOnlyList`1");
             ReadOnlyCollectionOfT = compilation.GetTypeByMetadataName("System.Collections.Generic.IReadOnlyCollection`1");
             DictionaryOfKeyValue = compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2");
@@ -2583,6 +2590,7 @@ public sealed partial class AkkaSerializerGenerator
         public INamedTypeSymbol? SourceRefFormatterOfT { get; }
         public INamedTypeSymbol? SinkRefFormatterOfT { get; }
         public INamedTypeSymbol? ListOfT { get; }
+        public INamedTypeSymbol? HashSetOfT { get; }
         public INamedTypeSymbol? ReadOnlyListOfT { get; }
         public INamedTypeSymbol? ReadOnlyCollectionOfT { get; }
         public INamedTypeSymbol? DictionaryOfKeyValue { get; }

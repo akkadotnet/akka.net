@@ -8,6 +8,8 @@
 #nullable enable
 using System;
 using System.Buffers;
+using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Runtime.Serialization;
 using Akka.Actor;
@@ -310,6 +312,99 @@ public abstract class AkkaSerializer : SerializerV2
     protected static int SizeOfActorRef(IActorRef? actorRef) => MessagePackSizes.SizeOfActorRef(actorRef);
 
     protected static int SizeOfBinHeader(int byteCount) => MessagePackSizes.SizeOfBinHeader(byteCount);
+
+    /// <summary>
+    /// Buffers encoded collection entries for generated serializers. Entries are sorted
+    /// lexicographically by their encoded key (or by the whole element for a set).
+    /// </summary>
+    protected sealed class CanonicalCollectionBuffer : IDisposable, IComparer<CanonicalCollectionBuffer.Entry>
+    {
+        private readonly AkkaPooledBufferWriter _buffer = new();
+        private readonly Entry[] _entries;
+        private int _count;
+        private int _offset;
+        private int _keyLength;
+
+        /// <summary>Rents storage for a collection with the given number of entries.</summary>
+        public CanonicalCollectionBuffer(int count)
+        {
+            _entries = ArrayPool<Entry>.Shared.Rent(count);
+        }
+
+        /// <summary>Rents storage for an unordered map exposed through a dictionary interface.</summary>
+        public static CanonicalCollectionBuffer? ForMap<TKey, TValue>(IReadOnlyDictionary<TKey, TValue> map, int count)
+            where TKey : notnull
+        {
+            return count <= 1 ||
+                   map is OrderedDictionary<TKey, TValue> or SortedDictionary<TKey, TValue> or SortedList<TKey, TValue> or
+                       ImmutableSortedDictionary<TKey, TValue> or ImmutableSortedDictionary<TKey, TValue>.Builder
+                ? null
+                : new CanonicalCollectionBuffer(count);
+        }
+
+        /// <summary>Rents storage for an unordered set exposed through an immutable set interface.</summary>
+        public static CanonicalCollectionBuffer? ForSet<T>(IImmutableSet<T> set, int count)
+        {
+            return count <= 1 || set is ImmutableSortedSet<T> ? null : new CanonicalCollectionBuffer(count);
+        }
+
+        /// <summary>Clones the destination's writer settings into the scratch writer.</summary>
+        public MessagePackWriter CreateWriter(scoped ref MessagePackWriter destination) => destination.Clone(_buffer);
+
+        /// <summary>Records where the dictionary key ends so values do not affect key order.</summary>
+        public void MarkKey(scoped ref MessagePackWriter writer)
+        {
+            writer.Flush();
+            _keyLength = _buffer.WrittenCount - _offset;
+        }
+
+        /// <summary>Records the completed map entry or set element.</summary>
+        public void AddEntry(scoped ref MessagePackWriter writer)
+        {
+            writer.Flush();
+            var end = _buffer.WrittenCount;
+            var length = end - _offset;
+            _entries[_count++] = new Entry(_offset, length, _keyLength == 0 ? length : _keyLength);
+            _offset = end;
+        }
+
+        /// <summary>Copies the encoded entries to the destination in canonical order.</summary>
+        public void WriteTo(scoped ref MessagePackWriter writer)
+        {
+            Array.Sort(_entries, 0, _count, this);
+            var bytes = _buffer.WrittenSpan;
+            for (var i = 0; i < _count; i++)
+            {
+                var entry = _entries[i];
+                writer.WriteRaw(bytes.Slice(entry.Offset, entry.Length));
+            }
+        }
+
+        int IComparer<Entry>.Compare(Entry x, Entry y)
+        {
+            var bytes = _buffer.WrittenSpan;
+            var order = bytes.Slice(x.Offset, x.KeyLength).SequenceCompareTo(bytes.Slice(y.Offset, y.KeyLength));
+            // Distinct CLR keys can have identical encodings, for example with a custom formatter.
+            return order != 0
+                ? order
+                : bytes.Slice(x.Offset + x.KeyLength, x.Length - x.KeyLength)
+                    .SequenceCompareTo(bytes.Slice(y.Offset + y.KeyLength, y.Length - y.KeyLength));
+        }
+
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            ArrayPool<Entry>.Shared.Return(_entries);
+            _buffer.Dispose();
+        }
+
+        internal readonly struct Entry(int offset, int length, int keyLength)
+        {
+            public int Offset { get; } = offset;
+            public int Length { get; } = length;
+            public int KeyLength { get; } = keyLength;
+        }
+    }
 
     private sealed class AkkaPooledBufferWriter : IBufferWriter<byte>, IDisposable
     {

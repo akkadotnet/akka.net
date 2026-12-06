@@ -490,10 +490,11 @@ public sealed record ShippingAddress(
 | Option | `Akka.Util.Option<T>` for a supported field type `T`, except the cases listed under [Nullable fields](#nullable-fields) | Field position only; written as an optional `T`. See [Nullable fields](#nullable-fields). |
 | Arrays | `T[]`, including jagged arrays (`T[][]`) | `byte[]` is special-cased as raw bytes, not an array of `byte`. |
 | Lists | `List<T>`, `IReadOnlyList<T>` | |
+| Sets | `HashSet<T>` | |
 | Dictionaries | `Dictionary<TKey,TValue>`, `IReadOnlyDictionary<TKey,TValue>` | Key type is not restricted to `string`. |
 | Read-only collections | `IReadOnlyCollection<T>` (for example a `ReadOnlyCollection<T>`) | |
-| Immutable collections | `ImmutableArray<T>`, `ImmutableList<T>`, `ImmutableHashSet<T>`, `ImmutableDictionary<TKey,TValue>` | Every collection shape shares identical wire framing; only the in-memory construction on deserialize differs. |
-| Immutable collection interfaces | `IImmutableList<T>`, `IImmutableSet<T>`, `IImmutableDictionary<TKey,TValue>` | Same wire bytes as `ImmutableList<T>`, `ImmutableHashSet<T>` and `ImmutableDictionary<TKey,TValue>`, so a field can switch between the interface and the concrete type. A read always builds the concrete default with default comparers, so a sorted set or a custom-comparer instance on the writer side comes back as a plain `ImmutableHashSet<T>` (or `ImmutableList<T>` / `ImmutableDictionary<TKey,TValue>`). The elements still round-trip. |
+| Immutable collections | `ImmutableArray<T>`, `ImmutableList<T>`, `ImmutableHashSet<T>`, `ImmutableDictionary<TKey,TValue>` | Lists and sets use MessagePack arrays. Dictionaries use MessagePack maps. |
+| Immutable collection interfaces | `IImmutableList<T>`, `IImmutableSet<T>`, `IImmutableDictionary<TKey,TValue>` | Readers build an `ImmutableList<T>`, `ImmutableHashSet<T>` or `ImmutableDictionary<TKey,TValue>` with default comparers. |
 | Actor references | `IActorRef` | Native support via `Serialization.SerializedActorPath` and `Provider.ResolveActorRef`. No formatter needed. |
 | Addresses and paths | `Akka.Actor.Address`, `Akka.Actor.ActorPath` | Via the built-in `AddressFormatter` and `ActorPathFormatter`, as fields or inside any collection above. See [Hand-written formatters](#hand-written-formatters). Not native, since `Akka.Actor` cannot reference `Akka.Serialization.V2`. |
 | Nested messages | Any `[AkkaSerializable]` class or struct | See [Nested value objects](#nested-akkaserializable-value-objects). |
@@ -501,11 +502,20 @@ public sealed record ShippingAddress(
 | Unions | A closed, explicitly enumerated set of concrete types | See [Unions](#unions). |
 | Envelope payloads | A property typed `object` or `object?`, resolved through Akka's own serializer lookup at runtime | See [Envelope payloads](#envelope-payloads). |
 
-**Not supported:** a mutable `HashSet<T>` or `ISet<T>`. Use `ImmutableHashSet<T>` or `IImmutableSet<T>` instead. Also not
-supported: a dictionary whose key type is `object`. Any of these fails compilation with
+**Unsupported fields** include `ISet<T>` and dictionaries whose key type is `object`. These fail compilation with
 **AKKASG003**, naming the offending property and type. So does a collection of a type that neither
 the generator nor a registered [formatter](#hand-written-formatters) handles. A foreign type that
 has no support at all, such as `Uri` or `Half`, fails with **AKKASG007**. Register a formatter for it.
+
+### Canonical Order for Sets and Dictionaries
+
+Generated writers sort unordered sets by the encoded MessagePack bytes of each element.
+They sort unordered dictionaries by the encoded key bytes. Both compare bytes lexicographically.
+If two keys encode to the same bytes, their values break the tie by encoded bytes.
+Arrays, lists and supported ordered or sorted collections keep their enumeration order.
+
+This gives equal encoded contents the same bytes for features that hash or compare serialized data,
+such as DistributedData gossip digests. Readers accept entries in any order, including older payloads.
 
 ### Scalar Encodings
 
@@ -589,7 +599,7 @@ Some types are never unions:
 ### Unions as Collection Elements
 
 An element of an array, `List<T>`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>`, `ImmutableArray<T>`,
-`ImmutableList<T>`, or `ImmutableHashSet<T>`, and the value of a `Dictionary<TKey, TValue>`,
+`ImmutableList<T>`, `HashSet<T>`, or `ImmutableHashSet<T>`, and the value of a `Dictionary<TKey, TValue>`,
 `IReadOnlyDictionary<TKey, TValue>`, or `ImmutableDictionary<TKey, TValue>`, can be any of the union
 types above, and collections of collections work too:
 
@@ -1385,7 +1395,7 @@ public sealed partial class ControlMirrorSerializer : AkkaSerializer
 ### Formatters Inside Collections
 
 A registered formatter applies at every position a `TTarget` can sit, in every collection shape the
-generator supports: `T[]`, `List<T>`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>`,
+generator supports: `T[]`, `List<T>`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>`, `HashSet<T>`,
 `ImmutableArray<T>`, `ImmutableList<T>`, `ImmutableHashSet<T>`, `IImmutableList<T>`, `IImmutableSet<T>`, the dictionary shapes including `IImmutableDictionary<TKey,TValue>` (as key
 or as value), and nested combinations such as `Dictionary<string, List<Address>>`. With
 `[AkkaSerializerFormatter<Address, AddressFormatter>]` registered, these all work:

@@ -791,10 +791,8 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
                 public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
             }
 
-            // HashSet<T> is deliberately outside the supported set (T[], List<T>, IReadOnlyList<T>,
-            // Dictionary<TKey,TValue>) -- the scope boundary must still fail with AKKASG003.
             [AkkaSerializable(Manifest = "exotic-v1")]
-            public sealed record Exotic([property: AkkaField(1)] HashSet<int> Value) : IProtocol;
+            public sealed record Exotic([property: AkkaField(1)] ISet<int> Value) : IProtocol;
             """;
 
         var diagnostics = RunGenerator(source);
@@ -2382,7 +2380,7 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
         diagnostics.Count(diagnostic => diagnostic.Id == "AKKASG003" && diagnostic.Severity == DiagnosticSeverity.Error).Should().Be(6);
     }
 
-    [Fact(DisplayName = "Generator should still report AKKASG003 for a mutable HashSet<T>/Dictionary<K,V>-adjacent type outside the immutable scope boundary")]
+    [Fact(DisplayName = "Generator should still report AKKASG003 for a concrete ImmutableSortedSet<T> field")]
     public void Generator_should_report_AKKASG003_for_types_outside_immutable_scope_boundary()
     {
         const string source = """
