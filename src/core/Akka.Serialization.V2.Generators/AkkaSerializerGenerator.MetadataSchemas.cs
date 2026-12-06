@@ -254,7 +254,7 @@ public sealed partial class AkkaSerializerGenerator
     {
         foreach (var field in message.Fields)
         {
-            if (FindFormatter(field.Mapping, message.Formatters, serializerFormatters) != null)
+            if (FindFieldFormatter(field, message.Formatters, serializerFormatters, out _) != null)
                 continue;
 
             CollectForeignObjectMappings(field.Mapping, message.Formatters, destination, serializerFormatters);
