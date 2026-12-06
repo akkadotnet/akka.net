@@ -200,7 +200,7 @@ public sealed partial class AkkaSerializerGenerator
         /// <summary>The CLR metadata name (arity suffix included), containing types joined by '+', containing namespace joined by '.'.</summary>
         public string MetadataName { get; }
 
-        /// <summary>Value-equal child keys for a generic construction's own type arguments; empty for a non-generic type.</summary>
+        /// <summary>Value-equal child keys for the construction's type arguments, outermost containing type first.</summary>
         public ImmutableArray<TypeKey> TypeArguments { get; }
 
         /// <summary>The exact fully-qualified display string the generator has always rendered for this type. Carried verbatim; never compared.</summary>
@@ -318,6 +318,14 @@ public sealed partial class AkkaSerializerGenerator
 
         private static ImmutableArray<TypeKey> BuildTypeArguments(INamedTypeSymbol symbol, bool includeDisplayName)
         {
+            if (symbol.ContainingType is { IsGenericType: true } containing)
+            {
+                var arguments = BuildTypeArguments(containing, includeDisplayName).ToBuilder();
+                foreach (var argument in symbol.TypeArguments)
+                    arguments.Add(FromSymbol(argument, includeDisplayName));
+                return arguments.ToImmutable();
+            }
+
             var builder = ImmutableArray.CreateBuilder<TypeKey>(symbol.TypeArguments.Length);
             foreach (var argument in symbol.TypeArguments)
                 builder.Add(FromSymbol(argument, includeDisplayName));
