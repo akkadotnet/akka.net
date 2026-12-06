@@ -7,6 +7,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Runtime.Serialization;
 using Akka.Cluster;
+using Akka.Cluster.Serialization;
 using Akka.DistributedData.Internal;
 using Akka.Serialization;
 using MessagePack;
@@ -15,7 +16,7 @@ namespace Akka.DistributedData.Serialization;
 
 internal sealed partial class ReplicatorMessagePackCodec
 {
-    private static readonly DDataUniqueAddressFormatter DeltaSender = new();
+    private static readonly UniqueAddressFormatter DeltaSender = new();
     private static readonly PruningEntriesFormatter DeltaPruning = new();
     private static readonly VersionVectorFormatter DeltaVersions = new();
 

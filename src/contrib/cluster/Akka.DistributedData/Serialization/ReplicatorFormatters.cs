@@ -9,6 +9,7 @@ using System.Linq;
 using System.Runtime.Serialization;
 using Akka.Actor;
 using Akka.Cluster;
+using Akka.Cluster.Serialization;
 using Akka.Serialization;
 using Akka.Serialization.V2;
 using Google.Protobuf;
@@ -121,9 +122,9 @@ internal readonly record struct PruningEntries(ImmutableDictionary<UniqueAddress
 
 internal sealed class PruningEntriesFormatter : IAkkaMessagePackFormatter<PruningEntries>
 {
-    private static readonly DDataUniqueAddressFormatter Nodes = new();
-    private static readonly DDataAddressFormatter Addresses = new();
-    private static readonly Comparer<UniqueAddress> NodeOrder = Comparer<UniqueAddress>.Create(DDataUniqueAddressFormatter.Compare);
+    private static readonly UniqueAddressFormatter Nodes = new();
+    private static readonly ClusterAddressFormatter Addresses = new();
+    private static readonly Comparer<UniqueAddress> NodeOrder = Comparer<UniqueAddress>.Create(UniqueAddressOrder.Compare);
 
     public void Write(ref MessagePackWriter writer, PruningEntries value)
     {

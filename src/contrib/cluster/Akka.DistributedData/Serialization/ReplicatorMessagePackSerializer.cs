@@ -4,6 +4,7 @@ using System;
 using System.Buffers;
 using Akka.Actor;
 using Akka.Cluster;
+using Akka.Cluster.Serialization;
 using Akka.DistributedData.Internal;
 using Akka.Serialization;
 using Akka.Serialization.V2;
@@ -68,7 +69,7 @@ internal sealed class ReplicatorMessagePackSerializer(ExtendedActorSystem system
 }
 
 [AkkaSerializer<IReplicatorMessage>("akka-data-replication-v2", ReplicatorMessagePackSerializer.SerializerId)]
-[AkkaSerializerFormatter<UniqueAddress, DDataUniqueAddressFormatter>]
+[AkkaSerializerFormatter<UniqueAddress, UniqueAddressFormatter>]
 [AkkaSerializerFormatter<VersionVector, VersionVectorFormatter>]
 [AkkaSerializerFormatter<PruningEntries, PruningEntriesFormatter>]
 [AkkaSerializerFormatter<IReadConsistency, ReadConsistencyFormatter>]

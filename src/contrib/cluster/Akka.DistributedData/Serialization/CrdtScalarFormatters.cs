@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Runtime.Serialization;
 using Akka.Cluster;
+using Akka.Cluster.Serialization;
 using Akka.DistributedData.Internal;
 using Akka.Serialization.V2;
 using MessagePack;
@@ -13,48 +14,46 @@ namespace Akka.DistributedData.Serialization;
 
 internal sealed class GCounterFormatter : IAkkaMessagePackFormatter<GCounter>
 {
+    private static readonly UniqueAddressFormatter Nodes = new();
+
     public void Write(ref MessagePackWriter writer, GCounter value)
     {
+        writer.WriteMapHeader(value.State.Count);
         if (value.State.Count == 1)
         {
             var entry = value.State.Single();
-            writer.WriteMapHeader(1);
-            DDataNodeMap.WriteNode(ref writer, entry.Key, scope: null);
+            Nodes.Write(ref writer, entry.Key);
             writer.Write(entry.Value);
             return;
         }
 
         if (value.State.IsEmpty)
-        {
-            writer.WriteMapHeader(0);
             return;
-        }
 
         var entries = value.State.ToArray();
-        Array.Sort(entries, static (left, right) => DDataUniqueAddressFormatter.Compare(left.Key, right.Key));
-        var scope = DDataNodeMap.WriteHeader(ref writer, entries);
+        Array.Sort(entries, static (left, right) => UniqueAddressOrder.Compare(left.Key, right.Key));
         foreach (var entry in entries)
         {
-            DDataNodeMap.WriteNode(ref writer, entry.Key, scope);
+            Nodes.Write(ref writer, entry.Key);
             writer.Write(entry.Value);
         }
     }
 
     public GCounter Read(ref MessagePackReader reader)
     {
-        var count = DDataNodeMap.ReadHeader(ref reader, out var scope, out var trailingFields);
+        var count = reader.ReadMapHeader();
         var entries = ImmutableDictionary.CreateBuilder<UniqueAddress, ulong>();
         for (var index = 0; index < count; index++)
-            entries.Add(DDataNodeMap.ReadNode(ref reader, scope), reader.ReadUInt64());
-        for (var index = 0; index < trailingFields; index++)
-            reader.Skip();
+            entries.Add(Nodes.Read(ref reader), reader.ReadUInt64());
         return new GCounter(entries.ToImmutable());
     }
 
     public int SizeOf(GCounter value)
     {
-        using var entries = value.State.GetEnumerator();
-        return DDataNodeMap.Size(value.State.Count, entries, MessagePackSizes.SizeOfUInt64);
+        var size = MessagePackSizes.SizeOfMapHeader(value.State.Count);
+        foreach (var entry in value.State)
+            size = checked(size + Nodes.SizeOf(entry.Key) + MessagePackSizes.SizeOfUInt64(entry.Value));
+        return size;
     }
 }
 
