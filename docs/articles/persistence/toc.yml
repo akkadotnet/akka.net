@@ -8,6 +8,8 @@
   href: at-least-once-delivery.md
 - name: Event Adapters
   href: event-adapters.md
+- name: Event Tagging
+  href: event-tagging.md
 - name: Persistent FSM
   href: persistent-fsm.md
 - name: Storage plugins
