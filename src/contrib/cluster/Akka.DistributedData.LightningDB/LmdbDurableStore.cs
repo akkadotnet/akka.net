@@ -74,6 +74,7 @@ namespace Akka.DistributedData.LightningDB
         private string? _dir;
 
         private readonly Dictionary<string, DurableDataEnvelope> _pending = new();
+        private readonly ArrayBufferWriter<byte> _recordBuffer = new();
         private readonly ILoggingAdapter _log;
 
         public LmdbDurableStore(Config config)
@@ -159,20 +160,36 @@ namespace Akka.DistributedData.LightningDB
             return env;
         }
 
-        private byte[] WriteRecord(DurableDataEnvelope envelope)
+        private ReadOnlySpan<byte> WriteRecord(DurableDataEnvelope envelope)
         {
+            _recordBuffer.ResetWrittenCount();
             var manifest = Akka.Serialization.Serialization.ManifestFor(_serializer, envelope);
             var manifestLength = Encoding.UTF8.GetByteCount(manifest);
-            var payload = _serializer.ToBinary(envelope);
-            var record = new byte[checked(RecordHeaderSize + manifestLength + payload.Length)];
+            var headerLength = checked(RecordHeaderSize + manifestLength);
+            var header = _recordBuffer.GetSpan(headerLength);
 
-            record[0] = RecordMarker;
-            record[1] = RecordVersion;
-            BinaryPrimitives.WriteInt32LittleEndian(record.AsSpan(SerializerIdOffset), _serializer.Identifier);
-            BinaryPrimitives.WriteInt32LittleEndian(record.AsSpan(ManifestLengthOffset), manifestLength);
-            Encoding.UTF8.GetBytes(manifest, record.AsSpan(RecordHeaderSize, manifestLength));
-            payload.CopyTo(record.AsSpan(RecordHeaderSize + manifestLength));
-            return record;
+            header[0] = RecordMarker;
+            header[1] = RecordVersion;
+            BinaryPrimitives.WriteInt32LittleEndian(header[SerializerIdOffset..], _serializer.Identifier);
+            BinaryPrimitives.WriteInt32LittleEndian(header[ManifestLengthOffset..], manifestLength);
+            Encoding.UTF8.GetBytes(manifest, header.Slice(RecordHeaderSize, manifestLength));
+            _recordBuffer.Advance(headerLength);
+
+            if (_serializer is SerializerV2 serializerV2)
+                serializerV2.Serialize(envelope, _recordBuffer);
+            else
+                _recordBuffer.Write(_serializer.ToBinary(envelope));
+
+            return _recordBuffer.WrittenSpan;
+        }
+
+        private void PutRecord(LightningTransaction tx, LightningDatabase db, string key, DurableDataEnvelope envelope)
+        {
+            const int MaxStackKeySize = 512;
+            var keyLength = Encoding.UTF8.GetByteCount(key);
+            Span<byte> keyBytes = keyLength <= MaxStackKeySize ? stackalloc byte[keyLength] : new byte[keyLength];
+            Encoding.UTF8.GetBytes(key, keyBytes);
+            tx.Put(db, keyBytes, WriteRecord(envelope));
         }
 
         private DurableDataEnvelope ReadRecord(byte[] record)
@@ -210,9 +227,7 @@ namespace Akka.DistributedData.LightningDB
                         {
                             try
                             {
-                                var byteKey = Encoding.UTF8.GetBytes(store.Key);
-                                var byteValue = WriteRecord(store.Data);
-                                tx.Put(db, byteKey, byteValue);
+                                PutRecord(tx, db, store.Key, store.Data);
                                 tx.Commit();
                             }
                             catch (Exception)
@@ -261,6 +276,7 @@ namespace Akka.DistributedData.LightningDB
                             var (key, value) = x;
                             return new KeyValuePair<string, DurableDataEnvelope>(
                                 Encoding.UTF8.GetString(key.CopyToNewArray()),
+                                // Deserialized objects may retain payload slices after the LMDB transaction ends.
                                 ReadRecord(value.CopyToNewArray()));
                         }).ToImmutableDictionary();
 
@@ -300,11 +316,7 @@ namespace Akka.DistributedData.LightningDB
                         using (var db = tx.OpenDatabase(DatabaseName))
                         {
                             foreach (var entry in _pending)
-                            {
-                                var byteKey = Encoding.UTF8.GetBytes(entry.Key);
-                                var byteValue = WriteRecord(entry.Value);
-                                tx.Put(db, byteKey, byteValue);
-                            }
+                                PutRecord(tx, db, entry.Key, entry.Value);
                             tx.Commit();
 
                             t0.Stop();
