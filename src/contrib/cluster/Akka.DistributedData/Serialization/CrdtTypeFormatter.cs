@@ -3,6 +3,7 @@
 // -----------------------------------------------------------------------
 
 #nullable enable
+using System.IO;
 using System.Runtime.Serialization;
 using Akka.Serialization;
 using Akka.Serialization.V2;
@@ -31,7 +32,21 @@ internal sealed class CrdtTypeFormatter : IAkkaMessagePackFormatter<CrdtTypeWire
         }
     }
 
-    public CrdtTypeWire Read(ref MessagePackReader reader) => Read(ref reader, 1);
+    public CrdtTypeWire Read(ref MessagePackReader reader)
+    {
+        try
+        {
+            return Read(ref reader, 1);
+        }
+        catch (MessagePackSerializationException cause)
+        {
+            throw new SerializationException("Invalid MessagePack CRDT type descriptor.", cause);
+        }
+        catch (EndOfStreamException cause)
+        {
+            throw new SerializationException("Truncated MessagePack CRDT type descriptor.", cause);
+        }
+    }
 
     private static CrdtTypeWire Read(ref MessagePackReader reader, int depth)
     {

@@ -5,172 +5,286 @@
 #nullable enable
 using System;
 using System.Buffers;
-using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Runtime.Serialization;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Actor.Setup;
+using Akka.Cluster;
 using Akka.Configuration;
+using Akka.DistributedData.Internal;
 using Akka.DistributedData.Serialization;
+using Akka.DistributedData.TestMessages;
 using Akka.Serialization;
 using Akka.TestKit;
+using Akka.Util;
 using MessagePack;
 using Xunit;
-using UniqueAddress = Akka.Cluster.UniqueAddress;
 
 namespace Akka.DistributedData.Tests.Serialization;
 
 [Collection(DynamicTypeLoadingCollection.Name)]
-public sealed class ReplicatedDataMessagePackBoundarySpec : AkkaSpec
+public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper output) : AkkaSpec(CreateSetup(), output)
 {
-    private const string Switch = "Akka.DynamicTypeLoading";
+    private const string DynamicLoading = "Akka.DynamicTypeLoading";
+    private static readonly ORSetKey<Order> Orders = new("orders");
+    private static readonly ORDictionaryKey<string, ORSet<Order>> OrderMap = new("order-map");
 
-    public ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper output) : base(CreateSetup(), output)
-    {
-    }
-
-    [Theory(DisplayName = "Should_LeaveCallerOutputUntouched_When_KnownRegisterPayloadFailsAfterWriting")]
-    [InlineData(false)]
+    [Theory(DisplayName = "Should_RoundTripGeneratedElements_When_DynamicTypeLoadingIsOnOrOff")]
     [InlineData(true)]
-    public void Should_LeaveCallerOutputUntouched_When_KnownRegisterPayloadFailsAfterWriting(bool dynamicLoading)
+    [InlineData(false)]
+    public void Should_RoundTripGeneratedElements_When_DynamicTypeLoadingIsOnOrOff(bool dynamicLoading)
     {
-        var system = Sys;
-        var hadSwitch = AppContext.TryGetSwitch(Switch, out var previous);
+        var hadSwitch = AppContext.TryGetSwitch(DynamicLoading, out var previous);
         try
         {
-            var payload = (PayloadSerializer)system.Serialization.GetSerializerById(777);
-            payload.FailWrite = true;
-            var codec = new ReplicatedDataMessagePackSerializer((ExtendedActorSystem)system);
-            var value = new LWWRegister<string>(Owner(system), "value", 17);
-            var writer = new ArrayBufferWriter<byte>();
-            writer.Write(new byte[] { 0xaa, 0xbb });
-            var before = writer.WrittenSpan.ToArray();
-            var transport = Akka.Serialization.Serialization.CurrentTransportInformation;
-            AppContext.SetSwitch(Switch, dynamicLoading);
+            AppContext.SetSwitch(DynamicLoading, dynamicLoading);
+            Assert.Equal(dynamicLoading, AkkaFeatures.IsDynamicTypeLoadingSupported);
+            Assert.NotEqual(typeof(ReplicatedDataMessagePackBoundarySpec).Assembly, typeof(Order).Assembly);
 
-            var error = Assert.Throws<SerializationException>(() => codec.Serialize(value, writer));
+            var node = Cluster.Cluster.Get(Sys).SelfUniqueAddress;
+            var order = new Order(42);
+            var set = ORSet<Order>.Empty.Add(node, order);
+            var add = set.Delta!;
+            var remove = set.ResetDelta().Remove(node, order).Delta!;
+            var full = set.ResetDelta().Clear(node).Delta!;
+            var register = new LWWRegister<Order>(node, order, 17);
+            var emptyMap = ORDictionary<string, ORSet<Order>>.Empty;
+            var map = emptyMap.SetItem(node, "first", set);
+            var removeMapEntry = map.ResetDelta().Remove(node, "first").Delta!;
+            var removeMapKey = map.ResetDelta().RemoveKey(node, "first").Delta!;
+            var updateMapEntry = map.ResetDelta().AddOrUpdate(node, "first", ORSet<Order>.Empty,
+                valueDeltas: true, existing => existing.Add(node, new Order(43))).Delta!;
+            var combined = new ORDictionary<string, ORSet<Order>>.DeltaGroup([map.Delta!, updateMapEntry, removeMapKey]);
 
-            Assert.Contains("late payload write", error.Message);
-            Assert.Equal(1, payload.Writes);
-            Assert.Equal(before, writer.WrittenSpan.ToArray());
-            Assert.Same(transport, Akka.Serialization.Serialization.CurrentTransportInformation);
+            AssertWitness(RoundTrip(set, "C"), "order-v1", 1, 1);
+            AssertWitness(RoundTrip(ORSet<Order>.Empty, "C"), "order-v1", 1, 1);
+            AssertWitness(RoundTrip(ORSet<Receipt>.Empty.Add(node, new Receipt(42)), "C"), "receipt-v1", 1, 1);
+            AssertWitness(RoundTrip(register, "E"), "order-v1", 1);
+            AssertWitness(RoundTrip(new LWWRegister<Order?>(node, null, 17), "E"), "order-v1", 1);
+            AssertWitness(RoundTrip(add, "Ca"), "order-v1", 1, 1, 1);
+            RoundTrip(remove, "Cr");
+            RoundTrip(full, "Cf");
+            RoundTrip(add.Merge(remove).Merge(full), "Cg");
+            AssertMapWitness(RoundTrip(map, "H"));
+            AssertMapWitness(RoundTrip(emptyMap, "H"));
+            RoundTrip(map.Delta!, "Ha");
+            RoundTrip(removeMapEntry, "Hr");
+            RoundTrip(removeMapKey, "Hk");
+            RoundTrip(updateMapEntry, "Hu");
+            RoundTrip(combined, "Hg");
+
+            RoundTrip(Orders, "c");
+            RoundTrip(OrderMap, "h");
+            RoundTrip(GSet<Order>.Empty.Add(order), "B");
+            RoundTrip(ORSet<ulong>.Empty.Add(node, ulong.MaxValue), "C");
+            RoundTrip(ORSet<string>.Empty.Add(node, "shard-1"), "C");
+
+            var multi = ORMultiValueDictionary<Order, Receipt>.EmptyWithValueDeltas.AddItem(node, order, new Receipt(42));
+            RoundTrip(multi, "K");
+            RoundTrip(multi.Delta, "Ko");
+            RoundTrip(multi.ResetDelta().AddItem(node, order, new Receipt(43)).Delta, "Ko");
         }
         finally
         {
-            AppContext.SetSwitch(Switch, !hadSwitch || previous);
+            AppContext.SetSwitch(DynamicLoading, !hadSwitch || previous);
         }
     }
 
-    [Theory(DisplayName = "Should_RejectUnsupportedGenericBeforePayloadCallbacks_When_ColdOrWarmReadersSeePayloadFirst")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Should_RejectUnsupportedGenericBeforePayloadCallbacks_When_ColdOrWarmReadersSeePayloadFirst(bool warm)
+    [Theory(DisplayName = "Should_RejectInvalidWireInput_When_TheTypeDescriptorCannotBeUsed")]
+    [InlineData("serializer", "Unknown CRDT element serializer ID [98765].")]
+    [InlineData("manifest", "Unknown CRDT element manifest [missing-v1] for serializer ID [781].")]
+    [InlineData("payload", "Decoded CRDT element does not match its descriptor [order-v1].")]
+    [InlineData("shape", "CRDT element descriptor must be a leaf. Found [ORSet].")]
+    [InlineData("depth", "CRDT type descriptor exceeds maximum depth 2.")]
+    public void Should_RejectInvalidWireInput_When_TheTypeDescriptorCannotBeUsed(string fault, string expected)
     {
-        var system = Sys;
-        var sender = ActorSystem.Create("crdt-boundary", CreateSetup());
-        InitializeLogger(sender);
-        var hadSwitch = AppContext.TryGetSwitch(Switch, out var previous);
+        var type = new CrdtTypeWire(CrdtTypeKind.Generated, OrdersSerializer.Id, "order-v1");
+        var codec = new ReplicatedDataMessagePackCodec((ExtendedActorSystem)Sys);
+        var elements = new CrdtElementsWire(type, [], [], [], [], [], []);
+        var dots = Array.Empty<VersionVector>();
+
+        switch (fault)
+        {
+            case "serializer": elements = elements with { Type = type with { SerializerId = 98765 } }; break;
+            case "manifest": elements = elements with { Type = type with { Manifest = "missing-v1" } }; break;
+            case "payload":
+                var receipt = new Receipt(42);
+                var serializer = Sys.Serialization.FindSerializerFor(receipt);
+                Assert.Equal(OrdersSerializer.Id, serializer.Identifier);
+                elements = elements with { Others = [new CrdtElementWire("receipt-v1", serializer.ToBinary(receipt))] };
+                dots = [VersionVector.Empty];
+                break;
+            case "shape":
+                elements = elements with { Type = new CrdtTypeWire(CrdtTypeKind.ORSet, Element: type) };
+                break;
+            case "depth":
+                elements = elements with
+                {
+                    Type = new CrdtTypeWire(CrdtTypeKind.ORSet,
+                        Element: new CrdtTypeWire(CrdtTypeKind.ORSet, Element: type))
+                };
+                break;
+        }
+
+        var bytes = codec.ToBinary(new CrdtORSetAddWire(new CrdtORSetWire(elements, VersionVector.Empty, dots)));
+        var error = Assert.Throws<SerializationException>(() => Sys.Serialization.Deserialize(bytes, 51, "Ca"));
+        Assert.Equal(expected, error.Message);
+        Output?.WriteLine(error.Message);
+    }
+
+    [Theory(DisplayName = "Should_RejectUnownedElementTypes_When_WritingEvenEmptySetsOrKeys")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Should_RejectUnownedElementTypes_When_WritingEvenEmptySetsOrKeys(bool dynamicLoading)
+    {
+        var hadSwitch = AppContext.TryGetSwitch(DynamicLoading, out var previous);
         try
         {
-            AppContext.SetSwitch(Switch, true);
-            var payload = (PayloadSerializer)system.Serialization.GetSerializerById(777);
-            var value = new LWWRegister<PayloadValue>(Owner(system), new PayloadValue("value"), 17);
-            var codec = new ReplicatedDataMessagePackSerializer((ExtendedActorSystem)system);
-            var bytes = new ReplicatedDataMessagePackSerializer((ExtendedActorSystem)sender).ToBinary(value);
-            if (warm)
+            AppContext.SetSwitch(DynamicLoading, dynamicLoading);
+            var codec = new ReplicatedDataMessagePackSerializer((ExtendedActorSystem)Sys);
+            foreach (var value in new object[] { ORSet<object>.Empty, GSet<object>.Empty, new ORSetKey<object>("unowned") })
             {
-                Assert.True(value.Equals(codec.FromBinary(bytes, "E")));
-                Assert.True(value.Equals(system.Serialization.Deserialize(bytes, 51, "E")));
-                codec.ToBinary(value);
+                var writer = new ArrayBufferWriter<byte>();
+                Assert.Throws<SerializationException>(() => codec.Serialize(value, writer));
+                Assert.Equal(0, writer.WrittenCount);
             }
-            bytes = PayloadFirst(bytes);
-            payload.FailRead = true;
-            payload.FailWrite = true;
-            payload.Reads = 0;
-            payload.Writes = 0;
-            AppContext.SetSwitch(Switch, false);
-            Assert.Contains(Switch, Assert.Throws<SerializationException>(() => codec.FromBinary(bytes, "E")).Message);
-            Assert.Contains(Switch, Assert.Throws<SerializationException>(() => system.Serialization.Deserialize(bytes, 51, "E")).Message);
-            var writer = new ArrayBufferWriter<byte>();
-            Assert.Contains(Switch, Assert.Throws<SerializationException>(() => codec.Serialize(value, writer)).Message);
-            Assert.Contains(Switch, Assert.Throws<SerializationException>(() => codec.ToBinary(value)).Message);
-            Assert.Equal(0, writer.WrittenCount);
-            Assert.Equal(0, payload.Reads);
-            Assert.Equal(0, payload.Writes);
         }
         finally
         {
-            AppContext.SetSwitch(Switch, !hadSwitch || previous);
-            await sender.Terminate().WaitAsync(TimeSpan.FromSeconds(10));
+            AppContext.SetSwitch(DynamicLoading, !hadSwitch || previous);
         }
+    }
+
+    [Fact(DisplayName = "Should_ReplicateGeneratedORSetAndDictionary_When_TwoV2ClusterNodesJoin")]
+    public async Task Should_ReplicateGeneratedORSetAndDictionary_When_TwoV2ClusterNodesJoin()
+    {
+        var peer = ActorSystem.Create(Sys.Name, CreateSetup());
+        InitializeLogger(peer);
+        try
+        {
+            var localCluster = Cluster.Cluster.Get(Sys);
+            var peerCluster = Cluster.Cluster.Get(peer);
+            var localReplicator = DistributedData.Get(Sys).Replicator;
+            var peerReplicator = DistributedData.Get(peer).Replicator;
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+
+            await localCluster.JoinAsync(localCluster.SelfAddress, deadline.Token);
+            await peerCluster.JoinAsync(localCluster.SelfAddress, deadline.Token);
+            await AwaitAssertAsync(() =>
+            {
+                Assert.Equal(2, localCluster.State.Members.Count(member => member.Status == MemberStatus.Up));
+                Assert.Equal(2, peerCluster.State.Members.Count(member => member.Status == MemberStatus.Up));
+            }, TimeSpan.FromSeconds(10));
+
+            var order = new Order(42);
+            Assert.Equal(52, Sys.Serialization.FindSerializerFor(new DataEnvelope(ORSet<Order>.Empty)).Identifier);
+            await localReplicator.Ask<UpdateSuccess>(
+                Dsl.Update(Orders, ORSet<Order>.Empty, WriteLocal.Instance, set => set.Add(localCluster, order)), deadline.Token);
+            await localReplicator.Ask<UpdateSuccess>(Dsl.Update(OrderMap, ORDictionary<string, ORSet<Order>>.Empty,
+                WriteLocal.Instance, map => map.SetItem(localCluster, "first", ORSet<Order>.Empty.Add(localCluster, order))), deadline.Token);
+
+            // Gossip runs once an hour. This tick is the Replicator's normal delta sender.
+            localReplicator.Tell(DeltaPropagationTick.Instance);
+            await AwaitAssertAsync(async () =>
+            {
+                var setReply = await peerReplicator.Ask<IGetResponse>(Dsl.Get(Orders, ReadLocal.Instance), deadline.Token);
+                Assert.Contains(order, Assert.IsType<GetSuccess>(setReply).Get(Orders).Elements);
+                var mapReply = await peerReplicator.Ask<IGetResponse>(Dsl.Get(OrderMap, ReadLocal.Instance), deadline.Token);
+                Assert.Contains(order, Assert.IsType<GetSuccess>(mapReply).Get(OrderMap).Entries["first"].Elements);
+            }, TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            await peer.Terminate().WaitAsync(TimeSpan.FromSeconds(10));
+        }
+    }
+
+    private byte[] RoundTrip(object original, string manifest)
+    {
+        var serializer = Sys.Serialization.FindSerializerFor(original);
+        Assert.Equal(51, serializer.Identifier);
+        Assert.Equal(manifest, serializer.Manifest(original));
+        var bytes = serializer.ToBinary(original);
+        var restored = Sys.Serialization.Deserialize(bytes, 51, manifest);
+        Assert.IsType(original.GetType(), restored);
+        Assert.Equal(original, restored);
+
+        if (manifest is "C" or "H" or "I" or "J" or "K")
+        {
+            using var frame = new GZipStream(new MemoryStream(bytes), CompressionMode.Decompress);
+            using var raw = new MemoryStream();
+            frame.CopyTo(raw);
+            bytes = raw.ToArray();
+        }
+
+        var text = Encoding.UTF8.GetString(bytes);
+        foreach (var type in new[] { typeof(Order), typeof(Receipt), typeof(ORSet<Order>) })
+            Assert.DoesNotContain(type.FullName!, text, StringComparison.Ordinal);
+        return bytes;
+    }
+
+    private static void AssertWitness(byte[] bytes, string manifest, params int[] path)
+    {
+        var reader = ReadField(bytes, path);
+        AssertWitness(ref reader, manifest);
+    }
+
+    private static void AssertMapWitness(byte[] bytes)
+    {
+        var reader = ReadField(bytes, 3);
+        Assert.Equal(2, reader.ReadArrayHeader());
+        Assert.Equal((int)CrdtTypeKind.ORSet, reader.ReadInt32());
+        AssertWitness(ref reader, "order-v1");
+    }
+
+    private static void AssertWitness(ref MessagePackReader reader, string manifest)
+    {
+        Assert.Equal(3, reader.ReadArrayHeader());
+        Assert.Equal((int)CrdtTypeKind.Generated, reader.ReadInt32());
+        Assert.Equal(OrdersSerializer.Id, reader.ReadInt32());
+        Assert.Equal(manifest, reader.ReadString());
+    }
+
+    private static MessagePackReader ReadField(byte[] bytes, params int[] path)
+    {
+        var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
+        foreach (var field in path)
+        {
+            var count = reader.ReadMapHeader();
+            var found = false;
+            for (var index = 0; index < count; index++)
+            {
+                if (reader.ReadInt32() == field)
+                {
+                    found = true;
+                    break;
+                }
+
+                reader.Skip();
+            }
+
+            Assert.True(found, $"Expected MessagePack field [{field}].");
+        }
+
+        return reader;
     }
 
     private static ActorSystemSetup CreateSetup()
     {
-        var config = ConfigurationFactory.ParseString("akka.actor.serialization-v2 = on")
-            .WithFallback(ReplicatedDataMessagePackSerializerSpec.PortConfig);
-        var serializers = SerializationSetup.Create(system => ImmutableHashSet.Create(SerializerDetails.Create(
-            "boundary-payload", new PayloadSerializer(system), ImmutableHashSet.Create(typeof(string), typeof(PayloadValue)))));
-        return ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(config), serializers);
-    }
-
-    private static UniqueAddress Owner(ActorSystem system) => new(new Address(
-        ((ExtendedActorSystem)system).Provider.DefaultAddress.Protocol, system.Name, "counter.example", 2552), 42);
-
-    private static byte[] PayloadFirst(byte[] bytes)
-    {
-        var sequence = new ReadOnlySequence<byte>(bytes);
-        var reader = new MessagePackReader(sequence);
-        var count = reader.ReadMapHeader();
-        var fields = new List<(int Key, byte[] Bytes)>();
-        for (var index = 0; index < count; index++)
-        {
-            var key = reader.ReadInt32();
-            var start = reader.Position;
-            reader.Skip();
-            fields.Add((key, sequence.Slice(start, reader.Position).ToArray()));
-        }
-        var output = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(output);
-        writer.WriteMapHeader(count);
-        foreach (var field in fields.OrderBy(field => field.Key == 2 ? 0 : 1))
-        {
-            writer.Write(field.Key);
-            writer.WriteRaw(field.Bytes);
-        }
-        writer.Flush();
-        return output.WrittenSpan.ToArray();
-    }
-
-    private sealed record PayloadValue(string Value);
-
-    private sealed class PayloadSerializer(ExtendedActorSystem system) : SerializerV2(system)
-    {
-        public bool FailWrite { get; set; }
-        public bool FailRead { get; set; }
-        public int Writes { get; set; }
-        public int Reads { get; set; }
-        public override int Identifier => 777;
-        public override string Manifest(object obj) => obj is string ? "s" : "p";
-        public override int Serialize(object obj, IBufferWriter<byte> writer)
-        {
-            Writes++;
-            var bytes = Encoding.UTF8.GetBytes(obj is string text ? text : ((PayloadValue)obj).Value);
-            writer.Write(bytes);
-            if (FailWrite)
-                throw new SerializationException("Intentional late payload write failure.");
-            return bytes.Length;
-        }
-        public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
-        {
-            Reads++;
-            if (FailRead)
-                throw new SerializationException("A guarded generic payload decoder must not run.");
-            var text = Encoding.UTF8.GetString(bytes.ToArray());
-            return manifest == "s" ? text : new PayloadValue(text);
-        }
+        var config = ConfigurationFactory.ParseString("""
+            akka.cluster.distributed-data.gossip-interval = 1 h
+            akka.actor.provider = cluster
+            akka.actor.serialization-v2 = on
+            akka.remote.dot-netty.tcp.hostname = "127.0.0.1"
+            akka.remote.dot-netty.tcp.port = 0
+            """).WithFallback(DistributedData.DefaultConfig()).WithFallback(AkkaSpecConfig);
+        return ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(config),
+            SerializationSetup.Create(system => ImmutableHashSet.Create(OrdersSerializer.CreateSerializerDetails(system))));
     }
 }

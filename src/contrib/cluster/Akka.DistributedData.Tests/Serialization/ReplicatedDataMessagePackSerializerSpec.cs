@@ -35,11 +35,13 @@ public sealed class ReplicatedDataMessagePackSerializerSpec : V2PortSpec
     protected override SerializerV2 CreateV2(ExtendedActorSystem system) => new ReplicatedDataMessagePackSerializer(system);
     protected override bool UseCompactGoldenSnapshots => true;
 
-    protected override IReadOnlyList<V2PortCase> Cases => ReplicatedDataWireCases.Create(Sys.Name,
+    protected override IReadOnlyList<V2PortCase> Cases => LegacyCases
+        .Where(sample => sample.Message is not (GSet<object> or ORSet<object>)).ToArray();
+
+    protected override IReadOnlyList<V2PortCase> LegacyCases => ReplicatedDataWireCases.Create(Sys.Name,
         ((ExtendedActorSystem)Sys).Provider.ResolveActorRef, ((ExtendedActorSystem)Sys).Provider.DefaultAddress.Protocol)
         .Select(item => new V2PortCase(item.Message, item.Manifest, item.Name)
         {
-            RequiresDynamicTypeLoading = RequiresDynamic(item.Manifest, item.Name),
             AssertEquivalent = AssertFields
         }).ToArray();
 
@@ -94,10 +96,6 @@ public sealed class ReplicatedDataMessagePackSerializerSpec : V2PortSpec
         Assert.Equal(serializer.ToBinary(firstCounter), serializer.ToBinary(secondCounter));
         Assert.Equal(serializer.ToBinary(firstVector), serializer.ToBinary(secondVector));
     }
-
-    private static bool RequiresDynamic(string manifest, string name)
-        => manifest is "H" or "I" or "J" or "K" or "Ha" or "Hr" or "Hk" or "Hu" or "Hg" or "Ig" or "Jo" or "Ko" or "h" or "i" or "k"
-           || name is "GSetOther" or "GSetNull" or "ORSetOther" or "RegisterNested";
 
     private static void AssertFields(object expected, object actual)
     {

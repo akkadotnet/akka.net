@@ -107,6 +107,8 @@ public abstract class V2PortSpec : AkkaSpec
     protected virtual string SnapshotPrefix => GetType().Name;
 
     /// <summary>Use one compact snapshot per wire format, with one hex-encoded row per corpus case.</summary>
+    protected virtual IReadOnlyList<V2PortCase> LegacyCases => Cases;
+
     protected virtual bool UseCompactGoldenSnapshots => false;
 
     private ExtendedActorSystem Node => (ExtendedActorSystem)Sys;
@@ -149,7 +151,7 @@ public abstract class V2PortSpec : AkkaSpec
     {
         var legacy = CreateLegacy(Node);
 
-        foreach (var c in Cases)
+        foreach (var c in LegacyCases)
             AssertSame(c, legacy.FromBinary(legacy.ToBinary(c.Message), c.Manifest), "legacy round trip");
     }
 
@@ -171,7 +173,7 @@ public abstract class V2PortSpec : AkkaSpec
     {
         var legacyId = CreateLegacy(Node).Identifier;
 
-        foreach (var c in Cases)
+        foreach (var c in LegacyCases)
         {
             Sys.Serialization.FindSerializerFor(c.Message).Identifier.Should().Be(legacyId, "{0} stays bound to legacy", c.Name);
             Sys.Serialization.FindSerializerForType(c.Message.GetType()).Identifier.Should().Be(legacyId, "{0} stays bound to legacy", c.Name);
@@ -267,10 +269,11 @@ public abstract class V2PortSpec : AkkaSpec
     private async Task VerifyAll(string kind, int serializerId, Func<V2PortCase, byte[]> serialize,
         Func<V2PortCase, string> manifest)
     {
+        var cases = kind == "legacy" ? LegacyCases : Cases;
         if (UseCompactGoldenSnapshots)
         {
             var snapshot = new StringBuilder().Append("serializer-id: ").AppendLine(serializerId.ToString());
-            foreach (var c in Cases.OrderBy(c => c.Name, StringComparer.Ordinal))
+            foreach (var c in cases.OrderBy(c => c.Name, StringComparer.Ordinal))
             {
                 var token = manifest(c);
                 var hex = Convert.ToHexString(serialize(c));
@@ -286,7 +289,7 @@ public abstract class V2PortSpec : AkkaSpec
 
         var failures = new List<string>();
 
-        foreach (var c in Cases)
+        foreach (var c in cases)
         {
             var hexDump = HexDumpFormatter.Format(c.Name, HexDumpFormatter.FriendlyTypeName(c.Message.GetType()), manifest(c), serializerId, serialize(c));
 
