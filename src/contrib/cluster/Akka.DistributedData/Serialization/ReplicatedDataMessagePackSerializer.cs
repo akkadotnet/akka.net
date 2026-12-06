@@ -15,7 +15,7 @@ namespace Akka.DistributedData.Serialization;
 
 /// <summary>
 /// Generated MessagePack CRDT protocol at id 51. Primitive closed forms have static factories;
-/// other generic shapes require dynamic loading. Canonical legacy protobuf remains a separate path.
+/// other generic shapes require dynamic loading.
 /// </summary>
 internal sealed partial class ReplicatedDataMessagePackSerializer : SerializerV2
 {
