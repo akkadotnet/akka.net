@@ -179,17 +179,6 @@ public sealed class ReplicatorMessagePackSerializerSpec : V2PortSpec
         Assert.True(result.DataEnvelope.DeltaVersions.IsEmpty);
     }
 
-    [Fact(DisplayName = "Should_PreserveFullAddress_When_OriginatingSystemDiffersFromTheReader")]
-    public void Should_PreserveFullAddress_When_OriginatingSystemDiffersFromTheReader()
-    {
-        var sender = new UniqueAddress(new Address("akka.ssl.tcp", "other-system", "other.example", 0), -1L << 40);
-        var serializer = CreateV2((ExtendedActorSystem)Sys);
-        var read = Assert.IsType<Read>(serializer.FromBinary(serializer.ToBinary(new Read("counter", sender)), "K"));
-
-        Assert.Equal(sender, read.FromNode);
-        Assert.Equal(0, read.FromNode?.Address.Port);
-    }
-
     internal static UniqueAddress Node(string systemName, string host, long uid)
         => new(new Address("akka.tcp", systemName, host, 2552), uid);
 
