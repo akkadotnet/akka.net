@@ -53,6 +53,20 @@ public abstract class AkkaSerializer : SerializerV2
     {
     }
 
+    /// <summary>Gets the manifest for an exact type owned by this serializer.</summary>
+    public virtual bool TryGetTypeManifest(Type type, out string manifest)
+    {
+        manifest = string.Empty;
+        return false;
+    }
+
+    /// <summary>Visits the exact type owned by this serializer for the given manifest.</summary>
+    public virtual bool TryVisitType<TResult>(string manifest, ITypeVisitor<TResult> visitor, out TResult result)
+    {
+        result = default!;
+        return false;
+    }
+
     /// <summary>
     /// Whether this serializer can write a message as exactly one MessagePack value via
     /// <see cref="SerializeMessagePack"/>. Only source-generated serializers return true. An enclosing

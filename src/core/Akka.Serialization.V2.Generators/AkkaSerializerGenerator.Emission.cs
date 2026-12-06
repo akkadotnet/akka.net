@@ -833,6 +833,7 @@ public sealed partial class AkkaSerializerGenerator
             w.BlankLine();
             GenerateRegistration(w, serializer);
             GenerateManifest(w, resolved.TopLevelMessages, serializer.CompilationAssemblyName);
+            GenerateTypeDispatch(w, resolved.TopLevelMessages);
             GenerateSerialize(w, usedFormatters.IsEmpty && !resolved.ReachableMessages
                 .Any(message => message.Fields.Any(field => ContainsEnvelopePayload(field.Mapping))), resolved.TopLevelMessages);
             // Inline writing is only on when the read hook is emitted too: a serializer without the hook would
@@ -1036,6 +1037,50 @@ public sealed partial class AkkaSerializerGenerator
                     w.Type(TypeName.Global(message.TypeFullName)).Raw(" => ").StringLiteral(message.Manifest).Line(",");
                 w.Raw("_ => throw new global::System.ArgumentException(").Raw(BuildUnsupportedTypeExceptionMessage(generatingAssemblyName)).Line(", nameof(obj))");
             }
+        }
+
+        w.BlankLine();
+    }
+
+    private static void GenerateTypeDispatch(CodeWriter w, ClosedSet messages)
+    {
+        w.Line("public override bool TryGetTypeManifest(global::System.Type type, out string manifest)");
+        using (w.Block())
+        {
+            foreach (var message in messages.Members)
+            {
+                w.Raw("if (type == typeof(").Type(TypeName.Global(message.TypeFullName)).Line("))");
+                using (w.Block())
+                {
+                    w.Raw("manifest = ").StringLiteral(message.Manifest).Line(";");
+                    w.Line("return true;");
+                }
+            }
+
+            w.Line("manifest = string.Empty;");
+            w.Line("return false;");
+        }
+
+        w.BlankLine();
+        w.Line("public override bool TryVisitType<TResult>(string manifest, global::Akka.Serialization.V2.ITypeVisitor<TResult> visitor, out TResult result)");
+        using (w.Block())
+        {
+            w.Line("switch (manifest)");
+            using (w.Block())
+            {
+                foreach (var message in messages.Members)
+                {
+                    w.Raw("case ").StringLiteral(message.Manifest).Line(":");
+                    using (w.Indented())
+                    {
+                        w.Raw("result = visitor.Visit<").Type(TypeName.Global(message.TypeFullName)).Line(">();");
+                        w.Line("return true;");
+                    }
+                }
+            }
+
+            w.Line("result = default!;");
+            w.Line("return false;");
         }
 
         w.BlankLine();
