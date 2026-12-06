@@ -5,22 +5,28 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Threading.Tasks;
 using Akka.Actor;
+using Akka.Actor.Dsl;
 using Akka.Benchmarks.Configurations;
 using Akka.Cluster.Sharding;
-using Akka.Actor.Dsl;
 using Akka.Cluster.Sharding.Serialization.Proto.Msg;
 using Akka.Cluster.Tests;
 using Akka.Configuration;
 using Akka.DistributedData;
 using Akka.DistributedData.Internal;
 using Akka.DistributedData.Serialization;
+using Akka.Serialization;
 using Akka.Util;
 using BenchmarkDotNet.Attributes;
+using BenchmarkDotNet.Configs;
+using DDataGossip = Akka.DistributedData.Internal.Gossip;
 
 namespace Akka.Cluster.Benchmarks.Serialization;
 
@@ -31,44 +37,44 @@ public class DDataShardCoordinatorStateSerializationBenchmarks
                 akka.actor.provider=cluster
                 akka.remote.dot-netty.tcp.port = 0
         """).WithFallback(ClusterSharding.DefaultConfig());
-    private ExtendedActorSystem _system;
-    private ReplicatedDataSerializer _replicatedDataSerializer;
-    private ReplicatorMessageSerializer _replicatorMessageSerializer;
-    
+    private ExtendedActorSystem _system = null!;
+    private ReplicatedDataSerializer _replicatedDataSerializer = null!;
+    private ReplicatorMessageSerializer _replicatorMessageSerializer = null!;
+
     private static readonly Member FakeNode = TestMember.Create(new Address("akka.tcp", "sys", "b", 2552), MemberStatus.Up,
         ImmutableHashSet.Create("r1"), appVersion: AppVersion.Create("1.1.0"));
-    
+
     [Params(1, 20, 100, 1000)]
     public int ShardCount { get; set; }
 
 
     public int RegionCount => Math.Max(ShardCount / 10, 1);
-    
+
     // Used to represent shards and regions
-    private IActorRef[] _placeHolders;
-    
+    private IActorRef[] _placeHolders = null!;
+
     private readonly LWWRegisterKey<ShardCoordinator.CoordinatorState> _coordinatorStateKey = new("CoordinatorState");
-    
-    private LWWRegister<ShardCoordinator.CoordinatorState> _coordinatorState;
-    private byte[] _serializedCoordinatorState;
+
+    private LWWRegister<ShardCoordinator.CoordinatorState> _coordinatorState = null!;
+    private byte[] _serializedCoordinatorState = null!;
     private string _lwwRegisterManifest = string.Empty;
 
-    private DataEnvelope _dataEnvelope;
-    private byte[] _serializedDataEnvelope;
+    private DataEnvelope _dataEnvelope = null!;
+    private byte[] _serializedDataEnvelope = null!;
     private string _dataEnvelopeManifest = string.Empty;
 
-    private Write _dataWrite;
-    private byte[] _serializedDataWrite;
+    private Write _dataWrite = null!;
+    private byte[] _serializedDataWrite = null!;
     private string _dataWriteManifest = string.Empty;
-    
+
 
     private static ShardCoordinator.CoordinatorState ComputedState(IActorRef[] placeholders, int shardCount,
         int regionCount)
     {
         var shards = Enumerable.Range(0, shardCount)
             .Select(i => new KeyValuePair<string, IActorRef>($"shard-{i}", placeholders[0]))
-            .ToImmutableDictionary( );
-        
+            .ToImmutableDictionary();
+
         // evenly allocate shards to regions
         var shardsPerRegionCount = shardCount / regionCount; // region count can't be zero
         var shardsPerRegionBuilder = ImmutableDictionary.CreateBuilder<IActorRef, IImmutableList<string>>();
@@ -83,10 +89,10 @@ public class DDataShardCoordinatorStateSerializationBenchmarks
 
         var regionProxies = ImmutableHashSet<IActorRef>.Empty;
         var unallocatedShards = ImmutableHashSet<string>.Empty;
-        
+
         return new ShardCoordinator.CoordinatorState(shards, shardsPerRegionBuilder.ToImmutable(), regionProxies, unallocatedShards);
     }
-    
+
     [GlobalSetup]
     public void Setup()
     {
@@ -94,19 +100,19 @@ public class DDataShardCoordinatorStateSerializationBenchmarks
         _placeHolders ??= Enumerable.Range(0, RegionCount).Select(c => _system.ActorOf(ctx => { })).ToArray();
         _replicatedDataSerializer = new ReplicatedDataSerializer(_system);
         _replicatorMessageSerializer = new ReplicatorMessageSerializer(_system);
-        _coordinatorState = new LWWRegister<ShardCoordinator.CoordinatorState>(FakeNode.UniqueAddress, 
+        _coordinatorState = new LWWRegister<ShardCoordinator.CoordinatorState>(FakeNode.UniqueAddress,
             ComputedState(_placeHolders, ShardCount, RegionCount));
-        
+
         // LWWRegister
-        
+
         _serializedCoordinatorState = _replicatedDataSerializer.ToBinary(_coordinatorState);
         _lwwRegisterManifest = _replicatedDataSerializer.Manifest(_coordinatorState);
-        
+
         // DataEnvelope
         _dataEnvelope = new DataEnvelope(_coordinatorState);
         _serializedDataEnvelope = _replicatorMessageSerializer.ToBinary(_dataEnvelope);
         _dataEnvelopeManifest = _replicatorMessageSerializer.Manifest(_dataEnvelope);
-        
+
         // Write
         _dataWrite = new Write(_coordinatorStateKey.Id, _dataEnvelope, FakeNode.UniqueAddress);
         _serializedDataWrite = _replicatorMessageSerializer.ToBinary(_dataWrite);
@@ -121,40 +127,156 @@ public class DDataShardCoordinatorStateSerializationBenchmarks
     {
         return _replicatedDataSerializer.ToBinary(_coordinatorState);
     }
-    
+
     [Benchmark]
     public object DeserializeCoordinatorState()
     {
         return _replicatedDataSerializer.FromBinary(_serializedCoordinatorState, _lwwRegisterManifest);
-    } 
-    
+    }
+
     [Benchmark]
     public byte[] SerializeDataEnvelope()
     {
         return _replicatorMessageSerializer.ToBinary(_dataEnvelope);
     }
-    
+
     [Benchmark]
     public object DeserializeDataEnvelope()
     {
         return _replicatorMessageSerializer.FromBinary(_serializedDataEnvelope, _dataEnvelopeManifest);
     }
-    
+
     [Benchmark]
     public byte[] SerializeDataWrite()
     {
         return _replicatorMessageSerializer.ToBinary(_dataWrite);
     }
-    
+
     [Benchmark]
     public object DeserializeDataWrite()
     {
         return _replicatorMessageSerializer.FromBinary(_serializedDataWrite, _dataWriteManifest);
     }
-    
+
     [GlobalCleanup]
     public void Cleanup()
     {
         _system.Dispose();
     }
+}
+
+[Config(typeof(MicroBenchmarkConfig))]
+[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
+[CategoriesColumn]
+public class DDataSerializerComparisonBenchmarks
+{
+    [Params("WriteAck", "Delta4", "Gossip20", "Counter", "ObservedSet", "MapDelta")]
+    public string Shape { get; set; } = "WriteAck";
+
+    private readonly ArrayBufferWriter<byte> _writer = new();
+    private ExtendedActorSystem _legacySystem = null!;
+    private ExtendedActorSystem _v2System = null!;
+    private SerializerWithStringManifest _legacy = null!;
+    private SerializerV1Adapter _legacyAdapter = null!;
+    private SerializerV2 _v2 = null!;
+    private object _message = null!;
+    private byte[] _legacyBytes = null!;
+    private byte[] _v2Bytes = null!;
+    private string _manifest = null!;
+
+    [GlobalSetup]
+    public void Setup()
+    {
+        var protocol = Shape is "WriteAck" or "Delta4" or "Gossip20";
+        var name = protocol ? "replicator-bench" : "crdt-benchmark";
+        _legacySystem = CreateSystem(name, false);
+        _v2System = CreateSystem(name, true);
+        _message = protocol ? CreateProtocolMessage() : CreateCrdt();
+
+        _legacy = (SerializerWithStringManifest)_legacySystem.Serialization.FindSerializerFor(_message);
+        _v2 = (SerializerV2)_v2System.Serialization.FindSerializerFor(_message);
+        _manifest = _legacy.Manifest(_message);
+        if (_legacy.Identifier != (protocol ? 12 : 11) || _v2.Identifier != _legacy.Identifier + 40
+            || _v2.Manifest(_message) != _manifest)
+            throw new InvalidOperationException("Expected the legacy and V2 DData bindings with matching manifests.");
+
+        _legacyAdapter = new SerializerV1Adapter(_legacySystem, _legacy);
+        _legacyBytes = ProtobufArrayWrite();
+        _v2Bytes = MessagePackArrayWrite();
+        Console.WriteLine($"{Shape} payload bytes: Protobuf={_legacyBytes.Length}, MessagePack={_v2Bytes.Length}");
+    }
+
+    private static ExtendedActorSystem CreateSystem(string name, bool useV2)
+        => (ExtendedActorSystem)ActorSystem.Create(name,
+            ConfigurationFactory.ParseString($"akka.actor.serialization-v2 = {(useV2 ? "on" : "off")}")
+                .WithFallback(DistributedData.DistributedData.DefaultConfig()));
+
+    private object CreateProtocolMessage()
+    {
+        var protocol = _legacySystem.Provider.DefaultAddress.Protocol;
+        var owner = new UniqueAddress(new Address(protocol, _legacySystem.Name, "node.example", 2552), 1L << 40);
+        if (Shape == "WriteAck")
+            return WriteAck.Instance;
+        if (Shape == "Delta4")
+            return new DeltaPropagation(owner, true, Enumerable.Range(0, 4).ToImmutableDictionary(
+                i => $"counter-{i}", i => new Delta(new DataEnvelope(GCounter.Empty.Increment(owner, (ulong)i + 1)), i + 1, i + 2)));
+
+        var removed = new UniqueAddress(new Address(protocol, _legacySystem.Name, "removed.example", 2552), 2L << 40);
+        var pruning = ImmutableDictionary<UniqueAddress, IPruningState>.Empty
+            .Add(removed, new PruningPerformed(new DateTime(123456)))
+            .Add(owner, new PruningInitialized(removed, owner.Address));
+        var versions = VersionVector.Create(owner, 17);
+        var entries = Enumerable.Range(0, 20).ToImmutableDictionary(
+            i => $"counter-{i}", i => new DataEnvelope(GCounter.Empty.Increment(owner, (ulong)i + 1), pruning, versions));
+        return new DDataGossip(entries, true, 123, 456);
+    }
+
+    private object CreateCrdt()
+    {
+        var nodes = Enumerable.Range(0, 4).Select(i => new UniqueAddress(
+            new Address("akka", _legacySystem.Name, $"node-{i}.example", 2552 + i), (1L << 40) + i)).ToArray();
+        var counter = nodes.Aggregate(GCounter.Empty, (c, node) => c.Increment(node, 123456789));
+        if (Shape == "Counter")
+            return counter;
+
+        var vector = nodes.Aggregate(VersionVector.Empty, (v, node) => v.Merge(VersionVector.Create(node, 100)));
+        var dots = Enumerable.Range(0, 32).ToImmutableDictionary(i => $"key-{i:D2}",
+            i => VersionVector.Create(nodes[i % nodes.Length], i + 1));
+        var keys = new ORSet<string>(dots, vector);
+        if (Shape == "ObservedSet")
+            return keys;
+
+        var added = new ORSet<string>.AddDeltaOperation(keys);
+        var values = dots.Keys.ToImmutableDictionary(key => key, _ => (IReplicatedData)counter);
+        return new ORDictionary<string, GCounter>.DeltaGroup(
+            [new ORDictionary<string, GCounter>.UpdateDeltaOperation(added, values)]);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("Array write")]
+    public byte[] ProtobufArrayWrite() => _legacy.ToBinary(_message);
+
+    [Benchmark, BenchmarkCategory("Array write")]
+    public byte[] MessagePackArrayWrite() => _v2.ToBinary(_message);
+
+    [Benchmark(Baseline = true), BenchmarkCategory("Buffer write")]
+    public int ProtobufBufferWrite() => WriteBuffer(_legacyAdapter);
+
+    [Benchmark, BenchmarkCategory("Buffer write")]
+    public int MessagePackBufferWrite() => WriteBuffer(_v2);
+
+    [Benchmark(Baseline = true), BenchmarkCategory("Sequence read")]
+    public object ProtobufSequenceRead() => _legacyAdapter.Deserialize(new ReadOnlySequence<byte>(_legacyBytes), _manifest);
+
+    [Benchmark, BenchmarkCategory("Sequence read")]
+    public object MessagePackSequenceRead() => _v2.Deserialize(new ReadOnlySequence<byte>(_v2Bytes), _manifest);
+
+    private int WriteBuffer(SerializerV2 serializer)
+    {
+        _writer.Clear();
+        return serializer.Serialize(_message, _writer);
+    }
+
+    [GlobalCleanup]
+    public Task Cleanup() => Task.WhenAll(_legacySystem.Terminate(), _v2System.Terminate())
+        .WaitAsync(TimeSpan.FromSeconds(10));
 }
