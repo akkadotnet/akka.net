@@ -5,6 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
 using System;
 using Akka.Cluster.TestKit;
 using Akka.Configuration;
@@ -84,7 +85,12 @@ namespace Akka.Cluster.Sharding.Tests
                     .WithFallback(Tools.Singleton.ClusterSingleton.DefaultConfig())
                     .WithFallback(MultiNodeClusterSpec.ClusterConfig());
 
-            CommonConfig = (ConfigurationFactory.ParseString(additionalConfig).WithFallback(persistenceConfig).WithFallback(Common));
+            var serializationV2 = string.Equals(Environment.GetEnvironmentVariable("AKKA_SHARDING_TEST_SERIALIZATION_V2"),
+                "on", StringComparison.OrdinalIgnoreCase)
+                ? ConfigurationFactory.ParseString("akka.actor.serialization-v2 = on")
+                : ConfigurationFactory.Empty;
+            CommonConfig = ConfigurationFactory.ParseString(additionalConfig).WithFallback(serializationV2)
+                .WithFallback(persistenceConfig).WithFallback(Common);
         }
 
         public StateStoreMode Mode { get; }
