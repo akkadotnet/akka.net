@@ -160,27 +160,6 @@ public sealed class ReplicatorMessagePackSerializerSpec : V2PortSpec
         Assert.Equal(expectedMeta.DeltaVersions, actualMeta.DeltaVersions);
     }
 
-    [Fact(DisplayName = "Should_ReadMapEncodedDeltas_When_ReceivingBytesFromTheFirstV2Draft")]
-    public void Should_ReadMapEncodedDeltas_When_ReceivingBytesFromTheFirstV2Draft()
-    {
-        var system = (ExtendedActorSystem)Sys;
-        var delta = (DeltaPropagation)Cases.Single(c => c.Name == "delta-propagation").Message;
-        // The original Q fixture from d9bef81a4. Keep it independent of today's writer.
-        var bytes = Convert.FromBase64String("""
-            gwGVAa9yZXBsaWNhdG9yLXBvcnStZmlyc3QuZXhhbXBsZc0J+M8AAAEAAAAAAALDA4KhYYMBgwGD
-            AQsCoUYDxFcKLAogChMKDnNlY29uZC5leGFtcGxlEPgTEIeAgICAgICAgAESCAIAAAAAAAAACicK
-            GwoSCg1maXJzdC5leGFtcGxlEPgTEICAgICAIBIIEQAAAAAAAAACgAOAAgEDAaFigwGDAYMBCwKh
-            RgPEVwosCiAKEwoOc2Vjb25kLmV4YW1wbGUQ+BMQh4CAgICAgICAARIIAgAAAAAAAAAKJwobChIK
-            DWZpcnN0LmV4YW1wbGUQ+BMQgICAgIAgEggRAAAAAAAAAAKClQGvcmVwbGljYXRvci1wb3J0rWZp
-            cnN0LmV4YW1wbGXNCfjPAAABAAAAAACSAM4AAeJAlQGvcmVwbGljYXRvci1wb3J0rXRoaXJkLmV4
-            YW1wbGXNCfgDkwGVAa9yZXBsaWNhdG9yLXBvcnSuc2Vjb25kLmV4YW1wbGXNCfjTgAAAAAAAAAeR
-            lAGvcmVwbGljYXRvci1wb3J0rWZpcnN0LmV4YW1wbGXNCfgDkwGvcmVwbGljYXRvci1wb3J0gpOt
-            Zmlyc3QuZXhhbXBsZc0J+M8AAAEAAAAAAASTrnNlY29uZC5leGFtcGxlzQn404AAAAAAAAAHAgID
-            AwU=
-            """);
-        Assert.Equal(delta, CreateV2(system).FromBinary(bytes, "Q"));
-    }
-
     [Fact(DisplayName = "Should_KeepOnlyPerformedPruning_When_DurableEnvelopeRoundTrips")]
     public void Should_KeepOnlyPerformedPruning_When_DurableEnvelopeRoundTrips()
     {

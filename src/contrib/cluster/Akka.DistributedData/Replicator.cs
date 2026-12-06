@@ -282,7 +282,7 @@ namespace Akka.DistributedData
         private readonly ICancelable _pruningTask;
         private readonly ICancelable _clockTask;
 
-        private readonly Serializer _digestSerializer;
+        private readonly Serializer _serializer;
         private readonly long _maxPruningDisseminationNanos;
 
         // The member sets below are keyed by UniqueAddress, not Address, so the replicator can tell
@@ -406,8 +406,7 @@ namespace Akka.DistributedData
                 : null;
             _clockTask = Context.System.Scheduler.ScheduleTellRepeatedlyCancelable(_settings.GossipInterval, _settings.GossipInterval, Self, ClockTick.Instance, Self);
 
-            // Replica digests must agree across nodes using different network bindings.
-            _digestSerializer = Context.System.Serialization.FindSerializerForTypeInLegacyFormat(typeof(DataEnvelope));
+            _serializer = Context.System.Serialization.FindSerializerForType(typeof(DataEnvelope));
             _maxPruningDisseminationNanos = _settings.MaxPruningDissemination.Ticks * 100;
 
             _previousClockTime = DateTime.UtcNow.Ticks * 100;
@@ -964,7 +963,7 @@ namespace Akka.DistributedData
         {
             if (Equals(envelope.Data, DeletedData.Instance)) return DeletedDigest;
 
-            var bytes = _digestSerializer.ToBinary(envelope.WithoutDeltaVersions());
+            var bytes = _serializer.ToBinary(envelope.WithoutDeltaVersions());
             var serialized = SHA1.Create().ComputeHash(bytes);
             return ByteString.CopyFrom(serialized);
         }

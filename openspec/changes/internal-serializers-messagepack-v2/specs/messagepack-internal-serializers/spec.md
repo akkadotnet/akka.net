@@ -73,7 +73,7 @@ Records with a stored serializer ID SHALL recover by that ID. Existing headerles
 - **WHEN** DistributedData's network bindings select the V2 serializers
 - **THEN** the LMDB store SHALL still recover existing headerless records using the legacy protobuf serializer
 - **AND** new LMDB values SHALL contain the selected serializer ID and manifest and remain readable after the active binding changes
-- **AND** gossip digests SHALL continue to use the legacy envelope format across mixed-binding nodes
+- **AND** peers with different digests SHALL continue to exchange and merge full-state gossip
 
 #### Scenario: Stamped persistence payloads recover old and new entries by stored id
 

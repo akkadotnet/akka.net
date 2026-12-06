@@ -122,9 +122,6 @@ internal sealed partial class ReplicatorMessagePackCodec
     internal object DeserializeDelta(ReadOnlySequence<byte> bytes)
     {
         var reader = new MessagePackReader(bytes);
-        if (reader.NextMessagePackType == MessagePackType.Map)
-            return Deserialize(bytes, "Q");
-
         var fields = reader.ReadArrayHeader();
         if (fields < 3)
             throw new SerializationException("Delta propagation is missing its sender, reply flag, or entries.");
