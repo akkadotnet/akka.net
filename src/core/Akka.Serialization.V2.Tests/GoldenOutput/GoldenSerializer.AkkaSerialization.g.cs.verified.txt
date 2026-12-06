@@ -2307,7 +2307,7 @@ public sealed partial class GoldenSerializer
         {
             var __count14 = message.ReadingsById.Count;
             writer.WriteMapHeader(__count14);
-            using var __canonical15 = CanonicalCollectionBuffer.ForMap(message.ReadingsById, __count14);
+            using var __canonical15 = __count14 > 1 ? new CanonicalCollectionBuffer(__count14) : null;
             var __scratch16 = __canonical15 is null ? default : __canonical15.CreateWriter(ref writer);
             scoped ref var __entryWriter17 = ref (__canonical15 is null ? ref writer : ref __scratch16);
             foreach (var __kvp18 in message.ReadingsById)

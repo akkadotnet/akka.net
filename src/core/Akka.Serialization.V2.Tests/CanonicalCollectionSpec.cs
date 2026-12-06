@@ -87,17 +87,38 @@ public sealed class CanonicalCollectionSpec : AkkaSpec
         Assert.Equal(Convert.FromHexString("820192A17AA261610282A17A01A2616102"), _serializer.ToBinary(recovered));
     }
 
-    [Fact(DisplayName = "Should_PreserveEnumerationOrder_When_CollectionImplementationsAreOrdered")]
-    public void Should_PreserveEnumerationOrder_When_CollectionImplementationsAreOrdered()
+    [Fact(DisplayName = "Should_WriteCanonicalBytes_When_CollectionImplementationsAreOrdered")]
+    public void Should_WriteCanonicalBytes_When_CollectionImplementationsAreOrdered()
     {
         var set = ImmutableSortedSet.Create(StringComparer.Ordinal, "aa", "z");
         var map = ImmutableSortedDictionary.Create<string, int>(StringComparer.Ordinal).Add("z", 1).Add("aa", 2);
-        var readOnly = new SortedDictionary<string, int>(StringComparer.Ordinal) { ["z"] = 1, ["aa"] = 2 };
+        var sorted = new SortedDictionary<string, int>(StringComparer.Ordinal) { ["z"] = 1, ["aa"] = 2 };
         var ordered = new OrderedDictionary<string, int> { ["aa"] = 2, ["z"] = 1 };
-        var message = new OrderedCollections(set, map, readOnly, ordered);
+        var message = new OrderedCollections(set, map, sorted, ordered);
+        var expected = Convert.FromHexString("840192A17AA261610282A17A01A26161020382A17A01A26161020482A17A01A2616102");
 
-        Assert.Equal(Convert.FromHexString("840192A26161A17A0282A2616102A17A010382A2616102A17A010482A2616102A17A01"),
-            _serializer.ToBinary(message));
+        Assert.Equal(expected, _serializer.ToBinary(message));
+        Assert.Equal(expected, _serializer.ToBinary(message with { SortedMap = new SortedList<string, int>(sorted, StringComparer.Ordinal) }));
+        Assert.Equal(expected, _serializer.ToBinary(message with { SortedMap = map.ToBuilder() }));
+        Assert.Equal(expected, _serializer.ToBinary(message with
+        {
+            OrderedMap = new OrderedDictionary<string, int> { ["z"] = 1, ["aa"] = 2 }
+        }));
+    }
+
+    [Theory(DisplayName = "Should_MatchImmutableDictionaryBytes_When_SortedMapComparerOrInsertionOrderDiffers")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Should_MatchImmutableDictionaryBytes_When_SortedMapComparerOrInsertionOrderDiffers(bool reverseComparer)
+    {
+        var plain = ImmutableDictionary<string, int>.Empty.Add("aa", 2).Add("b", 1).Add("z", 1);
+        IComparer<string> comparer = reverseComparer
+            ? Comparer<string>.Create(static (left, right) => string.CompareOrdinal(right, left))
+            : StringComparer.Ordinal;
+        var sorted = ImmutableSortedDictionary.Create<string, int>(comparer).Add("z", 1).Add("b", 1).Add("aa", 2);
+        var baseline = new OrderedCollections(ImmutableHashSet<string>.Empty, plain, plain, plain);
+
+        Assert.Equal(_serializer.ToBinary(baseline), _serializer.ToBinary(baseline with { Map = sorted }));
     }
 
     private sealed class StringHashComparer(bool reverse) : IEqualityComparer<string>

@@ -9,7 +9,6 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Globalization;
 using System.Runtime.Serialization;
 using Akka.Actor;
@@ -329,23 +328,6 @@ public abstract class AkkaSerializer : SerializerV2
         public CanonicalCollectionBuffer(int count)
         {
             _entries = ArrayPool<Entry>.Shared.Rent(count);
-        }
-
-        /// <summary>Rents storage for an unordered map exposed through a dictionary interface.</summary>
-        public static CanonicalCollectionBuffer? ForMap<TKey, TValue>(IReadOnlyDictionary<TKey, TValue> map, int count)
-            where TKey : notnull
-        {
-            return count <= 1 ||
-                   map is OrderedDictionary<TKey, TValue> or SortedDictionary<TKey, TValue> or SortedList<TKey, TValue> or
-                       ImmutableSortedDictionary<TKey, TValue> or ImmutableSortedDictionary<TKey, TValue>.Builder
-                ? null
-                : new CanonicalCollectionBuffer(count);
-        }
-
-        /// <summary>Rents storage for an unordered set exposed through an immutable set interface.</summary>
-        public static CanonicalCollectionBuffer? ForSet<T>(IImmutableSet<T> set, int count)
-        {
-            return count <= 1 || set is ImmutableSortedSet<T> ? null : new CanonicalCollectionBuffer(count);
         }
 
         /// <summary>Clones the destination's writer settings into the scratch writer.</summary>

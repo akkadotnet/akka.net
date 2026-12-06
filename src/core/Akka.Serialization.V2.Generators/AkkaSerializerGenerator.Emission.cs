@@ -2775,20 +2775,8 @@ public sealed partial class AkkaSerializerGenerator
 
         w.Raw("var ").Local(count).Raw(" = ").Value(value).Line(".Count;");
         w.Local(writer).Raw(isMap ? ".WriteMapHeader(" : ".WriteArrayHeader(").Local(count).Line(");");
-        w.Raw("using var ").Local(buffer).Raw(" = ");
-        switch (mapping.Kind)
-        {
-            case FieldKind.IImmutableDictionary:
-            case FieldKind.ReadOnlyDictionary:
-                w.Raw("CanonicalCollectionBuffer.ForMap(").Value(value).Raw(", ").Local(count).Line(");");
-                break;
-            case FieldKind.IImmutableSet:
-                w.Raw("CanonicalCollectionBuffer.ForSet(").Value(value).Raw(", ").Local(count).Line(");");
-                break;
-            default:
-                w.Local(count).Raw(" > 1 ? new CanonicalCollectionBuffer(").Local(count).Line(") : null;");
-                break;
-        }
+        w.Raw("using var ").Local(buffer).Raw(" = ").Local(count)
+            .Raw(" > 1 ? new CanonicalCollectionBuffer(").Local(count).Line(") : null;");
 
         // Use the same entry-writing code for both paths, including for recursively nested collections.
         w.Raw("var ").Local(scratch).Raw(" = ").Local(buffer).Raw(" is null ? default : ").Local(buffer)

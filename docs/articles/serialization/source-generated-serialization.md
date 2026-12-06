@@ -512,7 +512,8 @@ has no support at all, such as `Uri` or `Half`, fails with **AKKASG007**. Regist
 Generated writers sort unordered sets by the encoded MessagePack bytes of each element.
 They sort unordered dictionaries by the encoded key bytes. Both compare bytes lexicographically.
 If two keys encode to the same bytes, their values break the tie by encoded bytes.
-Arrays, lists and supported ordered or sorted collections keep their enumeration order.
+Set and dictionary fields use this order regardless of the runtime collection, its comparer, or
+insertion order. Arrays, lists, and other sequence fields keep their enumeration order.
 
 This gives equal encoded contents the same bytes for features that hash or compare serialized data,
 such as DistributedData gossip digests. Readers accept entries in any order, including older payloads.
