@@ -9,7 +9,7 @@ Tags let a read journal group events from different persistent actors so they ca
 
 Tag support and query semantics depend on the journal plugin. Check the plugin's documentation to confirm that it stores tags and supports tag queries efficiently.
 
-## Tag events with a write event adapter
+## Tag Events with a Write Event Adapter
 
 A common way to tag events is to implement `IWriteEventAdapter` and wrap matching events in `Tagged`. The following adapter tags string events with the color names they contain:
 
@@ -62,7 +62,7 @@ akka.persistence.journal {
 
 Multiple adapters can be bound to the same event type. See [Event Adapters](xref:event-adapters) for the general adapter configuration and replay behavior.
 
-## Query tagged events
+## Query Tagged Events
 
 After events have been tagged, a configured read journal can query them across persistence IDs:
 
