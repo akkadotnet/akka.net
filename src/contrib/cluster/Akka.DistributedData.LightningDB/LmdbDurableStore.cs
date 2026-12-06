@@ -7,15 +7,19 @@
 
 #nullable enable
 using System;
+using System.Buffers;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.Serialization;
 using System.Text;
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.DistributedData.Durable;
+using Akka.DistributedData.Serialization;
 using Akka.Event;
 using Akka.Serialization;
 using LightningDB;
@@ -49,9 +53,20 @@ namespace Akka.DistributedData.LightningDB
             private WriteBehind() { }
         }
 
+        // Protobuf field zero is invalid. A zero first byte distinguishes framed records from
+        // the historical Protobuf payload. Version 1 stores the serializer ID and UTF-8 manifest length
+        // as little-endian Int32s, followed by the manifest and payload.
+        private const byte RecordMarker = 0;
+        private const byte RecordVersion = 1;
+        private const int SerializerIdOffset = 2;
+        private const int ManifestLengthOffset = SerializerIdOffset + sizeof(int);
+        private const int RecordHeaderSize = ManifestLengthOffset + sizeof(int);
+
         private readonly Config _config;
+        private readonly Akka.Serialization.Serialization _serialization;
         private readonly Serializer _serializer;
-        private readonly string _manifest;
+        private readonly ReplicatorMessageSerializer _legacySerializer;
+        private readonly string _legacyManifest;
         private readonly long _mapSize;
 
         private readonly TimeSpan _writeBehindInterval;
@@ -69,10 +84,11 @@ namespace Akka.DistributedData.LightningDB
 
             _log = Context.GetLogger();
 
-            // LMDB stores only payload bytes. Keep the original durable format when a built-in V2
-            // serializer takes over the network binding, including custom replacements of the legacy alias.
-            _serializer = Context.System.Serialization.FindSerializerForTypeInLegacyFormat(typeof(DurableDataEnvelope));
-            _manifest = Akka.Serialization.Serialization.ManifestFor(_serializer, new DurableDataEnvelope(GCounter.Empty));
+            var system = (ExtendedActorSystem)Context.System;
+            _serialization = system.Serialization;
+            _serializer = _serialization.FindSerializerForType(typeof(DurableDataEnvelope));
+            _legacySerializer = new ReplicatorMessageSerializer(system);
+            _legacyManifest = _legacySerializer.Manifest(new DurableDataEnvelope(GCounter.Empty));
 
             var useWriteBehind = _config.GetString("write-behind-interval", "").ToLowerInvariant();
             _writeBehindInterval = 
@@ -143,6 +159,40 @@ namespace Akka.DistributedData.LightningDB
             return env;
         }
 
+        private byte[] WriteRecord(DurableDataEnvelope envelope)
+        {
+            var manifest = Akka.Serialization.Serialization.ManifestFor(_serializer, envelope);
+            var manifestLength = Encoding.UTF8.GetByteCount(manifest);
+            var payload = _serializer.ToBinary(envelope);
+            var record = new byte[checked(RecordHeaderSize + manifestLength + payload.Length)];
+
+            record[0] = RecordMarker;
+            record[1] = RecordVersion;
+            BinaryPrimitives.WriteInt32LittleEndian(record.AsSpan(SerializerIdOffset), _serializer.Identifier);
+            BinaryPrimitives.WriteInt32LittleEndian(record.AsSpan(ManifestLengthOffset), manifestLength);
+            Encoding.UTF8.GetBytes(manifest, record.AsSpan(RecordHeaderSize, manifestLength));
+            payload.CopyTo(record.AsSpan(RecordHeaderSize + manifestLength));
+            return record;
+        }
+
+        private DurableDataEnvelope ReadRecord(byte[] record)
+        {
+            if (record.Length == 0 || record[0] != RecordMarker)
+                return (DurableDataEnvelope)_legacySerializer.FromBinary(record, _legacyManifest);
+
+            if (record.Length < RecordHeaderSize || record[1] != RecordVersion)
+                throw new SerializationException("Invalid or unsupported LMDB record header.");
+
+            var serializerId = BinaryPrimitives.ReadInt32LittleEndian(record.AsSpan(SerializerIdOffset));
+            var manifestLength = BinaryPrimitives.ReadInt32LittleEndian(record.AsSpan(ManifestLengthOffset));
+            if (manifestLength < 0 || manifestLength > record.Length - RecordHeaderSize)
+                throw new SerializationException("Invalid LMDB record manifest length.");
+
+            var manifest = new ReadOnlySequence<byte>(record.AsMemory(RecordHeaderSize, manifestLength));
+            var payload = new ReadOnlySequence<byte>(record.AsMemory(RecordHeaderSize + manifestLength));
+            return (DurableDataEnvelope)_serialization.Deserialize(payload, serializerId, manifest);
+        }
+
         private void Active()
         {
             Receive<Store>(store =>
@@ -158,7 +208,7 @@ namespace Akka.DistributedData.LightningDB
                             try
                             {
                                 var byteKey = Encoding.UTF8.GetBytes(store.Key);
-                                var byteValue = _serializer.ToBinary(store.Data);
+                                var byteValue = WriteRecord(store.Data);
                                 tx.Put(db, byteKey, byteValue);
                                 tx.Commit();
                             }
@@ -208,7 +258,7 @@ namespace Akka.DistributedData.LightningDB
                             var (key, value) = x;
                             return new KeyValuePair<string, DurableDataEnvelope>(
                                 Encoding.UTF8.GetString(key.CopyToNewArray()),
-                                (DurableDataEnvelope)_serializer.FromBinary(value.CopyToNewArray(), _manifest));
+                                ReadRecord(value.CopyToNewArray()));
                         }).ToImmutableDictionary();
 
                         if (data.Count > 0)
@@ -249,7 +299,7 @@ namespace Akka.DistributedData.LightningDB
                             foreach (var entry in _pending)
                             {
                                 var byteKey = Encoding.UTF8.GetBytes(entry.Key);
-                                var byteValue = _serializer.ToBinary(entry.Value);
+                                var byteValue = WriteRecord(entry.Value);
                                 tx.Put(db, byteKey, byteValue);
                             }
                             tx.Commit();
