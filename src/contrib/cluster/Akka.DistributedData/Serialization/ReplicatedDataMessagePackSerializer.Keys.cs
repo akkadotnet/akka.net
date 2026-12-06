@@ -3,10 +3,8 @@
 // -----------------------------------------------------------------------
 
 #nullable enable
-using System;
 using System.Runtime.Serialization;
-using Akka.Actor;
-using Akka.Util;
+using Akka.Serialization.V2;
 
 namespace Akka.DistributedData.Serialization;
 
@@ -17,66 +15,40 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         GCounterKey => new CrdtCounterKeyWire(key.Id),
         PNCounterKey => new CrdtPNCounterKeyWire(key.Id),
         FlagKey => new CrdtFlagKeyWire(key.Id),
-        IGSetKey typed => new CrdtGSetKeyWire(key.Id, Describe(typed.SetType)),
-        IORSetKey typed => new CrdtORSetKeyWire(key.Id, Describe(typed.SetType)),
-        ILWWRegisterKey typed => new CrdtRegisterKeyWire(key.Id, Describe(typed.RegisterType)),
-        IPNCounterDictionaryKey typed => new CrdtPNDictionaryKeyWire(key.Id, Describe(typed.KeyType)),
-        IORDictionaryKey typed => ToMapKey("h", key.Id, typed.KeyType, typed.ValueType),
-        ILWWDictionaryKey typed => ToMapKey("i", key.Id, typed.KeyType, typed.ValueType),
-        IORMultiValueDictionaryKey typed => ToMapKey("k", key.Id, typed.KeyType, typed.ValueType),
-        _ => throw new ArgumentException($"Unsupported replicated-data key [{key.GetType()}].", nameof(key))
+        IGSetKey typed => new CrdtGSetKeyWire(key.Id, DescribeLeaf(typed.SetType)),
+        IORSetKey typed => new CrdtORSetKeyWire(key.Id, DescribeLeaf(typed.SetType)),
+        ILWWRegisterKey typed => new CrdtRegisterKeyWire(key.Id, DescribeLeaf(typed.RegisterType)),
+        IPNCounterDictionaryKey typed => new CrdtPNDictionaryKeyWire(key.Id, DescribeLeaf(typed.KeyType)),
+        IORDictionaryKey typed => new CrdtDictionaryKeyWire(key.Id, DescribeLeaf(typed.KeyType), DescribeMapValue(typed.ValueType)),
+        ILWWDictionaryKey typed => new CrdtLWWDictionaryKeyWire(key.Id, DescribeLeaf(typed.KeyType),
+            new(CrdtTypeKind.LWWRegister, Element: DescribeLeaf(typed.ValueType))),
+        IORMultiValueDictionaryKey typed => new CrdtMultiDictionaryKeyWire(key.Id, DescribeLeaf(typed.KeyType),
+            new(CrdtTypeKind.ORSet, Element: DescribeLeaf(typed.ValueType))),
+        _ => throw new SerializationException($"Unsupported replicated-data key [{key.GetType()}].")
     };
-
-    private static object ToMapKey(string kind, string id, Type key, Type value)
-    {
-        if (!AkkaFeatures.IsDynamicTypeLoadingSupported)
-            throw DynamicError();
-        return kind switch
-        {
-            "h" => new CrdtDictionaryKeyWire(id, Describe(key), Describe(value)),
-            "i" => new CrdtLWWDictionaryKeyWire(id, Describe(key), Describe(value)),
-            "k" => new CrdtMultiDictionaryKeyWire(id, Describe(key), Describe(value)),
-            _ => throw new SerializationException("Unknown replicated-data map key kind.")
-        };
-    }
 
     private object FromKey(object key) => key switch
     {
-        CrdtGSetKeyWire typed => ReadSimpleKey("b", typed.Id, typed.Type),
-        CrdtORSetKeyWire typed => ReadSimpleKey("c", typed.Id, typed.Type),
-        CrdtRegisterKeyWire typed => ReadSimpleKey("e", typed.Id, typed.Type),
-        CrdtPNDictionaryKeyWire typed => ReadSimpleKey("j", typed.Id, typed.Type),
-        CrdtDictionaryKeyWire typed => Dynamic(nameof(ReadDictionaryKey), typed.Id, Resolve(typed.KeyType), Resolve(typed.ValueType)),
-        CrdtLWWDictionaryKeyWire typed => Dynamic(nameof(ReadLWWDictionaryKey), typed.Id, Resolve(typed.KeyType), Resolve(typed.ValueType)),
-        CrdtMultiDictionaryKeyWire typed => Dynamic(nameof(ReadMultiDictionaryKey), typed.Id, Resolve(typed.KeyType), Resolve(typed.ValueType)),
+        CrdtGSetKeyWire typed => VisitLeaf(typed.Type, new KeyVisitor("b", typed.Id)),
+        CrdtORSetKeyWire typed => VisitLeaf(typed.Type, new KeyVisitor("c", typed.Id)),
+        CrdtRegisterKeyWire typed => VisitLeaf(typed.Type, new KeyVisitor("e", typed.Id)),
+        CrdtPNDictionaryKeyWire typed => VisitLeaf(typed.Type, new KeyVisitor("j", typed.Id)),
+        CrdtDictionaryKeyWire typed => VisitMapValue(MapKind.Dictionary, typed, typed.KeyType, typed.ValueType),
+        CrdtLWWDictionaryKeyWire typed => VisitMapValue(MapKind.Lww, typed, typed.KeyType, typed.ValueType),
+        CrdtMultiDictionaryKeyWire typed => VisitMapValue(MapKind.Multi, typed, typed.KeyType, typed.ValueType),
         _ => throw new SerializationException($"Unsupported replicated-data wire message [{key.GetType()}].")
     };
 
-    private object ReadSimpleKey(string kind, string id, CrdtTypeWire type) => type.Kind switch
+    // A leaf witness can also instantiate these four key types.
+    private sealed class KeyVisitor(string kind, string id) : ITypeVisitor<object>
     {
-        CrdtTypeKind.Int32 => CreateSimpleKey<int>(kind, id),
-        CrdtTypeKind.Int64 => CreateSimpleKey<long>(kind, id),
-        CrdtTypeKind.String => CreateSimpleKey<string>(kind, id),
-        CrdtTypeKind.ActorRef => CreateSimpleKey<IActorRef>(kind, id),
-        _ => Dynamic(nameof(ReadGenericKey), (kind, id), Resolve(type))
-    };
-
-    private object ReadGenericKey<T>(object value)
-    {
-        var (kind, id) = ((string, string))value;
-        return CreateSimpleKey<T>(kind, id);
+        public object Visit<T>() where T : notnull => kind switch
+        {
+            "b" => new GSetKey<T>(id),
+            "c" => new ORSetKey<T>(id),
+            "e" => new LWWRegisterKey<T>(id),
+            "j" => new PNCounterDictionaryKey<T>(id),
+            _ => throw new SerializationException("Unknown replicated-data key kind.")
+        };
     }
-
-    private static object CreateSimpleKey<T>(string kind, string id) => kind switch
-    {
-        "b" => new GSetKey<T>(id),
-        "c" => new ORSetKey<T>(id),
-        "e" => new LWWRegisterKey<T>(id),
-        "j" => new PNCounterDictionaryKey<T>(id),
-        _ => throw new SerializationException("Unknown replicated-data key kind.")
-    };
-
-    private object ReadDictionaryKey<TKey, TValue>(object value) where TValue : IReplicatedData<TValue> => new ORDictionaryKey<TKey, TValue>((string)value);
-    private object ReadLWWDictionaryKey<TKey, TValue>(object value) => new LWWDictionaryKey<TKey, TValue>((string)value);
-    private object ReadMultiDictionaryKey<TKey, TValue>(object value) => new ORMultiValueDictionaryKey<TKey, TValue>((string)value);
 }

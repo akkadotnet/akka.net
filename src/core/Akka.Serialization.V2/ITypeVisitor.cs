@@ -13,5 +13,5 @@ namespace Akka.Serialization.V2;
 public interface ITypeVisitor<out TResult>
 {
     /// <summary>Visits a type with a compiled codec in the serializer.</summary>
-    TResult Visit<T>();
+    TResult Visit<T>() where T : notnull;
 }

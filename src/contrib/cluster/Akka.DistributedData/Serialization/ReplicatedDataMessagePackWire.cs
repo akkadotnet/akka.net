@@ -22,6 +22,7 @@ internal interface IReplicatedDataWireMessage
 [AkkaSerializerIncludes<GCounter>(Manifest = "F")]
 [AkkaSerializerIncludes<PNCounter>(Manifest = "G")]
 [AkkaSerializerIncludes<VersionVector>(Manifest = "L")]
+[AkkaSerializerFormatter<CrdtTypeWire, CrdtTypeFormatter>]
 [AkkaSerializerFormatter<DeletedData, DeletedDataFormatter>]
 [AkkaSerializerFormatter<Flag, FlagFormatter>]
 [AkkaSerializerFormatter<GCounter, GCounterFormatter>]
@@ -45,7 +46,7 @@ internal sealed record CrdtORSetWire(
 [AkkaSerializable(Manifest = "E")]
 internal sealed record CrdtRegisterWire(
     [property: AkkaField(1)] CrdtTypeWire Type,
-    [property: AkkaField(2)] CrdtOpaqueValue? Value,
+    [property: AkkaField(2)] CrdtElementWire? Value,
     [property: AkkaField(3)] UniqueAddress UpdatedBy,
     [property: AkkaField(4)] long Timestamp) : IReplicatedDataWireMessage;
 
@@ -54,7 +55,7 @@ internal sealed record CrdtDictionaryWire(
     [property: AkkaField(1)] CrdtORSetWire KeySet,
     [property: AkkaField(2)] CrdtElementsWire EntryKeys,
     [property: AkkaField(3)] CrdtTypeWire ValueType,
-    [property: AkkaField(4)] CrdtOpaqueValue?[] Values) : IReplicatedDataWireMessage;
+    [property: AkkaField(4)] CrdtElementWire[] Values) : IReplicatedDataWireMessage;
 
 [AkkaSerializable(Manifest = "I")]
 internal sealed record CrdtLWWDictionaryWire(
@@ -134,19 +135,24 @@ internal sealed record CrdtMultiDictionaryKeyWire(
     [property: AkkaField(1)] string Id, [property: AkkaField(2)] CrdtTypeWire KeyType,
     [property: AkkaField(3)] CrdtTypeWire ValueType) : IReplicatedDataWireMessage;
 
-// Primitive kinds never need type names. Additional CLR types retain their declared name
-// so a managed peer can construct the exact closed CRDT.
 internal enum CrdtTypeKind
 {
     Int32 = 0,
     Int64 = 1,
     String = 2,
     ActorRef = 3,
-    Other = 4
+    Generated = 4,
+    UInt64 = 5,
+    GCounter = 6,
+    PNCounter = 7,
+    Flag = 8,
+    VersionVector = 9,
+    ORSet = 10,
+    LWWRegister = 11,
+    GSet = 12
 }
 
-[AkkaSerializable]
-internal sealed record CrdtTypeWire([property: AkkaField(1)] CrdtTypeKind Kind, [property: AkkaField(2)] string? Name);
+internal sealed record CrdtTypeWire(CrdtTypeKind Kind, int SerializerId = 0, string? Manifest = null, CrdtTypeWire? Element = null);
 
 [AkkaSerializable]
 internal sealed record CrdtElementsWire(
@@ -155,13 +161,13 @@ internal sealed record CrdtElementsWire(
     [property: AkkaField(3)] long[] Longs,
     [property: AkkaField(4)] string[] Strings,
     [property: AkkaField(5)] IActorRef?[] Refs,
-    [property: AkkaField(6)] CrdtOpaqueValue?[] Others);
+    [property: AkkaField(6)] CrdtElementWire?[] Others,
+    [property: AkkaField(7)] ulong[] ULongs);
 
 [AkkaSerializable]
-internal sealed record CrdtOpaqueValue(
-    [property: AkkaField(1)] int SerializerId,
-    [property: AkkaField(2)] string Manifest,
-    [property: AkkaField(3)] byte[] Bytes);
+internal sealed record CrdtElementWire(
+    [property: AkkaField(1)] string? Manifest,
+    [property: AkkaField(2)] byte[] Bytes);
 
 [AkkaSerializable]
 internal sealed record CrdtORSetOperationWire(
@@ -172,11 +178,12 @@ internal sealed record CrdtORSetOperationWire(
 internal sealed record CrdtMapOperationsWire(
     [property: AkkaField(1)] CrdtTypeWire KeyType,
     [property: AkkaField(2)] CrdtTypeWire ValueType,
-    [property: AkkaField(3)] CrdtMapOperationWire[] Entries);
+    [property: AkkaField(3)] CrdtMapOperationWire[] Entries,
+    [property: AkkaField(4)] bool IsGroup);
 
 [AkkaSerializable]
 internal sealed record CrdtMapOperationWire(
     [property: AkkaField(1)] int Operation,
     [property: AkkaField(2)] CrdtORSetWire Underlying,
     [property: AkkaField(3)] CrdtElementsWire Keys,
-    [property: AkkaField(4)] CrdtOpaqueValue?[] Values);
+    [property: AkkaField(4)] CrdtElementWire[] Values);
