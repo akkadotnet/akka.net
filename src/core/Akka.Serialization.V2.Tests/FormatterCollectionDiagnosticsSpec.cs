@@ -25,7 +25,7 @@ public sealed class FormatterCollectionDiagnosticsSpec
     [Theory(DisplayName = "Should_ReportAKKASG003_When_CollectionShapeIsStillUnsupportedEvenWithAFormatter")]
     [InlineData("ImmutableSortedSet<Foreign>")]
     [InlineData("ImmutableSortedDictionary<string, Foreign>")]
-    [InlineData("SortedSet<Foreign>")]
+    [InlineData("HashSet<Foreign>")]
     [InlineData("ISet<Foreign>")]
     [InlineData("IEnumerable<Foreign>")]
     [InlineData("Foreign[,]")]

@@ -2630,7 +2630,7 @@ public sealed partial class AkkaSerializerGenerator
     // ---------------------------------------------------------------------------------------------
     // Native collection emission: T[], List<T>, IReadOnlyList<T>, IReadOnlyCollection<T>,
     // Dictionary<TKey,TValue>, IReadOnlyDictionary<TKey,TValue>, ImmutableArray<T>, ImmutableList<T>,
-    // HashSet<T>, ImmutableHashSet<T>, ImmutableDictionary<TKey,TValue>, and the IImmutable* interfaces.
+    // ImmutableHashSet<T>, ImmutableDictionary<TKey,TValue>, and the IImmutable* interfaces.
     //
     // Collections encode as MessagePack array/map framing wrapped around per-element encodings that
     // reuse the same scalar/object primitives as ordinary fields, and compose recursively so nested
@@ -2641,7 +2641,6 @@ public sealed partial class AkkaSerializerGenerator
     //   - T[]                                -> T[] (indexer-set, pre-sized)
     //   - List<T>, IReadOnlyList<T>,
     //     IReadOnlyCollection<T>             -> List<T> (Add, pre-sized capacity)
-    //   - HashSet<T>                         -> HashSet<T> (Add)
     //   - Dictionary<K,V>,
     //     IReadOnlyDictionary<K,V>           -> Dictionary<K,V> (indexer-set, pre-sized capacity)
     //   - ImmutableArray<T>                  -> ImmutableArray.CreateBuilder<T>(capacity), then
@@ -2753,7 +2752,7 @@ public sealed partial class AkkaSerializerGenerator
         using (w.Block())
         {
             var isMap = IsMapLikeKind(mapping.Kind);
-            if (isMap || mapping.Kind is FieldKind.HashSet or FieldKind.ImmutableHashSet or FieldKind.IImmutableSet)
+            if (isMap || mapping.Kind is FieldKind.ImmutableHashSet or FieldKind.IImmutableSet)
             {
                 EmitWriteUnorderedCollection(w, unionHelpers, mapping, value, alloc, writer, isMap);
             }
@@ -3179,9 +3178,6 @@ public sealed partial class AkkaSerializerGenerator
             case FieldKind.IImmutableSet:
                 w.Raw("var ").Local(collectionVar).Raw(" = global::System.Collections.Immutable.ImmutableHashSet.CreateBuilder<").Type(TypeName.Global(elementTypeName)).Line(">();");
                 break;
-            case FieldKind.HashSet:
-                w.Raw("var ").Local(collectionVar).Raw(" = new global::System.Collections.Generic.HashSet<").Type(TypeName.Global(elementTypeName)).Line(">();");
-                break;
             default:
                 w.Raw("var ").Local(collectionVar).Raw(" = new global::System.Collections.Generic.List<").Type(TypeName.Global(elementTypeName)).Raw(">(").Local(lengthVar).Line(");");
                 break;
@@ -3604,7 +3600,7 @@ public sealed partial class AkkaSerializerGenerator
         => kind is FieldKind.Array or FieldKind.List or FieldKind.ReadOnlyList or FieldKind.Dictionary
             or FieldKind.ReadOnlyCollection or FieldKind.ReadOnlyDictionary
             or FieldKind.ImmutableArray or FieldKind.ImmutableList or FieldKind.ImmutableHashSet or FieldKind.ImmutableDictionary
-            or FieldKind.IImmutableList or FieldKind.IImmutableSet or FieldKind.IImmutableDictionary or FieldKind.HashSet;
+            or FieldKind.IImmutableList or FieldKind.IImmutableSet or FieldKind.IImmutableDictionary;
 
     /// <summary>Whether a collection kind encodes as a MessagePack MAP (key/value pairs) rather than an ARRAY.</summary>
     private static bool IsMapLikeKind(FieldKind kind)

@@ -41,7 +41,6 @@ public sealed class CanonicalCollectionSpec : AkkaSpec
         {
             var strings = keys.ToImmutableHashSet(comparer);
             return new CanonicalState(
-                new HashSet<string>(keys),
                 strings,
                 strings,
                 actors.ToImmutableHashSet(),
@@ -119,7 +118,6 @@ public sealed partial class CanonicalCollectionSerializer : AkkaSerializer
 
 [AkkaSerializable(Manifest = "canonical-state")]
 public sealed record CanonicalState(
-    [property: AkkaField(1)] HashSet<string> MutableStrings,
     [property: AkkaField(2)] ImmutableHashSet<string> Strings,
     [property: AkkaField(3)] IImmutableSet<string> StringInterface,
     [property: AkkaField(4)] ImmutableHashSet<IActorRef> Actors,

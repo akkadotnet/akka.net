@@ -490,7 +490,6 @@ public sealed record ShippingAddress(
 | Option | `Akka.Util.Option<T>` for a supported field type `T`, except the cases listed under [Nullable fields](#nullable-fields) | Field position only; written as an optional `T`. See [Nullable fields](#nullable-fields). |
 | Arrays | `T[]`, including jagged arrays (`T[][]`) | `byte[]` is special-cased as raw bytes, not an array of `byte`. |
 | Lists | `List<T>`, `IReadOnlyList<T>` | |
-| Sets | `HashSet<T>` | |
 | Dictionaries | `Dictionary<TKey,TValue>`, `IReadOnlyDictionary<TKey,TValue>` | Key type is not restricted to `string`. |
 | Read-only collections | `IReadOnlyCollection<T>` (for example a `ReadOnlyCollection<T>`) | |
 | Immutable collections | `ImmutableArray<T>`, `ImmutableList<T>`, `ImmutableHashSet<T>`, `ImmutableDictionary<TKey,TValue>` | Lists and sets use MessagePack arrays. Dictionaries use MessagePack maps. |
@@ -502,7 +501,8 @@ public sealed record ShippingAddress(
 | Unions | A closed, explicitly enumerated set of concrete types | See [Unions](#unions). |
 | Envelope payloads | A property typed `object` or `object?`, resolved through Akka's own serializer lookup at runtime | See [Envelope payloads](#envelope-payloads). |
 
-**Unsupported fields** include `ISet<T>` and dictionaries whose key type is `object`. These fail compilation with
+**Unsupported fields** include mutable `HashSet<T>`, `ISet<T>`, and dictionaries whose key type is `object`.
+Use `ImmutableHashSet<T>` or `IImmutableSet<T>` for set fields. Unsupported fields fail compilation with
 **AKKASG003**, naming the offending property and type. So does a collection of a type that neither
 the generator nor a registered [formatter](#hand-written-formatters) handles. A foreign type that
 has no support at all, such as `Uri` or `Half`, fails with **AKKASG007**. Register a formatter for it.
@@ -599,7 +599,7 @@ Some types are never unions:
 ### Unions as Collection Elements
 
 An element of an array, `List<T>`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>`, `ImmutableArray<T>`,
-`ImmutableList<T>`, `HashSet<T>`, or `ImmutableHashSet<T>`, and the value of a `Dictionary<TKey, TValue>`,
+`ImmutableList<T>`, or `ImmutableHashSet<T>`, and the value of a `Dictionary<TKey, TValue>`,
 `IReadOnlyDictionary<TKey, TValue>`, or `ImmutableDictionary<TKey, TValue>`, can be any of the union
 types above, and collections of collections work too:
 
@@ -1395,7 +1395,7 @@ public sealed partial class ControlMirrorSerializer : AkkaSerializer
 ### Formatters Inside Collections
 
 A registered formatter applies at every position a `TTarget` can sit, in every collection shape the
-generator supports: `T[]`, `List<T>`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>`, `HashSet<T>`,
+generator supports: `T[]`, `List<T>`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>`,
 `ImmutableArray<T>`, `ImmutableList<T>`, `ImmutableHashSet<T>`, `IImmutableList<T>`, `IImmutableSet<T>`, the dictionary shapes including `IImmutableDictionary<TKey,TValue>` (as key
 or as value), and nested combinations such as `Dictionary<string, List<Address>>`. With
 `[AkkaSerializerFormatter<Address, AddressFormatter>]` registered, these all work:

@@ -1979,8 +1979,7 @@ public sealed partial class AkkaSerializerGenerator
         TimeSpan,
         IImmutableList,
         IImmutableSet,
-        IImmutableDictionary,
-        HashSet
+        IImmutableDictionary
     }
 
     /// <summary>
