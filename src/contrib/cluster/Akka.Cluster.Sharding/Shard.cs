@@ -6,19 +6,21 @@
 //-----------------------------------------------------------------------
 
 #nullable enable
-using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
+using System;
 using Akka.Actor;
 using Akka.Annotations;
 using Akka.Cluster.Sharding.Internal;
+using Akka.Cluster.Sharding.Serialization;
 using Akka.Coordination;
 using Akka.Event;
 using Akka.Pattern;
-using Akka.Util;
+using Akka.Serialization.V2;
 using Akka.Util.Internal;
+using Akka.Util;
 using Debug = System.Diagnostics.Debug;
 
 namespace Akka.Cluster.Sharding
@@ -144,7 +146,8 @@ namespace Akka.Cluster.Sharding
         /// Query requesting the current shard id and the entity ids currently active in that shard.
         /// </summary>
         [Serializable]
-        public sealed class GetCurrentShardState : IShardQuery, IClusterShardingSerializable
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.GetCurrentShardStateManifest, AllowEmpty = true)]
+        public sealed class GetCurrentShardState : IShardQuery, IClusterShardingSerializable, IShardingWireMessage
         {
             /// <summary>
             /// Singleton query requesting the current state of a shard.
@@ -160,17 +163,20 @@ namespace Akka.Cluster.Sharding
         /// Reply containing a shard id and the entity ids currently active in that shard.
         /// </summary>
         [Serializable]
-        public sealed class CurrentShardState : IClusterShardingSerializable, IEquatable<CurrentShardState>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.CurrentShardStateManifest)]
+        public sealed class CurrentShardState : IClusterShardingSerializable, IEquatable<CurrentShardState>, IShardingWireMessage
         {
             /// <summary>
             /// Gets the id of the shard described by this reply.
             /// </summary>
-            public readonly ShardId ShardId;
+            [AkkaField(1)]
+            internal readonly ShardId ShardId;
 
             /// <summary>
             /// Gets the entity ids currently active in this shard.
             /// </summary>
-            public readonly IImmutableSet<EntityId> EntityIds;
+            [AkkaField(2)]
+            internal readonly IImmutableSet<EntityId> EntityIds;
 
             /// <summary>
             /// Creates a shard-state reply from a shard id and its active entity ids.
@@ -223,7 +229,8 @@ namespace Akka.Cluster.Sharding
         /// Query requesting the id and entity count for this shard.
         /// </summary>
         [Serializable]
-        public sealed class GetShardStats : IShardQuery, IClusterShardingSerializable
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.GetShardStatsManifest, AllowEmpty = true)]
+        public sealed class GetShardStats : IShardQuery, IClusterShardingSerializable, IShardingWireMessage
         {
             /// <summary>
             /// Singleton query requesting shard statistics.
@@ -242,17 +249,20 @@ namespace Akka.Cluster.Sharding
         /// Reply containing a shard id and the entity count reported by that shard.
         /// </summary>
         [Serializable]
-        public sealed class ShardStats : IClusterShardingSerializable, IEquatable<ShardStats>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.ShardStatsManifest)]
+        public sealed class ShardStats : IClusterShardingSerializable, IEquatable<ShardStats>, IShardingWireMessage
         {
             /// <summary>
             /// Gets the id of the shard described by this reply.
             /// </summary>
-            public readonly ShardId ShardId;
+            [AkkaField(1)]
+            internal readonly ShardId ShardId;
 
             /// <summary>
             /// Gets the entity count reported by the shard.
             /// </summary>
-            public readonly int EntityCount;
+            [AkkaField(2)]
+            internal readonly int EntityCount;
 
             /// <summary>
             /// Creates a shard-statistics reply.

@@ -371,7 +371,8 @@ public sealed partial class AkkaSerializerGenerator
             string compilationAssemblyName = "",
             ImmutableArray<PrefixExpansionSpec> prefixExpansions = default,
             ImmutableArray<ExplicitTargetManifest> explicitManifestsByTarget = default,
-            bool canGenerateUtf8Deserialize = false)
+            bool canGenerateUtf8Deserialize = false,
+            bool hasReadManifestAliases = false)
         {
             Namespace = ns;
             ClassName = className;
@@ -390,6 +391,7 @@ public sealed partial class AkkaSerializerGenerator
             DerivesFromAkkaSerializerBase = derivesFromAkkaSerializerBase;
             CompilationAssemblyName = compilationAssemblyName;
             CanGenerateUtf8Deserialize = canGenerateUtf8Deserialize;
+            HasReadManifestAliases = hasReadManifestAliases;
             PrefixExpansions = prefixExpansions.IsDefault ? ImmutableArray<PrefixExpansionSpec>.Empty : prefixExpansions;
             ExplicitManifestsByTarget = explicitManifestsByTarget.IsDefault ? ImmutableArray<ExplicitTargetManifest>.Empty : explicitManifestsByTarget;
         }
@@ -471,6 +473,9 @@ public sealed partial class AkkaSerializerGenerator
         /// <summary>Explicitly sealed input with no user-provided borrowed-manifest dispatch.</summary>
         public bool CanGenerateUtf8Deserialize { get; }
 
+        /// <summary>Declares a resolver for historical read-only manifest aliases.</summary>
+        public bool HasReadManifestAliases { get; }
+
         /// <summary>
         /// The light, symbol-free specs for this serializer's own <c>ManifestPrefix</c> registrations
         /// that could not be resolved to a fixed error at extraction time (see <see cref="PrefixExpansionSpec"/>'s
@@ -534,7 +539,8 @@ public sealed partial class AkkaSerializerGenerator
                 CompilationAssemblyName,
                 PrefixExpansions,
                 ExplicitManifestsByTarget,
-                CanGenerateUtf8Deserialize);
+                CanGenerateUtf8Deserialize,
+                HasReadManifestAliases);
         }
 
         public bool Equals(SerializerInfo? other)
@@ -558,6 +564,7 @@ public sealed partial class AkkaSerializerGenerator
                 && IsGeneric == other.IsGeneric
                 && DerivesFromAkkaSerializerBase == other.DerivesFromAkkaSerializerBase
                 && CanGenerateUtf8Deserialize == other.CanGenerateUtf8Deserialize
+                && HasReadManifestAliases == other.HasReadManifestAliases
                 && string.Equals(CompilationAssemblyName, other.CompilationAssemblyName, StringComparison.Ordinal)
                 && ValueEquality.SequenceEquals(Formatters, other.Formatters)
                 && ValueEquality.SequenceEquals(ClosedGenericRegistrations, other.ClosedGenericRegistrations)
@@ -584,6 +591,7 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, IsGeneric);
             hash = ValueEquality.Combine(hash, DerivesFromAkkaSerializerBase);
             hash = ValueEquality.Combine(hash, CanGenerateUtf8Deserialize);
+            hash = ValueEquality.Combine(hash, HasReadManifestAliases);
             hash = ValueEquality.Combine(hash, CompilationAssemblyName);
             hash = ValueEquality.Combine(hash, Formatters);
             hash = ValueEquality.Combine(hash, ClosedGenericRegistrations);

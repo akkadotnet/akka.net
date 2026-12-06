@@ -839,7 +839,7 @@ public sealed partial class AkkaSerializerGenerator
             // write inline and then read through the slower skip-and-slice fallback.
             var emitsInlineHooks = serializer.CanGenerateUtf8Deserialize && Utf8Candidates(resolved.TopLevelMessages).Length > 0;
             GenerateSerializeDirect(w, resolved.TopLevelMessages, serializer.CompilationAssemblyName, emitsInlineHooks);
-            GenerateDeserialize(w, resolved.TopLevelMessages);
+            GenerateDeserialize(w, resolved.TopLevelMessages, serializer.HasReadManifestAliases);
             if (serializer.CanGenerateUtf8Deserialize)
             {
                 GenerateUtf8Deserialize(w, resolved.TopLevelMessages, inlineRead: false);
@@ -1163,11 +1163,14 @@ public sealed partial class AkkaSerializerGenerator
         w.BlankLine();
     }
 
-    private static void GenerateDeserialize(CodeWriter w, ClosedSet messages)
+    private static void GenerateDeserialize(CodeWriter w, ClosedSet messages, bool hasReadManifestAliases)
     {
         w.Line("public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)");
         using (w.Block())
         {
+            // UTF-8 dispatch falls back to this overload for tokens it does not recognize.
+            if (hasReadManifestAliases)
+                w.Line("manifest = ResolveReadManifestAlias(manifest);");
             if (messages.Members.Any(member => member.IsFieldless))
             {
                 GenerateSelectorDeserialize(w, messages);

@@ -140,8 +140,18 @@ public sealed partial class AkkaSerializerGenerator
             compilationAssemblyName: compilation.AssemblyName ?? string.Empty,
             prefixExpansions: prefixExpansions,
             explicitManifestsByTarget: explicitManifestsByTarget,
-            canGenerateUtf8Deserialize: CanGenerateUtf8Deserialize(symbol, compilation));
+            canGenerateUtf8Deserialize: CanGenerateUtf8Deserialize(symbol, compilation),
+            hasReadManifestAliases: HasReadManifestAliasResolver(symbol));
     }
+
+    // A source-declared private hook handles historical read-only tokens. A serializer without
+    // the hook gets the same dispatch code as before.
+    private static bool HasReadManifestAliasResolver(INamedTypeSymbol symbol) =>
+        symbol.GetMembers("ResolveReadManifestAlias").OfType<IMethodSymbol>().Any(method =>
+            method.IsStatic && method.DeclaredAccessibility == Accessibility.Private && method.Arity == 0
+            && method.ReturnType.SpecialType == SpecialType.System_String && method.Parameters.Length == 1
+            && method.Parameters[0].RefKind == RefKind.None
+            && method.Parameters[0].Type.SpecialType == SpecialType.System_String);
 
     // Never bypass user dispatch. Requiring an explicitly sealed input also keeps a future
     // unsealed generated serializer's inherited byte overload from bypassing a derived string override.

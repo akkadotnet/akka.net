@@ -5,6 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
@@ -31,55 +32,55 @@ namespace Akka.Cluster.Sharding.Serialization
 
         #region manifests
 
-        private const string ShardingEnvelopeManifest = "a";
-        private const string CoordinatorStateManifest = "AA";
-        private const string ShardRegionRegisteredManifest = "AB";
-        private const string ShardRegionProxyRegisteredManifest = "AC";
-        private const string ShardRegionTerminatedManifest = "AD";
-        private const string ShardRegionProxyTerminatedManifest = "AE";
-        private const string ShardHomeAllocatedManifest = "AF";
-        private const string ShardHomeDeallocatedManifest = "AG";
+        internal const string ShardingEnvelopeManifest = "a";
+        internal const string CoordinatorStateManifest = "AA";
+        internal const string ShardRegionRegisteredManifest = "AB";
+        internal const string ShardRegionProxyRegisteredManifest = "AC";
+        internal const string ShardRegionTerminatedManifest = "AD";
+        internal const string ShardRegionProxyTerminatedManifest = "AE";
+        internal const string ShardHomeAllocatedManifest = "AF";
+        internal const string ShardHomeDeallocatedManifest = "AG";
 
-        private const string RegisterManifest = "BA";
-        private const string RegisterProxyManifest = "BB";
-        private const string RegisterAckManifest = "BC";
-        private const string GetShardHomeManifest = "BD";
-        private const string ShardHomeManifest = "BE";
-        private const string HostShardManifest = "BF";
-        private const string ShardStartedManifest = "BG";
-        private const string BeginHandOffManifest = "BH";
-        private const string BeginHandOffAckManifest = "BI";
-        private const string HandOffManifest = "BJ";
-        private const string ShardStoppedManifest = "BK";
-        private const string GracefulShutdownReqManifest = "BL";
-        private const string RegionStoppedManifest = "BM";
+        internal const string RegisterManifest = "BA";
+        internal const string RegisterProxyManifest = "BB";
+        internal const string RegisterAckManifest = "BC";
+        internal const string GetShardHomeManifest = "BD";
+        internal const string ShardHomeManifest = "BE";
+        internal const string HostShardManifest = "BF";
+        internal const string ShardStartedManifest = "BG";
+        internal const string BeginHandOffManifest = "BH";
+        internal const string BeginHandOffAckManifest = "BI";
+        internal const string HandOffManifest = "BJ";
+        internal const string ShardStoppedManifest = "BK";
+        internal const string GracefulShutdownReqManifest = "BL";
+        internal const string RegionStoppedManifest = "BM";
 
-        private const string EntityStateManifest = "CA";
-        private const string EntityStartedManifest = "CB";
-        private const string EntityStoppedManifest = "CD";
-        private const string EntitiesStartedManifest = "CE";
-        private const string EntitiesStoppedManifest = "CF";
+        internal const string EntityStateManifest = "CA";
+        internal const string EntityStartedManifest = "CB";
+        internal const string EntityStoppedManifest = "CD";
+        internal const string EntitiesStartedManifest = "CE";
+        internal const string EntitiesStoppedManifest = "CF";
 
-        private const string StartEntityManifest = "EA";
-        private const string StartEntityAckManifest = "EB";
+        internal const string StartEntityManifest = "EA";
+        internal const string StartEntityAckManifest = "EB";
 
-        private const string GetShardStatsManifest = "DA";
-        private const string ShardStatsManifest = "DB";
-        private const string GetShardRegionStatsManifest = "DC";
-        private const string ShardRegionStatsManifest = "DD";
-        private const string GetClusterShardingStatsManifest = "GS"; // This is "DE" in JVM
-        private const string ClusterShardingStatsManifest = "CS"; // This is "DF" in JVM
-        private const string GetCurrentRegionsManifest = "DG";
-        private const string CurrentRegionsManifest = "DH";
+        internal const string GetShardStatsManifest = "DA";
+        internal const string ShardStatsManifest = "DB";
+        internal const string GetShardRegionStatsManifest = "DC";
+        internal const string ShardRegionStatsManifest = "DD";
+        internal const string GetClusterShardingStatsManifest = "GS"; // This is "DE" in JVM
+        internal const string ClusterShardingStatsManifest = "CS"; // This is "DF" in JVM
+        internal const string GetCurrentRegionsManifest = "DG";
+        internal const string CurrentRegionsManifest = "DH";
 
-        private const string GetCurrentShardStateManifest = "FA";
-        private const string CurrentShardStateManifest = "FB";
-        private const string GetShardRegionStateManifest = "FC";
-        private const string ShardStateManifest = "FD";
-        private const string CurrentShardRegionStateManifest = "FE";
+        internal const string GetCurrentShardStateManifest = "FA";
+        internal const string CurrentShardStateManifest = "FB";
+        internal const string GetShardRegionStateManifest = "FC";
+        internal const string ShardStateManifest = "FD";
+        internal const string CurrentShardRegionStateManifest = "FE";
 
-        private const string EventSourcedRememberShardsMigrationMarkerManifest = "SM";
-        private const string EventSourcedRememberShardsState = "SS";
+        internal const string EventSourcedRememberShardsMigrationMarkerManifest = "SM";
+        internal const string EventSourcedRememberShardsState = "SS";
 
         #endregion
 

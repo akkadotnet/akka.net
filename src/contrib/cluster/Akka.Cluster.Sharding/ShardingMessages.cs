@@ -5,11 +5,14 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-using System;
+#nullable enable
 using System.Collections.Immutable;
 using System.Linq;
+using System;
 using Akka.Actor;
+using Akka.Cluster.Sharding.Serialization;
 using Akka.Event;
+using Akka.Serialization.V2;
 using Akka.Util;
 
 namespace Akka.Cluster.Sharding
@@ -119,12 +122,12 @@ namespace Akka.Cluster.Sharding
 
         #region Equals
         
-        public override bool Equals(object obj)
+        public override bool Equals(object? obj)
         {
             return Equals(obj as ShardInitialized);
         }
 
-        public bool Equals(ShardInitialized other)
+        public bool Equals(ShardInitialized? other)
         {
             if (ReferenceEquals(other, null)) return false;
             if (ReferenceEquals(other, this)) return true;
@@ -149,7 +152,8 @@ namespace Akka.Cluster.Sharding
     /// the state of the shard regions.
     /// </summary>
     [Serializable]
-    public sealed class GetCurrentRegions : IShardRegionQuery, IClusterShardingSerializable
+    [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.GetCurrentRegionsManifest, AllowEmpty = true)]
+    public sealed class GetCurrentRegions : IShardRegionQuery, IClusterShardingSerializable, IShardingWireMessage
     {
         /// <summary>
         /// Singleton query requesting the addresses of the registered shard regions.
@@ -238,11 +242,13 @@ namespace Akka.Cluster.Sharding
     /// Reply to <see cref="GetCurrentRegions"/>.
     /// </summary>
     [Serializable]
-    public sealed class CurrentRegions : IClusterShardingSerializable, IEquatable<CurrentRegions>
+    [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.CurrentRegionsManifest)]
+    public sealed class CurrentRegions : IClusterShardingSerializable, IEquatable<CurrentRegions>, IShardingWireMessage
     {
         /// <summary>
         /// Gets the addresses of the shard regions reported by the reply to <see cref="GetCurrentRegions"/>.
         /// </summary>
+        [AkkaField(1)]
         public readonly IImmutableSet<Address> Regions;
         /// <summary>
         /// Creates a reply containing the reported shard-region addresses.
@@ -255,12 +261,12 @@ namespace Akka.Cluster.Sharding
 
         #region Equals
         
-        public override bool Equals(object obj)
+        public override bool Equals(object? obj)
         {
             return Equals(obj as CurrentRegions);
         }
 
-        public bool Equals(CurrentRegions other)
+        public bool Equals(CurrentRegions? other)
         {
             if (ReferenceEquals(other, null)) return false;
             if (ReferenceEquals(other, this)) return true;
@@ -294,11 +300,13 @@ namespace Akka.Cluster.Sharding
     /// the state of the shard regions.
     /// </summary>
     [Serializable]
-    public sealed class GetClusterShardingStats : IShardRegionQuery, IClusterShardingSerializable, IEquatable<GetClusterShardingStats>
+    [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.GetClusterShardingStatsManifest)]
+    public sealed class GetClusterShardingStats : IShardRegionQuery, IClusterShardingSerializable, IEquatable<GetClusterShardingStats>, IShardingWireMessage
     {
         /// <summary>
         /// The timeout for this operation.
         /// </summary>
+        [AkkaField(1)]
         public readonly TimeSpan Timeout;
 
         /// <summary>
@@ -312,12 +320,12 @@ namespace Akka.Cluster.Sharding
 
         #region Equals
         
-        public override bool Equals(object obj)
+        public override bool Equals(object? obj)
         {
             return Equals(obj as GetClusterShardingStats);
         }
 
-        public bool Equals(GetClusterShardingStats other)
+        public bool Equals(GetClusterShardingStats? other)
         {
             if (ReferenceEquals(other, null)) return false;
             if (ReferenceEquals(other, this)) return true;
@@ -339,11 +347,13 @@ namespace Akka.Cluster.Sharding
     /// Reply to <see cref="GetClusterShardingStats"/>, contains statistics about all the sharding regions in the cluster.
     /// </summary>
     [Serializable]
-    public sealed class ClusterShardingStats : IClusterShardingSerializable, IEquatable<ClusterShardingStats>
+    [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.ClusterShardingStatsManifest)]
+    public sealed class ClusterShardingStats : IClusterShardingSerializable, IEquatable<ClusterShardingStats>, IShardingWireMessage
     {
         /// <summary>
         /// All of the statistics for a specific shard region organized per-node.
         /// </summary>
+        [AkkaField(1)]
         public readonly IImmutableDictionary<Address, ShardRegionStats> Regions;
 
         /// <summary>
@@ -357,12 +367,12 @@ namespace Akka.Cluster.Sharding
 
         #region Equals
         
-        public override bool Equals(object obj)
+        public override bool Equals(object? obj)
         {
             return Equals(obj as ClusterShardingStats);
         }
 
-        public bool Equals(ClusterShardingStats other)
+        public bool Equals(ClusterShardingStats? other)
         {
             if (ReferenceEquals(other, null)) return false;
             if (ReferenceEquals(other, this)) return true;
@@ -397,7 +407,8 @@ namespace Akka.Cluster.Sharding
     /// For the statistics for the entire cluster, see <see cref="GetClusterShardingStats"/>.
     /// </summary>
     [Serializable]
-    public sealed class GetShardRegionStats : IShardRegionQuery, IClusterShardingSerializable
+    [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.GetShardRegionStatsManifest, AllowEmpty = true)]
+    public sealed class GetShardRegionStats : IShardRegionQuery, IClusterShardingSerializable, IShardingWireMessage
     {
         /// <summary>
         /// Singleton query requesting allocation statistics for the shard region.
@@ -415,15 +426,18 @@ namespace Akka.Cluster.Sharding
     /// Entity allocation statistics for a specific shard region.
     /// </summary>
     [Serializable]
-    public sealed class ShardRegionStats : IClusterShardingSerializable, IEquatable<ShardRegionStats>
+    [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.ShardRegionStatsManifest)]
+    public sealed class ShardRegionStats : IClusterShardingSerializable, IEquatable<ShardRegionStats>, IShardingWireMessage
     {
         /// <summary>
         /// the region stats mapping of `ShardId` to number of entities
         /// </summary>
+        [AkkaField(1)]
         public readonly IImmutableDictionary<ShardId, int> Stats;
         /// <summary>
         /// set of shards if any failed to respond within the timeout
         /// </summary>
+        [AkkaField(2)]
         public readonly IImmutableSet<string> Failed;
 
         /// <summary>
@@ -449,12 +463,12 @@ namespace Akka.Cluster.Sharding
 
         #region Equals
         
-        public override bool Equals(object obj)
+        public override bool Equals(object? obj)
         {
             return Equals(obj as ShardRegionStats);
         }
 
-        public bool Equals(ShardRegionStats other)
+        public bool Equals(ShardRegionStats? other)
         {
             if (ReferenceEquals(other, null)) return false;
             if (ReferenceEquals(other, this)) return true;
@@ -491,7 +505,8 @@ namespace Akka.Cluster.Sharding
     /// and what entities are running on each of those shards.
     /// </summary>
     [Serializable]
-    public sealed class GetShardRegionState : IShardRegionQuery, IClusterShardingSerializable
+    [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.GetShardRegionStateManifest, AllowEmpty = true)]
+    public sealed class GetShardRegionState : IShardRegionQuery, IClusterShardingSerializable, IShardingWireMessage
     {
         /// <summary>
         /// Singleton query requesting the current shard and entity state of the shard region.
@@ -511,12 +526,15 @@ namespace Akka.Cluster.Sharding
     /// If gathering the shard information times out the set of shards will be empty.
     /// </summary>
     [Serializable]
-    public sealed class CurrentShardRegionState : IClusterShardingSerializable, IEquatable<CurrentShardRegionState>
+    [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.CurrentShardRegionStateManifest)]
+    public sealed class CurrentShardRegionState : IClusterShardingSerializable, IEquatable<CurrentShardRegionState>, IShardingWireMessage
     {
         /// <summary>
         /// Gets the shard states included in this region-state reply.
         /// </summary>
+        [AkkaField(1)]
         public readonly IImmutableSet<ShardState> Shards;
+        [AkkaField(2)]
         public readonly IImmutableSet<string> Failed;
 
         /// <summary>
@@ -543,12 +561,12 @@ namespace Akka.Cluster.Sharding
 
         #region Equals
         
-        public override bool Equals(object obj)
+        public override bool Equals(object? obj)
         {
             return Equals(obj as CurrentShardRegionState);
         }
 
-        public bool Equals(CurrentShardRegionState other)
+        public bool Equals(CurrentShardRegionState? other)
         {
             if (ReferenceEquals(other, null)) return false;
             if (ReferenceEquals(other, this)) return true;
@@ -582,15 +600,18 @@ namespace Akka.Cluster.Sharding
     /// Describes the entity ids reported for one shard in a <see cref="CurrentShardRegionState"/> reply.
     /// </summary>
     [Serializable]
-    public sealed class ShardState : IClusterShardingSerializable, IEquatable<ShardState>
+    [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.ShardStateManifest)]
+    public sealed class ShardState : IClusterShardingSerializable, IEquatable<ShardState>, IShardingWireMessage
     {
         /// <summary>
         /// Gets the id of this shard.
         /// </summary>
+        [AkkaField(1)]
         public readonly string ShardId;
         /// <summary>
         /// Gets the entity ids reported for this shard.
         /// </summary>
+        [AkkaField(2)]
         public readonly IImmutableSet<string> EntityIds;
 
         /// <summary>
@@ -606,12 +627,12 @@ namespace Akka.Cluster.Sharding
 
         #region Equals
         
-        public override bool Equals(object obj)
+        public override bool Equals(object? obj)
         {
             return Equals(obj as ShardState);
         }
 
-        public bool Equals(ShardState other)
+        public bool Equals(ShardState? other)
         {
             if (ReferenceEquals(other, null)) return false;
             if (ReferenceEquals(other, this)) return true;
