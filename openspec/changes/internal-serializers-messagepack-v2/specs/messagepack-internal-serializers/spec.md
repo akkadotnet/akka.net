@@ -66,13 +66,13 @@ The system SHALL implement a serializer whose bytes are already minimal, or whos
 
 ### Requirement: Durable records recover independently of the network binding
 
-Records with a stored serializer ID SHALL recover by that ID. Existing headerless formats SHALL retain their current bytes and serializer IDs.
+Records with a stored serializer ID SHALL recover by that ID. Existing headerless LMDB records SHALL remain readable with the built-in legacy Protobuf codec.
 
-#### Scenario: LMDB reads and writes legacy protobuf across the DData switch-over
+#### Scenario: LMDB reads legacy and framed records across the DData switch-over
 
 - **WHEN** DistributedData's network bindings select the V2 serializers
 - **THEN** the LMDB store SHALL still recover existing headerless records using the legacy protobuf serializer
-- **AND** new LMDB values SHALL retain the headerless protobuf format, including nested built-in encodings
+- **AND** new LMDB values SHALL contain the selected serializer ID and manifest and remain readable after the active binding changes
 - **AND** gossip digests SHALL continue to use the legacy envelope format across mixed-binding nodes
 
 #### Scenario: Stamped persistence payloads recover old and new entries by stored id

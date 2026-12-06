@@ -22,8 +22,8 @@
 - [x] 3.1 Generate codecs for the Replicator protocol using the shared `UniqueAddress` and `VersionVector` encodings (G-5, design.md Decision 10) and the `TimeSpan` and collection support from #8715
 - [x] 3.2 Keep gzip on `Gossip`/`ORSet`/`ORMap` at wrapper level (maintainer decision, 2026-10-02: these objects can be large); `OtherMessage` -> an `object`-typed property (the serializer boundary); deterministic encoding, because nodes compare SHA-1 digests of `DataEnvelope` bytes
 - [x] 3.3 `ReplicatedData` CRDT mirrors + delta-op serializers; define the `GCounter` value encoding (legacy is platform-endian); generic CRDT types still resolve by name (G-7), gated on `AkkaFeatures.IsDynamicTypeLoadingSupported`
-- [x] 3.4 Keep LMDB values and DData gossip digests on their legacy protobuf format (#8716), including nested built-in values, independent of the network binding. Verify LMDB recovery across switch settings.
-- [x] 3.5 Register read-only rows `akka-data-replication-v2` (52) and `akka-replicated-data-v2` (51), with golden V2 and legacy bytes and cross-read tests. Verify that an existing LMDB database recovers with V2 network bindings and can still be read by a legacy writer after writing new values.
+- [x] 3.4 Frame new LMDB writes with serializer metadata and retain the legacy reader (#8716). Keep DData gossip digests stable across network bindings.
+- [x] 3.5 Register read-only rows `akka-data-replication-v2` (52) and `akka-replicated-data-v2` (51), with golden V2 and legacy bytes and cross-read tests. Verify that a mixed LMDB database recovers before and after switching the active write binding.
 - [ ] 3.6 Switch-on readiness for DData (after 3.4 is verified): mixed-binding spec, full benchmark run, `## Breaking changes` in the PR body
 
 ## 4. Subsystems 3-4: Cluster tools (9, 15, 14), Metrics (10) and Sharding (13)
@@ -33,7 +33,7 @@
 - [ ] 4.3 ClusterMetrics (10->50): DTO mirrors, read-only row `akka-cluster-metrics-v2`; needs `float` (G-3); don't copy the private `new Serialization(system)`
 - [ ] 4.4 ClusterSingleton (14->54, low value): DTO mirrors for the 4 empty-payload handover messages, read-only row `akka-singleton-v2`, so the whole subsystem moves as a unit
 - [ ] 4.5 Sharding as a unit (13->53): DTO mirrors for every manifest, including `ShardingEnvelope`, shard-home/handoff, stats and the persisted-state types; read-only row `akka-sharding-v2`
-- [ ] 4.6 Sharding: spec proving remember-entities records recover by their stored serializer id (they are payloads inside `Persistent`, stamped per record). In ddata mode, `shard-*` keys live in LMDB through id 11 and ride DData's switch-over (task 3.4).
+- [ ] 4.6 Sharding: spec proving remember-entities records recover by their stored serializer id (they are payloads inside `Persistent`, stamped per record). In ddata mode, `shard-*` keys live in LMDB and recover according to the record format (task 3.4).
 
 ## 5. Subsystem 5: Cluster core (id 5 -> 45) [last, correctness-critical]
 
