@@ -867,10 +867,14 @@ namespace Akka.DistributedData.Internal
         }
     }
 
+    [AkkaSerializable]
     public sealed class Delta : IEquatable<Delta>
     {
+        [AkkaField(1)]
         public DataEnvelope DataEnvelope { get; }
+        [AkkaField(2)]
         public long FromSeqNr { get; }
+        [AkkaField(3)]
         public long ToSeqNr { get; }
 
         public Delta(DataEnvelope dataEnvelope, long fromSeqNr, long toSeqNr)
@@ -908,8 +912,19 @@ namespace Akka.DistributedData.Internal
         }
     }
 
+    [AkkaSerializable(Manifest = "Q")]
     public sealed class DeltaPropagation : IReplicatorMessage, IEquatable<DeltaPropagation>, ISendingSystemUid
     {
+        private readonly ImmutableDictionary<string, Delta> _deltas;
+
+        [AkkaField(3)]
+        internal IReadOnlyDictionary<string, Delta> WireDeltas => new OrdinalEntries<Delta>(Deltas);
+
+        internal DeltaPropagation(UniqueAddress fromNode, bool shouldReply, IReadOnlyDictionary<string, Delta> wireDeltas)
+            : this(fromNode, shouldReply, wireDeltas.ToImmutableDictionary())
+        {
+        }
+
         private sealed class NoDelta : IDeltaReplicatedData<IReplicatedData, IReplicatedDelta>, IRequireCausualDeliveryOfDeltas
         {
             public static readonly NoDelta Instance = new();
@@ -936,15 +951,17 @@ namespace Akka.DistributedData.Internal
         /// </summary>
         public static readonly IReplicatedDelta NoDeltaPlaceholder = NoDelta.Instance;
 
+        [AkkaField(1)]
         public UniqueAddress FromNode { get; }
+        [AkkaField(2)]
         public bool ShouldReply { get; }
-        public ImmutableDictionary<string, Delta> Deltas { get; }
+        public ImmutableDictionary<string, Delta> Deltas => _deltas;
 
         public DeltaPropagation(UniqueAddress fromNode, bool shouldReply, ImmutableDictionary<string, Delta> deltas)
         {
             FromNode = fromNode;
             ShouldReply = shouldReply;
-            Deltas = deltas;
+            _deltas = deltas;
         }
 
         public bool Equals(DeltaPropagation other)

@@ -1101,12 +1101,16 @@ namespace Akka.DistributedData.Internal
         public override int GetHashCode() { }
         public override string ToString() { }
     }
+    [Akka.Serialization.V2.AkkaSerializable]
     public sealed class Delta : System.IEquatable<Akka.DistributedData.Internal.Delta>
     {
         public Delta(Akka.DistributedData.Internal.DataEnvelope dataEnvelope, long fromSeqNr, long toSeqNr) { }
+        [Akka.Serialization.V2.AkkaField(1)]
         public Akka.DistributedData.Internal.DataEnvelope DataEnvelope { get; }
+        [Akka.Serialization.V2.AkkaField(2)]
         public long FromSeqNr { get; }
         public bool RequiresCausalDeliveryOfDeltas { get; }
+        [Akka.Serialization.V2.AkkaField(3)]
         public long ToSeqNr { get; }
         public bool Equals(Akka.DistributedData.Internal.Delta other) { }
         public override bool Equals(object obj) { }
@@ -1120,12 +1124,15 @@ namespace Akka.DistributedData.Internal
         public override bool Equals(object obj) { }
         public override int GetHashCode() { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="Q")]
     public sealed class DeltaPropagation : Akka.DistributedData.IReplicatorMessage, System.IEquatable<Akka.DistributedData.Internal.DeltaPropagation>
     {
         public static readonly Akka.DistributedData.IReplicatedDelta NoDeltaPlaceholder;
         public DeltaPropagation(Akka.Cluster.UniqueAddress fromNode, bool shouldReply, System.Collections.Immutable.ImmutableDictionary<string, Akka.DistributedData.Internal.Delta> deltas) { }
         public System.Collections.Immutable.ImmutableDictionary<string, Akka.DistributedData.Internal.Delta> Deltas { get; }
+        [Akka.Serialization.V2.AkkaField(1)]
         public Akka.Cluster.UniqueAddress FromNode { get; }
+        [Akka.Serialization.V2.AkkaField(2)]
         public bool ShouldReply { get; }
         public bool Equals(Akka.DistributedData.Internal.DeltaPropagation other) { }
         public override bool Equals(object obj) { }
