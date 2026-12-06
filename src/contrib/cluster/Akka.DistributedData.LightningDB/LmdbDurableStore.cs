@@ -190,7 +190,10 @@ namespace Akka.DistributedData.LightningDB
 
             var manifest = new ReadOnlySequence<byte>(record.AsMemory(RecordHeaderSize, manifestLength));
             var payload = new ReadOnlySequence<byte>(record.AsMemory(RecordHeaderSize + manifestLength));
-            return (DurableDataEnvelope)_serialization.Deserialize(payload, serializerId, manifest);
+            if (_serialization.Deserialize(payload, serializerId, manifest) is DurableDataEnvelope envelope)
+                return envelope;
+
+            throw new SerializationException($"Serializer [{serializerId}] did not return a durable DistributedData envelope.");
         }
 
         private void Active()
