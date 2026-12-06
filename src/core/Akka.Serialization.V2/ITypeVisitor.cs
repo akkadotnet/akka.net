@@ -13,5 +13,6 @@ namespace Akka.Serialization.V2;
 public interface ITypeVisitor<out TResult>
 {
     /// <summary>Visits a type with a compiled codec in the serializer.</summary>
+    /// <typeparam name="T">The message type for the selected manifest.</typeparam>
     TResult Visit<T>() where T : notnull;
 }

@@ -61,6 +61,181 @@ public sealed partial class GoldenSerializer
         };
     }
 
+    public override bool TryGetTypeManifest(global::System.Type type, out string manifest)
+    {
+        if (type == typeof(global::GoldenSample.BoxHolderMessage))
+        {
+            manifest = "box-holder-v1";
+            return true;
+        }
+        if (type == typeof(global::GoldenSample.NullableStructArgsMessage))
+        {
+            manifest = "nullable-struct-args-v1";
+            return true;
+        }
+        if (type == typeof(global::GoldenSample.NullableArgsMessage))
+        {
+            manifest = "nullable-args-v1";
+            return true;
+        }
+        if (type == typeof(global::GoldenSample.ScalarMessage))
+        {
+            manifest = "scalars-v1";
+            return true;
+        }
+        if (type == typeof(global::GoldenSample.CollectionMessage))
+        {
+            manifest = "collections-v1";
+            return true;
+        }
+        if (type == typeof(global::GoldenSample.UnionMessage))
+        {
+            manifest = "union-v1";
+            return true;
+        }
+        if (type == typeof(global::GoldenSample.EnvelopeMessage))
+        {
+            manifest = "envelope-v1";
+            return true;
+        }
+        if (type == typeof(global::GoldenSample.EnvelopeListMessage))
+        {
+            manifest = "envelope-list-v1";
+            return true;
+        }
+        if (type == typeof(global::GoldenSample.HybridMessage))
+        {
+            manifest = "hybrid-v1";
+            return true;
+        }
+        if (type == typeof(global::GoldenSample.NestedMessage))
+        {
+            manifest = "nested-v1";
+            return true;
+        }
+        if (type == typeof(global::GoldenSample.Ping))
+        {
+            manifest = "ping-v1";
+            return true;
+        }
+        if (type == typeof(global::GoldenSample.StructMessage))
+        {
+            manifest = "struct-msg-v1";
+            return true;
+        }
+        if (type == typeof(global::GoldenSample.EscapedManifestMessage))
+        {
+            manifest = "esc-\"quote\"-\\-v1";
+            return true;
+        }
+        if (type == typeof(global::GoldenSample.Wrapper<int>))
+        {
+            manifest = "wrapper-int-v1";
+            return true;
+        }
+        if (type == typeof(global::GoldenSample.Box<int>))
+        {
+            manifest = "box-int-v1";
+            return true;
+        }
+        if (type == typeof(global::GoldenSample.Box<string>))
+        {
+            manifest = "box-string-v1";
+            return true;
+        }
+        if (type == typeof(global::GoldenSample.GStruct<string>))
+        {
+            manifest = "gstruct-string-v1";
+            return true;
+        }
+        if (type == typeof(global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint>))
+        {
+            manifest = "wrapper-geo-v1";
+            return true;
+        }
+        if (type == typeof(global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>>))
+        {
+            manifest = "wrapper-pair-v1";
+            return true;
+        }
+        if (type == typeof(global::GoldenSample.Pair<int, string>))
+        {
+            manifest = "pair-int-string-v1";
+            return true;
+        }
+        manifest = string.Empty;
+        return false;
+    }
+
+    public override bool TryVisitType<TResult>(string manifest, global::Akka.Serialization.V2.ITypeVisitor<TResult> visitor, out TResult result)
+    {
+        switch (manifest)
+        {
+            case "box-holder-v1":
+                result = visitor.Visit<global::GoldenSample.BoxHolderMessage>();
+                return true;
+            case "nullable-struct-args-v1":
+                result = visitor.Visit<global::GoldenSample.NullableStructArgsMessage>();
+                return true;
+            case "nullable-args-v1":
+                result = visitor.Visit<global::GoldenSample.NullableArgsMessage>();
+                return true;
+            case "scalars-v1":
+                result = visitor.Visit<global::GoldenSample.ScalarMessage>();
+                return true;
+            case "collections-v1":
+                result = visitor.Visit<global::GoldenSample.CollectionMessage>();
+                return true;
+            case "union-v1":
+                result = visitor.Visit<global::GoldenSample.UnionMessage>();
+                return true;
+            case "envelope-v1":
+                result = visitor.Visit<global::GoldenSample.EnvelopeMessage>();
+                return true;
+            case "envelope-list-v1":
+                result = visitor.Visit<global::GoldenSample.EnvelopeListMessage>();
+                return true;
+            case "hybrid-v1":
+                result = visitor.Visit<global::GoldenSample.HybridMessage>();
+                return true;
+            case "nested-v1":
+                result = visitor.Visit<global::GoldenSample.NestedMessage>();
+                return true;
+            case "ping-v1":
+                result = visitor.Visit<global::GoldenSample.Ping>();
+                return true;
+            case "struct-msg-v1":
+                result = visitor.Visit<global::GoldenSample.StructMessage>();
+                return true;
+            case "esc-\"quote\"-\\-v1":
+                result = visitor.Visit<global::GoldenSample.EscapedManifestMessage>();
+                return true;
+            case "wrapper-int-v1":
+                result = visitor.Visit<global::GoldenSample.Wrapper<int>>();
+                return true;
+            case "box-int-v1":
+                result = visitor.Visit<global::GoldenSample.Box<int>>();
+                return true;
+            case "box-string-v1":
+                result = visitor.Visit<global::GoldenSample.Box<string>>();
+                return true;
+            case "gstruct-string-v1":
+                result = visitor.Visit<global::GoldenSample.GStruct<string>>();
+                return true;
+            case "wrapper-geo-v1":
+                result = visitor.Visit<global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint>>();
+                return true;
+            case "wrapper-pair-v1":
+                result = visitor.Visit<global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>>>();
+                return true;
+            case "pair-int-string-v1":
+                result = visitor.Visit<global::GoldenSample.Pair<int, string>>();
+                return true;
+        }
+        result = default!;
+        return false;
+    }
+
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
         if (obj is global::GoldenSample.Ping)

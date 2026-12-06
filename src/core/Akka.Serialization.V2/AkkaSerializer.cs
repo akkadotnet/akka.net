@@ -53,7 +53,12 @@ public abstract class AkkaSerializer : SerializerV2
     {
     }
 
-    /// <summary>Gets the manifest for an exact type owned by this serializer.</summary>
+    /// <summary>
+    /// Gets the manifest for an exact type owned by this serializer, without an instance of that type.
+    /// </summary>
+    /// <param name="type">The declared message type.</param>
+    /// <param name="manifest">The registered manifest if found, otherwise an empty string.</param>
+    /// <returns>Whether the serializer owns the exact message type.</returns>
     public virtual bool TryGetTypeManifest(Type type, out string manifest)
     {
         manifest = string.Empty;
@@ -61,6 +66,11 @@ public abstract class AkkaSerializer : SerializerV2
     }
 
     /// <summary>Visits the exact type owned by this serializer for the given manifest.</summary>
+    /// <typeparam name="TResult">The result of the visit.</typeparam>
+    /// <param name="manifest">The registered message manifest.</param>
+    /// <param name="visitor">The operation to apply to the compiled message type.</param>
+    /// <param name="result">The outcome of the visit if the manifest is found, otherwise the default value.</param>
+    /// <returns>Whether the serializer recognized the manifest and called the visitor.</returns>
     public virtual bool TryVisitType<TResult>(string manifest, ITypeVisitor<TResult> visitor, out TResult result)
     {
         result = default!;

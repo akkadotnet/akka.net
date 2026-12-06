@@ -32,6 +32,45 @@ public sealed partial class ScalarGoldenSerializer
         };
     }
 
+    public override bool TryGetTypeManifest(global::System.Type type, out string manifest)
+    {
+        if (type == typeof(global::ScalarGolden.Required))
+        {
+            manifest = "required-v1";
+            return true;
+        }
+        if (type == typeof(global::ScalarGolden.Optional))
+        {
+            manifest = "optional-v1";
+            return true;
+        }
+        if (type == typeof(global::ScalarGolden.Positions))
+        {
+            manifest = "positions-v1";
+            return true;
+        }
+        manifest = string.Empty;
+        return false;
+    }
+
+    public override bool TryVisitType<TResult>(string manifest, global::Akka.Serialization.V2.ITypeVisitor<TResult> visitor, out TResult result)
+    {
+        switch (manifest)
+        {
+            case "required-v1":
+                result = visitor.Visit<global::ScalarGolden.Required>();
+                return true;
+            case "optional-v1":
+                result = visitor.Visit<global::ScalarGolden.Optional>();
+                return true;
+            case "positions-v1":
+                result = visitor.Visit<global::ScalarGolden.Positions>();
+                return true;
+        }
+        result = default!;
+        return false;
+    }
+
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
         if (writer is global::Akka.Serialization.PooledPayloadWriter pooledWriter)

@@ -30,6 +30,29 @@ public sealed partial class EnvelopeSerializer
         };
     }
 
+    public override bool TryGetTypeManifest(global::System.Type type, out string manifest)
+    {
+        if (type == typeof(global::MarkedUnionGolden.AssemblyB.Envelope))
+        {
+            manifest = "envelope-v1";
+            return true;
+        }
+        manifest = string.Empty;
+        return false;
+    }
+
+    public override bool TryVisitType<TResult>(string manifest, global::Akka.Serialization.V2.ITypeVisitor<TResult> visitor, out TResult result)
+    {
+        switch (manifest)
+        {
+            case "envelope-v1":
+                result = visitor.Visit<global::MarkedUnionGolden.AssemblyB.Envelope>();
+                return true;
+        }
+        result = default!;
+        return false;
+    }
+
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
         if (writer is global::Akka.Serialization.PooledPayloadWriter pooledWriter)

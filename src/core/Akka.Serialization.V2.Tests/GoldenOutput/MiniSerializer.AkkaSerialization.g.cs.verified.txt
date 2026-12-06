@@ -30,6 +30,29 @@ internal sealed partial class MiniSerializer
         };
     }
 
+    public override bool TryGetTypeManifest(global::System.Type type, out string manifest)
+    {
+        if (type == typeof(global::GoldenSample.MiniMessage))
+        {
+            manifest = "mini-v1";
+            return true;
+        }
+        manifest = string.Empty;
+        return false;
+    }
+
+    public override bool TryVisitType<TResult>(string manifest, global::Akka.Serialization.V2.ITypeVisitor<TResult> visitor, out TResult result)
+    {
+        switch (manifest)
+        {
+            case "mini-v1":
+                result = visitor.Visit<global::GoldenSample.MiniMessage>();
+                return true;
+        }
+        result = default!;
+        return false;
+    }
+
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
         if (writer is global::Akka.Serialization.PooledPayloadWriter pooledWriter)

@@ -31,6 +31,37 @@ public sealed partial class OptionGoldenSerializer
         };
     }
 
+    public override bool TryGetTypeManifest(global::System.Type type, out string manifest)
+    {
+        if (type == typeof(global::OptionGolden.Child))
+        {
+            manifest = "child-v1";
+            return true;
+        }
+        if (type == typeof(global::OptionGolden.Parent))
+        {
+            manifest = "parent-v1";
+            return true;
+        }
+        manifest = string.Empty;
+        return false;
+    }
+
+    public override bool TryVisitType<TResult>(string manifest, global::Akka.Serialization.V2.ITypeVisitor<TResult> visitor, out TResult result)
+    {
+        switch (manifest)
+        {
+            case "child-v1":
+                result = visitor.Visit<global::OptionGolden.Child>();
+                return true;
+            case "parent-v1":
+                result = visitor.Visit<global::OptionGolden.Parent>();
+                return true;
+        }
+        result = default!;
+        return false;
+    }
+
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
         if (writer is global::Akka.Serialization.PooledPayloadWriter pooledWriter)

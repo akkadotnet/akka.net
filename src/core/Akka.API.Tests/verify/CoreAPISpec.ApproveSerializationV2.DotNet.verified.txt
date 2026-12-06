@@ -1,0 +1,128 @@
+﻿[assembly: System.Reflection.AssemblyMetadata("RepositoryUrl", "https://github.com/akkadotnet/akka.net")]
+[assembly: System.Runtime.Versioning.TargetFramework(".NETCoreApp,Version=v10.0", FrameworkDisplayName=".NET 10.0")]
+namespace Akka.Serialization.V2
+{
+    public sealed class ActorPathFormatter : Akka.Serialization.V2.IAkkaMessagePackFormatter<Akka.Actor.ActorPath>
+    {
+        public ActorPathFormatter() { }
+        public ActorPathFormatter(Akka.Actor.ExtendedActorSystem system) { }
+        public Akka.Actor.ActorPath Read(ref MessagePack.MessagePackReader reader) { }
+        public int SizeOf(Akka.Actor.ActorPath value) { }
+        public void Write(ref MessagePack.MessagePackWriter writer, Akka.Actor.ActorPath value) { }
+    }
+    public sealed class AddressFormatter : Akka.Serialization.V2.IAkkaMessagePackFormatter<Akka.Actor.Address>
+    {
+        public AddressFormatter() { }
+        public Akka.Actor.Address Read(ref MessagePack.MessagePackReader reader) { }
+        public int SizeOf(Akka.Actor.Address value) { }
+        public void Write(ref MessagePack.MessagePackWriter writer, Akka.Actor.Address value) { }
+    }
+    [System.AttributeUsage(System.AttributeTargets.Class | System.AttributeTargets.Struct, AllowMultiple=true, Inherited=false)]
+    public sealed class AkkaMessageFormatterAttribute<TTarget, TFormatter> : System.Attribute
+        where TFormatter : Akka.Serialization.V2.IAkkaMessagePackFormatter<TTarget>
+    {
+        public AkkaMessageFormatterAttribute() { }
+    }
+    public abstract class AkkaSerializer : Akka.Serialization.SerializerV2
+    {
+        protected AkkaSerializer(Akka.Actor.ExtendedActorSystem system) { }
+        protected virtual bool WritesInlinePayload { get; }
+        protected virtual object DeserializeMessagePack(ref MessagePack.MessagePackReader reader, System.Buffers.ReadOnlySequence<byte> manifest) { }
+        protected Akka.Actor.IActorRef? ReadActorRef(ref MessagePack.MessagePackReader reader) { }
+        protected object? ReadEnvelopePayload(ref MessagePack.MessagePackReader reader) { }
+        protected TPayload ReadEnvelopePayload<TPayload>(ref MessagePack.MessagePackReader reader) { }
+        protected virtual void SerializeMessagePack(object obj, ref MessagePack.MessagePackWriter writer) { }
+        protected int SizeOfEnvelopePayload(object? payload) { }
+        public virtual bool TryGetTypeManifest(System.Type type, out string manifest) { }
+        public virtual bool TryVisitType<TResult>(string manifest, Akka.Serialization.V2.ITypeVisitor<TResult> visitor, out TResult result) { }
+        protected void WriteEnvelopePayload(ref MessagePack.MessagePackWriter writer, object? payload) { }
+        protected static byte ReadByte(ref MessagePack.MessagePackReader reader) { }
+        protected static char ReadChar(ref MessagePack.MessagePackReader reader) { }
+        protected static System.DateTime ReadDateTime(ref MessagePack.MessagePackReader reader) { }
+        protected static System.DateTimeOffset ReadDateTimeOffset(ref MessagePack.MessagePackReader reader) { }
+        protected static decimal ReadDecimal(ref MessagePack.MessagePackReader reader) { }
+        protected static System.Guid ReadGuid(ref MessagePack.MessagePackReader reader) { }
+        protected static short ReadInt16(ref MessagePack.MessagePackReader reader) { }
+        protected static sbyte ReadSByte(ref MessagePack.MessagePackReader reader) { }
+        protected static float ReadSingle(ref MessagePack.MessagePackReader reader) { }
+        protected static System.TimeSpan ReadTimeSpan(ref MessagePack.MessagePackReader reader) { }
+        protected static ushort ReadUInt16(ref MessagePack.MessagePackReader reader) { }
+        protected static uint ReadUInt32(ref MessagePack.MessagePackReader reader) { }
+        protected static ulong ReadUInt64(ref MessagePack.MessagePackReader reader) { }
+        protected static int SizeOfActorRef(Akka.Actor.IActorRef? actorRef) { }
+        protected static int SizeOfArrayHeader(int count) { }
+        protected static int SizeOfBinHeader(int byteCount) { }
+        protected static int SizeOfBoolean(bool value) { }
+        protected static int SizeOfBytes(byte[]? value) { }
+        protected static int SizeOfDateTime(System.DateTime value) { }
+        protected static int SizeOfDateTimeOffset(System.DateTimeOffset value) { }
+        protected static int SizeOfDecimal(decimal value) { }
+        protected static int SizeOfDouble(double value) { }
+        protected static int SizeOfEnum(int value) { }
+        protected static int SizeOfGuid(System.Guid value) { }
+        protected static int SizeOfInt32(int value) { }
+        protected static int SizeOfInt64(long value) { }
+        protected static int SizeOfMapHeader(int count) { }
+        protected static int SizeOfNil() { }
+        protected static int SizeOfSingle(float value) { }
+        protected static int SizeOfString(string? value) { }
+        protected static int SizeOfUInt64(ulong value) { }
+        protected static void WriteActorRef(ref MessagePack.MessagePackWriter writer, Akka.Actor.IActorRef? actorRef) { }
+        protected static void WriteDateTime(ref MessagePack.MessagePackWriter writer, System.DateTime value) { }
+        protected static void WriteDateTimeOffset(ref MessagePack.MessagePackWriter writer, System.DateTimeOffset value) { }
+        protected static void WriteDecimal(ref MessagePack.MessagePackWriter writer, decimal value) { }
+        protected static void WriteGuid(ref MessagePack.MessagePackWriter writer, System.Guid value) { }
+    }
+    [System.AttributeUsage(System.AttributeTargets.Class, AllowMultiple=false, Inherited=false)]
+    public sealed class AkkaSerializerAttribute<TProtocol> : System.Attribute
+    {
+        public AkkaSerializerAttribute(string name, int serializerId) { }
+        public string Name { get; }
+        public int SerializerId { get; }
+    }
+    [System.AttributeUsage(System.AttributeTargets.Class, AllowMultiple=true, Inherited=false)]
+    public sealed class AkkaSerializerFormatterAttribute<TTarget, TFormatter> : System.Attribute
+        where TFormatter : Akka.Serialization.V2.IAkkaMessagePackFormatter<TTarget>
+    {
+        public AkkaSerializerFormatterAttribute() { }
+    }
+    [System.AttributeUsage(System.AttributeTargets.Class, AllowMultiple=true, Inherited=false)]
+    public sealed class AkkaSerializerIncludesAttribute<TMessage> : System.Attribute
+    {
+        public AkkaSerializerIncludesAttribute() { }
+        public string? Manifest { get; init; }
+        public string? ManifestPrefix { get; init; }
+    }
+    public interface IAkkaMessagePackFormatter<T>
+    {
+        T Read(ref MessagePack.MessagePackReader reader);
+        int SizeOf(T value);
+        void Write(ref MessagePack.MessagePackWriter writer, T value);
+    }
+    public interface ITypeVisitor<out TResult>
+    {
+        TResult Visit<T>()
+            where T :  notnull;
+    }
+    public static class MessagePackSizes
+    {
+        public static int SizeOfActorRef(Akka.Actor.IActorRef? actorRef) { }
+        public static int SizeOfArrayHeader(int count) { }
+        public static int SizeOfBinHeader(int byteCount) { }
+        public static int SizeOfBoolean(bool _) { }
+        public static int SizeOfBytes(byte[]? value) { }
+        public static int SizeOfDateTime(System.DateTime value) { }
+        public static int SizeOfDateTimeOffset(System.DateTimeOffset value) { }
+        public static int SizeOfDecimal(decimal value) { }
+        public static int SizeOfDouble(double _) { }
+        public static int SizeOfEnum(int value) { }
+        public static int SizeOfGuid(System.Guid _) { }
+        public static int SizeOfInt32(int value) { }
+        public static int SizeOfInt64(long value) { }
+        public static int SizeOfMapHeader(int count) { }
+        public static int SizeOfNil() { }
+        public static int SizeOfSingle(float _) { }
+        public static int SizeOfString(string? value) { }
+        public static int SizeOfUInt64(ulong value) { }
+    }
+}
