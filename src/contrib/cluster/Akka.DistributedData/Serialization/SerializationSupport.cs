@@ -5,7 +5,6 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-#nullable enable
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -40,7 +39,7 @@ namespace Akka.DistributedData.Serialization
 
         public ExtendedActorSystem System { get; }
 
-        private volatile Akka.Serialization.Serialization? _ser;
+        private volatile Akka.Serialization.Serialization _ser;
 
         public Akka.Serialization.Serialization Serialization
         {
@@ -55,7 +54,7 @@ namespace Akka.DistributedData.Serialization
             }
         }
 
-        private volatile string? _protocol;
+        private volatile string _protocol;
 
         public string AddressProtocol
         {
@@ -67,7 +66,7 @@ namespace Akka.DistributedData.Serialization
             }
         }
 
-        private volatile Information? _transportInfo;
+        private volatile Information _transportInfo;
 
         public Information TransportInfo
         {
@@ -194,9 +193,7 @@ namespace Akka.DistributedData.Serialization
             Proto.Msg.OtherMessage BuildOther()
             {
                 var m = new OtherMessage();
-                // These protobuf envelopes also feed digests and LMDB. Keep nested built-in formats
-                // stable when network bindings switch to V2.
-                var msgSerializer = Serialization.FindSerializerForLegacyFormat(msg);
+                var msgSerializer = Serialization.FindSerializerFor(msg);
                 m.SerializerId = msgSerializer.Identifier;
                 m.EnclosedMessage = UnsafeByteOperations.UnsafeWrap(msgSerializer.ToBinary(msg) ?? throw new SerializationException($"Serializer {msgSerializer.GetType()} returned null for {msg?.GetType()}"));
 

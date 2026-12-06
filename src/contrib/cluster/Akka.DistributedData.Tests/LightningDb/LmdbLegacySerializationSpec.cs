@@ -73,6 +73,11 @@ public sealed class LmdbLegacySerializationSpec
 
             var records = ReadRecords(directory.FullName);
             Assert.Equal(historical, records["before"]);
+            var historicalEnvelope = EnvelopeProto.Parser.ParseFrom(historical);
+            var historicalRegister = RegisterProto.Parser.ParseFrom(historicalEnvelope.Data.EnclosedMessage);
+            Assert.Equal(11, historicalEnvelope.Data.SerializerId);
+            Assert.Equal(9, historicalRegister.State.SerializerId);
+
             Assert.Equal(2, records.Count);
             var record = records["after"];
             Assert.Equal(0, record[0]);
@@ -84,7 +89,7 @@ public sealed class LmdbLegacySerializationSpec
             var envelope = EnvelopeProto.Parser.ParseFrom(record.AsSpan(10 + manifestLength));
             Assert.Equal(11, envelope.Data.SerializerId);
             var register = RegisterProto.Parser.ParseFrom(envelope.Data.EnclosedMessage);
-            Assert.Equal(9, register.State.SerializerId);
+            Assert.Equal(49, register.State.SerializerId);
 
             await WithStore(false, (kit, _, loaded) =>
             {
