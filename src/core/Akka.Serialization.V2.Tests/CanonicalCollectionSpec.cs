@@ -21,6 +21,9 @@ namespace Akka.Serialization.V2.Tests;
 
 public sealed class CanonicalCollectionSpec : AkkaSpec
 {
+    private static readonly IComparer<byte[]> EncodedByteOrder =
+        Comparer<byte[]>.Create(static (left, right) => left.AsSpan().SequenceCompareTo(right));
+
     private readonly CanonicalCollectionSerializer _serializer;
 
     public CanonicalCollectionSpec(ITestOutputHelper output) : base(ConfigurationFactory.Empty, output)
@@ -34,6 +37,22 @@ public sealed class CanonicalCollectionSpec : AkkaSpec
         var output = new ArrayBufferWriter<byte>();
         CanonicalCollectionSerializer.WriteAfterDisposingBufferTwice(output);
         Assert.Equal(new byte[] { 0xcc, 0x80, 0x01 }, output.WrittenSpan.ToArray());
+    }
+
+    [Fact(DisplayName = "Should_MatchEncodedByteSort_When_EntriesUseTwoWriters")]
+    public void Should_MatchEncodedByteSort_When_EntriesUseTwoWriters()
+    {
+        const string first = "z";
+        const string second = "a";
+        var expected = new[] { first, second }
+            .Select(value => Encode(value, static (ref MessagePackWriter writer, string element) => writer.Write(element)))
+            .OrderBy(bytes => bytes, EncodedByteOrder)
+            .SelectMany(bytes => bytes)
+            .ToArray();
+
+        var output = new ArrayBufferWriter<byte>();
+        CanonicalCollectionSerializer.WriteWithTwoWriters(output, first, second);
+        Assert.Equal(expected, output.WrittenSpan.ToArray());
     }
 
     [Fact(DisplayName = "Should_WriteIdenticalBytes_When_InsertionAndHashOrdersDiffer")]
@@ -155,32 +174,31 @@ public sealed class CanonicalCollectionSpec : AkkaSpec
 
     private delegate void WriteKey<T>(ref MessagePackWriter writer, T key);
 
+    private static byte[] Encode<T>(T item, WriteKey<T> write)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        var writer = new MessagePackWriter(buffer);
+        write(ref writer, item);
+        writer.Flush();
+        return buffer.WrittenSpan.ToArray();
+    }
+
     private static byte[] WriteReference<TSet, TKey>(IReadOnlyCollection<TSet> set, Dictionary<TKey, int> map,
         WriteKey<TSet> writeElement, WriteKey<TKey> writeKey) where TKey : notnull
     {
-        static byte[] Encode<T>(T item, WriteKey<T> write)
-        {
-            var buffer = new ArrayBufferWriter<byte>();
-            var writer = new MessagePackWriter(buffer);
-            write(ref writer, item);
-            writer.Flush();
-            return buffer.WrittenSpan.ToArray();
-        }
-
-        var order = Comparer<byte[]>.Create(static (left, right) => left.AsSpan().SequenceCompareTo(right));
         var output = new ArrayBufferWriter<byte>();
         var writer = new MessagePackWriter(output);
         writer.WriteMapHeader(2);
         writer.Write(1);
         writer.WriteArrayHeader(set.Count);
-        foreach (var element in set.Select(item => Encode(item, writeElement)).OrderBy(bytes => bytes, order))
+        foreach (var element in set.Select(item => Encode(item, writeElement)).OrderBy(bytes => bytes, EncodedByteOrder))
             writer.WriteRaw(element);
 
         writer.Write(2);
         writer.WriteMapHeader(map.Count);
         var entries = map.Select(entry => (Key: Encode(entry.Key, writeKey),
             Value: Encode(entry.Value, static (ref MessagePackWriter valueWriter, int value) => valueWriter.Write(value))));
-        foreach (var entry in entries.OrderBy(entry => entry.Key, order).ThenBy(entry => entry.Value, order))
+        foreach (var entry in entries.OrderBy(entry => entry.Key, EncodedByteOrder).ThenBy(entry => entry.Value, EncodedByteOrder))
         {
             writer.WriteRaw(entry.Key);
             writer.WriteRaw(entry.Value);
@@ -238,6 +256,21 @@ public interface ICanonicalCollectionProtocol;
 public sealed partial class CanonicalCollectionSerializer : AkkaSerializer
 {
     public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
+
+    internal static void WriteWithTwoWriters(IBufferWriter<byte> output, string first, string second)
+    {
+        using var buffer = new CanonicalCollectionBuffer(2);
+        var writer = new MessagePackWriter(output);
+        var firstWriter = buffer.CreateWriter(ref writer);
+        firstWriter.Write(first);
+        buffer.AddEntry(ref firstWriter);
+        var secondWriter = buffer.CreateWriter(ref writer);
+        secondWriter.Write(second);
+        buffer.AddEntry(ref secondWriter);
+
+        buffer.WriteTo(ref writer);
+        writer.Flush();
+    }
 
     internal static void WriteAfterDisposingBufferTwice(IBufferWriter<byte> output)
     {

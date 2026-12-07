@@ -9,7 +9,6 @@
 using System;
 using System.Buffers;
 using System.Buffers.Binary;
-using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.Serialization;
@@ -318,7 +317,7 @@ public abstract class AkkaSerializer : SerializerV2
     /// Buffers encoded collection entries for generated serializers. Entries are sorted
     /// lexicographically by their encoded key (or by the whole element for a set).
     /// </summary>
-    protected sealed class CanonicalCollectionBuffer : IDisposable, IComparer<CanonicalCollectionBuffer.Entry>
+    protected sealed class CanonicalCollectionBuffer : IDisposable
     {
         // Keep the lease small and inlineable so optimized generated methods can elide the allocation.
         private Scratch? _scratch;
@@ -333,9 +332,12 @@ public abstract class AkkaSerializer : SerializerV2
             get => _scratch ?? throw new ObjectDisposedException(nameof(CanonicalCollectionBuffer));
         }
 
-        /// <summary>Clones the destination's writer settings into the scratch writer.</summary>
+        /// <summary>
+        /// Creates a scratch writer with the destination's settings, positioned after the last recorded entry.
+        /// Use each scratch writer until the next call to this method.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public MessagePackWriter CreateWriter(scoped ref MessagePackWriter destination) => destination.Clone(Storage.Buffer);
+        public MessagePackWriter CreateWriter(scoped ref MessagePackWriter destination) => Storage.CreateWriter(ref destination);
 
         /// <summary>Records where the dictionary key ends so values do not affect key order.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -348,8 +350,6 @@ public abstract class AkkaSerializer : SerializerV2
         /// <summary>Copies the encoded entries to the destination in canonical order.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteTo(scoped ref MessagePackWriter writer) => Storage.WriteTo(ref writer);
-
-        int IComparer<Entry>.Compare(Entry x, Entry y) => Storage.Compare(x, y);
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -449,6 +449,16 @@ public abstract class AkkaSerializer : SerializerV2
                 _cachedScratch = this;
             }
 
+            public MessagePackWriter CreateWriter(scoped ref MessagePackWriter destination)
+            {
+                // Recorded entries can still be pending in the previous writer's span.
+                var pending = _offset - Buffer.WrittenCount;
+                if (pending > 0)
+                    Buffer.Advance(pending);
+
+                return destination.Clone(Buffer);
+            }
+
             public void MarkKey(scoped ref MessagePackWriter writer)
                 => _keyLength = Buffer.GetWriterPosition(ref writer) - _offset;
 
@@ -504,7 +514,7 @@ public abstract class AkkaSerializer : SerializerV2
                     writer.WriteRaw(bytes.Slice(entry.Offset, entry.Length));
             }
 
-            public int Compare(Entry x, Entry y)
+            private int Compare(Entry x, Entry y)
             {
                 var order = x.Prefix.CompareTo(y.Prefix);
                 if (order != 0)
