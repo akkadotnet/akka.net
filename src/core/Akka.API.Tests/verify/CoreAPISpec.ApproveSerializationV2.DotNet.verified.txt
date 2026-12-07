@@ -1,4 +1,5 @@
 ﻿[assembly: System.Reflection.AssemblyMetadata("RepositoryUrl", "https://github.com/akkadotnet/akka.net")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.DistributedData")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETCoreApp,Version=v10.0", FrameworkDisplayName=".NET 10.0")]
 namespace Akka.Serialization.V2
 {
@@ -34,6 +35,7 @@ namespace Akka.Serialization.V2
         protected virtual void SerializeMessagePack(object obj, ref MessagePack.MessagePackWriter writer) { }
         protected int SizeOfEnvelopePayload(object? payload) { }
         public virtual bool TryGetTypeManifest(System.Type type, out string manifest) { }
+        public virtual bool TryMatchTypeManifest(Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest) { }
         public virtual bool TryVisitType<TResult>(string manifest, Akka.Serialization.V2.ITypeVisitor<TResult> visitor, out TResult result) { }
         protected void WriteEnvelopePayload(ref MessagePack.MessagePackWriter writer, object? payload) { }
         protected static byte ReadByte(ref MessagePack.MessagePackReader reader) { }
@@ -72,6 +74,15 @@ namespace Akka.Serialization.V2
         protected static void WriteDateTimeOffset(ref MessagePack.MessagePackWriter writer, System.DateTimeOffset value) { }
         protected static void WriteDecimal(ref MessagePack.MessagePackWriter writer, decimal value) { }
         protected static void WriteGuid(ref MessagePack.MessagePackWriter writer, System.Guid value) { }
+        protected sealed class CanonicalCollectionBuffer : System.Collections.Generic.IComparer<Akka.Serialization.V2.AkkaSerializer.CanonicalCollectionBuffer.Entry>, System.IDisposable
+        {
+            public CanonicalCollectionBuffer(int count) { }
+            public void AddEntry([System.Runtime.CompilerServices.ScopedRef] ref MessagePack.MessagePackWriter writer) { }
+            public MessagePack.MessagePackWriter CreateWriter([System.Runtime.CompilerServices.ScopedRef] ref MessagePack.MessagePackWriter destination) { }
+            public void Dispose() { }
+            public void MarkKey([System.Runtime.CompilerServices.ScopedRef] ref MessagePack.MessagePackWriter writer) { }
+            public void WriteTo([System.Runtime.CompilerServices.ScopedRef] ref MessagePack.MessagePackWriter writer) { }
+        }
     }
     [System.AttributeUsage(System.AttributeTargets.Class, AllowMultiple=false, Inherited=false)]
     public sealed class AkkaSerializerAttribute<TProtocol> : System.Attribute

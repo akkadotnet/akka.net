@@ -26,6 +26,7 @@ internal sealed class ReplicatorMessagePackSerializer(ExtendedActorSystem system
     private const string ReadManifest = "K";
     private const string WriteAckManifest = "J";
     private const string WriteNackManifest = "O";
+    private const string DeltaNackManifest = "R";
     private readonly ReplicatorMessagePackCodec _codec = new(system);
     private readonly ReplicatorReadFormatter _reads = new(system);
 
@@ -37,21 +38,21 @@ internal sealed class ReplicatorMessagePackSerializer(ExtendedActorSystem system
     {
         Gossip gossip when IsEmpty(gossip) => gossip.SendBack ? 1 : 0,
         Gossip => UnknownSize,
-        WriteAck or WriteNack => 0,
+        WriteAck or WriteNack or DeltaNack => 0,
         Read read => _reads.SizeOf(read),
         _ => _codec.SizeHint(obj)
     };
 
     public override byte[] ToBinary(object obj) => obj switch
     {
-        WriteAck or WriteNack => Array.Empty<byte>(),
+        WriteAck or WriteNack or DeltaNack => Array.Empty<byte>(),
         Gossip or Read => base.ToBinary(obj),
         _ => _codec.ToBinary(obj)
     };
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        if (obj is WriteAck or WriteNack)
+        if (obj is WriteAck or WriteNack or DeltaNack)
             return 0;
 
         if (obj is Read read)
@@ -85,6 +86,7 @@ internal sealed class ReplicatorMessagePackSerializer(ExtendedActorSystem system
         ReadManifest => DeserializeRead(bytes),
         WriteAckManifest when bytes.IsEmpty => WriteAck.Instance,
         WriteNackManifest when bytes.IsEmpty => WriteNack.Instance,
+        DeltaNackManifest when bytes.IsEmpty => DeltaNack.Instance,
         _ => _codec.Deserialize(bytes, manifest)
     };
 
@@ -101,6 +103,7 @@ internal sealed class ReplicatorMessagePackSerializer(ExtendedActorSystem system
                     case (byte)'K': return DeserializeRead(bytes);
                     case (byte)'J' when bytes.IsEmpty: return WriteAck.Instance;
                     case (byte)'O' when bytes.IsEmpty: return WriteNack.Instance;
+                    case (byte)'R' when bytes.IsEmpty: return DeltaNack.Instance;
                 }
             }
         }

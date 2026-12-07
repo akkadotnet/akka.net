@@ -106,26 +106,28 @@ internal sealed class CrdtElementsFormatter : IAkkaMessagePackFormatter<CrdtElem
         // The writer already has ordered native values. Emit them without boxing numeric
         // elements or allocating a wire object for each key or string.
         writer.WriteArrayHeader(primitives.Length);
-        switch (primitives)
+        // The CLR permits a signed primitive array to match the corresponding unsigned
+        // array type, so use the descriptor to select the actual integer encoding.
+        switch (value.Type.Kind)
         {
-            case int[] ints:
-                foreach (var item in ints)
+            case CrdtTypeKind.Int32:
+                foreach (var item in (int[])primitives)
                     writer.Write(item);
                 break;
-            case long[] longs:
-                foreach (var item in longs)
+            case CrdtTypeKind.Int64:
+                foreach (var item in (long[])primitives)
                     writer.Write(item);
                 break;
-            case ulong[] unsigned:
-                foreach (var item in unsigned)
+            case CrdtTypeKind.UInt64:
+                foreach (var item in (ulong[])primitives)
                     writer.Write(item);
                 break;
-            case string[] strings:
-                foreach (var item in strings)
+            case CrdtTypeKind.String:
+                foreach (var item in (string[])primitives)
                     writer.Write(item);
                 break;
-            case IActorRef?[] refs:
-                foreach (var item in refs)
+            case CrdtTypeKind.ActorRef:
+                foreach (var item in (IActorRef?[])primitives)
                 {
                     if (item is null)
                         writer.WriteNil();
