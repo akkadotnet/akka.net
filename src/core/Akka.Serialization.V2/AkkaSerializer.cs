@@ -11,6 +11,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Runtime.Serialization;
 using Akka.Actor;
 using MessagePack;
@@ -319,120 +320,44 @@ public abstract class AkkaSerializer : SerializerV2
     /// </summary>
     protected sealed class CanonicalCollectionBuffer : IDisposable, IComparer<CanonicalCollectionBuffer.Entry>
     {
-        [ThreadStatic] private static Scratch? _cachedScratch;
-
+        // Keep the lease small and inlineable so optimized generated methods can elide the allocation.
         private Scratch? _scratch;
-        private int _count;
-        private int _offset;
-        private int _keyLength;
 
         /// <summary>Rents storage for a collection with the given number of entries.</summary>
-        public CanonicalCollectionBuffer(int count)
-        {
-            var scratch = _cachedScratch;
-            if (scratch is null)
-                scratch = new Scratch(count);
-            else
-            {
-                scratch.EnsureCapacity(count);
-                _cachedScratch = scratch.Next;
-                scratch.Next = null;
-            }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public CanonicalCollectionBuffer(int count) => _scratch = Scratch.Rent(count);
 
-            _scratch = scratch;
+        private Scratch Storage
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => _scratch ?? throw new ObjectDisposedException(nameof(CanonicalCollectionBuffer));
         }
 
-        private Scratch Storage => _scratch ?? throw new ObjectDisposedException(nameof(CanonicalCollectionBuffer));
-
         /// <summary>Clones the destination's writer settings into the scratch writer.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MessagePackWriter CreateWriter(scoped ref MessagePackWriter destination) => destination.Clone(Storage.Buffer);
 
         /// <summary>Records where the dictionary key ends so values do not affect key order.</summary>
-        public void MarkKey(scoped ref MessagePackWriter writer)
-        {
-            _keyLength = Storage.Buffer.GetWriterPosition(ref writer) - _offset;
-        }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void MarkKey(scoped ref MessagePackWriter writer) => Storage.MarkKey(ref writer);
 
         /// <summary>Records the completed map entry or set element.</summary>
-        public void AddEntry(scoped ref MessagePackWriter writer)
-        {
-            var scratch = Storage;
-            var end = scratch.Buffer.GetWriterPosition(ref writer);
-            var length = end - _offset;
-            var keyLength = _keyLength == 0 ? length : _keyLength;
-            var key = scratch.Buffer.BufferSpan.Slice(_offset, keyLength);
-            scratch.Entries[_count++] = new Entry(_offset, length, keyLength, ReadPrefix(key));
-            _offset = end;
-        }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void AddEntry(scoped ref MessagePackWriter writer) => Storage.AddEntry(ref writer);
 
         /// <summary>Copies the encoded entries to the destination in canonical order.</summary>
-        public void WriteTo(scoped ref MessagePackWriter writer)
-        {
-            var scratch = Storage;
-            var entries = scratch.Entries.AsSpan(0, _count);
-            var bytes = scratch.Buffer.BufferSpan[.._offset];
-            var ascending = true;
-            var descending = true;
-            for (var i = 1; i < entries.Length && (ascending || descending); i++)
-            {
-                var order = scratch.Compare(entries[i - 1], entries[i]);
-                ascending &= order <= 0;
-                descending &= order >= 0;
-            }
-
-            if (ascending)
-            {
-                writer.WriteRaw(bytes);
-                return;
-            }
-
-            if (descending)
-                entries.Reverse();
-            else
-                entries.Sort(scratch.CompareEntries);
-
-            var destination = writer.GetSpan(0);
-            if (destination.Length >= bytes.Length)
-            {
-                var position = 0;
-                foreach (var entry in entries)
-                {
-                    bytes.Slice(entry.Offset, entry.Length).CopyTo(destination[position..]);
-                    position += entry.Length;
-                }
-                writer.Advance(position);
-                return;
-            }
-
-            writer.Advance(0);
-            foreach (var entry in entries)
-                writer.WriteRaw(bytes.Slice(entry.Offset, entry.Length));
-        }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void WriteTo(scoped ref MessagePackWriter writer) => Storage.WriteTo(ref writer);
 
         int IComparer<Entry>.Compare(Entry x, Entry y) => Storage.Compare(x, y);
 
         /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Dispose()
         {
             var scratch = _scratch;
-            if (scratch is null)
-                return;
-
             _scratch = null;
-            const int maxCachedDepth = 4;
-            var depth = (_cachedScratch?.CachedDepth ?? 0) + 1;
-            if (depth <= maxCachedDepth && scratch.Entries.Length <= 256 && scratch.Buffer.BufferSpan.Length <= 16 * 1024)
-            {
-                scratch.Buffer.ResetWrittenCount();
-                scratch.CachedDepth = depth;
-                scratch.Next = _cachedScratch;
-                _cachedScratch = scratch;
-            }
-            else
-            {
-                ArrayPool<Entry>.Shared.Return(scratch.Entries);
-                scratch.Buffer.Dispose();
-            }
+            scratch?.Return();
         }
 
         private static ulong ReadPrefix(ReadOnlySpan<byte> key)
@@ -456,26 +381,127 @@ public abstract class AkkaSerializer : SerializerV2
 
         private sealed class Scratch
         {
-            public Scratch(int count)
+            [ThreadStatic] private static Scratch? _cachedScratch;
+
+            private Entry[] _entries;
+            private readonly Comparison<Entry> _compareEntries;
+            private Scratch? _next;
+            private int _cachedDepth;
+            private int _count;
+            private int _offset;
+            private int _keyLength;
+
+            private Scratch(int count)
             {
-                Entries = ArrayPool<Entry>.Shared.Rent(count);
-                CompareEntries = Compare;
+                _entries = ArrayPool<Entry>.Shared.Rent(count);
+                _compareEntries = Compare;
             }
 
             public readonly AkkaPooledBufferWriter Buffer = new();
-            public readonly Comparison<Entry> CompareEntries;
-            public Entry[] Entries;
-            public Scratch? Next;
-            public int CachedDepth;
 
-            public void EnsureCapacity(int count)
+            public static Scratch Rent(int count)
             {
-                if (Entries.Length >= count)
-                    return;
+                ArgumentOutOfRangeException.ThrowIfNegative(count);
+                var scratch = _cachedScratch;
+                if (scratch is null)
+                    return new Scratch(count);
 
-                var entries = ArrayPool<Entry>.Shared.Rent(count);
-                ArrayPool<Entry>.Shared.Return(Entries);
-                Entries = entries;
+                if (scratch._entries.Length < count)
+                {
+                    var entries = ArrayPool<Entry>.Shared.Rent(count);
+                    ArrayPool<Entry>.Shared.Return(scratch._entries);
+                    scratch._entries = entries;
+                }
+
+                _cachedScratch = scratch._next;
+                scratch._next = null;
+                return scratch;
+            }
+
+            public void Return()
+            {
+                // Bound per-thread retained memory. Nested writers rent independent storage.
+                const int maxCachedDepth = 4;
+                var depth = (_cachedScratch?._cachedDepth ?? 0) + 1;
+                if (depth > maxCachedDepth)
+                {
+                    ArrayPool<Entry>.Shared.Return(_entries);
+                    Buffer.Dispose();
+                    return;
+                }
+
+                if (_entries.Length > 256)
+                {
+                    ArrayPool<Entry>.Shared.Return(_entries);
+                    _entries = Array.Empty<Entry>();
+                }
+
+                if (Buffer.BufferSpan.Length > 16 * 1024)
+                    Buffer.Dispose();
+                else
+                    Buffer.ResetWrittenCount();
+
+                _count = 0;
+                _offset = 0;
+                _keyLength = 0;
+                _cachedDepth = depth;
+                _next = _cachedScratch;
+                _cachedScratch = this;
+            }
+
+            public void MarkKey(scoped ref MessagePackWriter writer)
+                => _keyLength = Buffer.GetWriterPosition(ref writer) - _offset;
+
+            public void AddEntry(scoped ref MessagePackWriter writer)
+            {
+                var end = Buffer.GetWriterPosition(ref writer);
+                var length = end - _offset;
+                var keyLength = _keyLength == 0 ? length : _keyLength;
+                var key = Buffer.BufferSpan.Slice(_offset, keyLength);
+                _entries[_count++] = new Entry(_offset, length, keyLength, ReadPrefix(key));
+                _offset = end;
+            }
+
+            public void WriteTo(scoped ref MessagePackWriter writer)
+            {
+                var entries = _entries.AsSpan(0, _count);
+                var bytes = Buffer.BufferSpan[.._offset];
+                var ascending = true;
+                var descending = true;
+                for (var i = 1; i < entries.Length && (ascending || descending); i++)
+                {
+                    var order = Compare(entries[i - 1], entries[i]);
+                    ascending &= order <= 0;
+                    descending &= order >= 0;
+                }
+
+                if (ascending)
+                {
+                    writer.WriteRaw(bytes);
+                    return;
+                }
+
+                if (descending)
+                    entries.Reverse();
+                else
+                    entries.Sort(_compareEntries);
+
+                var destination = writer.GetSpan(0);
+                if (destination.Length >= bytes.Length)
+                {
+                    var position = 0;
+                    foreach (var entry in entries)
+                    {
+                        bytes.Slice(entry.Offset, entry.Length).CopyTo(destination[position..]);
+                        position += entry.Length;
+                    }
+                    writer.Advance(position);
+                    return;
+                }
+
+                writer.Advance(0);
+                foreach (var entry in entries)
+                    writer.WriteRaw(bytes.Slice(entry.Offset, entry.Length));
             }
 
             public int Compare(Entry x, Entry y)

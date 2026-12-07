@@ -243,9 +243,8 @@ public sealed partial class CanonicalCollectionSerializer : AkkaSerializer
     {
         var disposed = new CanonicalCollectionBuffer(2);
         disposed.Dispose();
-        disposed.Dispose();
-
         using var first = new CanonicalCollectionBuffer(2);
+        disposed.Dispose();
         using var second = new CanonicalCollectionBuffer(2);
         var writer = new MessagePackWriter(output);
         var firstWriter = first.CreateWriter(ref writer);
