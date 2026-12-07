@@ -112,22 +112,24 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             valueType = ResolveDescriptorSerializers(valueType);
         }
 
-        return VisitLeaf(keyType, new MapKeyVisitor(this, kind, message, keyType, valueType, buffer));
+        var nested = IsNestedMap(valueType.Kind)
+            ? VisitLeaf(valueType.Key!, new NestedMapKeyVisitor(this, valueType)).Factory
+            : null;
+        return VisitLeaf(keyType, new MapKeyVisitor(this, kind, message, keyType, valueType, buffer, nested));
     }
 
     // The leaf constraint applies to declared key and element types. For example, an
     // ORSet<IProtocol> can contain any implementation owned by the named serializer.
     // Generated dictionary values use a separate witness constrained to IReplicatedData<T>.
     private sealed class MapKeyVisitor(ReplicatedDataMessagePackSerializer codec, MapKind kind, object message,
-        CrdtTypeWire keyType, CrdtTypeWire valueType, ElementBuffer? buffer) : ITypeVisitor<object>
+        CrdtTypeWire keyType, CrdtTypeWire valueType, ElementBuffer? buffer, INestedMapFactory? nested) : ITypeVisitor<object>
     {
         public object Visit<TKey>() where TKey : notnull => kind switch
         {
             MapKind.Pn => codec.PnDictionary<TKey>(message, keyType, valueType, buffer),
             MapKind.Lww or MapKind.Multi =>
                 codec.VisitLeaf(valueType.Element!, new MapElementVisitor<TKey>(codec, kind, message, keyType, valueType, buffer)),
-            _ when IsNestedMap(valueType.Kind) =>
-                codec.VisitLeaf(valueType.Key!, new NestedMapKeyVisitor<TKey>(codec, message, keyType, valueType, buffer)),
+            _ when nested is not null => nested.Apply<TKey>(codec, message, keyType, valueType, buffer),
             _ => codec.VisitDictionaryValue(valueType, new DictionaryValueVisitor<TKey>(codec, message, keyType, valueType, buffer))
         };
     }

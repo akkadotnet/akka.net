@@ -99,37 +99,53 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         }
     }
 
-    private sealed class NestedMapKeyVisitor<TOuterKey>(ReplicatedDataMessagePackSerializer codec, object message,
-        CrdtTypeWire key, CrdtTypeWire value, ElementBuffer? buffer) : ITypeVisitor<object> where TOuterKey : notnull
+    private interface INestedMapFactory
     {
-        public object Visit<TKey>() where TKey : notnull => (value.Kind, value.Element!.Kind) switch
+        object Apply<TKey>(ReplicatedDataMessagePackSerializer codec, object message,
+            CrdtTypeWire key, CrdtTypeWire value, ElementBuffer? buffer) where TKey : notnull;
+    }
+
+    private sealed class NestedMapFactory<TValue> : INestedMapFactory where TValue : class, IReplicatedData<TValue>
+    {
+        internal static readonly NestedMapFactory<TValue> Instance = new();
+
+        public object Apply<TKey>(ReplicatedDataMessagePackSerializer codec, object message,
+            CrdtTypeWire key, CrdtTypeWire value, ElementBuffer? buffer) where TKey : notnull
+            => codec.Dictionary<TKey, TValue>(message, key, value, buffer);
+    }
+
+    // Resolve the nested map type independently of the outer key. Every factory
+    // closes a reference type, so Native AOT can share the outer dictionary code.
+    private readonly record struct NestedMapWitness(INestedMapFactory Factory);
+
+    private sealed class NestedMapKeyVisitor(ReplicatedDataMessagePackSerializer codec, CrdtTypeWire value)
+        : ITypeVisitor<NestedMapWitness>
+    {
+        public NestedMapWitness Visit<TKey>() where TKey : notnull => (value.Kind, value.Element!.Kind) switch
         {
             (CrdtTypeKind.ORDictionary, _) =>
-                codec.VisitDictionaryValue(value.Element, new NestedMapValueVisitor<TOuterKey, TKey>(codec, message, key, value, buffer)),
+                codec.VisitDictionaryValue(value.Element, new NestedMapValueVisitor<TKey>()),
             (CrdtTypeKind.PNCounterDictionary, CrdtTypeKind.PNCounter) =>
-                codec.Dictionary<TOuterKey, PNCounterDictionary<TKey>>(message, key, value, buffer),
+                new(NestedMapFactory<PNCounterDictionary<TKey>>.Instance),
             (CrdtTypeKind.LWWDictionary, CrdtTypeKind.LWWRegister) or (CrdtTypeKind.ORMultiValueDictionary, CrdtTypeKind.ORSet) =>
-                codec.VisitLeaf(value.Element.Element!, new NestedMapWrapperVisitor<TOuterKey, TKey>(codec, message, key, value, buffer)),
+                codec.VisitLeaf(value.Element.Element!, new NestedMapWrapperVisitor<TKey>(value.Kind)),
             _ => throw new SerializationException("Invalid nested CRDT dictionary value descriptor.")
         };
     }
 
-    private sealed class NestedMapValueVisitor<TOuterKey, TKey>(ReplicatedDataMessagePackSerializer codec,
-        object message, CrdtTypeWire key, CrdtTypeWire value, ElementBuffer? buffer) : IReplicatedDataTypeVisitor<object>
-        where TOuterKey : notnull where TKey : notnull
+    private sealed class NestedMapValueVisitor<TKey> : IReplicatedDataTypeVisitor<NestedMapWitness> where TKey : notnull
     {
-        public object Visit<TValue>() where TValue : IReplicatedData<TValue>
-            => codec.Dictionary<TOuterKey, ORDictionary<TKey, TValue>>(message, key, value, buffer);
+        public NestedMapWitness Visit<TValue>() where TValue : IReplicatedData<TValue>
+            => new(NestedMapFactory<ORDictionary<TKey, TValue>>.Instance);
     }
 
-    private sealed class NestedMapWrapperVisitor<TOuterKey, TKey>(ReplicatedDataMessagePackSerializer codec,
-        object message, CrdtTypeWire key, CrdtTypeWire value, ElementBuffer? buffer) : ITypeVisitor<object>
-        where TOuterKey : notnull where TKey : notnull
+    private sealed class NestedMapWrapperVisitor<TKey>(CrdtTypeKind kind)
+        : ITypeVisitor<NestedMapWitness> where TKey : notnull
     {
-        public object Visit<T>() where T : notnull => value.Kind switch
+        public NestedMapWitness Visit<T>() where T : notnull => kind switch
         {
-            CrdtTypeKind.LWWDictionary => codec.Dictionary<TOuterKey, LWWDictionary<TKey, T>>(message, key, value, buffer),
-            CrdtTypeKind.ORMultiValueDictionary => codec.Dictionary<TOuterKey, ORMultiValueDictionary<TKey, T>>(message, key, value, buffer),
+            CrdtTypeKind.LWWDictionary => new(NestedMapFactory<LWWDictionary<TKey, T>>.Instance),
+            CrdtTypeKind.ORMultiValueDictionary => new(NestedMapFactory<ORMultiValueDictionary<TKey, T>>.Instance),
             _ => throw new SerializationException("Invalid nested CRDT dictionary wrapper.")
         };
     }
