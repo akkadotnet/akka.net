@@ -26,18 +26,30 @@ internal static class CrdtTypeWitnessScenarios
         Console.WriteLine("[built-in-codecs] serializer 51 ORSet<value type> OK");
         RoundTrip(system, ORSet<ICrdtCanaryMessage>.Empty.Add(node, new CanaryReference(43)).Add(node, new CanaryValue(44)));
         Console.WriteLine("[built-in-codecs] serializer 51 ORSet<protocol type> OK");
+
+        RoundTrip(system, ORDictionary<int, ORSet<CanaryValue>>.Empty
+            .SetItem(node, 1, ORSet<CanaryValue>.Empty.Add(node, new CanaryValue(45))));
+        Console.WriteLine("[built-in-codecs] serializer 51 ORDictionary<int, ORSet<value type>> OK");
+
+        var timestamp = new DateTime(638654033123456789, DateTimeKind.Utc);
+        var register = RoundTrip(system, new LWWRegister<DateTime>(node, timestamp, 17));
+        if (register.Value.Kind != timestamp.Kind)
+            throw new InvalidOperationException("Serializer 51 did not preserve the register's DateTime.Kind.");
+        Console.WriteLine("[built-in-codecs] serializer 51 LWWRegister<DateTime> OK");
     }
 
-    private static void RoundTrip<T>(ActorSystem system, ORSet<T> value) where T : notnull
+    private static T RoundTrip<T>(ActorSystem system, T value) where T : IReplicatedData
     {
         var serialization = system.Serialization;
         var serializer = serialization.FindSerializerFor(value);
         if (serializer.Identifier != 51)
-            throw new InvalidOperationException($"Expected serializer 51 for ORSet<{typeof(T)}>, got {serializer.Identifier}.");
+            throw new InvalidOperationException($"Expected serializer 51 for {typeof(T)}, got {serializer.Identifier}.");
 
         var manifest = Serialization.Serialization.ManifestFor(serializer, value);
-        if (serialization.Deserialize(serializer.ToBinary(value), 51, manifest) is not ORSet<T> decoded || !decoded.Equals(value))
-            throw new InvalidOperationException($"Serializer 51 failed to round-trip ORSet<{typeof(T)}>.");
+        if (serialization.Deserialize(serializer.ToBinary(value), 51, manifest) is not T decoded || !decoded.Equals(value))
+            throw new InvalidOperationException($"Serializer 51 failed to round-trip {typeof(T)}.");
+
+        return decoded;
     }
 }
 
