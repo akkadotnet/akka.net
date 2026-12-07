@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Threading;
 using Akka.Actor;
 using Akka.Annotations;
 using Akka.Cluster.Tools.PublishSubscribe.Serialization;
@@ -268,13 +269,24 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     {
         private readonly IImmutableList<Bucket> _buckets;
 
+        [NonSerialized]
+        private Lazy<DeltaBuckets>? _wireBuckets;
+
         /// <summary>
         /// Buckets carrying the registry updates in this delta.
         /// </summary>
         public IImmutableList<Bucket> Buckets => _buckets;
 
         [AkkaField(1)]
-        internal DeltaBuckets WireBuckets => DeltaBuckets.Create(Buckets);
+        internal DeltaBuckets WireBuckets
+        {
+            get
+            {
+                var buckets = Volatile.Read(ref _wireBuckets) ?? LazyInitializer.EnsureInitialized(
+                    ref _wireBuckets, () => new Lazy<DeltaBuckets>(() => DeltaBuckets.Create(_buckets)));
+                return buckets.Value;
+            }
+        }
 
         internal Delta(DeltaBuckets wireBuckets) : this(wireBuckets.ToBuckets())
         {

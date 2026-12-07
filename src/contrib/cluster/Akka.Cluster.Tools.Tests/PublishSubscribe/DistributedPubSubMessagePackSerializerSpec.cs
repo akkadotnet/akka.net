@@ -66,6 +66,9 @@ public sealed class DistributedPubSubMessagePackSerializerSpec : V2PortSpec
         var thirdBucket = new Bucket(third, 23, ImmutableDictionary<string, ValueHolder>.Empty);
         var delta = new Delta(ImmutableList.Create(thirdBucket, secondBucket, firstBucket));
         var deltaBytes = serializer.ToBinary(delta);
+        var wireBuckets = delta.WireBuckets;
+        Assert.Same(wireBuckets.Owners.Entries, delta.WireBuckets.Owners.Entries);
+        Assert.Same(wireBuckets.Values, delta.WireBuckets.Values);
         var restoredDelta = (Delta)serializer.FromBinary(deltaBytes, serializer.Manifest(delta));
         restoredDelta.Buckets.Should().Equal(firstBucket, secondBucket, thirdBucket);
         serializer.ToBinary(new Delta(ImmutableList.Create(secondBucket, firstBucket, thirdBucket))).Should().Equal(deltaBytes);
