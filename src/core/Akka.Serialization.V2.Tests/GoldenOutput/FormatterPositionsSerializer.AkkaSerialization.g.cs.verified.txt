@@ -331,22 +331,15 @@ public sealed partial class FormatterPositionsSerializer
         }
         else
         {
-            var __count2 = message.AddressByCelsiusKey.Count;
-            writer.WriteMapHeader(__count2);
-            using var __canonical3 = __count2 > 1 ? new CanonicalCollectionBuffer(__count2) : null;
-            var __scratch4 = __canonical3 is null ? default : __canonical3.CreateWriter(ref writer);
-            scoped ref var __entryWriter5 = ref (__canonical3 is null ? ref writer : ref __scratch4);
-            foreach (var __kvp6 in message.AddressByCelsiusKey)
+            writer.WriteMapHeader(message.AddressByCelsiusKey.Count);
+            foreach (var __kvp2 in message.AddressByCelsiusKey)
             {
-                _akkaFormatter_FormatterGolden_Celsius.Write(ref __entryWriter5, __kvp6.Key);
-                __canonical3?.MarkKey(ref __entryWriter5);
-                if (__kvp6.Value is null)
-                    __entryWriter5.WriteNil();
+                _akkaFormatter_FormatterGolden_Celsius.Write(ref writer, __kvp2.Key);
+                if (__kvp2.Value is null)
+                    writer.WriteNil();
                 else
-                    _akkaFormatter_Akka_Actor_Address.Write(ref __entryWriter5, __kvp6.Value);
-                __canonical3?.AddEntry(ref __entryWriter5);
+                    _akkaFormatter_Akka_Actor_Address.Write(ref writer, __kvp2.Value);
             }
-            __canonical3?.WriteTo(ref writer);
         }
         if (message.ListOfNullableCelsius is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [ListOfNullableCelsius] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::FormatterGolden.Celsius?>? if null is a valid value (for example, if older data can contain null here).");
@@ -358,12 +351,12 @@ public sealed partial class FormatterPositionsSerializer
         else
         {
             writer.WriteArrayHeader(message.ListOfNullableCelsius.Count);
-            foreach (var __item7 in message.ListOfNullableCelsius)
+            foreach (var __item3 in message.ListOfNullableCelsius)
             {
-                if (__item7 is null)
+                if (__item3 is null)
                     writer.WriteNil();
                 else
-                    _akkaFormatter_FormatterGolden_Celsius.Write(ref writer, __item7.Value);
+                    _akkaFormatter_FormatterGolden_Celsius.Write(ref writer, __item3.Value);
             }
         }
         if (message.MapOfTagLists is null)
@@ -375,33 +368,26 @@ public sealed partial class FormatterPositionsSerializer
         }
         else
         {
-            var __count8 = message.MapOfTagLists.Count;
-            writer.WriteMapHeader(__count8);
-            using var __canonical9 = __count8 > 1 ? new CanonicalCollectionBuffer(__count8) : null;
-            var __scratch10 = __canonical9 is null ? default : __canonical9.CreateWriter(ref writer);
-            scoped ref var __entryWriter11 = ref (__canonical9 is null ? ref writer : ref __scratch10);
-            foreach (var __kvp12 in message.MapOfTagLists)
+            writer.WriteMapHeader(message.MapOfTagLists.Count);
+            foreach (var __kvp4 in message.MapOfTagLists)
             {
-                __entryWriter11.Write(__kvp12.Key);
-                __canonical9?.MarkKey(ref __entryWriter11);
-                if (__kvp12.Value is null)
+                writer.Write(__kvp4.Key);
+                if (__kvp4.Value is null)
                 {
-                    __entryWriter11.WriteNil();
+                    writer.WriteNil();
                 }
                 else
                 {
-                    __entryWriter11.WriteArrayHeader(__kvp12.Value.Count);
-                    foreach (var __item13 in __kvp12.Value)
+                    writer.WriteArrayHeader(__kvp4.Value.Count);
+                    foreach (var __item5 in __kvp4.Value)
                     {
-                        if (__item13 is null)
-                            __entryWriter11.WriteNil();
+                        if (__item5 is null)
+                            writer.WriteNil();
                         else
-                            _akkaFormatter_FormatterGolden_Tag.Write(ref __entryWriter11, __item13);
+                            _akkaFormatter_FormatterGolden_Tag.Write(ref writer, __item5);
                     }
                 }
-                __canonical9?.AddEntry(ref __entryWriter11);
             }
-            __canonical9?.WriteTo(ref writer);
         }
         if (message.ListOfRef is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [ListOfRef] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::Akka.Actor.IActorRef>? if null is a valid value (for example, if older data can contain null here).");
@@ -413,12 +399,12 @@ public sealed partial class FormatterPositionsSerializer
         else
         {
             writer.WriteArrayHeader(message.ListOfRef.Count);
-            foreach (var __item14 in message.ListOfRef)
+            foreach (var __item6 in message.ListOfRef)
             {
-                if (__item14 is null)
+                if (__item6 is null)
                     writer.WriteNil();
                 else
-                    _akkaFormatter_Akka_Actor_IActorRef.Write(ref writer, __item14);
+                    _akkaFormatter_Akka_Actor_IActorRef.Write(ref writer, __item6);
             }
         }
     }

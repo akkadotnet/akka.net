@@ -304,22 +304,15 @@ public sealed partial class UnionElementsSerializer
         }
         else
         {
-            var __count2 = message.ShapesByName.Count;
-            writer.WriteMapHeader(__count2);
-            using var __canonical3 = __count2 > 1 ? new CanonicalCollectionBuffer(__count2) : null;
-            var __scratch4 = __canonical3 is null ? default : __canonical3.CreateWriter(ref writer);
-            scoped ref var __entryWriter5 = ref (__canonical3 is null ? ref writer : ref __scratch4);
-            foreach (var __kvp6 in message.ShapesByName)
+            writer.WriteMapHeader(message.ShapesByName.Count);
+            foreach (var __kvp2 in message.ShapesByName)
             {
-                __entryWriter5.Write(__kvp6.Key);
-                __canonical3?.MarkKey(ref __entryWriter5);
-                if (__kvp6.Value is null)
-                    __entryWriter5.WriteNil();
+                writer.Write(__kvp2.Key);
+                if (__kvp2.Value is null)
+                    writer.WriteNil();
                 else
-                    WriteUnion_IShape(ref __entryWriter5, __kvp6.Value);
-                __canonical3?.AddEntry(ref __entryWriter5);
+                    WriteUnion_IShape(ref writer, __kvp2.Value);
             }
-            __canonical3?.WriteTo(ref writer);
         }
         if (message.AnimalGroups is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [AnimalGroups] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it System.Collections.Generic.IReadOnlyList<global::System.Collections.Generic.List<global::UnionElementsGolden.Animal>>? if null is a valid value (for example, if older data can contain null here).");
@@ -331,21 +324,21 @@ public sealed partial class UnionElementsSerializer
         else
         {
             writer.WriteArrayHeader(message.AnimalGroups.Count);
-            foreach (var __item7 in message.AnimalGroups)
+            foreach (var __item3 in message.AnimalGroups)
             {
-                if (__item7 is null)
+                if (__item3 is null)
                 {
                     writer.WriteNil();
                 }
                 else
                 {
-                    writer.WriteArrayHeader(__item7.Count);
-                    foreach (var __item8 in __item7)
+                    writer.WriteArrayHeader(__item3.Count);
+                    foreach (var __item4 in __item3)
                     {
-                        if (__item8 is null)
+                        if (__item4 is null)
                             writer.WriteNil();
                         else
-                            WriteUnion_Animal(ref writer, __item8);
+                            WriteUnion_Animal(ref writer, __item4);
                     }
                 }
             }
