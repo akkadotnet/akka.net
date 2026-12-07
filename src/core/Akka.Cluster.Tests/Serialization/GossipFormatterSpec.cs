@@ -174,7 +174,8 @@ public sealed class GossipFormatterSpec
         var original = CultureInfo.CurrentCulture;
         try
         {
-            var reference = Write(Build(1));
+            var gossip = Build(1);
+            var reference = Write(gossip);
 
             // The layout itself, byte for byte: the small logical gossip is the hand-written payload with every key in order.
             Write(Logical()).Should().Equal(Payload(AllKeys));
@@ -182,7 +183,12 @@ public sealed class GossipFormatterSpec
             // Every table and index list ascends. This names a leak of hash order that equal bytes alone cannot show.
             AssertAscending(reference);
 
-            Write(Read(reference)).Should().Equal(reference);
+            // The two tombstones for the same host and uid become one when port zero reads as absent.
+            var zeroPort = gossip.Tombstones.Keys.Single(key => key.Address.Port == 0);
+            var normalized = gossip.Copy(tombstones: gossip.Tombstones.Remove(zeroPort));
+            var restored = Read(reference);
+            restored.Tombstones.Should().BeEquivalentTo(normalized.Tombstones);
+            Write(restored).Should().Equal(Write(normalized));
 
             // The culture checks only mean something where the runtime really has culture-sensitive string ordering.
             Assert.SkipWhen(!CulturesOrderStringsDifferently(), "Culture-sensitive string comparison is not available (invariant globalization or no ICU data).");

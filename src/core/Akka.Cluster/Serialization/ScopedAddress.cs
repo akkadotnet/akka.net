@@ -14,6 +14,7 @@ namespace Akka.Cluster.Serialization;
 /// A nonempty collection is [protocol, system, entries], where entries is an array or an address-keyed map.
 /// Each address is [host, port] or [host, port, uid]. An entry in another scope appends [protocol, system].
 /// Host and port may be nil. An omitted or nil scope override leaves the collection scope in effect.
+/// A zero port reads as an absent port, as in the single-address format.
 /// </summary>
 internal readonly record struct ScopedAddress(string Protocol, string System)
 {
@@ -133,7 +134,7 @@ internal readonly record struct ScopedAddress(string Protocol, string System)
         for (var field = required + 1; field < fields; field++)
             reader.Skip();
 
-        return new Address(scope.Protocol, scope.System, host, port);
+        return new Address(scope.Protocol, scope.System, host, port == 0 ? null : port);
     }
 
     internal static void WriteUniqueAddresses(ref MessagePackWriter writer, IReadOnlyList<UniqueAddress> addresses)
