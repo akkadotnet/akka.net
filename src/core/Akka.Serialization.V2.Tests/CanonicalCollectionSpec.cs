@@ -96,6 +96,100 @@ public sealed class CanonicalCollectionSpec : AkkaSpec
         Assert.Equal(Convert.FromHexString("820192A17AA261610282A17A01A2616102"), _serializer.ToBinary(recovered));
     }
 
+    [Fact(DisplayName = "Should_MatchEncodedByteSort_When_CollectionKeysCrossEncodingBoundaries")]
+    public void Should_MatchEncodedByteSort_When_CollectionKeysCrossEncodingBoundaries()
+    {
+        var random = new Random(9170);
+        var strings = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "", "a", "a\0", "a\0\0", "abcdefg", "abcdefg\0", "abcdefg\0\0", "\uE000", "\U00010000",
+            "\uD800", "\uD801", "\uDC00", "\uFFFD", new('a', 65535), new('a', 65536)
+        };
+        int[] lengths = [1, 7, 8, 9, 30, 31, 32, 33, 254, 255, 256, 257];
+        const string alphabet = "abcz\0é€\uE000\uD800\uD801\uDC00\uFFFD";
+        foreach (var length in lengths)
+        {
+            for (var i = 0; i < 12; i++)
+            {
+                strings.Add(new string((char)('a' + i), length));
+                strings.Add(string.Create(length, random, static (chars, rng) =>
+                {
+                    for (var j = 0; j < chars.Length; j++)
+                        chars[j] = alphabet[rng.Next(alphabet.Length)];
+                }));
+            }
+        }
+
+        var stringMap = strings.OrderBy(_ => random.Next()).ToDictionary(key => key, _ => random.Next(-500, 500));
+        var signed = new HashSet<long> { long.MinValue, long.MaxValue };
+        long[] boundaries = [int.MinValue, short.MinValue, sbyte.MinValue, -32, 0, 128, 256, 65536, 4294967296];
+        foreach (var boundary in boundaries)
+        {
+            signed.Add(boundary - 1);
+            signed.Add(boundary);
+            signed.Add(boundary + 1);
+        }
+
+        var unsigned = new HashSet<ulong> { ulong.MaxValue, (ulong)long.MaxValue + 1 };
+        foreach (var value in signed.Where(value => value >= 0))
+            unsigned.Add((ulong)value);
+        Span<byte> bytes = stackalloc byte[sizeof(ulong)];
+        for (var i = 0; i < 100; i++)
+        {
+            random.NextBytes(bytes);
+            signed.Add(BitConverter.ToInt64(bytes));
+            unsigned.Add(BitConverter.ToUInt64(bytes));
+        }
+
+        var unsignedMap = unsigned.OrderBy(_ => random.Next()).ToDictionary(key => key, _ => random.Next(-500, 500));
+        var stringSet = strings.ToImmutableHashSet().Add(null!);
+        var signedSet = signed.ToImmutableHashSet();
+        WriteKey<string> writeString = static (ref MessagePackWriter writer, string key) => writer.Write(key);
+        Assert.Equal(WriteReference(stringSet, stringMap, writeString, writeString),
+            _serializer.ToBinary(new LegacyCollections(stringSet, stringMap)));
+        Assert.Equal(WriteReference(signedSet, unsignedMap,
+                static (ref MessagePackWriter writer, long key) => writer.Write(key),
+                static (ref MessagePackWriter writer, ulong key) => writer.Write(key)),
+            _serializer.ToBinary(new IntegralCollections(signedSet, unsignedMap)));
+    }
+
+    private delegate void WriteKey<T>(ref MessagePackWriter writer, T key);
+
+    private static byte[] WriteReference<TSet, TKey>(IReadOnlyCollection<TSet> set, Dictionary<TKey, int> map,
+        WriteKey<TSet> writeElement, WriteKey<TKey> writeKey) where TKey : notnull
+    {
+        static byte[] Encode<T>(T item, WriteKey<T> write)
+        {
+            var buffer = new ArrayBufferWriter<byte>();
+            var writer = new MessagePackWriter(buffer);
+            write(ref writer, item);
+            writer.Flush();
+            return buffer.WrittenSpan.ToArray();
+        }
+
+        var order = Comparer<byte[]>.Create(static (left, right) => left.AsSpan().SequenceCompareTo(right));
+        var output = new ArrayBufferWriter<byte>();
+        var writer = new MessagePackWriter(output);
+        writer.WriteMapHeader(2);
+        writer.Write(1);
+        writer.WriteArrayHeader(set.Count);
+        foreach (var element in set.Select(item => Encode(item, writeElement)).OrderBy(bytes => bytes, order))
+            writer.WriteRaw(element);
+
+        writer.Write(2);
+        writer.WriteMapHeader(map.Count);
+        var entries = map.Select(entry => (Key: Encode(entry.Key, writeKey),
+            Value: Encode(entry.Value, static (ref MessagePackWriter valueWriter, int value) => valueWriter.Write(value))));
+        foreach (var entry in entries.OrderBy(entry => entry.Key, order).ThenBy(entry => entry.Value, order))
+        {
+            writer.WriteRaw(entry.Key);
+            writer.WriteRaw(entry.Value);
+        }
+
+        writer.Flush();
+        return output.WrittenSpan.ToArray();
+    }
+
     [Fact(DisplayName = "Should_WriteCanonicalBytes_When_CollectionImplementationsAreOrdered")]
     public void Should_WriteCanonicalBytes_When_CollectionImplementationsAreOrdered()
     {
@@ -191,6 +285,11 @@ public sealed record CanonicalKey([property: AkkaField(1)] string Name);
 public sealed record LegacyCollections(
     [property: AkkaField(1)] ImmutableHashSet<string> Set,
     [property: AkkaField(2)] Dictionary<string, int> Map) : ICanonicalCollectionProtocol;
+
+[AkkaSerializable(Manifest = "integral-collections")]
+public sealed record IntegralCollections(
+    [property: AkkaField(1)] ImmutableHashSet<long> Set,
+    [property: AkkaField(2)] Dictionary<ulong, int> Map) : ICanonicalCollectionProtocol;
 
 [AkkaSerializable(Manifest = "ordered-collections")]
 public sealed record OrderedCollections(

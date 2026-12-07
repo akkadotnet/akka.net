@@ -8,6 +8,7 @@
 #nullable enable
 using System;
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.Serialization;
@@ -318,78 +319,185 @@ public abstract class AkkaSerializer : SerializerV2
     /// </summary>
     protected sealed class CanonicalCollectionBuffer : IDisposable, IComparer<CanonicalCollectionBuffer.Entry>
     {
-        private readonly AkkaPooledBufferWriter _buffer = new();
-        private readonly Entry[] _entries;
+        [ThreadStatic] private static Scratch? _cachedScratch;
+
+        private Scratch? _scratch;
         private int _count;
         private int _offset;
         private int _keyLength;
-        private bool _disposed;
 
         /// <summary>Rents storage for a collection with the given number of entries.</summary>
         public CanonicalCollectionBuffer(int count)
         {
-            _entries = ArrayPool<Entry>.Shared.Rent(count);
+            var scratch = _cachedScratch;
+            if (scratch is null)
+                scratch = new Scratch(count);
+            else
+            {
+                scratch.EnsureCapacity(count);
+                _cachedScratch = scratch.Next;
+                scratch.Next = null;
+            }
+
+            _scratch = scratch;
         }
 
+        private Scratch Storage => _scratch ?? throw new ObjectDisposedException(nameof(CanonicalCollectionBuffer));
+
         /// <summary>Clones the destination's writer settings into the scratch writer.</summary>
-        public MessagePackWriter CreateWriter(scoped ref MessagePackWriter destination) => destination.Clone(_buffer);
+        public MessagePackWriter CreateWriter(scoped ref MessagePackWriter destination) => destination.Clone(Storage.Buffer);
 
         /// <summary>Records where the dictionary key ends so values do not affect key order.</summary>
         public void MarkKey(scoped ref MessagePackWriter writer)
         {
-            writer.Flush();
-            _keyLength = _buffer.WrittenCount - _offset;
+            _keyLength = Storage.Buffer.GetWriterPosition(ref writer) - _offset;
         }
 
         /// <summary>Records the completed map entry or set element.</summary>
         public void AddEntry(scoped ref MessagePackWriter writer)
         {
-            writer.Flush();
-            var end = _buffer.WrittenCount;
+            var scratch = Storage;
+            var end = scratch.Buffer.GetWriterPosition(ref writer);
             var length = end - _offset;
-            _entries[_count++] = new Entry(_offset, length, _keyLength == 0 ? length : _keyLength);
+            var keyLength = _keyLength == 0 ? length : _keyLength;
+            var key = scratch.Buffer.BufferSpan.Slice(_offset, keyLength);
+            scratch.Entries[_count++] = new Entry(_offset, length, keyLength, ReadPrefix(key));
             _offset = end;
         }
 
         /// <summary>Copies the encoded entries to the destination in canonical order.</summary>
         public void WriteTo(scoped ref MessagePackWriter writer)
         {
-            Array.Sort(_entries, 0, _count, this);
-            var bytes = _buffer.WrittenSpan;
-            for (var i = 0; i < _count; i++)
+            var scratch = Storage;
+            var entries = scratch.Entries.AsSpan(0, _count);
+            var bytes = scratch.Buffer.BufferSpan[.._offset];
+            var ascending = true;
+            var descending = true;
+            for (var i = 1; i < entries.Length && (ascending || descending); i++)
             {
-                var entry = _entries[i];
-                writer.WriteRaw(bytes.Slice(entry.Offset, entry.Length));
+                var order = scratch.Compare(entries[i - 1], entries[i]);
+                ascending &= order <= 0;
+                descending &= order >= 0;
             }
+
+            if (ascending)
+            {
+                writer.WriteRaw(bytes);
+                return;
+            }
+
+            if (descending)
+                entries.Reverse();
+            else
+                entries.Sort(scratch.CompareEntries);
+
+            var destination = writer.GetSpan(0);
+            if (destination.Length >= bytes.Length)
+            {
+                var position = 0;
+                foreach (var entry in entries)
+                {
+                    bytes.Slice(entry.Offset, entry.Length).CopyTo(destination[position..]);
+                    position += entry.Length;
+                }
+                writer.Advance(position);
+                return;
+            }
+
+            writer.Advance(0);
+            foreach (var entry in entries)
+                writer.WriteRaw(bytes.Slice(entry.Offset, entry.Length));
         }
 
-        int IComparer<Entry>.Compare(Entry x, Entry y)
-        {
-            var bytes = _buffer.WrittenSpan;
-            var order = bytes.Slice(x.Offset, x.KeyLength).SequenceCompareTo(bytes.Slice(y.Offset, y.KeyLength));
-            // Distinct CLR keys can have identical encodings, for example with a custom formatter.
-            return order != 0
-                ? order
-                : bytes.Slice(x.Offset + x.KeyLength, x.Length - x.KeyLength)
-                    .SequenceCompareTo(bytes.Slice(y.Offset + y.KeyLength, y.Length - y.KeyLength));
-        }
+        int IComparer<Entry>.Compare(Entry x, Entry y) => Storage.Compare(x, y);
 
         /// <inheritdoc/>
         public void Dispose()
         {
-            if (_disposed)
+            var scratch = _scratch;
+            if (scratch is null)
                 return;
 
-            _disposed = true;
-            ArrayPool<Entry>.Shared.Return(_entries);
-            _buffer.Dispose();
+            _scratch = null;
+            const int maxCachedDepth = 4;
+            var depth = (_cachedScratch?.CachedDepth ?? 0) + 1;
+            if (depth <= maxCachedDepth && scratch.Entries.Length <= 256 && scratch.Buffer.BufferSpan.Length <= 16 * 1024)
+            {
+                scratch.Buffer.ResetWrittenCount();
+                scratch.CachedDepth = depth;
+                scratch.Next = _cachedScratch;
+                _cachedScratch = scratch;
+            }
+            else
+            {
+                ArrayPool<Entry>.Shared.Return(scratch.Entries);
+                scratch.Buffer.Dispose();
+            }
         }
 
-        internal readonly struct Entry(int offset, int length, int keyLength)
+        private static ulong ReadPrefix(ReadOnlySpan<byte> key)
+        {
+            if (key.Length >= sizeof(ulong))
+                return BinaryPrimitives.ReadUInt64BigEndian(key);
+
+            ulong prefix = 0;
+            foreach (var value in key)
+                prefix = (prefix << 8) | value;
+            return prefix << ((sizeof(ulong) - key.Length) * 8);
+        }
+
+        internal readonly struct Entry(int offset, int length, int keyLength, ulong prefix)
         {
             public int Offset { get; } = offset;
             public int Length { get; } = length;
             public int KeyLength { get; } = keyLength;
+            public ulong Prefix { get; } = prefix;
+        }
+
+        private sealed class Scratch
+        {
+            public Scratch(int count)
+            {
+                Entries = ArrayPool<Entry>.Shared.Rent(count);
+                CompareEntries = Compare;
+            }
+
+            public readonly AkkaPooledBufferWriter Buffer = new();
+            public readonly Comparison<Entry> CompareEntries;
+            public Entry[] Entries;
+            public Scratch? Next;
+            public int CachedDepth;
+
+            public void EnsureCapacity(int count)
+            {
+                if (Entries.Length >= count)
+                    return;
+
+                var entries = ArrayPool<Entry>.Shared.Rent(count);
+                ArrayPool<Entry>.Shared.Return(Entries);
+                Entries = entries;
+            }
+
+            public int Compare(Entry x, Entry y)
+            {
+                var order = x.Prefix.CompareTo(y.Prefix);
+                if (order != 0)
+                    return order;
+
+                // Prefixes are padded with zeros. If either key fits fully in the prefix,
+                // the shorter key sorts first. Otherwise, compare the remaining bytes.
+                var bytes = Buffer.BufferSpan;
+                order = Math.Min(x.KeyLength, y.KeyLength) <= sizeof(ulong)
+                    ? x.KeyLength.CompareTo(y.KeyLength)
+                    : bytes.Slice(x.Offset + sizeof(ulong), x.KeyLength - sizeof(ulong))
+                        .SequenceCompareTo(bytes.Slice(y.Offset + sizeof(ulong), y.KeyLength - sizeof(ulong)));
+                if (order != 0 || (x.Length == x.KeyLength && y.Length == y.KeyLength))
+                    return order;
+
+                // Distinct CLR keys can have identical encodings, for example with a custom formatter.
+                return bytes.Slice(x.Offset + x.KeyLength, x.Length - x.KeyLength)
+                    .SequenceCompareTo(bytes.Slice(y.Offset + y.KeyLength, y.Length - y.KeyLength));
+            }
         }
     }
 
@@ -406,6 +514,23 @@ public abstract class AkkaSerializer : SerializerV2
         public int WrittenCount => _written;
 
         public ReadOnlySpan<byte> WrittenSpan => new(_buffer, 0, _written);
+
+        public ReadOnlySpan<byte> BufferSpan => _buffer;
+
+        public void ResetWrittenCount() => _written = 0;
+
+        public int GetWriterPosition(scoped ref MessagePackWriter writer)
+        {
+            // MessagePack advances through our contiguous buffer before committing to the
+            // IBufferWriter. Its remaining span can report the offset without a flush.
+            var remaining = writer.GetSpan(0);
+            writer.Advance(0);
+            if (BufferSpan.Overlaps(remaining, out var position))
+                return position;
+
+            writer.Flush();
+            return WrittenCount;
+        }
 
         public void Advance(int count)
         {
