@@ -160,6 +160,30 @@ Akka.DistributedData specifies several data types, sharing the same `IReplicated
 
 Keep in mind, that most of the replicated collections add/remove methods require to provide local instance of the cluster in order to correctly track, to which replica update is originally assigned to.
 
+## Serialization V2
+
+When `akka.actor.serialization-v2 = on`, DistributedData writes CRDTs with serializer ID 51 and
+Replicator messages with ID 52. The switch defaults to off, and both legacy readers stay registered.
+Upgrade every peer before enabling V2 and keep the period with mixed write bindings short. Peers
+using different write bindings can compute different gossip digests for equal state.
+
+V2 identifies a CRDT's declared element or key type once. It uses a fixed token for `int`, `long`,
+`ulong`, `string`, `IActorRef`, and the built-in scalar CRDTs. For an application type, it uses the
+ID and type manifest of the generated serializer that owns the type. Register that serializer as
+usual. Each element is written inline. A value whose concrete type differs from the declared type
+also carries its concrete message manifest.
+
+A generated serializer can name its top-level message types, its protocol interface, accessible
+abstract bases of its messages, and interfaces declared alongside its messages. It can also name
+closed-set field types when it owns their cases. For example, `ORSet<IOrderEvent>` works when a single
+generated serializer owns `IOrderEvent` and every concrete event stored in the set. If multiple
+serializers name the same declared type, use a binding to select its owner. The protocol interface
+token is stable across renames. Other base types have generated tokens that change when the fully
+qualified type name changes.
+
+An `ORDictionary` can store a built-in scalar CRDT or a `GSet<T>`, `ORSet<T>`, or
+`LWWRegister<T>` as its value. The same rules apply to the leaf type `T`.
+
 ## Tombstones
 
 One of the issue of CRDTs, is that they accumulate history of changes (including removed elements), producing a garbage, that effectively pile up in memory. While this is still a problem, it can be limited by replicator, which is able to remove data associated with nodes, that no longer exist in the cluster. This process is known as a pruning.

@@ -44,14 +44,14 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         if (type == typeof(Flag)) return new(CrdtTypeKind.Flag);
         if (type == typeof(VersionVector)) return new(CrdtTypeKind.VersionVector);
 
-        RequireGeneratedLeaf(type);
         var owners = system.Serialization.RegisteredSerializers.OfType<AkkaSerializer>()
-            .Where(serializer => serializer.CanWriteInline && serializer.TryGetTypeManifest(type, out _)).ToArray();
+            .Where(serializer => serializer.TryGetTypeManifest(type, out _)).ToArray();
         var owner = owners.Length == 1 ? owners[0] : null;
         if (owners.Length > 1 && system.Serialization.FindSerializerV2ForType(type) is AkkaSerializer bound && owners.Contains(bound))
             owner = bound;
 
-        if (owner is not null && owner.TryGetTypeManifest(type, out var manifest))
+        if (owner is not null && owner.TryGetTypeManifest(type, out var manifest)
+            && owner.TryVisitType(manifest, LeafValidator.Instance, out _))
             return new(CrdtTypeKind.Generated, owner.Identifier, manifest) { DeclaredType = type, Serializer = owner };
 
         throw new SerializationException($"CRDT element type [{type}] requires an unambiguous generated V2 serializer.");
@@ -90,17 +90,25 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         }
     }
 
-    private static void RequireGeneratedLeaf(Type type)
+    private sealed class LeafValidator : ITypeVisitor<bool>
     {
-        if (typeof(IReplicatedData).IsAssignableFrom(type))
-            throw new SerializationException("A generated CRDT element descriptor must name a leaf type.");
+        internal static readonly LeafValidator Instance = new();
+
+        public bool Visit<T>() where T : notnull
+        {
+            // Covariance checks reference types including interfaces without an instance.
+            // A default value supplies the corresponding check for a struct.
+            if (Array.Empty<T>() is IReplicatedData[] || default(T) is IReplicatedData)
+                throw new SerializationException("A generated CRDT element descriptor must name a leaf type.");
+            return true;
+        }
     }
 
     private sealed class GeneratedLeafVisitor(ITypeVisitor<object> next) : ITypeVisitor<object>
     {
         public object Visit<T>() where T : notnull
         {
-            RequireGeneratedLeaf(typeof(T));
+            LeafValidator.Instance.Visit<T>();
             return next.Visit<T>();
         }
     }
@@ -189,21 +197,30 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
                     actor => actor is null ? null : Akka.Serialization.Serialization.SerializedActorPath(actor), StringComparer.Ordinal).ToArray();
                 break;
             default:
-                var sorted = source.Select(value => (Value: value, Bytes: buffer.Add(WriteElement(value, type)))).ToArray();
-                Array.Sort(sorted, static (left, right) => left.Bytes.Bytes.SequenceCompareTo(right.Bytes.Bytes));
+                var sorted = source.Select(value => (Value: value, Encoded: buffer.Add(WriteElement(value, type)))).ToArray();
+                Array.Sort(sorted, static (left, right) => left.Encoded.Bytes.SequenceCompareTo(right.Encoded.Bytes));
+                for (var index = 1; index < sorted.Length; index++)
+                {
+                    if (sorted[index - 1].Encoded.Bytes.SequenceEqual(sorted[index].Encoded.Bytes))
+                        throw new SerializationException("Distinct CRDT elements have the same encoding.");
+                }
+
                 return (sorted.Select(entry => entry.Value).ToArray(),
-                    new(type, sorted.Select(entry => (CrdtElementWire)entry.Bytes).ToArray()));
+                    new(type, sorted.Select(entry => (CrdtElementWire)entry.Encoded).ToArray()));
         }
 
-        return (ordered, new(type, ordered.Select(value => WriteElement(value, type)).ToArray()));
+        return (ordered, new(type, [], ordered));
     }
 
     // Canonical ordering for custom elements uses one pooled buffer for the document.
     // Deferred slices refer to offsets, so growing that buffer leaves prior entries valid.
-    private sealed class ElementBuffer : IDisposable
+    internal sealed class ElementBuffer : IDisposable
     {
         private static readonly CrdtElementFormatter Formatter = new();
         private PooledPayloadWriter? _payload;
+        private NestedSetCompression? _nestedSets;
+
+        internal NestedSetCompression NestedSets => _nestedSets ??= new NestedSetCompression();
 
         internal CrdtElementWire.Buffered Add(CrdtElementWire element)
         {
@@ -215,7 +232,11 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             return new CrdtElementWire.Buffered(payload, start, payload.WrittenCount - start);
         }
 
-        public void Dispose() => _payload?.Dispose();
+        public void Dispose()
+        {
+            _nestedSets?.Dispose();
+            _payload?.Dispose();
+        }
     }
 
     private T[] Values<T>(CrdtElementsWire values, CrdtTypeWire type, bool allowNull = false)
@@ -258,7 +279,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
     }
 
     private CrdtGSetWire WriteGSet(IGSet set, ElementBuffer buffer) => (CrdtGSetWire)WriteSetKind(nameof(WriteGSet), set, set.SetType, buffer);
-    private CrdtORSetWire ToORSet(IORSet set, ElementBuffer buffer) => (CrdtORSetWire)WriteSetKind(nameof(WriteORSet), set, set.SetType, buffer);
+    internal CrdtORSetWire ToORSet(IORSet set, ElementBuffer buffer) => (CrdtORSetWire)WriteSetKind(nameof(WriteORSet), set, set.SetType, buffer);
     private CrdtRegisterWire ToRegister(ILWWRegister register)
         => (CrdtRegisterWire)WriteSetKind(nameof(WriteRegister), register, register.RegisterType);
 

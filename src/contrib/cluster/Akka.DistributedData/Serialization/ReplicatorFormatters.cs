@@ -21,17 +21,19 @@ namespace Akka.DistributedData.Serialization;
 /// Reads the original dictionary without projecting its values into temporary wire objects.
 /// Enumeration sorts the keys to keep the wire bytes independent of the map's internal order.
 /// </summary>
-internal sealed class OrdinalEntries<T>(IImmutableDictionary<string, T> entries) : IReadOnlyDictionary<string, T>
+internal class OrdinalEntries<T>(IImmutableDictionary<string, T> entries) : IReadOnlyDictionary<string, T>
 {
-    public int Count => entries.Count;
-    public IEnumerable<string> Keys => entries.Keys;
-    public IEnumerable<T> Values => entries.Values;
-    public T this[string key] => entries[key];
-    public bool ContainsKey(string key) => entries.ContainsKey(key);
-    public bool TryGetValue(string key, out T value) => entries.TryGetValue(key, out value!);
+    internal IImmutableDictionary<string, T> Entries { get; } = entries;
+
+    public int Count => Entries.Count;
+    public IEnumerable<string> Keys => Entries.Keys;
+    public IEnumerable<T> Values => Entries.Values;
+    public T this[string key] => Entries[key];
+    public bool ContainsKey(string key) => Entries.ContainsKey(key);
+    public bool TryGetValue(string key, out T value) => Entries.TryGetValue(key, out value!);
 
     public IEnumerator<KeyValuePair<string, T>> GetEnumerator()
-        => entries.Count <= 1 ? entries.GetEnumerator() : entries.OrderBy(entry => entry.Key, StringComparer.Ordinal).GetEnumerator();
+        => Entries.Count <= 1 ? Entries.GetEnumerator() : Entries.OrderBy(entry => entry.Key, StringComparer.Ordinal).GetEnumerator();
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }

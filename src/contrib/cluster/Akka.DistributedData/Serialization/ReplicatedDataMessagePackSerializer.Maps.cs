@@ -51,7 +51,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             || matcher.Visit<IActorRef>() || matcher.Visit<GCounter>() || matcher.Visit<PNCounter>()
             || matcher.Visit<Flag>() || matcher.Visit<VersionVector>()
             || system.Serialization.RegisteredSerializers.OfType<AkkaSerializer>()
-                .Any(serializer => serializer.CanWriteInline && serializer.TryMatchTypeManifest(matcher, out _)))
+                .Any(serializer => serializer.TryMatchTypeManifest(matcher, out _)))
             return new(matcher.Kind, Element: DescribeLeaf(matcher.ElementType!));
 
         throw new SerializationException($"Unsupported CRDT dictionary value type [{type}].");
@@ -142,8 +142,11 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         {
             case ORDictionary<TKey, TValue> map:
                 var (keys, entries) = EncodeElements(map.ValueMap.Keys, keyType, buffer!);
+                // For dictionaries with many observed sets, nested compression keeps the outer
+                // compressor's window focused on compact values and the shared key prefixes.
+                var compressSets = valueType.Kind == CrdtTypeKind.ORSet && keys.Length >= 32;
                 return new CrdtDictionaryWire(WriteORSet(map.KeySet, keyType, buffer!), entries, valueType,
-                    keys.Select(key => WriteMapValue(map.ValueMap[key], valueType, false, buffer!)).ToArray());
+                    keys.Select(key => WriteMapValue(map.ValueMap[key], valueType, false, buffer!, compressSets)).ToArray());
             case CrdtDictionaryWire map:
                 return new ORDictionary<TKey, TValue>(ReadORSet<TKey>(map.KeySet, keyType),
                     Pairs<TKey, TValue, CrdtElementWire>(map.EntryKeys, keyType, map.Values,
@@ -242,23 +245,39 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         return builder.ToImmutable();
     }
 
-    private CrdtElementWire WriteMapValue(IReplicatedData value, CrdtTypeWire type, bool allowDelta, ElementBuffer buffer)
+    private CrdtElementWire WriteMapValue(IReplicatedData value, CrdtTypeWire type, bool allowDelta, ElementBuffer buffer, bool compressSet = false)
     {
         var manifest = Manifest(value);
         RequireMapValueManifest(type, manifest, allowDelta);
-        return new CrdtElementWire.Inline(_codec, manifest, ToWire(value, buffer));
+        var wire = ToWire(value, buffer);
+        return compressSet && wire is CrdtORSetWire set
+            ? new CrdtElementWire.DeflatedSet(_codec, set, buffer.NestedSets)
+            : new CrdtElementWire.Inline(_codec, manifest, wire);
     }
 
     private IReplicatedData ReadMapValue(CrdtElementWire value, CrdtTypeWire type, bool allowDelta)
     {
         var reader = new MessagePackReader(((CrdtElementWire.Encoded)value).Bytes);
+        if (reader.NextMessagePackType == MessagePackType.Binary)
+        {
+            if (allowDelta || type.Kind != CrdtTypeKind.ORSet || reader.ReadBytes() is not { } compressed)
+                throw new SerializationException("Only full ORSet dictionary values can use nested compression.");
+
+            return DDataMessagePackCompression.DeserializeDeflate(_codec, compressed, "C", wire => ReadMapValue(wire, type));
+        }
+
         if (reader.ReadArrayHeader() != 2)
             throw new SerializationException("Invalid inline CRDT dictionary value.");
         var manifest = reader.ReadString();
         RequireMapValueManifest(type, manifest, allowDelta);
-        var wire = _codec.Deserialize(reader.ReadRaw(), manifest!);
+        var inline = _codec.Deserialize(reader.ReadRaw(), manifest!);
         if (!reader.End)
             throw new SerializationException("Unexpected data after inline CRDT dictionary value.");
+        return ReadMapValue(inline, type);
+    }
+
+    private IReplicatedData ReadMapValue(object wire, CrdtTypeWire type)
+    {
         switch (wire)
         {
             case CrdtGSetWire set: RequireType(set.Elements.Type, type.Element!); break;

@@ -7,7 +7,6 @@ using System;
 using System.Buffers;
 using Akka.Actor;
 using Akka.Cluster;
-using Akka.Cluster.Serialization;
 using Akka.DistributedData.Internal;
 using Akka.Serialization;
 using Akka.Serialization.V2;
@@ -20,6 +19,9 @@ internal interface IReplicatedDataWireMessage
 
 [AkkaSerializer<IReplicatedDataWireMessage>("akka-replicated-data-v2", ReplicatedDataMessagePackSerializer.SerializerIdentifier)]
 [AkkaSerializerIncludes<DeletedData>(Manifest = "A")]
+[AkkaSerializerIncludes<CrdtGSetWire>(Manifest = "B")]
+[AkkaSerializerIncludes<CrdtORSetWire>(Manifest = "C")]
+[AkkaSerializerIncludes<CrdtORSetGroupWire>(Manifest = "Cg")]
 [AkkaSerializerIncludes<Flag>(Manifest = "D")]
 [AkkaSerializerIncludes<GCounter>(Manifest = "F")]
 [AkkaSerializerIncludes<PNCounter>(Manifest = "G")]
@@ -27,25 +29,23 @@ internal interface IReplicatedDataWireMessage
 [AkkaSerializerFormatter<CrdtTypeWire, CrdtTypeFormatter>]
 [AkkaSerializerFormatter<CrdtElementsWire, CrdtElementsFormatter>]
 [AkkaSerializerFormatter<CrdtElementWire, CrdtElementFormatter>]
+[AkkaSerializerFormatter<CrdtGSetWire, CrdtGSetFormatter>]
+[AkkaSerializerFormatter<CrdtORSetWire, CrdtORSetFormatter>]
+[AkkaSerializerFormatter<CrdtORSetGroupWire, CrdtORSetGroupFormatter>]
 [AkkaSerializerFormatter<DeletedData, DeletedDataFormatter>]
 [AkkaSerializerFormatter<Flag, FlagFormatter>]
 [AkkaSerializerFormatter<GCounter, GCounterFormatter>]
 [AkkaSerializerFormatter<PNCounter, PNCounterFormatter>]
-[AkkaSerializerFormatter<UniqueAddress, UniqueAddressFormatter>]
+[AkkaSerializerFormatter<UniqueAddress, DDataUniqueAddressFormatter>]
 [AkkaSerializerFormatter<VersionVector, VersionVectorFormatter>]
 internal sealed partial class ReplicatedDataMessagePackCodec : AkkaSerializer
 {
     public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
 }
 
-[AkkaSerializable(Manifest = "B")]
-internal sealed record CrdtGSetWire([property: AkkaField(1)] CrdtElementsWire Elements) : IReplicatedDataWireMessage;
+internal sealed record CrdtGSetWire(CrdtElementsWire Elements);
 
-[AkkaSerializable(Manifest = "C")]
-internal sealed record CrdtORSetWire(
-    [property: AkkaField(1)] CrdtElementsWire Elements,
-    [property: AkkaField(2)] VersionVector Vector,
-    [property: AkkaField(3)] VersionVector[] Dots) : IReplicatedDataWireMessage;
+internal sealed record CrdtORSetWire(CrdtElementsWire Elements, VersionVector Vector, VersionVector[] Dots);
 
 [AkkaSerializable(Manifest = "E")]
 internal sealed record CrdtRegisterWire(
@@ -88,10 +88,7 @@ internal sealed record CrdtORSetAddWire([property: AkkaField(1)] CrdtORSetWire S
 internal sealed record CrdtORSetRemoveWire([property: AkkaField(1)] CrdtORSetWire State) : IReplicatedDataWireMessage;
 [AkkaSerializable(Manifest = "Cf")]
 internal sealed record CrdtORSetFullWire([property: AkkaField(1)] CrdtORSetWire State) : IReplicatedDataWireMessage;
-[AkkaSerializable(Manifest = "Cg")]
-internal sealed record CrdtORSetGroupWire(
-    [property: AkkaField(1)] CrdtTypeWire Type,
-    [property: AkkaField(2)] CrdtORSetOperationWire[] Operations) : IReplicatedDataWireMessage;
+internal sealed record CrdtORSetGroupWire(CrdtTypeWire Type, CrdtORSetOperationWire[] Operations);
 
 [AkkaSerializable(Manifest = "Ha")]
 internal sealed record CrdtDictionaryPutWire([property: AkkaField(1)] CrdtMapOperationsWire Operations) : IReplicatedDataWireMessage;
@@ -168,23 +165,22 @@ internal sealed record CrdtTypeWire(CrdtTypeKind Kind, int SerializerId = 0, str
     public override int GetHashCode() => (Kind, SerializerId, Manifest, Element).GetHashCode();
 }
 
-internal sealed record CrdtElementsWire(CrdtTypeWire Type, CrdtElementWire[] Elements);
+internal sealed record CrdtElementsWire(CrdtTypeWire Type, CrdtElementWire[] Elements, Array? PrimitiveValues = null);
 
 internal abstract record CrdtElementWire
 {
     internal sealed record Encoded(ReadOnlySequence<byte> Bytes) : CrdtElementWire;
     internal sealed record Scalar(object? Value) : CrdtElementWire;
     internal sealed record Inline(AkkaSerializer Serializer, string? Manifest, object Value) : CrdtElementWire;
+    internal sealed record DeflatedSet(ReplicatedDataMessagePackCodec Codec, CrdtORSetWire Set, NestedSetCompression Compression)
+        : CrdtElementWire;
     internal sealed record Buffered(PooledPayloadWriter Buffer, int Offset, int Length) : CrdtElementWire
     {
         internal ReadOnlySpan<byte> Bytes => Buffer.WrittenMemory.Span.Slice(Offset, Length);
     }
 }
 
-[AkkaSerializable]
-internal sealed record CrdtORSetOperationWire(
-    [property: AkkaField(1)] int Operation,
-    [property: AkkaField(2)] CrdtORSetWire State);
+internal sealed record CrdtORSetOperationWire(int Operation, CrdtORSetWire State);
 
 [AkkaSerializable]
 internal sealed record CrdtMapOperationsWire(

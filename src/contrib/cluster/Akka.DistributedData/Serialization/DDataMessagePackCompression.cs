@@ -18,33 +18,75 @@ internal static class DDataMessagePackCompression
     {
         using var payload = new PooledPayloadWriter();
         codec.Serialize(value, payload);
-        using var output = new BufferWriterStream(writer);
-        using (var gzip = new GZipStream(output, CompressionMode.Compress, leaveOpen: true))
+        // A gzip header and trailer alone use 18 bytes. Small empty CRDT documents
+        // can be emitted as MessagePack directly.
+        if (payload.WrittenCount <= 24)
         {
-            var bytes = GetArray(payload.WrittenMemory);
-            gzip.Write(bytes.Array!, bytes.Offset, bytes.Count);
+            writer.Write(payload.WrittenMemory.Span);
+            return payload.WrittenCount;
         }
 
+        using var output = new BufferWriterStream(writer);
+        using (var gzip = new GZipStream(output, CompressionMode.Compress, leaveOpen: true))
+            Write(gzip, payload.WrittenMemory);
         return output.WrittenCount;
     }
 
     internal static object Deserialize(SerializerV2 codec, ReadOnlySequence<byte> bytes, string manifest)
+        => Deserialize(codec, bytes, manifest, static value => value);
+
+    // Complete the conversion before returning the inflate buffer. CRDT wire types borrow
+    // MessagePack slices from that buffer until the typed state has been reconstructed.
+    internal static T Deserialize<T>(SerializerV2 codec, ReadOnlySequence<byte> bytes, string manifest, Func<object, T> materialize)
     {
-        using Stream input = bytes.IsSingleSegment && MemoryMarshal.TryGetArray(bytes.First, out var segment)
+        var prefix = new SequenceReader<byte>(bytes);
+        // All compressed families start with a MessagePack map or array in their raw form.
+        if (!prefix.TryPeek(out var first) || first != 0x1f)
+            return materialize(codec.Deserialize(bytes, manifest));
+
+        using var input = Open(bytes);
+        using var gzip = new GZipStream(input, CompressionMode.Decompress);
+        return DeserializeCompressed(codec, manifest, gzip, materialize);
+    }
+
+    internal static void WriteDeflate(ReadOnlyMemory<byte> payload, IBufferWriter<byte> writer)
+    {
+        using var output = new BufferWriterStream(writer);
+        using var deflate = new DeflateStream(output, CompressionLevel.Fastest, leaveOpen: true);
+        Write(deflate, payload);
+    }
+
+    internal static T DeserializeDeflate<T>(SerializerV2 codec, ReadOnlySequence<byte> bytes, string manifest, Func<object, T> materialize)
+    {
+        using var input = Open(bytes);
+        using var deflate = new DeflateStream(input, CompressionMode.Decompress);
+        return DeserializeCompressed(codec, manifest, deflate, materialize);
+    }
+
+    private static void Write(Stream stream, ReadOnlyMemory<byte> payload)
+    {
+        var bytes = GetArray(payload);
+        stream.Write(bytes.Array!, bytes.Offset, bytes.Count);
+    }
+
+    private static Stream Open(ReadOnlySequence<byte> bytes)
+        => bytes.IsSingleSegment && MemoryMarshal.TryGetArray(bytes.First, out var segment)
             ? new MemoryStream(segment.Array!, segment.Offset, segment.Count, writable: false)
             : new SequenceStream(bytes);
-        using var gzip = new GZipStream(input, CompressionMode.Decompress);
+
+    private static T DeserializeCompressed<T>(SerializerV2 codec, string manifest, Stream compressed, Func<object, T> materialize)
+    {
         using var output = new PooledPayloadWriter(initialCapacityHint: 4096);
         while (true)
         {
 #if NETSTANDARD2_0
             var space = GetArray(output.GetMemory(1));
-            var read = gzip.Read(space.Array!, space.Offset, space.Count);
+            var read = compressed.Read(space.Array!, space.Offset, space.Count);
 #else
-            var read = gzip.Read(output.GetSpan(1));
+            var read = compressed.Read(output.GetSpan(1));
 #endif
             if (read == 0)
-                return codec.Deserialize(new ReadOnlySequence<byte>(output.WrittenMemory), manifest);
+                return materialize(codec.Deserialize(new ReadOnlySequence<byte>(output.WrittenMemory), manifest));
             output.Advance(read);
         }
     }

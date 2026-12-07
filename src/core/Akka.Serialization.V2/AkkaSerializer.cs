@@ -93,13 +93,8 @@ public abstract class AkkaSerializer : SerializerV2
         return false;
     }
 
-    internal bool CanWriteInline => WritesInlinePayload;
-
     internal void WriteInline(object value, ref MessagePackWriter writer)
     {
-        if (!WritesInlinePayload)
-            throw new SerializationException($"Serializer [{Identifier}] has no inline MessagePack codec.");
-
         EnterEnvelopePayload();
         try
         {
@@ -152,14 +147,16 @@ public abstract class AkkaSerializer : SerializerV2
     }
 
     protected void WriteEnvelopePayload(ref MessagePackWriter writer, object? payload)
+        => WriteEnvelopePayload(ref writer, payload, payload is null ? null : system.Serialization.FindSerializerFor(payload));
+
+    internal static void WriteEnvelopePayload(ref MessagePackWriter writer, object? payload, Serializer? serializer)
     {
-        if (payload is null)
+        if (payload is null || serializer is null)
         {
             writer.WriteNil();
             return;
         }
 
-        var serializer = system.Serialization.FindSerializerFor(payload);
         var manifest = Serialization.ManifestFor(serializer, payload);
 
         if (serializer is AkkaSerializer { WritesInlinePayload: true } akkaSerializer)
@@ -172,15 +169,7 @@ public abstract class AkkaSerializer : SerializerV2
             writer.Write(2);
             writer.Write(manifest);
             writer.Write(4);
-            EnterEnvelopePayload();
-            try
-            {
-                akkaSerializer.SerializeMessagePack(payload, ref writer);
-            }
-            finally
-            {
-                ExitEnvelopePayload();
-            }
+            akkaSerializer.WriteInline(payload, ref writer);
         }
         else if (serializer is SerializerV2 serializerV2)
         {
@@ -221,7 +210,9 @@ public abstract class AkkaSerializer : SerializerV2
         }
     }
 
-    protected object? ReadEnvelopePayload(ref MessagePackReader reader)
+    protected object? ReadEnvelopePayload(ref MessagePackReader reader) => ReadEnvelopePayload(system, ref reader);
+
+    internal static object? ReadEnvelopePayload(ExtendedActorSystem system, ref MessagePackReader reader)
     {
         if (reader.TryReadNil())
             return null;

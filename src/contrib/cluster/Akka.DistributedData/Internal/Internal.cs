@@ -786,11 +786,10 @@ namespace Akka.DistributedData.Internal
         private readonly IImmutableDictionary<string, DataEnvelope> _updatedData;
 
         [AkkaField(1)]
-        internal IReadOnlyDictionary<string, DataEnvelope> WireUpdatedData => new OrdinalEntries<DataEnvelope>(UpdatedData);
+        internal GossipEntries WireUpdatedData => new(UpdatedData);
 
-        internal Gossip(IReadOnlyDictionary<string, DataEnvelope> wireUpdatedData, bool sendBack,
-            long? toSystemUid, long? fromSystemUid)
-            : this(wireUpdatedData.ToImmutableDictionary(), sendBack, toSystemUid, fromSystemUid)
+        internal Gossip(GossipEntries wireUpdatedData, bool sendBack, long? toSystemUid, long? fromSystemUid)
+            : this(wireUpdatedData.Entries, sendBack, toSystemUid, fromSystemUid)
         {
         }
 

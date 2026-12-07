@@ -325,7 +325,7 @@ public sealed partial class AkkaSerializerGenerator
                 if (isFormatterBacked)
                 {
                     var targetTypeKey = TypeKey.FromSymbol(target!);
-                    schemasBuilder.Add(CreateFormatterBackedMessage(target!, targetTypeKey, manifest, backingFormatter!, knownTypes));
+                    schemasBuilder.Add(CreateFormatterBackedMessage(target!, targetTypeKey, manifest, backingFormatter!, knownTypes, compilation));
                     registrationsBuilder.Add(new ClosedGenericRegistrationInfo(targetTypeKey, manifest, allowEmpty: true, manifestPrefix: manifestPrefix, misplacedManifest: misplacedManifest));
                 }
                 else if (!isValidTarget)
@@ -402,7 +402,7 @@ public sealed partial class AkkaSerializerGenerator
     /// delegate Write/Read/SizeOf to it.
     /// </summary>
     private static MessageInfo CreateFormatterBackedMessage(
-        INamedTypeSymbol target, TypeKey key, string manifest, FormatterInfo formatter, KnownTypes knownTypes)
+        INamedTypeSymbol target, TypeKey key, string manifest, FormatterInfo formatter, KnownTypes knownTypes, Compilation compilation)
     {
         return new MessageInfo(
             target.Name,
@@ -421,7 +421,8 @@ public sealed partial class AkkaSerializerGenerator
             foreignAssemblyName: GetForeignAssemblyName(target, knownTypes),
             baseTypeNames: GetBaseTypeNames(target),
             inaccessibleReason: DescribeInaccessibleDeclaration(target),
-            backingFormatter: formatter);
+            backingFormatter: formatter,
+            witnessBaseTypes: GetWitnessBaseTypes(target, compilation));
     }
 
     private static string? ReadStringNamedArgument(AttributeData attribute, string name)

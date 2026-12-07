@@ -3,6 +3,7 @@
 // -----------------------------------------------------------------------
 
 #nullable enable
+using System;
 using System.Runtime.Serialization;
 using Akka.Actor;
 using Akka.Serialization;
@@ -36,6 +37,9 @@ internal sealed class CrdtElementFormatter : IAkkaMessagePackFormatter<CrdtEleme
                 break;
             case CrdtElementWire.Scalar scalar:
                 WriteScalar(ref writer, scalar.Value);
+                break;
+            case CrdtElementWire.DeflatedSet nested:
+                nested.Compression.Write(ref writer, nested.Codec, nested.Set);
                 break;
         }
     }
@@ -86,14 +90,52 @@ internal sealed class CrdtElementsFormatter : IAkkaMessagePackFormatter<CrdtElem
     {
         writer.WriteArrayHeader(2);
         Types.Write(ref writer, value.Type);
-        WriteElements(ref writer, value.Elements);
+        WriteElements(ref writer, value);
     }
 
-    internal static void WriteElements(ref MessagePackWriter writer, CrdtElementWire[] elements)
+    internal static void WriteElements(ref MessagePackWriter writer, CrdtElementsWire value)
     {
-        writer.WriteArrayHeader(elements.Length);
-        foreach (var element in elements)
-            Elements.Write(ref writer, element);
+        if (value.PrimitiveValues is not { } primitives)
+        {
+            writer.WriteArrayHeader(value.Elements.Length);
+            foreach (var element in value.Elements)
+                Elements.Write(ref writer, element);
+            return;
+        }
+
+        // The writer already has ordered native values. Emit them without boxing numeric
+        // elements or allocating a wire object for each key or string.
+        writer.WriteArrayHeader(primitives.Length);
+        switch (primitives)
+        {
+            case int[] ints:
+                foreach (var item in ints)
+                    writer.Write(item);
+                break;
+            case long[] longs:
+                foreach (var item in longs)
+                    writer.Write(item);
+                break;
+            case ulong[] unsigned:
+                foreach (var item in unsigned)
+                    writer.Write(item);
+                break;
+            case string[] strings:
+                foreach (var item in strings)
+                    writer.Write(item);
+                break;
+            case IActorRef?[] refs:
+                foreach (var item in refs)
+                {
+                    if (item is null)
+                        writer.WriteNil();
+                    else
+                        writer.Write(Akka.Serialization.Serialization.SerializedActorPath(item));
+                }
+                break;
+            default:
+                throw new SerializationException("Unsupported primitive CRDT collection.");
+        }
     }
 
     public CrdtElementsWire Read(ref MessagePackReader reader)
@@ -106,6 +148,7 @@ internal sealed class CrdtElementsFormatter : IAkkaMessagePackFormatter<CrdtElem
     internal static CrdtElementWire[] ReadElements(ref MessagePackReader reader)
     {
         var count = reader.ReadArrayHeader();
+        CrdtORSetFormatter.RequireAvailable(ref reader, count, 1);
         var elements = new CrdtElementWire[count];
         for (var index = 0; index < count; index++)
             elements[index] = Elements.Read(ref reader);
@@ -113,4 +156,30 @@ internal sealed class CrdtElementsFormatter : IAkkaMessagePackFormatter<CrdtElem
     }
 
     public int SizeOf(CrdtElementsWire value) => SerializerV2.UnknownSize;
+}
+
+/// <summary>
+/// Reuses both buffers for every nested observed set in a large dictionary. The enclosing
+/// dictionary already has a gzip frame, so the nested values only need raw deflate blocks.
+/// </summary>
+internal sealed class NestedSetCompression : IDisposable
+{
+    private readonly PooledPayloadWriter _raw = new();
+    private readonly PooledPayloadWriter _compressed = new();
+
+    internal void Write(ref MessagePackWriter writer, ReplicatedDataMessagePackCodec codec, CrdtORSetWire set)
+    {
+        _raw.Reset();
+        _compressed.Reset();
+        codec.Serialize(set, _raw);
+        DDataMessagePackCompression.WriteDeflate(_raw.WrittenMemory, _compressed);
+        writer.WriteBinHeader(_compressed.WrittenCount);
+        writer.WriteRaw(_compressed.WrittenSpan);
+    }
+
+    public void Dispose()
+    {
+        _compressed.Dispose();
+        _raw.Dispose();
+    }
 }

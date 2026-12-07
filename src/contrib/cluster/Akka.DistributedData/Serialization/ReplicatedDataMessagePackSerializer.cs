@@ -9,6 +9,7 @@ using System.Runtime.Serialization;
 using Akka.Actor;
 using Akka.DistributedData.Internal;
 using Akka.Serialization;
+using MessagePack;
 
 namespace Akka.DistributedData.Serialization;
 
@@ -90,12 +91,20 @@ internal sealed partial class ReplicatedDataMessagePackSerializer : SerializerV2
     }
 
     public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
+        => Compressed(manifest)
+            ? DDataMessagePackCompression.Deserialize(_codec, bytes, manifest, FromWire)
+            : ReadInlineState(bytes, manifest);
+
+    internal void WriteInlineState(ref MessagePackWriter writer, IReplicatedData data)
     {
-        var wire = Compressed(manifest)
-            ? DDataMessagePackCompression.Deserialize(_codec, bytes, manifest)
-            : _codec.Deserialize(bytes, manifest);
-        return FromWire(wire);
+        using var buffer = new ElementBuffer();
+        _codec.WriteInline(ToWire(data, buffer), ref writer);
     }
+
+    internal object ReadInlineState(ReadOnlySequence<byte> bytes, string manifest)
+        => FromWire(_codec.Deserialize(bytes, manifest));
+
+    internal object ReadInlineSet(CrdtORSetWire wire) => ReadSetKind(nameof(ReadORSet), wire, wire.Elements.Type);
 
     private static bool Compressed(string manifest) => manifest is "C" or "H" or "I" or "J" or "K";
 

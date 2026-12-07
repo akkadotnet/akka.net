@@ -19,7 +19,13 @@ internal sealed class CrdtTypeFormatter : IAkkaMessagePackFormatter<CrdtTypeWire
 
     public void Write(ref MessagePackWriter writer, CrdtTypeWire value)
     {
-        writer.WriteArrayHeader(value.Kind == CrdtTypeKind.Generated ? 3 : value.Element is null ? 1 : 2);
+        if (value.Kind != CrdtTypeKind.Generated && value.Element is null)
+        {
+            writer.Write((int)value.Kind);
+            return;
+        }
+
+        writer.WriteArrayHeader(value.Kind == CrdtTypeKind.Generated ? 3 : 2);
         writer.Write((int)value.Kind);
         if (value.Kind == CrdtTypeKind.Generated)
         {
@@ -53,8 +59,16 @@ internal sealed class CrdtTypeFormatter : IAkkaMessagePackFormatter<CrdtTypeWire
         if (depth > MaxDepth)
             throw new SerializationException($"CRDT type descriptor exceeds maximum depth {MaxDepth}.");
 
+        if (reader.NextMessagePackType == MessagePackType.Integer)
+        {
+            var scalar = (CrdtTypeKind)reader.ReadInt32();
+            if (scalar is >= CrdtTypeKind.Int32 and <= CrdtTypeKind.VersionVector and not CrdtTypeKind.Generated)
+                return new CrdtTypeWire(scalar);
+            throw new SerializationException($"Invalid CRDT type descriptor for kind [{scalar}].");
+        }
+
         var count = reader.ReadArrayHeader();
-        if (count is < 1 or > 3)
+        if (count is < 2 or > 3)
             throw new SerializationException("Invalid CRDT type descriptor length.");
 
         var kind = (CrdtTypeKind)reader.ReadInt32();
@@ -66,7 +80,6 @@ internal sealed class CrdtTypeFormatter : IAkkaMessagePackFormatter<CrdtTypeWire
                     : throw new SerializationException("A generated CRDT type descriptor requires a manifest.")),
             (CrdtTypeKind.ORSet or CrdtTypeKind.LWWRegister or CrdtTypeKind.GSet, 2) =>
                 new CrdtTypeWire(kind, Element: Read(ref reader, depth + 1)),
-            (>= CrdtTypeKind.Int32 and <= CrdtTypeKind.VersionVector and not CrdtTypeKind.Generated, 1) => new CrdtTypeWire(kind),
             _ => throw new SerializationException($"Invalid CRDT type descriptor for kind [{kind}].")
         };
     }
