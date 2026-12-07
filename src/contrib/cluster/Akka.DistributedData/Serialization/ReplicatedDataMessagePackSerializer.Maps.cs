@@ -106,8 +106,11 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         if (!valid)
             throw new SerializationException($"Invalid CRDT value descriptor [{valueType.Kind}] for dictionary [{kind}].");
 
-        if (valueType.Kind == CrdtTypeKind.Generated && valueType.Serializer is null)
-            valueType = valueType with { Serializer = ElementSerializer(valueType) };
+        if (buffer is null)
+        {
+            keyType = ResolveElementSerializer(keyType);
+            valueType = ResolveDescriptorSerializers(valueType);
+        }
 
         return VisitLeaf(keyType, new MapKeyVisitor(this, kind, message, keyType, valueType, buffer));
     }

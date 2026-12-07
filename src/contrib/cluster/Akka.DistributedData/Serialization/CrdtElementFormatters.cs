@@ -162,17 +162,9 @@ internal sealed class CrdtElementsFormatter : IAkkaMessagePackFormatter<CrdtElem
                     writer.Write(item);
                 break;
             case CrdtTypeKind.String:
-                foreach (var item in (string[])primitives)
-                    writer.Write(item);
-                break;
             case CrdtTypeKind.ActorRef:
-                foreach (var item in (IActorRef?[])primitives)
-                {
-                    if (item is null)
-                        writer.WriteNil();
-                    else
-                        writer.Write(Akka.Serialization.Serialization.SerializedActorPath(item));
-                }
+                foreach (var item in (string?[])primitives)
+                    writer.Write(item);
                 break;
             default:
                 throw new SerializationException("Unsupported primitive CRDT collection.");
@@ -183,17 +175,36 @@ internal sealed class CrdtElementsFormatter : IAkkaMessagePackFormatter<CrdtElem
     {
         if (reader.ReadArrayHeader() != 2)
             throw new SerializationException("A CRDT element list requires a descriptor and elements.");
-        return new CrdtElementsWire(Types.Read(ref reader), ReadElements(ref reader));
+        return ReadElements(ref reader, Types.Read(ref reader));
     }
 
-    internal static CrdtElementWire[] ReadElements(ref MessagePackReader reader)
+    internal static CrdtElementsWire ReadElements(ref MessagePackReader reader, CrdtTypeWire type)
     {
         var count = reader.ReadArrayHeader();
         CrdtORSetFormatter.RequireAvailable(ref reader, count, 1);
-        var elements = new CrdtElementWire[count];
-        for (var index = 0; index < count; index++)
-            elements[index] = Elements.Read(ref reader);
-        return elements;
+        switch (type.Kind)
+        {
+            case CrdtTypeKind.Int32:
+                var ints = new int[count];
+                for (var index = 0; index < count; index++)
+                    ints[index] = reader.ReadInt32();
+                return new CrdtElementsWire(type, [], ints);
+            case CrdtTypeKind.Int64:
+                var longs = new long[count];
+                for (var index = 0; index < count; index++)
+                    longs[index] = reader.ReadInt64();
+                return new CrdtElementsWire(type, [], longs);
+            case CrdtTypeKind.UInt64:
+                var ulongs = new ulong[count];
+                for (var index = 0; index < count; index++)
+                    ulongs[index] = reader.ReadUInt64();
+                return new CrdtElementsWire(type, [], ulongs);
+            default:
+                var elements = new CrdtElementWire[count];
+                for (var index = 0; index < count; index++)
+                    elements[index] = Elements.Read(ref reader);
+                return new CrdtElementsWire(type, elements);
+        }
     }
 
     public int SizeOf(CrdtElementsWire value) => SerializerV2.UnknownSize;

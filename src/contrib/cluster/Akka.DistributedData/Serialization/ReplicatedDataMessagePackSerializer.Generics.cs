@@ -125,6 +125,21 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             ?? throw new SerializationException($"CRDT element serializer ID [{type.SerializerId}] has no generated V2 type witnesses.");
     }
 
+    private CrdtTypeWire ResolveElementSerializer(CrdtTypeWire type)
+        => type.Kind == CrdtTypeKind.Generated && type.Serializer is null
+            ? type with { Serializer = ElementSerializer(type) }
+            : type;
+
+    private CrdtTypeWire ResolveDescriptorSerializers(CrdtTypeWire type)
+    {
+        var resolved = ResolveElementSerializer(type);
+        var element = type.Element is { } child ? ResolveDescriptorSerializers(child) : null;
+        var key = type.Key is { } nestedKey ? ResolveElementSerializer(nestedKey) : null;
+        return ReferenceEquals(type.Element, element) && ReferenceEquals(type.Key, key)
+            ? resolved
+            : resolved with { Element = element, Key = key };
+    }
+
     // Only these built-in types and the exact compile-time types in an installed
     // generated serializer's dispatch switch can reach a DData visitor.
     private TResult VisitLeaf<TResult>(CrdtTypeWire type, ITypeVisitor<TResult> visitor)
@@ -268,9 +283,11 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
                 ordered = (T[])(object)((IEnumerable<string>)(object)source).OrderBy(value => value, StringComparer.Ordinal).ToArray();
                 break;
             case CrdtTypeKind.ActorRef:
-                ordered = (T[])(object)((IEnumerable<IActorRef?>)(object)source).OrderBy(
-                    actor => actor is null ? null : Akka.Serialization.Serialization.SerializedActorPath(actor), StringComparer.Ordinal).ToArray();
-                break;
+                var actors = ((IEnumerable<IActorRef?>)(object)source).Select(actor =>
+                    (Actor: actor, Path: actor is null ? null : Akka.Serialization.Serialization.SerializedActorPath(actor)))
+                    .OrderBy(entry => entry.Path, StringComparer.Ordinal).ToArray();
+                return ((T[])(object)actors.Select(entry => entry.Actor).ToArray(),
+                    new(type, [], actors.Select(entry => entry.Path).ToArray()));
             default:
                 var sorted = source.Select(value => (Value: value, Encoded: buffer.Add(WriteElement(value, type)))).ToArray();
                 Array.Sort(sorted, static (left, right) => left.Encoded.Bytes.SequenceCompareTo(right.Encoded.Bytes));
@@ -317,6 +334,9 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
     private T[] Values<T>(CrdtElementsWire values, CrdtTypeWire type, bool allowNull = false)
     {
         RequireType(values.Type, type);
+        if (values.PrimitiveValues is T[] primitiveValues)
+            return primitiveValues;
+
         var elements = new T[values.Elements.Length];
         for (var index = 0; index < elements.Length; index++)
             elements[index] = ReadElement<T>(values.Elements[index], type, allowNull);
@@ -345,7 +365,10 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
     }
 
     private object ReadSetKind(string operation, object wire, CrdtTypeWire type)
-        => VisitLeaf(type, new SetVisitor(this, type, operation, wire));
+    {
+        var resolved = ResolveElementSerializer(type);
+        return VisitLeaf(resolved, new SetVisitor(this, resolved, operation, wire));
+    }
 
     private object WriteSetKind(string operation, object value, Type elementType, ElementBuffer? buffer = null)
     {

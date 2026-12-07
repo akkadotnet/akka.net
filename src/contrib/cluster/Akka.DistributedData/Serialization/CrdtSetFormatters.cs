@@ -67,16 +67,16 @@ internal sealed class CrdtORSetFormatter : IAkkaMessagePackFormatter<CrdtORSetWi
     internal static CrdtORSetWire ReadState(ref MessagePackReader reader, CrdtTypeWire type, UniqueAddress[] nodes)
     {
         var vector = ReadVector(ref reader, nodes);
-        var elements = CrdtElementsFormatter.ReadElements(ref reader);
+        var elements = CrdtElementsFormatter.ReadElements(ref reader, type);
         var count = reader.ReadArrayHeader();
-        if (count != elements.Length)
+        if (count != elements.Count)
             throw new SerializationException("Replicated-data elements and causal dots must have equal counts.");
         RequireAvailable(ref reader, count, 1);
         var dots = new VersionVector[count];
         for (var index = 0; index < count; index++)
             dots[index] = ReadVector(ref reader, nodes);
 
-        return new CrdtORSetWire(new CrdtElementsWire(type, elements), vector, dots);
+        return new CrdtORSetWire(elements, vector, dots);
     }
 
     // The node table contains both the state vector's nodes and the nodes in element dots.

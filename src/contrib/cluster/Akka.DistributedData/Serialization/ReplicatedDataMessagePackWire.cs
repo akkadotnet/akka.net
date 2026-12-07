@@ -202,7 +202,10 @@ internal sealed record CrdtTypeWire(CrdtTypeKind Kind, int SerializerId = 0, str
     public override int GetHashCode() => (Kind, SerializerId, Manifest, Element, Key).GetHashCode();
 }
 
-internal sealed record CrdtElementsWire(CrdtTypeWire Type, CrdtElementWire[] Elements, Array? PrimitiveValues = null);
+internal sealed record CrdtElementsWire(CrdtTypeWire Type, CrdtElementWire[] Elements, Array? PrimitiveValues = null)
+{
+    internal int Count => PrimitiveValues?.Length ?? Elements.Length;
+}
 
 internal abstract record CrdtElementWire
 {
