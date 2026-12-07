@@ -89,11 +89,14 @@ public sealed class ClusterShardingMessagePackSerializerSpec : V2PortSpec
             ImmutableDictionary<string, IActorRef>.Empty.Add("s2", first).Add("s1", first),
             ImmutableDictionary<IActorRef, IImmutableList<string>>.Empty.Add(first, ImmutableList.Create("stale"))
                 .Add(idle, ImmutableList<string>.Empty), ImmutableHashSet.Create(proxy), ImmutableHashSet.Create("waiting"), true);
+        var regionRefs = state.RegionRefs;
         foreach (var serializer in new[] { CreateLegacy(node), CreateV2(node) })
         {
             var restored = (ShardCoordinator.CoordinatorState)serializer.FromBinary(serializer.ToBinary(state), "AA");
+            Assert.Same(regionRefs, state.RegionRefs);
             restored.Shards.Should().BeEquivalentTo(state.Shards);
             restored.Regions.Keys.Should().BeEquivalentTo(state.Regions.Keys);
+            restored.RegionRefs.Should().BeEquivalentTo(regionRefs);
             restored.Regions[first].Should().BeEquivalentTo(new[] { "s1", "s2" });
             restored.Regions[idle].Should().BeEmpty();
             restored.RegionProxies.Should().BeEquivalentTo(state.RegionProxies);

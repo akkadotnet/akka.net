@@ -1119,8 +1119,11 @@ namespace Akka.Cluster.Sharding
             /// </summary>
             internal readonly IImmutableDictionary<IActorRef, IImmutableList<ShardId>> Regions;
 
+            /// <summary>
+            /// Registered regions serialized by the V2 coordinator state format.
+            /// </summary>
             [AkkaField(2)]
-            internal IImmutableSet<IActorRef> RegionRefs => Regions.Keys.ToImmutableHashSet();
+            internal readonly IImmutableSet<IActorRef> RegionRefs;
             /// <summary>
             /// Registered region proxies that can route messages but do not host shards.
             /// </summary>
@@ -1159,6 +1162,7 @@ namespace Akka.Cluster.Sharding
             {
                 Shards = shards;
                 Regions = regions;
+                RegionRefs = regions.Keys.ToImmutableHashSet();
                 RegionProxies = regionProxies;
                 UnallocatedShards = unallocatedShards;
                 RememberEntities = rememberEntities;
