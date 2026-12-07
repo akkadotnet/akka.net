@@ -118,6 +118,28 @@ internal sealed partial class ReplicatedDataMessagePackSerializer : SerializerV2
 
     private static bool Compressed(string manifest) => manifest is "C" or "H" or "I" or "J" or "K";
 
+    // Built-in descriptors can be checked without encoding the state. With a generated
+    // descriptor, the runtime elements also have to be owned by the selected serializer.
+    internal bool RequiresGeneratedPayloadValidation(IReplicatedData data) => data switch
+    {
+        IGSet set => UsesGeneratedType(DescribeSet(set, set.SetType)),
+        IORSet set => UsesGeneratedType(DescribeSet(set, set.SetType)),
+        ILWWRegister register => UsesGeneratedType(DescribeSet(register, register.RegisterType)),
+        IORDictionary map => ContainsGeneratedType(DescribeMap(MapKind.Dictionary, map, map.KeyType, map.ValueType)),
+        ILWWDictionary map => ContainsGeneratedType(DescribeMap(MapKind.Lww, map, map.KeyType, map.ValueType)),
+        IPNCounterDictionary map => ContainsGeneratedType(DescribeMap(MapKind.Pn, map, map.KeyType, null)),
+        IORMultiValueDictionary map => ContainsGeneratedType(DescribeMap(MapKind.Multi, map, map.KeyType, map.ValueType)),
+        _ => false
+    };
+
+    private static bool ContainsGeneratedType((CrdtTypeWire Key, CrdtTypeWire Value) map)
+        => UsesGeneratedType(map.Key) || UsesGeneratedType(map.Value);
+
+    private static bool UsesGeneratedType(CrdtTypeWire type)
+        => type.Kind == CrdtTypeKind.Generated
+            || type.Element is { } element && UsesGeneratedType(element)
+            || type.Key is { } key && UsesGeneratedType(key);
+
     private object ToWire(object obj, ElementBuffer buffer) => obj switch
     {
         DeletedData or Flag or GCounter or PNCounter or VersionVector => obj,

@@ -21,7 +21,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
 {
     private readonly ConcurrentDictionary<Type, CrdtTypeWire?> _leafTypes = new();
     private readonly ConcurrentDictionary<Type, CrdtTypeWire> _setTypes = new();
-    private readonly ConcurrentDictionary<(AkkaSerializer Serializer, Type Type), string> _valueManifests = new();
+    private readonly ConcurrentDictionary<(AkkaSerializer Serializer, Type Type), string?> _valueManifests = new();
 
     private CrdtTypeWire DescribeSet(object value, Type leafType)
     {
@@ -211,8 +211,8 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
                     return token.Substring(2);
             }
 
-            throw new SerializationException($"CRDT element [{key.Type}] is not owned by serializer ID [{key.Serializer.Identifier}].");
-        });
+            return null;
+        }) ?? throw new SerializationException($"CRDT element [{runtimeType}] is not owned by serializer ID [{serializer.Identifier}].");
         return new CrdtElementWire.Inline(serializer, manifest, value);
     }
 

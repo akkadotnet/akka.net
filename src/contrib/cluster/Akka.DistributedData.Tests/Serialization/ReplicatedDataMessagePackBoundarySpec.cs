@@ -477,6 +477,33 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
                 var mapReply = await peerReplicator.Ask<IGetResponse>(Dsl.Get(OrderMap, ReadLocal.Instance), deadline.Token);
                 Assert.Contains(order, Assert.IsType<GetSuccess>(mapReply).Get(OrderMap).Entries["first"].Elements);
             }, TimeSpan.FromSeconds(10));
+
+            var unsupported = new ORSetKey<object>("unowned");
+            var gossipOnly = new LWWRegisterKey<bool>("gossip-only");
+            await localReplicator.Ask<UpdateSuccess>(
+                Dsl.Update(gossipOnly, new LWWRegister<bool>(localCluster.SelfUniqueAddress, true, 1),
+                    WriteLocal.Instance, register => register), deadline.Token);
+
+            await EventFilter.Error(start: "Dropping unserializable DistributedData for key [unowned]").ExpectAsync(1, async () =>
+            {
+                for (var attempt = 0; attempt < 2; attempt++)
+                {
+                    var failure = await localReplicator.Ask<ModifyFailure>(Dsl.Update(unsupported, ORSet<object>.Empty,
+                        WriteLocal.Instance, set => set.Add(localCluster, new object())), deadline.Token);
+                    Assert.Contains("requires an unambiguous generated V2 serializer", failure.ErrorMessage);
+                    localReplicator.Tell(GossipTick.Instance);
+                }
+
+                Assert.IsType<NotFound>(await localReplicator.Ask<IGetResponse>(Dsl.Get(unsupported, ReadLocal.Instance), deadline.Token));
+                var local = await localReplicator.Ask<GetSuccess>(Dsl.Get(Orders, ReadLocal.Instance), deadline.Token);
+                Assert.Contains(order, local.Get(Orders).Elements);
+                await AwaitAssertAsync(async () =>
+                {
+                    localReplicator.Tell(GossipTick.Instance);
+                    var remote = await peerReplicator.Ask<IGetResponse>(Dsl.Get(gossipOnly, ReadLocal.Instance), deadline.Token);
+                    Assert.True(Assert.IsType<GetSuccess>(remote).Get(gossipOnly).Value);
+                }, TimeSpan.FromSeconds(10));
+            });
         }
         finally
         {
