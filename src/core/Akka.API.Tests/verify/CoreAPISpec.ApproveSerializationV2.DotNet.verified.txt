@@ -74,7 +74,7 @@ namespace Akka.Serialization.V2
         protected static void WriteDateTimeOffset(ref MessagePack.MessagePackWriter writer, System.DateTimeOffset value) { }
         protected static void WriteDecimal(ref MessagePack.MessagePackWriter writer, decimal value) { }
         protected static void WriteGuid(ref MessagePack.MessagePackWriter writer, System.Guid value) { }
-        protected sealed class CanonicalCollectionBuffer : System.Collections.Generic.IComparer<Akka.Serialization.V2.AkkaSerializer.CanonicalCollectionBuffer.Entry>, System.IDisposable
+        protected sealed class CanonicalCollectionBuffer : System.IDisposable
         {
             public CanonicalCollectionBuffer(int count) { }
             public void AddEntry([System.Runtime.CompilerServices.ScopedRef] ref MessagePack.MessagePackWriter writer) { }
