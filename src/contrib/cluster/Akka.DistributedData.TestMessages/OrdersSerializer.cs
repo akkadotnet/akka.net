@@ -13,7 +13,9 @@ public interface IOrdersProtocol;
 
 public interface IOrderEvent : IOrdersProtocol;
 
-public abstract record OrderEvent : IOrderEvent;
+public abstract record SharedOrderEvent;
+
+public abstract record OrderEvent : SharedOrderEvent, IOrderEvent;
 
 [AkkaSerializable(Manifest = "order-v1")]
 public sealed record Order(
@@ -28,6 +30,19 @@ public readonly record struct Receipt([property: AkkaField(1)] int Id) : IOrders
 public sealed partial class OrdersSerializer : AkkaSerializer
 {
     public const int Id = 781;
+
+    public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
+}
+
+public interface IAlternateOrders;
+
+[AkkaSerializable(Manifest = "alternate-order-v1")]
+public sealed record AlternateOrder([property: AkkaField(1)] int Id) : SharedOrderEvent, IAlternateOrders;
+
+[AkkaSerializer<IAlternateOrders>("alternate-orders", Id)]
+public sealed partial class AlternateOrdersSerializer : AkkaSerializer
+{
+    public const int Id = 782;
 
     public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
 }

@@ -111,8 +111,12 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
         }
     }
 
-    [Fact(DisplayName = "Should_ResolveDeclaredMapElements_When_OnlyTheConcreteMessageHasABinding")]
-    public async Task Should_ResolveDeclaredMapElements_When_OnlyTheConcreteMessageHasABinding()
+    [Theory(DisplayName = "Should_SelectAnUnambiguousOwner_When_ResolvingDeclaredMapElements")]
+    [InlineData(false, false, OrdersSerializer.Id)]
+    [InlineData(true, true, AlternateOrdersSerializer.Id)]
+    [InlineData(true, false, null)]
+    public async Task Should_SelectAnUnambiguousOwner_When_ResolvingDeclaredMapElements(
+        bool competingOwner, bool bindDeclaredType, int? expectedOwner)
     {
         var config = ConfigurationFactory.ParseString("""
             akka.actor.serialization-v2 = on
@@ -122,20 +126,54 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
             SerializationSetup.Create(system =>
             {
                 var orders = OrdersSerializer.CreateSerializerDetails(system);
-                return ImmutableHashSet.Create(SerializerDetails.Create(orders.Alias, orders.Serializer, [typeof(Order)]));
+                var serializers = ImmutableHashSet.Create(SerializerDetails.Create(orders.Alias, orders.Serializer, [typeof(Order)]));
+                if (!competingOwner)
+                    return serializers;
+
+                var alternate = AlternateOrdersSerializer.CreateSerializerDetails(system);
+                return serializers.Add(SerializerDetails.Create(alternate.Alias, alternate.Serializer,
+                    bindDeclaredType ? [typeof(SharedOrderEvent)] : []));
             }));
         var actorSystem = ActorSystem.Create("ddata-type-witness", setup);
         try
         {
             var serialization = actorSystem.Serialization;
             Assert.Equal(OrdersSerializer.Id, serialization.FindSerializerFor(new Order(42)).Identifier);
-            Assert.Throws<SerializationException>(() => serialization.FindSerializerForType(typeof(OrderEvent)));
+            if (!competingOwner)
+            {
+                Assert.Throws<SerializationException>(() => serialization.FindSerializerForType(typeof(OrderEvent)));
+                AssertOwner(ORDictionary<string, ORSet<OrderEvent>>.Empty);
+            }
+            else
+            {
+                if (bindDeclaredType)
+                    Assert.Equal(AlternateOrdersSerializer.Id, serialization.FindSerializerForType(typeof(SharedOrderEvent)).Identifier);
+                else
+                    Assert.Throws<SerializationException>(() => serialization.FindSerializerForType(typeof(SharedOrderEvent)));
+                AssertOwner(ORDictionary<string, ORSet<SharedOrderEvent>>.Empty);
+            }
 
-            var map = ORDictionary<string, ORSet<OrderEvent>>.Empty;
-            var serializer = serialization.FindSerializerFor(map);
-            Assert.Equal(51, serializer.Identifier);
-            Assert.Equal(map, Assert.IsType<ORDictionary<string, ORSet<OrderEvent>>>(
-                serialization.Deserialize(serializer.ToBinary(map), 51, "H")));
+            void AssertOwner<T>(ORDictionary<string, ORSet<T>> map)
+            {
+                var serializer = serialization.FindSerializerFor(map);
+                Assert.Equal(51, serializer.Identifier);
+                if (expectedOwner is not { } owner)
+                {
+                    var error = Assert.Throws<SerializationException>(() => serializer.ToBinary(map));
+                    Assert.Contains("requires an unambiguous generated V2 serializer", error.Message);
+                    return;
+                }
+
+                var bytes = serializer.ToBinary(map);
+                Assert.Equal(map, Assert.IsType<ORDictionary<string, ORSet<T>>>(
+                    serialization.Deserialize(bytes, 51, "H")));
+                var descriptor = ReadField(InflateIfNeeded(bytes), 3);
+                Assert.Equal(2, descriptor.ReadArrayHeader());
+                Assert.Equal((int)CrdtTypeKind.ORSet, descriptor.ReadInt32());
+                Assert.Equal(3, descriptor.ReadArrayHeader());
+                Assert.Equal((int)CrdtTypeKind.Generated, descriptor.ReadInt32());
+                Assert.Equal(owner, descriptor.ReadInt32());
+            }
         }
         finally
         {
@@ -433,18 +471,21 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
         Assert.IsType(original.GetType(), restored);
         Assert.Equal(original, restored);
 
-        if (bytes is [0x1f, 0x8b, ..])
-        {
-            using var frame = new GZipStream(new MemoryStream(bytes), CompressionMode.Decompress);
-            using var raw = new MemoryStream();
-            frame.CopyTo(raw);
-            bytes = raw.ToArray();
-        }
-
+        bytes = InflateIfNeeded(bytes);
         var text = Encoding.UTF8.GetString(bytes);
         foreach (var type in new[] { typeof(Order), typeof(Receipt), typeof(ORSet<Order>) })
             Assert.DoesNotContain(type.FullName!, text, StringComparison.Ordinal);
         return bytes;
+    }
+
+    private static byte[] InflateIfNeeded(byte[] bytes)
+    {
+        if (bytes is not [0x1f, 0x8b, ..])
+            return bytes;
+        using var frame = new GZipStream(new MemoryStream(bytes), CompressionMode.Decompress);
+        using var raw = new MemoryStream();
+        frame.CopyTo(raw);
+        return raw.ToArray();
     }
 
     private static void AssertWitness(byte[] bytes, string typeManifest, string crdtManifest)
