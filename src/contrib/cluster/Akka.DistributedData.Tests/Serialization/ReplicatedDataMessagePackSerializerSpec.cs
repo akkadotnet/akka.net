@@ -82,11 +82,14 @@ public sealed class ReplicatedDataMessagePackSerializerSpec : V2PortSpec
         }
     }
 
-    [Fact(DisplayName = "Should_WriteIdenticalNodeMaps_When_EntriesAreInsertedInDifferentOrders")]
-    public void Should_WriteIdenticalNodeMaps_When_EntriesAreInsertedInDifferentOrders()
+    [Theory(DisplayName = "Should_WriteIdenticalNodeMaps_When_EntriesAreInsertedInDifferentOrders")]
+    [InlineData("akka.tcp", "origin", 817L)]
+    [InlineData("akka.tcp", "other", 818L)]
+    [InlineData("akka", "origin", 818L)]
+    public void Should_WriteIdenticalNodeMaps_When_EntriesAreInsertedInDifferentOrders(string protocol, string system, long uid)
     {
         var first = new UniqueAddress(new Address("akka.tcp", "origin"), 817);
-        var second = new UniqueAddress(new Address("akka.tcp", "origin", string.Empty), 817);
+        var second = new UniqueAddress(new Address(protocol, system, string.Empty), uid);
         var firstCounter = GCounter.Empty.Increment(first, 2).Increment(second, 19);
         var secondCounter = GCounter.Empty.Increment(second, 19).Increment(first, 2);
         var firstVector = VersionVector.Create(ImmutableDictionary<UniqueAddress, long>.Empty.Add(first, 2).Add(second, 19));

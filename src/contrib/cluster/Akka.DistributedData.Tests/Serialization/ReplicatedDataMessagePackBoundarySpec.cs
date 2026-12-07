@@ -323,7 +323,10 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
         var codec = new ReplicatedDataMessagePackCodec((ExtendedActorSystem)Sys);
         var counter = GCounter.Empty.Increment(node, 1);
         var counterReader = new MessagePackReader(codec.ToBinary(counter));
-        counterReader.ReadMapHeader();
+        Assert.Equal(3, counterReader.ReadArrayHeader());
+        Assert.Equal(node.Address.Protocol, counterReader.ReadString());
+        Assert.Equal(node.Address.System, counterReader.ReadString());
+        Assert.Equal(1, counterReader.ReadMapHeader());
         var encodedNode = counterReader.ReadRaw();
         var buffer = new ArrayBufferWriter<byte>();
         var writer = new MessagePackWriter(buffer);
@@ -332,7 +335,7 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
         {
             case "duplicate counter node":
             case "duplicate vector node":
-                writer.WriteMapHeader(2);
+                WriteNodeMapHeader(ref writer, 2);
                 writer.WriteRaw(encodedNode);
                 writer.Write(1);
                 writer.WriteRaw(encodedNode);
@@ -376,7 +379,7 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
                 WriteEnvelope(ref writer, counter);
                 writer.Write(2);
                 var count = fault == "duplicate pruning node" ? 2 : 1;
-                writer.WriteMapHeader(count);
+                WriteNodeMapHeader(ref writer, count);
                 for (var i = 0; i < count; i++)
                 {
                     writer.WriteRaw(encodedNode);
@@ -396,6 +399,14 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
                 Sys.Serialization.FindSerializerFor(new DataEnvelope(counter)));
             Assert.Throws<SerializationException>(() => serializer.Deserialize(new ReadOnlySequence<byte>(bytes),
                 new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes(manifest))));
+        }
+
+        void WriteNodeMapHeader(ref MessagePackWriter dest, int count)
+        {
+            dest.WriteArrayHeader(3);
+            dest.Write(node.Address.Protocol);
+            dest.Write(node.Address.System);
+            dest.WriteMapHeader(count);
         }
 
         void WriteEnvelope(ref MessagePackWriter dest, object data)

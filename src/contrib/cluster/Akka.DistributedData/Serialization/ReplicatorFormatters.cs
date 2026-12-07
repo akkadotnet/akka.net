@@ -125,14 +125,13 @@ internal readonly record struct PruningEntries(ImmutableDictionary<UniqueAddress
 internal sealed class PruningEntriesFormatter : IAkkaMessagePackFormatter<PruningEntries>
 {
     private static readonly UniqueAddressFormatter Nodes = new();
-    private static readonly ClusterAddressFormatter Addresses = new();
-    private static readonly Comparer<UniqueAddress> NodeOrder = Comparer<UniqueAddress>.Create(UniqueAddressOrder.Compare);
+    private static readonly Comparer<UniqueAddress> NodeOrder = Comparer<UniqueAddress>.Create(ScopedAddress.Compare);
 
     public void Write(ref MessagePackWriter writer, PruningEntries value)
     {
         if (value.Entries.Count == 0)
         {
-            writer.WriteMapHeader(0);
+            ScopedAddress.WriteMapHeader(ref writer, 0, null);
             return;
         }
 
@@ -140,10 +139,10 @@ internal sealed class PruningEntriesFormatter : IAkkaMessagePackFormatter<Prunin
             .Where(entry => !value.PerformedOnly || entry.Value is PruningPerformed)
             .OrderBy(entry => entry.Key, NodeOrder)
             .ToArray();
-        writer.WriteMapHeader(entries.Length);
+        var scope = ScopedAddress.WriteMapHeader(ref writer, entries.Length, entries.Length == 0 ? null : entries[0].Key.Address);
         foreach (var entry in entries)
         {
-            Nodes.Write(ref writer, entry.Key);
+            scope.WriteUniqueAddress(ref writer, entry.Key);
             switch (entry.Value)
             {
                 case PruningPerformed performed:
@@ -155,15 +154,11 @@ internal sealed class PruningEntriesFormatter : IAkkaMessagePackFormatter<Prunin
                     writer.WriteArrayHeader(3);
                     writer.Write(1);
                     Nodes.Write(ref writer, initialized.Owner);
-                    writer.WriteArrayHeader(initialized.Seen.Count);
-                    foreach (var address in initialized.Seen
-                        .OrderBy(address => address.Protocol, StringComparer.Ordinal)
-                        .ThenBy(address => address.System, StringComparer.Ordinal)
-                        .ThenBy(address => address.Host, StringComparer.Ordinal)
-                        .ThenBy(address => address.Port))
-                    {
-                        Addresses.Write(ref writer, address);
-                    }
+                    var seen = initialized.Seen.ToArray();
+                    Array.Sort(seen, ScopedAddress.Compare);
+                    var seenScope = ScopedAddress.WriteArrayHeader(ref writer, seen.Length, seen.Length == 0 ? null : seen[0]);
+                    foreach (var address in seen)
+                        seenScope.WriteAddress(ref writer, address);
                     break;
                 default:
                     throw new SerializationException($"Unsupported pruning state [{entry.Value.GetType()}].");
@@ -173,14 +168,14 @@ internal sealed class PruningEntriesFormatter : IAkkaMessagePackFormatter<Prunin
 
     public PruningEntries Read(ref MessagePackReader reader)
     {
-        var count = reader.ReadMapHeader();
+        var scope = ScopedAddress.ReadMapHeader(ref reader, out var count);
         if (count == 0)
             return new PruningEntries(ImmutableDictionary<UniqueAddress, IPruningState>.Empty);
 
         var entries = ImmutableDictionary.CreateBuilder<UniqueAddress, IPruningState>();
         for (var index = 0; index < count; index++)
         {
-            var removed = Nodes.Read(ref reader);
+            var removed = scope.ReadUniqueAddress(ref reader);
             if (entries.ContainsKey(removed))
                 throw new SerializationException("Duplicate node in pruning entries.");
             var fields = reader.ReadArrayHeader();
@@ -208,8 +203,9 @@ internal sealed class PruningEntriesFormatter : IAkkaMessagePackFormatter<Prunin
     {
         var owner = Nodes.Read(ref reader);
         var seen = ImmutableHashSet.CreateBuilder<Address>();
-        for (var remaining = reader.ReadArrayHeader(); remaining > 0; remaining--)
-            seen.Add(Addresses.Read(ref reader));
+        var scope = ScopedAddress.ReadArrayHeader(ref reader, out var count);
+        for (var index = 0; index < count; index++)
+            seen.Add(scope.ReadAddress(ref reader));
         return new PruningInitialized(owner, seen.ToImmutable());
     }
 }

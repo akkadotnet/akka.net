@@ -30,7 +30,6 @@ internal sealed class CrdtGSetFormatter : IAkkaMessagePackFormatter<CrdtGSetWire
 
 internal sealed class CrdtORSetFormatter : IAkkaMessagePackFormatter<CrdtORSetWire>
 {
-    private static readonly UniqueAddressFormatter Nodes = new();
     private static readonly CrdtTypeFormatter Types = new();
 
     public void Write(ref MessagePackWriter writer, CrdtORSetWire value)
@@ -92,15 +91,11 @@ internal sealed class CrdtORSetFormatter : IAkkaMessagePackFormatter<CrdtORSetWi
         }
 
         var nodes = seen.ToArray();
-        Array.Sort(nodes, UniqueAddressOrder.Compare);
-        writer.WriteArrayHeader(nodes.Length);
+        Array.Sort(nodes, ScopedAddress.Compare);
+        ScopedAddress.WriteUniqueAddresses(ref writer, nodes);
         var indices = new Dictionary<UniqueAddress, int>(nodes.Length);
         for (var index = 0; index < nodes.Length; index++)
-        {
-            var node = nodes[index];
-            Nodes.Write(ref writer, node);
-            indices.Add(node, index);
-        }
+            indices.Add(nodes[index], index);
 
         return indices;
 
@@ -120,15 +115,11 @@ internal sealed class CrdtORSetFormatter : IAkkaMessagePackFormatter<CrdtORSetWi
 
     internal static UniqueAddress[] ReadNodeTable(ref MessagePackReader reader)
     {
-        var count = reader.ReadArrayHeader();
-        RequireAvailable(ref reader, count, 1);
-        var nodes = new UniqueAddress[count];
+        var nodes = ScopedAddress.ReadUniqueAddresses(ref reader);
         var seen = new HashSet<UniqueAddress>();
-        for (var index = 0; index < nodes.Length; index++)
+        foreach (var node in nodes)
         {
-            nodes[index] = Nodes.Read(ref reader);
-
-            if (!seen.Add(nodes[index]))
+            if (!seen.Add(node))
                 throw new SerializationException("Duplicate address in ORSet node table.");
         }
 
