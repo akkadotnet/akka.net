@@ -176,9 +176,9 @@ public sealed partial class AkkaSerializerGenerator
     /// a nested type <c>A.Outer+Inner</c> and an unrelated namespace-qualified type <c>A.Outer.Inner</c>
     /// both render as <c>"A.Outer.Inner"</c> -- no longer collide as a dictionary key: their
     /// <see cref="MetadataName"/>s differ ("A.Outer+Inner" vs "A.Outer.Inner"). <see cref="TypeArguments"/>
-    /// carries the same key, recursively, for each of a generic construction's own type arguments, so
-    /// <c>Wrapper&lt;int&gt;</c> and <c>Wrapper&lt;string&gt;</c> never collide even though they share
-    /// one <see cref="MetadataName"/>.
+    /// carries the same key, recursively, for the type arguments of the construction and its
+    /// containing types, so <c>Wrapper&lt;int&gt;.Inner</c> and <c>Wrapper&lt;string&gt;.Inner</c>
+    /// never collide even though they share one <see cref="MetadataName"/>.
     /// <see cref="DisplayName"/> is carried verbatim -- the EXACT string the generator has always
     /// rendered for this type -- so emitted text and diagnostics do not move, but it plays NO part in
     /// <see cref="Equals(TypeKey)"/>/<see cref="GetHashCode"/>: two keys with the same metadata
@@ -318,19 +318,22 @@ public sealed partial class AkkaSerializerGenerator
 
         private static ImmutableArray<TypeKey> BuildTypeArguments(INamedTypeSymbol symbol, bool includeDisplayName)
         {
+            var argumentCount = symbol.TypeArguments.Length;
+            for (var containing = symbol.ContainingType; containing is { IsGenericType: true }; containing = containing.ContainingType)
+                argumentCount += containing.TypeArguments.Length;
+
+            var arguments = ImmutableArray.CreateBuilder<TypeKey>(argumentCount);
+            AddTypeArguments(symbol, includeDisplayName, arguments);
+            return arguments.MoveToImmutable();
+        }
+
+        private static void AddTypeArguments(INamedTypeSymbol symbol, bool includeDisplayName, ImmutableArray<TypeKey>.Builder arguments)
+        {
             if (symbol.ContainingType is { IsGenericType: true } containing)
-            {
-                var arguments = BuildTypeArguments(containing, includeDisplayName).ToBuilder();
-                foreach (var argument in symbol.TypeArguments)
-                    arguments.Add(FromSymbol(argument, includeDisplayName));
-                return arguments.ToImmutable();
-            }
+                AddTypeArguments(containing, includeDisplayName, arguments);
 
-            var builder = ImmutableArray.CreateBuilder<TypeKey>(symbol.TypeArguments.Length);
             foreach (var argument in symbol.TypeArguments)
-                builder.Add(FromSymbol(argument, includeDisplayName));
-
-            return builder.MoveToImmutable();
+                arguments.Add(FromSymbol(argument, includeDisplayName));
         }
 
         private static string BuildMetadataName(INamedTypeSymbol symbol)

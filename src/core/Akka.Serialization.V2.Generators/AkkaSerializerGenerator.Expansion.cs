@@ -258,6 +258,8 @@ public sealed partial class AkkaSerializerGenerator
 
     private static INamedTypeSymbol ConstructNamedType(INamedTypeSymbol definition, ITypeSymbol[] arguments, ref int nextArgument)
     {
+        // TypeKey puts containing arguments first, and looking up the member on the constructed
+        // container substitutes those arguments even when the member has no type parameters.
         if (definition.ContainingType is { IsGenericType: true } containing)
         {
             var constructedContaining = ConstructNamedType(containing, arguments, ref nextArgument);
