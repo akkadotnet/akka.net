@@ -153,8 +153,8 @@ public sealed class ClusterShardingMessagePackSerializerSpec : V2PortSpec
         }
     }
 
-    [Fact(DisplayName = "Should_WriteCanonicalBytes_When_CoordinatorStateInsertionOrderDiffers")]
-    public void Should_WriteCanonicalBytes_When_CoordinatorStateInsertionOrderDiffers()
+    [Fact(DisplayName = "Should_RoundTripCoordinatorState_When_CollectionEnumerationOrderDiffers")]
+    public void Should_RoundTripCoordinatorState_When_CollectionEnumerationOrderDiffers()
     {
         var node = (ExtendedActorSystem)Sys;
         var first = node.Provider.ResolveActorRef(ShardingWireCases.Path("first"));
@@ -185,11 +185,11 @@ public sealed class ClusterShardingMessagePackSerializerSpec : V2PortSpec
         Assert.Equal(forward.UnallocatedShards, reverse.UnallocatedShards.Reverse());
 
         var serializer = CreateV2(node);
-        var bytes = serializer.ToBinary(forward);
-        Assert.Equal(bytes, serializer.ToBinary(reverse));
-        var restored = serializer.FromBinary(bytes, "AA");
-        AssertDomainFields(forward, restored);
-        AssertDomainFields(reverse, restored);
+        var forwardBytes = serializer.ToBinary(forward);
+        var reverseBytes = serializer.ToBinary(reverse);
+        Assert.False(forwardBytes.SequenceEqual(reverseBytes));
+        AssertDomainFields(forward, serializer.FromBinary(forwardBytes, "AA"));
+        AssertDomainFields(reverse, serializer.FromBinary(reverseBytes, "AA"));
     }
 
     [Fact(DisplayName = "Should_MatchLegacyReferenceNormalization_When_RegisterHasNoSender")]

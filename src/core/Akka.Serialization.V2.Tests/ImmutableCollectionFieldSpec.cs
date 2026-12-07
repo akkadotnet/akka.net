@@ -28,7 +28,10 @@ namespace Akka.Serialization.V2.Tests;
 /// These shapes share the EXACT SAME MessagePack wire framing as the four natively-supported
 /// shapes covered by <see cref="CollectionFieldSpec"/> (<c>T[]</c>, <c>List&lt;T&gt;</c>,
 /// <c>IReadOnlyList&lt;T&gt;</c>, <c>Dictionary&lt;TKey,TValue&gt;</c>) -- the wire-identity tests
-/// below assert that directly.
+/// below assert that directly. Set/map iteration order is NOT guaranteed for
+/// <c>ImmutableHashSet&lt;T&gt;</c>/<c>ImmutableDictionary&lt;TKey,TValue&gt;</c>, so multi-element
+/// instances of those two kinds are compared by round-tripped VALUE (sorted), never by raw bytes;
+/// single-element instances have no ordering ambiguity and are byte-asserted like everything else.
 /// </summary>
 public sealed class ImmutableCollectionFieldSpec : IAsyncLifetime
 {
@@ -346,7 +349,8 @@ public sealed class ImmutableCollectionFieldSpec : IAsyncLifetime
     }
 
     // ------------------------------------------------------------------------------------------
-    // Round-trip: multi-element ImmutableHashSet<T>/ImmutableDictionary<K,V>.
+    // Round-trip: multi-element ImmutableHashSet<T>/ImmutableDictionary<K,V> -- values only, since
+    // iteration order (and therefore wire byte layout) is not guaranteed for these two kinds.
     // ------------------------------------------------------------------------------------------
 
     [Fact(DisplayName = "Generated serializer should round-trip a multi-element ImmutableHashSet<int> by value regardless of iteration order")]

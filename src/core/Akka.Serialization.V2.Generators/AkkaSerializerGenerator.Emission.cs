@@ -2502,7 +2502,7 @@ public sealed partial class AkkaSerializerGenerator
     {
         if (IsCollectionKind(field.Mapping.Kind))
         {
-            EmitWriteCollectionBody(w, unionHelpers, field.Mapping, value, alloc, Local.GeneratorOwned("writer"));
+            EmitWriteCollectionBody(w, unionHelpers, field.Mapping, value, alloc);
             return;
         }
 
@@ -2774,7 +2774,7 @@ public sealed partial class AkkaSerializerGenerator
     // ---------------------------------------------------------------------------------------------
     // Native collection emission: T[], List<T>, IReadOnlyList<T>, IReadOnlyCollection<T>,
     // Dictionary<TKey,TValue>, IReadOnlyDictionary<TKey,TValue>, ImmutableArray<T>, ImmutableList<T>,
-    // ImmutableHashSet<T>, ImmutableDictionary<TKey,TValue>, and the IImmutable* interfaces.
+    // ImmutableHashSet<T>, ImmutableDictionary<TKey,TValue>.
     //
     // Collections encode as MessagePack array/map framing wrapped around per-element encodings that
     // reuse the same scalar/object primitives as ordinary fields, and compose recursively so nested
@@ -2799,7 +2799,12 @@ public sealed partial class AkkaSerializerGenerator
     // last-write-wins (indexer-set), matching Dictionary<K,V>'s own semantics. A duplicate element
     // written into an ImmutableHashSet on read is silently deduplicated (Builder.Add returns false
     // for an already-present value; the return is ignored), matching a normal set's Add semantics.
-    // Unordered sets and maps sort by the encoded element or key bytes on write.
+    // Set/map ITERATION ORDER on write is whatever GetEnumerator() yields for that runtime type --
+    // NOT guaranteed stable for ImmutableHashSet<T>/ImmutableDictionary<K,V> across instances built
+    // from the same logical content in a different order, so tests must not byte-compare a written
+    // multi-element set/dictionary; only its round-tripped VALUES are guaranteed (see
+    // CollectionFieldSpec.cs's ImmutableHashSet/ImmutableDictionary tests, which sort before
+    // comparing).
     //
     // ImmutableArray<T> is the one VALUE-typed (struct) collection kind (IsStructCollectionKind), so
     // it cannot use "value is null" (CS0037: not convertible from a non-nullable value type) -- its
@@ -2886,66 +2891,30 @@ public sealed partial class AkkaSerializerGenerator
 
     // ----- WRITE -----
 
-    private static void EmitWriteCollectionBody(CodeWriter w, ImmutableDictionary<string, string> unionHelpers,
-        TypeMapping mapping, ValueExpr value, NameAlloc alloc, Local writer)
+    private static void EmitWriteCollectionBody(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, TypeMapping mapping, ValueExpr value, NameAlloc alloc)
     {
         w.Raw("if (").Value(value).Line(IsStructCollectionKind(mapping.Kind) ? ".IsDefault)" : " is null)");
         using (w.Block())
-            w.Local(writer).Line(".WriteNil();");
+            w.Line("writer.WriteNil();");
         w.Line("else");
         using (w.Block())
         {
-            var isMap = IsMapLikeKind(mapping.Kind);
-            if (isMap || mapping.Kind is FieldKind.ImmutableHashSet or FieldKind.IImmutableSet)
+            if (IsMapLikeKind(mapping.Kind))
             {
-                EmitWriteUnorderedCollection(w, unionHelpers, mapping, value, alloc, writer, isMap);
+                w.Raw("writer.WriteMapHeader(").Value(value).Line(".Count);");
+                EmitMapEntries(w, mapping, value, alloc, kvp =>
+                {
+                    EmitWriteElement(w, unionHelpers, mapping.TypeArguments[0], ((ValueExpr)kvp).Member("Key"), alloc);
+                    EmitWriteElement(w, unionHelpers, mapping.TypeArguments[1], ((ValueExpr)kvp).Member("Value"), alloc);
+                });
             }
             else
             {
-                w.Local(writer).Raw(".WriteArrayHeader(").Value(value.Member(CollectionCountMember(mapping.Kind))).Line(");");
+                w.Raw("writer.WriteArrayHeader(").Value(value.Member(CollectionCountMember(mapping.Kind))).Line(");");
                 EmitCollectionElements(w, mapping, value, alloc,
-                    item => EmitWriteElement(w, unionHelpers, mapping.TypeArguments[0], item, alloc, writer));
+                    item => EmitWriteElement(w, unionHelpers, mapping.TypeArguments[0], item, alloc));
             }
         }
-    }
-
-    private static void EmitWriteUnorderedCollection(CodeWriter w, ImmutableDictionary<string, string> unionHelpers,
-        TypeMapping mapping, ValueExpr value, NameAlloc alloc, Local writer, bool isMap)
-    {
-        var count = alloc.Next("count");
-        var buffer = alloc.Next("canonical");
-        var scratch = alloc.Next("scratch");
-        var entryWriter = alloc.Next("entryWriter");
-
-        w.Raw("var ").Local(count).Raw(" = ").Value(value).Line(".Count;");
-        w.Local(writer).Raw(isMap ? ".WriteMapHeader(" : ".WriteArrayHeader(").Local(count).Line(");");
-        w.Raw("using var ").Local(buffer).Raw(" = ").Local(count)
-            .Raw(" > 1 ? new CanonicalCollectionBuffer(").Local(count).Line(") : null;");
-
-        // Use the same entry-writing code for both paths, including for recursively nested collections.
-        w.Raw("var ").Local(scratch).Raw(" = ").Local(buffer).Raw(" is null ? default : ").Local(buffer)
-            .Raw(".CreateWriter(ref ").Local(writer).Line(");");
-        w.Raw("scoped ref var ").Local(entryWriter).Raw(" = ref (").Local(buffer).Raw(" is null ? ref ")
-            .Local(writer).Raw(" : ref ").Local(scratch).Line(");");
-        if (isMap)
-        {
-            EmitMapEntries(w, mapping, value, alloc, kvp =>
-            {
-                EmitWriteElement(w, unionHelpers, mapping.TypeArguments[0], ((ValueExpr)kvp).Member("Key"), alloc, entryWriter);
-                w.Local(buffer).Raw("?.MarkKey(ref ").Local(entryWriter).Line(");");
-                EmitWriteElement(w, unionHelpers, mapping.TypeArguments[1], ((ValueExpr)kvp).Member("Value"), alloc, entryWriter);
-                w.Local(buffer).Raw("?.AddEntry(ref ").Local(entryWriter).Line(");");
-            });
-        }
-        else
-        {
-            EmitCollectionElements(w, mapping, value, alloc, item =>
-            {
-                EmitWriteElement(w, unionHelpers, mapping.TypeArguments[0], item, alloc, entryWriter);
-                w.Local(buffer).Raw("?.AddEntry(ref ").Local(entryWriter).Line(");");
-            });
-        }
-        w.Local(buffer).Raw("?.WriteTo(ref ").Local(writer).Line(");");
     }
 
     /// <summary>
@@ -3049,8 +3018,7 @@ public sealed partial class AkkaSerializerGenerator
             emitElement(item);
     }
 
-    private static void EmitWriteElement(CodeWriter w, ImmutableDictionary<string, string> unionHelpers,
-        TypeMapping mapping, ValueExpr value, NameAlloc alloc, Local writer)
+    private static void EmitWriteElement(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, TypeMapping mapping, ValueExpr value, NameAlloc alloc)
     {
         if (IsCollectionKind(mapping.Kind))
         {
@@ -3060,14 +3028,14 @@ public sealed partial class AkkaSerializerGenerator
             {
                 w.Raw("if (").Value(value).Line(" is null)");
                 using (w.Block())
-                    w.Local(writer).Line(".WriteNil();");
+                    w.Line("writer.WriteNil();");
                 w.Line("else");
                 using (w.Block())
-                    EmitWriteCollectionBody(w, unionHelpers, mapping, value.Member("Value"), alloc, writer);
+                    EmitWriteCollectionBody(w, unionHelpers, mapping, value.Member("Value"), alloc);
                 return;
             }
 
-            EmitWriteCollectionBody(w, unionHelpers, mapping, value, alloc, writer);
+            EmitWriteCollectionBody(w, unionHelpers, mapping, value, alloc);
             return;
         }
 
@@ -3075,17 +3043,17 @@ public sealed partial class AkkaSerializerGenerator
         {
             if (mapping.IsValueType && !mapping.IsNullable)
             {
-                w.Raw("Write").Identifier(GetObjectMethodName(mapping)).Raw("(ref ").Local(writer).Raw(", ").Value(Bridged(mapping, value)).Line(");");
+                w.Raw("Write").Identifier(GetObjectMethodName(mapping)).Raw("(ref writer, ").Value(Bridged(mapping, value)).Line(");");
                 return;
             }
 
             var writeValue = mapping.IsValueType ? value.Member("Value") : value;
             w.Raw("if (").Value(value).Line(" is null)");
             using (w.Indented())
-                w.Local(writer).Line(".WriteNil();");
+                w.Line("writer.WriteNil();");
             w.Line("else");
             using (w.Indented())
-                w.Raw("Write").Identifier(GetObjectMethodName(mapping)).Raw("(ref ").Local(writer).Raw(", ").Value(Bridged(mapping, writeValue)).Line(");");
+                w.Raw("Write").Identifier(GetObjectMethodName(mapping)).Raw("(ref writer, ").Value(Bridged(mapping, writeValue)).Line(");");
             return;
         }
 
@@ -3098,17 +3066,17 @@ public sealed partial class AkkaSerializerGenerator
             var helperName = unionHelpers[BuildUnionSignature(mapping)];
             if (mapping.IsCSharpUnion && !mapping.IsNullable)
             {
-                w.Raw("Write").Identifier(helperName).Raw("(ref ").Local(writer).Raw(", ").Value(Bridged(mapping, value)).Line(");");
+                w.Raw("Write").Identifier(helperName).Raw("(ref writer, ").Value(Bridged(mapping, value)).Line(");");
                 return;
             }
 
             var unionValue = mapping.IsCSharpUnion ? value.Member("Value") : value;
             w.Raw("if (").Value(value).Line(" is null)");
             using (w.Indented())
-                w.Local(writer).Line(".WriteNil();");
+                w.Line("writer.WriteNil();");
             w.Line("else");
             using (w.Indented())
-                w.Raw("Write").Identifier(helperName).Raw("(ref ").Local(writer).Raw(", ").Value(Bridged(mapping, unionValue)).Line(");");
+                w.Raw("Write").Identifier(helperName).Raw("(ref writer, ").Value(Bridged(mapping, unionValue)).Line(");");
             return;
         }
 
@@ -3118,7 +3086,7 @@ public sealed partial class AkkaSerializerGenerator
         // itself -- true regardless of whether this element's declared type is nullable.
         if (mapping.Kind == FieldKind.EnvelopePayload)
         {
-            w.Raw("WriteEnvelopePayload(ref ").Local(writer).Raw(", ").Value(value).Line(");");
+            w.Raw("WriteEnvelopePayload(ref writer, ").Value(value).Line(");");
             return;
         }
 
@@ -3132,17 +3100,17 @@ public sealed partial class AkkaSerializerGenerator
         {
             if (mapping.IsValueType && !mapping.IsNullable)
             {
-                w.Identifier(GetFormatterFieldName(mapping.Formatter!)).Raw(".Write(ref ").Local(writer).Raw(", ").Value(value).Line(");");
+                w.Identifier(GetFormatterFieldName(mapping.Formatter!)).Raw(".Write(ref writer, ").Value(value).Line(");");
                 return;
             }
 
             var formatted = mapping.IsValueType ? value.Member("Value") : value;
             w.Raw("if (").Value(value).Line(" is null)");
             using (w.Indented())
-                w.Local(writer).Line(".WriteNil();");
+                w.Line("writer.WriteNil();");
             w.Line("else");
             using (w.Indented())
-                w.Identifier(GetFormatterFieldName(mapping.Formatter!)).Raw(".Write(ref ").Local(writer).Raw(", ").Value(formatted).Line(");");
+                w.Identifier(GetFormatterFieldName(mapping.Formatter!)).Raw(".Write(ref writer, ").Value(formatted).Line(");");
             return;
         }
 
@@ -3150,17 +3118,17 @@ public sealed partial class AkkaSerializerGenerator
         {
             w.Raw("if (").Value(value).Line(" is null)");
             using (w.Indented())
-                w.Local(writer).Line(".WriteNil();");
+                w.Line("writer.WriteNil();");
             w.Line("else");
             using (w.Indented())
-                EmitScalarWrite(w, mapping, value.Member("Value"), writer);
+                EmitScalarWrite(w, mapping, value.Member("Value"));
             return;
         }
 
-        EmitScalarWrite(w, mapping, value, writer);
+        EmitScalarWrite(w, mapping, value);
     }
 
-    private static void EmitScalarWrite(CodeWriter w, TypeMapping mapping, ValueExpr value, Local writer)
+    private static void EmitScalarWrite(CodeWriter w, TypeMapping mapping, ValueExpr value)
     {
         switch (mapping.Kind)
         {
@@ -3177,31 +3145,31 @@ public sealed partial class AkkaSerializerGenerator
             case FieldKind.UInt16:
             case FieldKind.UInt32:
             case FieldKind.UInt64:
-                w.Local(writer).Raw(".Write(").Value(value).Line(");");
+                w.Raw("writer.Write(").Value(value).Line(");");
                 break;
             case FieldKind.Char:
-                w.Local(writer).Raw(".Write((ushort)").Value(value).Line(");");
+                w.Raw("writer.Write((ushort)").Value(value).Line(");");
                 break;
             case FieldKind.TimeSpan:
-                w.Local(writer).Raw(".Write(").Value(value).Line(".Ticks);");
+                w.Raw("writer.Write(").Value(value).Line(".Ticks);");
                 break;
             case FieldKind.Decimal:
-                w.Raw("WriteDecimal(ref ").Local(writer).Raw(", ").Value(value).Line(");");
+                w.Raw("WriteDecimal(ref writer, ").Value(value).Line(");");
                 break;
             case FieldKind.Guid:
-                w.Raw("WriteGuid(ref ").Local(writer).Raw(", ").Value(value).Line(");");
+                w.Raw("WriteGuid(ref writer, ").Value(value).Line(");");
                 break;
             case FieldKind.DateTime:
-                w.Raw("WriteDateTime(ref ").Local(writer).Raw(", ").Value(value).Line(");");
+                w.Raw("WriteDateTime(ref writer, ").Value(value).Line(");");
                 break;
             case FieldKind.DateTimeOffset:
-                w.Raw("WriteDateTimeOffset(ref ").Local(writer).Raw(", ").Value(value).Line(");");
+                w.Raw("WriteDateTimeOffset(ref writer, ").Value(value).Line(");");
                 break;
             case FieldKind.ActorRef:
-                w.Raw("WriteActorRef(ref ").Local(writer).Raw(", ").Value(value).Line(");");
+                w.Raw("WriteActorRef(ref writer, ").Value(value).Line(");");
                 break;
             case FieldKind.Enum:
-                w.Local(writer).Raw(".Write((int)").Value(value).Line(");");
+                w.Raw("writer.Write((int)").Value(value).Line(");");
                 break;
         }
     }
