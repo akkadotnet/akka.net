@@ -111,10 +111,20 @@ public sealed class ClusterShardingMessagePackSerializerSpec : V2PortSpec
         var first = new ShardRegionStats(ImmutableDictionary<string, int>.Empty.Add("s2", int.MaxValue).Add("s1", 0),
             ImmutableHashSet.Create("f1", "f2"));
         var second = new ShardRegionStats(ImmutableDictionary<string, int>.Empty.Add("s3", 17), ImmutableHashSet<string>.Empty);
-        var message = new ClusterShardingStats(ImmutableDictionary<Address, ShardRegionStats>.Empty
-            .Add(ShardingWireCases.Owner, first).Add(new Address("akka", "wire", "node2", 2553), second));
+        var regions = ImmutableSortedDictionary.Create<Address, ShardRegionStats>(Address.Comparer)
+            .Add(ShardingWireCases.Owner, first).Add(new Address("akka", "wire", "node2", 2553), second);
+        var message = new ClusterShardingStats(regions);
         var serializer = CreateV2((ExtendedActorSystem)Sys);
-        AssertDomainFields(message, serializer.FromBinary(serializer.ToBinary(message), "CS"));
+        var bytes = serializer.ToBinary(message);
+        AssertDomainFields(message, serializer.FromBinary(bytes, "CS"));
+        var reversed = regions.WithComparers(Comparer<Address>.Create(static (left, right) => right.CompareTo(left)));
+        serializer.ToBinary(new ClusterShardingStats(reversed)).Should().Equal(bytes);
+
+        var currentRegions = new CurrentRegions(regions.Keys.ToImmutableSortedSet(Address.Comparer));
+        var regionBytes = serializer.ToBinary(currentRegions);
+        var restoredRegions = (CurrentRegions)serializer.FromBinary(regionBytes, "DH");
+        restoredRegions.Regions.Should().BeEquivalentTo(currentRegions.Regions);
+        serializer.ToBinary(new CurrentRegions(reversed.Keys.ToImmutableSortedSet(reversed.KeyComparer))).Should().Equal(regionBytes);
         var shards = new CurrentShardRegionState(ImmutableHashSet.Create(
             new ShardState("s1", ImmutableHashSet.Create("e1", "e2")), new ShardState("s2", ImmutableHashSet.Create("e3"))),
             ImmutableHashSet.Create("f1", "f2"));

@@ -40,33 +40,61 @@ internal sealed class ScopedAddressesFormatter : IAkkaMessagePackFormatter<Scope
     public int SizeOf(ScopedAddresses value) => SerializerV2.UnknownSize;
 }
 
-internal sealed class ScopedAddressLongMapFormatter : IAkkaMessagePackFormatter<IImmutableDictionary<Address, long>>
+internal sealed class ScopedAddressSetFormatter : IAkkaMessagePackFormatter<IImmutableSet<Address>>
 {
-    public void Write(ref MessagePackWriter writer, IImmutableDictionary<Address, long> value)
+    private static readonly ScopedAddressesFormatter Addresses = new();
+
+    public void Write(ref MessagePackWriter writer, IImmutableSet<Address> value)
+    {
+        var entries = value.ToArray();
+        Array.Sort(entries, ScopedAddress.Compare);
+        Addresses.Write(ref writer, new ScopedAddresses(entries));
+    }
+
+    public IImmutableSet<Address> Read(ref MessagePackReader reader) =>
+        Addresses.Read(ref reader).Entries.ToImmutableHashSet();
+
+    public int SizeOf(IImmutableSet<Address> value) => SerializerV2.UnknownSize;
+}
+
+internal abstract class ScopedAddressMapFormatter<TValue> : IAkkaMessagePackFormatter<IImmutableDictionary<Address, TValue>>
+{
+    public void Write(ref MessagePackWriter writer, IImmutableDictionary<Address, TValue> value)
     {
         var entries = value.OrderBy(entry => entry.Key, ScopedAddress.Ordering).ToArray();
         var scope = ScopedAddress.WriteMapHeader(ref writer, entries.Length, entries.Length == 0 ? null : entries[0].Key);
         foreach (var entry in entries)
         {
             scope.WriteAddress(ref writer, entry.Key);
-            writer.Write(entry.Value);
+            WriteValue(ref writer, entry.Value);
         }
     }
 
-    public IImmutableDictionary<Address, long> Read(ref MessagePackReader reader)
+    public IImmutableDictionary<Address, TValue> Read(ref MessagePackReader reader)
     {
         var scope = ScopedAddress.ReadMapHeader(ref reader, out var count);
-        var entries = ImmutableDictionary.CreateBuilder<Address, long>();
+        var entries = ImmutableDictionary.CreateBuilder<Address, TValue>();
         for (var index = 0; index < count; index++)
         {
             var address = scope.ReadAddress(ref reader);
             if (entries.ContainsKey(address))
                 throw new SerializationException("Duplicate address in a scoped map.");
-            entries.Add(address, reader.ReadInt64());
+            entries.Add(address, ReadValue(ref reader));
         }
 
         return entries.ToImmutable();
     }
 
-    public int SizeOf(IImmutableDictionary<Address, long> value) => SerializerV2.UnknownSize;
+    public int SizeOf(IImmutableDictionary<Address, TValue> value) => SerializerV2.UnknownSize;
+
+    protected abstract void WriteValue(ref MessagePackWriter writer, TValue value);
+
+    protected abstract TValue ReadValue(ref MessagePackReader reader);
+}
+
+internal sealed class ScopedAddressLongMapFormatter : ScopedAddressMapFormatter<long>
+{
+    protected override void WriteValue(ref MessagePackWriter writer, long value) => writer.Write(value);
+
+    protected override long ReadValue(ref MessagePackReader reader) => reader.ReadInt64();
 }
