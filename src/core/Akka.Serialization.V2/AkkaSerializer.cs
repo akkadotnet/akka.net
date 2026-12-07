@@ -323,6 +323,7 @@ public abstract class AkkaSerializer : SerializerV2
         private int _count;
         private int _offset;
         private int _keyLength;
+        private bool _disposed;
 
         /// <summary>Rents storage for a collection with the given number of entries.</summary>
         public CanonicalCollectionBuffer(int count)
@@ -376,6 +377,10 @@ public abstract class AkkaSerializer : SerializerV2
         /// <inheritdoc/>
         public void Dispose()
         {
+            if (_disposed)
+                return;
+
+            _disposed = true;
             ArrayPool<Entry>.Shared.Return(_entries);
             _buffer.Dispose();
         }

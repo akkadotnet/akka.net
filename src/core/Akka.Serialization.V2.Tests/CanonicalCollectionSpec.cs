@@ -14,6 +14,7 @@ using System.Linq;
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.TestKit;
+using MessagePack;
 using Xunit;
 
 namespace Akka.Serialization.V2.Tests;
@@ -25,6 +26,14 @@ public sealed class CanonicalCollectionSpec : AkkaSpec
     public CanonicalCollectionSpec(ITestOutputHelper output) : base(ConfigurationFactory.Empty, output)
     {
         _serializer = new CanonicalCollectionSerializer((ExtendedActorSystem)Sys);
+    }
+
+    [Fact(DisplayName = "Should_KeepBuffersIndependent_When_DisposedTwice")]
+    public void Should_KeepBuffersIndependent_When_DisposedTwice()
+    {
+        var output = new ArrayBufferWriter<byte>();
+        CanonicalCollectionSerializer.WriteAfterDisposingBufferTwice(output);
+        Assert.Equal(new byte[] { 0xcc, 0x80, 0x01 }, output.WrittenSpan.ToArray());
     }
 
     [Fact(DisplayName = "Should_WriteIdenticalBytes_When_InsertionAndHashOrdersDiffer")]
@@ -135,6 +144,27 @@ public interface ICanonicalCollectionProtocol;
 public sealed partial class CanonicalCollectionSerializer : AkkaSerializer
 {
     public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
+
+    internal static void WriteAfterDisposingBufferTwice(IBufferWriter<byte> output)
+    {
+        var disposed = new CanonicalCollectionBuffer(2);
+        disposed.Dispose();
+        disposed.Dispose();
+
+        using var first = new CanonicalCollectionBuffer(2);
+        using var second = new CanonicalCollectionBuffer(2);
+        var writer = new MessagePackWriter(output);
+        var firstWriter = first.CreateWriter(ref writer);
+        firstWriter.Write(128);
+        first.AddEntry(ref firstWriter);
+        var secondWriter = second.CreateWriter(ref writer);
+        secondWriter.Write(1);
+        second.AddEntry(ref secondWriter);
+
+        first.WriteTo(ref writer);
+        second.WriteTo(ref writer);
+        writer.Flush();
+    }
 }
 
 [AkkaSerializable(Manifest = "canonical-state")]
