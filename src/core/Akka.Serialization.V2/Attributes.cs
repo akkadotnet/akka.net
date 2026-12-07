@@ -143,18 +143,15 @@ public sealed class AkkaSerializerIncludesAttribute<TMessage> : Attribute
 /// The <c>where TFormatter : IAkkaMessagePackFormatter&lt;TTarget&gt;</c> constraint is enforced by
 /// the compiler at the attribute usage site: <typeparamref name="TFormatter"/> can never be
 /// something that does not implement the formatter interface for <typeparamref name="TTarget"/>.
-/// Deliberately no <c>new()</c> constraint: a formatter with only a public constructor taking an
-/// <see cref="Akka.Actor.ExtendedActorSystem"/> (no parameterless constructor) is legitimate (see
-/// <typeparamref name="TFormatter"/>).
+/// A parameterless constructor is optional.
 /// </remarks>
 /// <typeparam name="TTarget">The foreign type handled by <typeparamref name="TFormatter"/>.</typeparam>
 /// <typeparam name="TFormatter">
 /// A non-abstract class implementing <see cref="IAkkaMessagePackFormatter{T}"/> for
-/// <typeparamref name="TTarget"/>, with either a public parameterless constructor or a public
-/// constructor taking an <see cref="Akka.Actor.ExtendedActorSystem"/>. When both constructors are
-/// present, the generated serializer prefers the <see cref="Akka.Actor.ExtendedActorSystem"/>
-/// constructor: the serializer always has the system in hand, and system context is why a
-/// formatter declares that constructor.
+/// <typeparamref name="TTarget"/>. The generated serializer prefers a public constructor taking
+/// the declaring serializer type, then one taking <see cref="Akka.Actor.ExtendedActorSystem"/>,
+/// then a public parameterless constructor. A formatter that takes the serializer can use it
+/// after construction to delegate nested values to generated code.
 /// </typeparam>
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
 public sealed class AkkaSerializerFormatterAttribute<TTarget, TFormatter> : Attribute

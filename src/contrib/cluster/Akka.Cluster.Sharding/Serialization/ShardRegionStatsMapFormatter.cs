@@ -1,59 +1,27 @@
 // Copyright (C) 2013-2026 .NET Foundation <https://github.com/akkadotnet/akka.net>
 #nullable enable
-using System;
-using System.Collections.Immutable;
-using System.Linq;
-using System.Runtime.Serialization;
+using System.Buffers;
+using System.Text;
 using Akka.Cluster.Serialization;
 using MessagePack;
 
 namespace Akka.Cluster.Sharding.Serialization;
 
-internal sealed class ShardRegionStatsMapFormatter : ScopedAddressMapFormatter<ShardRegionStats>
+internal sealed partial class ClusterShardingMessagePackSerializer
 {
-    // Values retain the ShardRegionStats map with field 1 for counts and field 2 for failed shards.
-    protected override void WriteValue(ref MessagePackWriter writer, ShardRegionStats value)
+    // The scoped map's original format orders shard IDs ordinally.
+    private partial void WriteWithOrdinalStringCollections(ref MessagePackWriter writer, ShardRegionStats message);
+
+    internal sealed class ShardRegionStatsMapFormatter(ClusterShardingMessagePackSerializer serializer)
+        : ScopedAddressMapFormatter<ShardRegionStats>
     {
-        writer.WriteMapHeader(2);
-        writer.Write(1);
-        writer.WriteMapHeader(value.Stats.Count);
-        foreach (var entry in value.Stats.OrderBy(entry => entry.Key, StringComparer.Ordinal))
-        {
-            writer.Write(entry.Key);
-            writer.Write(entry.Value);
-        }
+        private static readonly ReadOnlySequence<byte> StatsManifest =
+            new(Encoding.UTF8.GetBytes(ClusterShardingMessageSerializer.ShardRegionStatsManifest));
 
-        writer.Write(2);
-        writer.WriteArrayHeader(value.Failed.Count);
-        foreach (var shard in value.Failed.Order(StringComparer.Ordinal))
-            writer.Write(shard);
+        protected override void WriteValue(ref MessagePackWriter writer, ShardRegionStats value) =>
+            serializer.WriteWithOrdinalStringCollections(ref writer, value);
+
+        protected override ShardRegionStats ReadValue(ref MessagePackReader reader) =>
+            (ShardRegionStats)serializer.DeserializeMessagePack(ref reader, StatsManifest);
     }
-
-    protected override ShardRegionStats ReadValue(ref MessagePackReader reader)
-    {
-        var stats = ImmutableDictionary.CreateBuilder<string, int>();
-        var failed = ImmutableHashSet.CreateBuilder<string>();
-        for (var fields = reader.ReadMapHeader(); fields > 0; fields--)
-        {
-            switch (reader.ReadInt32())
-            {
-                case 1:
-                    for (var entries = reader.ReadMapHeader(); entries > 0; entries--)
-                        stats[ReadShard(ref reader)] = reader.ReadInt32();
-                    break;
-                case 2:
-                    for (var entries = reader.ReadArrayHeader(); entries > 0; entries--)
-                        failed.Add(ReadShard(ref reader));
-                    break;
-                default:
-                    reader.Skip();
-                    break;
-            }
-        }
-
-        return new ShardRegionStats(stats.ToImmutable(), failed.ToImmutable());
-    }
-
-    private static string ReadShard(ref MessagePackReader reader) =>
-        reader.ReadString() ?? throw new SerializationException("Missing shard id in region statistics.");
 }

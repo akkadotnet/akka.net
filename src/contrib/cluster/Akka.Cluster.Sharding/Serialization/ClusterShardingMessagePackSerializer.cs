@@ -24,7 +24,7 @@ internal interface IShardingWireMessage
 [AkkaSerializer<IShardingWireMessage>("akka-sharding-v2", SerializerId)]
 [AkkaSerializerFormatter<Address, ClusterAddressFormatter>]
 [AkkaSerializerFormatter<IImmutableSet<Address>, ScopedAddressSetFormatter>]
-[AkkaSerializerFormatter<IImmutableDictionary<Address, ShardRegionStats>, ShardRegionStatsMapFormatter>]
+[AkkaSerializerFormatter<IImmutableDictionary<Address, ShardRegionStats>, ClusterShardingMessagePackSerializer.ShardRegionStatsMapFormatter>]
 [AkkaSerializerFormatter<IActorRef, ShardingActorRefFormatter>]
 internal sealed partial class ClusterShardingMessagePackSerializer : AkkaSerializer
 {

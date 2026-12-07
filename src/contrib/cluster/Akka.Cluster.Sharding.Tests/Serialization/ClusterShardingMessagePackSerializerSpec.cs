@@ -5,10 +5,12 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Runtime.Serialization;
 using System.Text;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Actor.Setup;
+using Akka.Cluster.Serialization;
 using Akka.Cluster.Sharding.Internal;
 using Akka.Cluster.Sharding.Serialization;
 using Akka.Configuration;
@@ -16,6 +18,7 @@ using Akka.Serialization;
 using Akka.TestKit;
 using FluentAssertions;
 using Google.Protobuf;
+using MessagePack;
 using VerifyXunit;
 using Xunit;
 using ProtoStarted = Akka.Cluster.Sharding.Serialization.Proto.Msg.EntityStarted;
@@ -108,8 +111,8 @@ public sealed class ClusterShardingMessagePackSerializerSpec : V2PortSpec
     [Fact(DisplayName = "Should_PreserveAllNestedStatistics_When_SeveralRegionsAndShardsRespond")]
     public void Should_PreserveAllNestedStatistics_When_SeveralRegionsAndShardsRespond()
     {
-        var first = new ShardRegionStats(ImmutableDictionary<string, int>.Empty.Add("s2", int.MaxValue).Add("s1", 0),
-            ImmutableHashSet.Create("f1", "f2"));
+        var first = new ShardRegionStats(ImmutableDictionary<string, int>.Empty.Add("s2", int.MaxValue).Add("s1-long", 0),
+            ImmutableHashSet.Create("f1-long", "f2"));
         var second = new ShardRegionStats(ImmutableDictionary<string, int>.Empty.Add("s3", 17), ImmutableHashSet<string>.Empty);
         var regions = ImmutableSortedDictionary.Create<Address, ShardRegionStats>(Address.Comparer)
             .Add(ShardingWireCases.Owner, first).Add(new Address("akka", "wire", "node2", 2553), second);
@@ -129,6 +132,35 @@ public sealed class ClusterShardingMessagePackSerializerSpec : V2PortSpec
             new ShardState("s1", ImmutableHashSet.Create("e1", "e2")), new ShardState("s2", ImmutableHashSet.Create("e3"))),
             ImmutableHashSet.Create("f1", "f2"));
         AssertDomainFields(shards, serializer.FromBinary(serializer.ToBinary(shards), "FE"));
+
+        foreach (var invalid in new[] { new ShardRegionStats(null!, first.Failed), new ShardRegionStats(first.Stats, null!) })
+        {
+            var nested = new ClusterShardingStats(ImmutableDictionary<Address, ShardRegionStats>.Empty.Add(ShardingWireCases.Owner, invalid));
+            var directError = Assert.Throws<SerializationException>(() => serializer.ToBinary(invalid));
+            var nestedError = Assert.Throws<SerializationException>(() => serializer.ToBinary(nested));
+            nestedError.Message.Should().Be(directError.Message);
+        }
+
+        // Mixed-length IDs distinguish the original ordinal order from the standalone codec's encoded order.
+        var singleRegion = new ClusterShardingStats(ImmutableDictionary<Address, ShardRegionStats>.Empty.Add(ShardingWireCases.Owner, first));
+        var reader = new MessagePackReader(serializer.ToBinary(singleRegion));
+        reader.ReadMapHeader().Should().Be(1);
+        reader.ReadInt32().Should().Be(1);
+        var scope = ScopedAddress.ReadMapHeader(ref reader, out var count);
+        count.Should().Be(1);
+        scope.ReadAddress(ref reader).Should().Be(ShardingWireCases.Owner);
+        reader.ReadMapHeader().Should().Be(2);
+        reader.ReadInt32().Should().Be(1);
+        reader.ReadMapHeader().Should().Be(2);
+        reader.ReadString().Should().Be("s1-long");
+        reader.ReadInt32().Should().Be(0);
+        reader.ReadString().Should().Be("s2");
+        reader.ReadInt32().Should().Be(int.MaxValue);
+        reader.ReadInt32().Should().Be(2);
+        reader.ReadArrayHeader().Should().Be(2);
+        reader.ReadString().Should().Be("f1-long");
+        reader.ReadString().Should().Be("f2");
+        reader.End.Should().BeTrue();
     }
 
     [Fact(DisplayName = "Should_UseAmbientTransportAddress_When_ActorReferencesAreSerialized")]
