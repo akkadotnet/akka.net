@@ -10,6 +10,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Runtime.Serialization;
 using Akka.Actor;
+using Akka.Cluster;
 using Akka.Serialization;
 using Akka.Serialization.V2;
 using MessagePack;
@@ -32,17 +33,40 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
 
     private CrdtTypeWire DescribeLeaf(Type type) => _leafTypes.GetOrAdd(type, DescribeLeafUncached);
 
+    private static readonly Dictionary<Type, CrdtTypeWire> BuiltInTypes = new()
+    {
+        [typeof(int)] = new(CrdtTypeKind.Int32),
+        [typeof(long)] = new(CrdtTypeKind.Int64),
+        [typeof(ulong)] = new(CrdtTypeKind.UInt64),
+        [typeof(string)] = new(CrdtTypeKind.String),
+        [typeof(IActorRef)] = new(CrdtTypeKind.ActorRef),
+        [typeof(GCounter)] = new(CrdtTypeKind.GCounter),
+        [typeof(PNCounter)] = new(CrdtTypeKind.PNCounter),
+        [typeof(Flag)] = new(CrdtTypeKind.Flag),
+        [typeof(VersionVector)] = new(CrdtTypeKind.VersionVector),
+        [typeof(bool)] = new(CrdtTypeKind.Boolean),
+        [typeof(byte)] = new(CrdtTypeKind.Byte),
+        [typeof(sbyte)] = new(CrdtTypeKind.SByte),
+        [typeof(short)] = new(CrdtTypeKind.Int16),
+        [typeof(ushort)] = new(CrdtTypeKind.UInt16),
+        [typeof(uint)] = new(CrdtTypeKind.UInt32),
+        [typeof(float)] = new(CrdtTypeKind.Single),
+        [typeof(double)] = new(CrdtTypeKind.Double),
+        [typeof(decimal)] = new(CrdtTypeKind.Decimal),
+        [typeof(char)] = new(CrdtTypeKind.Char),
+        [typeof(Guid)] = new(CrdtTypeKind.Guid),
+        [typeof(DateTime)] = new(CrdtTypeKind.DateTime),
+        [typeof(DateTimeOffset)] = new(CrdtTypeKind.DateTimeOffset),
+        [typeof(TimeSpan)] = new(CrdtTypeKind.TimeSpan),
+        [typeof(byte[])] = new(CrdtTypeKind.Bytes),
+        [typeof(Address)] = new(CrdtTypeKind.Address),
+        [typeof(UniqueAddress)] = new(CrdtTypeKind.UniqueAddress),
+    };
+
     private CrdtTypeWire DescribeLeafUncached(Type type)
     {
-        if (type == typeof(int)) return new(CrdtTypeKind.Int32);
-        if (type == typeof(long)) return new(CrdtTypeKind.Int64);
-        if (type == typeof(ulong)) return new(CrdtTypeKind.UInt64);
-        if (type == typeof(string)) return new(CrdtTypeKind.String);
-        if (type == typeof(IActorRef)) return new(CrdtTypeKind.ActorRef);
-        if (type == typeof(GCounter)) return new(CrdtTypeKind.GCounter);
-        if (type == typeof(PNCounter)) return new(CrdtTypeKind.PNCounter);
-        if (type == typeof(Flag)) return new(CrdtTypeKind.Flag);
-        if (type == typeof(VersionVector)) return new(CrdtTypeKind.VersionVector);
+        if (BuiltInTypes.TryGetValue(type, out var builtIn))
+            return builtIn;
 
         if (DescribeGeneratedLeaf(type, FindBoundGeneratedSerializer(type)) is { } bound)
             return bound;
@@ -88,7 +112,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
 
     // Only these built-in types and the exact compile-time types in an installed
     // generated serializer's dispatch switch can reach a DData visitor.
-    private object VisitLeaf(CrdtTypeWire type, ITypeVisitor<object> visitor)
+    private TResult VisitLeaf<TResult>(CrdtTypeWire type, ITypeVisitor<TResult> visitor)
     {
         switch (type.Kind)
         {
@@ -101,8 +125,25 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             case CrdtTypeKind.PNCounter: return visitor.Visit<PNCounter>();
             case CrdtTypeKind.Flag: return visitor.Visit<Flag>();
             case CrdtTypeKind.VersionVector: return visitor.Visit<VersionVector>();
+            case CrdtTypeKind.Boolean: return visitor.Visit<bool>();
+            case CrdtTypeKind.Byte: return visitor.Visit<byte>();
+            case CrdtTypeKind.SByte: return visitor.Visit<sbyte>();
+            case CrdtTypeKind.Int16: return visitor.Visit<short>();
+            case CrdtTypeKind.UInt16: return visitor.Visit<ushort>();
+            case CrdtTypeKind.UInt32: return visitor.Visit<uint>();
+            case CrdtTypeKind.Single: return visitor.Visit<float>();
+            case CrdtTypeKind.Double: return visitor.Visit<double>();
+            case CrdtTypeKind.Decimal: return visitor.Visit<decimal>();
+            case CrdtTypeKind.Char: return visitor.Visit<char>();
+            case CrdtTypeKind.Guid: return visitor.Visit<Guid>();
+            case CrdtTypeKind.DateTime: return visitor.Visit<DateTime>();
+            case CrdtTypeKind.DateTimeOffset: return visitor.Visit<DateTimeOffset>();
+            case CrdtTypeKind.TimeSpan: return visitor.Visit<TimeSpan>();
+            case CrdtTypeKind.Bytes: return visitor.Visit<byte[]>();
+            case CrdtTypeKind.Address: return visitor.Visit<Address>();
+            case CrdtTypeKind.UniqueAddress: return visitor.Visit<UniqueAddress>();
             case CrdtTypeKind.Generated:
-                if ((type.Serializer ?? ElementSerializer(type)).TryVisitType(type.Manifest!, new GeneratedLeafVisitor(visitor), out var result))
+                if ((type.Serializer ?? ElementSerializer(type)).TryVisitType(type.Manifest!, new GeneratedLeafVisitor<TResult>(visitor), out var result))
                     return result;
                 throw new SerializationException($"Unknown CRDT element manifest [{type.Manifest}] for serializer ID [{type.SerializerId}].");
             default:
@@ -124,9 +165,9 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         }
     }
 
-    private sealed class GeneratedLeafVisitor(ITypeVisitor<object> next) : ITypeVisitor<object>
+    private sealed class GeneratedLeafVisitor<TResult>(ITypeVisitor<TResult> next) : ITypeVisitor<TResult>
     {
-        public object Visit<T>() where T : notnull
+        public TResult Visit<T>() where T : notnull
         {
             LeafValidator.Instance.Visit<T>();
             return next.Visit<T>();

@@ -143,6 +143,53 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
         }
     }
 
+    [Fact(DisplayName = "Should_PreserveBuiltInElements_When_UsingFixedTypeTokens")]
+    public void Should_PreserveBuiltInElements_When_UsingFixedTypeTokens()
+    {
+        var node = Cluster.Cluster.Get(Sys).SelfUniqueAddress;
+        var guid = Guid.Parse("62127f42-5825-4bbf-90b4-85be33ef4838");
+        RoundTrip(ORSet<Guid>.Empty.Add(node, guid), "C");
+        RoundTrip(ORDictionary<Guid, ORSet<bool>>.Empty.SetItem(node, guid, ORSet<bool>.Empty.Add(node, true)), "H");
+        RoundTrip(new LWWRegister<bool>(node, true, 1), "E");
+        RoundTripScalar(byte.MaxValue);
+        RoundTripScalar(sbyte.MinValue);
+        RoundTripScalar(short.MinValue);
+        RoundTripScalar(ushort.MaxValue);
+        RoundTripScalar(int.MinValue);
+        RoundTripScalar(uint.MaxValue);
+        RoundTripScalar(long.MinValue);
+        RoundTripScalar(ulong.MaxValue);
+        RoundTripScalar(float.MaxValue);
+        RoundTripScalar(double.MaxValue);
+        RoundTripScalar('\uD800');
+        RoundTripScalar("value");
+        RoundTripScalar(guid);
+        RoundTripScalar(TimeSpan.MinValue);
+        RoundTripScalar(TestActor);
+        RoundTripScalar(node.Address);
+        RoundTripScalar(node);
+
+        foreach (var kind in new[] { DateTimeKind.Unspecified, DateTimeKind.Utc, DateTimeKind.Local })
+            Assert.Equal(kind, RoundTripScalar(new DateTime(638654033123456789, kind)).Kind);
+        var instant = new DateTimeOffset(638654033123456789, TimeSpan.FromMinutes(330));
+        Assert.True(instant.EqualsExact(RoundTripScalar(instant)));
+        const decimal number = -12.3400m;
+        Assert.Equal(decimal.GetBits(number), decimal.GetBits(RoundTripScalar(number)));
+        RoundTripScalar(new byte[] { 0, 1, 255 });
+
+        T RoundTripScalar<T>(T value)
+        {
+            var register = new LWWRegister<T>(node, value, 1);
+            var serializer = Sys.Serialization.FindSerializerFor(register);
+            Assert.Equal(51, serializer.Identifier);
+            var bytes = serializer.ToBinary(register);
+            var restored = Assert.IsType<LWWRegister<T>>(Sys.Serialization.Deserialize(bytes, 51, "E"));
+            Assert.Equal(value, restored.Value);
+            Assert.Equal(bytes, serializer.ToBinary(restored));
+            return restored.Value;
+        }
+    }
+
     [Theory(DisplayName = "Should_RejectInvalidWireInput_When_TheTypeDescriptorCannotBeUsed")]
     [InlineData("serializer", "Unknown CRDT element serializer ID [98765].")]
     [InlineData("manifest", "Unknown CRDT element manifest [missing-v1] for serializer ID [781].")]

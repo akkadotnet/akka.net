@@ -4,8 +4,11 @@
 
 #nullable enable
 using System;
+using System.Buffers;
 using System.Runtime.Serialization;
 using Akka.Actor;
+using Akka.Cluster;
+using Akka.Cluster.Serialization;
 using Akka.Serialization;
 using Akka.Serialization.V2;
 using MessagePack;
@@ -18,6 +21,8 @@ internal sealed class CrdtElementFormatter : IAkkaMessagePackFormatter<CrdtEleme
     private static readonly PNCounterFormatter PnCounters = new();
     private static readonly FlagFormatter Flags = new();
     private static readonly VersionVectorFormatter Vectors = new();
+    private static readonly AddressFormatter Addresses = new();
+    private static readonly UniqueAddressFormatter UniqueAddresses = new();
 
     public void Write(ref MessagePackWriter writer, CrdtElementWire value)
     {
@@ -58,6 +63,23 @@ internal sealed class CrdtElementFormatter : IAkkaMessagePackFormatter<CrdtEleme
             case PNCounter counter: PnCounters.Write(ref writer, counter); break;
             case Flag flag: Flags.Write(ref writer, flag); break;
             case VersionVector vector: Vectors.Write(ref writer, vector); break;
+            case bool boolean: writer.Write(boolean); break;
+            case byte number: writer.Write(number); break;
+            case sbyte number: writer.Write(number); break;
+            case short number: writer.Write(number); break;
+            case ushort number: writer.Write(number); break;
+            case uint number: writer.Write(number); break;
+            case float number: writer.Write(number); break;
+            case double number: writer.Write(number); break;
+            case decimal number: ReplicatedDataMessagePackCodec.WriteScalarDecimal(ref writer, number); break;
+            case char character: writer.Write((ushort)character); break;
+            case Guid guid: ReplicatedDataMessagePackCodec.WriteScalarGuid(ref writer, guid); break;
+            case DateTime date: ReplicatedDataMessagePackCodec.WriteScalarDateTime(ref writer, date); break;
+            case DateTimeOffset date: ReplicatedDataMessagePackCodec.WriteScalarDateTimeOffset(ref writer, date); break;
+            case TimeSpan interval: writer.Write(interval.Ticks); break;
+            case byte[] bytes: writer.Write(bytes); break;
+            case Address address: Addresses.Write(ref writer, address); break;
+            case UniqueAddress address: UniqueAddresses.Write(ref writer, address); break;
             default: throw new SerializationException("Unsupported CRDT scalar.");
         }
     }
@@ -73,6 +95,23 @@ internal sealed class CrdtElementFormatter : IAkkaMessagePackFormatter<CrdtEleme
         CrdtTypeKind.PNCounter => PnCounters.Read(ref reader),
         CrdtTypeKind.Flag => Flags.Read(ref reader),
         CrdtTypeKind.VersionVector => Vectors.Read(ref reader),
+        CrdtTypeKind.Boolean => reader.ReadBoolean(),
+        CrdtTypeKind.Byte => reader.ReadByte(),
+        CrdtTypeKind.SByte => reader.ReadSByte(),
+        CrdtTypeKind.Int16 => reader.ReadInt16(),
+        CrdtTypeKind.UInt16 => reader.ReadUInt16(),
+        CrdtTypeKind.UInt32 => reader.ReadUInt32(),
+        CrdtTypeKind.Single => reader.ReadSingle(),
+        CrdtTypeKind.Double => reader.ReadDouble(),
+        CrdtTypeKind.Decimal => ReplicatedDataMessagePackCodec.ReadScalarDecimal(ref reader),
+        CrdtTypeKind.Char => (char)reader.ReadUInt16(),
+        CrdtTypeKind.Guid => ReplicatedDataMessagePackCodec.ReadScalarGuid(ref reader),
+        CrdtTypeKind.DateTime => ReplicatedDataMessagePackCodec.ReadScalarDateTime(ref reader),
+        CrdtTypeKind.DateTimeOffset => ReplicatedDataMessagePackCodec.ReadScalarDateTimeOffset(ref reader),
+        CrdtTypeKind.TimeSpan => TimeSpan.FromTicks(reader.ReadInt64()),
+        CrdtTypeKind.Bytes => reader.ReadBytes()?.ToArray(),
+        CrdtTypeKind.Address => Addresses.Read(ref reader),
+        CrdtTypeKind.UniqueAddress => UniqueAddresses.Read(ref reader),
         _ => throw new SerializationException($"Unsupported CRDT scalar [{kind}].")
     };
 

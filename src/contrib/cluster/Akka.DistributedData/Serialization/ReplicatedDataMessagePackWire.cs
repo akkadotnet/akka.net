@@ -11,6 +11,7 @@ using Akka.Cluster.Serialization;
 using Akka.DistributedData.Internal;
 using Akka.Serialization;
 using Akka.Serialization.V2;
+using MessagePack;
 
 namespace Akka.DistributedData.Serialization;
 
@@ -42,6 +43,18 @@ internal interface IReplicatedDataWireMessage
 internal sealed partial class ReplicatedDataMessagePackCodec : AkkaSerializer
 {
     public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
+
+    internal static void WriteScalarDecimal(ref MessagePackWriter writer, decimal value) => WriteDecimal(ref writer, value);
+    internal static decimal ReadScalarDecimal(ref MessagePackReader reader) => ReadDecimal(ref reader);
+
+    internal static void WriteScalarGuid(ref MessagePackWriter writer, Guid value) => WriteGuid(ref writer, value);
+    internal static Guid ReadScalarGuid(ref MessagePackReader reader) => ReadGuid(ref reader);
+
+    internal static void WriteScalarDateTime(ref MessagePackWriter writer, DateTime value) => WriteDateTime(ref writer, value);
+    internal static DateTime ReadScalarDateTime(ref MessagePackReader reader) => ReadDateTime(ref reader);
+
+    internal static void WriteScalarDateTimeOffset(ref MessagePackWriter writer, DateTimeOffset value) => WriteDateTimeOffset(ref writer, value);
+    internal static DateTimeOffset ReadScalarDateTimeOffset(ref MessagePackReader reader) => ReadDateTimeOffset(ref reader);
 }
 
 internal sealed record CrdtGSetWire(CrdtElementsWire Elements);
@@ -151,7 +164,24 @@ internal enum CrdtTypeKind
     VersionVector = 9,
     ORSet = 10,
     LWWRegister = 11,
-    GSet = 12
+    GSet = 12,
+    Boolean = 13,
+    Byte = 14,
+    SByte = 15,
+    Int16 = 16,
+    UInt16 = 17,
+    UInt32 = 18,
+    Single = 19,
+    Double = 20,
+    Decimal = 21,
+    Char = 22,
+    Guid = 23,
+    DateTime = 24,
+    DateTimeOffset = 25,
+    TimeSpan = 26,
+    Bytes = 27,
+    Address = 28,
+    UniqueAddress = 29,
 }
 
 internal sealed record CrdtTypeWire(CrdtTypeKind Kind, int SerializerId = 0, string? Manifest = null, CrdtTypeWire? Element = null)

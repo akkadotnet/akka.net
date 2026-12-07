@@ -62,7 +62,8 @@ internal sealed class CrdtTypeFormatter : IAkkaMessagePackFormatter<CrdtTypeWire
         if (reader.NextMessagePackType == MessagePackType.Integer)
         {
             var scalar = (CrdtTypeKind)reader.ReadInt32();
-            if (scalar is >= CrdtTypeKind.Int32 and <= CrdtTypeKind.VersionVector and not CrdtTypeKind.Generated)
+            if (scalar is >= CrdtTypeKind.Int32 and <= CrdtTypeKind.VersionVector and not CrdtTypeKind.Generated
+                or >= CrdtTypeKind.Boolean and <= CrdtTypeKind.UniqueAddress)
                 return new CrdtTypeWire(scalar);
             throw new SerializationException($"Invalid CRDT type descriptor for kind [{scalar}].");
         }

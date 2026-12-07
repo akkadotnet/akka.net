@@ -47,9 +47,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         // Match against compiled closed shapes even for empty maps and keys. Type identity
         // checks here avoid examining the runtime structure of a closed generic type.
         var matcher = new MapValueMatcher(type);
-        if (matcher.Visit<int>() || matcher.Visit<long>() || matcher.Visit<ulong>() || matcher.Visit<string>()
-            || matcher.Visit<IActorRef>() || matcher.Visit<GCounter>() || matcher.Visit<PNCounter>()
-            || matcher.Visit<Flag>() || matcher.Visit<VersionVector>()
+        if (BuiltInTypes.Values.Any(descriptor => VisitLeaf(descriptor, matcher))
             || system.Serialization.RegisteredSerializers.OfType<AkkaSerializer>()
                 .Any(serializer => serializer.TryMatchTypeManifest(matcher, out _)))
             return new(matcher.Kind, Element: DescribeLeaf(matcher.ElementType!));
