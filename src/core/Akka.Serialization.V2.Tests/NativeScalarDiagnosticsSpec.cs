@@ -92,6 +92,6 @@ public sealed class NativeScalarDiagnosticsSpec
         generated.Should().NotContain(".Ticks").And.NotContain("new global::System.TimeSpan(");
         generated.Should().Contain("_akkaFormatter_System_TimeSpan.Write(ref writer, message.Single)");
         generated.Should().Contain("_akkaFormatter_System_TimeSpan.Write(ref writer, __item");
-        generated.Should().Contain("_akkaFormatter_System_TimeSpan.Write(ref writer, __kvp");
+        generated.Should().MatchRegex(@"_akkaFormatter_System_TimeSpan\.Write\(ref __entryWriter\d+, __kvp\d+\.Value\.Value\);");
     }
 }

@@ -69,33 +69,8 @@ the header line itself.
 CI only ever asserts against the committed `.verified.txt` files -- it never generates or
 approves them. A missing or stale snapshot is a failing test, not a silently-regenerated file.
 
-## Hash-ordering exclusion (`ImmutableHashSet<T>` / `ImmutableDictionary<TKey,TValue>`)
+## Collection order
 
-`ImmutableHashSet<T>` and `ImmutableDictionary<TKey,TValue>` iterate in hash-bucket order, which is
-**not guaranteed stable across .NET runtimes, versions, or even process runs** for some key/element
-types. A multi-element instance of either kind can legally serialize to a different byte sequence
-on a different machine while still being semantically identical (same set/map contents). Snapshot
-tests must be able to run identically on any contributor's or CI machine, so this corpus
-deliberately restricts `ImmutableHashSet<T>`/`ImmutableDictionary<TKey,TValue>` cases to
-**single-element instances** (see `immutable-hashset-single-element` and
-`immutable-dictionary-single-entry`), where there is only one possible iteration order and the byte
-sequence is therefore stable. Multi-element hash-ordering round-trip coverage (by value, not by
-byte) already exists in `ImmutableCollectionFieldSpec`
-(`Should_round_trip_multi_element_immutable_hashset_by_value` and
-`Should_round_trip_multi_entry_immutable_dictionary_by_value`); it is intentionally not duplicated
-here.
-
-Every other collection shape in this corpus (`T[]`, `List<T>`, `IReadOnlyList<T>`,
-`ImmutableArray<T>`, `ImmutableList<T>`, `IReadOnlyCollection<T>`) is sequence-typed and formally
-preserves declaration order, so multi-element instances are always safe to byte-snapshot.
-
-`Dictionary<TKey,TValue>` (`collection-dictionary-non-string-key`, three entries) is a partial
-exception worth calling out explicitly: the BCL does not formally contract enumeration order for
-`Dictionary<TKey,TValue>`, but CoreCLR's implementation is well known to enumerate small,
-never-had-a-removal dictionaries in insertion order, and has been stable across every .NET Core /
-.NET 5+ release -- a materially different reliability profile than `ImmutableHashSet`/
-`ImmutableDictionary`'s hash-bucket order, which varies with element/key hash codes rather than
-insertion sequence. If this ever proves too fragile in practice (for example after a future BCL
-change), narrow that one case to a single entry the same way the two `Immutable*` cases already
-are -- the round-trip-by-value coverage in `CollectionFieldSpec` remains the source of truth for
-multi-entry `Dictionary` semantics either way.
+Generated unordered sets and dictionaries sort on write by the encoded element or key bytes.
+Their snapshots are independent of hash order and insertion order. Sequence collections preserve
+their enumeration order.

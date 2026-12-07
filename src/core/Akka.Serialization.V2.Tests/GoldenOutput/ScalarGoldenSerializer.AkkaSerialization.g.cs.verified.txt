@@ -625,12 +625,19 @@ public sealed partial class ScalarGoldenSerializer
         }
         else
         {
-            writer.WriteMapHeader(message.ByChar.Count);
-            foreach (var __kvp2 in message.ByChar)
+            var __count2 = message.ByChar.Count;
+            writer.WriteMapHeader(__count2);
+            using var __canonical3 = __count2 > 1 ? new CanonicalCollectionBuffer(__count2) : null;
+            var __scratch4 = __canonical3 is null ? default : __canonical3.CreateWriter(ref writer);
+            scoped ref var __entryWriter5 = ref (__canonical3 is null ? ref writer : ref __scratch4);
+            foreach (var __kvp6 in message.ByChar)
             {
-                writer.Write((ushort)__kvp2.Key);
-                writer.Write(__kvp2.Value);
+                __entryWriter5.Write((ushort)__kvp6.Key);
+                __canonical3?.MarkKey(ref __entryWriter5);
+                __entryWriter5.Write(__kvp6.Value);
+                __canonical3?.AddEntry(ref __entryWriter5);
             }
+            __canonical3?.WriteTo(ref writer);
         }
         if (message.NullableFloatBySpan is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [NullableFloatBySpan] on [global::ScalarGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<global::System.TimeSpan, float?>? if null is a valid value (for example, if older data can contain null here).");
@@ -641,15 +648,22 @@ public sealed partial class ScalarGoldenSerializer
         }
         else
         {
-            writer.WriteMapHeader(message.NullableFloatBySpan.Count);
-            foreach (var __kvp3 in message.NullableFloatBySpan)
+            var __count7 = message.NullableFloatBySpan.Count;
+            writer.WriteMapHeader(__count7);
+            using var __canonical8 = __count7 > 1 ? new CanonicalCollectionBuffer(__count7) : null;
+            var __scratch9 = __canonical8 is null ? default : __canonical8.CreateWriter(ref writer);
+            scoped ref var __entryWriter10 = ref (__canonical8 is null ? ref writer : ref __scratch9);
+            foreach (var __kvp11 in message.NullableFloatBySpan)
             {
-                writer.Write(__kvp3.Key.Ticks);
-                if (__kvp3.Value is null)
-                    writer.WriteNil();
+                __entryWriter10.Write(__kvp11.Key.Ticks);
+                __canonical8?.MarkKey(ref __entryWriter10);
+                if (__kvp11.Value is null)
+                    __entryWriter10.WriteNil();
                 else
-                    writer.Write(__kvp3.Value.Value);
+                    __entryWriter10.Write(__kvp11.Value.Value);
+                __canonical8?.AddEntry(ref __entryWriter10);
             }
+            __canonical8?.WriteTo(ref writer);
         }
     }
 

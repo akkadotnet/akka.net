@@ -83,8 +83,7 @@ public sealed class WireFormatSnapshotFormatterSpec : IAsyncLifetime
         "formatter-key-and-value-address-dictionary" => Case(_formatterSerializer, new AddressToAddressMessage(
             new Dictionary<Address, Address> { [Local] = Remote })),
 
-        // One snapshot for every collection shape with a formatter-handled member: single-element sets and
-        // dictionaries only, since multi-element hash iteration order is not stable (see README.md).
+        // One snapshot for every collection shape with a formatter-handled member.
         "formatter-all-address-shapes-single-element" => Case(_formatterSerializer, new AddressPositions(
             ListOf: new List<Address> { Local },
             ArrayOf: new[] { Remote },

@@ -47,6 +47,8 @@ public class DDataShardCoordinatorStateSerializationBenchmarks
     [Params(1, 20, 100, 1000)]
     public int ShardCount { get; set; }
 
+    [Params(false, true)]
+    public bool SerializationV2 { get; set; }
 
     public int RegionCount => Math.Max(ShardCount / 10, 1);
 
@@ -68,36 +70,25 @@ public class DDataShardCoordinatorStateSerializationBenchmarks
     private string _dataWriteManifest = string.Empty;
 
 
-    private static ShardCoordinator.CoordinatorState ComputedState(IActorRef[] placeholders, int shardCount,
+    internal static ShardCoordinator.CoordinatorState ComputedState(IActorRef[] placeholders, int shardCount,
         int regionCount)
     {
         var shards = Enumerable.Range(0, shardCount)
-            .Select(i => new KeyValuePair<string, IActorRef>($"shard-{i}", placeholders[0]))
-            .ToImmutableDictionary();
+            .ToImmutableDictionary(i => $"shard-{i}", i => placeholders[i % regionCount]);
+        var regions = shards.GroupBy(pair => pair.Value)
+            .ToImmutableDictionary(group => group.Key, group => (IImmutableList<string>)group.Select(pair => pair.Key).ToImmutableList());
 
-        // evenly allocate shards to regions
-        var shardsPerRegionCount = shardCount / regionCount; // region count can't be zero
-        var shardsPerRegionBuilder = ImmutableDictionary.CreateBuilder<IActorRef, IImmutableList<string>>();
-        var i = 0;
-        foreach (var chunk in shards
-                     .Chunk(shardsPerRegionCount))
-        {
-            var region = placeholders[i];
-            shardsPerRegionBuilder.Add(region, chunk.Select(kv => kv.Key).ToImmutableList());
-            i++;
-        }
-
-        var regionProxies = ImmutableHashSet<IActorRef>.Empty;
-        var unallocatedShards = ImmutableHashSet<string>.Empty;
-
-        return new ShardCoordinator.CoordinatorState(shards, shardsPerRegionBuilder.ToImmutable(), regionProxies, unallocatedShards);
+        return new ShardCoordinator.CoordinatorState(shards, regions, ImmutableHashSet<IActorRef>.Empty,
+            ImmutableHashSet<string>.Empty);
     }
 
     [GlobalSetup]
     public void Setup()
     {
-        _system ??= (ExtendedActorSystem)ActorSystem.Create("system", BaseConfig);
-        _placeHolders ??= Enumerable.Range(0, RegionCount).Select(c => _system.ActorOf(ctx => { })).ToArray();
+        var config = ConfigurationFactory.ParseString($"akka.actor.serialization-v2 = {(SerializationV2 ? "on" : "off")}")
+            .WithFallback(BaseConfig);
+        _system = (ExtendedActorSystem)ActorSystem.Create("system", config);
+        _placeHolders = Enumerable.Range(0, RegionCount).Select(c => _system.ActorOf(ctx => { })).ToArray();
         _replicatedDataSerializer = new ReplicatedDataSerializer(_system);
         _replicatorMessageSerializer = new ReplicatorMessageSerializer(_system);
         _coordinatorState = new LWWRegister<ShardCoordinator.CoordinatorState>(FakeNode.UniqueAddress,
@@ -117,6 +108,18 @@ public class DDataShardCoordinatorStateSerializationBenchmarks
         _dataWrite = new Write(_coordinatorStateKey.Id, _dataEnvelope, FakeNode.UniqueAddress);
         _serializedDataWrite = _replicatorMessageSerializer.ToBinary(_dataWrite);
         _dataWriteManifest = _replicatorMessageSerializer.Manifest(_dataWrite);
+
+        var expectedId = SerializationV2 ? 53 : 13;
+        var encoded = DistributedData.Serialization.Proto.Msg.LWWRegister.Parser.ParseFrom(_serializedCoordinatorState);
+        if (encoded.State.SerializerId != expectedId || encoded.State.MessageManifest.ToStringUtf8() != "AA")
+            throw new InvalidOperationException("The DData register selected the wrong coordinator-state serializer.");
+        var restored = (LWWRegister<ShardCoordinator.CoordinatorState>)DeserializeCoordinatorState();
+        if (!restored.Value.Shards.All(shard => _coordinatorState.Value.Shards[shard.Key].Equals(shard.Value))
+            || restored.Value.Shards.Count != ShardCount || restored.Value.Regions.Count != RegionCount)
+            throw new InvalidOperationException("The DData register lost coordinator allocations.");
+
+        Console.WriteLine($"Shards={ShardCount}, regions={RegionCount}, nested serializer={expectedId}: "
+            + $"register={_serializedCoordinatorState.Length}B envelope={_serializedDataEnvelope.Length}B write={_serializedDataWrite.Length}B");
     }
 
     /// <summary>
