@@ -48,7 +48,12 @@ internal sealed class GCounterFormatter : IAkkaMessagePackFormatter<GCounter>
         var count = reader.ReadMapHeader();
         var entries = ImmutableDictionary.CreateBuilder<UniqueAddress, ulong>();
         for (var index = 0; index < count; index++)
-            entries.Add(Nodes.Read(ref reader), reader.ReadUInt64());
+        {
+            var node = Nodes.Read(ref reader);
+            if (entries.ContainsKey(node))
+                throw new SerializationException("Duplicate node in GCounter.");
+            entries.Add(node, reader.ReadUInt64());
+        }
         return new GCounter(entries.ToImmutable());
     }
 

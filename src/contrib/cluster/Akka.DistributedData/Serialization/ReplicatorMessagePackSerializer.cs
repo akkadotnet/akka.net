@@ -84,25 +84,33 @@ internal sealed class ReplicatorMessagePackSerializer(ExtendedActorSystem system
     public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
     {
         using var scope = DDataMessagePackCompression.BeginRead();
-        return manifest switch
+        try
         {
-            GossipManifest => DeserializeGossip(bytes),
-            ReadManifest => DeserializeRead(bytes),
-            WriteAckManifest when bytes.IsEmpty => WriteAck.Instance,
-            WriteNackManifest when bytes.IsEmpty => WriteNack.Instance,
-            DeltaNackManifest when bytes.IsEmpty => DeltaNack.Instance,
-            _ => _codec.Deserialize(bytes, manifest)
-        };
+            return manifest switch
+            {
+                GossipManifest => DeserializeGossip(bytes),
+                ReadManifest => DeserializeRead(bytes),
+                WriteAckManifest when bytes.IsEmpty => WriteAck.Instance,
+                WriteNackManifest when bytes.IsEmpty => WriteNack.Instance,
+                DeltaNackManifest when bytes.IsEmpty => DeltaNack.Instance,
+                _ => _codec.Deserialize(bytes, manifest)
+            };
+        }
+        catch (Exception error) when (DDataMessagePackReadErrors.ShouldWrap(error))
+        {
+            throw new SerializationException($"Invalid Replicator payload for manifest [{manifest}].", error);
+        }
     }
 
     public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
     {
         using var scope = DDataMessagePackCompression.BeginRead();
-        if (manifest.Length == 1)
+        try
         {
-            var reader = new SequenceReader<byte>(manifest);
-            if (reader.TryRead(out var token))
+            if (manifest.Length == 1)
             {
+                var reader = new SequenceReader<byte>(manifest);
+                reader.TryRead(out var token);
                 switch (token)
                 {
                     case (byte)'N': return DeserializeGossip(bytes);
@@ -112,9 +120,13 @@ internal sealed class ReplicatorMessagePackSerializer(ExtendedActorSystem system
                     case (byte)'R' when bytes.IsEmpty: return DeltaNack.Instance;
                 }
             }
-        }
 
-        return _codec.Deserialize(bytes, manifest);
+            return _codec.Deserialize(bytes, manifest);
+        }
+        catch (Exception error) when (DDataMessagePackReadErrors.ShouldWrap(error))
+        {
+            throw new SerializationException("Invalid Replicator payload.", error);
+        }
     }
 
     private Read DeserializeRead(ReadOnlySequence<byte> bytes)

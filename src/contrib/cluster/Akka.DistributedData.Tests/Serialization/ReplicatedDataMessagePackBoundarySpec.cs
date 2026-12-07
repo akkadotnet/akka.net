@@ -191,6 +191,103 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
         Output?.WriteLine(error.Message);
     }
 
+    [Theory(DisplayName = "Should_ThrowSerializationException_When_AWirePayloadIsMalformed")]
+    [InlineData(51, "F", "duplicate counter node")]
+    [InlineData(51, "L", "duplicate vector node")]
+    [InlineData(51, "C", "truncated set")]
+    [InlineData(51, "H", "invalid map")]
+    [InlineData(51, "E", "invalid register value")]
+    [InlineData(51, "c", "invalid key")]
+    [InlineData(52, "N", "invalid gossip")]
+    [InlineData(52, "B", "wrong key type")]
+    [InlineData(52, "B", "wrong data type")]
+    [InlineData(52, "P", "invalid pruning ticks")]
+    [InlineData(52, "P", "duplicate pruning node")]
+    public void Should_ThrowSerializationException_When_AWirePayloadIsMalformed(int id, string manifest, string fault)
+    {
+        var node = Cluster.Cluster.Get(Sys).SelfUniqueAddress;
+        var codec = new ReplicatedDataMessagePackCodec((ExtendedActorSystem)Sys);
+        var counter = GCounter.Empty.Increment(node, 1);
+        var counterReader = new MessagePackReader(codec.ToBinary(counter));
+        counterReader.ReadMapHeader();
+        var encodedNode = counterReader.ReadRaw();
+        var buffer = new ArrayBufferWriter<byte>();
+        var writer = new MessagePackWriter(buffer);
+
+        switch (fault)
+        {
+            case "duplicate counter node":
+            case "duplicate vector node":
+                writer.WriteMapHeader(2);
+                writer.WriteRaw(encodedNode);
+                writer.Write(1);
+                writer.WriteRaw(encodedNode);
+                writer.Write(1);
+                break;
+            case "truncated set":
+                writer.WriteArrayHeader(5);
+                break;
+            case "invalid map":
+            case "invalid key":
+            case "invalid gossip":
+                writer.WriteMapHeader(1);
+                writer.Write(1);
+                writer.Write(true);
+                break;
+            case "invalid register value":
+                writer.WriteRaw(codec.ToBinary(new CrdtRegisterWire(new(CrdtTypeKind.Int32),
+                    new CrdtElementWire.Scalar(ulong.MaxValue), node, 1)));
+                break;
+            case "wrong key type":
+            case "wrong data type":
+                writer.WriteMapHeader(2);
+                writer.Write(1);
+                WriteEnvelope(ref writer, fault == "wrong key type" ? counter : new GCounterKey("count"));
+                writer.Write(3);
+                WriteEnvelope(ref writer, fault == "wrong data type" ? new GCounterKey("count") : counter);
+                break;
+            case "invalid pruning ticks":
+            case "duplicate pruning node":
+                writer.WriteMapHeader(2);
+                writer.Write(1);
+                WriteEnvelope(ref writer, counter);
+                writer.Write(2);
+                var count = fault == "duplicate pruning node" ? 2 : 1;
+                writer.WriteMapHeader(count);
+                for (var i = 0; i < count; i++)
+                {
+                    writer.WriteRaw(encodedNode);
+                    writer.WriteArrayHeader(2);
+                    writer.Write(0);
+                    writer.Write(count == 1 ? -1 : 0);
+                }
+                break;
+        }
+
+        writer.Flush();
+        var bytes = buffer.WrittenSpan.ToArray();
+        Assert.Throws<SerializationException>(() => Sys.Serialization.Deserialize(bytes, id, manifest));
+        if (id == 52)
+        {
+            var serializer = Assert.IsType<ReplicatorMessagePackSerializer>(
+                Sys.Serialization.FindSerializerFor(new DataEnvelope(counter)));
+            Assert.Throws<SerializationException>(() => serializer.Deserialize(new ReadOnlySequence<byte>(bytes),
+                new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes(manifest))));
+        }
+
+        void WriteEnvelope(ref MessagePackWriter dest, object data)
+        {
+            var serializer = Sys.Serialization.FindSerializerFor(data);
+            dest.WriteMapHeader(3);
+            dest.Write(1);
+            dest.Write(serializer.Identifier);
+            dest.Write(2);
+            dest.Write(Akka.Serialization.Serialization.ManifestFor(serializer, data));
+            dest.Write(3);
+            dest.Write(serializer.ToBinary(data));
+        }
+    }
+
     [Theory(DisplayName = "Should_RejectUnownedElementTypes_When_WritingEvenEmptySetsOrKeys")]
     [InlineData(true)]
     [InlineData(false)]

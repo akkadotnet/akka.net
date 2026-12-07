@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Runtime.Serialization;
 using Akka.Cluster;
 using Akka.Cluster.Serialization;
 using Akka.Serialization.V2;
@@ -57,7 +58,12 @@ internal sealed class VersionVectorFormatter : IAkkaMessagePackFormatter<Version
 
         var entries = ImmutableDictionary.CreateBuilder<UniqueAddress, long>();
         for (var index = 0; index < count; index++)
-            entries.Add(Nodes.Read(ref reader), reader.ReadInt64());
+        {
+            var node = Nodes.Read(ref reader);
+            if (entries.ContainsKey(node))
+                throw new SerializationException("Duplicate node in version vector.");
+            entries.Add(node, reader.ReadInt64());
+        }
         return VersionVector.Create(entries.ToImmutable());
     }
 

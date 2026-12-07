@@ -93,9 +93,16 @@ internal sealed partial class ReplicatedDataMessagePackSerializer : SerializerV2
     public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
     {
         using var scope = DDataMessagePackCompression.BeginRead();
-        return Compressed(manifest)
-            ? DDataMessagePackCompression.Deserialize(_codec, bytes, manifest, FromWire)
-            : ReadInlineState(bytes, manifest);
+        try
+        {
+            return Compressed(manifest)
+                ? DDataMessagePackCompression.Deserialize(_codec, bytes, manifest, FromWire)
+                : ReadInlineState(bytes, manifest);
+        }
+        catch (Exception error) when (DDataMessagePackReadErrors.ShouldWrap(error))
+        {
+            throw new SerializationException($"Invalid replicated-data payload for manifest [{manifest}].", error);
+        }
     }
 
     internal void WriteInlineState(ref MessagePackWriter writer, IReplicatedData data)

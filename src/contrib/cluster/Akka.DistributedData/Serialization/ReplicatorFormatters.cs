@@ -181,6 +181,8 @@ internal sealed class PruningEntriesFormatter : IAkkaMessagePackFormatter<Prunin
         for (var index = 0; index < count; index++)
         {
             var removed = Nodes.Read(ref reader);
+            if (entries.ContainsKey(removed))
+                throw new SerializationException("Duplicate node in pruning entries.");
             var fields = reader.ReadArrayHeader();
             if (fields < 2)
                 throw new SerializationException("Missing pruning state fields.");
