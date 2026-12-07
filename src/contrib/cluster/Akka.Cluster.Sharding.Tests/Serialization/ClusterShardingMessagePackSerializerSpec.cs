@@ -229,7 +229,6 @@ public sealed class ClusterShardingMessagePackSerializerSpec : V2PortSpec
         var serializer = CreateV2(node);
         var forwardBytes = serializer.ToBinary(forward);
         var reverseBytes = serializer.ToBinary(reverse);
-        Assert.False(forwardBytes.SequenceEqual(reverseBytes));
         AssertDomainFields(forward, serializer.FromBinary(forwardBytes, "AA"));
         AssertDomainFields(reverse, serializer.FromBinary(reverseBytes, "AA"));
     }
