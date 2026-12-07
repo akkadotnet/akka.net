@@ -7,6 +7,7 @@ using System;
 using System.Buffers;
 using Akka.Actor;
 using Akka.Cluster;
+using Akka.Cluster.Serialization;
 using Akka.DistributedData.Internal;
 using Akka.Serialization;
 using Akka.Serialization.V2;
@@ -36,7 +37,7 @@ internal interface IReplicatedDataWireMessage
 [AkkaSerializerFormatter<Flag, FlagFormatter>]
 [AkkaSerializerFormatter<GCounter, GCounterFormatter>]
 [AkkaSerializerFormatter<PNCounter, PNCounterFormatter>]
-[AkkaSerializerFormatter<UniqueAddress, DDataUniqueAddressFormatter>]
+[AkkaSerializerFormatter<UniqueAddress, UniqueAddressFormatter>]
 [AkkaSerializerFormatter<VersionVector, VersionVectorFormatter>]
 internal sealed partial class ReplicatedDataMessagePackCodec : AkkaSerializer
 {

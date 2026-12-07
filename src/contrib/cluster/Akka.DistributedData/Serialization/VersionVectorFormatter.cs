@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using Akka.Cluster;
+using Akka.Cluster.Serialization;
 using Akka.Serialization.V2;
 using MessagePack;
 
@@ -14,12 +15,14 @@ namespace Akka.DistributedData.Serialization;
 /// </summary>
 internal sealed class VersionVectorFormatter : IAkkaMessagePackFormatter<VersionVector>
 {
+    private static readonly UniqueAddressFormatter Nodes = new();
+
     public void Write(ref MessagePackWriter writer, VersionVector value)
     {
         if (value is SingleVersionVector single)
         {
             writer.WriteMapHeader(1);
-            DDataNodeMap.WriteNode(ref writer, single.Node, scope: null);
+            Nodes.Write(ref writer, single.Node);
             writer.Write(single.Version);
             return;
         }
@@ -36,38 +39,37 @@ internal sealed class VersionVectorFormatter : IAkkaMessagePackFormatter<Version
             entries[index] = versions.Current;
 
         Array.Sort(entries, static (left, right) => UniqueAddressOrder.Compare(left.Key, right.Key));
-        var scope = DDataNodeMap.WriteHeader(ref writer, entries);
+        writer.WriteMapHeader(entries.Length);
         foreach (var entry in entries)
         {
-            DDataNodeMap.WriteNode(ref writer, entry.Key, scope);
+            Nodes.Write(ref writer, entry.Key);
             writer.Write(entry.Value);
         }
     }
 
     public VersionVector Read(ref MessagePackReader reader)
     {
-        var count = DDataNodeMap.ReadHeader(ref reader, out var scope, out var trailingFields);
-        VersionVector vector;
+        var count = reader.ReadMapHeader();
         if (count == 0)
-            vector = VersionVector.Empty;
-        else if (count == 1)
-            vector = VersionVector.Create(DDataNodeMap.ReadNode(ref reader, scope), reader.ReadInt64());
-        else
-        {
-            var entries = ImmutableDictionary.CreateBuilder<UniqueAddress, long>();
-            for (var index = 0; index < count; index++)
-                entries.Add(DDataNodeMap.ReadNode(ref reader, scope), reader.ReadInt64());
-            vector = VersionVector.Create(entries.ToImmutable());
-        }
+            return VersionVector.Empty;
+        if (count == 1)
+            return VersionVector.Create(Nodes.Read(ref reader), reader.ReadInt64());
 
-        for (var index = 0; index < trailingFields; index++)
-            reader.Skip();
-        return vector;
+        var entries = ImmutableDictionary.CreateBuilder<UniqueAddress, long>();
+        for (var index = 0; index < count; index++)
+            entries.Add(Nodes.Read(ref reader), reader.ReadInt64());
+        return VersionVector.Create(entries.ToImmutable());
     }
 
     public int SizeOf(VersionVector value)
     {
+        var size = MessagePackSizes.SizeOfMapHeader(value.Count);
         using var versions = value.VersionEnumerator;
-        return DDataNodeMap.Size(value.Count, versions, MessagePackSizes.SizeOfInt64);
+        while (versions.MoveNext())
+        {
+            var entry = versions.Current;
+            size = checked(size + Nodes.SizeOf(entry.Key) + MessagePackSizes.SizeOfInt64(entry.Value));
+        }
+        return size;
     }
 }

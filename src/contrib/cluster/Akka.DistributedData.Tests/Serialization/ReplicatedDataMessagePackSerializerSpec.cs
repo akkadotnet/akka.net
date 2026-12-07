@@ -93,8 +93,12 @@ public sealed class ReplicatedDataMessagePackSerializerSpec : V2PortSpec
         var secondVector = VersionVector.Create(ImmutableDictionary<UniqueAddress, long>.Empty.Add(second, 19).Add(first, 2));
         var serializer = CreateV2((ExtendedActorSystem)Sys);
 
-        Assert.Equal(serializer.ToBinary(firstCounter), serializer.ToBinary(secondCounter));
-        Assert.Equal(serializer.ToBinary(firstVector), serializer.ToBinary(secondVector));
+        var counterBytes = serializer.ToBinary(firstCounter);
+        var vectorBytes = serializer.ToBinary(firstVector);
+        Assert.Equal(counterBytes, serializer.ToBinary(secondCounter));
+        Assert.Equal(vectorBytes, serializer.ToBinary(secondVector));
+        Assert.Equal(firstCounter, Assert.IsType<GCounter>(serializer.FromBinary(counterBytes, "F")));
+        Assert.Equal(firstVector, Assert.IsAssignableFrom<VersionVector>(serializer.FromBinary(vectorBytes, "L")));
     }
 
     private static void AssertFields(object expected, object actual)

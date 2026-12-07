@@ -10,6 +10,7 @@ using System.Linq;
 using System.Runtime.Serialization;
 using Akka.Actor;
 using Akka.Cluster;
+using Akka.Cluster.Serialization;
 using Akka.Serialization;
 using Akka.Serialization.V2;
 using MessagePack;
@@ -29,6 +30,7 @@ internal sealed class CrdtGSetFormatter : IAkkaMessagePackFormatter<CrdtGSetWire
 
 internal sealed class CrdtORSetFormatter : IAkkaMessagePackFormatter<CrdtORSetWire>
 {
+    private static readonly UniqueAddressFormatter Nodes = new();
     private static readonly CrdtTypeFormatter Types = new();
 
     public void Write(ref MessagePackWriter writer, CrdtORSetWire value)
@@ -91,40 +93,12 @@ internal sealed class CrdtORSetFormatter : IAkkaMessagePackFormatter<CrdtORSetWi
 
         var nodes = seen.ToArray();
         Array.Sort(nodes, UniqueAddressOrder.Compare);
-        DDataNodeMap.NodeScope? scope = nodes.Length > 1 ? new DDataNodeMap.NodeScope(nodes[0].Address) : null;
-        if (scope is { } candidate && Array.Exists(nodes, node => !candidate.Matches(node.Address)))
-            scope = null;
-
-        var sharedPort = scope.HasValue && Array.TrueForAll(nodes, node => node.Address.Port == nodes[0].Address.Port);
-        writer.WriteArrayHeader(sharedPort ? 4 : scope.HasValue ? 3 : 1);
-        if (scope is { } prefix)
-        {
-            DDataAddressFormatter.WriteProtocol(ref writer, prefix.Protocol);
-            writer.Write(prefix.System);
-            if (sharedPort)
-                WritePort(ref writer, nodes[0].Address.Port);
-        }
-
-        // A scoped table has homogeneous entries and can encode them without per-node headers.
-        var stride = sharedPort ? 2 : scope.HasValue ? 3 : 1;
-        writer.WriteArrayHeader(checked(nodes.Length * stride));
+        writer.WriteArrayHeader(nodes.Length);
         var indices = new Dictionary<UniqueAddress, int>(nodes.Length);
         for (var index = 0; index < nodes.Length; index++)
         {
             var node = nodes[index];
-            if (sharedPort)
-            {
-                writer.Write(node.Address.Host);
-                writer.Write(node.Uid);
-            }
-            else if (scope.HasValue)
-            {
-                DDataAddressFormatter.WriteEndpoint(ref writer, node.Address);
-                writer.Write(node.Uid);
-            }
-            else
-                DDataNodeMap.WriteNode(ref writer, node, scope: null);
-
+            Nodes.Write(ref writer, node);
             indices.Add(node, index);
         }
 
@@ -146,49 +120,19 @@ internal sealed class CrdtORSetFormatter : IAkkaMessagePackFormatter<CrdtORSetWi
 
     internal static UniqueAddress[] ReadNodeTable(ref MessagePackReader reader)
     {
-        var fields = reader.ReadArrayHeader();
-        DDataNodeMap.NodeScope? scope = fields switch
-        {
-            1 => null,
-            3 or 4 => new DDataNodeMap.NodeScope(DDataAddressFormatter.ReadProtocol(ref reader),
-                DDataAddressFormatter.ReadRequiredString(ref reader, "actor system")),
-            _ => throw new SerializationException("Invalid ORSet node table.")
-        };
-        var sharedPort = fields == 4;
-        var port = sharedPort && !reader.TryReadNil() ? reader.ReadInt32() : (int?)null;
-        var slots = reader.ReadArrayHeader();
-        RequireAvailable(ref reader, slots, 1);
-        var stride = sharedPort ? 2 : scope.HasValue ? 3 : 1;
-        if (slots % stride != 0)
-            throw new SerializationException("Incomplete address in ORSet node table.");
-
-        var nodes = new UniqueAddress[slots / stride];
+        var count = reader.ReadArrayHeader();
+        RequireAvailable(ref reader, count, 1);
+        var nodes = new UniqueAddress[count];
         var seen = new HashSet<UniqueAddress>();
         for (var index = 0; index < nodes.Length; index++)
         {
-            if (scope is { } prefix)
-            {
-                var address = sharedPort
-                    ? new Address(prefix.Protocol, prefix.System, reader.ReadString(), port)
-                    : DDataAddressFormatter.ReadEndpoint(ref reader, prefix.Protocol, prefix.System);
-                nodes[index] = new UniqueAddress(address, reader.ReadInt64());
-            }
-            else
-                nodes[index] = DDataNodeMap.ReadNode(ref reader, scope: null);
+            nodes[index] = Nodes.Read(ref reader);
 
             if (!seen.Add(nodes[index]))
                 throw new SerializationException("Duplicate address in ORSet node table.");
         }
 
         return nodes;
-    }
-
-    private static void WritePort(ref MessagePackWriter writer, int? port)
-    {
-        if (port is { } number)
-            writer.Write(number);
-        else
-            writer.WriteNil();
     }
 
     private static void WriteVector(ref MessagePackWriter writer, VersionVector vector, Dictionary<UniqueAddress, int> nodes)

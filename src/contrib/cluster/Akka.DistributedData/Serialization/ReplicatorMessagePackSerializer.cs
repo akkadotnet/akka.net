@@ -6,6 +6,7 @@ using System.Collections.Immutable;
 using System.Runtime.Serialization;
 using Akka.Actor;
 using Akka.Cluster;
+using Akka.Cluster.Serialization;
 using Akka.DistributedData.Internal;
 using Akka.Serialization;
 using Akka.Serialization.V2;
@@ -28,7 +29,7 @@ internal sealed class ReplicatorMessagePackSerializer(ExtendedActorSystem system
     private const string WriteNackManifest = "O";
     private const string DeltaNackManifest = "R";
     private readonly ReplicatorMessagePackCodec _codec = new(system);
-    private readonly ReplicatorReadFormatter _reads = new(system);
+    private readonly ReplicatorReadFormatter _reads = new();
 
     public override int Identifier => SerializerId;
 
@@ -135,7 +136,7 @@ internal sealed class ReplicatorMessagePackSerializer(ExtendedActorSystem system
 }
 
 [AkkaSerializer<IReplicatorMessage>("akka-data-replication-v2", ReplicatorMessagePackSerializer.SerializerId)]
-[AkkaSerializerFormatter<UniqueAddress, ReplicatorNodeFormatter>]
+[AkkaSerializerFormatter<UniqueAddress, UniqueAddressFormatter>]
 [AkkaSerializerFormatter<VersionVector, VersionVectorFormatter>]
 [AkkaSerializerFormatter<PruningEntries, PruningEntriesFormatter>]
 [AkkaSerializerFormatter<IReadConsistency, ReadConsistencyFormatter>]
@@ -146,16 +147,16 @@ internal sealed partial class ReplicatorMessagePackCodec : AkkaSerializer
     public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
 }
 
-internal sealed class ReplicatorReadFormatter(ExtendedActorSystem system) : IAkkaMessagePackFormatter<Read>
+internal sealed class ReplicatorReadFormatter : IAkkaMessagePackFormatter<Read>
 {
-    private readonly ReplicatorNodeFormatter _nodes = new(system);
+    private static readonly UniqueAddressFormatter Nodes = new();
 
     public void Write(ref MessagePackWriter writer, Read value)
     {
         writer.WriteArrayHeader(2);
         writer.Write(value.Key);
         if (value.FromNode is { } from)
-            _nodes.Write(ref writer, from);
+            Nodes.Write(ref writer, from);
         else
             writer.WriteNil();
     }
@@ -165,9 +166,9 @@ internal sealed class ReplicatorReadFormatter(ExtendedActorSystem system) : IAkk
         if (reader.ReadArrayHeader() != 2 || reader.ReadString() is not { } key)
             throw new SerializationException("A Replicator read requires a key and an optional origin.");
 
-        return new Read(key, reader.TryReadNil() ? null : _nodes.Read(ref reader));
+        return new Read(key, reader.TryReadNil() ? null : Nodes.Read(ref reader));
     }
 
     public int SizeOf(Read value) => checked(1 + MessagePackSizes.SizeOfString(value.Key)
-        + (value.FromNode is { } from ? _nodes.SizeOf(from) : MessagePackSizes.SizeOfNil()));
+        + (value.FromNode is { } from ? Nodes.SizeOf(from) : MessagePackSizes.SizeOfNil()));
 }
