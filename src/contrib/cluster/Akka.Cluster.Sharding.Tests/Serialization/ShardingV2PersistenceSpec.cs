@@ -15,6 +15,8 @@ using Akka.TestKit;
 using Google.Protobuf;
 using Xunit;
 using ActorTestKit = Akka.TestKit.Xunit.TestKit;
+using ProtoStarted = Akka.Cluster.Sharding.Serialization.Proto.Msg.EntityStarted;
+using ProtoStopped = Akka.Cluster.Sharding.Serialization.Proto.Msg.EntityStopped;
 using static Akka.Cluster.Sharding.ShardCoordinator;
 
 namespace Akka.Cluster.Sharding.Tests;
@@ -33,6 +35,37 @@ public sealed class ShardingV2PersistenceSpec : AkkaSpec
 
     [Fact(DisplayName = "Should_RecoverRealEntitySnapshots_When_V2IsEnabledThenDisabledAcrossSystems")]
     public Task Should_RecoverRealEntitySnapshots_When_V2IsEnabledThenDisabledAcrossSystems() => VerifyRecovery(true);
+
+    [Fact(DisplayName = "Should_RecoverLegacySingleEntityEvents_When_V2IsEnabled")]
+    public async Task Should_RecoverLegacySingleEntityEvents_When_V2IsEnabled()
+    {
+        const string typeName = "historical-entities";
+        const string persistenceId = "/sharding/historical-entitiesShard/s1";
+        var directory = Directory.CreateTempSubdirectory("akka-sharding-historical-entities-");
+        try
+        {
+            ShardingV2FileJournal.WriteRecords(directory.FullName, persistenceId,
+            [
+                new(1, 13, "CB", new ProtoStarted { EntityId = "survivor" }.ToByteArray(), "", "legacy", 0),
+                new(2, 13, "CB", new ProtoStarted { EntityId = "removed" }.ToByteArray(), "", "legacy", 0),
+                new(3, 13, "CD", new ProtoStopped { EntityId = "removed" }.ToByteArray(), "", "legacy", 0)
+            ]);
+
+            await using var kit = new ActorTestKit(StoreConfig(directory.FullName, enabled: true, snapshotAfter: int.MaxValue),
+                "sharding-historical-recovery", _output);
+            var settings = ClusterShardingSettings.Create(kit.Sys);
+            var store = kit.Sys.ActorOf(EventSourcedRememberEntitiesShardStore.Props(typeName, "s1", settings));
+            await AssertEntities(kit, store, "survivor");
+
+            await Update(kit, store, ["new"], []);
+            var latest = ShardingV2FileJournal.ReadRecords(directory.FullName, persistenceId).Last();
+            Assert.Equal((4L, 53, "CE"), (latest.SequenceNr, latest.SerializerId, latest.Manifest));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
 
     private async Task VerifyRecovery(bool snapshots)
     {

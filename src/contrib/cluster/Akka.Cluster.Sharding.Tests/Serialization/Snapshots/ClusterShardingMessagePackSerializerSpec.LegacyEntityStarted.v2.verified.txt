@@ -1,7 +1,0 @@
-﻿case: LegacyEntityStarted
-message-type: EntitiesStarted
-manifest: CB
-serializer-id: 53
-byte-count: 6
-
-0000  81 01 91 a2 65 31                                 |....e1|

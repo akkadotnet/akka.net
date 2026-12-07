@@ -76,14 +76,6 @@ public sealed class ClusterShardingMessagePackSerializerSpec : V2PortSpec
         AssertSingleEntity(restored, started);
         await Verifier.Verify(HexDumpFormatter.Format(name, HexDumpFormatter.FriendlyTypeName(restored.GetType()), manifest, 13, bytes))
             .UseDirectory("Snapshots").UseFileName($"ClusterShardingMessagePackSerializerSpec.{name}.legacy");
-
-        var v2 = CreateV2((ExtendedActorSystem)Sys);
-        var v2Bytes = v2.ToBinary(restored);
-        AssertSingleEntity(Sys.Serialization.Deserialize(v2Bytes, 53, manifest), started);
-        AssertSingleEntity(Sys.Serialization.Deserialize(new ReadOnlySequence<byte>(v2Bytes), 53,
-            new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes(manifest))), started);
-        await Verifier.Verify(HexDumpFormatter.Format(name, HexDumpFormatter.FriendlyTypeName(restored.GetType()), manifest, 53, v2Bytes))
-            .UseDirectory("Snapshots").UseFileName($"ClusterShardingMessagePackSerializerSpec.{name}.v2");
     }
 
     [Fact(DisplayName = "Should_RebuildRegionListsAndOmitRuntimeFlag_When_CoordinatorStateRoundTrips")]

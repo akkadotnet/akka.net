@@ -28,14 +28,4 @@ internal sealed partial class ClusterShardingMessagePackSerializer : AkkaSeriali
     internal const int SerializerId = 53;
 
     public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
-
-    // These tokens were read-only on id 13. On id 53 they resolve to the same
-    // MessagePack schema as the corresponding batch. Writers continue to use CE and CF.
-    private static string ResolveReadManifestAlias(string manifest) =>
-        manifest switch
-        {
-            ClusterShardingMessageSerializer.EntityStartedManifest => ClusterShardingMessageSerializer.EntitiesStartedManifest,
-            ClusterShardingMessageSerializer.EntityStoppedManifest => ClusterShardingMessageSerializer.EntitiesStoppedManifest,
-            _ => manifest
-        };
 }

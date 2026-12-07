@@ -33,25 +33,14 @@ public sealed class ShardingV2FileJournal : AsyncWriteJournal
         {
             cancellationToken.ThrowIfCancellationRequested();
             var events = ((IEnumerable<IPersistentRepresentation>)atomicWrite.Payload).ToArray();
-            var path = Path.Combine(EventDirectory(_directory, events[0].PersistenceId),
-                events[0].SequenceNr.ToString("D20", CultureInfo.InvariantCulture) + ".events");
-            Commit(path, writer =>
+            var records = events.Select(persistent =>
             {
-                writer.Write(events.Length);
-                foreach (var persistent in events)
-                {
-                    var serializer = _serialization.FindSerializerFor(persistent.Payload);
-                    var bytes = serializer.ToBinary(persistent.Payload);
-                    writer.Write(persistent.SequenceNr);
-                    writer.Write(serializer.Identifier);
-                    writer.Write(Akka.Serialization.Serialization.ManifestFor(serializer, persistent.Payload));
-                    writer.Write(persistent.Manifest);
-                    writer.Write(persistent.WriterGuid);
-                    writer.Write(persistent.Timestamp);
-                    writer.Write(bytes.Length);
-                    writer.Write(bytes);
-                }
-            });
+                var serializer = _serialization.FindSerializerFor(persistent.Payload);
+                return new ShardingStoredEvent(persistent.SequenceNr, serializer.Identifier,
+                    Akka.Serialization.Serialization.ManifestFor(serializer, persistent.Payload),
+                    serializer.ToBinary(persistent.Payload), persistent.Manifest, persistent.WriterGuid, persistent.Timestamp);
+            }).ToArray();
+            WriteRecords(_directory, events[0].PersistenceId, records);
         }
         return Task.FromResult<IImmutableList<Exception>>(null!);
     }
@@ -94,6 +83,27 @@ public sealed class ShardingV2FileJournal : AsyncWriteJournal
             return 0;
         using var reader = new BinaryReader(File.OpenRead(path));
         return reader.ReadInt64();
+    }
+
+    internal static void WriteRecords(string directory, string persistenceId, IReadOnlyList<ShardingStoredEvent> records)
+    {
+        var path = Path.Combine(EventDirectory(directory, persistenceId),
+            records[0].SequenceNr.ToString("D20", CultureInfo.InvariantCulture) + ".events");
+        Commit(path, writer =>
+        {
+            writer.Write(records.Count);
+            foreach (var record in records)
+            {
+                writer.Write(record.SequenceNr);
+                writer.Write(record.SerializerId);
+                writer.Write(record.Manifest);
+                writer.Write(record.PersistentManifest);
+                writer.Write(record.WriterGuid);
+                writer.Write(record.Timestamp);
+                writer.Write(record.Bytes.Length);
+                writer.Write(record.Bytes);
+            }
+        });
     }
 
     internal static IReadOnlyList<ShardingStoredEvent> ReadRecords(string directory, string persistenceId)
