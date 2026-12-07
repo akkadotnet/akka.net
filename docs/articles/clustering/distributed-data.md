@@ -167,14 +167,16 @@ Replicator messages with ID 52. The switch defaults to off, and both legacy read
 Upgrade every peer before enabling V2 and keep the period with mixed write bindings short. Peers
 using different write bindings can compute different gossip digests for equal state.
 
-V2 identifies a CRDT's declared element or key type once. It uses a fixed token for `int`, `long`,
-`ulong`, `string`, `IActorRef`, and the built-in scalar CRDTs. For an application type, it uses the
-ID and type manifest of the generated serializer that owns the type. Register that serializer as
-usual. Each element is written inline. A value whose concrete type differs from the declared type
-also carries its concrete message manifest.
+V2 writes a descriptor for a CRDT's declared element, key, or dictionary value type. Fixed tokens
+cover `bool`, `byte`, `sbyte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `float`,
+`double`, `decimal`, `char`, `string`, `Guid`, `DateTime`, `DateTimeOffset`, `TimeSpan`, `byte[]`,
+`IActorRef`, `Address`, `UniqueAddress`, and the built-in CRDT types. For an application type,
+the descriptor carries the owning generated serializer's ID and type manifest. Register that
+serializer as usual. Each element is written inline. A value whose concrete type differs from
+the declared type also carries its concrete message manifest.
 
-A generated serializer can name its top-level message types, its protocol interface, accessible
-abstract bases of its messages, and interfaces declared alongside its messages. It can also name
+A generated serializer can name its top-level message types, its protocol interface, and accessible
+abstract bases and interfaces declared alongside its messages. It can also name
 closed-set field types when it owns their cases. For example, `ORSet<IOrderEvent>` works when a single
 generated serializer owns `IOrderEvent` and every concrete event stored in the set. DistributedData
 prefers the configured serializer when it can name the declared type. Otherwise, exactly one
@@ -182,8 +184,11 @@ registered generated serializer must name that type. The protocol interface
 token is stable across renames. Other base types have generated tokens that change when the fully
 qualified type name changes.
 
-An `ORDictionary` can store a built-in scalar CRDT or a `GSet<T>`, `ORSet<T>`, or
-`LWWRegister<T>` as its value. The same rules apply to the leaf type `T`.
+An `ORDictionary` can store a built-in scalar CRDT, a `GSet<T>`, `ORSet<T>`, `LWWRegister<T>`,
+one level of nested dictionary, or a custom `IReplicatedData<T>` owned by a generated V2 serializer.
+The same type rules apply to nested keys and elements. If an update uses an unsupported type,
+the Replicator returns `ModifyFailure`, logs an error once for the key, and drops the update
+before replication or durable storage.
 
 ## Tombstones
 
