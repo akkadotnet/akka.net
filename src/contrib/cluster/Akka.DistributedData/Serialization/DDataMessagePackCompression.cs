@@ -5,6 +5,7 @@ using System.Buffers;
 using System.IO;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
+using System.Runtime.Serialization;
 using Akka.Serialization;
 
 namespace Akka.DistributedData.Serialization;
@@ -14,6 +15,34 @@ namespace Akka.DistributedData.Serialization;
 /// </summary>
 internal static class DDataMessagePackCompression
 {
+    // Match the order of magnitude of Artery's ~16 MiB hard frame limit. This leaves
+    // ample headroom over the default remote frame sizes while bounding expansion.
+    internal const int MaxInflatedBytes = 16 * 1024 * 1024;
+
+    // Deserialization is synchronous. Inline CRDTs and nested serializer calls share
+    // the budget of the outermost serializer invocation on this thread.
+    [ThreadStatic] private static bool _reading;
+    [ThreadStatic] private static int _remaining;
+
+    internal static ReadScope BeginRead()
+    {
+        if (_reading)
+            return default;
+
+        _reading = true;
+        _remaining = MaxInflatedBytes;
+        return new ReadScope(true);
+    }
+
+    internal readonly struct ReadScope(bool ownsBudget) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (ownsBudget)
+                _reading = false;
+        }
+    }
+
     internal static int Serialize(SerializerV2 codec, object value, IBufferWriter<byte> writer)
     {
         using var payload = new PooledPayloadWriter();
@@ -76,19 +105,26 @@ internal static class DDataMessagePackCompression
 
     private static T DeserializeCompressed<T>(SerializerV2 codec, string manifest, Stream compressed, Func<object, T> materialize)
     {
-        using var output = new PooledPayloadWriter(initialCapacityHint: 4096);
-        while (true)
+        using var output = new PooledPayloadWriter(initialCapacityHint: 4096, maxCapacity: Math.Max(1, _remaining));
+        while (_remaining > 0)
         {
 #if NETSTANDARD2_0
             var space = GetArray(output.GetMemory(1));
-            var read = compressed.Read(space.Array!, space.Offset, space.Count);
+            var read = compressed.Read(space.Array!, space.Offset, Math.Min(space.Count, _remaining));
 #else
-            var read = compressed.Read(output.GetSpan(1));
+            var space = output.GetSpan(1);
+            var read = compressed.Read(space.Slice(0, Math.Min(space.Length, _remaining)));
 #endif
             if (read == 0)
-                return materialize(codec.Deserialize(new ReadOnlySequence<byte>(output.WrittenMemory), manifest));
+                break;
             output.Advance(read);
+            _remaining -= read;
         }
+
+        if (_remaining == 0 && compressed.ReadByte() != -1)
+            throw new SerializationException($"DistributedData decompression exceeded the {MaxInflatedBytes}-byte limit.");
+
+        return materialize(codec.Deserialize(new ReadOnlySequence<byte>(output.WrittenMemory), manifest));
     }
 
     private static ArraySegment<byte> GetArray(ReadOnlyMemory<byte> memory)

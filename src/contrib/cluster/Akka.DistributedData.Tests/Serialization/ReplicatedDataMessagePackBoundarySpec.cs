@@ -214,6 +214,27 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
         }
     }
 
+    [Theory(DisplayName = "Should_RejectPayload_When_TotalInflatedBytesExceedTheLimit")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Should_RejectPayload_When_TotalInflatedBytesExceedTheLimit(bool nested)
+    {
+        var node = Cluster.Cluster.Get(Sys).SelfUniqueAddress;
+        var map = ORDictionary<int, ORSet<string>>.Empty;
+        var largeValue = new string('x', 6 * 1024 * 1024);
+        // At 32 entries the dictionary writes each set in its own deflate block.
+        // Each block is within budget, but inflating three of them exceeds it.
+        for (var i = 0; i < (nested ? 32 : 3); i++)
+            map = map.SetItem(node, i, ORSet<string>.Empty.Add(node, i < 3 ? largeValue : "small"));
+
+        var serializer = Sys.Serialization.FindSerializerFor(map);
+        var bytes = serializer.ToBinary(map);
+        Assert.True(bytes.Length < 64 * 1024);
+        var error = Assert.Throws<SerializationException>(() => Sys.Serialization.Deserialize(bytes, 51, "H"));
+        Assert.Contains("decompression exceeded", error.Message);
+        RoundTrip(ORDictionary<int, ORSet<string>>.Empty, "H");
+    }
+
     [Fact(DisplayName = "Should_ReplicateGeneratedORSetAndDictionary_When_TwoV2ClusterNodesJoin")]
     public async Task Should_ReplicateGeneratedORSetAndDictionary_When_TwoV2ClusterNodesJoin()
     {

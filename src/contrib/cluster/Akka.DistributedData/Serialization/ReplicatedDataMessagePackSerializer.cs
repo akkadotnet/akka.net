@@ -91,9 +91,12 @@ internal sealed partial class ReplicatedDataMessagePackSerializer : SerializerV2
     }
 
     public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
-        => Compressed(manifest)
+    {
+        using var scope = DDataMessagePackCompression.BeginRead();
+        return Compressed(manifest)
             ? DDataMessagePackCompression.Deserialize(_codec, bytes, manifest, FromWire)
             : ReadInlineState(bytes, manifest);
+    }
 
     internal void WriteInlineState(ref MessagePackWriter writer, IReplicatedData data)
     {

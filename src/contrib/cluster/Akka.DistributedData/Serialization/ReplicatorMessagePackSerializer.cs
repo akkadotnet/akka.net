@@ -81,18 +81,23 @@ internal sealed class ReplicatorMessagePackSerializer(ExtendedActorSystem system
     private static bool IsEmpty(Gossip gossip)
         => gossip.UpdatedData.Count == 0 && gossip.ToSystemUid is null && gossip.FromSystemUid is null;
 
-    public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest) => manifest switch
+    public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
     {
-        GossipManifest => DeserializeGossip(bytes),
-        ReadManifest => DeserializeRead(bytes),
-        WriteAckManifest when bytes.IsEmpty => WriteAck.Instance,
-        WriteNackManifest when bytes.IsEmpty => WriteNack.Instance,
-        DeltaNackManifest when bytes.IsEmpty => DeltaNack.Instance,
-        _ => _codec.Deserialize(bytes, manifest)
-    };
+        using var scope = DDataMessagePackCompression.BeginRead();
+        return manifest switch
+        {
+            GossipManifest => DeserializeGossip(bytes),
+            ReadManifest => DeserializeRead(bytes),
+            WriteAckManifest when bytes.IsEmpty => WriteAck.Instance,
+            WriteNackManifest when bytes.IsEmpty => WriteNack.Instance,
+            DeltaNackManifest when bytes.IsEmpty => DeltaNack.Instance,
+            _ => _codec.Deserialize(bytes, manifest)
+        };
+    }
 
     public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
     {
+        using var scope = DDataMessagePackCompression.BeginRead();
         if (manifest.Length == 1)
         {
             var reader = new SequenceReader<byte>(manifest);
