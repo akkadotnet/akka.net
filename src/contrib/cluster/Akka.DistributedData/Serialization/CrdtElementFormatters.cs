@@ -1,0 +1,116 @@
+// -----------------------------------------------------------------------
+// Copyright (C) 2013-2026 .NET Foundation <https://github.com/akkadotnet/akka.net>
+// -----------------------------------------------------------------------
+
+#nullable enable
+using System.Runtime.Serialization;
+using Akka.Actor;
+using Akka.Serialization;
+using Akka.Serialization.V2;
+using MessagePack;
+
+namespace Akka.DistributedData.Serialization;
+
+internal sealed class CrdtElementFormatter : IAkkaMessagePackFormatter<CrdtElementWire>
+{
+    private static readonly GCounterFormatter Counters = new();
+    private static readonly PNCounterFormatter PnCounters = new();
+    private static readonly FlagFormatter Flags = new();
+    private static readonly VersionVectorFormatter Vectors = new();
+
+    public void Write(ref MessagePackWriter writer, CrdtElementWire value)
+    {
+        switch (value)
+        {
+            case CrdtElementWire.Encoded encoded:
+                writer.WriteRaw(encoded.Bytes);
+                break;
+            case CrdtElementWire.Buffered buffered:
+                writer.WriteRaw(buffered.Bytes);
+                break;
+            case CrdtElementWire.Inline inline:
+                writer.WriteArrayHeader(inline.Manifest is null ? 1 : 2);
+                if (inline.Manifest is { } manifest)
+                    writer.Write(manifest);
+                inline.Serializer.WriteInline(inline.Value, ref writer);
+                break;
+            case CrdtElementWire.Scalar scalar:
+                WriteScalar(ref writer, scalar.Value);
+                break;
+        }
+    }
+
+    private static void WriteScalar(ref MessagePackWriter writer, object? value)
+    {
+        switch (value)
+        {
+            case null: writer.WriteNil(); break;
+            case int number: writer.Write(number); break;
+            case long number: writer.Write(number); break;
+            case ulong number: writer.Write(number); break;
+            case string text: writer.Write(text); break;
+            case IActorRef actor: writer.Write(Akka.Serialization.Serialization.SerializedActorPath(actor)); break;
+            case GCounter counter: Counters.Write(ref writer, counter); break;
+            case PNCounter counter: PnCounters.Write(ref writer, counter); break;
+            case Flag flag: Flags.Write(ref writer, flag); break;
+            case VersionVector vector: Vectors.Write(ref writer, vector); break;
+            default: throw new SerializationException("Unsupported CRDT scalar.");
+        }
+    }
+
+    internal static object? ReadScalar(ref MessagePackReader reader, CrdtTypeKind kind, ExtendedActorSystem system) => kind switch
+    {
+        CrdtTypeKind.Int32 => reader.ReadInt32(),
+        CrdtTypeKind.Int64 => reader.ReadInt64(),
+        CrdtTypeKind.UInt64 => reader.ReadUInt64(),
+        CrdtTypeKind.String => reader.ReadString(),
+        CrdtTypeKind.ActorRef => reader.ReadString() is { } path ? system.Provider.ResolveActorRef(path) : null,
+        CrdtTypeKind.GCounter => Counters.Read(ref reader),
+        CrdtTypeKind.PNCounter => PnCounters.Read(ref reader),
+        CrdtTypeKind.Flag => Flags.Read(ref reader),
+        CrdtTypeKind.VersionVector => Vectors.Read(ref reader),
+        _ => throw new SerializationException($"Unsupported CRDT scalar [{kind}].")
+    };
+
+    public CrdtElementWire Read(ref MessagePackReader reader) => new CrdtElementWire.Encoded(reader.ReadRaw());
+
+    public int SizeOf(CrdtElementWire value) => SerializerV2.UnknownSize;
+}
+
+internal sealed class CrdtElementsFormatter : IAkkaMessagePackFormatter<CrdtElementsWire>
+{
+    private static readonly CrdtTypeFormatter Types = new();
+    private static readonly CrdtElementFormatter Elements = new();
+
+    public void Write(ref MessagePackWriter writer, CrdtElementsWire value)
+    {
+        writer.WriteArrayHeader(2);
+        Types.Write(ref writer, value.Type);
+        WriteElements(ref writer, value.Elements);
+    }
+
+    internal static void WriteElements(ref MessagePackWriter writer, CrdtElementWire[] elements)
+    {
+        writer.WriteArrayHeader(elements.Length);
+        foreach (var element in elements)
+            Elements.Write(ref writer, element);
+    }
+
+    public CrdtElementsWire Read(ref MessagePackReader reader)
+    {
+        if (reader.ReadArrayHeader() != 2)
+            throw new SerializationException("A CRDT element list requires a descriptor and elements.");
+        return new CrdtElementsWire(Types.Read(ref reader), ReadElements(ref reader));
+    }
+
+    internal static CrdtElementWire[] ReadElements(ref MessagePackReader reader)
+    {
+        var count = reader.ReadArrayHeader();
+        var elements = new CrdtElementWire[count];
+        for (var index = 0; index < count; index++)
+            elements[index] = Elements.Read(ref reader);
+        return elements;
+    }
+
+    public int SizeOf(CrdtElementsWire value) => SerializerV2.UnknownSize;
+}

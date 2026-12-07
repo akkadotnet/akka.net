@@ -55,8 +55,13 @@ public abstract class AkkaSerializer : SerializerV2
     }
 
     /// <summary>
-    /// Gets the manifest for an exact type owned by this serializer, without an instance of that type.
+    /// Gets the type manifest for a type owned by this serializer, without an instance of that type.
     /// </summary>
+    /// <remarks>
+    /// Generated serializers name top-level message types, their protocol interface, and supported
+    /// interface and abstract base types in that protocol. For a base type the type manifest is a
+    /// token for <see cref="TryVisitType{TResult}"/> and cannot be used to deserialize an instance.
+    /// </remarks>
     /// <param name="type">The declared message type.</param>
     /// <param name="manifest">The registered manifest if found, otherwise an empty string.</param>
     /// <returns>Whether the serializer owns the exact message type.</returns>
@@ -68,7 +73,7 @@ public abstract class AkkaSerializer : SerializerV2
 
     /// <summary>Visits the exact type owned by this serializer for the given manifest.</summary>
     /// <typeparam name="TResult">The result of the visit.</typeparam>
-    /// <param name="manifest">The registered message manifest.</param>
+    /// <param name="manifest">The registered type manifest.</param>
     /// <param name="visitor">The operation to apply to the compiled message type.</param>
     /// <param name="result">The outcome of the visit if the manifest is found, otherwise the default value.</param>
     /// <returns>Whether the serializer recognized the manifest and called the visitor.</returns>
@@ -76,6 +81,34 @@ public abstract class AkkaSerializer : SerializerV2
     {
         result = default!;
         return false;
+    }
+
+    /// <summary>Finds the first owned type accepted by a compiled type matcher.</summary>
+    /// <param name="matcher">A visitor that returns true for the desired type.</param>
+    /// <param name="manifest">The type manifest if found, otherwise an empty string.</param>
+    /// <returns>Whether the matcher accepted a type.</returns>
+    public virtual bool TryMatchTypeManifest(ITypeVisitor<bool> matcher, out string manifest)
+    {
+        manifest = string.Empty;
+        return false;
+    }
+
+    internal bool CanWriteInline => WritesInlinePayload;
+
+    internal void WriteInline(object value, ref MessagePackWriter writer)
+    {
+        if (!WritesInlinePayload)
+            throw new SerializationException($"Serializer [{Identifier}] has no inline MessagePack codec.");
+
+        EnterEnvelopePayload();
+        try
+        {
+            SerializeMessagePack(value, ref writer);
+        }
+        finally
+        {
+            ExitEnvelopePayload();
+        }
     }
 
     /// <summary>

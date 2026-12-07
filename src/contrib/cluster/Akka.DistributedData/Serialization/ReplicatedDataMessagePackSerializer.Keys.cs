@@ -3,6 +3,7 @@
 // -----------------------------------------------------------------------
 
 #nullable enable
+using System;
 using System.Runtime.Serialization;
 using Akka.Serialization.V2;
 
@@ -15,17 +16,27 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         GCounterKey => new CrdtCounterKeyWire(key.Id),
         PNCounterKey => new CrdtPNCounterKeyWire(key.Id),
         FlagKey => new CrdtFlagKeyWire(key.Id),
-        IGSetKey typed => new CrdtGSetKeyWire(key.Id, DescribeLeaf(typed.SetType)),
-        IORSetKey typed => new CrdtORSetKeyWire(key.Id, DescribeLeaf(typed.SetType)),
-        ILWWRegisterKey typed => new CrdtRegisterKeyWire(key.Id, DescribeLeaf(typed.RegisterType)),
-        IPNCounterDictionaryKey typed => new CrdtPNDictionaryKeyWire(key.Id, DescribeLeaf(typed.KeyType)),
-        IORDictionaryKey typed => new CrdtDictionaryKeyWire(key.Id, DescribeLeaf(typed.KeyType), DescribeMapValue(typed.ValueType)),
-        ILWWDictionaryKey typed => new CrdtLWWDictionaryKeyWire(key.Id, DescribeLeaf(typed.KeyType),
-            new(CrdtTypeKind.LWWRegister, Element: DescribeLeaf(typed.ValueType))),
-        IORMultiValueDictionaryKey typed => new CrdtMultiDictionaryKeyWire(key.Id, DescribeLeaf(typed.KeyType),
-            new(CrdtTypeKind.ORSet, Element: DescribeLeaf(typed.ValueType))),
+        IGSetKey typed => new CrdtGSetKeyWire(key.Id, DescribeSet(key, typed.SetType)),
+        IORSetKey typed => new CrdtORSetKeyWire(key.Id, DescribeSet(key, typed.SetType)),
+        ILWWRegisterKey typed => new CrdtRegisterKeyWire(key.Id, DescribeSet(key, typed.RegisterType)),
+        IPNCounterDictionaryKey typed => new CrdtPNDictionaryKeyWire(key.Id, DescribeSet(key, typed.KeyType)),
+        IORDictionaryKey typed => WriteMapKey(MapKind.Dictionary, key, typed.KeyType, typed.ValueType),
+        ILWWDictionaryKey typed => WriteMapKey(MapKind.Lww, key, typed.KeyType, typed.ValueType),
+        IORMultiValueDictionaryKey typed => WriteMapKey(MapKind.Multi, key, typed.KeyType, typed.ValueType),
         _ => throw new SerializationException($"Unsupported replicated-data key [{key.GetType()}].")
     };
+
+    private object WriteMapKey(MapKind kind, IKey key, Type keyType, Type valueType)
+    {
+        var descriptor = DescribeMap(kind, key, keyType, valueType);
+        return kind switch
+        {
+            MapKind.Dictionary => new CrdtDictionaryKeyWire(key.Id, descriptor.Key, descriptor.Value),
+            MapKind.Lww => new CrdtLWWDictionaryKeyWire(key.Id, descriptor.Key, descriptor.Value),
+            MapKind.Multi => new CrdtMultiDictionaryKeyWire(key.Id, descriptor.Key, descriptor.Value),
+            _ => throw new SerializationException("Unsupported CRDT dictionary key.")
+        };
+    }
 
     private object FromKey(object key) => key switch
     {

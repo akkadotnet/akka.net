@@ -833,7 +833,7 @@ public sealed partial class AkkaSerializerGenerator
             w.BlankLine();
             GenerateRegistration(w, serializer);
             GenerateManifest(w, resolved.TopLevelMessages, serializer.CompilationAssemblyName);
-            GenerateTypeDispatch(w, resolved.TopLevelMessages);
+            GenerateTypeDispatch(w, resolved);
             GenerateSerialize(w, usedFormatters.IsEmpty && !resolved.ReachableMessages
                 .Any(message => message.Fields.Any(field => ContainsEnvelopePayload(field.Mapping))), resolved.TopLevelMessages);
             // Inline writing is only on when the read hook is emitted too: a serializer without the hook would
@@ -1042,17 +1042,46 @@ public sealed partial class AkkaSerializerGenerator
         w.BlankLine();
     }
 
-    private static void GenerateTypeDispatch(CodeWriter w, ClosedSet messages)
+    private static void GenerateTypeDispatch(CodeWriter w, ResolvedSerializer resolved)
     {
+        var types = resolved.TopLevelMessages.Members.ToDictionary(
+            member => member.TypeFullName,
+            member => member.Manifest.StartsWith("\0", StringComparison.Ordinal)
+                ? "\0m" + member.Manifest
+                : member.Manifest,
+            StringComparer.Ordinal);
+
+        var protocol = resolved.Serializer.ProtocolTypeFullName;
+        if (protocol.Length > 0 && !types.ContainsKey(protocol))
+            types.Add(protocol, "\0p");
+
+        var topLevelNames = new HashSet<string>(types.Keys, StringComparer.Ordinal);
+        var baseTypes = resolved.TopLevelMessages.Members
+            .SelectMany(member => resolved.ResolvedMessagesByType[member.Key].WitnessBaseTypes);
+        var unionBases = resolved.ReachableMessages.SelectMany(message => message.Fields)
+            .SelectMany(field => field.EnumerateUnionSites())
+            .Where(site => site.Members.Length > 0 && site.Members.All(member => topLevelNames.Contains(member.Key.DisplayName)))
+            .Select(site => site.TypeFullName);
+        foreach (var baseType in baseTypes.Concat(unionBases).Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal))
+        {
+            if (types.ContainsKey(baseType))
+                continue;
+
+            // Witness-only manifests occupy a reserved namespace. Embed the opaque token only.
+            using var sha = SHA256.Create();
+            var digest = sha.ComputeHash(Encoding.UTF8.GetBytes(baseType));
+            types.Add(baseType, "\0u" + Convert.ToBase64String(digest, 0, 12));
+        }
+
         w.Line("public override bool TryGetTypeManifest(global::System.Type type, out string manifest)");
         using (w.Block())
         {
-            foreach (var message in messages.Members)
+            foreach (var pair in types)
             {
-                w.Raw("if (type == typeof(").Type(TypeName.Global(message.TypeFullName)).Line("))");
+                w.Raw("if (type == typeof(").Type(TypeName.Global(pair.Key)).Line("))");
                 using (w.Block())
                 {
-                    w.Raw("manifest = ").StringLiteral(message.Manifest).Line(";");
+                    w.Raw("manifest = ").StringLiteral(pair.Value).Line(";");
                     w.Line("return true;");
                 }
             }
@@ -1068,18 +1097,36 @@ public sealed partial class AkkaSerializerGenerator
             w.Line("switch (manifest)");
             using (w.Block())
             {
-                foreach (var message in messages.Members)
+                foreach (var pair in types)
                 {
-                    w.Raw("case ").StringLiteral(message.Manifest).Line(":");
+                    w.Raw("case ").StringLiteral(pair.Value).Line(":");
                     using (w.Indented())
                     {
-                        w.Raw("result = visitor.Visit<").Type(TypeName.Global(message.TypeFullName)).Line(">();");
+                        w.Raw("result = visitor.Visit<").Type(TypeName.Global(pair.Key)).Line(">();");
                         w.Line("return true;");
                     }
                 }
             }
 
             w.Line("result = default!;");
+            w.Line("return false;");
+        }
+
+        w.BlankLine();
+        w.Line("public override bool TryMatchTypeManifest(global::Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest)");
+        using (w.Block())
+        {
+            foreach (var pair in types)
+            {
+                w.Raw("if (matcher.Visit<").Type(TypeName.Global(pair.Key)).Line(">())");
+                using (w.Block())
+                {
+                    w.Raw("manifest = ").StringLiteral(pair.Value).Line(";");
+                    w.Line("return true;");
+                }
+            }
+
+            w.Line("manifest = string.Empty;");
             w.Line("return false;");
         }
 

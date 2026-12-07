@@ -4,17 +4,38 @@
 
 #nullable enable
 using System;
-using System.Buffers;
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Runtime.Serialization;
+using Akka.Actor;
 using Akka.Serialization.V2;
+using MessagePack;
 
 namespace Akka.DistributedData.Serialization;
 
 internal sealed partial class ReplicatedDataMessagePackSerializer
 {
     private enum MapKind { Dictionary, Lww, Pn, Multi }
+
+    private readonly ConcurrentDictionary<Type, (CrdtTypeWire Key, CrdtTypeWire Value)> _mapTypes = new();
+
+    private (CrdtTypeWire Key, CrdtTypeWire Value) DescribeMap(MapKind kind, object value, Type keyType, Type? valueType)
+    {
+        var type = value.GetType();
+        if (_mapTypes.TryGetValue(type, out var descriptor))
+            return descriptor;
+
+        var key = DescribeLeaf(keyType);
+        CrdtTypeWire element = kind switch
+        {
+            MapKind.Pn => new(CrdtTypeKind.PNCounter),
+            MapKind.Lww => new(CrdtTypeKind.LWWRegister, Element: DescribeLeaf(valueType!)),
+            MapKind.Multi => new(CrdtTypeKind.ORSet, Element: DescribeLeaf(valueType!)),
+            _ => DescribeMapValue(valueType!)
+        };
+        return _mapTypes.GetOrAdd(type, (key, element));
+    }
 
     private CrdtTypeWire DescribeMapValue(Type type)
     {
@@ -23,21 +44,47 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         if (type == typeof(Flag)) return new(CrdtTypeKind.Flag);
         if (type == typeof(VersionVector)) return new(CrdtTypeKind.VersionVector);
 
-        if (type.IsGenericType)
-        {
-            var definition = type.GetGenericTypeDefinition();
-            if (definition == typeof(ORSet<>))
-                return new(CrdtTypeKind.ORSet, Element: DescribeLeaf(type.GenericTypeArguments[0]));
-            if (definition == typeof(GSet<>))
-                return new(CrdtTypeKind.GSet, Element: DescribeLeaf(type.GenericTypeArguments[0]));
-            if (definition == typeof(LWWRegister<>))
-                return new(CrdtTypeKind.LWWRegister, Element: DescribeLeaf(type.GenericTypeArguments[0]));
-        }
+        // Match against compiled closed shapes even for empty maps and keys. Type identity
+        // checks here avoid examining the runtime structure of a closed generic type.
+        var matcher = new MapValueMatcher(type);
+        if (matcher.Visit<int>() || matcher.Visit<long>() || matcher.Visit<ulong>() || matcher.Visit<string>()
+            || matcher.Visit<IActorRef>() || matcher.Visit<GCounter>() || matcher.Visit<PNCounter>()
+            || matcher.Visit<Flag>() || matcher.Visit<VersionVector>()
+            || system.Serialization.RegisteredSerializers.OfType<AkkaSerializer>()
+                .Any(serializer => serializer.CanWriteInline && serializer.TryMatchTypeManifest(matcher, out _)))
+            return new(matcher.Kind, Element: DescribeLeaf(matcher.ElementType!));
 
         throw new SerializationException($"Unsupported CRDT dictionary value type [{type}].");
     }
 
-    private object VisitMapValue(MapKind kind, object message, CrdtTypeWire keyType, CrdtTypeWire valueType)
+    private sealed class MapValueMatcher(Type type) : ITypeVisitor<bool>
+    {
+        public Type? ElementType { get; private set; }
+        public CrdtTypeKind Kind { get; private set; }
+
+        public bool Visit<T>() where T : notnull
+        {
+            if (type == typeof(ORSet<T>))
+                Kind = CrdtTypeKind.ORSet;
+            else if (type == typeof(GSet<T>))
+                Kind = CrdtTypeKind.GSet;
+            else if (type == typeof(LWWRegister<T>))
+                Kind = CrdtTypeKind.LWWRegister;
+            else
+                return false;
+
+            ElementType = typeof(T);
+            return true;
+        }
+    }
+
+    private object WriteMap(MapKind kind, object message, Type key, Type? value, ElementBuffer? buffer = null)
+    {
+        var descriptor = DescribeMap(kind, message, key, value);
+        return VisitMapValue(kind, message, descriptor.Key, descriptor.Value, buffer);
+    }
+
+    private object VisitMapValue(MapKind kind, object message, CrdtTypeWire keyType, CrdtTypeWire valueType, ElementBuffer? buffer = null)
     {
         var valid = kind switch
         {
@@ -50,7 +97,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         if (!valid)
             throw new SerializationException($"Invalid CRDT value descriptor [{valueType.Kind}] for dictionary [{kind}].");
 
-        return VisitLeaf(keyType, new MapKeyVisitor(this, kind, message, keyType, valueType));
+        return VisitLeaf(keyType, new MapKeyVisitor(this, kind, message, keyType, valueType, buffer));
     }
 
     // A map can close ORDictionary<TKey,TValue>, its key, and Put, Remove, RemoveKey,
@@ -61,42 +108,42 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
     // their delta wrappers, with the same underlying map types. Map values never
     // trigger a nested map or an arbitrary generated serializer's CRDT constructor.
     private sealed class MapKeyVisitor(ReplicatedDataMessagePackSerializer codec, MapKind kind, object message,
-        CrdtTypeWire keyType, CrdtTypeWire valueType) : ITypeVisitor<object>
+        CrdtTypeWire keyType, CrdtTypeWire valueType, ElementBuffer? buffer) : ITypeVisitor<object>
     {
         public object Visit<TKey>() where TKey : notnull => valueType.Kind switch
         {
-            CrdtTypeKind.GCounter => codec.Dictionary<TKey, GCounter>(message, keyType, valueType),
-            CrdtTypeKind.PNCounter when kind == MapKind.Pn => codec.PnDictionary<TKey>(message, keyType, valueType),
-            CrdtTypeKind.PNCounter => codec.Dictionary<TKey, PNCounter>(message, keyType, valueType),
-            CrdtTypeKind.Flag => codec.Dictionary<TKey, Flag>(message, keyType, valueType),
-            CrdtTypeKind.VersionVector => codec.Dictionary<TKey, VersionVector>(message, keyType, valueType),
-            _ => codec.VisitLeaf(valueType.Element!, new MapElementVisitor<TKey>(codec, kind, message, keyType, valueType))
+            CrdtTypeKind.GCounter => codec.Dictionary<TKey, GCounter>(message, keyType, valueType, buffer),
+            CrdtTypeKind.PNCounter when kind == MapKind.Pn => codec.PnDictionary<TKey>(message, keyType, valueType, buffer),
+            CrdtTypeKind.PNCounter => codec.Dictionary<TKey, PNCounter>(message, keyType, valueType, buffer),
+            CrdtTypeKind.Flag => codec.Dictionary<TKey, Flag>(message, keyType, valueType, buffer),
+            CrdtTypeKind.VersionVector => codec.Dictionary<TKey, VersionVector>(message, keyType, valueType, buffer),
+            _ => codec.VisitLeaf(valueType.Element!, new MapElementVisitor<TKey>(codec, kind, message, keyType, valueType, buffer))
         };
     }
 
     private sealed class MapElementVisitor<TKey>(ReplicatedDataMessagePackSerializer codec, MapKind kind, object message,
-        CrdtTypeWire keyType, CrdtTypeWire valueType) : ITypeVisitor<object> where TKey : notnull
+        CrdtTypeWire keyType, CrdtTypeWire valueType, ElementBuffer? buffer) : ITypeVisitor<object> where TKey : notnull
     {
         public object Visit<T>() where T : notnull => (kind, valueType.Kind) switch
         {
-            (MapKind.Lww, _) => codec.LwwDictionary<TKey, T>(message, keyType, valueType),
-            (MapKind.Multi, _) => codec.MultiDictionary<TKey, T>(message, keyType, valueType),
-            (_, CrdtTypeKind.ORSet) => codec.Dictionary<TKey, ORSet<T>>(message, keyType, valueType),
-            (_, CrdtTypeKind.GSet) => codec.Dictionary<TKey, GSet<T>>(message, keyType, valueType),
-            (_, CrdtTypeKind.LWWRegister) => codec.Dictionary<TKey, LWWRegister<T>>(message, keyType, valueType),
+            (MapKind.Lww, _) => codec.LwwDictionary<TKey, T>(message, keyType, valueType, buffer),
+            (MapKind.Multi, _) => codec.MultiDictionary<TKey, T>(message, keyType, valueType, buffer),
+            (_, CrdtTypeKind.ORSet) => codec.Dictionary<TKey, ORSet<T>>(message, keyType, valueType, buffer),
+            (_, CrdtTypeKind.GSet) => codec.Dictionary<TKey, GSet<T>>(message, keyType, valueType, buffer),
+            (_, CrdtTypeKind.LWWRegister) => codec.Dictionary<TKey, LWWRegister<T>>(message, keyType, valueType, buffer),
             _ => throw new SerializationException("Invalid CRDT dictionary value descriptor.")
         };
     }
 
-    private object Dictionary<TKey, TValue>(object message, CrdtTypeWire keyType, CrdtTypeWire valueType)
+    private object Dictionary<TKey, TValue>(object message, CrdtTypeWire keyType, CrdtTypeWire valueType, ElementBuffer? buffer)
         where TKey : notnull where TValue : IReplicatedData<TValue>
     {
         switch (message)
         {
             case ORDictionary<TKey, TValue> map:
-                var (keys, entries) = EncodeElements(map.ValueMap.Keys, keyType);
-                return new CrdtDictionaryWire(WriteORSet(map.KeySet, keyType), entries, valueType,
-                    keys.Select(key => WriteMapValue(map.ValueMap[key], valueType, false)).ToArray());
+                var (keys, entries) = EncodeElements(map.ValueMap.Keys, keyType, buffer!);
+                return new CrdtDictionaryWire(WriteORSet(map.KeySet, keyType, buffer!), entries, valueType,
+                    keys.Select(key => WriteMapValue(map.ValueMap[key], valueType, false, buffer!)).ToArray());
             case CrdtDictionaryWire map:
                 return new ORDictionary<TKey, TValue>(ReadORSet<TKey>(map.KeySet, keyType),
                     Pairs<TKey, TValue, CrdtElementWire>(map.EntryKeys, keyType, map.Values,
@@ -106,20 +153,20 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             case MapDeltaRead delta:
                 return ReadMapDelta<TKey, TValue>(delta, keyType, valueType);
             case ORDictionary<TKey, TValue>.IDeltaOperation delta:
-                return WriteMapOperations(delta, keyType, valueType);
+                return WriteMapOperations(delta, keyType, valueType, buffer!);
             default:
                 throw new SerializationException("CRDT dictionary does not match its type descriptor.");
         }
     }
 
-    private object LwwDictionary<TKey, T>(object message, CrdtTypeWire keyType, CrdtTypeWire valueType) where TKey : notnull
+    private object LwwDictionary<TKey, T>(object message, CrdtTypeWire keyType, CrdtTypeWire valueType, ElementBuffer? buffer) where TKey : notnull
     {
         switch (message)
         {
             case LWWDictionary<TKey, T> dictionary:
                 var underlying = dictionary.Underlying;
-                var (keys, entries) = EncodeElements(underlying.ValueMap.Keys, keyType);
-                return new CrdtLWWDictionaryWire(WriteORSet(underlying.KeySet, keyType), entries, valueType,
+                var (keys, entries) = EncodeElements(underlying.ValueMap.Keys, keyType, buffer!);
+                return new CrdtLWWDictionaryWire(WriteORSet(underlying.KeySet, keyType, buffer!), entries, valueType,
                     keys.Select(key => WriteRegister(underlying.ValueMap[key], valueType.Element!)).ToArray());
             case CrdtLWWDictionaryWire map:
                 return new LWWDictionary<TKey, T>(new ORDictionary<TKey, LWWRegister<T>>(ReadORSet<TKey>(map.KeySet, keyType),
@@ -134,14 +181,14 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         }
     }
 
-    private object PnDictionary<TKey>(object message, CrdtTypeWire keyType, CrdtTypeWire valueType) where TKey : notnull
+    private object PnDictionary<TKey>(object message, CrdtTypeWire keyType, CrdtTypeWire valueType, ElementBuffer? buffer) where TKey : notnull
     {
         switch (message)
         {
             case PNCounterDictionary<TKey> dictionary:
                 var underlying = dictionary.Underlying;
-                var (keys, entries) = EncodeElements(underlying.ValueMap.Keys, keyType);
-                return new CrdtPNDictionaryWire(WriteORSet(underlying.KeySet, keyType), entries,
+                var (keys, entries) = EncodeElements(underlying.ValueMap.Keys, keyType, buffer!);
+                return new CrdtPNDictionaryWire(WriteORSet(underlying.KeySet, keyType, buffer!), entries,
                     keys.Select(key => underlying.ValueMap[key]).ToArray());
             case CrdtPNDictionaryWire map:
                 return new PNCounterDictionary<TKey>(new ORDictionary<TKey, PNCounter>(ReadORSet<TKey>(map.KeySet, keyType),
@@ -153,16 +200,16 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         }
     }
 
-    private object MultiDictionary<TKey, T>(object message, CrdtTypeWire keyType, CrdtTypeWire valueType)
+    private object MultiDictionary<TKey, T>(object message, CrdtTypeWire keyType, CrdtTypeWire valueType, ElementBuffer? buffer)
         where TKey : notnull where T : notnull
     {
         switch (message)
         {
             case ORMultiValueDictionary<TKey, T> dictionary:
                 var underlying = dictionary.Underlying;
-                var (keys, entries) = EncodeElements(underlying.ValueMap.Keys, keyType);
-                return new CrdtMultiDictionaryWire(WriteORSet(underlying.KeySet, keyType), entries, valueType,
-                    keys.Select(key => WriteORSet(underlying.ValueMap[key], valueType.Element!)).ToArray(), dictionary.DeltaValues);
+                var (keys, entries) = EncodeElements(underlying.ValueMap.Keys, keyType, buffer!);
+                return new CrdtMultiDictionaryWire(WriteORSet(underlying.KeySet, keyType, buffer!), entries, valueType,
+                    keys.Select(key => WriteORSet(underlying.ValueMap[key], valueType.Element!, buffer!)).ToArray(), dictionary.DeltaValues);
             case CrdtMultiDictionaryWire map:
                 return new ORMultiValueDictionary<TKey, T>(new ORDictionary<TKey, ORSet<T>>(ReadORSet<TKey>(map.KeySet, keyType),
                     Pairs<TKey, ORSet<T>, CrdtORSetWire>(map.EntryKeys, keyType, map.Values,
@@ -195,17 +242,23 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         return builder.ToImmutable();
     }
 
-    private CrdtElementWire WriteMapValue(IReplicatedData value, CrdtTypeWire type, bool allowDelta)
+    private CrdtElementWire WriteMapValue(IReplicatedData value, CrdtTypeWire type, bool allowDelta, ElementBuffer buffer)
     {
         var manifest = Manifest(value);
         RequireMapValueManifest(type, manifest, allowDelta);
-        return new CrdtElementWire(manifest, _codec.ToBinary(ToWire(value)));
+        return new CrdtElementWire.Inline(_codec, manifest, ToWire(value, buffer));
     }
 
     private IReplicatedData ReadMapValue(CrdtElementWire value, CrdtTypeWire type, bool allowDelta)
     {
-        RequireMapValueManifest(type, value.Manifest, allowDelta);
-        var wire = _codec.Deserialize(new ReadOnlySequence<byte>(value.Bytes), value.Manifest!);
+        var reader = new MessagePackReader(((CrdtElementWire.Encoded)value).Bytes);
+        if (reader.ReadArrayHeader() != 2)
+            throw new SerializationException("Invalid inline CRDT dictionary value.");
+        var manifest = reader.ReadString();
+        RequireMapValueManifest(type, manifest, allowDelta);
+        var wire = _codec.Deserialize(reader.ReadRaw(), manifest!);
+        if (!reader.End)
+            throw new SerializationException("Unexpected data after inline CRDT dictionary value.");
         switch (wire)
         {
             case CrdtGSetWire set: RequireType(set.Elements.Type, type.Element!); break;
@@ -242,12 +295,11 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             throw new SerializationException($"CRDT dictionary value manifest [{manifest}] is invalid for [{type.Kind}].");
     }
 
-    private CrdtMapOperationsWire ToMapOperations(ORDictionary.IDeltaOperation operation)
-        => (CrdtMapOperationsWire)VisitMapValue(MapKind.Dictionary, operation, DescribeLeaf(operation.KeyType),
-            DescribeMapValue(operation.ValueType));
+    private CrdtMapOperationsWire ToMapOperations(ORDictionary.IDeltaOperation operation, ElementBuffer buffer)
+        => (CrdtMapOperationsWire)WriteMap(MapKind.Dictionary, operation, operation.KeyType, operation.ValueType, buffer);
 
     private CrdtMapOperationsWire WriteMapOperations<TKey, TValue>(ORDictionary<TKey, TValue>.IDeltaOperation operation,
-        CrdtTypeWire keyType, CrdtTypeWire valueType) where TKey : notnull where TValue : IReplicatedData<TValue>
+        CrdtTypeWire keyType, CrdtTypeWire valueType, ElementBuffer buffer) where TKey : notnull where TValue : IReplicatedData<TValue>
     {
         var operations = operation is ORDictionary<TKey, TValue>.DeltaGroup group ? group.Operations : [operation];
         if (operations.Length == 0)
@@ -258,23 +310,23 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         CrdtMapOperationWire Entry(ORDictionary<TKey, TValue>.IDeltaOperation op) => op switch
         {
             ORDictionary<TKey, TValue>.PutDeltaOperation put => new(0, Underlying(put.Underlying),
-                EncodeElements(new[] { put.Key }, keyType).Wire, [WriteMapValue(put.Value, valueType, false)]),
+                EncodeElements(new[] { put.Key }, keyType, buffer).Wire, [WriteMapValue(put.Value, valueType, false, buffer)]),
             ORDictionary<TKey, TValue>.RemoveDeltaOperation remove => new(1, Underlying(remove.Underlying),
-                EncodeElements(Array.Empty<TKey>(), keyType).Wire, []),
+                EncodeElements(Array.Empty<TKey>(), keyType, buffer).Wire, []),
             ORDictionary<TKey, TValue>.RemoveKeyDeltaOperation remove => new(2, Underlying(remove.Underlying),
-                EncodeElements(new[] { remove.Key }, keyType).Wire, []),
+                EncodeElements(new[] { remove.Key }, keyType, buffer).Wire, []),
             ORDictionary<TKey, TValue>.UpdateDeltaOperation update => Update(update),
             _ => throw new SerializationException($"Unknown dictionary delta [{op.GetType()}].")
         };
 
         CrdtORSetWire Underlying(ORSet<TKey>.IDeltaOperation op)
-            => WriteORSet((ORSet<TKey>)((ORSet.IDeltaOperation)op).UnderlyingSerialization, keyType);
+            => WriteORSet((ORSet<TKey>)((ORSet.IDeltaOperation)op).UnderlyingSerialization, keyType, buffer);
 
         CrdtMapOperationWire Update(ORDictionary<TKey, TValue>.UpdateDeltaOperation update)
         {
-            var (keys, wire) = EncodeElements(update.Values.Keys, keyType);
+            var (keys, wire) = EncodeElements(update.Values.Keys, keyType, buffer);
             return new CrdtMapOperationWire(3, Underlying(update.Underlying), wire,
-                keys.Select(key => WriteMapValue(update.Values[key], valueType, true)).ToArray());
+                keys.Select(key => WriteMapValue(update.Values[key], valueType, true, buffer)).ToArray());
         }
     }
 

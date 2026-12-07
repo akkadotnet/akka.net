@@ -614,8 +614,10 @@ public sealed partial class AkkaSerializerGenerator
             ImmutableArray<string> baseTypeNames = default,
             string inaccessibleReason = "",
             FormatterInfo? backingFormatter = null,
-            ImmutableArray<FormatterInfo> formatters = default)
+            ImmutableArray<FormatterInfo> formatters = default,
+            ImmutableArray<string> witnessBaseTypes = default)
         {
+            WitnessBaseTypes = witnessBaseTypes.IsDefault ? ImmutableArray<string>.Empty : witnessBaseTypes;
             Formatters = formatters.IsDefault ? ImmutableArray<FormatterInfo>.Empty : formatters;
             SimpleName = simpleName;
             Key = key;
@@ -720,6 +722,8 @@ public sealed partial class AkkaSerializerGenerator
         /// </summary>
         public ImmutableArray<string> BaseTypeNames { get; }
 
+        public ImmutableArray<string> WitnessBaseTypes { get; }
+
         /// <summary>
         /// Why generated code cannot name this message's type, for a type declared in THIS
         /// compilation: the narrowest declaration, this type or a type that contains it, that is
@@ -749,7 +753,7 @@ public sealed partial class AkkaSerializerGenerator
         /// </summary>
         public MessageInfo WithFields(ImmutableArray<FieldInfo> fields)
         {
-            return new MessageInfo(SimpleName, Key, Manifest, fields, Protocols, AllowEmpty, InvalidFields, ConstructionPlan, IsGenericDefinition, DefinitionFullName, IsSealed, IsAbstract, IsValueType, ForeignAssemblyName, BaseTypeNames, InaccessibleReason, BackingFormatter, Formatters);
+            return new MessageInfo(SimpleName, Key, Manifest, fields, Protocols, AllowEmpty, InvalidFields, ConstructionPlan, IsGenericDefinition, DefinitionFullName, IsSealed, IsAbstract, IsValueType, ForeignAssemblyName, BaseTypeNames, InaccessibleReason, BackingFormatter, Formatters, WitnessBaseTypes);
         }
 
         public bool Equals(MessageInfo? other)
@@ -776,6 +780,7 @@ public sealed partial class AkkaSerializerGenerator
                 && ValueEquality.SequenceEquals(Protocols, other.Protocols)
                 && ValueEquality.SequenceEquals(InvalidFields, other.InvalidFields)
                 && ValueEquality.SequenceEquals(BaseTypeNames, other.BaseTypeNames)
+                && ValueEquality.SequenceEquals(WitnessBaseTypes, other.WitnessBaseTypes)
                 && Equals(BackingFormatter, other.BackingFormatter)
                 && ValueEquality.SequenceEquals(Formatters, other.Formatters);
         }
@@ -801,6 +806,7 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, Protocols);
             hash = ValueEquality.Combine(hash, InvalidFields);
             hash = ValueEquality.Combine(hash, BaseTypeNames);
+            hash = ValueEquality.Combine(hash, WitnessBaseTypes);
             hash = ValueEquality.Combine(hash, BackingFormatter?.GetHashCode() ?? 0);
             hash = ValueEquality.Combine(hash, Formatters);
             return hash;

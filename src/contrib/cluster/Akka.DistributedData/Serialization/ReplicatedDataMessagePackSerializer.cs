@@ -79,7 +79,11 @@ internal sealed partial class ReplicatedDataMessagePackSerializer : SerializerV2
 
     private int Write(object obj, IBufferWriter<byte> writer)
     {
-        var wire = ToWire(obj);
+        if (obj is DeletedData or Flag or GCounter or PNCounter or VersionVector)
+            return _codec.Serialize(obj, writer);
+
+        using var buffer = new ElementBuffer();
+        var wire = ToWire(obj, buffer);
         return wire is CrdtORSetWire or CrdtDictionaryWire or CrdtLWWDictionaryWire or CrdtPNDictionaryWire or CrdtMultiDictionaryWire
             ? DDataMessagePackCompression.Serialize(_codec, wire, writer)
             : _codec.Serialize(wire, writer);
@@ -95,28 +99,28 @@ internal sealed partial class ReplicatedDataMessagePackSerializer : SerializerV2
 
     private static bool Compressed(string manifest) => manifest is "C" or "H" or "I" or "J" or "K";
 
-    private object ToWire(object obj) => obj switch
+    private object ToWire(object obj, ElementBuffer buffer) => obj switch
     {
         DeletedData or Flag or GCounter or PNCounter or VersionVector => obj,
-        IGSet set => WriteGSet(set),
-        IORSet set => ToORSet(set),
+        IGSet set => WriteGSet(set, buffer),
+        IORSet set => ToORSet(set, buffer),
         ILWWRegister register => ToRegister(register),
-        IORDictionary map => VisitMapValue(MapKind.Dictionary, map, DescribeLeaf(map.KeyType), DescribeMapValue(map.ValueType)),
-        ILWWDictionary map => VisitMapValue(MapKind.Lww, map, DescribeLeaf(map.KeyType), new(CrdtTypeKind.LWWRegister, Element: DescribeLeaf(map.ValueType))),
-        IPNCounterDictionary map => VisitMapValue(MapKind.Pn, map, DescribeLeaf(map.KeyType), new(CrdtTypeKind.PNCounter)),
-        IORMultiValueDictionary map => VisitMapValue(MapKind.Multi, map, DescribeLeaf(map.KeyType), new(CrdtTypeKind.ORSet, Element: DescribeLeaf(map.ValueType))),
-        ORSet.IAddDeltaOperation op => new CrdtORSetAddWire(ToORSet(op.UnderlyingSerialization)),
-        ORSet.IRemoveDeltaOperation op => new CrdtORSetRemoveWire(ToORSet(op.UnderlyingSerialization)),
-        ORSet.IFullStateDeltaOperation op => new CrdtORSetFullWire(ToORSet(op.UnderlyingSerialization)),
-        ORSet.IDeltaGroupOperation group => ToSetGroup(group),
-        ORDictionary.IPutDeltaOp op => new CrdtDictionaryPutWire(ToMapOperations(op)),
-        ORDictionary.IRemoveDeltaOp op => new CrdtDictionaryRemoveWire(ToMapOperations(op)),
-        ORDictionary.IRemoveKeyDeltaOp op => new CrdtDictionaryRemoveKeyWire(ToMapOperations(op)),
-        ORDictionary.IUpdateDeltaOp op => new CrdtDictionaryUpdateWire(ToMapOperations(op)),
-        ORDictionary.IDeltaGroupOp op => new CrdtDictionaryGroupWire(ToMapOperations(op)),
-        ILWWDictionaryDeltaOperation op => new CrdtLWWDictionaryDeltaWire(ToMapOperations(op.Underlying)),
-        IPNCounterDictionaryDeltaOperation op => new CrdtPNDictionaryDeltaWire(ToMapOperations(op.Underlying)),
-        IORMultiValueDictionaryDeltaOperation op => new CrdtMultiDictionaryDeltaWire(ToMapOperations(op.Underlying), op.WithValueDeltas),
+        IORDictionary map => WriteMap(MapKind.Dictionary, map, map.KeyType, map.ValueType, buffer),
+        ILWWDictionary map => WriteMap(MapKind.Lww, map, map.KeyType, map.ValueType, buffer),
+        IPNCounterDictionary map => WriteMap(MapKind.Pn, map, map.KeyType, null, buffer),
+        IORMultiValueDictionary map => WriteMap(MapKind.Multi, map, map.KeyType, map.ValueType, buffer),
+        ORSet.IAddDeltaOperation op => new CrdtORSetAddWire(ToORSet(op.UnderlyingSerialization, buffer)),
+        ORSet.IRemoveDeltaOperation op => new CrdtORSetRemoveWire(ToORSet(op.UnderlyingSerialization, buffer)),
+        ORSet.IFullStateDeltaOperation op => new CrdtORSetFullWire(ToORSet(op.UnderlyingSerialization, buffer)),
+        ORSet.IDeltaGroupOperation group => ToSetGroup(group, buffer),
+        ORDictionary.IPutDeltaOp op => new CrdtDictionaryPutWire(ToMapOperations(op, buffer)),
+        ORDictionary.IRemoveDeltaOp op => new CrdtDictionaryRemoveWire(ToMapOperations(op, buffer)),
+        ORDictionary.IRemoveKeyDeltaOp op => new CrdtDictionaryRemoveKeyWire(ToMapOperations(op, buffer)),
+        ORDictionary.IUpdateDeltaOp op => new CrdtDictionaryUpdateWire(ToMapOperations(op, buffer)),
+        ORDictionary.IDeltaGroupOp op => new CrdtDictionaryGroupWire(ToMapOperations(op, buffer)),
+        ILWWDictionaryDeltaOperation op => new CrdtLWWDictionaryDeltaWire(ToMapOperations(op.Underlying, buffer)),
+        IPNCounterDictionaryDeltaOperation op => new CrdtPNDictionaryDeltaWire(ToMapOperations(op.Underlying, buffer)),
+        IORMultiValueDictionaryDeltaOperation op => new CrdtMultiDictionaryDeltaWire(ToMapOperations(op.Underlying, buffer), op.WithValueDeltas),
         IKey key => ToKey(key),
         _ => throw new ArgumentException($"Unsupported replicated data [{obj.GetType()}].", nameof(obj))
     };

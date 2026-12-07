@@ -3,6 +3,8 @@
 // -----------------------------------------------------------------------
 
 #nullable enable
+using System;
+using System.Buffers;
 using Akka.Actor;
 using Akka.Cluster;
 using Akka.Cluster.Serialization;
@@ -23,6 +25,8 @@ internal interface IReplicatedDataWireMessage
 [AkkaSerializerIncludes<PNCounter>(Manifest = "G")]
 [AkkaSerializerIncludes<VersionVector>(Manifest = "L")]
 [AkkaSerializerFormatter<CrdtTypeWire, CrdtTypeFormatter>]
+[AkkaSerializerFormatter<CrdtElementsWire, CrdtElementsFormatter>]
+[AkkaSerializerFormatter<CrdtElementWire, CrdtElementFormatter>]
 [AkkaSerializerFormatter<DeletedData, DeletedDataFormatter>]
 [AkkaSerializerFormatter<Flag, FlagFormatter>]
 [AkkaSerializerFormatter<GCounter, GCounterFormatter>]
@@ -152,22 +156,30 @@ internal enum CrdtTypeKind
     GSet = 12
 }
 
-internal sealed record CrdtTypeWire(CrdtTypeKind Kind, int SerializerId = 0, string? Manifest = null, CrdtTypeWire? Element = null);
+internal sealed record CrdtTypeWire(CrdtTypeKind Kind, int SerializerId = 0, string? Manifest = null, CrdtTypeWire? Element = null)
+{
+    // Writer-only information is cached with the descriptor and is outside wire equality.
+    internal Type? DeclaredType { get; init; }
+    internal AkkaSerializer? Serializer { get; init; }
 
-[AkkaSerializable]
-internal sealed record CrdtElementsWire(
-    [property: AkkaField(1)] CrdtTypeWire Type,
-    [property: AkkaField(2)] int[] Ints,
-    [property: AkkaField(3)] long[] Longs,
-    [property: AkkaField(4)] string[] Strings,
-    [property: AkkaField(5)] IActorRef?[] Refs,
-    [property: AkkaField(6)] CrdtElementWire?[] Others,
-    [property: AkkaField(7)] ulong[] ULongs);
+    public bool Equals(CrdtTypeWire? other) => other is not null
+        && Kind == other.Kind && SerializerId == other.SerializerId && Manifest == other.Manifest && Element == other.Element;
 
-[AkkaSerializable]
-internal sealed record CrdtElementWire(
-    [property: AkkaField(1)] string? Manifest,
-    [property: AkkaField(2)] byte[] Bytes);
+    public override int GetHashCode() => (Kind, SerializerId, Manifest, Element).GetHashCode();
+}
+
+internal sealed record CrdtElementsWire(CrdtTypeWire Type, CrdtElementWire[] Elements);
+
+internal abstract record CrdtElementWire
+{
+    internal sealed record Encoded(ReadOnlySequence<byte> Bytes) : CrdtElementWire;
+    internal sealed record Scalar(object? Value) : CrdtElementWire;
+    internal sealed record Inline(AkkaSerializer Serializer, string? Manifest, object Value) : CrdtElementWire;
+    internal sealed record Buffered(PooledPayloadWriter Buffer, int Offset, int Length) : CrdtElementWire
+    {
+        internal ReadOnlySpan<byte> Bytes => Buffer.WrittenMemory.Span.Slice(Offset, Length);
+    }
+}
 
 [AkkaSerializable]
 internal sealed record CrdtORSetOperationWire(

@@ -1125,6 +1125,8 @@ namespace Akka.Serialization
             }
         }
 
+        internal IEnumerable<SerializerV2> RegisteredSerializers => _serializersById.Values;
+
         internal SerializerV2 TryGetSerializerById(int serializerId)
             => _serializersById.TryGetValue(serializerId, out var serializer) ? serializer : null;
 

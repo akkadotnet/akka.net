@@ -4,12 +4,13 @@
 
 #nullable enable
 using System;
-using System.Buffers;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Runtime.Serialization;
 using Akka.Actor;
+using Akka.Serialization;
 using Akka.Serialization.V2;
 using MessagePack;
 
@@ -17,7 +18,21 @@ namespace Akka.DistributedData.Serialization;
 
 internal sealed partial class ReplicatedDataMessagePackSerializer
 {
-    private CrdtTypeWire DescribeLeaf(Type type)
+    private readonly ConcurrentDictionary<Type, CrdtTypeWire> _leafTypes = new();
+    private readonly ConcurrentDictionary<Type, CrdtTypeWire> _setTypes = new();
+    private readonly ConcurrentDictionary<(AkkaSerializer Serializer, Type Type), string> _valueManifests = new();
+
+    private CrdtTypeWire DescribeSet(object value, Type leafType)
+    {
+        var type = value.GetType();
+        return _setTypes.TryGetValue(type, out var descriptor)
+            ? descriptor
+            : _setTypes.GetOrAdd(type, DescribeLeaf(leafType));
+    }
+
+    private CrdtTypeWire DescribeLeaf(Type type) => _leafTypes.GetOrAdd(type, DescribeLeafUncached);
+
+    private CrdtTypeWire DescribeLeafUncached(Type type)
     {
         if (type == typeof(int)) return new(CrdtTypeKind.Int32);
         if (type == typeof(long)) return new(CrdtTypeKind.Int64);
@@ -30,11 +45,16 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         if (type == typeof(VersionVector)) return new(CrdtTypeKind.VersionVector);
 
         RequireGeneratedLeaf(type);
-        if (system.Serialization.FindSerializerV2ForType(type) is AkkaSerializer serializer &&
-            serializer.TryGetTypeManifest(type, out var manifest))
-            return new(CrdtTypeKind.Generated, serializer.Identifier, manifest);
+        var owners = system.Serialization.RegisteredSerializers.OfType<AkkaSerializer>()
+            .Where(serializer => serializer.CanWriteInline && serializer.TryGetTypeManifest(type, out _)).ToArray();
+        var owner = owners.Length == 1 ? owners[0] : null;
+        if (owners.Length > 1 && system.Serialization.FindSerializerV2ForType(type) is AkkaSerializer bound && owners.Contains(bound))
+            owner = bound;
 
-        throw new SerializationException($"CRDT element type [{type}] requires an exact generated V2 serializer binding.");
+        if (owner is not null && owner.TryGetTypeManifest(type, out var manifest))
+            return new(CrdtTypeKind.Generated, owner.Identifier, manifest) { DeclaredType = type, Serializer = owner };
+
+        throw new SerializationException($"CRDT element type [{type}] requires an unambiguous generated V2 serializer.");
     }
 
     private AkkaSerializer ElementSerializer(CrdtTypeWire type)
@@ -62,7 +82,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             case CrdtTypeKind.Flag: return visitor.Visit<Flag>();
             case CrdtTypeKind.VersionVector: return visitor.Visit<VersionVector>();
             case CrdtTypeKind.Generated:
-                if (ElementSerializer(type).TryVisitType(type.Manifest!, new GeneratedLeafVisitor(visitor), out var result))
+                if ((type.Serializer ?? ElementSerializer(type)).TryVisitType(type.Manifest!, new GeneratedLeafVisitor(visitor), out var result))
                     return result;
                 throw new SerializationException($"Unknown CRDT element manifest [{type.Manifest}] for serializer ID [{type.SerializerId}].");
             default:
@@ -91,147 +111,131 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             throw new SerializationException("CRDT type descriptor does not match its containing type.");
     }
 
-    private CrdtElementWire? WriteElement(object? value, CrdtTypeWire type)
+    private CrdtElementWire WriteElement(object? value, CrdtTypeWire type)
     {
-        if (value is null)
-            return null;
+        if (value is null || type.Kind != CrdtTypeKind.Generated)
+            return new CrdtElementWire.Scalar(value);
 
-        if (type.Kind == CrdtTypeKind.Generated)
-        {
-            var serializer = ElementSerializer(type);
-            if (!serializer.TryGetTypeManifest(value.GetType(), out var manifest))
-                throw new SerializationException($"CRDT element [{value.GetType()}] is not owned by serializer ID [{type.SerializerId}].");
-            return new CrdtElementWire(manifest == type.Manifest ? null : manifest, serializer.ToBinary(value));
-        }
+        var serializer = type.Serializer!;
+        var runtimeType = value.GetType();
+        if (runtimeType == type.DeclaredType && type.Manifest![0] != '\0')
+            return new CrdtElementWire.Inline(serializer, null, value);
 
-        var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
-        switch (value)
+        var manifest = _valueManifests.GetOrAdd((serializer, runtimeType), static key =>
         {
-            case int number: writer.Write(number); break;
-            case long number: writer.Write(number); break;
-            case ulong number: writer.Write(number); break;
-            case string text: writer.Write(text); break;
-            case IActorRef actor: writer.Write(Akka.Serialization.Serialization.SerializedActorPath(actor)); break;
-            case GCounter counter: new GCounterFormatter().Write(ref writer, counter); break;
-            case PNCounter counter: new PNCounterFormatter().Write(ref writer, counter); break;
-            case Flag flag: new FlagFormatter().Write(ref writer, flag); break;
-            case VersionVector vector: new VersionVectorFormatter().Write(ref writer, vector); break;
-            default: throw new SerializationException($"Unsupported CRDT scalar [{type.Kind}].");
-        }
-        writer.Flush();
-        return new CrdtElementWire(null, buffer.WrittenSpan.ToArray());
+            if (key.Serializer.TryGetTypeManifest(key.Type, out var token) && token.Length > 0)
+            {
+                if (token[0] != '\0')
+                    return token;
+                if (token.StartsWith("\0m", StringComparison.Ordinal))
+                    return token.Substring(2);
+            }
+
+            throw new SerializationException($"CRDT element [{key.Type}] is not owned by serializer ID [{key.Serializer.Identifier}].");
+        });
+        return new CrdtElementWire.Inline(serializer, manifest, value);
     }
 
     private T ReadElement<T>(CrdtElementWire? payload, CrdtTypeWire type, bool allowNull)
     {
-        if (payload is null && allowNull && default(T) is null)
-            return default!;
-
-        if (payload is not null)
+        if (payload is CrdtElementWire.Encoded encoded)
         {
-            var bytes = new ReadOnlySequence<byte>(payload.Bytes);
-            if (type.Kind == CrdtTypeKind.Generated)
+            var reader = new MessagePackReader(encoded.Bytes);
+            if (!reader.TryReadNil())
             {
-                var serializer = ElementSerializer(type);
-                if (serializer.Deserialize(bytes, payload.Manifest ?? type.Manifest!) is T element)
+                object? value;
+                if (type.Kind == CrdtTypeKind.Generated)
+                {
+                    var count = reader.ReadArrayHeader();
+                    var manifest = count == 2 ? reader.ReadString() : type.Manifest;
+                    if (count is < 1 or > 2 || manifest is null)
+                        throw new SerializationException("Invalid inline CRDT element.");
+                    value = ElementSerializer(type).Deserialize(reader.ReadRaw(), manifest);
+                }
+                else
+                    value = CrdtElementFormatter.ReadScalar(ref reader, type.Kind, system);
+
+                if (value is T element && reader.End)
                     return element;
             }
-            else if (payload.Manifest is null)
-            {
-                var reader = new MessagePackReader(bytes);
-                object? value = type.Kind switch
-                {
-                    CrdtTypeKind.Int32 => reader.ReadInt32(),
-                    CrdtTypeKind.Int64 => reader.ReadInt64(),
-                    CrdtTypeKind.UInt64 => reader.ReadUInt64(),
-                    CrdtTypeKind.String => reader.ReadString(),
-                    CrdtTypeKind.ActorRef => reader.ReadString() is { } path ? system.Provider.ResolveActorRef(path) : null,
-                    CrdtTypeKind.GCounter => new GCounterFormatter().Read(ref reader),
-                    CrdtTypeKind.PNCounter => new PNCounterFormatter().Read(ref reader),
-                    CrdtTypeKind.Flag => new FlagFormatter().Read(ref reader),
-                    CrdtTypeKind.VersionVector => new VersionVectorFormatter().Read(ref reader),
-                    _ => throw new SerializationException($"Unsupported CRDT scalar [{type.Kind}].")
-                };
-                if (value is T scalar && reader.End)
-                    return scalar;
-            }
+            else if (allowNull && default(T) is null)
+                return default!;
         }
+        else if (payload is null && allowNull && default(T) is null)
+            return default!;
 
         throw new SerializationException($"Decoded CRDT element does not match its descriptor [{type.Manifest ?? type.Kind.ToString()}].");
     }
 
-    private (T[] Values, CrdtElementsWire Wire) EncodeElements<T>(IEnumerable<T> source, CrdtTypeWire type)
+    private (T[] Values, CrdtElementsWire Wire) EncodeElements<T>(IEnumerable<T> source, CrdtTypeWire type, ElementBuffer buffer)
     {
+        T[] ordered;
         switch (type.Kind)
         {
             case CrdtTypeKind.Int32:
-                var ints = ((IEnumerable<int>)(object)source).OrderBy(value => value).ToArray();
-                return ((T[])(object)ints, new(type, ints, [], [], [], [], []));
+                ordered = (T[])(object)((IEnumerable<int>)(object)source).OrderBy(value => value).ToArray();
+                break;
             case CrdtTypeKind.Int64:
-                var longs = ((IEnumerable<long>)(object)source).OrderBy(value => value).ToArray();
-                return ((T[])(object)longs, new(type, [], longs, [], [], [], []));
+                ordered = (T[])(object)((IEnumerable<long>)(object)source).OrderBy(value => value).ToArray();
+                break;
             case CrdtTypeKind.UInt64:
-                var unsigned = ((IEnumerable<ulong>)(object)source).OrderBy(value => value).ToArray();
-                return ((T[])(object)unsigned, new(type, [], [], [], [], [], unsigned));
+                ordered = (T[])(object)((IEnumerable<ulong>)(object)source).OrderBy(value => value).ToArray();
+                break;
             case CrdtTypeKind.String:
-                var strings = ((IEnumerable<string>)(object)source).OrderBy(value => value, StringComparer.Ordinal).ToArray();
-                return ((T[])(object)strings, new(type, [], [], strings, [], [], []));
+                ordered = (T[])(object)((IEnumerable<string>)(object)source).OrderBy(value => value, StringComparer.Ordinal).ToArray();
+                break;
             case CrdtTypeKind.ActorRef:
-                var refs = ((IEnumerable<IActorRef?>)(object)source).OrderBy(
+                ordered = (T[])(object)((IEnumerable<IActorRef?>)(object)source).OrderBy(
                     actor => actor is null ? null : Akka.Serialization.Serialization.SerializedActorPath(actor), StringComparer.Ordinal).ToArray();
-                return ((T[])(object)refs, new(type, [], [], [], refs, [], []));
+                break;
             default:
-                var encoded = source.Select(value => (Value: value, Payload: WriteElement(value, type))).ToArray();
-                Array.Sort(encoded, static (left, right) => CompareElements(left.Payload, right.Payload));
-                return (encoded.Select(entry => entry.Value).ToArray(),
-                    new(type, [], [], [], [], encoded.Select(entry => entry.Payload).ToArray(), []));
+                var sorted = source.Select(value => (Value: value, Bytes: buffer.Add(WriteElement(value, type)))).ToArray();
+                Array.Sort(sorted, static (left, right) => left.Bytes.Bytes.SequenceCompareTo(right.Bytes.Bytes));
+                return (sorted.Select(entry => entry.Value).ToArray(),
+                    new(type, sorted.Select(entry => (CrdtElementWire)entry.Bytes).ToArray()));
         }
+
+        return (ordered, new(type, ordered.Select(value => WriteElement(value, type)).ToArray()));
     }
 
-    private static int CompareElements(CrdtElementWire? left, CrdtElementWire? right)
+    // Canonical ordering for custom elements uses one pooled buffer for the document.
+    // Deferred slices refer to offsets, so growing that buffer leaves prior entries valid.
+    private sealed class ElementBuffer : IDisposable
     {
-        if (left is null) return right is null ? 0 : -1;
-        if (right is null) return 1;
-        var compare = StringComparer.Ordinal.Compare(left.Manifest, right.Manifest);
-        return compare != 0 ? compare : left.Bytes.AsSpan().SequenceCompareTo(right.Bytes);
+        private static readonly CrdtElementFormatter Formatter = new();
+        private PooledPayloadWriter? _payload;
+
+        internal CrdtElementWire.Buffered Add(CrdtElementWire element)
+        {
+            var payload = _payload ??= new PooledPayloadWriter();
+            var start = payload.WrittenCount;
+            var writer = new MessagePackWriter(payload);
+            Formatter.Write(ref writer, element);
+            writer.Flush();
+            return new CrdtElementWire.Buffered(payload, start, payload.WrittenCount - start);
+        }
+
+        public void Dispose() => _payload?.Dispose();
     }
 
     private T[] Values<T>(CrdtElementsWire values, CrdtTypeWire type, bool allowNull = false)
     {
         RequireType(values.Type, type);
-        if (values.Ints.Length != 0 && type.Kind != CrdtTypeKind.Int32 ||
-            values.Longs.Length != 0 && type.Kind != CrdtTypeKind.Int64 ||
-            values.ULongs.Length != 0 && type.Kind != CrdtTypeKind.UInt64 ||
-            values.Strings.Length != 0 && type.Kind != CrdtTypeKind.String ||
-            values.Refs.Length != 0 && type.Kind != CrdtTypeKind.ActorRef ||
-            values.Others.Length != 0 && type.Kind is CrdtTypeKind.Int32 or CrdtTypeKind.Int64
-                or CrdtTypeKind.UInt64 or CrdtTypeKind.String or CrdtTypeKind.ActorRef)
-            throw new SerializationException("CRDT elements are encoded in a field that does not match their descriptor.");
-
-        var elements = type.Kind switch
-        {
-            CrdtTypeKind.Int32 => (T[])(object)values.Ints,
-            CrdtTypeKind.Int64 => (T[])(object)values.Longs,
-            CrdtTypeKind.UInt64 => (T[])(object)values.ULongs,
-            CrdtTypeKind.String => (T[])(object)values.Strings,
-            CrdtTypeKind.ActorRef => (T[])(object)values.Refs,
-            _ => values.Others.Select(payload => ReadElement<T>(payload, type, allowNull)).ToArray()
-        };
-        if (!allowNull && Array.Exists(elements, static element => element is null))
-            throw new SerializationException("A CRDT set element or dictionary key cannot be null.");
+        var elements = new T[values.Elements.Length];
+        for (var index = 0; index < elements.Length; index++)
+            elements[index] = ReadElement<T>(values.Elements[index], type, allowNull);
         return elements;
     }
 
     // An incoming leaf witness can instantiate GSet<T>, ORSet<T> and its four
     // delta operations, or LWWRegister<T>. The operation is selected by manifest.
-    private sealed class SetVisitor(ReplicatedDataMessagePackSerializer codec, CrdtTypeWire type, string operation, object value)
+    private sealed class SetVisitor(ReplicatedDataMessagePackSerializer codec, CrdtTypeWire type, string operation, object value, ElementBuffer? buffer = null)
         : ITypeVisitor<object>
     {
         public object Visit<T>() where T : notnull => operation switch
         {
-            nameof(WriteGSet) => new CrdtGSetWire(codec.EncodeElements(((GSet<T>)value).Elements, type).Wire),
-            nameof(WriteORSet) => codec.WriteORSet((ORSet<T>)value, type),
+            nameof(WriteGSet) => new CrdtGSetWire(codec.EncodeElements(((GSet<T>)value).Elements, type, buffer!).Wire),
+            nameof(WriteORSet) => codec.WriteORSet((ORSet<T>)value, type, buffer!),
             nameof(WriteRegister) => codec.WriteRegister((LWWRegister<T>)value, type),
             nameof(ReadGSet) => codec.ReadGSet<T>((CrdtGSetWire)value, type),
             nameof(ReadORSet) => codec.ReadORSet<T>((CrdtORSetWire)value, type),
@@ -247,23 +251,23 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
     private object ReadSetKind(string operation, object wire, CrdtTypeWire type)
         => VisitLeaf(type, new SetVisitor(this, type, operation, wire));
 
-    private object WriteSetKind(string operation, object value, Type elementType)
+    private object WriteSetKind(string operation, object value, Type elementType, ElementBuffer? buffer = null)
     {
-        var type = DescribeLeaf(elementType);
-        return VisitLeaf(type, new SetVisitor(this, type, operation, value));
+        var type = DescribeSet(value, elementType);
+        return VisitLeaf(type, new SetVisitor(this, type, operation, value, buffer));
     }
 
-    private CrdtGSetWire WriteGSet(IGSet set) => (CrdtGSetWire)WriteSetKind(nameof(WriteGSet), set, set.SetType);
-    private CrdtORSetWire ToORSet(IORSet set) => (CrdtORSetWire)WriteSetKind(nameof(WriteORSet), set, set.SetType);
+    private CrdtGSetWire WriteGSet(IGSet set, ElementBuffer buffer) => (CrdtGSetWire)WriteSetKind(nameof(WriteGSet), set, set.SetType, buffer);
+    private CrdtORSetWire ToORSet(IORSet set, ElementBuffer buffer) => (CrdtORSetWire)WriteSetKind(nameof(WriteORSet), set, set.SetType, buffer);
     private CrdtRegisterWire ToRegister(ILWWRegister register)
         => (CrdtRegisterWire)WriteSetKind(nameof(WriteRegister), register, register.RegisterType);
 
     private GSet<T> ReadGSet<T>(CrdtGSetWire set, CrdtTypeWire type)
         => new(Values<T>(set.Elements, type, allowNull: true).ToImmutableHashSet());
 
-    private CrdtORSetWire WriteORSet<T>(ORSet<T> set, CrdtTypeWire type) where T : notnull
+    private CrdtORSetWire WriteORSet<T>(ORSet<T> set, CrdtTypeWire type, ElementBuffer buffer) where T : notnull
     {
-        var (keys, wire) = EncodeElements(set.ElementsMap.Keys, type);
+        var (keys, wire) = EncodeElements(set.ElementsMap.Keys, type, buffer);
         return new CrdtORSetWire(wire, set.VersionVector, keys.Select(key => set.ElementsMap[key]).ToArray());
     }
 
@@ -300,13 +304,13 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
     private ORSet<T>.FullStateDeltaOperation ReadSetFull<T>(CrdtORSetWire value, CrdtTypeWire type) where T : notnull
         => new(ReadORSet<T>(value, type));
 
-    private CrdtORSetGroupWire ToSetGroup(ORSet.IDeltaGroupOperation group)
+    private CrdtORSetGroupWire ToSetGroup(ORSet.IDeltaGroupOperation group, ElementBuffer buffer)
     {
         var operations = group.OperationsSerialization.Select(operation => operation switch
         {
-            ORSet.IAddDeltaOperation add => new CrdtORSetOperationWire(0, ToORSet(add.UnderlyingSerialization)),
-            ORSet.IRemoveDeltaOperation remove => new CrdtORSetOperationWire(1, ToORSet(remove.UnderlyingSerialization)),
-            ORSet.IFullStateDeltaOperation full => new CrdtORSetOperationWire(2, ToORSet(full.UnderlyingSerialization)),
+            ORSet.IAddDeltaOperation add => new CrdtORSetOperationWire(0, ToORSet(add.UnderlyingSerialization, buffer)),
+            ORSet.IRemoveDeltaOperation remove => new CrdtORSetOperationWire(1, ToORSet(remove.UnderlyingSerialization, buffer)),
+            ORSet.IFullStateDeltaOperation full => new CrdtORSetOperationWire(2, ToORSet(full.UnderlyingSerialization, buffer)),
             _ => throw new SerializationException("Nested or unknown ORSet delta operation.")
         }).ToArray();
         if (operations.Length == 0)

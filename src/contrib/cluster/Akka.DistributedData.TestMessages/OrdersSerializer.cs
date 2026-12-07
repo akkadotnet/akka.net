@@ -11,8 +11,12 @@ namespace Akka.DistributedData.TestMessages;
 
 public interface IOrdersProtocol;
 
+public interface IOrderEvent : IOrdersProtocol;
+
+public abstract record OrderEvent : IOrderEvent;
+
 [AkkaSerializable(Manifest = "order-v1")]
-public sealed record Order([property: AkkaField(1)] int Id) : IOrdersProtocol;
+public sealed record Order([property: AkkaField(1)] int Id) : OrderEvent;
 
 [AkkaSerializable(Manifest = "receipt-v1")]
 public readonly record struct Receipt([property: AkkaField(1)] int Id) : IOrdersProtocol;

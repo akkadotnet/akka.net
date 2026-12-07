@@ -62,12 +62,12 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
                 valueDeltas: true, existing => existing.Add(node, new Order(43))).Delta!;
             var combined = new ORDictionary<string, ORSet<Order>>.DeltaGroup([map.Delta!, updateMapEntry, removeMapKey]);
 
-            AssertWitness(RoundTrip(set, "C"), "order-v1", 1, 1);
-            AssertWitness(RoundTrip(ORSet<Order>.Empty, "C"), "order-v1", 1, 1);
-            AssertWitness(RoundTrip(ORSet<Receipt>.Empty.Add(node, new Receipt(42)), "C"), "receipt-v1", 1, 1);
+            AssertWitness(RoundTrip(set, "C"), "order-v1", 1);
+            AssertWitness(RoundTrip(ORSet<Order>.Empty, "C"), "order-v1", 1);
+            AssertWitness(RoundTrip(ORSet<Receipt>.Empty.Add(node, new Receipt(42)), "C"), "receipt-v1", 1);
             AssertWitness(RoundTrip(register, "E"), "order-v1", 1);
             AssertWitness(RoundTrip(new LWWRegister<Order?>(node, null, 17), "E"), "order-v1", 1);
-            AssertWitness(RoundTrip(add, "Ca"), "order-v1", 1, 1, 1);
+            AssertWitness(RoundTrip(add, "Ca"), "order-v1", 1, 1);
             RoundTrip(remove, "Cr");
             RoundTrip(full, "Cf");
             RoundTrip(add.Merge(remove).Merge(full), "Cg");
@@ -82,6 +82,12 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
             RoundTrip(Orders, "c");
             RoundTrip(OrderMap, "h");
             RoundTrip(GSet<Order>.Empty.Add(order), "B");
+            RoundTrip(ORSet<IOrdersProtocol>.Empty.Add(node, order).Add(node, new Receipt(42)), "C");
+            RoundTrip(ORSet<IOrderEvent>.Empty.Add(node, order), "C");
+            RoundTrip(ORSet<OrderEvent>.Empty.Add(node, order), "C");
+            RoundTrip(new ORSetKey<IOrdersProtocol>("protocol"), "c");
+            RoundTrip(new LWWRegister<OrderEvent>(node, order, 17), "E");
+            RoundTrip(ORDictionary<string, ORSet<OrderEvent>>.Empty, "H");
             RoundTrip(ORSet<ulong>.Empty.Add(node, ulong.MaxValue), "C");
             RoundTrip(ORSet<string>.Empty.Add(node, "shard-1"), "C");
 
@@ -106,7 +112,7 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
     {
         var type = new CrdtTypeWire(CrdtTypeKind.Generated, OrdersSerializer.Id, "order-v1");
         var codec = new ReplicatedDataMessagePackCodec((ExtendedActorSystem)Sys);
-        var elements = new CrdtElementsWire(type, [], [], [], [], [], []);
+        var elements = new CrdtElementsWire(type, []);
         var dots = Array.Empty<VersionVector>();
 
         switch (fault)
@@ -117,7 +123,13 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
                 var receipt = new Receipt(42);
                 var serializer = Sys.Serialization.FindSerializerFor(receipt);
                 Assert.Equal(OrdersSerializer.Id, serializer.Identifier);
-                elements = elements with { Others = [new CrdtElementWire("receipt-v1", serializer.ToBinary(receipt))] };
+                var payload = new ArrayBufferWriter<byte>();
+                var writer = new MessagePackWriter(payload);
+                writer.WriteArrayHeader(2);
+                writer.Write("receipt-v1");
+                writer.WriteRaw(serializer.ToBinary(receipt));
+                writer.Flush();
+                elements = elements with { Elements = [new CrdtElementWire.Encoded(new ReadOnlySequence<byte>(payload.WrittenMemory))] };
                 dots = [VersionVector.Empty];
                 break;
             case "shape":
@@ -232,6 +244,8 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
     private static void AssertWitness(byte[] bytes, string manifest, params int[] path)
     {
         var reader = ReadField(bytes, path);
+        if (reader.NextMessagePackType == MessagePackType.Array && reader.NextCode == MessagePackCode.MinFixArray + 2)
+            Assert.Equal(2, reader.ReadArrayHeader()); // Element descriptor followed by the element array.
         AssertWitness(ref reader, manifest);
     }
 

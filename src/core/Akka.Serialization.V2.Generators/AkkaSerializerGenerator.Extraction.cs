@@ -1322,7 +1322,8 @@ public sealed partial class AkkaSerializerGenerator
                 GetProtocolNames(symbol), allowEmpty: true, invalidFields: ImmutableArray<InvalidFieldInfo>.Empty,
                 constructionPlan: ConstructionPlan.Empty, definitionFullName: definitionFullName,
                 isSealed: true, isValueType: true, foreignAssemblyName: GetForeignAssemblyName(symbol, knownTypes),
-                inaccessibleReason: DescribeInaccessibleDeclaration(symbol), formatters: formatters);
+                inaccessibleReason: DescribeInaccessibleDeclaration(symbol), formatters: formatters,
+                witnessBaseTypes: GetWitnessBaseTypes(symbol, compilation));
         }
 
         var fields = new List<FieldInfo>();
@@ -1462,7 +1463,25 @@ public sealed partial class AkkaSerializerGenerator
             isValueType: symbol.IsValueType,
             foreignAssemblyName: GetForeignAssemblyName(symbol, knownTypes),
             baseTypeNames: GetBaseTypeNames(symbol),
-            inaccessibleReason: DescribeInaccessibleDeclaration(symbol), formatters: formatters);
+            inaccessibleReason: DescribeInaccessibleDeclaration(symbol), formatters: formatters,
+            witnessBaseTypes: GetWitnessBaseTypes(symbol, compilation));
+    }
+
+    private static ImmutableArray<string> GetWitnessBaseTypes(INamedTypeSymbol symbol, Compilation compilation)
+    {
+        var types = ImmutableArray.CreateBuilder<string>();
+        // Local interfaces and abstract bases describe the message hierarchy. Inherited framework
+        // interfaces such as IEquatable<T> are outside that hierarchy.
+        foreach (var implemented in symbol.AllInterfaces)
+            if (SymbolEqualityComparer.Default.Equals(implemented.ContainingAssembly, symbol.ContainingAssembly)
+                && compilation.IsSymbolAccessibleWithin(implemented, compilation.Assembly))
+                types.Add(implemented.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
+
+        for (var baseType = symbol.BaseType; baseType != null; baseType = baseType.BaseType)
+            if (baseType.IsAbstract && compilation.IsSymbolAccessibleWithin(baseType, compilation.Assembly))
+                types.Add(baseType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
+
+        return types.ToImmutable();
     }
 
     /// <summary>

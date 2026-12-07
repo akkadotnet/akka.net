@@ -237,7 +237,7 @@ internal sealed class CodeWriter
     /// <summary>Escapes backslashes and double quotes for embedding in an emitted C# string literal.</summary>
     internal static string Escape(string value)
     {
-        return value.Replace("\\", "\\\\").Replace("\"", "\\\"");
+        return value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\0", "\\0");
     }
 
     // ---------------------------------------------------------------------------------------
