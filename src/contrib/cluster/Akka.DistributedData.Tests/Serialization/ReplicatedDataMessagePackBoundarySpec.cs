@@ -109,6 +109,7 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
             RoundTrip(customMap, "H");
             RoundTrip(customMap.Delta!, "Ha");
             RoundTrip(new ORDictionaryKey<Guid, OrderCount>("custom"), "h");
+            RoundTrip(ORDictionary<string, OrderState>.Empty.SetItem(node, "state", new OpenOrders(2)), "H");
 
             var nested = ORDictionary<string, ORDictionary<Guid, OrderCount>>.Empty;
             RoundTrip(new ORDictionaryKey<string, ORDictionary<Guid, OrderCount>>("nested"), "h");
@@ -226,6 +227,9 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
         RoundTripScalar(guid);
         RoundTripScalar(TimeSpan.MinValue);
         RoundTripScalar(TestActor);
+        var actors = GSet<IActorRef>.Empty;
+        Assert.Equal(RoundTrip(actors.Add(TestActor).Add(Sys.DeadLetters), "B"),
+            RoundTrip(actors.Add(Sys.DeadLetters).Add(TestActor), "B"));
         RoundTripScalar(node.Address);
         RoundTripScalar(node);
 
@@ -306,6 +310,8 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
     [InlineData(51, "H", "invalid map")]
     [InlineData(51, "E", "invalid register value")]
     [InlineData(51, "c", "invalid key")]
+    [InlineData(51, "h", "generated non-CRDT value")]
+    [InlineData(51, "h", "nested map inside nested map")]
     [InlineData(52, "N", "invalid gossip")]
     [InlineData(52, "B", "wrong key type")]
     [InlineData(52, "B", "wrong data type")]
@@ -345,6 +351,15 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
             case "invalid register value":
                 writer.WriteRaw(codec.ToBinary(new CrdtRegisterWire(new(CrdtTypeKind.Int32),
                     new CrdtElementWire.Scalar(ulong.MaxValue), node, 1)));
+                break;
+            case "generated non-CRDT value":
+                writer.WriteRaw(codec.ToBinary(new CrdtDictionaryKeyWire("map", new(CrdtTypeKind.String),
+                    new(CrdtTypeKind.Generated, OrdersSerializer.Id, "order-v1"))));
+                break;
+            case "nested map inside nested map":
+                var key = new CrdtTypeWire(CrdtTypeKind.String);
+                var nestedMap = new CrdtTypeWire(CrdtTypeKind.ORDictionary, Key: key, Element: new(CrdtTypeKind.GCounter));
+                writer.WriteRaw(codec.ToBinary(new CrdtDictionaryKeyWire("map", key, nestedMap with { Element = nestedMap })));
                 break;
             case "wrong key type":
             case "wrong data type":

@@ -423,7 +423,7 @@ public sealed partial class AkkaSerializerGenerator
             inaccessibleReason: DescribeInaccessibleDeclaration(target),
             backingFormatter: formatter,
             witnessBaseTypes: GetWitnessBaseTypes(target, compilation),
-            isReplicatedDataWitness: IsReplicatedDataWitness(target, compilation));
+            replicatedDataWitnessTypes: GetReplicatedDataWitnessTypes(target, compilation));
     }
 
     private static string? ReadStringNamedArgument(AttributeData attribute, string name)
@@ -1326,7 +1326,7 @@ public sealed partial class AkkaSerializerGenerator
                 isSealed: true, isValueType: true, foreignAssemblyName: GetForeignAssemblyName(symbol, knownTypes),
                 inaccessibleReason: DescribeInaccessibleDeclaration(symbol), formatters: formatters,
                 witnessBaseTypes: GetWitnessBaseTypes(symbol, compilation),
-                isReplicatedDataWitness: IsReplicatedDataWitness(symbol, compilation));
+                replicatedDataWitnessTypes: GetReplicatedDataWitnessTypes(symbol, compilation));
         }
 
         var fields = new List<FieldInfo>();
@@ -1468,37 +1468,45 @@ public sealed partial class AkkaSerializerGenerator
             baseTypeNames: GetBaseTypeNames(symbol),
             inaccessibleReason: DescribeInaccessibleDeclaration(symbol), formatters: formatters,
             witnessBaseTypes: GetWitnessBaseTypes(symbol, compilation),
-            isReplicatedDataWitness: IsReplicatedDataWitness(symbol, compilation));
+            replicatedDataWitnessTypes: GetReplicatedDataWitnessTypes(symbol, compilation));
     }
 
-    private static bool IsReplicatedDataWitness(INamedTypeSymbol symbol, Compilation compilation)
+    private static ImmutableArray<string> GetReplicatedDataWitnessTypes(INamedTypeSymbol symbol, Compilation compilation)
     {
         const string replicatedData = "Akka.DistributedData.IReplicatedData`1";
         const string witness = "Akka.DistributedData.Serialization.IReplicatedDataTypeWitness";
         var definition = compilation.GetTypeByMetadataName(replicatedData);
-        return definition != null && compilation.GetTypeByMetadataName(witness) != null
-            && symbol.AllInterfaces.Any(implemented =>
+        if (definition == null || compilation.GetTypeByMetadataName(witness) == null)
+            return ImmutableArray<string>.Empty;
+
+        return GetLocalHierarchyTypes(symbol, compilation).Prepend(symbol)
+            .Where(candidate => candidate.AllInterfaces.Any(implemented =>
                 SymbolEqualityComparer.Default.Equals(implemented.OriginalDefinition, definition)
-                && SymbolEqualityComparer.Default.Equals(implemented.TypeArguments[0], symbol));
+                && SymbolEqualityComparer.Default.Equals(implemented.TypeArguments[0], candidate)))
+            .Select(candidate => candidate.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
+            .ToImmutableArray();
     }
 
     private static ImmutableArray<string> GetWitnessBaseTypes(INamedTypeSymbol symbol, Compilation compilation)
+        => GetLocalHierarchyTypes(symbol, compilation)
+            .Select(type => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
+            .ToImmutableArray();
+
+    private static IEnumerable<INamedTypeSymbol> GetLocalHierarchyTypes(INamedTypeSymbol symbol, Compilation compilation)
     {
-        var types = ImmutableArray.CreateBuilder<string>();
         // Local interfaces and abstract bases describe the message hierarchy. Inherited framework
-        // interfaces such as IEquatable<T> are outside that hierarchy.
+        // types such as IEquatable<T> and System.ValueType are outside that hierarchy.
         foreach (var implemented in symbol.AllInterfaces)
-            if (SymbolEqualityComparer.Default.Equals(implemented.ContainingAssembly, symbol.ContainingAssembly)
-                && compilation.IsSymbolAccessibleWithin(implemented, compilation.Assembly))
-                types.Add(implemented.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
+            if (IsLocal(implemented))
+                yield return implemented;
 
         for (var baseType = symbol.BaseType; baseType != null; baseType = baseType.BaseType)
-            if (baseType.IsAbstract
-                && SymbolEqualityComparer.Default.Equals(baseType.ContainingAssembly, symbol.ContainingAssembly)
-                && compilation.IsSymbolAccessibleWithin(baseType, compilation.Assembly))
-                types.Add(baseType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
+            if (baseType.IsAbstract && IsLocal(baseType))
+                yield return baseType;
 
-        return types.ToImmutable();
+        bool IsLocal(INamedTypeSymbol type)
+            => SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, symbol.ContainingAssembly)
+                && compilation.IsSymbolAccessibleWithin(type, compilation.Assembly);
     }
 
     /// <summary>

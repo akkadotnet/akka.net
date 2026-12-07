@@ -813,8 +813,8 @@ public sealed partial class AkkaSerializerGenerator
         }
 
         var replicatedData = resolved.TopLevelMessages.Members
-            .Where(member => resolved.ResolvedMessagesByType[member.Key].IsReplicatedDataWitness)
-            .ToArray();
+            .SelectMany(member => resolved.ResolvedMessagesByType[member.Key].ReplicatedDataWitnessTypes)
+            .Distinct(StringComparer.Ordinal).ToArray();
         w.Raw(GetAccessibilityKeyword(serializer.DeclaredAccessibility)).Raw(" sealed partial class ").Identifier(serializer.ClassName);
         if (replicatedData.Length > 0)
             w.Raw(" : ").Raw(ReplicatedDataTypeWitness);
@@ -1051,7 +1051,7 @@ public sealed partial class AkkaSerializerGenerator
     private const string ReplicatedDataTypeWitness = "global::Akka.DistributedData.Serialization.IReplicatedDataTypeWitness";
     private const string ReplicatedDataTypeVisitor = "global::Akka.DistributedData.Serialization.IReplicatedDataTypeVisitor";
 
-    private static void GenerateTypeDispatch(CodeWriter w, ResolvedSerializer resolved, ClosedSetMember[] replicatedData)
+    private static void GenerateTypeDispatch(CodeWriter w, ResolvedSerializer resolved, string[] replicatedData)
     {
         var types = resolved.TopLevelMessages.Members.ToDictionary(
             member => member.TypeFullName,
@@ -1144,7 +1144,7 @@ public sealed partial class AkkaSerializerGenerator
             GenerateReplicatedDataTypeDispatch(w, replicatedData, types);
     }
 
-    private static void GenerateReplicatedDataTypeDispatch(CodeWriter w, ClosedSetMember[] messages,
+    private static void GenerateReplicatedDataTypeDispatch(CodeWriter w, string[] types,
         Dictionary<string, string> typeManifests)
     {
         w.Raw("bool ").Raw(ReplicatedDataTypeWitness).Raw(".TryVisitReplicatedDataType<TResult>(string manifest, ")
@@ -1154,12 +1154,12 @@ public sealed partial class AkkaSerializerGenerator
             w.Line("switch (manifest)");
             using (w.Block())
             {
-                foreach (var message in messages)
+                foreach (var type in types)
                 {
-                    w.Raw("case ").StringLiteral(typeManifests[message.TypeFullName]).Line(":");
+                    w.Raw("case ").StringLiteral(typeManifests[type]).Line(":");
                     using (w.Indented())
                     {
-                        w.Raw("result = visitor.Visit<").Type(TypeName.Global(message.TypeFullName)).Line(">();");
+                        w.Raw("result = visitor.Visit<").Type(TypeName.Global(type)).Line(">();");
                         w.Line("return true;");
                     }
                 }
@@ -1174,9 +1174,9 @@ public sealed partial class AkkaSerializerGenerator
             .Raw(ReplicatedDataTypeVisitor).Line("<bool> matcher)");
         using (w.Block())
         {
-            foreach (var message in messages)
+            foreach (var type in types)
             {
-                w.Raw("if (matcher.Visit<").Type(TypeName.Global(message.TypeFullName)).Line(">())");
+                w.Raw("if (matcher.Visit<").Type(TypeName.Global(type)).Line(">())");
                 using (w.Indented())
                     w.Line("return true;");
             }

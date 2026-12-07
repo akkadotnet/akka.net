@@ -616,9 +616,9 @@ public sealed partial class AkkaSerializerGenerator
             FormatterInfo? backingFormatter = null,
             ImmutableArray<FormatterInfo> formatters = default,
             ImmutableArray<string> witnessBaseTypes = default,
-            bool isReplicatedDataWitness = false)
+            ImmutableArray<string> replicatedDataWitnessTypes = default)
         {
-            IsReplicatedDataWitness = isReplicatedDataWitness;
+            ReplicatedDataWitnessTypes = replicatedDataWitnessTypes.IsDefault ? ImmutableArray<string>.Empty : replicatedDataWitnessTypes;
             WitnessBaseTypes = witnessBaseTypes.IsDefault ? ImmutableArray<string>.Empty : witnessBaseTypes;
             Formatters = formatters.IsDefault ? ImmutableArray<FormatterInfo>.Empty : formatters;
             SimpleName = simpleName;
@@ -726,7 +726,7 @@ public sealed partial class AkkaSerializerGenerator
 
         public ImmutableArray<string> WitnessBaseTypes { get; }
 
-        public bool IsReplicatedDataWitness { get; }
+        public ImmutableArray<string> ReplicatedDataWitnessTypes { get; }
 
         /// <summary>
         /// Why generated code cannot name this message's type, for a type declared in THIS
@@ -757,7 +757,7 @@ public sealed partial class AkkaSerializerGenerator
         /// </summary>
         public MessageInfo WithFields(ImmutableArray<FieldInfo> fields)
         {
-            return new MessageInfo(SimpleName, Key, Manifest, fields, Protocols, AllowEmpty, InvalidFields, ConstructionPlan, IsGenericDefinition, DefinitionFullName, IsSealed, IsAbstract, IsValueType, ForeignAssemblyName, BaseTypeNames, InaccessibleReason, BackingFormatter, Formatters, WitnessBaseTypes, IsReplicatedDataWitness);
+            return new MessageInfo(SimpleName, Key, Manifest, fields, Protocols, AllowEmpty, InvalidFields, ConstructionPlan, IsGenericDefinition, DefinitionFullName, IsSealed, IsAbstract, IsValueType, ForeignAssemblyName, BaseTypeNames, InaccessibleReason, BackingFormatter, Formatters, WitnessBaseTypes, ReplicatedDataWitnessTypes);
         }
 
         public bool Equals(MessageInfo? other)
@@ -785,7 +785,7 @@ public sealed partial class AkkaSerializerGenerator
                 && ValueEquality.SequenceEquals(InvalidFields, other.InvalidFields)
                 && ValueEquality.SequenceEquals(BaseTypeNames, other.BaseTypeNames)
                 && ValueEquality.SequenceEquals(WitnessBaseTypes, other.WitnessBaseTypes)
-                && IsReplicatedDataWitness == other.IsReplicatedDataWitness
+                && ValueEquality.SequenceEquals(ReplicatedDataWitnessTypes, other.ReplicatedDataWitnessTypes)
                 && Equals(BackingFormatter, other.BackingFormatter)
                 && ValueEquality.SequenceEquals(Formatters, other.Formatters);
         }
@@ -812,7 +812,7 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, InvalidFields);
             hash = ValueEquality.Combine(hash, BaseTypeNames);
             hash = ValueEquality.Combine(hash, WitnessBaseTypes);
-            hash = ValueEquality.Combine(hash, IsReplicatedDataWitness);
+            hash = ValueEquality.Combine(hash, ReplicatedDataWitnessTypes);
             hash = ValueEquality.Combine(hash, BackingFormatter?.GetHashCode() ?? 0);
             hash = ValueEquality.Combine(hash, Formatters);
             return hash;

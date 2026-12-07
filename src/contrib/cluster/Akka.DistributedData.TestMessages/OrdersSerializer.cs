@@ -34,6 +34,19 @@ public readonly record struct OrderCount([property: AkkaField(1)] int Count) : I
     IReplicatedData IReplicatedData.Merge(IReplicatedData other) => Merge((OrderCount)other);
 }
 
+public abstract record OrderState : IOrdersProtocol, IReplicatedData<OrderState>
+{
+    public abstract OrderState Merge(OrderState other);
+
+    IReplicatedData IReplicatedData.Merge(IReplicatedData other) => Merge((OrderState)other);
+}
+
+[AkkaSerializable(Manifest = "orders-open-v1")]
+public sealed record OpenOrders([property: AkkaField(1)] int Count) : OrderState
+{
+    public override OrderState Merge(OrderState other) => new OpenOrders(System.Math.Max(Count, ((OpenOrders)other).Count));
+}
+
 [AkkaSerializer<IOrdersProtocol>("orders", Id)]
 public sealed partial class OrdersSerializer : AkkaSerializer
 {
