@@ -26,6 +26,14 @@ public sealed record Order(
 [AkkaSerializable(Manifest = "receipt-v1")]
 public readonly record struct Receipt([property: AkkaField(1)] int Id) : IOrdersProtocol;
 
+[AkkaSerializable(Manifest = "order-count-v1")]
+public readonly record struct OrderCount([property: AkkaField(1)] int Count) : IOrdersProtocol, IReplicatedData<OrderCount>
+{
+    public OrderCount Merge(OrderCount other) => new(System.Math.Max(Count, other.Count));
+
+    IReplicatedData IReplicatedData.Merge(IReplicatedData other) => Merge((OrderCount)other);
+}
+
 [AkkaSerializer<IOrdersProtocol>("orders", Id)]
 public sealed partial class OrdersSerializer : AkkaSerializer
 {

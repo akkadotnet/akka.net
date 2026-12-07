@@ -182,18 +182,24 @@ internal enum CrdtTypeKind
     Bytes = 27,
     Address = 28,
     UniqueAddress = 29,
+    ORDictionary = 30,
+    LWWDictionary = 31,
+    PNCounterDictionary = 32,
+    ORMultiValueDictionary = 33,
 }
 
-internal sealed record CrdtTypeWire(CrdtTypeKind Kind, int SerializerId = 0, string? Manifest = null, CrdtTypeWire? Element = null)
+internal sealed record CrdtTypeWire(CrdtTypeKind Kind, int SerializerId = 0, string? Manifest = null,
+    CrdtTypeWire? Element = null, CrdtTypeWire? Key = null)
 {
     // Writer-only information is cached with the descriptor and is outside wire equality.
     internal Type? DeclaredType { get; init; }
     internal AkkaSerializer? Serializer { get; init; }
 
     public bool Equals(CrdtTypeWire? other) => other is not null
-        && Kind == other.Kind && SerializerId == other.SerializerId && Manifest == other.Manifest && Element == other.Element;
+        && Kind == other.Kind && SerializerId == other.SerializerId && Manifest == other.Manifest
+        && Element == other.Element && Key == other.Key;
 
-    public override int GetHashCode() => (Kind, SerializerId, Manifest, Element).GetHashCode();
+    public override int GetHashCode() => (Kind, SerializerId, Manifest, Element, Key).GetHashCode();
 }
 
 internal sealed record CrdtElementsWire(CrdtTypeWire Type, CrdtElementWire[] Elements, Array? PrimitiveValues = null);

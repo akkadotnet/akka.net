@@ -87,7 +87,7 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
             RoundTrip(Orders, "c");
             RoundTrip(OrderMap, "h");
             RoundTrip(GSet<Order>.Empty.Add(order), "B");
-            RoundTrip(ORSet<IOrdersProtocol>.Empty.Add(node, order).Add(node, new Receipt(42)), "C");
+            RoundTrip(ORSet<IOrdersProtocol>.Empty.Add(node, order).Add(node, new Receipt(42)).Add(node, new OrderCount(3)), "C");
             RoundTrip(ORSet<IOrderEvent>.Empty.Add(node, order), "C");
             RoundTrip(ORSet<OrderEvent>.Empty.Add(node, order), "C");
             RoundTrip(new ORSetKey<IOrdersProtocol>("protocol"), "c");
@@ -104,6 +104,28 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
             RoundTrip(multi, "K");
             RoundTrip(multi.Delta, "Ko");
             RoundTrip(multi.ResetDelta().AddItem(node, order, new Receipt(43)).Delta, "Ko");
+
+            var customMap = ORDictionary<Guid, OrderCount>.Empty.SetItem(node, Guid.Empty, new OrderCount(3));
+            RoundTrip(customMap, "H");
+            RoundTrip(customMap.Delta!, "Ha");
+            RoundTrip(new ORDictionaryKey<Guid, OrderCount>("custom"), "h");
+
+            var nested = ORDictionary<string, ORDictionary<Guid, OrderCount>>.Empty;
+            RoundTrip(new ORDictionaryKey<string, ORDictionary<Guid, OrderCount>>("nested"), "h");
+            RoundTrip(nested, "H");
+            nested = nested.SetItem(node, "nested", customMap);
+            RoundTrip(nested, "H");
+            RoundTrip(nested.Delta!, "Ha");
+            RoundTrip(nested.ResetDelta().AddOrUpdate(node, "nested", customMap, valueDeltas: true,
+                current => current.SetItem(node, Guid.Empty, new OrderCount(4))).Delta!, "Hu");
+
+            RoundTrip(ORDictionary<string, ORDictionary<bool, GCounter>>.Empty
+                .SetItem(node, "nested", ORDictionary<bool, GCounter>.Empty.SetItem(node, true, GCounter.Empty.Increment(node, 2))), "H");
+            RoundTrip(ORDictionary<string, LWWDictionary<int, DateTime>>.Empty
+                .SetItem(node, "nested", LWWDictionary<int, DateTime>.Empty.SetItem(node, 1, DateTime.UnixEpoch)), "H");
+            RoundTrip(ORDictionary<string, PNCounterDictionary<long>>.Empty
+                .SetItem(node, "nested", PNCounterDictionary<long>.Empty.Increment(node, 1, 2)), "H");
+            RoundTrip(ORDictionary<string, ORMultiValueDictionary<Order, Receipt>>.Empty.SetItem(node, "nested", multi), "H");
         }
         finally
         {
@@ -233,7 +255,7 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
     [InlineData("manifest", "Unknown CRDT element manifest [missing-v1] for serializer ID [781].")]
     [InlineData("payload", "Decoded CRDT element does not match its descriptor [order-v1].")]
     [InlineData("shape", "CRDT element descriptor must be a leaf. Found [ORSet].")]
-    [InlineData("depth", "CRDT type descriptor exceeds maximum depth 2.")]
+    [InlineData("depth", "CRDT type descriptor exceeds maximum depth 3.")]
     public void Should_RejectInvalidWireInput_When_TheTypeDescriptorCannotBeUsed(string fault, string expected)
     {
         var type = new CrdtTypeWire(CrdtTypeKind.Generated, OrdersSerializer.Id, "order-v1");
@@ -265,7 +287,8 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
                 elements = elements with
                 {
                     Type = new CrdtTypeWire(CrdtTypeKind.ORSet,
-                        Element: new CrdtTypeWire(CrdtTypeKind.ORSet, Element: type))
+                        Element: new CrdtTypeWire(CrdtTypeKind.ORSet,
+                            Element: new CrdtTypeWire(CrdtTypeKind.ORSet, Element: type)))
                 };
                 break;
         }

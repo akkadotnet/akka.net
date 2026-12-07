@@ -19,7 +19,7 @@ namespace Akka.DistributedData.Serialization;
 
 internal sealed partial class ReplicatedDataMessagePackSerializer
 {
-    private readonly ConcurrentDictionary<Type, CrdtTypeWire> _leafTypes = new();
+    private readonly ConcurrentDictionary<Type, CrdtTypeWire?> _leafTypes = new();
     private readonly ConcurrentDictionary<Type, CrdtTypeWire> _setTypes = new();
     private readonly ConcurrentDictionary<(AkkaSerializer Serializer, Type Type), string> _valueManifests = new();
 
@@ -31,7 +31,8 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             : _setTypes.GetOrAdd(type, DescribeLeaf(leafType));
     }
 
-    private CrdtTypeWire DescribeLeaf(Type type) => _leafTypes.GetOrAdd(type, DescribeLeafUncached);
+    private CrdtTypeWire DescribeLeaf(Type type) => _leafTypes.GetOrAdd(type, DescribeLeafUncached)
+        ?? throw new SerializationException($"CRDT element type [{type}] requires an unambiguous generated V2 serializer.");
 
     private static readonly Dictionary<Type, CrdtTypeWire> BuiltInTypes = new()
     {
@@ -63,20 +64,29 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         [typeof(UniqueAddress)] = new(CrdtTypeKind.UniqueAddress),
     };
 
-    private CrdtTypeWire DescribeLeafUncached(Type type)
+    private CrdtTypeWire? DescribeLeafUncached(Type type)
     {
         if (BuiltInTypes.TryGetValue(type, out var builtIn))
             return builtIn;
 
-        if (DescribeGeneratedLeaf(type, FindBoundGeneratedSerializer(type)) is { } bound)
+        return DescribeGeneratedType(type, replicatedData: false);
+    }
+
+    private CrdtTypeWire? DescribeGeneratedType(Type type, bool replicatedData)
+    {
+        if (DescribeOwnedType(type, FindBoundGeneratedSerializer(type), replicatedData) is { } bound)
             return bound;
 
-        var owners = system.Serialization.RegisteredSerializers.OfType<AkkaSerializer>()
-            .Where(serializer => serializer.TryGetTypeManifest(type, out _)).Take(2).ToArray();
-        if (owners.Length == 1 && DescribeGeneratedLeaf(type, owners[0]) is { } owner)
-            return owner;
-
-        throw new SerializationException($"CRDT element type [{type}] requires an unambiguous generated V2 serializer.");
+        CrdtTypeWire? owner = null;
+        foreach (var serializer in system.Serialization.RegisteredSerializers.OfType<AkkaSerializer>())
+        {
+            if (DescribeOwnedType(type, serializer, replicatedData) is not { } candidate)
+                continue;
+            if (owner is not null)
+                return null;
+            owner = candidate;
+        }
+        return owner;
     }
 
     private AkkaSerializer? FindBoundGeneratedSerializer(Type type)
@@ -92,13 +102,18 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         }
     }
 
-    private static CrdtTypeWire? DescribeGeneratedLeaf(Type type, AkkaSerializer? serializer)
+    private static CrdtTypeWire? DescribeOwnedType(Type type, AkkaSerializer? serializer, bool replicatedData)
     {
-        if (serializer is null || !serializer.TryGetTypeManifest(type, out var manifest)
-            || !serializer.TryVisitType(manifest, LeafValidator.Instance, out _))
+        if (serializer is null || !serializer.TryGetTypeManifest(type, out var manifest))
             return null;
 
-        return new(CrdtTypeKind.Generated, serializer.Identifier, manifest) { DeclaredType = type, Serializer = serializer };
+        var valid = replicatedData
+            ? serializer is IReplicatedDataTypeWitness witness
+                && witness.TryVisitReplicatedDataType(manifest, ReplicatedDataTypeValidator.Instance, out _)
+            : serializer.TryVisitType(manifest, LeafValidator.Instance, out var isLeaf) && isLeaf;
+        return valid
+            ? new(CrdtTypeKind.Generated, serializer.Identifier, manifest) { DeclaredType = type, Serializer = serializer }
+            : null;
     }
 
     private AkkaSerializer ElementSerializer(CrdtTypeWire type)
@@ -155,21 +170,17 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
     {
         internal static readonly LeafValidator Instance = new();
 
-        public bool Visit<T>() where T : notnull
-        {
-            // Covariance checks reference types including interfaces without an instance.
-            // A default value supplies the corresponding check for a struct.
-            if (Array.Empty<T>() is IReplicatedData[] || default(T) is IReplicatedData)
-                throw new SerializationException("A generated CRDT element descriptor must name a leaf type.");
-            return true;
-        }
+        // Covariance checks reference types including interfaces without an instance.
+        // A default value supplies the corresponding check for a struct.
+        public bool Visit<T>() where T : notnull => Array.Empty<T>() is not IReplicatedData[] && default(T) is not IReplicatedData;
     }
 
     private sealed class GeneratedLeafVisitor<TResult>(ITypeVisitor<TResult> next) : ITypeVisitor<TResult>
     {
         public TResult Visit<T>() where T : notnull
         {
-            LeafValidator.Instance.Visit<T>();
+            if (!LeafValidator.Instance.Visit<T>())
+                throw new SerializationException("A generated CRDT element descriptor must name a leaf type.");
             return next.Visit<T>();
         }
     }
@@ -214,13 +225,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             {
                 object? value;
                 if (type.Kind == CrdtTypeKind.Generated)
-                {
-                    var count = reader.ReadArrayHeader();
-                    var manifest = count == 2 ? reader.ReadString() : type.Manifest;
-                    if (count is < 1 or > 2 || manifest is null)
-                        throw new SerializationException("Invalid inline CRDT element.");
-                    value = ElementSerializer(type).Deserialize(reader.ReadRaw(), manifest);
-                }
+                    value = ReadGeneratedElement(ref reader, type);
                 else
                     value = CrdtElementFormatter.ReadScalar(ref reader, type.Kind, system);
 
@@ -234,6 +239,15 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             return default!;
 
         throw new SerializationException($"Decoded CRDT element does not match its descriptor [{type.Manifest ?? type.Kind.ToString()}].");
+    }
+
+    private object ReadGeneratedElement(ref MessagePackReader reader, CrdtTypeWire type)
+    {
+        var count = reader.ReadArrayHeader();
+        var manifest = count == 2 ? reader.ReadString() : type.Manifest;
+        if (count is < 1 or > 2 || manifest is null)
+            throw new SerializationException("Invalid inline CRDT element.");
+        return (type.Serializer ?? ElementSerializer(type)).Deserialize(reader.ReadRaw(), manifest);
     }
 
     private (T[] Values, CrdtElementsWire Wire) EncodeElements<T>(IEnumerable<T> source, CrdtTypeWire type, ElementBuffer buffer)
