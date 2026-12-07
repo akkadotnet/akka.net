@@ -9,7 +9,6 @@ using System.Linq;
 using System.Runtime.Serialization;
 using Akka.Actor;
 using Akka.Cluster.Serialization;
-using Akka.Serialization.V2;
 using Akka.Util;
 using FluentAssertions;
 using MessagePack;
@@ -31,7 +30,7 @@ public sealed class GossipFormatterSpec
 
     // A large gossip with every collection filled in a random order, including two tombstone keys that
     // UniqueAddress ordering treats as equal (a null and a zero port, a null and an empty host).
-    private static Gossip Build(int seed, bool withTie = true)
+    private static Gossip Build(int seed)
     {
         var random = new Random(seed);
         List<T> Shuffle<T>(IEnumerable<T> items) => items.OrderBy(_ => random.Next()).ToList();
@@ -46,8 +45,8 @@ public sealed class GossipFormatterSpec
         var seen = Shuffle(ids.Take(9)).Select(Node).ToImmutableHashSet();
         var tombstones = Shuffle(Enumerable.Range(50, 8)).Aggregate(ImmutableDictionary<UniqueAddress, long>.Empty, (map, i) => map.Add(Node(i), i));
         // Ties: a null and a zero port, and a null and an empty host.
-        foreach (var address in Shuffle(withTie ? new[] { new Address("akka", "sys", "tie", null), new Address("akka", "sys", "tie", 0),
-                     new Address("akka", "sys", null, 1), new Address("akka", "sys", "", 1) } : []))
+        foreach (var address in Shuffle(new[] { new Address("akka", "sys", "tie", null), new Address("akka", "sys", "tie", 0),
+                     new Address("akka", "sys", null, 1), new Address("akka", "sys", "", 1) }))
             tombstones = tombstones.Add(new UniqueAddress(address, 7), 1);
         var clock = Shuffle(ids).Aggregate(VectorClock.Create(), (acc, i) =>
             Enumerable.Range(0, i + 1).Aggregate(acc, (inner, _) => inner.Increment(VectorClock.Node.FromHash(names[i]))));
@@ -90,18 +89,13 @@ public sealed class GossipFormatterSpec
 
     private static void WriteAddress(ref MessagePackWriter w, UniqueAddress address, bool extra)
     {
-        w.WriteMapHeader(extra ? 3 : 2);
-        w.Write(1);
-        w.WriteArrayHeader(4);
-        w.Write(address.Address.Protocol);
-        w.Write(address.Address.System);
+        w.WriteArrayHeader(extra ? 5 : 3);
         w.Write(address.Address.Host);
         w.Write(address.Address.Port!.Value);
-        w.Write(2);
         w.Write(address.Uid);
         if (extra)
         {
-            w.Write(9);
+            w.WriteNil(); // No override for the collection's scope.
             w.Write("future");
         }
     }
@@ -120,6 +114,9 @@ public sealed class GossipFormatterSpec
         {
             [1] = (ref MessagePackWriter w) =>
             {
+                w.WriteArrayHeader(3);
+                w.Write("akka");
+                w.Write("sys");
                 w.WriteArrayHeader(3);
                 WriteAddress(ref w, A0, extras);
                 WriteAddress(ref w, A1, extras);
@@ -185,8 +182,7 @@ public sealed class GossipFormatterSpec
             // Every table and index list ascends. This names a leak of hash order that equal bytes alone cannot show.
             AssertAscending(reference);
 
-            var plain = Write(Build(2, withTie: false)); // a null and a zero port collapse to one key on read
-            Write(Read(plain)).Should().Equal(plain);
+            Write(Read(reference)).Should().Equal(reference);
 
             // The culture checks only mean something where the runtime really has culture-sensitive string ordering.
             Assert.SkipWhen(!CulturesOrderStringsDifferently(), "Culture-sensitive string comparison is not available (invariant globalization or no ICU data).");
@@ -246,19 +242,18 @@ public sealed class GossipFormatterSpec
                 continue;
             }
 
+            if (key == 1)
+            {
+                addresses.AddRange(ScopedAddress.ReadUniqueAddresses(ref reader));
+                continue;
+            }
+
             var rows = new List<int[]>();
             var strings = new List<string>();
             for (var remaining = reader.ReadArrayHeader(); remaining > 0; remaining--)
             {
                 switch (key)
                 {
-                    case 1:
-                        reader.ReadMapHeader();
-                        reader.ReadInt32();
-                        var address = new AddressFormatter().Read(ref reader);
-                        reader.ReadInt32();
-                        addresses.Add(new UniqueAddress(address, reader.ReadInt64()));
-                        break;
                     case 2:
                     case 3:
                         strings.Add(reader.ReadString()!);
@@ -302,6 +297,28 @@ public sealed class GossipFormatterSpec
         addresses.Should().BeInAscendingOrder(Comparer<UniqueAddress>.Create((left, right) => left.CompareTo(right)), "address table");
     }
 
+    [Theory(DisplayName = "Should_RoundTripAddresses_When_GossipContainsMixedScopes")]
+    [InlineData("akka.tcp", "sys")]
+    [InlineData("akka", "another-system")]
+    public void Should_RoundTripAddresses_When_GossipContainsMixedScopes(string protocol, string system)
+    {
+        var other = new UniqueAddress(new Address(protocol, system, A0.Address.Host, A0.Address.Port), A0.Uid + 100);
+        var gossip = Logical();
+        var overview = gossip.Overview.Copy(seen: gossip.Overview.Seen.Add(other));
+        gossip = gossip.Copy(
+            members: gossip.Members.Add(Member.Create(other, 3, MemberStatus.Up, ImmutableHashSet<string>.Empty, AppVersion.Zero)),
+            overview: overview,
+            tombstones: gossip.Tombstones.Add(new UniqueAddress(other.Address, long.MinValue), 42));
+
+        var bytes = Write(gossip);
+        var restored = Read(bytes);
+        restored.Members.Select(member => member.UniqueAddress)
+            .Should().Equal(gossip.Members.Select(member => member.UniqueAddress));
+        restored.Overview.Seen.Should().BeEquivalentTo(gossip.Overview.Seen);
+        restored.Tombstones.Should().BeEquivalentTo(gossip.Tombstones);
+        Write(restored).Should().Equal(bytes);
+    }
+
     [Theory(DisplayName = "Should_ReadTheSameGossip_When_KeysArriveInThisOrder")]
     [InlineData(new[] { 4, 5, 6, 7, 8, 9, 1, 2, 3 })]
     [InlineData(new[] { 9, 8, 7, 6, 5, 4, 3, 2, 1 })]
@@ -336,11 +353,13 @@ public sealed class GossipFormatterSpec
         {
             w.WriteMapHeader(1);
             w.Write(1);
+            w.WriteArrayHeader(3);
+            w.Write("akka");
+            w.Write("sys");
             w.WriteArrayHeader(1);
-            w.WriteMapHeader(1);
+            w.WriteArrayHeader(2);
+            w.Write("h");
             w.Write(1);
-            w.WriteArrayHeader(4);
-            w.Write("akka"); w.Write("sys"); w.Write("h"); w.Write(1);
         }));
         // A member may name a version index other than 0 only when a version table exists.
         yield return Row("version index without a table", Payload([1, 2, 4], replaceKey: 4, replacement: (ref MessagePackWriter w) =>
@@ -361,7 +380,15 @@ public sealed class GossipFormatterSpec
     public void Should_ThrowWithoutAllocatingTheTable_When_AnArrayHeaderClaimsTwoBillionElements()
     {
         const int key = 1;
-        var payload = Craft((ref MessagePackWriter w) => { w.WriteMapHeader(1); w.Write(key); w.WriteArrayHeader(2_000_000_000); });
+        var payload = Craft((ref MessagePackWriter w) =>
+        {
+            w.WriteMapHeader(1);
+            w.Write(key);
+            w.WriteArrayHeader(3);
+            w.Write("akka");
+            w.Write("sys");
+            w.WriteArrayHeader(2_000_000_000);
+        });
         AssertThrows(payload, "warm up", strict: false);
 
         var before = GC.GetAllocatedBytesForCurrentThread();

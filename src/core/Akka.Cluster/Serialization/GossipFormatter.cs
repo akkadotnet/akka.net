@@ -4,7 +4,6 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Runtime.Serialization;
-using Akka.Actor;
 using Akka.Serialization;
 using Akka.Serialization.V2;
 using Akka.Util;
@@ -25,8 +24,6 @@ namespace Akka.Cluster.Serialization;
 /// </remarks>
 internal sealed class GossipFormatter : IAkkaMessagePackFormatter<Gossip>
 {
-    private static readonly UniqueAddressFormatter UniqueAddresses = new();
-
     public void Write(ref MessagePackWriter writer, Gossip gossip)
     {
         var members = gossip.Members;
@@ -79,9 +76,7 @@ internal sealed class GossipFormatter : IAkkaMessagePackFormatter<Gossip>
         writer.WriteMapHeader(count);
 
         writer.Write(1);
-        writer.WriteArrayHeader(addresses.Count);
-        foreach (var address in addresses)
-            UniqueAddresses.Write(ref writer, address);
+        ScopedAddress.WriteUniqueAddresses(ref writer, addresses);
 
         writer.Write(2);
         writer.WriteArrayHeader(roles.Length);
@@ -192,9 +187,7 @@ internal sealed class GossipFormatter : IAkkaMessagePackFormatter<Gossip>
             switch (key)
             {
                 case 1:
-                    state.Addresses = new UniqueAddress[reader.ReadArrayHeader()];
-                    for (var index = 0; index < state.Addresses.Length; index++)
-                        state.Addresses[index] = UniqueAddresses.Read(ref reader);
+                    state.Addresses = ScopedAddress.ReadUniqueAddresses(ref reader);
                     break;
                 case 2:
                     state.Roles = ReadStrings(ref reader);
@@ -313,22 +306,10 @@ internal sealed class GossipFormatter : IAkkaMessagePackFormatter<Gossip>
         while (low < high)
         {
             var middle = (low + high) >> 1;
-            if (Compare(addresses[middle], address) <= 0) low = middle + 1;
+            if (ScopedAddress.Compare(addresses[middle], address) <= 0) low = middle + 1;
             else high = middle;
         }
         addresses.Insert(low, address);
-    }
-
-    // A total order: UniqueAddress ordering treats a null and an empty host, and a null and a zero port, as equal.
-    // Equal addresses were already removed, so no two entries tie and the table never depends on hash order.
-    private static int Compare(UniqueAddress left, UniqueAddress right)
-    {
-        var result = left.CompareTo(right);
-        if (result != 0)
-            return result;
-        // The address ordering also treats a null and an empty host as equal; null sorts first, then a null port.
-        result = (left.Address.Host is null ? 0 : 1) - (right.Address.Host is null ? 0 : 1);
-        return result != 0 ? result : (left.Address.Port.HasValue ? 1 : 0) - (right.Address.Port.HasValue ? 1 : 0);
     }
 
     private static string[] SortedKeys(Dictionary<string, int> indexes)
