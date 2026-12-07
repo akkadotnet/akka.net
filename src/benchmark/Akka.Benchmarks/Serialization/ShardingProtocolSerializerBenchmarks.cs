@@ -11,8 +11,8 @@ using System.Text;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Benchmarks.Configurations;
-using Akka.Remote.Serialization;
 using Akka.Configuration;
+using Akka.Remote.Serialization;
 using Akka.Serialization;
 using BenchmarkDotNet.Attributes;
 

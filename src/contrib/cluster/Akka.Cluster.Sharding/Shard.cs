@@ -6,11 +6,11 @@
 //-----------------------------------------------------------------------
 
 #nullable enable
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
-using System;
 using Akka.Actor;
 using Akka.Annotations;
 using Akka.Cluster.Sharding.Internal;
@@ -19,8 +19,8 @@ using Akka.Coordination;
 using Akka.Event;
 using Akka.Pattern;
 using Akka.Serialization.V2;
-using Akka.Util.Internal;
 using Akka.Util;
+using Akka.Util.Internal;
 using Debug = System.Diagnostics.Debug;
 
 namespace Akka.Cluster.Sharding
