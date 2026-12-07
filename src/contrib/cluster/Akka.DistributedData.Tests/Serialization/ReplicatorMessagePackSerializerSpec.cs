@@ -19,6 +19,7 @@ using Akka.Serialization;
 using Akka.TestKit;
 using FluentAssertions;
 using Google.Protobuf;
+using VerifyTests;
 using Xunit;
 using UniqueAddress = Akka.Cluster.UniqueAddress;
 
@@ -51,6 +52,8 @@ public sealed class ReplicatorMessagePackSerializerSpec : V2PortSpec
     protected override SerializerV2 CreateV2(ExtendedActorSystem system) => new ReplicatorMessagePackSerializer(system);
     protected override IReadOnlyList<V2PortCase> Cases { get; }
     protected override bool UseCompactGoldenSnapshots => true;
+    protected override StringCompare LegacyCompactSnapshotComparer =>
+        ReplicatedDataMessagePackSerializerSpec.CompareLegacyGzipSnapshots;
 
     internal static IReadOnlyList<V2PortCase> Corpus(string systemName, IActorRefProvider provider)
     {
@@ -118,6 +121,7 @@ public sealed class ReplicatorMessagePackSerializerSpec : V2PortSpec
         var bytes = serializer.ToBinary(gossip);
         Assert.Equal(0x1f, bytes[0]);
         Assert.Equal(0x8b, bytes[1]);
+        Assert.Equal(0xff, bytes[9]);
         using var compressed = new MemoryStream(bytes);
         using var gzip = new GZipStream(compressed, CompressionMode.Decompress);
         using var payload = new MemoryStream();
