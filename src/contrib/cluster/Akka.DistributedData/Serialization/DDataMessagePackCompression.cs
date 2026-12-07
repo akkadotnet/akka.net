@@ -55,7 +55,7 @@ internal static class DDataMessagePackCompression
             return payload.WrittenCount;
         }
 
-        using var output = new BufferWriterStream(writer);
+        using var output = new BufferWriterStream(writer, normalizeGzipHeader: true);
         using (var gzip = new GZipStream(output, CompressionMode.Compress, leaveOpen: true))
             Write(gzip, payload.WrittenMemory);
         return output.WrittenCount;
@@ -132,7 +132,7 @@ internal static class DDataMessagePackCompression
             ? array
             : throw new InvalidOperationException("The pooled payload has no backing array.");
 
-    private sealed class BufferWriterStream(IBufferWriter<byte> writer) : Stream
+    private sealed class BufferWriterStream(IBufferWriter<byte> writer, bool normalizeGzipHeader = false) : Stream
     {
         public int WrittenCount { get; private set; }
 
@@ -153,7 +153,20 @@ internal static class DDataMessagePackCompression
 
         private void WriteToBuffer(ReadOnlySpan<byte> bytes)
         {
-            writer.Write(bytes);
+            // RFC 1952 puts the OS at byte 9. Write "unknown" so digests agree across platforms.
+            var osIndex = 9 - WrittenCount;
+            if (normalizeGzipHeader && (uint)osIndex < (uint)bytes.Length)
+            {
+                var destination = writer.GetSpan(bytes.Length);
+                bytes.CopyTo(destination);
+                destination[osIndex] = 0xff;
+                writer.Advance(bytes.Length);
+            }
+            else
+            {
+                writer.Write(bytes);
+            }
+
             WrittenCount = checked(WrittenCount + bytes.Length);
         }
     }

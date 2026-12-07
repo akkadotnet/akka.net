@@ -8,12 +8,15 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Cluster;
 using Akka.Configuration;
 using Akka.DistributedData.Serialization;
 using Akka.Serialization;
 using Akka.TestKit;
+using VerifyTests;
 using Xunit;
 
 namespace Akka.DistributedData.Tests.Serialization;
@@ -34,6 +37,17 @@ public sealed class ReplicatedDataMessagePackSerializerSpec : V2PortSpec
     protected override Serializer CreateLegacy(ExtendedActorSystem system) => new ReplicatedDataSerializer(system);
     protected override SerializerV2 CreateV2(ExtendedActorSystem system) => new ReplicatedDataMessagePackSerializer(system);
     protected override bool UseCompactGoldenSnapshots => true;
+    protected override StringCompare LegacyCompactSnapshotComparer => CompareLegacyGzipSnapshots;
+
+    internal static Task<CompareResult> CompareLegacyGzipSnapshots(string received, string verified,
+        IReadOnlyDictionary<string, object> context)
+    {
+        return Task.FromResult(new CompareResult(Normalize(received) == Normalize(verified)));
+
+        // Skip the first nine gzip bytes and replace only the two hex digits of the OS field.
+        static string Normalize(string snapshot) =>
+            Regex.Replace(snapshot, @"(?m)^([^|\r\n]+ \| [^|\r\n]+ \| 1F8B08[0-9A-F]{12})[0-9A-F]{2}", "${1}FF");
+    }
 
     protected override IReadOnlyList<V2PortCase> Cases => LegacyCases
         .Where(sample => sample.Message is not (GSet<object> or ORSet<object>)).ToArray();

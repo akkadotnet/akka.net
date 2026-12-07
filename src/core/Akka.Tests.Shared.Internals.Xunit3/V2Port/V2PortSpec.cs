@@ -21,6 +21,7 @@ using Akka.Actor.Setup;
 using Akka.Configuration;
 using Akka.Serialization;
 using FluentAssertions;
+using VerifyTests;
 using VerifyXunit;
 using Xunit;
 using Xunit.Sdk;
@@ -110,6 +111,9 @@ public abstract class V2PortSpec : AkkaSpec
     protected virtual IReadOnlyList<V2PortCase> LegacyCases => Cases;
 
     protected virtual bool UseCompactGoldenSnapshots => false;
+
+    /// <summary>Overrides comparison of compact legacy snapshots for platform-specific wire metadata.</summary>
+    protected virtual StringCompare? LegacyCompactSnapshotComparer => null;
 
     private ExtendedActorSystem Node => (ExtendedActorSystem)Sys;
 
@@ -281,9 +285,12 @@ public abstract class V2PortSpec : AkkaSpec
                     .Append(" | ").AppendLine(hex.Length == 0 ? "-" : hex);
             }
 
-            await Verifier.Verify(snapshot.ToString(), sourceFile: _sourceFile)
+            var verification = Verifier.Verify(snapshot.ToString(), sourceFile: _sourceFile)
                 .UseDirectory("Snapshots")
                 .UseFileName($"{SnapshotPrefix}.{kind}");
+            if (kind == "legacy" && LegacyCompactSnapshotComparer is { } comparer)
+                verification = verification.UseStringComparer(comparer, ["txt"]);
+            await verification;
             return;
         }
 
