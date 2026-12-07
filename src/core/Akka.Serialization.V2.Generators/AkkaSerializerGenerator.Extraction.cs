@@ -1479,7 +1479,9 @@ public sealed partial class AkkaSerializerGenerator
                 types.Add(implemented.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
 
         for (var baseType = symbol.BaseType; baseType != null; baseType = baseType.BaseType)
-            if (baseType.IsAbstract && compilation.IsSymbolAccessibleWithin(baseType, compilation.Assembly))
+            if (baseType.IsAbstract
+                && SymbolEqualityComparer.Default.Equals(baseType.ContainingAssembly, symbol.ContainingAssembly)
+                && compilation.IsSymbolAccessibleWithin(baseType, compilation.Assembly))
                 types.Add(baseType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
 
         return types.ToImmutable();

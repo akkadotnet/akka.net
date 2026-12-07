@@ -168,11 +168,6 @@ public sealed partial class GoldenSerializer
             manifest = "\0p";
             return true;
         }
-        if (type == typeof(global::System.ValueType))
-        {
-            manifest = "\0ux0X/vMshOqcPPtsf";
-            return true;
-        }
         manifest = string.Empty;
         return false;
     }
@@ -243,9 +238,6 @@ public sealed partial class GoldenSerializer
                 return true;
             case "\0p":
                 result = visitor.Visit<global::GoldenSample.IProtocol>();
-                return true;
-            case "\0ux0X/vMshOqcPPtsf":
-                result = visitor.Visit<global::System.ValueType>();
                 return true;
         }
         result = default!;
@@ -357,11 +349,6 @@ public sealed partial class GoldenSerializer
         if (matcher.Visit<global::GoldenSample.IProtocol>())
         {
             manifest = "\0p";
-            return true;
-        }
-        if (matcher.Visit<global::System.ValueType>())
-        {
-            manifest = "\0ux0X/vMshOqcPPtsf";
             return true;
         }
         manifest = string.Empty;
