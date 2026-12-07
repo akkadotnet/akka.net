@@ -176,8 +176,9 @@ also carries its concrete message manifest.
 A generated serializer can name its top-level message types, its protocol interface, accessible
 abstract bases of its messages, and interfaces declared alongside its messages. It can also name
 closed-set field types when it owns their cases. For example, `ORSet<IOrderEvent>` works when a single
-generated serializer owns `IOrderEvent` and every concrete event stored in the set. If multiple
-serializers name the same declared type, use a binding to select its owner. The protocol interface
+generated serializer owns `IOrderEvent` and every concrete event stored in the set. DistributedData
+prefers the configured serializer when it can name the declared type. Otherwise, exactly one
+registered generated serializer must name that type. The protocol interface
 token is stable across renames. Other base types have generated tokens that change when the fully
 qualified type name changes.
 

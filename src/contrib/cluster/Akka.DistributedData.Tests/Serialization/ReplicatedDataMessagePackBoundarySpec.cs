@@ -111,6 +111,38 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
         }
     }
 
+    [Fact(DisplayName = "Should_ResolveDeclaredMapElements_When_OnlyTheConcreteMessageHasABinding")]
+    public async Task Should_ResolveDeclaredMapElements_When_OnlyTheConcreteMessageHasABinding()
+    {
+        var config = ConfigurationFactory.ParseString("""
+            akka.actor.serialization-v2 = on
+            akka.actor.serialization-settings.allow-unregistered-types = false
+            """).WithFallback(DistributedData.DefaultConfig());
+        var setup = ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(config),
+            SerializationSetup.Create(system =>
+            {
+                var orders = OrdersSerializer.CreateSerializerDetails(system);
+                return ImmutableHashSet.Create(SerializerDetails.Create(orders.Alias, orders.Serializer, [typeof(Order)]));
+            }));
+        var actorSystem = ActorSystem.Create("ddata-type-witness", setup);
+        try
+        {
+            var serialization = actorSystem.Serialization;
+            Assert.Equal(OrdersSerializer.Id, serialization.FindSerializerFor(new Order(42)).Identifier);
+            Assert.Throws<SerializationException>(() => serialization.FindSerializerForType(typeof(OrderEvent)));
+
+            var map = ORDictionary<string, ORSet<OrderEvent>>.Empty;
+            var serializer = serialization.FindSerializerFor(map);
+            Assert.Equal(51, serializer.Identifier);
+            Assert.Equal(map, Assert.IsType<ORDictionary<string, ORSet<OrderEvent>>>(
+                serialization.Deserialize(serializer.ToBinary(map), 51, "H")));
+        }
+        finally
+        {
+            await actorSystem.Terminate().WaitAsync(TimeSpan.FromSeconds(10));
+        }
+    }
+
     [Theory(DisplayName = "Should_RejectInvalidWireInput_When_TheTypeDescriptorCannotBeUsed")]
     [InlineData("serializer", "Unknown CRDT element serializer ID [98765].")]
     [InlineData("manifest", "Unknown CRDT element manifest [missing-v1] for serializer ID [781].")]

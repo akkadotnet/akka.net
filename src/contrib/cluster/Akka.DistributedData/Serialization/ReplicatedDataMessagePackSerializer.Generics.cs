@@ -44,17 +44,37 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         if (type == typeof(Flag)) return new(CrdtTypeKind.Flag);
         if (type == typeof(VersionVector)) return new(CrdtTypeKind.VersionVector);
 
-        var owners = system.Serialization.RegisteredSerializers.OfType<AkkaSerializer>()
-            .Where(serializer => serializer.TryGetTypeManifest(type, out _)).ToArray();
-        var owner = owners.Length == 1 ? owners[0] : null;
-        if (owners.Length > 1 && system.Serialization.FindSerializerV2ForType(type) is AkkaSerializer bound && owners.Contains(bound))
-            owner = bound;
+        if (DescribeGeneratedLeaf(type, FindBoundGeneratedSerializer(type)) is { } bound)
+            return bound;
 
-        if (owner is not null && owner.TryGetTypeManifest(type, out var manifest)
-            && owner.TryVisitType(manifest, LeafValidator.Instance, out _))
-            return new(CrdtTypeKind.Generated, owner.Identifier, manifest) { DeclaredType = type, Serializer = owner };
+        var owners = system.Serialization.RegisteredSerializers.OfType<AkkaSerializer>()
+            .Where(serializer => serializer.TryGetTypeManifest(type, out _)).Take(2).ToArray();
+        if (owners.Length == 1 && DescribeGeneratedLeaf(type, owners[0]) is { } owner)
+            return owner;
 
         throw new SerializationException($"CRDT element type [{type}] requires an unambiguous generated V2 serializer.");
+    }
+
+    private AkkaSerializer? FindBoundGeneratedSerializer(Type type)
+    {
+        try
+        {
+            return system.Serialization.FindSerializerV2ForType(type) as AkkaSerializer;
+        }
+        catch (SerializationException)
+        {
+            // A declared base or interface can be a generated type witness without a binding.
+            return null;
+        }
+    }
+
+    private static CrdtTypeWire? DescribeGeneratedLeaf(Type type, AkkaSerializer? serializer)
+    {
+        if (serializer is null || !serializer.TryGetTypeManifest(type, out var manifest)
+            || !serializer.TryVisitType(manifest, LeafValidator.Instance, out _))
+            return null;
+
+        return new(CrdtTypeKind.Generated, serializer.Identifier, manifest) { DeclaredType = type, Serializer = serializer };
     }
 
     private AkkaSerializer ElementSerializer(CrdtTypeWire type)
