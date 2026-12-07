@@ -141,7 +141,7 @@ public sealed class ClusterShardingMessagePackSerializerSpec : V2PortSpec
             nestedError.Message.Should().Be(directError.Message);
         }
 
-        // Mixed-length IDs distinguish the original ordinal order from the standalone codec's encoded order.
+        // Mixed-length IDs exercise the scoped map's ordinal shard ID order.
         var singleRegion = new ClusterShardingStats(ImmutableDictionary<Address, ShardRegionStats>.Empty.Add(ShardingWireCases.Owner, first));
         var reader = new MessagePackReader(serializer.ToBinary(singleRegion));
         reader.ReadMapHeader().Should().Be(1);
@@ -195,8 +195,8 @@ public sealed class ClusterShardingMessagePackSerializerSpec : V2PortSpec
         }
     }
 
-    [Fact(DisplayName = "Should_WriteCanonicalBytes_When_CoordinatorStateInsertionOrderDiffers")]
-    public void Should_WriteCanonicalBytes_When_CoordinatorStateInsertionOrderDiffers()
+    [Fact(DisplayName = "Should_RoundTripCoordinatorState_When_CollectionEnumerationOrderDiffers")]
+    public void Should_RoundTripCoordinatorState_When_CollectionEnumerationOrderDiffers()
     {
         var node = (ExtendedActorSystem)Sys;
         var first = node.Provider.ResolveActorRef(ShardingWireCases.Path("first"));
@@ -227,11 +227,11 @@ public sealed class ClusterShardingMessagePackSerializerSpec : V2PortSpec
         Assert.Equal(forward.UnallocatedShards, reverse.UnallocatedShards.Reverse());
 
         var serializer = CreateV2(node);
-        var bytes = serializer.ToBinary(forward);
-        Assert.Equal(bytes, serializer.ToBinary(reverse));
-        var restored = serializer.FromBinary(bytes, "AA");
-        AssertDomainFields(forward, restored);
-        AssertDomainFields(reverse, restored);
+        var forwardBytes = serializer.ToBinary(forward);
+        var reverseBytes = serializer.ToBinary(reverse);
+        Assert.False(forwardBytes.SequenceEqual(reverseBytes));
+        AssertDomainFields(forward, serializer.FromBinary(forwardBytes, "AA"));
+        AssertDomainFields(reverse, serializer.FromBinary(reverseBytes, "AA"));
     }
 
     [Fact(DisplayName = "Should_MatchLegacyReferenceNormalization_When_RegisterHasNoSender")]

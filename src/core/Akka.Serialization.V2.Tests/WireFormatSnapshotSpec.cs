@@ -209,6 +209,10 @@ public sealed class WireFormatSnapshotSpec : IAsyncLifetime
 
         // --------------------------------------------------------------------------------------
         // Immutable/read-only collection shapes -- fixtures from ImmutableCollectionFieldSpec.
+        // ImmutableHashSet/ImmutableDictionary use SINGLE-element instances deliberately: multi-
+        // element hash/dictionary iteration order is not stable across runtimes, so multi-element
+        // instances of those two kinds are excluded from the byte-snapshot corpus (see
+        // WireSnapshots/README.md).
         // --------------------------------------------------------------------------------------
         "immutable-array-populated" => Case(_immutableSerializer, new ImmutableArrayMessage(
             ImmutableArray.Create(10, 20, 30))),

@@ -74,15 +74,6 @@ namespace Akka.Serialization.V2
         protected static void WriteDateTimeOffset(ref MessagePack.MessagePackWriter writer, System.DateTimeOffset value) { }
         protected static void WriteDecimal(ref MessagePack.MessagePackWriter writer, decimal value) { }
         protected static void WriteGuid(ref MessagePack.MessagePackWriter writer, System.Guid value) { }
-        protected sealed class CanonicalCollectionBuffer : System.IDisposable
-        {
-            public CanonicalCollectionBuffer(int count) { }
-            public void AddEntry([System.Runtime.CompilerServices.ScopedRef] ref MessagePack.MessagePackWriter writer) { }
-            public MessagePack.MessagePackWriter CreateWriter([System.Runtime.CompilerServices.ScopedRef] ref MessagePack.MessagePackWriter destination) { }
-            public void Dispose() { }
-            public void MarkKey([System.Runtime.CompilerServices.ScopedRef] ref MessagePack.MessagePackWriter writer) { }
-            public void WriteTo([System.Runtime.CompilerServices.ScopedRef] ref MessagePack.MessagePackWriter writer) { }
-        }
     }
     [System.AttributeUsage(System.AttributeTargets.Class, AllowMultiple=false, Inherited=false)]
     public sealed class AkkaSerializerAttribute<TProtocol> : System.Attribute
