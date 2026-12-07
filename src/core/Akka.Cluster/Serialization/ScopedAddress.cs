@@ -17,6 +17,8 @@ namespace Akka.Cluster.Serialization;
 /// </summary>
 internal readonly record struct ScopedAddress(string Protocol, string System)
 {
+    internal static readonly IComparer<Address> Ordering = Comparer<Address>.Create(Compare);
+
     internal static ScopedAddress WriteArrayHeader(ref MessagePackWriter writer, int count, Address? first) =>
         WriteHeader(ref writer, count, first, map: false);
 

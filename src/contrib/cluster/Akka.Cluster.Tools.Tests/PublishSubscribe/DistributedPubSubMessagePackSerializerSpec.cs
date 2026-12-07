@@ -6,6 +6,7 @@
 
 #nullable enable
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
 using Akka.Actor;
@@ -17,6 +18,7 @@ using Akka.Serialization;
 using Akka.TestKit;
 using FluentAssertions;
 using Xunit;
+using Status = Akka.Cluster.Tools.PublishSubscribe.Internal.Status;
 
 namespace Akka.Cluster.Tools.Tests.PublishSubscribe;
 
@@ -40,6 +42,34 @@ public sealed class DistributedPubSubMessagePackSerializerSpec : V2PortSpec
     protected override SerializerV2 CreateV2(ExtendedActorSystem system) => new DistributedPubSubMessagePackSerializer(system);
 
     protected override IReadOnlyList<V2PortCase> Cases { get; }
+
+    [Fact(DisplayName = "Should_WriteCanonicalAddressCollections_When_PubSubOwnersHaveMixedScopes")]
+    public void Should_WriteCanonicalAddressCollections_When_PubSubOwnersHaveMixedScopes()
+    {
+        var serializer = CreateV2((ExtendedActorSystem)Sys);
+        var first = new Address("akka", "pubsub", "node", 2552);
+        var second = new Address("akka", "remote", "node", 2552);
+        var third = new Address("akka.tcp", "pubsub", "node", 2552);
+        var versions = ImmutableSortedDictionary.Create<Address, long>(Address.Comparer)
+            .Add(first, 13).Add(second, 19).Add(third, 23);
+
+        var status = new Status(versions, true);
+        var statusBytes = serializer.ToBinary(status);
+        var restoredStatus = (Status)serializer.FromBinary(statusBytes, serializer.Manifest(status));
+        restoredStatus.Versions.Should().BeEquivalentTo(versions);
+        restoredStatus.IsReplyToStatus.Should().BeTrue();
+        var reversed = versions.WithComparers(Comparer<Address>.Create(static (left, right) => right.CompareTo(left)));
+        serializer.ToBinary(new Status(reversed, true)).Should().Equal(statusBytes);
+
+        var firstBucket = new Bucket(first, 13, ImmutableDictionary<string, ValueHolder>.Empty);
+        var secondBucket = new Bucket(second, 19, ImmutableDictionary<string, ValueHolder>.Empty);
+        var thirdBucket = new Bucket(third, 23, ImmutableDictionary<string, ValueHolder>.Empty);
+        var delta = new Delta(ImmutableList.Create(thirdBucket, secondBucket, firstBucket));
+        var deltaBytes = serializer.ToBinary(delta);
+        var restoredDelta = (Delta)serializer.FromBinary(deltaBytes, serializer.Manifest(delta));
+        restoredDelta.Buckets.Should().Equal(firstBucket, secondBucket, thirdBucket);
+        serializer.ToBinary(new Delta(ImmutableList.Create(secondBucket, firstBucket, thirdBucket))).Should().Equal(deltaBytes);
+    }
 
     [Fact(DisplayName = "Should_ReadBothFormats_When_GlobalToggleAndUserPinsDiffer")]
     public async Task Should_ReadBothFormats_When_GlobalToggleAndUserPinsDiffer()

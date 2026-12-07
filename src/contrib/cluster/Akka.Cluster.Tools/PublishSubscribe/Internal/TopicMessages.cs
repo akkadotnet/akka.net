@@ -63,25 +63,21 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// Versioned set of publish-subscribe registrations owned by one cluster member.
     /// </summary>
     [Serializable]
-    [AkkaSerializable]
     internal sealed class Bucket : IEquatable<Bucket>
     {
         /// <summary>
         /// Address of the member that owns this registry bucket.
         /// </summary>
-        [AkkaField(1)]
         public Address Owner { get; }
 
         /// <summary>
         /// Version of the owner's registry represented by this bucket.
         /// </summary>
-        [AkkaField(2)]
         public long Version { get; }
 
         /// <summary>
         /// Registered actor paths and their versioned actor references for this owner.
         /// </summary>
-        [AkkaField(3)]
         public IImmutableDictionary<string, ValueHolder> Content { get; }
 
         /// <summary>
@@ -262,6 +258,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
         }
     }
 
+#nullable enable
     /// <summary>
     /// Registry bucket updates replicated between distributed publish-subscribe mediators.
     /// </summary>
@@ -269,23 +266,31 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     [AkkaSerializable(Manifest = DistributedPubSubMessageSerializer.DeltaManifest)]
     internal sealed class Delta : IDistributedPubSubMessage, IEquatable<Delta>, IDeadLetterSuppression, IDistributedPubSubWireMessage
     {
+        private readonly IImmutableList<Bucket> _buckets;
+
         /// <summary>
         /// Buckets carrying the registry updates in this delta.
         /// </summary>
+        public IImmutableList<Bucket> Buckets => _buckets;
+
         [AkkaField(1)]
-        public IImmutableList<Bucket> Buckets { get; }
+        internal DeltaBuckets WireBuckets => DeltaBuckets.Create(Buckets);
+
+        internal Delta(DeltaBuckets wireBuckets) : this(wireBuckets.ToBuckets())
+        {
+        }
 
         /// <summary>
         /// Creates a delta with registry updates.
         /// </summary>
         /// <param name="buckets">Buckets to include; a null value is treated as an empty list.</param>
-        public Delta(IImmutableList<Bucket> buckets)
+        public Delta(IImmutableList<Bucket>? buckets)
         {
-            Buckets = buckets ?? ImmutableList<Bucket>.Empty;
+            _buckets = buckets ?? ImmutableList<Bucket>.Empty;
         }
 
         /// <inheritdoc/>
-        public bool Equals(Delta other)
+        public bool Equals(Delta? other)
         {
             if (ReferenceEquals(other, null)) return false;
             if (ReferenceEquals(other, this)) return true;
@@ -294,7 +299,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
         }
 
         /// <inheritdoc/>
-        public override bool Equals(object obj)
+        public override bool Equals(object? obj)
         {
             return Equals(obj as Delta);
         }
@@ -305,6 +310,8 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
             return Buckets != null ? Buckets.GetHashCode() : 0;
         }
     }
+
+#nullable restore
 
     // Only for testing purposes, to verify replication
     /// <summary>

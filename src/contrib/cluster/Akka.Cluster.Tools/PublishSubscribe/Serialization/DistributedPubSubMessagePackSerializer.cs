@@ -5,6 +5,9 @@
 //-----------------------------------------------------------------------
 
 #nullable enable
+using System.Collections.Immutable;
+using System.Linq;
+using System.Runtime.Serialization;
 using Akka.Actor;
 using Akka.Cluster.Serialization;
 using Akka.Cluster.Tools.PublishSubscribe.Internal;
@@ -27,11 +30,53 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Serialization
     /// its own attributes; a user payload is an envelope payload written by the payload's own serializer.
     /// </summary>
     [AkkaSerializer<IDistributedPubSubWireMessage>("akka-pubsub-v2", SerializerId)]
-    [AkkaSerializerFormatter<Address, ClusterAddressFormatter>]
+    [AkkaSerializerFormatter<IImmutableDictionary<Address, long>, ScopedAddressLongMapFormatter>]
+    [AkkaSerializerFormatter<ScopedAddresses, ScopedAddressesFormatter>]
     internal sealed partial class DistributedPubSubMessagePackSerializer : AkkaSerializer
     {
         internal const int SerializerId = 49;
 
         public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
     }
+
+    // The address table and the bucket bodies share indexes in canonical owner order.
+    [AkkaSerializable]
+    internal readonly record struct DeltaBuckets(
+        [property: AkkaField(1)] ScopedAddresses Owners,
+        [property: AkkaField(2)] BucketData[] Values)
+    {
+        internal static DeltaBuckets Create(IImmutableList<Bucket> buckets)
+        {
+            var owners = new Address[buckets.Count];
+            var values = new BucketData[buckets.Count];
+            var index = 0;
+            foreach (var bucket in buckets.OrderBy(bucket => bucket.Owner, ScopedAddress.Ordering))
+            {
+                owners[index] = bucket.Owner;
+                values[index] = new BucketData(bucket.Version, bucket.Content);
+                index++;
+            }
+
+            return new DeltaBuckets(new ScopedAddresses(owners), values);
+        }
+
+        internal IImmutableList<Bucket> ToBuckets()
+        {
+            var owners = Owners.Entries ?? [];
+            var values = Values ?? [];
+            if (owners.Length != values.Length)
+                throw new SerializationException("PubSub delta owners and bucket bodies must have equal counts.");
+
+            var buckets = ImmutableList.CreateBuilder<Bucket>();
+            for (var index = 0; index < owners.Length; index++)
+                buckets.Add(new Bucket(owners[index], values[index].Version, values[index].Content));
+
+            return buckets.ToImmutable();
+        }
+    }
+
+    [AkkaSerializable]
+    internal readonly record struct BucketData(
+        [property: AkkaField(1)] long Version,
+        [property: AkkaField(2)] IImmutableDictionary<string, ValueHolder> Content);
 }
