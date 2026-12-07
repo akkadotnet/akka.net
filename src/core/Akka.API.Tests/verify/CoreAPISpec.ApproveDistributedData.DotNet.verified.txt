@@ -1141,6 +1141,16 @@ namespace Akka.DistributedData.Internal
 }
 namespace Akka.DistributedData.Serialization
 {
+    public interface IReplicatedDataTypeVisitor<out TResult>
+    {
+        TResult Visit<T>()
+            where T : Akka.DistributedData.IReplicatedData<T>;
+    }
+    public interface IReplicatedDataTypeWitness
+    {
+        bool MatchesReplicatedDataType(Akka.DistributedData.Serialization.IReplicatedDataTypeVisitor<bool> matcher);
+        bool TryVisitReplicatedDataType<TResult>(string manifest, Akka.DistributedData.Serialization.IReplicatedDataTypeVisitor<TResult> visitor, out TResult result);
+    }
     public sealed class ReplicatedDataSerializer : Akka.Serialization.SerializerWithStringManifest
     {
         public ReplicatedDataSerializer(Akka.Actor.ExtendedActorSystem system) { }
