@@ -59,6 +59,11 @@ public sealed partial class OrdersFormatterSerializer
             manifest = "money";
             return true;
         }
+        if (type == typeof(global::FormatterBackedSample.IOrderProtocol))
+        {
+            manifest = "\0p";
+            return true;
+        }
         manifest = string.Empty;
         return false;
     }
@@ -79,8 +84,42 @@ public sealed partial class OrdersFormatterSerializer
             case "money":
                 result = visitor.Visit<global::FormatterBackedSample.Money>();
                 return true;
+            case "\0p":
+                result = visitor.Visit<global::FormatterBackedSample.IOrderProtocol>();
+                return true;
         }
         result = default!;
+        return false;
+    }
+
+    public override bool TryMatchTypeManifest(global::Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest)
+    {
+        if (matcher.Visit<global::FormatterBackedSample.Order>())
+        {
+            manifest = "order-v1";
+            return true;
+        }
+        if (matcher.Visit<global::FormatterBackedSample.Clash>())
+        {
+            manifest = "money-clash";
+            return true;
+        }
+        if (matcher.Visit<global::FormatterBackedSample.Ping>())
+        {
+            manifest = "ping-v1";
+            return true;
+        }
+        if (matcher.Visit<global::FormatterBackedSample.Money>())
+        {
+            manifest = "money";
+            return true;
+        }
+        if (matcher.Visit<global::FormatterBackedSample.IOrderProtocol>())
+        {
+            manifest = "\0p";
+            return true;
+        }
+        manifest = string.Empty;
         return false;
     }
 

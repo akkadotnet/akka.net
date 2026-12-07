@@ -62,12 +62,17 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
                 valueDeltas: true, existing => existing.Add(node, new Order(43))).Delta!;
             var combined = new ORDictionary<string, ORSet<Order>>.DeltaGroup([map.Delta!, updateMapEntry, removeMapKey]);
 
-            AssertWitness(RoundTrip(set, "C"), "order-v1", 1);
-            AssertWitness(RoundTrip(ORSet<Order>.Empty, "C"), "order-v1", 1);
-            AssertWitness(RoundTrip(ORSet<Receipt>.Empty.Add(node, new Receipt(42)), "C"), "receipt-v1", 1);
-            AssertWitness(RoundTrip(register, "E"), "order-v1", 1);
-            AssertWitness(RoundTrip(new LWWRegister<Order?>(node, null, 17), "E"), "order-v1", 1);
-            AssertWitness(RoundTrip(add, "Ca"), "order-v1", 1, 1);
+            AssertWitness(RoundTrip(set, "C"), "order-v1", "C");
+            AssertWitness(RoundTrip(ORSet<Order>.Empty, "C"), "order-v1", "C");
+            AssertWitness(RoundTrip(ORSet<Receipt>.Empty.Add(node, new Receipt(42)), "C"), "receipt-v1", "C");
+            var registerBytes = RoundTrip(register, "E");
+            AssertWitness(registerBytes, "order-v1", "E");
+            var inline = ReadField(registerBytes, 2);
+            Assert.Equal(1, inline.ReadArrayHeader());
+            Assert.Equal(MessagePackType.Map, inline.NextMessagePackType);
+            Assert.Equal(Sys.Serialization.FindSerializerFor(order).ToBinary(order), inline.ReadRaw().ToArray());
+            AssertWitness(RoundTrip(new LWWRegister<Order?>(node, null, 17), "E"), "order-v1", "E");
+            AssertWitness(RoundTrip(add, "Ca"), "order-v1", "Ca");
             RoundTrip(remove, "Cr");
             RoundTrip(full, "Cf");
             RoundTrip(add.Merge(remove).Merge(full), "Cg");
@@ -88,6 +93,10 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
             RoundTrip(new ORSetKey<IOrdersProtocol>("protocol"), "c");
             RoundTrip(new LWWRegister<OrderEvent>(node, order, 17), "E");
             RoundTrip(ORDictionary<string, ORSet<OrderEvent>>.Empty, "H");
+            var largeMap = emptyMap;
+            for (var index = 0; index < 32; index++)
+                largeMap = largeMap.SetItem(node, $"key-{index}", set.Add(node, new Order(index)));
+            RoundTrip(largeMap, "H");
             RoundTrip(ORSet<ulong>.Empty.Add(node, ulong.MaxValue), "C");
             RoundTrip(ORSet<string>.Empty.Add(node, "shard-1"), "C");
 
@@ -227,7 +236,7 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
         Assert.IsType(original.GetType(), restored);
         Assert.Equal(original, restored);
 
-        if (manifest is "C" or "H" or "I" or "J" or "K")
+        if (bytes is [0x1f, 0x8b, ..])
         {
             using var frame = new GZipStream(new MemoryStream(bytes), CompressionMode.Decompress);
             using var raw = new MemoryStream();
@@ -241,12 +250,12 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
         return bytes;
     }
 
-    private static void AssertWitness(byte[] bytes, string manifest, params int[] path)
+    private static void AssertWitness(byte[] bytes, string typeManifest, string crdtManifest)
     {
-        var reader = ReadField(bytes, path);
-        if (reader.NextMessagePackType == MessagePackType.Array && reader.NextCode == MessagePackCode.MinFixArray + 2)
-            Assert.Equal(2, reader.ReadArrayHeader()); // Element descriptor followed by the element array.
-        AssertWitness(ref reader, manifest);
+        var reader = crdtManifest is "E" or "Ca" ? ReadField(bytes, 1) : new MessagePackReader(bytes);
+        if (crdtManifest is "C" or "Ca")
+            Assert.Equal(5, reader.ReadArrayHeader()); // Descriptor, node table, vector, elements and dots.
+        AssertWitness(ref reader, typeManifest);
     }
 
     private static void AssertMapWitness(byte[] bytes)

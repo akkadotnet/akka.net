@@ -37,6 +37,11 @@ internal sealed partial class MiniSerializer
             manifest = "mini-v1";
             return true;
         }
+        if (type == typeof(global::GoldenSample.IMiniProtocol))
+        {
+            manifest = "\0p";
+            return true;
+        }
         manifest = string.Empty;
         return false;
     }
@@ -48,8 +53,27 @@ internal sealed partial class MiniSerializer
             case "mini-v1":
                 result = visitor.Visit<global::GoldenSample.MiniMessage>();
                 return true;
+            case "\0p":
+                result = visitor.Visit<global::GoldenSample.IMiniProtocol>();
+                return true;
         }
         result = default!;
+        return false;
+    }
+
+    public override bool TryMatchTypeManifest(global::Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest)
+    {
+        if (matcher.Visit<global::GoldenSample.MiniMessage>())
+        {
+            manifest = "mini-v1";
+            return true;
+        }
+        if (matcher.Visit<global::GoldenSample.IMiniProtocol>())
+        {
+            manifest = "\0p";
+            return true;
+        }
+        manifest = string.Empty;
         return false;
     }
 

@@ -37,6 +37,11 @@ public sealed partial class EnvelopeSerializer
             manifest = "envelope-v1";
             return true;
         }
+        if (type == typeof(global::MarkedUnionGolden.AssemblyB.IEnvelopeProtocol))
+        {
+            manifest = "\0p";
+            return true;
+        }
         manifest = string.Empty;
         return false;
     }
@@ -48,8 +53,27 @@ public sealed partial class EnvelopeSerializer
             case "envelope-v1":
                 result = visitor.Visit<global::MarkedUnionGolden.AssemblyB.Envelope>();
                 return true;
+            case "\0p":
+                result = visitor.Visit<global::MarkedUnionGolden.AssemblyB.IEnvelopeProtocol>();
+                return true;
         }
         result = default!;
+        return false;
+    }
+
+    public override bool TryMatchTypeManifest(global::Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest)
+    {
+        if (matcher.Visit<global::MarkedUnionGolden.AssemblyB.Envelope>())
+        {
+            manifest = "envelope-v1";
+            return true;
+        }
+        if (matcher.Visit<global::MarkedUnionGolden.AssemblyB.IEnvelopeProtocol>())
+        {
+            manifest = "\0p";
+            return true;
+        }
+        manifest = string.Empty;
         return false;
     }
 

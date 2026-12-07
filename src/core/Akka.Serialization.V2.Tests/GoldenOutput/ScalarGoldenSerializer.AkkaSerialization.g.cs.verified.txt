@@ -49,6 +49,11 @@ public sealed partial class ScalarGoldenSerializer
             manifest = "positions-v1";
             return true;
         }
+        if (type == typeof(global::ScalarGolden.IProtocol))
+        {
+            manifest = "\0p";
+            return true;
+        }
         manifest = string.Empty;
         return false;
     }
@@ -66,8 +71,37 @@ public sealed partial class ScalarGoldenSerializer
             case "positions-v1":
                 result = visitor.Visit<global::ScalarGolden.Positions>();
                 return true;
+            case "\0p":
+                result = visitor.Visit<global::ScalarGolden.IProtocol>();
+                return true;
         }
         result = default!;
+        return false;
+    }
+
+    public override bool TryMatchTypeManifest(global::Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest)
+    {
+        if (matcher.Visit<global::ScalarGolden.Required>())
+        {
+            manifest = "required-v1";
+            return true;
+        }
+        if (matcher.Visit<global::ScalarGolden.Optional>())
+        {
+            manifest = "optional-v1";
+            return true;
+        }
+        if (matcher.Visit<global::ScalarGolden.Positions>())
+        {
+            manifest = "positions-v1";
+            return true;
+        }
+        if (matcher.Visit<global::ScalarGolden.IProtocol>())
+        {
+            manifest = "\0p";
+            return true;
+        }
+        manifest = string.Empty;
         return false;
     }
 

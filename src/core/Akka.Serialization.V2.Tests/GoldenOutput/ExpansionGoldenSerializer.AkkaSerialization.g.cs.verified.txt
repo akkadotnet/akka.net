@@ -78,6 +78,11 @@ public sealed partial class ExpansionGoldenSerializer
             manifest = "pair/notice-v1/env-cassette-v1";
             return true;
         }
+        if (type == typeof(global::ExpansionGolden.IComms))
+        {
+            manifest = "\0p";
+            return true;
+        }
         manifest = string.Empty;
         return false;
     }
@@ -107,8 +112,57 @@ public sealed partial class ExpansionGoldenSerializer
             case "pair/notice-v1/env-cassette-v1":
                 result = visitor.Visit<global::ExpansionGolden.Pair<global::ExpansionGolden.Notice, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>>>();
                 return true;
+            case "\0p":
+                result = visitor.Visit<global::ExpansionGolden.IComms>();
+                return true;
         }
         result = default!;
+        return false;
+    }
+
+    public override bool TryMatchTypeManifest(global::Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest)
+    {
+        if (matcher.Visit<global::ExpansionGolden.Cassette>())
+        {
+            manifest = "cassette-v1";
+            return true;
+        }
+        if (matcher.Visit<global::ExpansionGolden.Notice>())
+        {
+            manifest = "notice-v1";
+            return true;
+        }
+        if (matcher.Visit<global::ExpansionGolden.Envelope<global::ExpansionGolden.IComms>>())
+        {
+            manifest = "env-any";
+            return true;
+        }
+        if (matcher.Visit<global::ExpansionGolden.Envelope<global::ExpansionGolden.Notice>>())
+        {
+            manifest = "env/notice-v1";
+            return true;
+        }
+        if (matcher.Visit<global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>>())
+        {
+            manifest = "env-cassette-v1";
+            return true;
+        }
+        if (matcher.Visit<global::ExpansionGolden.Pair<global::ExpansionGolden.Cassette, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>>>())
+        {
+            manifest = "pair/cassette-v1/env-cassette-v1";
+            return true;
+        }
+        if (matcher.Visit<global::ExpansionGolden.Pair<global::ExpansionGolden.Notice, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>>>())
+        {
+            manifest = "pair/notice-v1/env-cassette-v1";
+            return true;
+        }
+        if (matcher.Visit<global::ExpansionGolden.IComms>())
+        {
+            manifest = "\0p";
+            return true;
+        }
+        manifest = string.Empty;
         return false;
     }
 

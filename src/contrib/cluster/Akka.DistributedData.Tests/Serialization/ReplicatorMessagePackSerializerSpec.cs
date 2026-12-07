@@ -128,6 +128,18 @@ public sealed class ReplicatorMessagePackSerializerSpec : V2PortSpec
         var segmented = new ReadOnlySequence<byte>(first, 0, last, last.Memory.Length);
         serializer.Deserialize(segmented, new ReadOnlySequence<byte>("N"u8.ToArray())).Should().BeEquivalentTo(gossip,
             options => options.RespectingRuntimeTypes().ComparingByMembers<Gossip>());
+
+        if (!large)
+        {
+            foreach (var sendBack in new[] { false, true })
+            {
+                var empty = new Gossip(ImmutableDictionary<string, DataEnvelope>.Empty, sendBack);
+                var compact = serializer.ToBinary(empty);
+                Assert.Equal(sendBack ? 1 : 0, compact.Length);
+                Assert.Equal(empty, serializer.Deserialize(new ReadOnlySequence<byte>(compact),
+                    new ReadOnlySequence<byte>("N"u8.ToArray())));
+            }
+        }
     }
 
     [Fact(DisplayName = "Should_PreserveDeltaMetadata_When_ReadingSegmentedV2Bytes")]

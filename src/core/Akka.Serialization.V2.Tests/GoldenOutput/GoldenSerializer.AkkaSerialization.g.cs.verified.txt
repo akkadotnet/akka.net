@@ -163,6 +163,16 @@ public sealed partial class GoldenSerializer
             manifest = "pair-int-string-v1";
             return true;
         }
+        if (type == typeof(global::GoldenSample.IProtocol))
+        {
+            manifest = "\0p";
+            return true;
+        }
+        if (type == typeof(global::System.ValueType))
+        {
+            manifest = "\0ux0X/vMshOqcPPtsf";
+            return true;
+        }
         manifest = string.Empty;
         return false;
     }
@@ -231,8 +241,130 @@ public sealed partial class GoldenSerializer
             case "pair-int-string-v1":
                 result = visitor.Visit<global::GoldenSample.Pair<int, string>>();
                 return true;
+            case "\0p":
+                result = visitor.Visit<global::GoldenSample.IProtocol>();
+                return true;
+            case "\0ux0X/vMshOqcPPtsf":
+                result = visitor.Visit<global::System.ValueType>();
+                return true;
         }
         result = default!;
+        return false;
+    }
+
+    public override bool TryMatchTypeManifest(global::Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest)
+    {
+        if (matcher.Visit<global::GoldenSample.BoxHolderMessage>())
+        {
+            manifest = "box-holder-v1";
+            return true;
+        }
+        if (matcher.Visit<global::GoldenSample.NullableStructArgsMessage>())
+        {
+            manifest = "nullable-struct-args-v1";
+            return true;
+        }
+        if (matcher.Visit<global::GoldenSample.NullableArgsMessage>())
+        {
+            manifest = "nullable-args-v1";
+            return true;
+        }
+        if (matcher.Visit<global::GoldenSample.ScalarMessage>())
+        {
+            manifest = "scalars-v1";
+            return true;
+        }
+        if (matcher.Visit<global::GoldenSample.CollectionMessage>())
+        {
+            manifest = "collections-v1";
+            return true;
+        }
+        if (matcher.Visit<global::GoldenSample.UnionMessage>())
+        {
+            manifest = "union-v1";
+            return true;
+        }
+        if (matcher.Visit<global::GoldenSample.EnvelopeMessage>())
+        {
+            manifest = "envelope-v1";
+            return true;
+        }
+        if (matcher.Visit<global::GoldenSample.EnvelopeListMessage>())
+        {
+            manifest = "envelope-list-v1";
+            return true;
+        }
+        if (matcher.Visit<global::GoldenSample.HybridMessage>())
+        {
+            manifest = "hybrid-v1";
+            return true;
+        }
+        if (matcher.Visit<global::GoldenSample.NestedMessage>())
+        {
+            manifest = "nested-v1";
+            return true;
+        }
+        if (matcher.Visit<global::GoldenSample.Ping>())
+        {
+            manifest = "ping-v1";
+            return true;
+        }
+        if (matcher.Visit<global::GoldenSample.StructMessage>())
+        {
+            manifest = "struct-msg-v1";
+            return true;
+        }
+        if (matcher.Visit<global::GoldenSample.EscapedManifestMessage>())
+        {
+            manifest = "esc-\"quote\"-\\-v1";
+            return true;
+        }
+        if (matcher.Visit<global::GoldenSample.Wrapper<int>>())
+        {
+            manifest = "wrapper-int-v1";
+            return true;
+        }
+        if (matcher.Visit<global::GoldenSample.Box<int>>())
+        {
+            manifest = "box-int-v1";
+            return true;
+        }
+        if (matcher.Visit<global::GoldenSample.Box<string>>())
+        {
+            manifest = "box-string-v1";
+            return true;
+        }
+        if (matcher.Visit<global::GoldenSample.GStruct<string>>())
+        {
+            manifest = "gstruct-string-v1";
+            return true;
+        }
+        if (matcher.Visit<global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint>>())
+        {
+            manifest = "wrapper-geo-v1";
+            return true;
+        }
+        if (matcher.Visit<global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>>>())
+        {
+            manifest = "wrapper-pair-v1";
+            return true;
+        }
+        if (matcher.Visit<global::GoldenSample.Pair<int, string>>())
+        {
+            manifest = "pair-int-string-v1";
+            return true;
+        }
+        if (matcher.Visit<global::GoldenSample.IProtocol>())
+        {
+            manifest = "\0p";
+            return true;
+        }
+        if (matcher.Visit<global::System.ValueType>())
+        {
+            manifest = "\0ux0X/vMshOqcPPtsf";
+            return true;
+        }
+        manifest = string.Empty;
         return false;
     }
 

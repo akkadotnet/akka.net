@@ -4,6 +4,7 @@
 
 #nullable enable
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Collections.Immutable;
@@ -85,7 +86,7 @@ public sealed class LmdbLegacySerializationSpec
                 Encoding.UTF8.GetString(record.AsSpan(10, manifestLength)));
             var payload = record[(10 + manifestLength)..];
             Assert.Equal(expectedPayload, payload);
-            Assert.Equal(51, ReadDataSerializerId(payload, useConfiguredSerializer));
+            AssertRegisterSerializerIds(payload, useConfiguredSerializer);
 
             await WithStore(false, (kit, _, loaded) =>
             {
@@ -235,17 +236,35 @@ public sealed class LmdbLegacySerializationSpec
         return config;
     }
 
-    private static int ReadDataSerializerId(ReadOnlyMemory<byte> payload, bool useConfiguredSerializer)
+    private static void AssertRegisterSerializerIds(ReadOnlyMemory<byte> payload, bool useConfiguredSerializer)
     {
+        ReadOnlyMemory<byte> register;
         if (useConfiguredSerializer)
-            return EnvelopeProto.Parser.ParseFrom(payload.Span).Data.SerializerId;
+        {
+            var data = EnvelopeProto.Parser.ParseFrom(payload.Span).Data;
+            Assert.Equal(51, data.SerializerId);
+            register = data.EnclosedMessage.Memory;
+        }
+        else
+        {
+            var reader = new MessagePackReader(payload);
+            Assert.Equal(2, reader.ReadMapHeader());
+            Assert.Equal(1, reader.ReadInt32()); // Envelope data.
+            Assert.Equal(3, reader.ReadMapHeader());
+            Assert.Equal(1, reader.ReadInt32()); // Payload serializer ID.
+            Assert.Equal(51, reader.ReadInt32());
+            Assert.Equal(2, reader.ReadInt32()); // Payload manifest.
+            Assert.Equal("E", reader.ReadString());
+            Assert.Equal(3, reader.ReadInt32()); // Payload bytes.
+            register = reader.ReadBytes()!.Value.ToArray();
+        }
 
-        var reader = new MessagePackReader(payload);
-        Assert.Equal(2, reader.ReadMapHeader());
-        Assert.Equal(1, reader.ReadInt32()); // Envelope data
-        Assert.Equal(3, reader.ReadMapHeader());
-        Assert.Equal(1, reader.ReadInt32()); // Payload serializer ID
-        return reader.ReadInt32();
+        var registerReader = new MessagePackReader(register);
+        Assert.Equal(4, registerReader.ReadMapHeader());
+        Assert.Equal(1, registerReader.ReadInt32()); // Register element descriptor.
+        Assert.Equal(3, registerReader.ReadArrayHeader());
+        Assert.Equal((int)CrdtTypeKind.Generated, registerReader.ReadInt32());
+        Assert.Equal(49, registerReader.ReadInt32());
     }
 
     private static async Task Store(ActorTestKit kit, IActorRef store, string key, DurableDataEnvelope data)

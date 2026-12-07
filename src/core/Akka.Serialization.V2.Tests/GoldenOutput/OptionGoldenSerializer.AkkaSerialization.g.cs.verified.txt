@@ -43,6 +43,11 @@ public sealed partial class OptionGoldenSerializer
             manifest = "parent-v1";
             return true;
         }
+        if (type == typeof(global::OptionGolden.IProtocol))
+        {
+            manifest = "\0p";
+            return true;
+        }
         manifest = string.Empty;
         return false;
     }
@@ -57,8 +62,32 @@ public sealed partial class OptionGoldenSerializer
             case "parent-v1":
                 result = visitor.Visit<global::OptionGolden.Parent>();
                 return true;
+            case "\0p":
+                result = visitor.Visit<global::OptionGolden.IProtocol>();
+                return true;
         }
         result = default!;
+        return false;
+    }
+
+    public override bool TryMatchTypeManifest(global::Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest)
+    {
+        if (matcher.Visit<global::OptionGolden.Child>())
+        {
+            manifest = "child-v1";
+            return true;
+        }
+        if (matcher.Visit<global::OptionGolden.Parent>())
+        {
+            manifest = "parent-v1";
+            return true;
+        }
+        if (matcher.Visit<global::OptionGolden.IProtocol>())
+        {
+            manifest = "\0p";
+            return true;
+        }
+        manifest = string.Empty;
         return false;
     }
 

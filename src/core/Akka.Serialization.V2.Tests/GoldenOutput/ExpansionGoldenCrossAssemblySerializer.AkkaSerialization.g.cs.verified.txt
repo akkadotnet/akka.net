@@ -44,6 +44,11 @@ public sealed partial class ExpansionGoldenCrossAssemblySerializer
             manifest = "audit-v1";
             return true;
         }
+        if (type == typeof(global::ExpansionGoldenCrossAssembly.AssemblyB.IComms))
+        {
+            manifest = "\0p";
+            return true;
+        }
         manifest = string.Empty;
         return false;
     }
@@ -58,8 +63,32 @@ public sealed partial class ExpansionGoldenCrossAssemblySerializer
             case "audit-v1":
                 result = visitor.Visit<global::ExpansionGoldenCrossAssembly.AssemblyA.AuditStamp>();
                 return true;
+            case "\0p":
+                result = visitor.Visit<global::ExpansionGoldenCrossAssembly.AssemblyB.IComms>();
+                return true;
         }
         result = default!;
+        return false;
+    }
+
+    public override bool TryMatchTypeManifest(global::Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest)
+    {
+        if (matcher.Visit<global::ExpansionGoldenCrossAssembly.AssemblyB.Ping>())
+        {
+            manifest = "ping-v1";
+            return true;
+        }
+        if (matcher.Visit<global::ExpansionGoldenCrossAssembly.AssemblyA.AuditStamp>())
+        {
+            manifest = "audit-v1";
+            return true;
+        }
+        if (matcher.Visit<global::ExpansionGoldenCrossAssembly.AssemblyB.IComms>())
+        {
+            manifest = "\0p";
+            return true;
+        }
+        manifest = string.Empty;
         return false;
     }
 

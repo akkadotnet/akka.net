@@ -24,6 +24,8 @@ internal static class CrdtTypeWitnessScenarios
         Console.WriteLine("[built-in-codecs] serializer 51 ORSet<reference type> OK");
         RoundTrip(system, ORSet<CanaryValue>.Empty.Add(node, new CanaryValue(42)));
         Console.WriteLine("[built-in-codecs] serializer 51 ORSet<value type> OK");
+        RoundTrip(system, ORSet<ICrdtCanaryMessage>.Empty.Add(node, new CanaryReference(43)).Add(node, new CanaryValue(44)));
+        Console.WriteLine("[built-in-codecs] serializer 51 ORSet<protocol type> OK");
     }
 
     private static void RoundTrip<T>(ActorSystem system, ORSet<T> value) where T : notnull

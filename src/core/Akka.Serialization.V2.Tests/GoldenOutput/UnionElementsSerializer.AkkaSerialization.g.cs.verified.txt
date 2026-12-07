@@ -37,6 +37,11 @@ public sealed partial class UnionElementsSerializer
             manifest = "elements-v1";
             return true;
         }
+        if (type == typeof(global::UnionElementsGolden.IProtocol))
+        {
+            manifest = "\0p";
+            return true;
+        }
         manifest = string.Empty;
         return false;
     }
@@ -48,8 +53,27 @@ public sealed partial class UnionElementsSerializer
             case "elements-v1":
                 result = visitor.Visit<global::UnionElementsGolden.Elements>();
                 return true;
+            case "\0p":
+                result = visitor.Visit<global::UnionElementsGolden.IProtocol>();
+                return true;
         }
         result = default!;
+        return false;
+    }
+
+    public override bool TryMatchTypeManifest(global::Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest)
+    {
+        if (matcher.Visit<global::UnionElementsGolden.Elements>())
+        {
+            manifest = "elements-v1";
+            return true;
+        }
+        if (matcher.Visit<global::UnionElementsGolden.IProtocol>())
+        {
+            manifest = "\0p";
+            return true;
+        }
+        manifest = string.Empty;
         return false;
     }
 
