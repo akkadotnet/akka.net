@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Event;
 using Akka.Hosting;
@@ -64,13 +65,17 @@ public class LogStateSnapshotSpecs : TestKit.TestKit
     }
 
     [Fact]
-    public System.Threading.Tasks.Task PositionalPlaceholderLog_StateSnapshot()
+    public async Task PositionalPlaceholderLog_StateSnapshot()
     {
+        const string template = "User {0} logged in";
         _sink.Clear();
-        Sys.Log.Info("User {0} logged in", 99);
-        AwaitCondition(() => _sink.Entries.Any(e => e.Message.Contains("99")));
-        var entry = _sink.Entries.First(e => e.Message.Contains("99"));
-        return Verifier.Verify(FormatEntry(entry));
+        Sys.Log.Info("Opening session {0}", 99);
+        Sys.Log.Info(template, 99);
+
+        var loginEntries = _sink.Entries.Where(e =>
+            e.State.TryGetValue("{OriginalFormat}", out var format) && Equals(format, template));
+        await AwaitConditionAsync(() => loginEntries.Any(), TimeSpan.FromSeconds(3), "Expected the login event.");
+        await Verifier.Verify(FormatEntry(loginEntries.First()));
     }
 
     private static string FormatEntry(SnapshotLogEntry entry)
