@@ -1,3 +1,5 @@
+#nullable enable
+
 namespace Akka.Reminders.Tests.Model;
 
 /// <summary>
@@ -15,6 +17,7 @@ public sealed record ModelSettings(int MaxSlippageMs, int AckTimeoutMs, int Back
 
     public TimeSpan MaxSlippage => TimeSpan.FromMilliseconds(MaxSlippageMs);
     public TimeSpan AckTimeout => TimeSpan.FromMilliseconds(AckTimeoutMs);
+    public TimeSpan AckTimeoutRedeliveryDelay { get; init; } = TimeSpan.FromSeconds(2);
     public TimeSpan MaxBackoff => TimeSpan.FromMilliseconds(MaxBackoffMs);
 
     /// <summary>
@@ -22,7 +25,9 @@ public sealed record ModelSettings(int MaxSlippageMs, int AckTimeoutMs, int Back
     /// backoff, and a recovery tick. Later faults or stalls extend the window. This is not a production
     /// wall-clock delivery guarantee (docs: Storage read failure and automatic recovery).
     /// </summary>
-    public TimeSpan RecoveryTime => AckTimeout + MaxBackoff + StorageTimeout * 2;
+    public TimeSpan RecoveryTime => AckTimeout
+        + (MaxBackoff > AckTimeoutRedeliveryDelay ? MaxBackoff : AckTimeoutRedeliveryDelay)
+        + StorageTimeout * 2;
 
     /// <summary>Backoff before retry number <paramref name="attemptCount"/> + 1 (same formula as the scheduler).</summary>
     public TimeSpan Backoff(int attemptCount) => TimeSpan.FromMilliseconds(Math.Min(BackoffBaseMs * Math.Pow(2, attemptCount), MaxBackoffMs));
@@ -35,6 +40,7 @@ public sealed record ModelSettings(int MaxSlippageMs, int AckTimeoutMs, int Back
         RetryBackoffBase = TimeSpan.FromMilliseconds(BackoffBaseMs),
         MaxRetryBackoff = MaxBackoff,
         AckTimeout = AckTimeout,
+        AckTimeoutRedeliveryDelay = AckTimeoutRedeliveryDelay,
         MaxBatchSize = MaxBatch,
         DeliveryCommitChunkSize = Chunk,
         AckFlushBatchSize = AckFlushBatch,
