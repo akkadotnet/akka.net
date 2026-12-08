@@ -170,7 +170,9 @@ namespace Akka.Hosting
         /// <param name="builder">The builder instance being configured.</param>
         /// <param name="configuration">The <see cref="IConfiguration"/> instance to be converted to HOCON <see cref="Config"/>.</param>
         /// <param name="addMode">The <see cref="HoconAddMode"/> - defaults to appending this HOCON as a fallback.</param>
-        /// <param name="normalizeKeys"></param>
+        /// <param name="normalizeKeys">When <c>true</c> (the default), keys are converted to lower case.
+        /// Underscores in keys are always converted to dashes, so environment variable keys such as
+        /// <c>akka__cluster__seed_nodes__0</c> map to HOCON keys such as <c>akka.cluster.seed-nodes</c>.</param>
         /// <returns>The same <see cref="AkkaConfigurationBuilder"/> instance originally passed in.</returns>
         public static AkkaConfigurationBuilder AddHocon(
             this AkkaConfigurationBuilder builder, 
