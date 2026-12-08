@@ -211,6 +211,54 @@ namespace Akka.Tests.Pattern
         }
     }
 
+    public class ACircuitBreakerWithExponentialBackoff : CircuitBreakerSpecBase
+    {
+        public ACircuitBreakerWithExponentialBackoff(ITestOutputHelper output) : base(output)
+        {
+        }
+
+        private CircuitBreaker OpenedBreaker(TimeSpan resetTimeout, TimeSpan maxResetTimeout, double factor, double randomFactor)
+        {
+            var breaker = new CircuitBreaker(Sys.Scheduler, 1, TimeSpan.FromSeconds(1), resetTimeout, maxResetTimeout, factor, randomFactor);
+            breaker.Fail(); // Closed -> Open computes the next reset timeout
+            breaker.IsOpen.ShouldBeTrue();
+            return breaker;
+        }
+
+        [Fact(DisplayName = "Should_GrowTheResetTimeoutByTheExactFactor_When_TheFactorIsFractional")]
+        public void Should_GrowTheResetTimeoutByTheExactFactor_When_TheFactorIsFractional()
+        {
+            var breaker = OpenedBreaker(TimeSpan.FromSeconds(10), TimeSpan.FromDays(1), 1.5, 0.0);
+            breaker.CurrentResetTimeout.Should().Be(TimeSpan.FromSeconds(15));
+        }
+
+        [Fact(DisplayName = "Should_RandomizeTheNextResetTimeout_When_ARandomFactorIsSet")]
+        public void Should_RandomizeTheNextResetTimeout_When_ARandomFactorIsSet()
+        {
+            var timeouts = Enumerable.Range(0, 20)
+                .Select(_ => OpenedBreaker(TimeSpan.FromSeconds(10), TimeSpan.FromDays(1), 1.0, 1.0).CurrentResetTimeout)
+                .ToList();
+
+            // factor 1.0 and random factor 1.0 => 10s * [1.0, 2.0)
+            timeouts.Should().OnlyContain(t => t >= TimeSpan.FromSeconds(10) && t < TimeSpan.FromSeconds(20));
+            timeouts.Distinct().Count().Should().BeGreaterThan(1, "the random factor must add jitter");
+        }
+
+        [Fact(DisplayName = "Should_KeepTheCurrentResetTimeout_When_TheNextOneWouldReachMaxResetTimeout")]
+        public void Should_KeepTheCurrentResetTimeout_When_TheNextOneWouldReachMaxResetTimeout()
+        {
+            var breaker = OpenedBreaker(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(15), 1.5, 0.0);
+            breaker.CurrentResetTimeout.Should().Be(TimeSpan.FromSeconds(10));
+        }
+
+        [Fact(DisplayName = "Should_KeepTheCurrentResetTimeout_When_TheNextOneWouldOverflow")]
+        public void Should_KeepTheCurrentResetTimeout_When_TheNextOneWouldOverflow()
+        {
+            var breaker = OpenedBreaker(TimeSpan.FromSeconds(10), TimeSpan.MaxValue, 1e300, 0.0);
+            breaker.CurrentResetTimeout.Should().Be(TimeSpan.FromSeconds(10));
+        }
+    }
+
     public class AnAsynchronousCircuitBreakerThatIsClosed : CircuitBreakerSpecBase
     {
         [Fact(DisplayName = "An asynchronous circuit breaker that is closed must allow calls through")]
@@ -381,6 +429,14 @@ namespace Akka.Tests.Pattern
 
     public class CircuitBreakerSpecBase : AkkaSpec
     {
+        public CircuitBreakerSpecBase()
+        {
+        }
+
+        public CircuitBreakerSpecBase(ITestOutputHelper output) : base(output)
+        {
+        }
+
         /// <summary>
         /// Undilated budget for latch and call waits. <see cref="AwaitTimeout"/> dilates it for the
         /// raw waits that need it; TestKit methods dilate it themselves, so they get this one.

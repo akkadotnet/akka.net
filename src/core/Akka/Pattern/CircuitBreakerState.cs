@@ -123,10 +123,14 @@ namespace Akka.Pattern
             _breaker.Scheduler.Advanced.ScheduleOnce(_breaker.CurrentResetTimeout, () => _breaker.AttemptReset());
 
             var rnd = 1.0 + ThreadLocalRandom.Current.NextDouble() * _breaker.RandomFactor;
-            var nextResetTimeout = TimeSpan.FromTicks(_breaker.CurrentResetTimeout.Ticks * (long)_breaker.ExponentialBackoffFactor * (long)rnd);
-            if (nextResetTimeout < _breaker.MaxResetTimeout)
+            var currentResetTimeout = _breaker.CurrentResetTimeout;
+            // compute in double: truncating the factor or the jitter to long would drop any fractional
+            // backoff factor (1.5 => 1) and all of the random factor (rnd < 2 => 1)
+            var nextTicks = currentResetTimeout.Ticks * _breaker.ExponentialBackoffFactor * rnd;
+            // the comparison also rejects NaN, and anything that would overflow a TimeSpan
+            if (nextTicks < _breaker.MaxResetTimeout.Ticks)
             {
-                _breaker.SwapStateResetTimeout(_breaker.CurrentResetTimeout, nextResetTimeout);
+                _breaker.SwapStateResetTimeout(currentResetTimeout, TimeSpan.FromTicks((long)nextTicks));
             }
         }
 
