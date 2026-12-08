@@ -18,7 +18,7 @@ public sealed partial class RecursiveGoldenSerializer
         return global::Akka.Serialization.SerializerDetails.Create("recursive-golden",
             new RecursiveGoldenSerializer(system),
             global::System.Collections.Immutable.ImmutableHashSet.Create<global::System.Type>(
-                typeof(global::RecursiveGolden.IProtocol))); 
+                typeof(global::RecursiveGolden.IProtocol)));
     }
 
     public override string Manifest(object obj)

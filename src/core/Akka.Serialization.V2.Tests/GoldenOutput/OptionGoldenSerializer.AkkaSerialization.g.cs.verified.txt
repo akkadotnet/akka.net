@@ -18,7 +18,7 @@ public sealed partial class OptionGoldenSerializer
         return global::Akka.Serialization.SerializerDetails.Create("option-golden",
             new OptionGoldenSerializer(system),
             global::System.Collections.Immutable.ImmutableHashSet.Create<global::System.Type>(
-                typeof(global::OptionGolden.IProtocol))); 
+                typeof(global::OptionGolden.IProtocol)));
     }
 
     public override string Manifest(object obj)

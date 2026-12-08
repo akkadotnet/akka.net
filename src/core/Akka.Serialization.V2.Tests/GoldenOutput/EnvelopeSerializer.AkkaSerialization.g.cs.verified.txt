@@ -18,7 +18,7 @@ public sealed partial class EnvelopeSerializer
         return global::Akka.Serialization.SerializerDetails.Create("marked-union-golden",
             new EnvelopeSerializer(system),
             global::System.Collections.Immutable.ImmutableHashSet.Create<global::System.Type>(
-                typeof(global::MarkedUnionGolden.AssemblyB.IEnvelopeProtocol))); 
+                typeof(global::MarkedUnionGolden.AssemblyB.IEnvelopeProtocol)));
     }
 
     public override string Manifest(object obj)

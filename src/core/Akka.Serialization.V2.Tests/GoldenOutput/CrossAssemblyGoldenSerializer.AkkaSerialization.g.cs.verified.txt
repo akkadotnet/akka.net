@@ -19,7 +19,7 @@ public sealed partial class CrossAssemblyGoldenSerializer
             new CrossAssemblyGoldenSerializer(system),
             global::System.Collections.Immutable.ImmutableHashSet.Create<global::System.Type>(
                 typeof(global::CrossAssemblyGolden.AssemblyB.IComms),
-                typeof(global::CrossAssemblyGolden.AssemblyA.Wrapper<int>))); 
+                typeof(global::CrossAssemblyGolden.AssemblyA.Wrapper<int>)));
     }
 
     public override string Manifest(object obj)

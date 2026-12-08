@@ -30,7 +30,7 @@ public sealed partial class GoldenSerializer
                 typeof(global::GoldenSample.Pair<int, string>),
                 typeof(global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint>),
                 typeof(global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>>),
-                typeof(global::GoldenSample.Wrapper<int>))); 
+                typeof(global::GoldenSample.Wrapper<int>)));
     }
 
     public override string Manifest(object obj)

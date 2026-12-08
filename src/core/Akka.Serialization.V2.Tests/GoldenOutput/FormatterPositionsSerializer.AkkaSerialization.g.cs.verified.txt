@@ -27,7 +27,7 @@ public sealed partial class FormatterPositionsSerializer
         return global::Akka.Serialization.SerializerDetails.Create("formatter-positions",
             new FormatterPositionsSerializer(system),
             global::System.Collections.Immutable.ImmutableHashSet.Create<global::System.Type>(
-                typeof(global::FormatterGolden.IProtocol))); 
+                typeof(global::FormatterGolden.IProtocol)));
     }
 
     public override string Manifest(object obj)

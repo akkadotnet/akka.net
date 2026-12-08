@@ -20,7 +20,7 @@ public sealed partial class CommsSerializer
             global::System.Collections.Immutable.ImmutableHashSet.Create<global::System.Type>(
                 typeof(global::PrefixExpansionGolden.AssemblyA.ICommsMessage),
                 typeof(global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyA.OrderPlaced>),
-                typeof(global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyB.OrderCancelled>))); 
+                typeof(global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyB.OrderCancelled>)));
     }
 
     public override string Manifest(object obj)

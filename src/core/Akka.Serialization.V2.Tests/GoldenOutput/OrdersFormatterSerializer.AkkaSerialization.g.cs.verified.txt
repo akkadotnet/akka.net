@@ -22,7 +22,7 @@ public sealed partial class OrdersFormatterSerializer
             new OrdersFormatterSerializer(system),
             global::System.Collections.Immutable.ImmutableHashSet.Create<global::System.Type>(
                 typeof(global::FormatterBackedSample.IOrderProtocol),
-                typeof(global::FormatterBackedSample.Money))); 
+                typeof(global::FormatterBackedSample.Money)));
     }
 
     public override string Manifest(object obj)

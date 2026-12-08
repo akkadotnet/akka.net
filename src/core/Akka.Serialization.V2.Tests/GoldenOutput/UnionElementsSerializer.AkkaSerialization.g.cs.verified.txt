@@ -18,7 +18,7 @@ public sealed partial class UnionElementsSerializer
         return global::Akka.Serialization.SerializerDetails.Create("union-elements",
             new UnionElementsSerializer(system),
             global::System.Collections.Immutable.ImmutableHashSet.Create<global::System.Type>(
-                typeof(global::UnionElementsGolden.IProtocol))); 
+                typeof(global::UnionElementsGolden.IProtocol)));
     }
 
     public override string Manifest(object obj)

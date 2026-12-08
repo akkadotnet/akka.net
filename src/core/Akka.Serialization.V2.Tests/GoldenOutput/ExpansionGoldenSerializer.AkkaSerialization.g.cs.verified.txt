@@ -23,7 +23,7 @@ public sealed partial class ExpansionGoldenSerializer
                 typeof(global::ExpansionGolden.Envelope<global::ExpansionGolden.IComms>),
                 typeof(global::ExpansionGolden.Envelope<global::ExpansionGolden.Notice>),
                 typeof(global::ExpansionGolden.Pair<global::ExpansionGolden.Cassette, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>>),
-                typeof(global::ExpansionGolden.Pair<global::ExpansionGolden.Notice, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>>))); 
+                typeof(global::ExpansionGolden.Pair<global::ExpansionGolden.Notice, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>>)));
     }
 
     public override string Manifest(object obj)

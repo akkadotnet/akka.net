@@ -18,7 +18,7 @@ public sealed partial class ScalarGoldenSerializer
         return global::Akka.Serialization.SerializerDetails.Create("scalar-golden",
             new ScalarGoldenSerializer(system),
             global::System.Collections.Immutable.ImmutableHashSet.Create<global::System.Type>(
-                typeof(global::ScalarGolden.IProtocol))); 
+                typeof(global::ScalarGolden.IProtocol)));
     }
 
     public override string Manifest(object obj)

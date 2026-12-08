@@ -1016,7 +1016,7 @@ public sealed partial class AkkaSerializerGenerator
                     // Only the ImmutableHashSet.Create<Type>(...) and SerializerDetails.Create(...)
                     // calls remain open here -- every typeof(...) above (the protocol's and each
                     // registered construction's) already closed its own parenthesis inline.
-                    w.Line(")); ");
+                    w.Line("));");
                 }
             }
         }

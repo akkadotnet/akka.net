@@ -18,7 +18,7 @@ internal sealed partial class MiniSerializer
         return global::Akka.Serialization.SerializerDetails.Create("golden-mini",
             new MiniSerializer(system),
             global::System.Collections.Immutable.ImmutableHashSet.Create<global::System.Type>(
-                typeof(global::GoldenSample.IMiniProtocol))); 
+                typeof(global::GoldenSample.IMiniProtocol)));
     }
 
     public override string Manifest(object obj)

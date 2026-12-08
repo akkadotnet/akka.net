@@ -19,7 +19,7 @@ public sealed partial class ExpansionGoldenCrossAssemblySerializer
             new ExpansionGoldenCrossAssemblySerializer(system),
             global::System.Collections.Immutable.ImmutableHashSet.Create<global::System.Type>(
                 typeof(global::ExpansionGoldenCrossAssembly.AssemblyB.IComms),
-                typeof(global::ExpansionGoldenCrossAssembly.AssemblyA.AuditStamp))); 
+                typeof(global::ExpansionGoldenCrossAssembly.AssemblyA.AuditStamp)));
     }
 
     public override string Manifest(object obj)
