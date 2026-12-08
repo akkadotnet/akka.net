@@ -592,6 +592,38 @@ namespace Akka.Streams.Tests
             }
         }
 
+        [Fact(DisplayName = "Should_reject_stranger_and_keep_serving_partner_When_SinkRef_stage_receives_demand_from_second_partner")]
+        public async Task Should_reject_stranger_and_keep_serving_partner_When_SinkRef_stage_receives_demand_from_second_partner()
+        {
+            var sourceRef = await Source.From(Enumerable.Range(1, 1000))
+                .RunWith(StreamRefs.SourceRef<int>(), Materializer);
+
+            // legitimate partner with a small receive buffer
+            var partner = sourceRef.Source
+                .WithAttributes(StreamRefAttributes.CreateBufferCapacity(2))
+                .RunWith(this.SinkProbe<int>(), Materializer);
+            await partner.RequestAsync(1);
+            await partner.ExpectNextAsync(1, TimeSpan.FromSeconds(3));
+
+            // a second (illegal) partner sends demand to the stage actor backing the SourceRef
+            var stranger = CreateTestProbe();
+            var stageActor = ((SourceRefImpl<int>)sourceRef).InitialPartnerRef;
+            stageActor.Tell(new CumulativeDemand(100), stranger.Ref);
+
+            // the stranger is told off, and its demand must not be adopted: otherwise the partner would be sent
+            // elements beyond its own demand and fail with a buffer overflow
+            var failure = await stranger.ExpectMsgAsync<RemoteStreamFailure>(TimeSpan.FromSeconds(3));
+            failure.Message.Should().Contain("Illegal sender for CumulativeDemand");
+
+            await partner.RequestAsync(1);
+            await partner.ExpectNextAsync(2, TimeSpan.FromSeconds(3));
+            await partner.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(500));
+
+            await partner.RequestAsync(3);
+            await partner.ExpectNextNAsync(new[] { 3, 4, 5 }, TimeSpan.FromSeconds(3));
+            await partner.CancelAsync();
+        }
+
         // The tests below use a TestProbe as the SourceRef's partner, so they can observe the demand the
         // stage sends and terminate the partner without a final RemoteStreamCompleted/RemoteStreamFailure.
         // That makes per-stream StreamRefAttributes observable without any remoting. See issue #8878.
