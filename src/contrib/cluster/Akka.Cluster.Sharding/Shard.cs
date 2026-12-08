@@ -2058,21 +2058,36 @@ namespace Akka.Cluster.Sharding
                     messages.Count);
                 // Now there is no deliveryBuffer we can try to redeliver
                 // and as the child exists, the message will be directly forwarded
-                foreach (var (message, @ref) in messages)
+                foreach (var (buffered, @ref) in messages)
                 {
+                    var message = UnApplyBufferedMessage(buffered);
                     if (WrappedMessage.Unwrap(message) is ShardRegion.StartEntity se)
                         StartEntity(se.EntityId, @ref);
                     else
-                        DeliverMessage(entityId, _bufferMessageAdapter.UnApply(message, Context), @ref);
+                        DeliverMessage(entityId, message, @ref);
                 }
 
                 TouchLastMessageTimestamp(entityId);
             }
         }
 
+        /// <summary>
+        /// Messages are stored in <see cref="_messageBuffers"/> as returned by
+        /// <see cref="IShardingBufferMessageAdapter.Apply"/>, so they must be passed through
+        /// <see cref="IShardingBufferMessageAdapter.UnApply"/> before they leave the buffer. The only exception is
+        /// the <see cref="ShardRegion.StartEntity"/> that is buffered as-is for an entity that is passivating.
+        /// </summary>
+        private object UnApplyBufferedMessage(object buffered)
+            => buffered is ShardRegion.StartEntity ? buffered : _bufferMessageAdapter.UnApply(buffered, Context);
+
         private void DropBufferFor(EntityId entityId, string reason)
         {
-            var count = _messageBuffers.Drop(entityId, reason, Context.System.DeadLetters);
+            var buffer = _messageBuffers.GetOrEmpty(entityId);
+            foreach (var (buffered, @ref) in buffer)
+                Context.System.DeadLetters.Tell(
+                    new Dropped(UnApplyBufferedMessage(buffered), reason, @ref, ActorRefs.NoSender));
+            _messageBuffers.Remove(entityId);
+            var count = buffer.Count;
             if (Log.IsDebugEnabled && count > 0)
             {
                 Log.Debug("{0}: Dropping [{1}] buffered messages for [{2}] because {3}", _typeName, count, entityId,

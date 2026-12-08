@@ -1197,9 +1197,8 @@ namespace Akka.Cluster.Sharding
                     // is a risk or message re-ordering otherwise
                     if (_shardBuffers.Contains(shard))
                     {
-                        var dropped = _shardBuffers
-                            .Drop(shard, "Avoiding reordering of buffered messages at shard handoff",
-                                Context.System.DeadLetters);
+                        var dropped = DropBufferedMessages(shard,
+                            "Avoiding reordering of buffered messages at shard handoff");
                         if (dropped > 0)
                             _log.Warning(
                                 "{0}: Dropping [{1}] buffered messages to shard [{2}] during hand off to avoid re-ordering",
@@ -1271,18 +1270,19 @@ namespace Akka.Cluster.Sharding
                 var buffer = _shardBuffers.GetOrEmpty(shardId);
                 _log.Debug("{0}: Deliver [{1}] buffered messages for shard [{2}]", _typeName, buffer.Count, shardId);
 
-                foreach (var (Message, Ref) in buffer)
+                foreach (var (buffered, sender) in buffer)
                 {
-                    if (WrappedMessage.Unwrap(Message) is RestartShard && !receiver.Equals(Self))
+                    var message = UnApplyBufferedMessage(buffered);
+                    if (WrappedMessage.Unwrap(message) is RestartShard && !receiver.Equals(Self))
                     {
                         _log.Debug(
                             "{0}: Dropping buffered message {1}, these are only processed by a local ShardRegion.",
                             _typeName,
-                            Message);
+                            message);
                     }
                     else
                     {
-                        receiver.Tell(Message, Ref);
+                        receiver.Tell(message, sender);
                     }
                 }
 
@@ -1291,6 +1291,25 @@ namespace Akka.Cluster.Sharding
 
             _loggedFullBufferWarning = false;
             _retryCount = 0;
+        }
+
+        /// <summary>
+        /// Messages are stored in <see cref="_shardBuffers"/> as returned by
+        /// <see cref="IShardingBufferMessageAdapter.Apply"/>, so they must be passed through
+        /// <see cref="IShardingBufferMessageAdapter.UnApply"/> before they leave the buffer. The only exception is
+        /// <see cref="RestartShard"/>, which <see cref="DeliverRestartShard"/> buffers as-is.
+        /// </summary>
+        private object UnApplyBufferedMessage(object buffered)
+            => buffered is RestartShard ? buffered : _bufferMessageAdapter.UnApply(buffered, Context);
+
+        private int DropBufferedMessages(ShardId shardId, string reason)
+        {
+            var buffer = _shardBuffers.GetOrEmpty(shardId);
+            foreach (var (buffered, sender) in buffer)
+                Context.System.DeadLetters.Tell(
+                    new Dropped(UnApplyBufferedMessage(buffered), reason, sender, ActorRefs.NoSender));
+            _shardBuffers.Remove(shardId);
+            return buffer.Count;
         }
 
         private IActorRef GetShard(ShardId id)
