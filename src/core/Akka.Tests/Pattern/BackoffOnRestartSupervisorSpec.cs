@@ -20,6 +20,10 @@ namespace Akka.Tests.Pattern
 {
     public class BackoffOnRestartSupervisorSpec : AkkaSpec
     {
+        public BackoffOnRestartSupervisorSpec(ITestOutputHelper output) : base(output)
+        {
+        }
+
         #region Infrastructure
         public class TestException : Exception
         {
@@ -328,6 +332,40 @@ namespace Akka.Tests.Pattern
             // Now we'll issue another request and should be terminated.
             supervisor.Tell("THROW");
             await probe.ExpectTerminatedAsync(supervisor);
+        }
+
+        [Fact(DisplayName = "Should_ResetTheRestartCount_When_WithinTimeRangeElapsesAfterAFailure")]
+        public async Task Should_ResetTheRestartCount_When_WithinTimeRangeElapsesAfterAFailure()
+        {
+            var probe = CreateTestProbe();
+            // manual reset, so only withinTimeRange can bring the restart count back to zero
+            var options = Backoff.OnFailure(RestartTestActor.Props(probe.Ref), "someChildName", 50.Milliseconds(), 1.Seconds(), 0.0, -1)
+                .WithManualReset()
+                .WithSupervisorStrategy(new OneForOneStrategy(2, 500.Milliseconds(),
+                    ex => SupervisorStrategy.DefaultStrategy.Decider.Decide(ex)));
+            var supervisor = Sys.ActorOf(BackoffSupervisor.Props(options));
+            await probe.ExpectMsgAsync("STARTED");
+            probe.Watch(supervisor);
+
+            // Use the whole budget in each window. A count-conditional reset would ignore the
+            // timer after the second failure and permanently exhaust manual-reset supervisors.
+            for (var window = 0; window < 2; window++)
+            {
+                for (var attempt = 0; attempt < 2; attempt++)
+                {
+                    supervisor.Tell("THROW");
+                    await probe.ExpectMsgAsync("STARTED", 3.Seconds());
+                }
+
+                await AwaitAssertAsync(async () =>
+                {
+                    var restartCount = await supervisor.Ask<BackoffSupervisor.RestartCount>(
+                        BackoffSupervisor.GetRestartCount.Instance, 1.Seconds());
+                    restartCount.Count.Should().Be(0, "the restart count must reset once withinTimeRange has elapsed");
+                }, 3.Seconds(), 100.Milliseconds());
+            }
+
+            await probe.ExpectNoMsgAsync(100.Milliseconds());
         }
     }
 }

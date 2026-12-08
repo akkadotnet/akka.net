@@ -16,8 +16,15 @@ namespace Akka.Pattern
     /// This back-off supervisor is created by using <see cref="BackoffSupervisor.Props(Props, string, TimeSpan, TimeSpan, double)">BackoffSupervisor.Props</see>
     /// with <see cref="Backoff.OnFailure(Props, string, TimeSpan, TimeSpan, double)">Backoff.OnFailure</see>
     /// </summary>
-    internal sealed class BackoffOnRestartSupervisor : BackoffSupervisorBase
+    internal sealed class BackoffOnRestartSupervisor : BackoffSupervisorBase, IWithTimers
     {
+        private sealed class RetryWindowElapsed : INoSerializationVerificationNeeded
+        {
+            public static readonly RetryWindowElapsed Instance = new();
+        }
+
+        public ITimerScheduler Timers { get; set; } = null!;
+
         private readonly TimeSpan _minBackoff;
         private readonly TimeSpan _maxBackoff;
         private readonly double _randomFactor;
@@ -56,15 +63,8 @@ namespace Akka.Pattern
                     // to our own Restarts, which involves stopping the child.
                     if (directive == Directive.Restart)
                     {
-                        if (_strategy.WithinTimeRangeMilliseconds > 0 && RestartCountN == 0)
-                        {
-                            // If the user has defined a time range for the MaxNumberOfRetries, we'll schedule a message
-                            // to ourselves every time that range elapses, to reset the restart counter. We hide it
-                            // behind this conditional to avoid queuing the message unnecessarily
-                            Context.System.Scheduler.ScheduleTellOnce(_strategy.WithinTimeRangeMilliseconds, Self, new BackoffSupervisor.ResetRestartCount(RestartCountN), Self);
-                        }
-                        var childRef = Sender;
                         var nextRestartCount = RestartCountN + 1;
+                        var childRef = Sender;
                         if (_strategy.MaxNumberOfRetries >= 0 && nextRestartCount > _strategy.MaxNumberOfRetries)
                         {
                             // If we've exceeded the maximum # of retries allowed by the Strategy, die.
@@ -74,7 +74,7 @@ namespace Akka.Pattern
                         }
                         else
                         {
-                            Become(WaitChildTerminatedBeforeBackoff(childRef));
+                            Become(message => WaitChildTerminatedBeforeBackoff(message, childRef) || HandleSupervisorMessage(message));
                         }
                         
                         return Directive.Stop;
@@ -85,12 +85,18 @@ namespace Akka.Pattern
 
         protected override bool Receive(object message)
         {
-            return OnTerminated(message) || HandleBackoff(message);
+            return OnTerminated(message) || HandleSupervisorMessage(message);
         }
 
-        private Receive WaitChildTerminatedBeforeBackoff(IActorRef childRef)
+        private bool HandleSupervisorMessage(object message)
         {
-            return message => WaitChildTerminatedBeforeBackoff(message, childRef) || HandleBackoff(message);
+            if (message is RetryWindowElapsed)
+            {
+                RestartCountN = 0;
+                return true;
+            }
+
+            return HandleBackoff(message);
         }
 
         private bool WaitChildTerminatedBeforeBackoff(object message, IActorRef childRef)
@@ -101,6 +107,12 @@ namespace Akka.Pattern
                 {
                     Become(Receive);
                     Child = null;
+                    if (RestartCountN == 0 && _strategy.WithinTimeRangeMilliseconds > 0)
+                    {
+                        var elapsed = RetryWindowElapsed.Instance;
+                        Timers.StartSingleTimer(elapsed, elapsed, TimeSpan.FromMilliseconds(_strategy.WithinTimeRangeMilliseconds));
+                    }
+
                     var restartDelay = BackoffSupervisor.CalculateDelay(RestartCountN, _minBackoff, _maxBackoff, _randomFactor);
                     Context.System.Scheduler.ScheduleTellOnce(restartDelay, Self, BackoffSupervisor.StartChild.Instance, Self);
                     RestartCountN++;
