@@ -213,8 +213,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             });
             Receive<Publish>(publish =>
             {
-                var encodedTopic = _cache.EncodeName(publish.Topic);
-                var key = _cache.MakeKey(Self.Path, encodedTopic);
+                var key = LookupTopicKey(publish.Topic);
                 if (publish.SendOneMessageToEachGroup)
                     PublishToEachGroup(key, publish);
                 else
@@ -222,8 +221,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             });
             Receive<PublishWithAck>(publish =>
             {
-                var encodedTopic = _cache.EncodeName(publish.Topic);
-                var key = _cache.MakeKey(Self.Path, encodedTopic);
+                var key = LookupTopicKey(publish.Topic);
                 if (publish.SendOneMessageToEachGroup)
                     PublishToEachGroup(key, publish);
                 else
@@ -294,9 +292,10 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             });
             Receive<Unsubscribe>(unsubscribe =>
             {
-                var encodedTopic = _cache.EncodeName(unsubscribe.Topic);
+                // lookups only: an unsubscribe never creates a topic actor, so it must not grow the cache
+                var encodedTopic = _cache.LookupEncodedName(unsubscribe.Topic);
 
-                _buffer.BufferOr(_cache.MakeKey(Self.Path, encodedTopic), unsubscribe, Sender, () =>
+                _buffer.BufferOr(_cache.LookupKey(Self.Path, encodedTopic), unsubscribe, Sender, () =>
                 {
                     var child = Context.Child(encodedTopic);
                     if (!child.IsNobody())
@@ -464,8 +463,9 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             });
             Receive<CountSubscribers>(msg =>
             {
-                var encTopic = _cache.EncodeName(msg.Topic);
-                _buffer.BufferOr(_cache.MakeKey(Self.Path, encTopic), msg, Sender, () =>
+                // lookups only: counting never creates a topic actor, so it must not grow the cache
+                var encTopic = _cache.LookupEncodedName(msg.Topic);
+                _buffer.BufferOr(_cache.LookupKey(Self.Path, encTopic), msg, Sender, () =>
                 {
                     var child = Context.Child(encTopic);
                     if (!child.IsNobody())
@@ -480,12 +480,20 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             });
         }
 
-        private void BufferMessageOrDeadLetter(PublishWithAck message, IActorRef sender)
+        /// <summary>
+        /// Registry key of the topic actor for <paramref name="topic"/>. Doesn't add to the cache, because
+        /// cache entries are only evicted when a local topic actor terminates, and a node that only publishes
+        /// never has one.
+        /// </summary>
+        private string LookupTopicKey(string topic)
+        {
+            return _cache.LookupKey(Self.Path, _cache.LookupEncodedName(topic));
+        }
+
+        private void BufferMessageOrDeadLetter(string key, PublishWithAck message, IActorRef sender)
         {
             var topic = message.Topic;
-            var encodedTopic = _cache.EncodeName(topic);
-            var key = _cache.MakeKey(Self.Path, encodedTopic);
-            
+
             if (!_bufferedMessages.TryGetValue(key, out var buffer))
             {
                 buffer = [];
@@ -628,7 +636,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             if (counter == 0)
             {
                 if(publish is PublishWithAck needAck)
-                    BufferMessageOrDeadLetter(needAck, Sender);
+                    BufferMessageOrDeadLetter(path, needAck, Sender);
                 else
                     IgnoreOrSendToDeadLetters(publish, Sender);
             }
@@ -661,7 +669,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             if (groups.Count == 0)
             {
                 if(publish is PublishWithAck needAck)
-                    BufferMessageOrDeadLetter(needAck, Sender);
+                    BufferMessageOrDeadLetter(path, needAck, Sender);
                 else
                     IgnoreOrSendToDeadLetters(publish, Sender);
             }

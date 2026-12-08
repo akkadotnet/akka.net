@@ -248,8 +248,9 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
                     return true;
 
                 case Unsubscribe { Group: not null } unsubscribe:
-                    encodedGroup = _cache.EncodeName(unsubscribe.Group);
-                    _buffer.BufferOr(_cache.MakeKey(Self.Path, encodedGroup), unsubscribe, Sender, () =>
+                    // lookups only: an unsubscribe never creates a group actor, so it must not grow the cache
+                    encodedGroup = _cache.LookupEncodedName(unsubscribe.Group);
+                    _buffer.BufferOr(_cache.LookupKey(Self.Path, encodedGroup), unsubscribe, Sender, () =>
                     {
                         var child = Context.Child(encodedGroup);
                         if (!child.IsNobody())
@@ -423,6 +424,19 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
         
         #endregion
         
+        /// <summary>
+        /// Returns the cached key for <paramref name="topic"/> under <paramref name="path"/>, or computes it
+        /// without caching it. Use this on paths that do not create a topic or group actor, because cache
+        /// entries are only evicted when such an actor terminates.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static string LookupKey(this PubSubCache cache, ActorPath path, string topic)
+        {
+            return cache.MakeKeyMap.TryGetValue(new MakeKeyInfo(path, topic), out var key)
+                ? key
+                : PathRegex.Replace((path / topic).ToStringWithoutAddress(), "$1");
+        }
+
         #region Topic/group name related methods
         
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -438,6 +452,20 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
             cache.TopicToEncodedMap[name] = encoded;
             cache.EncodedToTopicMap[encoded] = name;
             return encoded;
+        }
+
+        /// <summary>
+        /// Returns the cached encoded form of <paramref name="name"/>, or encodes it without caching it.
+        /// Use this on paths that do not create a topic or group actor, because cache entries are only
+        /// evicted when such an actor terminates.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static string LookupEncodedName(this PubSubCache cache, string name)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                return null;
+
+            return cache.TopicToEncodedMap.TryGetValue(name, out var encoded) ? encoded : Uri.EscapeDataString(name);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

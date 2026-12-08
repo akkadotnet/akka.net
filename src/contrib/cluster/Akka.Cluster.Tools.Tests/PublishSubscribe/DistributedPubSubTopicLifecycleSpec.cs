@@ -161,4 +161,41 @@ public class DistributedPubSubTopicLifecycleSpec : AkkaSpec
         await otherSubscriber.ExpectNoMsgAsync(TimeSpan.FromSeconds(1));
     }
 
+    [Fact(DisplayName = "Should_not_cache_topic_names_When_publishing_counting_or_unsubscribing_without_a_local_topic")]
+    public async Task Should_not_cache_topic_names_When_publishing_counting_or_unsubscribing_without_a_local_topic()
+    {
+        var settings = DistributedPubSubSettings.Create(Sys);
+        var mediatorRef = ActorOfAsTestActorRef<DistributedPubSubMediator>(
+            DistributedPubSubMediator.Props(settings), "lifecycleMediator7");
+        var publisher = CreateTestProbe("publisher7");
+
+        for (var i = 0; i < 100; i++)
+        {
+            mediatorRef.Tell(new Publish($"publish-only-{i}", "msg"), publisher.Ref);
+            mediatorRef.Tell(new Publish($"publish-groups-{i}", "msg", sendOneMessageToEachGroup: true), publisher.Ref);
+            mediatorRef.Tell(new CountSubscribers($"count-only-{i}"), publisher.Ref);
+            mediatorRef.Tell(new Unsubscribe($"unsubscribe-only-{i}", publisher.Ref), publisher.Ref);
+        }
+
+        for (var i = 0; i < 100; i++)
+            await publisher.ExpectMsgAsync<int>(AckTimeout);
+
+        var cache = GetCache(mediatorRef.UnderlyingActor);
+        cache.TopicToEncodedMap.Should().BeEmpty();
+        cache.EncodedToTopicMap.Should().BeEmpty();
+        cache.MakeKeyMap.Should().BeEmpty();
+        cache.MakeKeyReverseMap.Should().BeEmpty();
+
+        // a subscription still populates the cache, and the entry goes when the topic actor stops
+        var subscriber = CreateTestProbe("subscriber7");
+        await SubscribeAsync(mediatorRef, "subscribed", subscriber);
+        cache.TopicToEncodedMap.Should().ContainKey("subscribed");
+    }
+
+    private static PubSubCache GetCache(DistributedPubSubMediator mediator)
+    {
+        var field = typeof(DistributedPubSubMediator).GetField("_cache", BindingFlags.Instance | BindingFlags.NonPublic);
+        field.Should().NotBeNull();
+        return (PubSubCache)field!.GetValue(mediator)!;
+    }
 }
