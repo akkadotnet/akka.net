@@ -1090,8 +1090,8 @@ namespace Akka.Cluster.Tools.Singleton
                             return Stay();
                         }
 
-                        if (becomingOldest.PreviousOldest.Count > 0 &&
-                            becomingOldest.PreviousOldest.All(m => _removed.ContainsKey(m)))
+                        // an empty list counts too (forall in JVM Akka): there is no previous oldest to wait for
+                        if (becomingOldest.PreviousOldest.All(m => _removed.ContainsKey(m)))
                         {
                             // can't send HandOverToMe, previousOldest unknown for new node (or restart)
                             // previous oldest might be down or removed, so no TakeOverFromMe message is received

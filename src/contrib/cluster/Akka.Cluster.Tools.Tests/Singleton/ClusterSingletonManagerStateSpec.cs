@@ -102,4 +102,25 @@ public class ClusterSingletonManagerStateSpec : AkkaSpec
         await ExpectTerminatedAsync(manager, Timeout);
     }
 
+    [Fact(DisplayName = "Should_become_oldest_after_hand_over_retries_When_BecomingOldest_has_no_previous_oldest")]
+    public async Task Should_become_oldest_after_hand_over_retries_When_BecomingOldest_has_no_previous_oldest()
+    {
+        var lifecycle = CreateTestProbe();
+        var settings = ClusterSingletonManagerSettings.Create(Sys)
+            .WithSingletonName("singleton")
+            // max hand-over retries = max(min-number-of-hand-over-retries (15), removal-margin / interval + 3)
+            .WithRemovalMargin(TimeSpan.FromMilliseconds(500))
+            .WithHandOverRetryInterval(TimeSpan.FromMilliseconds(100));
+
+        // self is the only (oldest) node, but not yet safe to be oldest: BecomingOldest with no previous oldest
+        await EventFilter.Exception<ClusterSingletonManagerIsStuckException>().ExpectAsync(0, async () =>
+        {
+            StartManager("manager-becoming-oldest", lifecycle, settings, ImmutableList.Create(SelfUniqueAddress),
+                safeToBeOldest: false);
+
+            // nobody to hand over from: after the hand-over retries (min-number-of-hand-over-retries, 15 by
+            // default, at 100ms) the manager starts the singleton instead of failing as stuck
+            await lifecycle.ExpectMsgAsync("preStart", TimeSpan.FromSeconds(10));
+        });
+    }
 }
