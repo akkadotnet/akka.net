@@ -6,6 +6,7 @@
 //-----------------------------------------------------------------------
 
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Akka.Streams.Stage;
 using Akka.Util.Internal;
@@ -40,12 +41,12 @@ namespace Akka.Streams.Dsl
         Task<SwitchMode> GetMode();
     }
 
-    class ValveSwitch : IValveSwitch
+    sealed class ValveSwitch : IValveSwitch
     {
-        private readonly Action<(SwitchMode, TaskCompletionSource<bool>)> _flipCallback;
-        private readonly Action<TaskCompletionSource<SwitchMode>> _getModeCallback;
+        private readonly IAsyncCallback<(SwitchMode, TaskCompletionSource<bool>)> _flipCallback;
+        private readonly IAsyncCallback<TaskCompletionSource<SwitchMode>> _getModeCallback;
 
-        public ValveSwitch(Action<(SwitchMode, TaskCompletionSource<bool>)> flipCallback, Action<TaskCompletionSource<SwitchMode>> getModeCallback)
+        public ValveSwitch(IAsyncCallback<(SwitchMode, TaskCompletionSource<bool>)> flipCallback, IAsyncCallback<TaskCompletionSource<SwitchMode>> getModeCallback)
         {
             _flipCallback = flipCallback;
             _getModeCallback = getModeCallback;
@@ -54,15 +55,31 @@ namespace Akka.Streams.Dsl
         public Task<bool> Flip(SwitchMode flipToMode)
         {
             var completion = TaskEx.NonBlockingTaskCompletionSource<bool>();
-            _flipCallback((flipToMode, completion));
+            FailWhenNotHandled(_flipCallback.InvokeWithFeedback((flipToMode, completion)), completion);
             return completion.Task;
         }
 
         public Task<SwitchMode> GetMode()
         {
             var completion = TaskEx.NonBlockingTaskCompletionSource<SwitchMode>();
-            _getModeCallback(completion);
+            FailWhenNotHandled(_getModeCallback.InvokeWithFeedback(completion), completion);
             return completion.Task;
+        }
+
+        /// <summary>
+        /// If the stage has stopped (or stops before handling the request), the feedback fails with a
+        /// <see cref="StreamDetachedException"/>; propagate that instead of leaving the caller's task pending forever.
+        /// </summary>
+        private static void FailWhenNotHandled<TResult>(Task<Done> feedback, TaskCompletionSource<TResult> completion)
+        {
+            feedback.ContinueWith(static (t, state) =>
+            {
+                var tcs = (TaskCompletionSource<TResult>)state;
+                if (t.IsFaulted)
+                    tcs.TrySetException(t.Exception.InnerExceptions);
+                else if (t.IsCanceled)
+                    tcs.TrySetCanceled();
+            }, completion, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
     }
 
@@ -91,8 +108,8 @@ namespace Akka.Streams.Dsl
                 _completion = completion;
                 _mode = valve._mode;
 
-                var flipCallback = GetAsyncCallback<(SwitchMode, TaskCompletionSource<bool>)>(FlipHandler);
-                var getModeCallback = GetAsyncCallback<TaskCompletionSource<SwitchMode>>(t => t.SetResult(_mode));
+                var flipCallback = GetTypedAsyncCallback<(SwitchMode, TaskCompletionSource<bool>)>(FlipHandler);
+                var getModeCallback = GetTypedAsyncCallback<TaskCompletionSource<SwitchMode>>(t => t.TrySetResult(_mode));
 
                 _switch = new ValveSwitch(flipCallback, getModeCallback);
 
@@ -129,7 +146,7 @@ namespace Akka.Streams.Dsl
                     succeed = true;
                 }
 
-                completion.SetResult(succeed);
+                completion.TrySetResult(succeed);
             }
 
             public void OnPush()

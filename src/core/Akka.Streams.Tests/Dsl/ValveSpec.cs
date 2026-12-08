@@ -366,5 +366,23 @@ namespace Akka.Streams.Tests.Dsl
             var complete = await valveSwitch.GetMode().WaitAsync(3.Seconds());
             complete.Should().Be(SwitchMode.Open);
         }
+
+        [Fact(DisplayName = "Should_fail_Flip_and_GetMode_When_valve_stage_has_stopped")]
+        public async Task Should_fail_Flip_and_GetMode_When_valve_stage_has_stopped()
+        {
+            var (switchTask, done) = Source.From(Enumerable.Range(1, 3))
+                .ViaMaterialized(new Valve<int>(), Keep.Right)
+                .ToMaterialized(Sink.Ignore<int>(), Keep.Both)
+                .Run(Sys.Materializer());
+
+            var valveSwitch = await switchTask.WaitAsync(3.Seconds());
+            await done.WaitAsync(3.Seconds());
+
+            // the stage is gone: the tasks must fail instead of never completing
+            await Awaiting(() => valveSwitch.Flip(SwitchMode.Close).WaitAsync(3.Seconds()))
+                .Should().ThrowAsync<StreamDetachedException>();
+            await Awaiting(() => valveSwitch.GetMode().WaitAsync(3.Seconds()))
+                .Should().ThrowAsync<StreamDetachedException>();
+        }
     }
 }
