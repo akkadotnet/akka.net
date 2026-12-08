@@ -819,9 +819,10 @@ namespace Akka.Cluster.Sharding
                 _shardBuffers.Append(shardId, _bufferMessageAdapter.Apply(message, Context), sender);
 
                 // log some insight to how buffers are filled up every 10% of the buffer capacity
+                // (every message when the buffer holds fewer than 10 messages)
                 var total = totalBufferSize + 1;
                 var bufferSize = _settings.TuningParameters.BufferSize;
-                if (total % (bufferSize / 10) == 0)
+                if (total % Math.Max(1, bufferSize / 10) == 0)
                 {
                     const string logMsg = "{0}: ShardRegion is using [{1} %] of its buffer capacity.";
                     if (total > bufferSize / 2)
