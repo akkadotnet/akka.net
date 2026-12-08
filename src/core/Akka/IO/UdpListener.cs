@@ -28,6 +28,13 @@ namespace Akka.IO
         private readonly Bind _bind;
         protected readonly ILoggingAdapter Log = Context.GetLogger();
 
+        // Reading flow control. At most one ReceiveFromAsync is in flight; SuspendReading stops
+        // re-arming it, and a datagram that arrives through the in-flight receive while reading is
+        // suspended is held until ResumeReading.
+        private bool _readingSuspended;
+        private bool _receivePending;
+        private Received _pendingRead;
+
         public UdpListener(UdpExt udp, IActorRef bindCommander, Bind bind)
         {
             Udp = udp;
@@ -87,12 +94,20 @@ namespace Akka.IO
             switch (message)
             {
                 case SuspendReading _:
-                    // TODO: What should we do here - we cant cancel a pending ReceiveAsync
+                    // A pending ReceiveFromAsync can't be canceled; just don't re-arm it (see DoReceive).
+                    _readingSuspended = true;
                     return true;
                 case ResumeReading _:
+                    _readingSuspended = false;
+                    if (_pendingRead != null)
+                    {
+                        _bind.Handler.Tell(_pendingRead);
+                        _pendingRead = null;
+                    }
                     ReceiveAsync();
                     return true;
                 case SocketReceived received:
+                    _receivePending = false;
                     DoReceive(received, _bind.Handler);
                     return true;
                 case Unbind _:
@@ -125,7 +140,14 @@ namespace Akka.IO
             if (e.SocketError != SocketError.Success)
                 throw new SocketException((int)e.SocketError);
 
-            handler.Tell(new Received(e.Data, e.RemoteEndPoint));
+            var data = new Received(e.Data, e.RemoteEndPoint);
+            if (_readingSuspended)
+            {
+                _pendingRead = data;
+                return;
+            }
+
+            handler.Tell(data);
             ReceiveAsync();
         }
 
@@ -147,6 +169,10 @@ namespace Akka.IO
         
         private void ReceiveAsync()
         {
+            if (_receivePending || _readingSuspended)
+                return;
+
+            _receivePending = true;
             var e = Udp.SocketEventArgsPool.Acquire(Self);
             e.RemoteEndPoint = Socket.LocalEndPoint;
             if (!Socket.ReceiveFromAsync(e))

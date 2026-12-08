@@ -132,6 +132,32 @@ namespace Akka.Tests.IO
             });         
         }
 
+        [Fact(DisplayName = "Should_HoldDatagrams_When_ReadingSuspended_And_DeliverThemInOrder_When_Resumed")]
+        public async Task Should_hold_datagrams_When_reading_suspended_and_deliver_them_in_order_When_resumed()
+        {
+            await new TestSetup(this).RunAsync(async x =>
+            {
+                await x.BindCommander.ExpectMsgAsync<Udp.Bound>();
+
+                // Enqueued ahead of the receive completions for the datagrams below.
+                x.Listener.Tell(Udp.SuspendReading.Instance);
+                x.SendDataToLocal(Encoding.UTF8.GetBytes("one"));
+                x.SendDataToLocal(Encoding.UTF8.GetBytes("two"));
+                await x.Handler.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(500));
+
+                x.Listener.Tell(Udp.ResumeReading.Instance);
+                await x.Handler.ExpectMsgAsync<Udp.Received>(r => Assert.Equal("one", Encoding.UTF8.GetString(r.Data.ToArray())), TimeSpan.FromSeconds(3));
+                await x.Handler.ExpectMsgAsync<Udp.Received>(r => Assert.Equal("two", Encoding.UTF8.GetString(r.Data.ToArray())), TimeSpan.FromSeconds(3));
+
+                // Further resumes while reading is not suspended are no-ops.
+                x.Listener.Tell(Udp.ResumeReading.Instance);
+                x.Listener.Tell(Udp.ResumeReading.Instance);
+                x.SendDataToLocal(Encoding.UTF8.GetBytes("three"));
+                await x.Handler.ExpectMsgAsync<Udp.Received>(r => Assert.Equal("three", Encoding.UTF8.GetString(r.Data.ToArray())), TimeSpan.FromSeconds(3));
+                await x.Handler.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(200));
+            });
+        }
+
         [Fact(DisplayName = "Should_ReleaseUdpPort_When_Listener_Stops_Without_Unbind")]
         public async Task Should_release_udp_port_When_listener_stops_without_unbind()
         {
