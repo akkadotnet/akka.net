@@ -715,6 +715,23 @@ namespace Akka.Streams.Tests.Dsl
             }, Materializer);
         }
 
+        [Fact(DisplayName = "Should deliver buffered elements when the first consumer attaches after completion")]
+        public async Task Should_DeliverBufferedElements_When_FirstConsumerAttachesAfterCompletion()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var (producerDone, hub) = Source.From(new[] { 1, 2, 3 })
+                    .WatchTermination((_, done) => done)
+                    .ToMaterialized(PartitionHub.Sink<int>((_, _) => 0, startAfterNrOfConsumers: 0, bufferSize: 8), Keep.Both)
+                    .Run(Materializer);
+
+                await producerDone.WaitAsync(3.Seconds());
+                var received = await hub.RunWith(Sink.Seq<int>(), Materializer).WaitAsync(3.Seconds());
+                received.Should().Equal(1, 2, 3);
+                (await hub.RunWith(Sink.Seq<int>(), Materializer).WaitAsync(3.Seconds())).Should().BeEmpty();
+            }, Materializer);
+        }
+
         [Fact]
         public async Task PartitionHub_must_work_in_the_happy_case_with_two_streams()
         {

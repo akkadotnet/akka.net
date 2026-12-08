@@ -1697,6 +1697,10 @@ namespace Akka.Streams.Dsl
 
             public override void OnUpstreamFinish()
             {
+                // Unassigned elements still belong to the next set of consumers.
+                if (_pending.Count != 0)
+                    return;
+
                 if (_consumerInfo.Consumers.Count == 0)
                     CompleteStage();
                 else
@@ -1754,11 +1758,15 @@ namespace Akka.Streams.Dsl
                                 Publish(p);
 
                             _pending.Clear();
+                            if (IsClosed(_hub.In))
+                            {
+                                foreach (var registered in newConsumers)
+                                    Complete(registered.Id);
+                            }
                         }
-
                         // Upstream already finished while the hub is kept alive by other consumers: this consumer
                         // would otherwise never see the completion marker that OnUpstreamFinish handed out.
-                        if (IsClosed(_hub.In))
+                        else if (_pending.Count == 0 && IsClosed(_hub.In))
                             Complete(consumer.Id);
 
                         TryPull();
@@ -1769,9 +1777,10 @@ namespace Akka.Streams.Dsl
                     var newConsumers = _consumerInfo.Consumers.RemoveAll(c => c.Id == u.Id);
                     _consumerInfo = new ConsumerInfo(this, newConsumers);
                     _queue.Remove(u.Id);
+                    _needWakeup.Remove(u.Id);
                     if (newConsumers.IsEmpty)
                     {
-                        if (IsClosed(_hub.In))
+                        if (_pending.Count == 0 && IsClosed(_hub.In))
                             CompleteStage();
                     }
                     else
