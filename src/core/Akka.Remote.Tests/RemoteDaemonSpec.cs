@@ -5,6 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
@@ -18,7 +19,7 @@ namespace Akka.Remote.Tests
     
     public class RemoteDaemonSpec : AkkaSpec
     {
-        public RemoteDaemonSpec(): base(GetConfig()){}
+        public RemoteDaemonSpec(ITestOutputHelper output) : base(GetConfig(), output) { }
 
         public class SomeActor : UntypedActor
         {
@@ -97,6 +98,36 @@ akka {
             child.Tell("hello");
             //expect the child to forward the message to the eventstream
             await p.ExpectMsgAsync("hello");
+        }
+
+        public class Announcer : UntypedActor
+        {
+            public Announcer() => Context.System.EventStream.Publish("announcer-started:" + Self.Path.ToStringWithoutAddress());
+
+            protected override void OnReceive(object message)
+            {
+            }
+        }
+
+        [Fact(DisplayName = "Should_IgnoreDaemonMsgCreate_When_PathIsNotUnderRemote")]
+        public async Task Should_IgnoreDaemonMsgCreate_When_PathIsNotUnderRemote()
+        {
+            var p = CreateTestProbe();
+            Sys.EventStream.Subscribe(p.Ref, typeof(string));
+            var supervisor = Sys.ActorOf<SomeActor>();
+            var provider = (RemoteActorRefProvider)((ActorSystemImpl)Sys).Provider;
+            var daemon = provider.RemoteDaemon;
+            var address = ((ActorSystemImpl)Sys).Guardian.Path.Address;
+
+            // The daemon used to drop the first element whatever it was, so this created /remote/a/b.
+            daemon.Tell(new DaemonMsgCreate(Props.Create<Announcer>(), null, $"{address}/user/a/b", supervisor));
+
+            // A create under /remote still works, and arrives after the one above.
+            daemon.Tell(new DaemonMsgCreate(Props.Create<Announcer>(), null, $"{address}/remote/user/c", supervisor));
+
+            await p.ExpectMsgAsync("announcer-started:/remote/user/c", TimeSpan.FromSeconds(5));
+            await p.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300));
+            provider.ResolveActorRef(provider.RootPath / "remote/a/b".Split('/')).Should().BeOfType<EmptyLocalActorRef>();
         }
 
         [Theory(DisplayName = "Should_MatchChildByNameAndUid_When_UidDoesNotFitInInt")]

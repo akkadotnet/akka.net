@@ -274,7 +274,11 @@ namespace Akka.Remote
             IEnumerable<string> subPath = null;
             try
             {
-                if (ActorPath.TryParse(message.Path, out childPath))
+                // Only a path under /remote names a remote-deployed actor, as on the JVM. Without this check
+                // the first element of any path was dropped, so a create for /user/a/b made /remote/a/b.
+                if (ActorPath.TryParse(message.Path, out childPath) &&
+                    childPath.Elements.Count > 1 &&
+                    childPath.Elements[0] == "remote")
                 {
                     subPath = childPath.ElementsWithUid.Drop(1).ToList(); //drop the /remote
                     p = Path/subPath;
