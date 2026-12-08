@@ -16,6 +16,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
 {
     private readonly SqlServerReminderStorageSettings _settings;
     private readonly ISqlDialect _dialect;
+    private readonly string _quotedTable;
     private readonly Akka.Serialization.Serialization _serialization;
     private readonly ILoggingAdapter _log;
     private readonly SemaphoreSlim _initLock = new(1, 1);
@@ -35,6 +36,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _settings.Validate();
+        _quotedTable = SqlServerDialect.QualifiedTable(settings.SchemaName, settings.TableName);
 
         _serialization = system.Serialization;
         _log = Logging.GetLogger(system, GetType());
@@ -568,7 +570,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT TOP (1) *
-            FROM [{_settings.SchemaName}].[{_settings.TableName}]
+            FROM {_quotedTable}
             WHERE ShardRegionName = @ShardRegionName
               AND EntityId = @EntityId
               AND ReminderKey = @ReminderKey
@@ -592,7 +594,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         await using var connection = await CreateConnectionAsync(cancellationToken);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT MIN(AckDeadlineUtc) FROM [{_settings.SchemaName}].[{_settings.TableName}] WHERE CompletionStatus = 'AwaitingAck' AND IsCompleted = 0;";
+        command.CommandText = $"SELECT MIN(AckDeadlineUtc) FROM {_quotedTable} WHERE CompletionStatus = 'AwaitingAck' AND IsCompleted = 0;";
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         var result = await command.ExecuteScalarAsync(cancellationToken);
 
@@ -640,7 +642,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         command.CommandText = $"""
             SELECT TOP (1) WhenUtc, AttemptCount, LastFailureReason, CompletionStatus,
                    DeliveryDeadlineUtc, DeliveredAtUtc, AckDeadlineUtc, CompletedAtUtc
-            FROM [{_settings.SchemaName}].[{_settings.TableName}]
+            FROM {_quotedTable}
             WHERE ShardRegionName = @ShardRegionName
               AND EntityId = @EntityId
               AND ReminderKey = @ReminderKey
@@ -816,13 +818,14 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
             await connection.OpenAsync(cancellationToken);
             await using var command = connection.CreateCommand();
             command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
+            _dialect.AddParameter(command, "@TableName", _quotedTable);
             if (_settings.AutoInitialize)
             {
+                _dialect.AddParameter(command, "@SchemaName", _settings.SchemaName);
                 command.CommandText = _dialect.GetCreateTableSql(_settings.SchemaName, _settings.TableName);
                 await command.ExecuteNonQueryAsync(cancellationToken);
             }
             command.CommandText = "SELECT COL_LENGTH(@TableName, 'RetryPolicy');";
-            _dialect.AddParameter(command, "@TableName", $"[{_settings.SchemaName}].[{_settings.TableName}]");
             var columnLength = await command.ExecuteScalarAsync(cancellationToken);
             _hasRetryPolicyColumn = columnLength is not null and not DBNull;
             if (!_hasRetryPolicyColumn)

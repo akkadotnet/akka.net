@@ -12,19 +12,22 @@ internal sealed class SqlServerDialect : ISqlDialect
 
     private SqlServerDialect() { }
 
+    private static string QuoteIdentifier(string name) => "[" + name.Replace("]", "]]") + "]";
+    internal static string QualifiedTable(string schemaName, string tableName) =>
+        QuoteIdentifier(schemaName) + "." + QuoteIdentifier(tableName);
+
     public string GetCreateTableSql(string schemaName, string tableName)
     {
-        var fullTableName = $"[{schemaName}].[{tableName}]";
+        var fullTableName = QualifiedTable(schemaName, tableName);
 
         return $"""
-            IF NOT EXISTS (SELECT * FROM sys.schemas WHERE name = '{schemaName}')
+            IF SCHEMA_ID(@SchemaName) IS NULL
             BEGIN
-                EXEC('CREATE SCHEMA [{schemaName}]')
+                DECLARE @createSchema nvarchar(max) = N'CREATE SCHEMA ' + QUOTENAME(@SchemaName);
+                EXEC sys.sp_executesql @createSchema;
             END
 
-            IF NOT EXISTS (SELECT * FROM sys.tables t
-                          JOIN sys.schemas s ON t.schema_id = s.schema_id
-                          WHERE s.name = '{schemaName}' AND t.name = '{tableName}')
+            IF OBJECT_ID(@TableName, N'U') IS NULL
             BEGIN
                 CREATE TABLE {fullTableName} (
                     ShardRegionName NVARCHAR(255) NOT NULL,
@@ -47,30 +50,30 @@ internal sealed class SqlServerDialect : ISqlDialect
                     DeliveredAtUtc DATETIME2 NULL,
                     AckDeadlineUtc DATETIME2 NULL,
 
-                    CONSTRAINT PK_{tableName} PRIMARY KEY (ShardRegionName, EntityId, ReminderKey, DueTimeUtc)
+                    CONSTRAINT {QuoteIdentifier($"PK_{tableName}")} PRIMARY KEY (ShardRegionName, EntityId, ReminderKey, DueTimeUtc)
                 );
 
-                CREATE INDEX IX_{tableName}_DueReminders
+                CREATE INDEX {QuoteIdentifier($"IX_{tableName}_DueReminders")}
                 ON {fullTableName} (WhenUtc, ShardRegionName, EntityId)
                 WHERE IsCompleted = 0 AND CompletionStatus = 'Pending';
 
-                CREATE INDEX IX_{tableName}_Cleanup
+                CREATE INDEX {QuoteIdentifier($"IX_{tableName}_Cleanup")}
                 ON {fullTableName} (CompletedAtUtc)
                 WHERE IsCompleted = 1;
 
-                CREATE INDEX IX_{tableName}_AwaitingAck
+                CREATE INDEX {QuoteIdentifier($"IX_{tableName}_AwaitingAck")}
                 ON {fullTableName} (AckDeadlineUtc)
                 WHERE CompletionStatus = 'AwaitingAck' AND IsCompleted = 0;
             END
 
-            IF COL_LENGTH('{schemaName}.{tableName}', 'RetryPolicy') IS NULL
+            IF COL_LENGTH(@TableName, 'RetryPolicy') IS NULL
                 ALTER TABLE {fullTableName} ADD RetryPolicy INT NOT NULL DEFAULT 0;
             """;
     }
 
     public string GetBatchUpsertRemindersSql(string schemaName, string tableName, int count, bool insertIfAbsent = false, bool includeRetryPolicy = true)
     {
-        var fullTableName = $"[{schemaName}].[{tableName}]";
+        var fullTableName = QualifiedTable(schemaName, tableName);
         var retryPolicyColumn = includeRetryPolicy ? "RetryPolicy, " : "";
         var values = string.Join(",\n                ",
             Enumerable.Range(0, count).Select(i =>
@@ -125,7 +128,7 @@ internal sealed class SqlServerDialect : ISqlDialect
         if (maxCount < 1)
             throw new ArgumentOutOfRangeException(nameof(maxCount), "maxCount must be greater than or equal to 1.");
 
-        var fullTableName = $"[{schemaName}].[{tableName}]";
+        var fullTableName = QualifiedTable(schemaName, tableName);
         var retryPolicyColumn = includeRetryPolicy ? "RetryPolicy, " : "";
 
         return $"""
@@ -143,7 +146,7 @@ internal sealed class SqlServerDialect : ISqlDialect
 
     public string GetBatchMarkCompletedSql(string schemaName, string tableName, int count, bool activeOnly = false)
     {
-        var fullTableName = $"[{schemaName}].[{tableName}]";
+        var fullTableName = QualifiedTable(schemaName, tableName);
         var values = string.Join(",\n                ",
             Enumerable.Range(0, count).Select(i => $"(@sr{i}, @eid{i}, @rk{i}, @due{i})"));
 
@@ -168,7 +171,7 @@ internal sealed class SqlServerDialect : ISqlDialect
 
     public string GetExpireRemindersSql(string schemaName, string tableName)
     {
-        var fullTableName = $"[{schemaName}].[{tableName}]";
+        var fullTableName = QualifiedTable(schemaName, tableName);
 
         return $"""
             UPDATE {fullTableName}
@@ -186,7 +189,7 @@ internal sealed class SqlServerDialect : ISqlDialect
 
     public string GetCleanupSql(string schemaName, string tableName)
     {
-        var fullTableName = $"[{schemaName}].[{tableName}]";
+        var fullTableName = QualifiedTable(schemaName, tableName);
 
         return $"""
             DELETE FROM {fullTableName}
@@ -197,7 +200,7 @@ internal sealed class SqlServerDialect : ISqlDialect
 
     public string GetOverviewAggregateSql(string schemaName, string tableName)
     {
-        var fullTableName = $"[{schemaName}].[{tableName}]";
+        var fullTableName = QualifiedTable(schemaName, tableName);
 
         return $"""
             SELECT COUNT(*) AS TotalCount, MIN(WhenUtc) AS NextWhenUtc
@@ -210,7 +213,7 @@ internal sealed class SqlServerDialect : ISqlDialect
 
     public string GetNextReminderTimeSql(string schemaName, string tableName)
     {
-        var fullTableName = $"[{schemaName}].[{tableName}]";
+        var fullTableName = QualifiedTable(schemaName, tableName);
 
         return $"""
             SELECT WhenUtc
@@ -225,7 +228,7 @@ internal sealed class SqlServerDialect : ISqlDialect
 
     public string GetCancelReminderSql(string schemaName, string tableName)
     {
-        var fullTableName = $"[{schemaName}].[{tableName}]";
+        var fullTableName = QualifiedTable(schemaName, tableName);
 
         return $"""
             UPDATE {fullTableName}
@@ -243,7 +246,7 @@ internal sealed class SqlServerDialect : ISqlDialect
 
     public string GetCancelAllRemindersSql(string schemaName, string tableName)
     {
-        var fullTableName = $"[{schemaName}].[{tableName}]";
+        var fullTableName = QualifiedTable(schemaName, tableName);
 
         return $"""
             UPDATE {fullTableName}
@@ -260,7 +263,7 @@ internal sealed class SqlServerDialect : ISqlDialect
 
     public string GetFetchRemindersSql(string schemaName, string tableName, bool includeRetryPolicy = true)
     {
-        var fullTableName = $"[{schemaName}].[{tableName}]";
+        var fullTableName = QualifiedTable(schemaName, tableName);
         var retryPolicyColumn = includeRetryPolicy ? "RetryPolicy, " : "";
 
         return $"""
@@ -280,7 +283,7 @@ internal sealed class SqlServerDialect : ISqlDialect
 
     public string GetBatchMarkAsAwaitingAckSql(string schemaName, string tableName, int count)
     {
-        var fullTableName = $"[{schemaName}].[{tableName}]";
+        var fullTableName = QualifiedTable(schemaName, tableName);
         var values = string.Join(",\n                ",
             Enumerable.Range(0, count).Select(i => $"(@sr{i}, @eid{i}, @rk{i}, @due{i}, @del{i}, @ack{i})"));
 
@@ -307,7 +310,7 @@ internal sealed class SqlServerDialect : ISqlDialect
         if (maxCount < 1)
             throw new ArgumentOutOfRangeException(nameof(maxCount), "maxCount must be greater than or equal to 1.");
 
-        var fullTableName = $"[{schemaName}].[{tableName}]";
+        var fullTableName = QualifiedTable(schemaName, tableName);
         var retryPolicyColumn = includeRetryPolicy ? "RetryPolicy, " : "";
 
         return $"""
@@ -324,7 +327,7 @@ internal sealed class SqlServerDialect : ISqlDialect
 
     public string GetAcknowledgeReminderSql(string schemaName, string tableName)
     {
-        var fullTableName = $"[{schemaName}].[{tableName}]";
+        var fullTableName = QualifiedTable(schemaName, tableName);
 
         return $"""
             UPDATE {fullTableName}
@@ -345,7 +348,7 @@ internal sealed class SqlServerDialect : ISqlDialect
 
     public string GetBatchAcknowledgeRemindersSql(string schemaName, string tableName, int count)
     {
-        var fullTableName = $"[{schemaName}].[{tableName}]";
+        var fullTableName = QualifiedTable(schemaName, tableName);
         var values = string.Join(",\n                ",
             Enumerable.Range(0, count).Select(i => $"(@sr{i}, @eid{i}, @rk{i}, @due{i}, @acked{i})"));
 

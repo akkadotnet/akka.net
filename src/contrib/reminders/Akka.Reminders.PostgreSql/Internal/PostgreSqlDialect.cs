@@ -13,12 +13,27 @@ internal sealed class PostgreSqlDialect : ISqlDialect
 
     private PostgreSqlDialect() { }
 
+    private static string QuoteIdentifier(string name) => "\"" + name.Replace("\"", "\"\"") + "\"";
+    internal static string QualifiedTable(string schemaName, string tableName) =>
+        QuoteIdentifier(schemaName) + "." + QuoteIdentifier(tableName);
+
+    private static string QuoteDerivedName(string name)
+    {
+        // PostgreSQL folds ASCII capitals in unquoted identifiers in a UTF-8 database.
+        // Preserve the existing catalog names when auto-initializing an upgraded table.
+        return QuoteIdentifier(string.Create(name.Length, name, static (result, source) =>
+        {
+            for (var i = 0; i < source.Length; i++)
+                result[i] = char.IsAsciiLetterUpper(source[i]) ? char.ToLowerInvariant(source[i]) : source[i];
+        }));
+    }
+
     public string GetCreateTableSql(string schemaName, string tableName)
     {
-        var fullTableName = $"\"{schemaName}\".\"{tableName}\"";
+        var fullTableName = QualifiedTable(schemaName, tableName);
 
         return $"""
-            CREATE SCHEMA IF NOT EXISTS "{schemaName}";
+            CREATE SCHEMA IF NOT EXISTS {QuoteIdentifier(schemaName)};
 
             CREATE TABLE IF NOT EXISTS {fullTableName} (
                 shard_region_name VARCHAR(255) NOT NULL,
@@ -41,20 +56,20 @@ internal sealed class PostgreSqlDialect : ISqlDialect
                 delivered_at_utc TIMESTAMP WITH TIME ZONE NULL,
                 ack_deadline_utc TIMESTAMP WITH TIME ZONE NULL,
 
-                CONSTRAINT pk_{tableName} PRIMARY KEY (shard_region_name, entity_id, reminder_key, due_time_utc)
+                CONSTRAINT {QuoteDerivedName($"pk_{tableName}")} PRIMARY KEY (shard_region_name, entity_id, reminder_key, due_time_utc)
             );
 
             ALTER TABLE {fullTableName} ADD COLUMN IF NOT EXISTS retry_policy INTEGER NOT NULL DEFAULT 0;
 
-            CREATE INDEX IF NOT EXISTS ix_{tableName}_due_reminders
+            CREATE INDEX IF NOT EXISTS {QuoteDerivedName($"ix_{tableName}_due_reminders")}
             ON {fullTableName} (when_utc, shard_region_name, entity_id)
             WHERE is_completed = FALSE AND completion_status = 'Pending';
 
-            CREATE INDEX IF NOT EXISTS ix_{tableName}_cleanup
+            CREATE INDEX IF NOT EXISTS {QuoteDerivedName($"ix_{tableName}_cleanup")}
             ON {fullTableName} (completed_at_utc)
             WHERE is_completed = TRUE;
 
-            CREATE INDEX IF NOT EXISTS ix_{tableName}_awaiting_ack
+            CREATE INDEX IF NOT EXISTS {QuoteDerivedName($"ix_{tableName}_awaiting_ack")}
             ON {fullTableName} (ack_deadline_utc)
             WHERE completion_status = 'AwaitingAck' AND is_completed = FALSE;
             """;
@@ -62,7 +77,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
 
     public string GetBatchUpsertRemindersSql(string schemaName, string tableName, int count, bool insertIfAbsent = false, bool includeRetryPolicy = true)
     {
-        var fullTableName = $"\"{schemaName}\".\"{tableName}\"";
+        var fullTableName = QualifiedTable(schemaName, tableName);
         var retryPolicyColumn = includeRetryPolicy ? "retry_policy, " : "";
         var values = string.Join(",\n                ",
             Enumerable.Range(0, count).Select(i =>
@@ -105,7 +120,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
         if (maxCount < 1)
             throw new ArgumentOutOfRangeException(nameof(maxCount), "maxCount must be greater than or equal to 1.");
 
-        var fullTableName = $"\"{schemaName}\".\"{tableName}\"";
+        var fullTableName = QualifiedTable(schemaName, tableName);
         var retryPolicyColumn = includeRetryPolicy ? "retry_policy, " : "";
 
         return $"""
@@ -124,7 +139,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
 
     public string GetBatchMarkCompletedSql(string schemaName, string tableName, int count, bool activeOnly = false)
     {
-        var fullTableName = $"\"{schemaName}\".\"{tableName}\"";
+        var fullTableName = QualifiedTable(schemaName, tableName);
         var values = string.Join(",\n                ",
             Enumerable.Range(0, count).Select(i =>
                 $"(@sr{i}::varchar, @eid{i}::varchar, @rk{i}::varchar, @due{i}::timestamptz)"));
@@ -149,7 +164,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
 
     public string GetExpireRemindersSql(string schemaName, string tableName)
     {
-        var fullTableName = $"\"{schemaName}\".\"{tableName}\"";
+        var fullTableName = QualifiedTable(schemaName, tableName);
 
         return $"""
             UPDATE {fullTableName}
@@ -167,7 +182,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
 
     public string GetCleanupSql(string schemaName, string tableName)
     {
-        var fullTableName = $"\"{schemaName}\".\"{tableName}\"";
+        var fullTableName = QualifiedTable(schemaName, tableName);
 
         return $"""
             DELETE FROM {fullTableName}
@@ -178,7 +193,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
 
     public string GetOverviewAggregateSql(string schemaName, string tableName)
     {
-        var fullTableName = $"\"{schemaName}\".\"{tableName}\"";
+        var fullTableName = QualifiedTable(schemaName, tableName);
 
         return $"""
             SELECT COUNT(*) AS total_count, MIN(when_utc) AS next_when_utc
@@ -191,7 +206,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
 
     public string GetNextReminderTimeSql(string schemaName, string tableName)
     {
-        var fullTableName = $"\"{schemaName}\".\"{tableName}\"";
+        var fullTableName = QualifiedTable(schemaName, tableName);
 
         return $"""
             SELECT when_utc
@@ -206,7 +221,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
 
     public string GetCancelReminderSql(string schemaName, string tableName)
     {
-        var fullTableName = $"\"{schemaName}\".\"{tableName}\"";
+        var fullTableName = QualifiedTable(schemaName, tableName);
 
         return $"""
             UPDATE {fullTableName}
@@ -224,7 +239,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
 
     public string GetCancelAllRemindersSql(string schemaName, string tableName)
     {
-        var fullTableName = $"\"{schemaName}\".\"{tableName}\"";
+        var fullTableName = QualifiedTable(schemaName, tableName);
 
         return $"""
             UPDATE {fullTableName}
@@ -241,7 +256,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
 
     public string GetFetchRemindersSql(string schemaName, string tableName, bool includeRetryPolicy = true)
     {
-        var fullTableName = $"\"{schemaName}\".\"{tableName}\"";
+        var fullTableName = QualifiedTable(schemaName, tableName);
         var retryPolicyColumn = includeRetryPolicy ? "retry_policy, " : "";
 
         return $"""
@@ -261,7 +276,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
 
     public string GetBatchMarkAsAwaitingAckSql(string schemaName, string tableName, int count)
     {
-        var fullTableName = $"\"{schemaName}\".\"{tableName}\"";
+        var fullTableName = QualifiedTable(schemaName, tableName);
         var values = string.Join(",\n                ",
             Enumerable.Range(0, count).Select(i =>
                 $"(@sr{i}::varchar, @eid{i}::varchar, @rk{i}::varchar, @due{i}::timestamptz, @del{i}::timestamptz, @ack{i}::timestamptz)"));
@@ -288,7 +303,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
         if (maxCount < 1)
             throw new ArgumentOutOfRangeException(nameof(maxCount), "maxCount must be greater than or equal to 1.");
 
-        var fullTableName = $"\"{schemaName}\".\"{tableName}\"";
+        var fullTableName = QualifiedTable(schemaName, tableName);
         var retryPolicyColumn = includeRetryPolicy ? "retry_policy, " : "";
 
         return $"""
@@ -306,7 +321,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
 
     public string GetAcknowledgeReminderSql(string schemaName, string tableName)
     {
-        var fullTableName = $"\"{schemaName}\".\"{tableName}\"";
+        var fullTableName = QualifiedTable(schemaName, tableName);
 
         return $"""
             UPDATE {fullTableName}
@@ -327,7 +342,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
 
     public string GetBatchAcknowledgeRemindersSql(string schemaName, string tableName, int count)
     {
-        var fullTableName = $"\"{schemaName}\".\"{tableName}\"";
+        var fullTableName = QualifiedTable(schemaName, tableName);
         var values = string.Join(",\n                ",
             Enumerable.Range(0, count).Select(i =>
                 $"(@sr{i}::varchar, @eid{i}::varchar, @rk{i}::varchar, @due{i}::timestamptz, @acked{i}::timestamptz)"));

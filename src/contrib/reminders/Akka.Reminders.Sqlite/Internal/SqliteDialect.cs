@@ -12,9 +12,11 @@ internal sealed class SqliteDialect : ISqlDialect
 
     private SqliteDialect() { }
 
+    internal static string QuoteIdentifier(string name) => "\"" + name.Replace("\"", "\"\"") + "\"";
+
     public string GetCreateTableSql(string tableName)
     {
-        var fullTableName = $"\"{tableName}\"";
+        var fullTableName = QuoteIdentifier(tableName);
 
         return $"""
             CREATE TABLE IF NOT EXISTS {fullTableName} (
@@ -41,15 +43,15 @@ internal sealed class SqliteDialect : ISqlDialect
                 PRIMARY KEY (shard_region_name, entity_id, reminder_key, due_time_utc)
             );
 
-            CREATE INDEX IF NOT EXISTS ix_{tableName}_due_reminders
+            CREATE INDEX IF NOT EXISTS {QuoteIdentifier($"ix_{tableName}_due_reminders")}
             ON {fullTableName} (when_utc, shard_region_name, entity_id)
             WHERE is_completed = 0 AND completion_status = 'Pending';
 
-            CREATE INDEX IF NOT EXISTS ix_{tableName}_cleanup
+            CREATE INDEX IF NOT EXISTS {QuoteIdentifier($"ix_{tableName}_cleanup")}
             ON {fullTableName} (completed_at_utc)
             WHERE is_completed = 1;
 
-            CREATE INDEX IF NOT EXISTS ix_{tableName}_awaiting_ack
+            CREATE INDEX IF NOT EXISTS {QuoteIdentifier($"ix_{tableName}_awaiting_ack")}
             ON {fullTableName} (ack_deadline_utc)
             WHERE completion_status = 'AwaitingAck' AND is_completed = 0;
             """;
@@ -57,7 +59,7 @@ internal sealed class SqliteDialect : ISqlDialect
 
     public string GetBatchUpsertRemindersSql(string tableName, int count, bool insertIfAbsent = false, bool includeRetryPolicy = true)
     {
-        var fullTableName = $"\"{tableName}\"";
+        var fullTableName = QuoteIdentifier(tableName);
         var retryPolicyColumn = includeRetryPolicy ? "retry_policy, " : "";
         var values = string.Join(",\n                ",
             Enumerable.Range(0, count).Select(i =>
@@ -100,7 +102,7 @@ internal sealed class SqliteDialect : ISqlDialect
         if (maxCount < 1)
             throw new ArgumentOutOfRangeException(nameof(maxCount), "maxCount must be greater than or equal to 1.");
 
-        var fullTableName = $"\"{tableName}\"";
+        var fullTableName = QuoteIdentifier(tableName);
         var retryPolicyColumn = includeRetryPolicy ? "retry_policy, " : "";
 
         return $"""
@@ -119,7 +121,7 @@ internal sealed class SqliteDialect : ISqlDialect
 
     public string GetBatchMarkCompletedSql(string tableName, int count, bool activeOnly = false)
     {
-        var fullTableName = $"\"{tableName}\"";
+        var fullTableName = QuoteIdentifier(tableName);
 
         var predicates = string.Join(" OR ",
             Enumerable.Range(0, count).Select(i =>
@@ -138,7 +140,7 @@ internal sealed class SqliteDialect : ISqlDialect
 
     public string GetExpireRemindersSql(string tableName)
     {
-        var fullTableName = $"\"{tableName}\"";
+        var fullTableName = QuoteIdentifier(tableName);
 
         return $"""
             UPDATE {fullTableName}
@@ -156,7 +158,7 @@ internal sealed class SqliteDialect : ISqlDialect
 
     public string GetCleanupSql(string tableName)
     {
-        var fullTableName = $"\"{tableName}\"";
+        var fullTableName = QuoteIdentifier(tableName);
 
         return $"""
             DELETE FROM {fullTableName}
@@ -167,7 +169,7 @@ internal sealed class SqliteDialect : ISqlDialect
 
     public string GetOverviewAggregateSql(string tableName)
     {
-        var fullTableName = $"\"{tableName}\"";
+        var fullTableName = QuoteIdentifier(tableName);
 
         return $"""
             SELECT COUNT(*) AS total_count, MIN(when_utc) AS next_when_utc
@@ -180,7 +182,7 @@ internal sealed class SqliteDialect : ISqlDialect
 
     public string GetNextReminderTimeSql(string tableName)
     {
-        var fullTableName = $"\"{tableName}\"";
+        var fullTableName = QuoteIdentifier(tableName);
 
         return $"""
             SELECT when_utc
@@ -195,7 +197,7 @@ internal sealed class SqliteDialect : ISqlDialect
 
     public string GetCancelReminderSql(string tableName)
     {
-        var fullTableName = $"\"{tableName}\"";
+        var fullTableName = QuoteIdentifier(tableName);
 
         return $"""
             UPDATE {fullTableName}
@@ -213,7 +215,7 @@ internal sealed class SqliteDialect : ISqlDialect
 
     public string GetCancelAllRemindersSql(string tableName)
     {
-        var fullTableName = $"\"{tableName}\"";
+        var fullTableName = QuoteIdentifier(tableName);
 
         return $"""
             UPDATE {fullTableName}
@@ -230,7 +232,7 @@ internal sealed class SqliteDialect : ISqlDialect
 
     public string GetFetchRemindersSql(string tableName, bool includeRetryPolicy = true)
     {
-        var fullTableName = $"\"{tableName}\"";
+        var fullTableName = QuoteIdentifier(tableName);
         var retryPolicyColumn = includeRetryPolicy ? "retry_policy, " : "";
 
         return $"""
@@ -250,7 +252,7 @@ internal sealed class SqliteDialect : ISqlDialect
 
     public string GetBatchMarkAsAwaitingAckSql(string tableName, int count)
     {
-        var fullTableName = $"\"{tableName}\"";
+        var fullTableName = QuoteIdentifier(tableName);
         var predicates = string.Join(" OR ",
             Enumerable.Range(0, count).Select(i =>
                 $"(shard_region_name = @sr{i} AND entity_id = @eid{i} AND reminder_key = @rk{i} AND due_time_utc = @due{i})"));
@@ -283,7 +285,7 @@ internal sealed class SqliteDialect : ISqlDialect
         if (maxCount < 1)
             throw new ArgumentOutOfRangeException(nameof(maxCount), "maxCount must be greater than or equal to 1.");
 
-        var fullTableName = $"\"{tableName}\"";
+        var fullTableName = QuoteIdentifier(tableName);
         var retryPolicyColumn = includeRetryPolicy ? "retry_policy, " : "";
 
         return $"""
@@ -301,7 +303,7 @@ internal sealed class SqliteDialect : ISqlDialect
 
     public string GetAcknowledgeReminderSql(string tableName)
     {
-        var fullTableName = $"\"{tableName}\"";
+        var fullTableName = QuoteIdentifier(tableName);
 
         return $"""
             UPDATE {fullTableName}
@@ -322,7 +324,7 @@ internal sealed class SqliteDialect : ISqlDialect
 
     public string GetBatchAcknowledgeRemindersSql(string tableName, int count)
     {
-        var fullTableName = $"\"{tableName}\"";
+        var fullTableName = QuoteIdentifier(tableName);
         var predicates = string.Join(" OR ",
             Enumerable.Range(0, count).Select(i =>
                 $"(shard_region_name = @sr{i} AND entity_id = @eid{i} AND reminder_key = @rk{i} AND due_time_utc = @due{i})"));
