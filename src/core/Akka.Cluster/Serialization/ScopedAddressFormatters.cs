@@ -1,6 +1,7 @@
 // Copyright (C) 2013-2026 .NET Foundation <https://github.com/akkadotnet/akka.net>
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Runtime.Serialization;
@@ -59,7 +60,7 @@ internal sealed class ScopedAddressSetFormatter : IAkkaMessagePackFormatter<IImm
 
 internal abstract class ScopedAddressMapFormatter<TValue> : IAkkaMessagePackFormatter<IImmutableDictionary<Address, TValue>>
 {
-    public void Write(ref MessagePackWriter writer, IImmutableDictionary<Address, TValue> value)
+    public virtual void Write(ref MessagePackWriter writer, IImmutableDictionary<Address, TValue> value)
     {
         var entries = value.OrderBy(entry => entry.Key, ScopedAddress.Ordering).ToArray();
         var scope = ScopedAddress.WriteMapHeader(ref writer, entries.Length, entries.Length == 0 ? null : entries[0].Key);
@@ -94,6 +95,43 @@ internal abstract class ScopedAddressMapFormatter<TValue> : IAkkaMessagePackForm
 
 internal sealed class ScopedAddressLongMapFormatter : ScopedAddressMapFormatter<long>
 {
+    public override void Write(ref MessagePackWriter writer, IImmutableDictionary<Address, long> value)
+    {
+        // The built-in immutable maps have struct enumerators. Keep their enumeration order
+        // without boxing, and use the interface enumerator for other implementations.
+        if (value is ImmutableDictionary<Address, long> hashMap)
+            WriteInEnumerationOrder(ref writer, hashMap.Count, hashMap.GetEnumerator());
+        else if (value is ImmutableSortedDictionary<Address, long> sortedMap)
+            WriteInEnumerationOrder(ref writer, sortedMap.Count, sortedMap.GetEnumerator());
+        else
+            WriteInEnumerationOrder(ref writer, value.Count, value.GetEnumerator());
+    }
+
+    private static void WriteInEnumerationOrder<TEnumerator>(ref MessagePackWriter writer, int count, TEnumerator entries)
+        where TEnumerator : IEnumerator<KeyValuePair<Address, long>>
+    {
+        try
+        {
+            if (!entries.MoveNext())
+            {
+                ScopedAddress.WriteMapHeader(ref writer, 0, null);
+                return;
+            }
+
+            var scope = ScopedAddress.WriteMapHeader(ref writer, count, entries.Current.Key);
+            do
+            {
+                var entry = entries.Current;
+                scope.WriteAddress(ref writer, entry.Key);
+                writer.Write(entry.Value);
+            } while (entries.MoveNext());
+        }
+        finally
+        {
+            entries.Dispose();
+        }
+    }
+
     protected override void WriteValue(ref MessagePackWriter writer, long value) => writer.Write(value);
 
     protected override long ReadValue(ref MessagePackReader reader) => reader.ReadInt64();

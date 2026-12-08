@@ -6,7 +6,6 @@
 
 #nullable enable
 using System.Collections.Immutable;
-using System.Linq;
 using System.Runtime.Serialization;
 using Akka.Actor;
 using Akka.Cluster.Serialization;
@@ -39,7 +38,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Serialization
         public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
     }
 
-    // The address table and the bucket bodies share indexes in canonical owner order.
+    // The address table and the bucket bodies share indexes in the original bucket order.
     [AkkaSerializable]
     internal readonly record struct DeltaBuckets(
         [property: AkkaField(1)] ScopedAddresses Owners,
@@ -50,7 +49,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Serialization
             var owners = new Address[buckets.Count];
             var values = new BucketData[buckets.Count];
             var index = 0;
-            foreach (var bucket in buckets.OrderBy(bucket => bucket.Owner, ScopedAddress.Ordering))
+            foreach (var bucket in buckets)
             {
                 owners[index] = bucket.Owner;
                 values[index] = new BucketData(bucket.Version, bucket.Content);
