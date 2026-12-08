@@ -962,35 +962,44 @@ namespace Akka.Remote.Artery
         /// <inheritdoc/>
         public override void Quarantine(Address address, long? uid)
         {
-            if (uid is { } u)
+            var association = _registry.AssociationFor(address);
+
+            // Without a uid, quarantine the incarnation this system is associated with now. The caller
+            // (RemoteWatcher, when it never got a heartbeat reply carrying the uid) judged the address
+            // unreachable, and that is the incarnation it watched. With no completed handshake there is
+            // no incarnation to quarantine: like Pekko's artery, ignore the request. Its held traffic is
+            // already bounded by the handshake timeout.
+            long u;
+            if (uid is { } requested)
             {
-                var association = _registry.AssociationFor(address);
-                if (association.Quarantine(u))
-                {
-                    _log.Warning("Quarantined association to [{0}] with uid [{1}]", address, u);
-                    System.EventStream.Publish(new QuarantinedEvent(address, u));
-
-                    // Notify the peer over the control stream (design.md task 6.5: "sent on
-                    // Quarantine()") -- control "pierces quarantine", so this always flows even
-                    // though ordinary sends to `address` are now gated off in Send().
-                    EnqueueControl(address, new ArteryQuarantined(_localUniqueAddress, u));
-
-                    // Reliable state is reset by its stage owner (or stopped-stream cleanup)
-                    // observing the quarantined current UID, before replay. A queued clear could
-                    // be obstructed by retained frames or accidentally tagged with a replacement
-                    // incarnation if a new handshake completes here.
-                }
+                u = requested;
+            }
+            else if (association.CurrentState.UniqueRemoteAddress is { } current && current.Address.Equals(address))
+            {
+                u = current.Uid;
             }
             else
             {
-                // Full non-uid quarantine semantics (gating without a known uid, matching classic's
-                // "stop the current endpoint writer and gate the address" behavior) land at gate G3
-                // alongside the control stream + reliable system-message delivery -- see design.md
-                // "Reliable system-message delivery (gate G3)". Logging (not throwing) is the
-                // reasonable G2 behavior: a uid-less quarantine request must not crash the caller.
                 _log.Warning(
-                    "Quarantine requested for [{0}] without a uid; full non-uid quarantine semantics land at " +
-                    "gate G3. No action taken.", address);
+                    "Quarantine of [{0}] ignored: the uid is unknown and no handshake with that address has completed.",
+                    address);
+                return;
+            }
+
+            if (association.Quarantine(u))
+            {
+                _log.Warning("Quarantined association to [{0}] with uid [{1}]", address, u);
+                System.EventStream.Publish(new QuarantinedEvent(address, u));
+
+                // Notify the peer over the control stream (design.md task 6.5: "sent on
+                // Quarantine()") -- control "pierces quarantine", so this always flows even
+                // though ordinary sends to `address` are now gated off in Send().
+                EnqueueControl(address, new ArteryQuarantined(_localUniqueAddress, u));
+
+                // Reliable state is reset by its stage owner (or stopped-stream cleanup)
+                // observing the quarantined current UID, before replay. A queued clear could
+                // be obstructed by retained frames or accidentally tagged with a replacement
+                // incarnation if a new handshake completes here.
             }
         }
 
