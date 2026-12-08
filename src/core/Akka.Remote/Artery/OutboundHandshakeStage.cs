@@ -369,10 +369,9 @@ namespace Akka.Remote.Artery
             /// If we are the control stream, we are sending and handling the handshake. Waiting on
             /// it would deadlock us: the <see cref="HandshakeRsp"/> we owe the peer sits in the
             /// same control queue we would be gating, so two systems that dial each other at the
-            /// same instant would each hold the Rsp the other waits for. So we skip it. Skipping is
-            /// also safe. The receiver drops unknown-origin ORDINARY envelopes only. It always
-            /// dispatches control envelopes: handshake, heartbeat, quarantine notice, and system
-            /// messages with their Ack/Nack.
+            /// same instant would each hold the Rsp the other waits for. The control stream sends
+            /// a request on its first pull, ahead of queued traffic, without waiting for another
+            /// response when this association already knows the peer.
             /// </para>
             /// </summary>
             private bool CanSkipOwnHandshake(AssociationState state) =>
@@ -386,6 +385,15 @@ namespace Akka.Remote.Artery
 
                 if (_state == State.Completed)
                 {
+                    if (_stage.IsControlStream && _lastInject is null)
+                    {
+                        // An inbound handshake can establish the peer locally before it knows our UID.
+                        // The request must precede other controls on this stream, including our reply.
+                        _lastInject = _timeProvider.Now;
+                        Push(_stage.Out, BuildReqEnvelope());
+                        return;
+                    }
+
                     if (_pendingMessage is { } held)
                     {
                         _pendingMessage = null;

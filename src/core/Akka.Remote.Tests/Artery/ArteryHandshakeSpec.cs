@@ -179,6 +179,31 @@ namespace Akka.Remote.Tests.Artery
             delivered.RecipientPath.Should().Be(recipientPath, "the held element's recipient path must survive being queued behind the handshake");
         }
 
+        [Fact(DisplayName = "Should announce the local incarnation first on a control stream with a known peer")]
+        public async Task Should_SendHandshakeFirst_When_ControlStreamKnowsPeer()
+        {
+            var registry = new AssociationRegistry();
+            var local = NewLocal();
+            var remote = NewRemote();
+            registry.CompleteHandshake(remote, new UniqueAddress(remote, 222));
+            var context = new AssociationRegistryOutboundContext(registry, local, remote, _ => { });
+            var stage = new OutboundHandshakeStage(context, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(10),
+                TimeSpan.FromSeconds(10), isControlStream: true);
+            var (upstream, downstream) = this.SourceProbe<IOutboundEnvelope>()
+                .ViaMaterialized(Flow.FromGraph(stage), Keep.Left)
+                .ToMaterialized(this.SinkProbe<IOutboundEnvelope>(), Keep.Both)
+                .Run(ActorMaterializer.Create(Sys));
+
+            await downstream.RequestAsync(2);
+            var first = await downstream.ExpectNextAsync(TimeSpan.FromSeconds(3));
+            Assert.Equal(new HandshakeReq(local, remote), first.Message);
+            var heartbeat = new OutboundEnvelope(new ArteryHeartbeat(), null, null);
+            await upstream.SendNextAsync(heartbeat);
+            Assert.Same(heartbeat, await downstream.ExpectNextAsync(TimeSpan.FromSeconds(3)));
+            await upstream.SendCompleteAsync();
+            await downstream.ExpectCompleteAsync();
+        }
+
         [Fact(DisplayName = "OutboundHandshakeStage should resend HandshakeReq at the retry interval while incomplete")]
         public async Task OutboundHandshakeStage_should_resend_req_before_completion()
         {
