@@ -243,5 +243,24 @@ namespace Akka.Streams.Tests.Dsl
             materializer.Shutdown();
             probe.ExpectMsg<Status.Failure>();
         }
+
+        [Fact(DisplayName = "Should_send_failure_to_target_actor_When_stage_is_terminated_abruptly_without_upstream_failure")]
+        public async Task Should_send_failure_to_target_actor_When_stage_is_terminated_abruptly_without_upstream_failure()
+        {
+            // a dedicated (non-default) materializer, so that only this stream is shut down
+            var materializer = ActorMaterializer.Create(Sys, ActorMaterializerSettings.Create(Sys));
+            var probe = CreateTestProbe();
+            var sink = Sink.ActorRefWithAck<string>(probe.Ref, InitMessage, AckMessage, CompleteMessage)
+                .WithAttributes(Attributes.CreateInputBuffer(1, 1));
+
+            // Source.Never is fused with the sink, so shutting down the materializer stops the sink stage
+            // without an upstream failure: only PostStop can tell the target actor
+            Source.Never<string>().To(sink).Run(materializer);
+
+            await probe.ExpectMsgAsync(InitMessage, TimeSpan.FromSeconds(3));
+            materializer.Shutdown();
+            var failure = await probe.ExpectMsgAsync<Status.Failure>(TimeSpan.FromSeconds(3));
+            failure.Cause.Should().BeOfType<AbruptStageTerminationException>();
+        }
     }
 }
