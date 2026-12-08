@@ -188,5 +188,35 @@ namespace Akka.DistributedData.Tests
             m2["a"].Should().Be("A");
             m2["b"].Should().Be("B");
         }
+
+        [Fact(DisplayName = "Should_KeepThirdNodesKey_When_RemoveDeltaArrivesBeforeThatSetDelta")]
+        public void Should_KeepThirdNodesKey_When_RemoveDeltaArrivesBeforeThatSetDelta()
+        {
+            var node3 = new UniqueAddress(new Address("akka.tcp", "Sys", "localhost", 2553), 3);
+
+            // node 3 sets "y"
+            var c = LWWDictionary<string, string>.Empty.SetItem(node3, "y", "Y");
+            var setYDelta = c.Delta;
+            c = c.ResetDelta();
+
+            // node 2 sets "x", node 1 receives that delta
+            var b = LWWDictionary<string, string>.Empty.SetItem(_node2, "x", "X");
+            var setXDelta = b.Delta;
+            b = b.ResetDelta();
+            var a = LWWDictionary<string, string>.Empty.MergeDelta(setXDelta);
+
+            // node 2 receives node 3's set, then removes "x"
+            b = b.MergeDelta(setYDelta).Remove(_node2, "x");
+            var removeXDelta = b.Delta;
+            b = b.ResetDelta();
+
+            // node 1 receives node 2's remove before node 3's set: deltas are only ordered per sender
+            a = a.MergeDelta(removeXDelta).MergeDelta(setYDelta);
+
+            a.Entries.Should().BeEquivalentTo(new Dictionary<string, string> { ["y"] = "Y" });
+            // full state gossip from node 1 must not erase "y" on the other nodes
+            c.Merge(a).Entries.Should().BeEquivalentTo(new Dictionary<string, string> { ["y"] = "Y" });
+            b.Merge(a).Entries.Should().BeEquivalentTo(new Dictionary<string, string> { ["y"] = "Y" });
+        }
     }
 }

@@ -767,5 +767,36 @@ namespace Akka.DistributedData.Tests
             merged3["b"].Elements.Should().BeEquivalentTo(ImmutableHashSet.Create("B2", "B3"));
             merged3["c"].Elements.Should().BeEquivalentTo(ImmutableHashSet.Create("C", "C2"));
         }
+
+        [Fact(DisplayName = "Should_KeepThirdNodesKey_When_RemoveDeltaArrivesBeforeThatPutDelta")]
+        public void Should_KeepThirdNodesKey_When_RemoveDeltaArrivesBeforeThatPutDelta()
+        {
+            var node3 = new UniqueAddress(new Address("akka.tcp", "Sys", "localhost", 2553), 3);
+
+            // node 3 puts "y"
+            var c = ORDictionary<string, GSet<string>>.Empty.SetItem(node3, "y", GSet.Create("Y"));
+            var putYDelta = c.Delta;
+            c = c.ResetDelta();
+
+            // node 2 puts "x", node 1 receives that delta
+            var b = ORDictionary<string, GSet<string>>.Empty.SetItem(_node2, "x", GSet.Create("X"));
+            var putXDelta = b.Delta;
+            b = b.ResetDelta();
+            var a = ORDictionary<string, GSet<string>>.Empty.MergeDelta(putXDelta);
+
+            // node 2 receives node 3's put, then removes "x"
+            b = b.MergeDelta(putYDelta).Remove(_node2, "x");
+            var removeXDelta = b.Delta;
+            b = b.ResetDelta();
+
+            // node 1 receives node 2's remove before node 3's put: deltas are only ordered per sender
+            a = a.MergeDelta(removeXDelta).MergeDelta(putYDelta);
+
+            a.Keys.Should().BeEquivalentTo("y");
+            // full state gossip from node 1 must not erase "y" on the other nodes
+            c.Merge(a).Keys.Should().BeEquivalentTo("y");
+            b.Merge(a).Keys.Should().BeEquivalentTo("y");
+            b.Merge(a).Entries["y"].Elements.Should().BeEquivalentTo("Y");
+        }
     }
 }

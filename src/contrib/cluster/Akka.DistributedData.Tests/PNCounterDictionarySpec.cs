@@ -185,5 +185,37 @@ namespace Akka.DistributedData.Tests
             var p1 = m1.Prune(_node2, _node1);
             p1.Entries["a"].ShouldBe(m1.Entries["a"]); // values should be merged after pruning
         }
+
+        [Fact(DisplayName = "Should_KeepThirdNodesKey_When_RemoveDeltaArrivesBeforeThatIncrementDelta")]
+        public void Should_KeepThirdNodesKey_When_RemoveDeltaArrivesBeforeThatIncrementDelta()
+        {
+            var node3 = new UniqueAddress(new Actor.Address("akka.tcp", "Sys", "localhost", 2553), 3);
+
+            // node 3 increments "y"
+            var c = PNCounterDictionary<string>.Empty.Increment(node3, "y", 2);
+            var incrementYDelta = c.Delta;
+            c = c.ResetDelta();
+
+            // node 2 increments "x", node 1 receives that delta
+            var b = PNCounterDictionary<string>.Empty.Increment(_node2, "x", 1);
+            var incrementXDelta = b.Delta;
+            b = b.ResetDelta();
+            var a = PNCounterDictionary<string>.Empty.MergeDelta(incrementXDelta);
+
+            // node 2 receives node 3's increment, then removes "x"
+            b = b.MergeDelta(incrementYDelta).Remove(_node2, "x");
+            var removeXDelta = b.Delta;
+            b = b.ResetDelta();
+
+            // node 1 receives node 2's remove before node 3's increment: deltas are only ordered per sender
+            a = a.MergeDelta(removeXDelta).MergeDelta(incrementYDelta);
+
+            a.Entries.Keys.Should().BeEquivalentTo("y");
+            // full state gossip from node 1 must not erase "y" on the other nodes
+            c.Merge(a).Entries.Keys.Should().BeEquivalentTo("y");
+            var merged = b.Merge(a);
+            merged.Entries.Keys.Should().BeEquivalentTo("y");
+            merged.Entries["y"].ShouldBe(new BigInteger(2));
+        }
     }
 }

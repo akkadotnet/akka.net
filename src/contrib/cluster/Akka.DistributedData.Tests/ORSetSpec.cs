@@ -689,6 +689,55 @@ namespace Akka.DistributedData.Tests
             r1.Merge(r2).Contains("e").Should().BeFalse("merge must be commutative; e was removed");
         }
 
+        [Fact(DisplayName = "Should_KeepThirdNodesAdd_When_RemoveDeltaArrivesBeforeThatAddDelta")]
+        public void Should_KeepThirdNodesAdd_When_RemoveDeltaArrivesBeforeThatAddDelta()
+        {
+            // node 3 adds "y"
+            var c = ORSet<string>.Empty.Add(_node3, "y");
+            var addYDelta = c.Delta;
+            c = c.ResetDelta();
+
+            // node 2 adds "x", node 1 receives that delta
+            var b = ORSet<string>.Empty.Add(_node2, "x");
+            var addXDelta = b.Delta;
+            b = b.ResetDelta();
+            var a = ORSet<string>.Empty.MergeDelta(addXDelta);
+
+            // node 2 receives node 3's add, then removes "x"
+            b = b.MergeDelta(addYDelta).Remove(_node2, "x");
+            var removeXDelta = b.Delta;
+            b = b.ResetDelta();
+
+            // node 1 receives node 2's remove before node 3's add: deltas are only ordered per sender
+            a = a.MergeDelta(removeXDelta).MergeDelta(addYDelta);
+
+            a.Elements.Should().BeEquivalentTo("y");
+            // full state gossip from node 1 must not erase "y" on the other nodes
+            c.Merge(a).Elements.Should().BeEquivalentTo("y");
+            b.Merge(a).Elements.Should().BeEquivalentTo("y");
+            a.Merge(b).Merge(c).Elements.Should().BeEquivalentTo("y");
+        }
+
+        [Fact(DisplayName = "Should_RemoveObservedElement_When_RemoveDeltaArrivesAfterThatAddDelta")]
+        public void Should_RemoveObservedElement_When_RemoveDeltaArrivesAfterThatAddDelta()
+        {
+            // node 3 adds "z", node 2 sees it and removes it
+            var c = ORSet<string>.Empty.Add(_node3, "z");
+            var addZDelta = c.Delta;
+            c = c.ResetDelta();
+            var b = ORSet<string>.Empty.MergeDelta(addZDelta).Remove(_node2, "z");
+            var removeZDelta = b.Delta;
+            b = b.ResetDelta();
+
+            // node 1 gets the add first, so the remove applies to it
+            var a = ORSet<string>.Empty.MergeDelta(addZDelta).MergeDelta(removeZDelta);
+            a.Elements.Should().BeEmpty();
+
+            // the remove still wins once full state is exchanged with the adder
+            c.Merge(b).Elements.Should().BeEmpty();
+            c.Merge(a).Elements.Should().BeEmpty();
+        }
+
         #endregion
     }
 }
