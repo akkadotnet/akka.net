@@ -1,3 +1,5 @@
+#nullable enable
+
 using Akka.Actor;
 using Akka.Reminders.PostgreSql;
 using Akka.Reminders.PostgreSql.Configuration;
@@ -151,6 +153,44 @@ public class SqliteReminderStorageSpecs : ReminderStorageSpecBase
 
         Assert.Equal(healthy.Key, Assert.Single(batch.Reminders).Key);
         Assert.True(timer.Elapsed < TimeSpan.FromSeconds(20), $"Fetch took {timer.Elapsed}");
+    }
+
+    [Fact(DisplayName = "Should_PreserveNewDeliveries_When_FailingUnreadableAckTimeouts")]
+    public async Task Should_PreserveNewDeliveries_When_FailingUnreadableAckTimeouts()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var now = WholeSecondNow();
+        var entity = CreateTestEntity("ack-race", "e1");
+        var due = now.AddMinutes(-3);
+        var reminders = new[] { "first", "pending", "redelivered" }
+            .Select(key => new ScheduledReminder(entity, new ReminderKey(key), due, "payload")).ToArray();
+        var deliveries = reminders.Select((row, index) => new AwaitingAckReminder(
+            entity, row.Key, due, due, now.AddMinutes(-2).AddSeconds(index))).ToArray();
+        Assert.True(await Storage!.CommitReminderMutationsAsync(new ReminderMutationBatch(reminders, [], deliveries), ct));
+
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection(_connectionString);
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        // The first cleanup advances two other occurrences after the same scan observed their old deadlines.
+        command.CommandText = """
+            UPDATE scheduled_reminders SET serializer_id = 987654;
+            CREATE TRIGGER advance_delivery AFTER UPDATE OF completion_status ON scheduled_reminders
+            WHEN NEW.reminder_key = 'first' AND NEW.completion_status = 'Failed'
+            BEGIN
+                UPDATE scheduled_reminders SET completion_status = 'Pending', ack_deadline_utc = NULL
+                WHERE reminder_key = 'pending';
+                UPDATE scheduled_reminders SET ack_deadline_utc = strftime('%Y-%m-%dT%H:%M:%f0000Z', ack_deadline_utc, '+1 second')
+                WHERE reminder_key = 'redelivered';
+            END;
+            """;
+        await command.ExecuteNonQueryAsync(ct);
+
+        Assert.Empty(await Storage.GetTimedOutAckRemindersAsync(now, new ReminderBatchSize(10), ct));
+        Assert.Equal(ReminderCompletionStatus.Failed, (await Storage.GetReminderOccurrenceStatusAsync(entity, reminders[0].Key, due, ct))?.CompletionStatus);
+        Assert.Equal(ReminderCompletionStatus.Pending, (await Storage.GetReminderOccurrenceStatusAsync(entity, reminders[1].Key, due, ct))?.CompletionStatus);
+        var redelivered = await Storage.GetReminderOccurrenceStatusAsync(entity, reminders[2].Key, due, ct);
+        Assert.Equal(ReminderCompletionStatus.AwaitingAck, redelivered?.CompletionStatus);
+        Assert.Equal(deliveries[2].AckDeadline.AddSeconds(1), redelivered?.AckDeadlineUtc);
     }
 
     private string? _databasePath;

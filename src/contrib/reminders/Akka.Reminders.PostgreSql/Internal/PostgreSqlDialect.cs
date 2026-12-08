@@ -137,12 +137,16 @@ internal sealed class PostgreSqlDialect : ISqlDialect
             """;
     }
 
-    public string GetBatchMarkCompletedSql(string schemaName, string tableName, int count, bool activeOnly = false)
+    public string GetBatchMarkCompletedSql(string schemaName, string tableName, int count, bool activeOnly = false, bool matchAckDeadline = false)
     {
         var fullTableName = QualifiedTable(schemaName, tableName);
         var values = string.Join(",\n                ",
             Enumerable.Range(0, count).Select(i =>
                 $"(@sr{i}::varchar, @eid{i}::varchar, @rk{i}::varchar, @due{i}::timestamptz)"));
+
+        var statusFilter = activeOnly ? "AND t.completion_status IN ('Pending', 'AwaitingAck')" : "";
+        if (matchAckDeadline)
+            statusFilter = "AND t.completion_status = 'AwaitingAck' AND t.ack_deadline_utc = @ExpectedAckDeadline";
 
         return $"""
             UPDATE {fullTableName} t
@@ -158,7 +162,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
               AND t.entity_id = v.entity_id
               AND t.reminder_key = v.reminder_key
               AND t.due_time_utc = v.due_time_utc
-              {(activeOnly ? "AND t.completion_status IN ('Pending', 'AwaitingAck')" : "")};
+              {statusFilter};
             """;
     }
 
@@ -309,7 +313,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
         return $"""
             SELECT shard_region_name, entity_id, reminder_key, when_utc, due_time_utc, repeat_interval_ticks,
                    serializer_id, manifest, payload, attempt_count, {retryPolicyColumn}last_failure_reason,
-                   max_delivery_window_ticks, delivery_deadline_utc
+                   max_delivery_window_ticks, delivery_deadline_utc, ack_deadline_utc
             FROM {fullTableName}
             WHERE completion_status = 'AwaitingAck'
               AND is_completed = FALSE

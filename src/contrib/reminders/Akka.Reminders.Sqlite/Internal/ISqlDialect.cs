@@ -9,7 +9,7 @@ internal interface ISqlDialect
     string GetCreateTableSql(string tableName);
     string GetBatchUpsertRemindersSql(string tableName, int count, bool insertIfAbsent = false, bool includeRetryPolicy = true);
     string GetSelectDueRemindersSql(string tableName, int maxCount, bool includeRetryPolicy = true);
-    string GetBatchMarkCompletedSql(string tableName, int count, bool activeOnly = false);
+    string GetBatchMarkCompletedSql(string tableName, int count, bool activeOnly = false, bool matchAckDeadline = false);
     string GetExpireRemindersSql(string tableName);
     string GetCleanupSql(string tableName);
     string GetOverviewAggregateSql(string tableName);

@@ -119,13 +119,17 @@ internal sealed class SqliteDialect : ISqlDialect
             """;
     }
 
-    public string GetBatchMarkCompletedSql(string tableName, int count, bool activeOnly = false)
+    public string GetBatchMarkCompletedSql(string tableName, int count, bool activeOnly = false, bool matchAckDeadline = false)
     {
         var fullTableName = QuoteIdentifier(tableName);
 
         var predicates = string.Join(" OR ",
             Enumerable.Range(0, count).Select(i =>
                 $"(shard_region_name = @sr{i} AND entity_id = @eid{i} AND reminder_key = @rk{i} AND due_time_utc = @due{i})"));
+
+        var statusFilter = activeOnly ? " AND completion_status IN ('Pending', 'AwaitingAck')" : "";
+        if (matchAckDeadline)
+            statusFilter = " AND completion_status = 'AwaitingAck' AND ack_deadline_utc = @ExpectedAckDeadline";
 
         return $"""
             UPDATE {fullTableName}
@@ -134,7 +138,7 @@ internal sealed class SqliteDialect : ISqlDialect
                 completion_status = @CompletionStatus,
                 delivered_at_utc = NULL,
                 ack_deadline_utc = NULL
-            WHERE ({predicates}){(activeOnly ? " AND completion_status IN ('Pending', 'AwaitingAck')" : "")};
+            WHERE ({predicates}){statusFilter};
             """;
     }
 
@@ -291,7 +295,7 @@ internal sealed class SqliteDialect : ISqlDialect
         return $"""
             SELECT shard_region_name, entity_id, reminder_key, when_utc, due_time_utc, repeat_interval_ticks,
                    serializer_id, manifest, payload, attempt_count, {retryPolicyColumn}last_failure_reason,
-                   max_delivery_window_ticks, delivery_deadline_utc
+                   max_delivery_window_ticks, delivery_deadline_utc, ack_deadline_utc
             FROM {fullTableName}
             WHERE completion_status = 'AwaitingAck'
               AND is_completed = 0

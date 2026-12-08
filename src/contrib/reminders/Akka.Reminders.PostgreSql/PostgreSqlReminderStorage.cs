@@ -525,7 +525,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
     {
         await EnsureInitializedAsync(cancellationToken);
         var reminders = new List<ScheduledReminder>();
-        var unreadable = new List<CompletedReminder>();
+        var unreadable = new List<(CompletedReminder Row, DateTime AckDeadline)>();
         await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using (var command = connection.CreateCommand())
@@ -546,13 +546,17 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
                     // and fail every later read, so no other timed-out row would be retried.
                     var row = new CompletedReminder(ex.Entity, ex.Key, ex.DueTimeUtc, TruncateToMicroseconds(now), ReminderCompletionStatus.Failed);
                     _log.Error(ex, "Marking timed-out reminder occurrence {0} as Failed", row);
-                    unreadable.Add(row);
+                    unreadable.Add((row, reader.GetDateTime(reader.GetOrdinal("ack_deadline_utc"))));
                 }
             }
         }
 
-        if (unreadable.Count > 0)
-            await MarkRemindersAsCompletedAsync(connection, null, unreadable, cancellationToken, activeOnly: true);
+        // A timeout scan can overlap a retry or redelivery of the same occurrence.
+        foreach (var group in unreadable.GroupBy(item => item.AckDeadline))
+        {
+            await MarkRemindersAsCompletedAsync(connection, null, group.Select(item => item.Row), cancellationToken,
+                activeOnly: true, expectedAckDeadline: group.Key);
+        }
 
         return reminders;
     }
@@ -863,7 +867,8 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         System.Data.Common.DbTransaction? transaction,
         IEnumerable<CompletedReminder> completedReminders,
         CancellationToken cancellationToken,
-        bool activeOnly = false)
+        bool activeOnly = false,
+        DateTime? expectedAckDeadline = null)
     {
         var remindersList = completedReminders.ToList();
         if (remindersList.Count == 0)
@@ -877,10 +882,12 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
             {
                 var chunk = items.Skip(offset).Take(MaxRemindersPerStatusUpdate).ToList();
                 await using var command = CreateCommand(connection, transaction);
-                command.CommandText = _dialect.GetBatchMarkCompletedSql(_settings.SchemaName, _settings.TableName, chunk.Count, activeOnly);
+                command.CommandText = _dialect.GetBatchMarkCompletedSql(_settings.SchemaName, _settings.TableName, chunk.Count, activeOnly, matchAckDeadline: expectedAckDeadline is not null);
                 command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
                 _dialect.AddParameter(command, "@CompletedAtUtc", group.Key.CompletedAt);
                 _dialect.AddParameter(command, "@CompletionStatus", group.Key.Status.ToString());
+                if (expectedAckDeadline is { } deadline)
+                    _dialect.AddParameter(command, "@ExpectedAckDeadline", deadline);
 
                 for (var i = 0; i < chunk.Count; i++)
                 {
