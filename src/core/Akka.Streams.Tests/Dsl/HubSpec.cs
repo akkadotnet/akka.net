@@ -1050,6 +1050,121 @@ namespace Akka.Streams.Tests.Dsl
             }, Materializer);
         }
 
+        [Fact(DisplayName = "Should_fail_registered_PartitionHub_consumers_When_partitioner_throws")]
+        public async Task Should_fail_registered_PartitionHub_consumers_When_partitioner_throws()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var failure = new TestException("partitioner failed");
+                var (upstream, hub) = this.SourceProbe<int>()
+                    .ToMaterialized(PartitionHub.Sink<int>(
+                        (_, e) => e == 2 ? throw failure : 0,
+                        startAfterNrOfConsumers: 1, bufferSize: 8), Keep.Both)
+                    .Run(Materializer);
+
+                var consumer = hub.RunWith(this.SinkProbe<int>(), Materializer);
+                await consumer.RequestAsync(10);
+                await upstream.SendNextAsync(1);
+                await consumer.ExpectNextAsync(1, 3.Seconds());
+
+                // the partitioner throws, which fails the hub stage
+                await upstream.SendNextAsync(2);
+                await upstream.ExpectCancellationAsync();
+
+                // the registered consumer must be told the hub is gone instead of waiting forever
+                (await consumer.ExpectErrorAsync()).Should().Be(failure);
+
+                // and later materializations see the same failure
+                await Awaiting(async () => await hub.RunWith(Sink.Seq<int>(), Materializer))
+                    .Should().ThrowAsync<TestException>().WithMessage("partitioner failed").WaitAsync(3.Seconds());
+            }, Materializer);
+        }
+
+        [Fact(DisplayName = "Should_fail_registered_PartitionHub_consumers_When_partitioner_returns_unknown_consumer_id")]
+        public async Task Should_fail_registered_PartitionHub_consumers_When_partitioner_returns_unknown_consumer_id()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var (upstream, hub) = this.SourceProbe<int>()
+                    .ToMaterialized(PartitionHub.StatefulSink<int>(
+                        () => (_, _) => -42L,
+                        startAfterNrOfConsumers: 1, bufferSize: 8), Keep.Both)
+                    .Run(Materializer);
+
+                var consumer = hub.RunWith(this.SinkProbe<int>(), Materializer);
+                await consumer.RequestAsync(1);
+                await upstream.SendNextAsync(1);
+                await upstream.ExpectCancellationAsync();
+
+                (await consumer.ExpectErrorAsync()).Should().BeOfType<ArgumentException>();
+            }, Materializer);
+        }
+
+        [Fact(DisplayName = "Should_fail_registered_PartitionHub_consumers_When_hub_is_terminated_abruptly")]
+        public async Task Should_fail_registered_PartitionHub_consumers_When_hub_is_terminated_abruptly()
+        {
+            // a dedicated (non-default) materializer, so that only the hub is shut down
+            var hubMaterializer = ActorMaterializer.Create(Sys, ActorMaterializerSettings.Create(Sys));
+            // Source.Never is fused with the hub, so shutting down its materializer stops the hub stage without
+            // an upstream failure
+            var hub = Source.Never<int>()
+                .RunWith(PartitionHub.Sink<int>((_, _) => 0, startAfterNrOfConsumers: 1, bufferSize: 8), hubMaterializer);
+
+            var consumer = hub.RunWith(this.SinkProbe<int>(), Materializer);
+            await consumer.RequestAsync(1);
+            await consumer.ExpectNoMsgAsync(200.Milliseconds());
+
+            hubMaterializer.Shutdown();
+
+            (await consumer.ExpectErrorAsync()).Should().BeOfType<AbruptStageTerminationException>();
+        }
+
+        [Fact(DisplayName = "Should_fail_registered_BroadcastHub_consumers_When_hub_is_terminated_abruptly")]
+        public async Task Should_fail_registered_BroadcastHub_consumers_When_hub_is_terminated_abruptly()
+        {
+            // a dedicated (non-default) materializer, so that only the hub is shut down
+            var hubMaterializer = ActorMaterializer.Create(Sys, ActorMaterializerSettings.Create(Sys));
+            // Source.Never is fused with the hub, so shutting down its materializer stops the hub stage without
+            // an upstream failure
+            var hub = Source.Never<int>().RunWith(BroadcastHub.Sink<int>(8), hubMaterializer);
+
+            var consumer = hub.RunWith(this.SinkProbe<int>(), Materializer);
+            await consumer.RequestAsync(1);
+            await consumer.ExpectNoMsgAsync(200.Milliseconds());
+
+            hubMaterializer.Shutdown();
+
+            (await consumer.ExpectErrorAsync()).Should().BeOfType<AbruptStageTerminationException>();
+        }
+
+        [Fact(DisplayName = "Should_complete_late_PartitionHub_consumer_When_upstream_finished_while_hub_kept_alive_by_other_consumer")]
+        public async Task Should_complete_late_PartitionHub_consumer_When_upstream_finished_while_hub_kept_alive_by_other_consumer()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var (upstream, hub) = this.SourceProbe<int>()
+                    .ToMaterialized(PartitionHub.Sink<int>((_, _) => 0, startAfterNrOfConsumers: 1, bufferSize: 8), Keep.Both)
+                    .Run(Materializer);
+
+                var consumer1 = hub.RunWith(this.SinkProbe<int>(), Materializer);
+                await consumer1.RequestAsync(1);
+                await upstream.SendNextAsync(1);
+                await consumer1.ExpectNextAsync(1, 3.Seconds());
+
+                // upstream finishes while consumer1 is still attached (it has not consumed its completion marker yet)
+                await upstream.SendCompleteAsync();
+                await Task.Delay(300);
+
+                // a consumer that attaches now must be completed, not hang forever
+                var consumer2 = hub.RunWith(this.SinkProbe<int>(), Materializer);
+                await consumer2.RequestAsync(1);
+                await consumer2.ExpectCompleteAsync();
+
+                await consumer1.RequestAsync(1);
+                await consumer1.ExpectCompleteAsync();
+            }, Materializer);
+        }
+
         private static Sink<int, Task<OrderedCount>> OrderedCountSink()
             => Sink.Aggregate<int, OrderedCount>(new OrderedCount(), (count, element) =>
             {
