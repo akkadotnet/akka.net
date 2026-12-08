@@ -1018,7 +1018,7 @@ public sealed partial class AkkaSerializerGenerator
         if (!isKey && mapping.Kind == FieldKind.Object && mapping.Key.Equals(key))
             return true;
 
-        var isDictionary = mapping.TypeArguments.Length == 2;
+        var isDictionary = IsMapLikeKind(mapping.Kind);
         for (var i = 0; i < mapping.TypeArguments.Length; i++)
         {
             if (AppearsOutsideDictionaryKey(mapping.TypeArguments[i], key, isDictionary && i == 0))
