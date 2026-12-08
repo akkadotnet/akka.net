@@ -126,5 +126,24 @@ namespace Akka.DistributedData.Tests
             d3.Should().Be(d3b);
             d3.GetHashCode().Should().Be(d3b.GetHashCode());
         }
+
+        [Fact(DisplayName = "Should_KeepDeltaVersions_When_PruningIsInitializedOrSeen")]
+        public void Should_KeepDeltaVersions_When_PruningIsInitializedOrSeen()
+        {
+            // DeltaVersions is the per-sender sequence number the Replicator checks before applying a
+            // causal delta. Losing it makes the next delta look like it skipped some, so it is rejected
+            // until full state gossip catches up.
+            var removed = new UniqueAddress(new Address("akka.tcp", "Sys", "localhost", 2555), 9);
+            var deltaVersions = VersionVector.Create(node2, 7);
+            var envelope = new DataEnvelope(GCounter.Empty.Increment(removed, 1), deltaVersions: deltaVersions);
+
+            var initialized = envelope.InitRemovedNodePruning(removed, node3);
+            initialized.Pruning[removed].Should().BeOfType<PruningInitialized>();
+            initialized.DeltaVersions.Should().Be(deltaVersions);
+
+            var seen = initialized.AddSeen(node4.Address);
+            ((PruningInitialized)seen.Pruning[removed]).Seen.Should().BeEquivalentTo(node4.Address);
+            seen.DeltaVersions.Should().Be(deltaVersions);
+        }
     }
 }
