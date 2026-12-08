@@ -463,6 +463,12 @@ public sealed partial class AkkaSerializerGenerator
             allMessages = allMessages.Where(message => allMessagesByType.ContainsKey(message.Key)).ToImmutableArray();
         }
 
+        // Case schemas participate in ordinary field validation, resolution and emission.
+        // Only their owning union is a top-level dispatch candidate.
+        allMessagesByType = allMessagesByType.AddRange(allMessagesByType.Values
+            .SelectMany(message => message.FSharpCases)
+            .Select(unionCase => new KeyValuePair<TypeKey, MessageInfo>(unionCase.Key, unionCase)));
+
         var resolvedMessagesByType = ResolveMessages(allMessagesByType, formattersByTarget, serializer.ProtocolTypeFullName, allMessages);
 
         // Decision 18's adoption rule: a registration on the serializer -- hand-written or
@@ -1837,9 +1843,12 @@ public sealed partial class AkkaSerializerGenerator
             }
             if (message.IsTopLevelUnion)
             {
-                w.Line("if (message.Value is null)");
-                using (w.Indented())
-                    w.Line("throw new global::System.Runtime.Serialization.SerializationException(\"Cannot serialize a default union as a top-level message.\");");
+                if (message.FSharpCases.IsEmpty)
+                {
+                    w.Line("if (message.Value is null)");
+                    using (w.Indented())
+                        w.Line("throw new global::System.Runtime.Serialization.SerializationException(\"Cannot serialize a default union as a top-level message.\");");
+                }
                 w.Raw("Write").Identifier(unionHelpers[BuildUnionSignature(message.Fields[0])]).Line("(ref writer, message);");
                 return;
             }
@@ -1854,7 +1863,7 @@ public sealed partial class AkkaSerializerGenerator
 
     private static void GenerateReadMessage(CodeWriter w, MessageInfo message, ImmutableDictionary<string, string> unionHelpers)
     {
-        w.Raw("private ").Type(TypeName.Global(message.FullyQualifiedName)).Raw(" Read").Identifier(GetMessageMethodName(message))
+        w.Raw("private ").Type(TypeName.Global(message.FSharpCase?.UnionType ?? message.FullyQualifiedName)).Raw(" Read").Identifier(GetMessageMethodName(message))
             .Line("(ref global::MessagePack.MessagePackReader reader)");
         using (w.Block())
         {
@@ -1970,7 +1979,21 @@ public sealed partial class AkkaSerializerGenerator
             return;
         }
 
-        w.Raw("return new ").Type(TypeName.Global(message.FullyQualifiedName)).Raw("(");
+        if (message.FSharpCase is { } unionCase)
+        {
+            w.Raw("return ").Type(TypeName.Global(unionCase.UnionType)).Raw(".").Identifier(unionCase.Factory);
+            if (unionCase.IsProperty)
+            {
+                w.Line(";");
+                return;
+            }
+            w.Raw("(");
+        }
+        else
+        {
+            w.Raw("return new ").Type(TypeName.Global(message.FullyQualifiedName)).Raw("(");
+        }
+
         var firstArgument = true;
         foreach (var argument in plan.Arguments)
         {
@@ -2102,7 +2125,8 @@ public sealed partial class AkkaSerializerGenerator
             if (!member.IsSupported || !messagesByType.TryGetValue(member.Key, out var memberMessage))
                 continue;
 
-            builder.Add(new ClosedSetMember(member.Key, memberMessage.Manifest, GetMessageMethodName(memberMessage)));
+            builder.Add(new ClosedSetMember(member.Key, memberMessage.Manifest, GetMessageMethodName(memberMessage),
+                fSharpTag: memberMessage.FSharpCase?.Tag, isFSharpUnion: !memberMessage.FSharpCases.IsEmpty));
         }
 
         return new ClosedSet(builder.ToImmutable());
@@ -2117,6 +2141,24 @@ public sealed partial class AkkaSerializerGenerator
             GenerateUnionRead(w, helper);
             GenerateUnionSize(w, helper);
         }
+    }
+
+    private static void GenerateUnionDiscriminator(CodeWriter w, string value, bool isFSharp)
+    {
+        if (isFSharp)
+            w.Raw("var tag = ").Raw(value).Line(".Tag;");
+        else
+            w.Raw("var runtimeType = ").Raw(value).Line(".GetType();");
+    }
+
+    private static void GenerateUnionCaseTest(CodeWriter w, ClosedSetMember member, string value)
+    {
+        if (member.FSharpTag is { } tag)
+            w.Raw("if (tag == ").Number(tag).Line(")");
+        else if (member.IsFSharpUnion)
+            w.Raw("if (").Raw(value).Raw(" is ").Type(TypeName.Global(member.TypeFullName)).Line(")");
+        else
+            w.Raw("if (runtimeType == typeof(").Type(TypeName.Global(member.TypeFullName)).Line("))");
     }
 
     // A C# 15 union field (UnionHelperPlan.IsCSharpUnion) is a struct: the helpers dispatch on the
@@ -2145,10 +2187,10 @@ public sealed partial class AkkaSerializerGenerator
                 w.BlankLine();
             }
 
-            w.Raw("var runtimeType = ").Raw(dispatchValue).Line(".GetType();");
+            GenerateUnionDiscriminator(w, dispatchValue, helper.UsesFSharpTags);
             foreach (var member in helper.Members.Members)
             {
-                w.Raw("if (runtimeType == typeof(").Type(TypeName.Global(member.TypeFullName)).Line("))");
+                GenerateUnionCaseTest(w, member, dispatchValue);
                 using (w.Block())
                 {
                     w.Line("writer.WriteMapHeader(2);");
@@ -2162,7 +2204,9 @@ public sealed partial class AkkaSerializerGenerator
                 w.BlankLine();
             }
 
-            w.Raw("throw new global::System.Runtime.Serialization.SerializationException($\"Type [{runtimeType}] is not a declared union member for union [")
+            w.Raw(helper.UsesFSharpTags
+                    ? "throw new global::System.Runtime.Serialization.SerializationException($\"Tag [{tag}] is not a declared F# union case for union ["
+                    : "throw new global::System.Runtime.Serialization.SerializationException($\"Type [{runtimeType}] is not a declared union member for union [")
                 .LiteralText(helper.FieldTypeFullName).Line("].\");");
         }
 
@@ -2186,7 +2230,7 @@ public sealed partial class AkkaSerializerGenerator
             w.Line("var fieldCount = reader.ReadMapHeader();");
             w.Line("string? manifest = null;");
             w.Type(TypeName.Global(helper.FieldTypeFullName));
-            if (!helper.IsCSharpUnion)
+            if (!helper.IsValueType)
                 w.Raw("?");
             w.Line(" result = default;");
             w.Line("var hasPayload = false;");
@@ -2247,7 +2291,7 @@ public sealed partial class AkkaSerializerGenerator
             }
 
             w.BlankLine();
-            w.Line(helper.IsCSharpUnion ? "if (!hasPayload)" : "if (!hasPayload || result is null)");
+            w.Line(helper.IsValueType ? "if (!hasPayload)" : "if (!hasPayload || result is null)");
             using (w.Indented())
             {
                 w.Raw("throw new global::System.Runtime.Serialization.SerializationException(\"Missing union payload for union [")
@@ -2277,10 +2321,11 @@ public sealed partial class AkkaSerializerGenerator
                 w.BlankLine();
             }
 
-            w.Raw("var runtimeType = ").Raw(dispatchValue).Line(".GetType();");
+            if (helper.UsesFSharpTags || helper.Members.Members.Any(member => !member.IsFSharpUnion))
+                GenerateUnionDiscriminator(w, dispatchValue, helper.UsesFSharpTags);
             foreach (var member in helper.Members.Members)
             {
-                w.Raw("if (runtimeType == typeof(").Type(TypeName.Global(member.TypeFullName)).Line("))");
+                GenerateUnionCaseTest(w, member, dispatchValue);
                 using (w.Block())
                 {
                     w.Raw("var payloadSize = SizeOf").Identifier(member.MethodName).Raw("((").Type(TypeName.Global(member.TypeFullName)).Raw(")").Raw(dispatchValue).Line(");");
@@ -2686,7 +2731,7 @@ public sealed partial class AkkaSerializerGenerator
 
     // ImmutableArray<T> has no public Count (it is an explicit ICollection<T>/IReadOnlyCollection<T>
     // implementation, inaccessible on the struct type directly) -- only Length, exactly like T[].
-    private static string CollectionCountMember(FieldKind kind) => kind is FieldKind.Array or FieldKind.ImmutableArray ? "Length" : "Count";
+    private static string CollectionCountMember(FieldKind kind) => kind is FieldKind.Array or FieldKind.ImmutableArray or FieldKind.FSharpList ? "Length" : "Count";
 
     /// <summary>
     /// The element's type as a type ARGUMENT or array element: <see cref="TypeMapping.DeclaredTypeName"/>
@@ -3057,10 +3102,13 @@ public sealed partial class AkkaSerializerGenerator
                 {
                     EmitReadElement(w, unionHelpers, key, keyVar, alloc);
                     EmitReadElement(w, unionHelpers, val, valVar, alloc);
-                    // Last-write-wins on a duplicate key, matching Dictionary<K,V>'s own indexer semantics
-                    // -- true for the plain Dictionary allocation above AND for ImmutableDictionary.Builder's
-                    // indexer (verified: Builder[key] = value overwrites an existing entry, same as Dictionary).
-                    w.Local(collection).Raw("[").Value(ElementStore(key, keyVar)).Raw("] = ").Value(ElementStore(val, valVar)).Line(";");
+                    // F# MapModule.OfSeq applies F# comparison and resolves duplicate keys in order.
+                    // Both dictionary builders use last-write-wins indexer assignment.
+                    if (mapping.Kind == FieldKind.FSharpMap)
+                        w.Local(collection).Raw("[").Local(index).Raw("] = global::System.Tuple.Create(")
+                            .Value(ElementStore(key, keyVar)).Raw(", ").Value(ElementStore(val, valVar)).Line(");");
+                    else
+                        w.Local(collection).Raw("[").Value(ElementStore(key, keyVar)).Raw("] = ").Value(ElementStore(val, valVar)).Line(";");
                 }
             }
             else
@@ -3149,6 +3197,14 @@ public sealed partial class AkkaSerializerGenerator
     /// </summary>
     private static void EmitMapLikeAllocation(CodeWriter w, FieldKind kind, string keyTypeName, string valueTypeName, Local collectionVar, Local lengthVar)
     {
+        if (kind == FieldKind.FSharpMap)
+        {
+            w.Raw("var ").Local(collectionVar).Raw(" = new global::System.Tuple<")
+                .Type(TypeName.Global(keyTypeName)).Raw(", ").Type(TypeName.Global(valueTypeName))
+                .Raw(">[").Local(lengthVar).Line("];");
+            return;
+        }
+
         if (kind is FieldKind.ImmutableDictionary or FieldKind.IImmutableDictionary)
         {
             w.Raw("var ").Local(collectionVar).Raw(" = global::System.Collections.Immutable.ImmutableDictionary.CreateBuilder<")
@@ -3185,6 +3241,15 @@ public sealed partial class AkkaSerializerGenerator
             case FieldKind.IImmutableSet:
             case FieldKind.IImmutableDictionary:
                 w.Local(collectionVar).Raw(".ToImmutable()");
+                break;
+            case FieldKind.FSharpList:
+                w.Raw("global::Microsoft.FSharp.Collections.ListModule.OfSeq(").Local(collectionVar).Raw(")");
+                break;
+            case FieldKind.FSharpSet:
+                w.Raw("global::Microsoft.FSharp.Collections.SetModule.OfSeq(").Local(collectionVar).Raw(")");
+                break;
+            case FieldKind.FSharpMap:
+                w.Raw("global::Microsoft.FSharp.Collections.MapModule.OfSeq(").Local(collectionVar).Raw(")");
                 break;
             default:
                 w.Local(collectionVar);
@@ -3556,11 +3621,13 @@ public sealed partial class AkkaSerializerGenerator
         => kind is FieldKind.Array or FieldKind.List or FieldKind.ReadOnlyList or FieldKind.Dictionary
             or FieldKind.ReadOnlyCollection or FieldKind.ReadOnlyDictionary
             or FieldKind.ImmutableArray or FieldKind.ImmutableList or FieldKind.ImmutableHashSet or FieldKind.ImmutableDictionary
-            or FieldKind.IImmutableList or FieldKind.IImmutableSet or FieldKind.IImmutableDictionary;
+            or FieldKind.IImmutableList or FieldKind.IImmutableSet or FieldKind.IImmutableDictionary
+            or FieldKind.FSharpList or FieldKind.FSharpSet or FieldKind.FSharpMap;
 
     /// <summary>Whether a collection kind encodes as a MessagePack MAP (key/value pairs) rather than an ARRAY.</summary>
     private static bool IsMapLikeKind(FieldKind kind)
-        => kind is FieldKind.Dictionary or FieldKind.ReadOnlyDictionary or FieldKind.ImmutableDictionary or FieldKind.IImmutableDictionary;
+        => kind is FieldKind.Dictionary or FieldKind.ReadOnlyDictionary or FieldKind.ImmutableDictionary
+            or FieldKind.IImmutableDictionary or FieldKind.FSharpMap;
 
     /// <summary>
     /// Whether a collection kind is a VALUE type (struct) rather than a reference type. Only

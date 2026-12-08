@@ -748,10 +748,20 @@ public sealed partial class AkkaSerializerGenerator
                 }
             }
 
-            if (candidate.TypeKind is not (TypeKind.Class or TypeKind.Struct) || candidate.IsAbstract || candidate.IsGenericType)
+            if (candidate.TypeKind is not (TypeKind.Class or TypeKind.Struct) || candidate.IsGenericType)
                 continue;
 
             var isMarked = knownTypes.SerializableAttribute != null && HasSerializableAttribute(candidate, knownTypes);
+            if (candidate.IsAbstract && !(isMarked && IsFSharpUnion(candidate)))
+                continue;
+
+            // Public F# case classes inherit the protocol from the marked union. The union owns
+            // their dispatch and wire identity, so they do not need their own attribute.
+            if (!isMarked && candidate.BaseType is { } unionBase
+                && SymbolEqualityComparer.Default.Equals(candidate.ContainingType, unionBase)
+                && HasSerializableAttribute(unionBase, knownTypes) && IsFSharpUnion(unionBase))
+                continue;
+
             var protocols = GetProtocolNames(candidate);
             if (!isMarked && protocols.IsEmpty)
                 continue;
