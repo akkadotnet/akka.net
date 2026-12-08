@@ -119,6 +119,32 @@ public abstract partial class ReminderStorageSpecBase
         Assert.Equal(TimeSpan.FromSeconds(30), batch.NextOverview.TimeUntilNext);
     }
 
+    [Fact(DisplayName = "Should_FailUnreadableRowAndReturnTheRest_When_ReadingTimedOutAwaitingAckRows")]
+    public async Task GetTimedOutAckRemindersAsync_Should_FailUnreadableOccurrence_And_ReturnTheRest()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var now = WholeSecondNow();
+        var entity = CreateTestEntity("ack-poison", "e1");
+        var poison = new ScheduledReminder(entity, new ReminderKey("poison"), now.AddMinutes(-2), "payload");
+        var healthy = new ScheduledReminder(entity, new ReminderKey("healthy"), now.AddMinutes(-2), "healthy");
+        Assert.True(await Storage!.CommitReminderMutationsAsync(new ReminderMutationBatch(
+            [poison, healthy], [],
+            [
+                // The unreadable row has the earliest ack deadline, as after a failover, so it heads every page.
+                new AwaitingAckReminder(entity, poison.Key, poison.DueTimeUtc, now.AddMinutes(-2), now.AddMinutes(-1).AddSeconds(-1)),
+                new AwaitingAckReminder(entity, healthy.Key, healthy.DueTimeUtc, now.AddMinutes(-2), now.AddMinutes(-1)),
+            ]), ct));
+        if (!await CorruptPayloadAsync(poison))
+            return;
+
+        var timedOut = await Storage.GetTimedOutAckRemindersAsync(now, new ReminderBatchSize(10), ct);
+
+        Assert.Equal(healthy.Key, Assert.Single(timedOut).Key);
+        Assert.Equal(ReminderCompletionStatus.Failed, await CompletionStatusAsync(poison));
+        // Once ended it no longer heads the page, even a page of one.
+        Assert.Equal(healthy.Key, Assert.Single(await Storage.GetTimedOutAckRemindersAsync(now, new ReminderBatchSize(1), ct)).Key);
+    }
+
     [Fact]
     public async Task GetRemindersForEntityAsync_Should_SkipLiveUnreadableOccurrence_And_ListTheRest()
     {

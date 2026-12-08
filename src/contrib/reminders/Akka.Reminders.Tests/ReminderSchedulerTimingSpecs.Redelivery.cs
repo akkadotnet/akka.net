@@ -1,6 +1,8 @@
 #nullable enable
 
 using Akka.Actor;
+using Akka.Reminders.Sqlite;
+using Akka.Reminders.Sqlite.Configuration;
 using Akka.Reminders.Storage;
 
 namespace Akka.Reminders.Tests;
@@ -81,5 +83,47 @@ public partial class ReminderSchedulerTimingSpecs
         var retry = await region.ExpectMsgAsync<ReminderEnvelope<string>>(ReplyTimeout, cancellationToken: Ct);
         Assert.Equal(due, retry.DueTimeUtc);
         Assert.Equal(ReminderAckResponseCode.Success, (await client.AckAsync(retry, Ct)).ResponseCode);
+    }
+
+    [Fact(DisplayName = "Should_RetryOtherTimedOutReminders_When_AnAwaitingAckPayloadIsUnreadable")]
+    public async Task Should_RetryOtherTimedOutReminders_When_AnAwaitingAckPayloadIsUnreadable()
+    {
+        var connectionString = SqliteConnectionString();
+        var storage = new SqliteReminderStorage(SqliteReminderStorageSettings.Create(connectionString), Sys);
+        var entity = new ReminderEntity("ack-poison-region", "e1");
+        var (poison, healthy) = (new ReminderKey("poison"), new ReminderKey("healthy"));
+        var sentAt = VirtualTime.Now.AddMinutes(-2);
+        Assert.True(await storage.CommitReminderMutationsAsync(new ReminderMutationBatch(
+            [new ScheduledReminder(entity, poison, sentAt, "payload"), new ScheduledReminder(entity, healthy, sentAt, "healthy")],
+            [],
+            [
+                // The unreadable row timed out first, so it heads every read of timed-out rows.
+                new AwaitingAckReminder(entity, poison, sentAt, sentAt, VirtualTime.Now.AddMinutes(-1).AddSeconds(-1)),
+                new AwaitingAckReminder(entity, healthy, sentAt, sentAt, VirtualTime.Now.AddMinutes(-1)),
+            ]), Ct));
+        await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(connectionString))
+        {
+            await connection.OpenAsync(Ct);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE scheduled_reminders SET serializer_id = 987654 WHERE reminder_key = 'poison'";
+            Assert.Equal(1, await command.ExecuteNonQueryAsync(Ct));
+        }
+
+        var settings = new ReminderSettings { MaxSlippage = TimeSpan.Zero };
+        var (scheduler, _, region) = Setup("ack-poison", storage, settings);
+
+        // The ack-timeout pass at startup ends the unreadable row and retries the other one.
+        await AwaitAssertAsync(async () =>
+        {
+            // One tick, not zero: see NextDeliveryAsync.
+            VirtualTime.Advance(TimeSpan.FromTicks(1));
+            Assert.Equal(ReminderCompletionStatus.Failed, (await StatusAsync(scheduler, entity, poison, sentAt))?.CompletionStatus);
+        }, ReplyTimeout, TimeSpan.FromMilliseconds(50), cancellationToken: Ct);
+        await AwaitStatusAsync(scheduler, entity, healthy, sentAt, ReminderCompletionStatus.Pending);
+
+        VirtualTime.Advance(settings.AckTimeoutRedeliveryDelay + TimeSpan.FromTicks(1));
+        var retry = await region.ExpectMsgAsync<ReminderEnvelope<string>>(ReplyTimeout, cancellationToken: Ct);
+        Assert.Equal("healthy", retry.Message);
+        Assert.Equal(sentAt, retry.DueTimeUtc);
     }
 }

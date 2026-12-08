@@ -522,19 +522,36 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
     {
         await EnsureInitializedAsync(cancellationToken);
         var reminders = new List<ScheduledReminder>();
+        var unreadable = new List<CompletedReminder>();
 
         await using var connection = await CreateConnectionAsync(cancellationToken);
         await connection.OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = _dialect.GetTimedOutAckRemindersSql(_settings.SchemaName, _settings.TableName, maxCount.Value, _hasRetryPolicyColumn);
-        command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
-        _dialect.AddParameter(command, "@Now", now.UtcDateTime);
-
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+        await using (var command = connection.CreateCommand())
         {
-            reminders.Add(ReadReminderFromReader(reader));
+            command.CommandText = _dialect.GetTimedOutAckRemindersSql(_settings.SchemaName, _settings.TableName, maxCount.Value, _hasRetryPolicyColumn);
+            command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
+            _dialect.AddParameter(command, "@Now", now.UtcDateTime);
+
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                try
+                {
+                    reminders.Add(ReadReminderFromReader(reader));
+                }
+                catch (UnreadablePayloadException ex)
+                {
+                    // It cannot be sent again. Left AwaitingAck, it would stay first by ack deadline
+                    // and fail every later read, so no other timed-out row would be retried.
+                    var row = new CompletedReminder(ex.Entity, ex.Key, ex.DueTimeUtc, now, ReminderCompletionStatus.Failed);
+                    _log.Error(ex, "Marking timed-out reminder occurrence {0} as Failed", row);
+                    unreadable.Add(row);
+                }
+            }
         }
+
+        if (unreadable.Count > 0)
+            await MarkRemindersAsCompletedAsync(connection, null, unreadable, cancellationToken, activeOnly: true);
 
         return reminders;
     }

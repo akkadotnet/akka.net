@@ -129,6 +129,8 @@ CheckAckTimeouts fires:
   -> Expire stale occurrences
   -> Scan storage for AwaitingAck rows whose ack deadline has elapsed
   -> For each timed-out occurrence:
+      -> If the occurrence is unreadable (its payload cannot be deserialized):
+          storage marks it Failed and returns the other rows
       -> If retry is possible (within MaxDeliveryAttempts and deadline):
           schedule retry at the current time plus AckTimeoutRedeliveryDelay
       -> Otherwise: mark Failed or Expired
@@ -200,6 +202,8 @@ Delivery-state writes now happen **before** user messages are sent.
 - Once `AckTimeout` elapses, the deadline-driven `CheckAckTimeouts` timer fires.
 - The scheduler retries after `AckTimeoutRedeliveryDelay` and increments the attempt count.
 - Retries stop when the occurrence would exceed its deadline or `MaxDeliveryAttempts`.
+- A timed-out row whose payload cannot be deserialized cannot be sent again. Storage marks it `Failed`
+  and returns the other timed-out rows, so it cannot block ack-timeout processing for the rest.
 
 ### Ack buffer flush fails
 
@@ -269,6 +273,9 @@ row during the fetch, so it cannot block other reminders:
 - Still inside its deadline, or with no deadline: logged as an error, skipped for this fetch, and
   left `Pending`, so fixing the type mapping recovers it. The fetch pages past skipped rows, and the
   overview it returns leaves them out, so they cannot cause a loop of immediate re-fetches.
+- `AwaitingAck` past its ack deadline: marked `Failed` when the ack-timeout scan reads it, whatever its
+  delivery deadline. It cannot be sent again, and left `AwaitingAck` it would stay first in every scan
+  (they are ordered by ack deadline) and keep the overdue ack deadline that re-arms the scan.
 
 ### Late ack for superseded recurring occurrence
 
