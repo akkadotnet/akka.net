@@ -894,6 +894,7 @@ public sealed partial class AkkaSerializerGenerator
                 indices.Add((int)attribute.ConstructorArguments[0].Value!);
                 if (IsInheritedMember(annotated!, symbol))
                     inheritedMembers.Add(annotated!);
+                AddNotVisibleToOtherAssembliesDiagnostic(member, symbol, key, compilation, diagnostics);
             }
         }
 
@@ -935,6 +936,50 @@ public sealed partial class AkkaSerializerGenerator
         diagnostics.Add(new DiagnosticSpec(DiagnosticKey.HidesAnnotatedMember, new LocationKey(key, name),
             name, ToDisplayName(key.DisplayName), hiddenMember.ContainingType.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)));
     }
+
+    /// <summary>
+    /// AKKASG058: a public <c>[AkkaSerializable]</c> type's <c>[AkkaField]</c> member, declared in this
+    /// compilation, that is readable here but not from another assembly. Another assembly's generator
+    /// reads the type from metadata, and Roslyn does not import an <c>internal</c> member there unless
+    /// this assembly grants <c>[InternalsVisibleTo]</c>, so that serializer leaves the member out with no
+    /// diagnostic of its own; the other non-public shapes fail there (AKKASG028/AKKASG039). This
+    /// assembly cannot tell which assemblies will nest the type, so it warns here, at the member.
+    /// <paramref name="member"/> has already passed <see cref="GetInvalidFieldReason"/>.
+    /// </summary>
+    private static void AddNotVisibleToOtherAssembliesDiagnostic(
+        ISymbol member, INamedTypeSymbol type, TypeKey key, Compilation compilation,
+        ImmutableArray<DiagnosticSpec>.Builder diagnostics)
+    {
+        if (!SymbolEqualityComparer.Default.Equals(member.ContainingAssembly, compilation.Assembly))
+            return;
+        for (var containing = type; containing != null; containing = containing.ContainingType)
+        {
+            if (containing.DeclaredAccessibility != Accessibility.Public)
+                return;
+        }
+
+        var reason = member.DeclaredAccessibility != Accessibility.Public
+            ? "is " + DescribeAccessibility(member.DeclaredAccessibility)
+            : member is IPropertySymbol { GetMethod: { DeclaredAccessibility: not Accessibility.Public } getter }
+                ? "has " + (getter.DeclaredAccessibility == Accessibility.Internal ? "an " : "a ") + DescribeAccessibility(getter.DeclaredAccessibility) + " getter"
+                : string.Empty;
+        if (reason.Length == 0)
+            return;
+
+        var name = GetMemberName(member);
+        diagnostics.Add(new DiagnosticSpec(DiagnosticKey.FieldMemberNotVisibleToOtherAssemblies, new LocationKey(key, name),
+            name, ToDisplayName(key.DisplayName), reason));
+    }
+
+    private static string DescribeAccessibility(Accessibility accessibility) => accessibility switch
+    {
+        Accessibility.Internal => "internal",
+        Accessibility.ProtectedOrInternal => "protected internal",
+        Accessibility.ProtectedAndInternal => "private protected",
+        Accessibility.Protected => "protected",
+        Accessibility.Private => "private",
+        _ => "not public"
+    };
 
     /// <summary>
     /// TEMPORARY (remove before the 1.6 release candidate): one AKKASG056 for the derived type,
@@ -1373,6 +1418,8 @@ public sealed partial class AkkaSerializerGenerator
 
             if (declarationDiagnostics != null && IsInheritedMember(annotated!, symbol))
                 inheritedMembers.Add(annotated!);
+            if (declarationDiagnostics != null)
+                AddNotVisibleToOtherAssembliesDiagnostic(member, symbol, key, compilation, declarationDiagnostics);
 
             var index = (int)fieldAttribute.ConstructorArguments[0].Value!;
             var memberType = GetMemberType(member);

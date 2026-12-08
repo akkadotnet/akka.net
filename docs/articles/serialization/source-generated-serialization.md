@@ -1172,6 +1172,15 @@ inaccessible, wherever it sits. A top-level implementor the walk cannot see or r
 join the closed set; there is no local reference site to report an accessibility failure against,
 so it stays silently absent, the same way an unrelated type would.
 
+A plain `internal` `[AkkaField]` member is the one gap AKKASG039 can't catch. Roslyn doesn't import
+an `internal` member into another assembly at all unless that assembly is granted
+`[InternalsVisibleTo]`, so the serializer's generator never sees the member and leaves it out of the
+type's bytes without an error. The type's own assembly reports it instead: when a public
+`[AkkaSerializable]` type has an `[AkkaField]` member that isn't public, or a property whose getter
+isn't public, its project gets **AKKASG058**, a warning at that member. Make the member public, or,
+if the type is only serialized by its own assembly or by assemblies it grants
+`[InternalsVisibleTo]`, suppress the warning.
+
 Every diagnostic in this section reports at the **local reference site**: the property that names
 the type, the `[AkkaSerializerIncludes<T>]` attribute application, or (for a placement
 mistake) the local type declaration -- see [Serializer Placement](#serializer-placement). The
@@ -1634,6 +1643,7 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG055 | Error | Annotated member re-declares an annotated base member | A `new` or `override` member has `[AkkaField]` and so does the base member it re-declares. Keep one annotation. See [Inherited Members](#inherited-members). |
 | AKKASG056 | Warning | Inherited `[AkkaField]` members are now serialized | An `[AkkaSerializable]` type inherits `[AkkaField]` members from a base class, so its bytes now include them; earlier 1.6 betas ignored inherited members. One warning per derived type lists every inherited member by declaring type. **Temporary**: removed before the 1.6 release candidate. Suppress it like any warning (`#pragma warning disable AKKASG056`, `NoWarn`, or `.editorconfig`) once you have accounted for the wire change. See [Inherited Members](#inherited-members). |
 | AKKASG057 | Warning | Member hides an annotated base member | A `new` member without `[AkkaField]` has the name of a base member that has one, so the base member is no longer serialized and its data is dropped. Put `[AkkaField]` on the new member (same index) or rename it. See [Inherited Members](#inherited-members). |
+| AKKASG058 | Warning | [AkkaField] member of a public type is not visible to other assemblies | A public `[AkkaSerializable]` type has an `[AkkaField]` member, declared or inherited from this assembly, that is not public or whose getter is not public. A serializer generated in another assembly cannot read it; an `internal` member is left out of its bytes without an error. Make the member public, or suppress the warning if only this assembly, or assemblies it grants `[InternalsVisibleTo]`, serialize the type. See [Cross-assembly types](#cross-assembly-types). |
 
 ## Limitations Today and Planned Changes
 

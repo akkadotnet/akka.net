@@ -603,6 +603,21 @@ public sealed partial class AkkaSerializerGenerator
         isEnabledByDefault: true);
 
     /// <summary>
+    /// A public <c>[AkkaSerializable]</c> type has an <c>[AkkaField]</c> member that only this assembly
+    /// (and assemblies it grants <c>[InternalsVisibleTo]</c>) can read. A serializer generated in any
+    /// other assembly cannot read it: an <c>internal</c> member is not even imported there, so that
+    /// serializer leaves it out of the bytes with no diagnostic. Reported in the type's own assembly, at
+    /// the member, because the assembly that nests the type cannot see the member to report it.
+    /// </summary>
+    private static readonly DiagnosticDescriptor FieldMemberNotVisibleToOtherAssemblies = new(
+        "AKKASG058",
+        "[AkkaField] member of a public type is not visible to other assemblies",
+        "Member '{0}' of public [AkkaSerializable] type '{1}' {2}, so a serializer generated in another assembly cannot read it. Such a serializer leaves an internal member out of the bytes without an error. Make the member public, or suppress this warning if '{1}' is only serialized by this assembly or by assemblies it grants [InternalsVisibleTo].",
+        "Akka.Serialization.V2",
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    /// <summary>
     /// Resolves a <see cref="DiagnosticKey"/> to the exact <see cref="DiagnosticDescriptor"/> field
     /// above it names, and turns a <see cref="DiagnosticSpec"/> into a real <see cref="Diagnostic"/>
     /// -- the ONE place in this generator that happens. Private, not a cached pipeline model: it
@@ -669,6 +684,7 @@ public sealed partial class AkkaSerializerGenerator
             DiagnosticKey.InheritedFieldMembersSerialized => InheritedFieldMembersSerialized,
             DiagnosticKey.HidesAnnotatedMember => HidesAnnotatedMember,
             DiagnosticKey.FormatterTypeNotAccessible => FormatterTypeNotAccessible,
+            DiagnosticKey.FieldMemberNotVisibleToOtherAssemblies => FieldMemberNotVisibleToOtherAssemblies,
             _ => throw new ArgumentOutOfRangeException(nameof(key), key, "Unknown DiagnosticKey: add a case mapping it to its DiagnosticDescriptor.")
         };
 

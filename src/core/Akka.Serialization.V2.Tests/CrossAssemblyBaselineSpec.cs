@@ -626,6 +626,120 @@ public sealed class CrossAssemblyBaselineSpec
         generatedSource.Should().BeEmpty("AKKASG019 is an error, so the pipeline skips AddSource for ShopSerializer");
     }
 
+    // ------------------------------------------------------------------------------------------
+    // AKKASG058: an internal [AkkaField] member of a public type is not imported into another
+    // assembly at all, so a serializer generated there leaves it out with nothing to report. The
+    // type's own assembly warns instead.
+    // ------------------------------------------------------------------------------------------
+
+    private const string AddressWithInternalZip = """
+        #nullable enable
+        using Akka.Serialization.V2;
+        {0}
+        namespace InternalZip.AssemblyA;
+        [AkkaSerializable]
+        public sealed class Address
+        {
+            [AkkaField(1)] public string City { get; init; } = "";
+            [AkkaField(2)] internal string Zip { get; init; } = "";
+        }
+        """;
+
+    [Theory(DisplayName = "Should_LeaveTheInternalMemberOutUnlessGrantedInternalsVisibleTo_When_AnotherAssemblyNestsThePublicType")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Should_LeaveTheInternalMemberOutUnlessGrantedInternalsVisibleTo_When_AnotherAssemblyNestsThePublicType(bool visible)
+    {
+        // The documented limitation AKKASG058 exists for: B gets no diagnostic of its own.
+        var sourceA = AddressWithInternalZip.Replace("{0}",
+            visible ? "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"AkkaSerializationGeneratorHarness\")]" : string.Empty);
+        const string sourceB = """
+            #nullable enable
+            using Akka.Serialization.V2;
+            using InternalZip.AssemblyA;
+            namespace InternalZip.AssemblyB;
+            public interface IShop { }
+            [AkkaSerializable(Manifest = "ship-v1")]
+            public sealed record Ship([property: AkkaField(1)] Address To) : IShop;
+            [AkkaSerializer<IShop>("ship", 130214)]
+            public sealed partial class ShipSerializer : AkkaSerializer
+            { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
+            """;
+
+        var (generatorDiagnostics, compileDiagnostics, generatedSource) = RunGeneratorAgainstB(
+            sourceB, CompileAssemblyAToReference(sourceA, "InternalZip.A"), "InternalZip.B");
+
+        generatorDiagnostics.Should().BeEmpty();
+        compileDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        var writeAddress = generatedSource.Substring(generatedSource.IndexOf("private void WriteAddress_", StringComparison.Ordinal));
+        writeAddress.Should().Contain(visible ? "writer.WriteMapHeader(2);" : "writer.WriteMapHeader(1);");
+        writeAddress.Substring(0, writeAddress.IndexOf("\n    }", StringComparison.Ordinal)).Contains("message.Zip", StringComparison.Ordinal)
+            .Should().Be(visible);
+    }
+
+    [Theory(DisplayName = "Should_WarnAtTheMember_When_APublicSerializableTypeHasAFieldMemberOtherAssembliesCannotRead")]
+    [InlineData("[AkkaField(2)] internal string Zip { get; init; } = \"\";", "is internal")]
+    [InlineData("[AkkaField(2)] internal string Zip = \"\";", "is internal")]
+    [InlineData("[AkkaField(2)] protected internal string Zip { get; init; } = \"\";", "is protected internal")]
+    [InlineData("[AkkaField(2)] public string Zip { internal get; init; } = \"\";", "has an internal getter")]
+    public void Should_WarnAtTheMember_When_APublicSerializableTypeHasAFieldMemberOtherAssembliesCannotRead(string zip, string reason)
+    {
+        var result = GeneratorTestHarness.Run($$"""
+            #nullable enable
+            using Akka.Serialization.V2;
+            namespace InternalZip.Owner;
+            [AkkaSerializable]
+            public sealed class Address
+            {
+                [AkkaField(1)] public string City { get; init; } = "";
+                {{zip}}
+            }
+            """);
+
+        var warning = result.GeneratorDiagnostics.Should().ContainSingle().Which;
+        warning.Id.Should().Be("AKKASG058");
+        warning.Severity.Should().Be(DiagnosticSeverity.Warning);
+        warning.GetMessage().Should().Be(
+            $"Member 'Zip' of public [AkkaSerializable] type 'InternalZip.Owner.Address' {reason}, so a serializer generated in another assembly cannot read it. " +
+            "Such a serializer leaves an internal member out of the bytes without an error. Make the member public, or suppress this warning " +
+            "if 'InternalZip.Owner.Address' is only serialized by this assembly or by assemblies it grants [InternalsVisibleTo].");
+        warning.Location.SourceTree!.ToString().Substring(warning.Location.SourceSpan.Start).Should().StartWith("Zip");
+    }
+
+    [Fact(DisplayName = "Should_WarnForEachPublicDerivedType_When_AnInternalFieldMemberIsInheritedFromABaseInTheSameAssembly")]
+    public void Should_WarnForEachPublicDerivedType_When_AnInternalFieldMemberIsInheritedFromABaseInTheSameAssembly()
+    {
+        var result = GeneratorTestHarness.Run("""
+            #nullable enable
+            using Akka.Serialization.V2;
+            namespace InternalZip.Inherited;
+            public abstract class Located { [AkkaField(1)] internal string Zip { get; init; } = ""; }
+            [AkkaSerializable] public sealed class Home : Located { [AkkaField(2)] public int Rooms { get; init; } }
+            [AkkaSerializable] internal sealed class Depot : Located { [AkkaField(2)] public int Docks { get; init; } }
+            """);
+
+        result.GeneratorDiagnostics.Where(d => d.Id == "AKKASG058").Select(d => d.GetMessage())
+            .Should().ContainSingle().Which.Should().Contain("'Zip' of public [AkkaSerializable] type 'InternalZip.Inherited.Home'");
+    }
+
+    [Theory(DisplayName = "Should_NotWarn_When_OtherAssembliesCannotNameTheTypeOrCanReadEveryMember")]
+    [InlineData("internal sealed class Address { [AkkaField(1)] internal string Zip { get; init; } = \"\"; }")]
+    [InlineData("internal static class Outer { [AkkaSerializable] public sealed class Address { [AkkaField(1)] internal string Zip { get; init; } = \"\"; } }")]
+    [InlineData("public sealed class Address { [AkkaField(1)] public string Zip { get; init; } = \"\"; [AkkaField(2)] public int Number; }")]
+    [InlineData("public sealed record Address([property: AkkaField(1)] string Zip);")]
+    public void Should_NotWarn_When_OtherAssembliesCannotNameTheTypeOrCanReadEveryMember(string declaration)
+    {
+        var attribute = declaration.StartsWith("internal static", StringComparison.Ordinal) ? string.Empty : "[AkkaSerializable]\n";
+        var result = GeneratorTestHarness.Run($$"""
+            #nullable enable
+            using Akka.Serialization.V2;
+            namespace InternalZip.Quiet;
+            {{attribute}}{{declaration}}
+            """);
+
+        result.GeneratorDiagnostics.Should().NotContain(d => d.Id == "AKKASG058");
+    }
+
     // Delegates to the shared harness (Harness/GeneratorTestHarness.cs), which builds the base
     // metadata reference set once per process instead of once per test.
     private static MetadataReference CompileAssemblyAToReference(string source, string assemblyName)

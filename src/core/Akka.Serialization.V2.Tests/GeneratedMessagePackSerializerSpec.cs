@@ -1318,7 +1318,10 @@ public sealed class FieldShapeMessage : IGeneratedTestProtocol
 
     [AkkaField(1)] public readonly string Id;
     [AkkaField(2)] public int Quantity { get; }
+    // An internal field serializes within this assembly; AKKASG058 warns that other assemblies can't read it.
+#pragma warning disable AKKASG058
     [AkkaField(3)] internal readonly string Tag;
+#pragma warning restore AKKASG058
     [AkkaField(4)] public readonly FieldShapeNested Nested;
     [AkkaField(5)] public readonly FieldShapePoint Point;
     [AkkaField(6)] public readonly object? State;

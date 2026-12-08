@@ -207,7 +207,8 @@ public sealed class CrossAssemblyGoldenOutputSpec
 
         foreach (var result in new[] { fieldResult, propertyResult })
         {
-            result.GeneratorDiagnostics.Should().BeEmpty();
+            // Only the warning that another assembly could not read the internal Tag member.
+            result.GeneratorDiagnostics.Select(d => d.Id).Should().Equal("AKKASG058");
             result.CompileDiagnostics.Where(d => d.Severity >= DiagnosticSeverity.Warning && d.Id != "CS1701")
                 .Select(d => d.ToString()).Should().BeEmpty();
         }
