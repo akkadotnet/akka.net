@@ -1268,8 +1268,8 @@ namespace Akka.Cluster.Tools.Singleton
                                                     && removed.Member.UniqueAddress.Equals(data.NewOldest):
                         AddRemoved(removed.Member.UniqueAddress);
                         return GoToHandingOver(data.Singleton, null);
-                    case MemberRemoved:
-                        return Stay();
+                    // any other MemberRemoved (including self removal after self exited) goes to WhenUnhandled,
+                    // which records it; HandleHandOverDone relies on that to stop instead of waiting in End
                     case Terminated t
                         when e.StateData is WasOldestData oldestData
                              && t.ActorRef.Equals(oldestData.Singleton):
