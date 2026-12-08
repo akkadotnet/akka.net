@@ -670,10 +670,9 @@ namespace Akka.Cluster.Tools.PublishSubscribe
                 foreach (var g in groups)
                 {
                     var routees = g.Select(r => r.Value).ToArray();
-                    if (routees.Length != 0)
-                        new Router(_settings.RoutingLogic, routees).Route(wrappedMessage, Sender);
+                    new Router(_settings.RoutingLogic, routees).Route(wrappedMessage, Sender);
                 }
-                
+
                 if(publish is PublishWithAck needAck)
                     Sender.Tell(new PublishSucceeded(needAck));
             }
@@ -686,6 +685,10 @@ namespace Akka.Cluster.Tools.PublishSubscribe
                 //TODO: optimize into tree-aware key range [prefix, lastKey]
                 foreach (var (key, value) in bucket.Content.Where(kv => kv.Key.CompareTo(prefix) != -1 && kv.Key.CompareTo(lastKey) != 1))
                 {
+                    // a removed registration (tombstone) has no routee
+                    if (value.Ref.IsNobody())
+                        continue;
+
                     yield return new KeyValuePair<string, Routee>(key, value.Routee);
                 }
             }

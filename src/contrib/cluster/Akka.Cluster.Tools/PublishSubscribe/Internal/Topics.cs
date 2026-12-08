@@ -268,7 +268,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
                     Context.Parent.Forward(message);
                     return true;
 
-                case Cluster:
+                case NoMoreSubscribers:
                     var key = Utils.MakeKey(Sender);
                     _buffer.InitializeGrouping(key);
                     Sender.Tell(TerminateRequest.Instance);
