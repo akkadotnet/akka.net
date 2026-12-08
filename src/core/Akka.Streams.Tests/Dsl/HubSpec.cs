@@ -664,13 +664,15 @@ namespace Akka.Streams.Tests.Dsl
             }, Materializer);
         }
 
-        [Fact]
-        public async Task BroadcastHub_must_handle_cancelled_Sink()
+        [Theory]
+        [InlineData(1)]
+        [InlineData(4)]
+        public async Task BroadcastHub_must_handle_cancelled_Sink(int bufferSize)
         {
             await this.AssertAllStagesStoppedAsync(async () =>
             {
                 var upstream = this.CreatePublisherProbe<int>();
-                var hubSource = Source.FromPublisher(upstream).RunWith(BroadcastHub.Sink<int>(4), Materializer);
+                var hubSource = Source.FromPublisher(upstream).RunWith(BroadcastHub.Sink<int>(bufferSize), Materializer);
                 var downstream = this.CreateSubscriberProbe<int>();
 
                 // Connect the active downstream subscriber first and ensure it's subscribed

@@ -740,16 +740,8 @@ namespace Akka.Streams.Dsl
                                 }
                                 catch (StreamDetachedException) // stopped
                                 {
-                                    try
-                                    {
-                                        // Make sure that the task completed successfully
-                                        var result = await _callbackCompletion.Task;
-                                        result(new UnRegister(consumer.Id, startFrom, startFrom));
-                                    }
-                                    catch
-                                    {
-                                        // no-op
-                                    }
+                                    var notifyHub = await _callbackCompletion.Task;
+                                    notifyHub(new UnRegister(consumer.Id, startFrom, startFrom));
                                 }
                             }
                         }
