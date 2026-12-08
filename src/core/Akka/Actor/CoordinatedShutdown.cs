@@ -403,7 +403,7 @@ namespace Akka.Actor
                     {
                         _hooksRunPromise.SetResult(Done.Instance);
                     }
-                });
+                }, TaskScheduler.Default);
             }
 
             return ClrShutdownTask;
@@ -469,7 +469,7 @@ namespace Akka.Actor
                                             if (tr.IsCanceled || tr.IsFaulted)
                                                 Log.Warning("Task [{0}] failed in phase [{1}]: {2}", taskName, phase, tr.Exception?.Flatten().Message);
                                             return Done.Instance;
-                                        });
+                                        }, TaskScheduler.Default);
                                     }
 
                                     return r;
@@ -491,7 +491,7 @@ namespace Akka.Actor
                                 // forces downstream error propagation if recover is disabled
                                 var force = tr.Result;
                                 return Done.Instance;
-                            });
+                            }, TaskScheduler.Default);
                         var timeout = Phases[phase].Timeout;
                         var deadLine = MonotonicClock.Elapsed + timeout;
                         Task<Done> timeoutFunction = null;
@@ -536,7 +536,7 @@ namespace Akka.Actor
                             // and so failure gets propagated back to caller
                             var r = tr.Result;
                             return Loop(remaining);
-                        })
+                        }, TaskScheduler.Default)
                         .Unwrap();
                 }
 
@@ -544,7 +544,14 @@ namespace Akka.Actor
                     ? OrderedPhases // all
                     : OrderedPhases.From(fromPhase)).ToList();
 
-                var done = Loop(runningPhases);
+                // Every phase task and continuation must run on the thread pool, never on the caller's
+                // TaskScheduler.Current: when Run (or ActorSystem.Terminate) is called from a ReceiveAsync
+                // handler, that is the calling actor's scheduler, which drops work once the actor stops,
+                // and would leave the shutdown (and the task returned to every caller) hanging forever.
+                var done = TaskScheduler.Current == TaskScheduler.Default
+                    ? Loop(runningPhases)
+                    : Task.Factory.StartNew(() => Loop(runningPhases), CancellationToken.None,
+                        TaskCreationOptions.DenyChildAttach, TaskScheduler.Default).Unwrap();
                 done.ContinueWith(tr =>
                 {
                     if (!tr.IsFaulted && !tr.IsCanceled)
@@ -554,7 +561,7 @@ namespace Akka.Actor
                         // ReSharper disable once PossibleNullReferenceException
                         _runPromise.SetException(tr.Exception.Flatten());
                     }
-                });
+                }, TaskScheduler.Default);
             }
             return _runPromise.Task;
         }
@@ -693,7 +700,7 @@ namespace Akka.Actor
                             }
 
                             return Done.Instance;
-                        });
+                        }, TaskScheduler.Default);
                     }
                     else if (exitClr)
                     {
@@ -754,7 +761,7 @@ namespace Akka.Actor
             });
 
             // Cleanup handler when system terminates normally
-            system.WhenTerminated.ContinueWith(_ => signalHandler.Dispose());
+            system.WhenTerminated.ContinueWith(_ => signalHandler.Dispose(), TaskScheduler.Default);
         }
 
         /// <summary>
