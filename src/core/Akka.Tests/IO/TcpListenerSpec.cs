@@ -33,6 +33,33 @@ namespace Akka.Tests.IO
         {
         }
 
+        [Theory(DisplayName = "Should close an accepted socket when the listener stops around completion")]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task Should_CloseAcceptedSocket_When_ListenerStopsAroundCompletion(bool stopWhilePending)
+        {
+            using var server = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            server.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            server.Listen(1);
+            using var client = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            var completion = CreateTestProbe();
+            using var slot = new TcpListener.AcceptEventArgs(completion.Ref);
+            slot.Start(server);
+
+            if (stopWhilePending)
+                slot.Stop();
+
+            await client.ConnectAsync(server.LocalEndPoint!);
+            if (!stopWhilePending)
+            {
+                await completion.ExpectMsgAsync<object>(TimeSpan.FromSeconds(3));
+                slot.Stop();
+            }
+
+            var read = await client.ReceiveAsync(new Memory<byte>(new byte[1])).AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.Equal(0, read);
+        }
+
         [Fact]
         public async Task A_TCP_Listener_must_let_the_bind_commander_know_when_binding_is_complete()
         {

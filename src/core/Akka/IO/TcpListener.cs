@@ -12,30 +12,13 @@ using Akka.Actor;
 using Akka.Dispatch;
 using Akka.Event;
 using Akka.Util.Internal;
+using System.Threading;
 using System.Threading.Tasks;
 
 #nullable enable
 
 namespace Akka.IO
 {
-    /// <summary>
-    /// SocketAsyncEventArgs is a wrapper around SocketAsyncEventArgs that allows us to deliver
-    /// notifications to actors upon completion of the operation.
-    /// </summary>
-    internal sealed class SocketAsyncActorEventArgs : SocketAsyncEventArgs
-    {
-        public SocketAsyncActorEventArgs(IActorRef notifyMe, EventHandler<SocketAsyncEventArgs> onCompleted)
-        {
-            NotifyMe = notifyMe;
-            Completed += onCompleted;
-        }
-
-        /// <summary>
-        /// The actor we're going to notify once the operation is completed.
-        /// </summary>
-        public IActorRef NotifyMe { get; }
-    }
-
     /// <summary>
     /// INTERNAL API
     ///
@@ -49,9 +32,8 @@ namespace Akka.IO
         private Socket _socket = null!;
         private readonly ILoggingAdapter _log = Context.GetLogger();
         private readonly int _acceptLimit;
-        private SocketAsyncActorEventArgs[]? _acceptPool;
+        private AcceptEventArgs[]? _acceptPool;
         private bool _binding;
-        private static readonly EventHandler<SocketAsyncEventArgs> OnCompleted = OnIoCompleted;
 
         private long _acceptCount;
         private long _failedCount;
@@ -90,9 +72,57 @@ namespace Akka.IO
             public static ConnectionTerminated Instance { get; } = new();
         }
 
-        private sealed record AcceptCompleted(SocketAsyncEventArgs EventArgs) : INoSerializationVerificationNeeded, IDeadLetterSuppression;
+        internal sealed class AcceptEventArgs(IActorRef listener) : SocketAsyncEventArgs
+        {
+            private const int Idle = 0;
+            private const int Pending = 1;
+            private const int Stopped = 2;
+            private int _state;
 
-        private sealed record RetryAccept(SocketAsyncEventArgs EventArgs) : INoSerializationVerificationNeeded, IDeadLetterSuppression;
+            public void Start(Socket socket)
+            {
+                // Only the listener starts accepts and stops the pool. Completion can run on an I/O thread.
+                Interlocked.Exchange(ref _state, Pending);
+                try
+                {
+                    if (!socket.AcceptAsync(this))
+                        OnCompleted(this);
+                }
+                catch
+                {
+                    Interlocked.Exchange(ref _state, Idle);
+                    throw;
+                }
+            }
+
+            protected override void OnCompleted(SocketAsyncEventArgs e)
+            {
+                if (Interlocked.CompareExchange(ref _state, Idle, Pending) == Stopped)
+                {
+                    CloseSlot();
+                    return;
+                }
+
+                listener.Tell(new AcceptCompleted(this), listener);
+            }
+
+            public void Stop()
+            {
+                // A pending operation still owns its event args. Its completion closes the slot.
+                if (Interlocked.Exchange(ref _state, Stopped) == Idle)
+                    CloseSlot();
+            }
+
+            private void CloseSlot()
+            {
+                AcceptSocket?.Dispose();
+                Dispose();
+            }
+        }
+
+        private sealed record AcceptCompleted(AcceptEventArgs EventArgs) : INoSerializationVerificationNeeded, IDeadLetterSuppression;
+
+        private sealed record RetryAccept(AcceptEventArgs EventArgs) : INoSerializationVerificationNeeded, IDeadLetterSuppression;
 
         public TcpListener(TcpExt tcp, IActorRef bindCommander,
             Tcp.Bind bind)
@@ -181,7 +211,7 @@ namespace Akka.IO
                     return true;
 
                 case RetryAccept retry:
-                    StartAccept(retry.EventArgs);
+                    retry.EventArgs.Start(_socket);
                     return true;
 
                 case Tcp.ResumeAccepting:
@@ -226,42 +256,21 @@ namespace Akka.IO
                 case BindCommanderDied: // no-op
                     return true;
 
+                case AcceptCompleted accepted:
+                    // An accept that completed before the listening socket closed: nobody will own the
+                    // connection, so close it instead of leaking it; the pool is not re-armed.
+                    accepted.EventArgs.Stop();
+                    return true;
+
+                case RetryAccept: // the listening socket is closed; nothing to retry
+                    return true;
+
                 default:
                     return HandleStatsMessages(message);
             }
         };
 
-        private void StartAccept(SocketAsyncEventArgs saea)
-        {
-            var pending = _socket.AcceptAsync(saea);
-            if (!pending)
-                Self.Tell(new AcceptCompleted(saea), Self); // synchronous completion ➔ mailbox
-        }
-
-        private static void OnIoCompleted(object? sender, SocketAsyncEventArgs saea)
-        {
-            // Marshall back into the actor context – keeps user code off the IOCP thread.
-            var actorArgs = (SocketAsyncActorEventArgs)saea;
-
-            var actor = actorArgs.NotifyMe;
-            if (actorArgs.LastOperation == SocketAsyncOperation.Accept)
-            {
-                actor.Tell(new AcceptCompleted(saea), actor);
-            }
-            else // should never happen
-            {
-                // This should never happen, but just in case.
-                var ioe = new InvalidOperationException(
-                    $"SocketAsyncEventArgs last operation is not Accept: {actorArgs.LastOperation}");
-                actor.Tell(new Status.Failure(ioe), actor);
-
-                // retry the operation
-                actorArgs.AcceptSocket = null;
-                actor.Tell(new RetryAccept(actorArgs));
-            }
-        }
-
-        private void HandleAccept(SocketAsyncEventArgs saea)
+        private void HandleAccept(AcceptEventArgs saea)
         {
             switch (saea.SocketError)
             {
@@ -278,7 +287,7 @@ namespace Akka.IO
 
                     // set up the watch for monitoring purposes
                     Context.WatchWith(incomingConnection, ConnectionTerminated.Instance);
-                    StartAccept(saea); // keep the pool full
+                    saea.Start(_socket); // keep the pool full
                     break;
 
                 case SocketError.ConnectionReset:
@@ -331,17 +340,15 @@ namespace Akka.IO
                 _socket.Bind(_bind.LocalAddress);
                 _socket.Listen(_bind.Backlog);
 
-                _acceptPool = new SocketAsyncActorEventArgs[_acceptLimit];
+                _acceptPool = new AcceptEventArgs[_acceptLimit];
                 for (var i = 0; i < _acceptPool.Length; i++)
                 {
-                    var saea = new SocketAsyncActorEventArgs(Self, OnCompleted);
+                    var saea = new AcceptEventArgs(Self);
                     _acceptPool[i] = saea;
                 }
 
-                // start accepting connections
-                foreach (var saea in _acceptPool)
-                    StartAccept(saea);
-
+                // Accepting starts once Bound has been handled (see Receive), so no AcceptCompleted
+                // can reach the actor before it is ready for one.
                 return Task.FromResult(new Tcp.Bound(_socket.LocalEndPoint!));
             }
             catch (Exception ex)
@@ -400,6 +407,10 @@ namespace Akka.IO
                     _bindCommander.Tell(bound);
                     Become(Bound());
                     _binding = false;
+
+                    // start accepting connections
+                    foreach (var saea in _acceptPool!)
+                        saea.Start(_socket);
                     return true;
 
                 default:
@@ -411,15 +422,11 @@ namespace Akka.IO
         {
             try
             {
+                _socket?.Dispose();
+
                 if (_acceptPool != null)
                     foreach (var saea in _acceptPool)
-                    {
-                        // remove event handler
-                        saea.Completed -= OnCompleted;
-                        saea.Dispose();
-                    }
-
-                _socket?.Dispose();
+                        saea?.Stop();
             }
             catch (Exception e)
             {
