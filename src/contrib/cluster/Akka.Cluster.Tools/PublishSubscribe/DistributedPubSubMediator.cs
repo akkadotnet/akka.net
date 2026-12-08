@@ -133,7 +133,14 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         private readonly TimeSpan _bufferedMessageTimeoutCheckInterval;
         private readonly Dictionary<string, List<BufferedMessage>> _bufferedMessages = new();
         private readonly List<string> _newlyAddedKeys = new();
-        
+
+        /// <summary>
+        /// Registry keys of local topic and group actors that currently have at least one direct subscriber.
+        /// A topic or group actor outlives its last subscriber by removed-time-to-live, so its registry entry
+        /// alone doesn't mean a <see cref="PublishWithAck"/> sent to it will be delivered.
+        /// </summary>
+        private readonly HashSet<string> _localKeysWithSubscribers = new();
+
         public ITimerScheduler Timers { get; set; }
 
         /// <summary>
@@ -282,13 +289,25 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             });
             Receive<Subscribed>(subscribed =>
             {
+                // the sender is the local topic or group actor that now has a subscriber
+                _localKeysWithSubscribers.Add(Internal.Utils.MakeKey(Sender));
                 subscribed.Subscriber.Tell(subscribed.Ack);
 
-                if (_newlyAddedKeys.Count <= 0) 
+                // PublishWithAck messages buffered for this topic can now be delivered, even when the topic
+                // actor already existed and so no new registry key was added
+                var topicKey = LookupTopicKey(subscribed.Ack.Subscribe.Topic);
+                if (_bufferedMessages.ContainsKey(topicKey) && !_newlyAddedKeys.Contains(topicKey))
+                    _newlyAddedKeys.Add(topicKey);
+
+                if (_newlyAddedKeys.Count <= 0)
                     return;
-                
+
                 Self.Tell(new NewBucketKeysAdded(_newlyAddedKeys.ToArray()));
                 _newlyAddedKeys.Clear();
+            });
+            Receive<LastSubscriberRemoved>(_ =>
+            {
+                _localKeysWithSubscribers.Remove(Internal.Utils.MakeKey(Sender));
             });
             Receive<Unsubscribe>(unsubscribe =>
             {
@@ -346,13 +365,17 @@ namespace Akka.Cluster.Tools.PublishSubscribe
                             if (bucket.Version <= myBucket.Version)
                                 continue;
                             
-                            // Create a bucket diff, we're only interested in new items being added
-                            var keys = new HashSet<string>(bucket.Content.Keys);
-                            keys.ExceptWith(new HashSet<string>(myBucket.Content.Keys));
-                            if (keys.Count > 0)
+                            // Create a bucket diff, we're only interested in new items being added, including
+                            // items re-added over a removed entry (tombstone) we still hold
+                            var keys = bucket.Content
+                                .Where(kv => !kv.Value.Ref.IsNobody()
+                                             && (!myBucket.Content.TryGetValue(kv.Key, out var mine) || mine.Ref.IsNobody()))
+                                .Select(kv => kv.Key)
+                                .ToArray();
+                            if (keys.Length > 0)
                             {
                                 // Send the diff to ourselves
-                                Self.Tell(new NewBucketKeysAdded(keys.ToArray()));
+                                Self.Tell(new NewBucketKeysAdded(keys));
                             }
                             
                             // Merge remote bucket with ours
@@ -381,7 +404,8 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             });
             Receive<PruneBufferTick>(_ =>
             {
-                foreach (var buffer in _bufferedMessages.Values)
+                List<string> emptyBuffers = null;
+                foreach (var (key, buffer) in _bufferedMessages)
                 {
                     var removed = buffer.Where(bufferedMessage => bufferedMessage.Deadline.IsOverdue).ToArray();
                     foreach (var removedMsg in removed)
@@ -389,11 +413,22 @@ namespace Akka.Cluster.Tools.PublishSubscribe
                         buffer.Remove(removedMsg);
                         IgnoreOrSendToDeadLetters(removedMsg.Message, removedMsg.Sender);
                     }
+
+                    if (buffer.Count == 0)
+                        (emptyBuffers ??= new List<string>()).Add(key);
                 }
+
+                // don't keep an empty buffer for every topic that ever had a PublishWithAck buffered
+                if (emptyBuffers is null)
+                    return;
+
+                foreach (var key in emptyBuffers)
+                    _bufferedMessages.Remove(key);
             });
             Receive<Terminated>(terminated =>
             {
                 var key = Internal.Utils.MakeKey(terminated.ActorRef);
+                _localKeysWithSubscribers.Remove(key);
 
                 if (_registry.TryGetValue(_cluster.SelfAddress, out var bucket))
                 {
@@ -625,6 +660,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
 
         private void PublishMessage(string path, IWrappedMessage publish, bool allButSelf = false)
         {
+            var needsAck = publish is PublishWithAck;
             var counter = 0;
             foreach (var r in Refs())
             {
@@ -642,17 +678,26 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             }
             else if(publish is PublishWithAck needAck)
                 Sender.Tell(new PublishSucceeded(needAck));
-            
+
             return;
 
             IEnumerable<IActorRef> Refs()
             {
                 foreach (var (address, bucket) in _registry)
                 {
-                    if (!(allButSelf && address == _cluster.SelfAddress) && bucket.Content.TryGetValue(path, out var valueHolder))
+                    var isSelf = address == _cluster.SelfAddress;
+                    if (!(allButSelf && isSelf) && bucket.Content.TryGetValue(path, out var valueHolder))
                     {
-                        if (valueHolder != null && !valueHolder.Ref.IsNobody())
-                            yield return valueHolder.Ref;
+                        if (valueHolder == null || valueHolder.Ref.IsNobody())
+                            continue;
+
+                        // A PublishWithAck is only acked once it reaches a subscriber, so skip a local topic
+                        // actor that has none (it lingers for removed-time-to-live after its last subscriber).
+                        // Remote topic actors still count, because their subscribers aren't known here.
+                        if (needsAck && isSelf && !_localKeysWithSubscribers.Contains(path))
+                            continue;
+
+                        yield return valueHolder.Ref;
                     }
                 }
             }
@@ -663,7 +708,9 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             var prefix = path + "/";
             var lastKey = path + "0";   // '0' is the next char of '/'
 
-            var groups = ExtractGroups(prefix, lastKey).GroupBy(kv => kv.Key).ToList();
+            var groups = ExtractGroups(prefix, lastKey, requireLocalSubscribers: publish is PublishWithAck)
+                .GroupBy(kv => kv.Key)
+                .ToList();
             var wrappedMessage = new SendToOneSubscriber(publish.Message);
 
             if (groups.Count == 0)
@@ -686,10 +733,17 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             }
         }
 
-        private IEnumerable<KeyValuePair<string, Routee>> ExtractGroups(string prefix, string lastKey)
+        /// <summary>
+        /// Live group registrations with keys in [<paramref name="prefix"/>, <paramref name="lastKey"/>).
+        /// Removed registrations (tombstones) are skipped, and with <paramref name="requireLocalSubscribers"/>
+        /// so are local group actors that have no subscribers.
+        /// </summary>
+        private IEnumerable<KeyValuePair<string, Routee>> ExtractGroups(string prefix, string lastKey, bool requireLocalSubscribers)
         {
-            foreach (var (_, bucket) in _registry)
+            foreach (var (address, bucket) in _registry)
             {
+                var isSelf = address == _cluster.SelfAddress;
+
                 //TODO: optimize into tree-aware key range [prefix, lastKey)
                 foreach (var (key, value) in bucket.Content)
                 {
@@ -700,6 +754,9 @@ namespace Akka.Cluster.Tools.PublishSubscribe
 
                     // a removed registration (tombstone) has no routee
                     if (value.Ref.IsNobody())
+                        continue;
+
+                    if (requireLocalSubscribers && isSelf && !_localKeysWithSubscribers.Contains(key))
                         continue;
 
                     yield return new KeyValuePair<string, Routee>(key, value.Routee);

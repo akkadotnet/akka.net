@@ -9,6 +9,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Cluster.Tools.PublishSubscribe;
+using Akka.Cluster.Tools.PublishSubscribe.Internal;
 using Akka.Configuration;
 using Akka.TestKit;
 using FluentAssertions.Extensions;
@@ -123,5 +124,97 @@ public class DistributedPubSubPublishWithAckSpec : AkkaSpec
 
         // Should not send extra messages
         await ExpectNoMsgAsync(200.Milliseconds());
+    }
+
+    [Fact(DisplayName = "Should_ack_PublishWithAck_When_topic_has_a_subscriber")]
+    public async Task Should_ack_PublishWithAck_When_topic_has_a_subscriber()
+    {
+        var mediator = DistributedPubSub.Get(Sys).Mediator;
+        var subscriber = CreateTestProbe();
+        var publisher = CreateTestProbe();
+
+        mediator.Tell(new Subscribe("topic", subscriber.Ref), subscriber.Ref);
+        await subscriber.ExpectMsgAsync<SubscribeAck>(3.Seconds());
+
+        mediator.Tell(new PublishWithAck("topic", "msg-1", 10.Seconds()), publisher.Ref);
+        await subscriber.ExpectMsgAsync("msg-1", 3.Seconds());
+        var succeeded = await publisher.ExpectMsgAsync<PublishSucceeded>(3.Seconds());
+        succeeded.Message.Message.ShouldBe("msg-1");
+    }
+
+    [Fact(DisplayName = "Should_buffer_PublishWithAck_When_topic_actor_has_no_subscribers_left")]
+    public async Task Should_buffer_PublishWithAck_When_topic_actor_has_no_subscribers_left()
+    {
+        var mediator = DistributedPubSub.Get(Sys).Mediator;
+        var subscriber = CreateTestProbe();
+        var publisher = CreateTestProbe();
+
+        mediator.Tell(new Subscribe("topic", subscriber.Ref), subscriber.Ref);
+        await subscriber.ExpectMsgAsync<SubscribeAck>(3.Seconds());
+        mediator.Tell(new Unsubscribe("topic", subscriber.Ref), subscriber.Ref);
+        await subscriber.ExpectMsgAsync<UnsubscribeAck>(3.Seconds());
+
+        // the topic actor lingers for removed-time-to-live without subscribers: nobody receives the message,
+        // so it must be buffered rather than acked
+        mediator.Tell(new PublishWithAck("topic", "msg-1", 10.Seconds()), publisher.Ref);
+        await publisher.ExpectNoMsgAsync(500.Milliseconds());
+
+        // a subscriber arriving at the existing topic actor receives the buffered message
+        mediator.Tell(new Subscribe("topic", subscriber.Ref), subscriber.Ref);
+        await subscriber.ExpectMsgAsync<SubscribeAck>(3.Seconds());
+        await subscriber.ExpectMsgAsync("msg-1", 3.Seconds());
+        var succeeded = await publisher.ExpectMsgAsync<PublishSucceeded>(3.Seconds());
+        succeeded.Message.Message.ShouldBe("msg-1");
+    }
+
+    [Fact(DisplayName = "Should_buffer_PublishWithAck_When_last_subscriber_of_topic_terminated")]
+    public async Task Should_buffer_PublishWithAck_When_last_subscriber_of_topic_terminated()
+    {
+        var mediator = DistributedPubSub.Get(Sys).Mediator;
+        var subscriber = CreateTestProbe();
+        var publisher = CreateTestProbe();
+
+        mediator.Tell(new Subscribe("topic", subscriber.Ref), subscriber.Ref);
+        await subscriber.ExpectMsgAsync<SubscribeAck>(3.Seconds());
+        Watch(subscriber.Ref);
+        subscriber.Ref.Tell(PoisonPill.Instance);
+        await ExpectTerminatedAsync(subscriber.Ref, 3.Seconds());
+
+        // once the topic actor has removed the terminated subscriber, it has told the mediator it has none left
+        await AwaitAssertAsync(async () =>
+        {
+            var count = await mediator.Ask<int>(new CountSubscribers("topic"), 3.Seconds());
+            count.ShouldBe(0);
+        }, 5.Seconds());
+
+        mediator.Tell(new PublishWithAck("topic", "msg-1", 10.Seconds()), publisher.Ref);
+        await publisher.ExpectNoMsgAsync(500.Milliseconds());
+
+        var newSubscriber = CreateTestProbe();
+        mediator.Tell(new Subscribe("topic", newSubscriber.Ref), newSubscriber.Ref);
+        await newSubscriber.ExpectMsgAsync<SubscribeAck>(3.Seconds());
+        await newSubscriber.ExpectMsgAsync("msg-1", 3.Seconds());
+        await publisher.ExpectMsgAsync<PublishSucceeded>(3.Seconds());
+    }
+
+    [Fact(DisplayName = "Should_buffer_PublishWithAck_to_each_group_When_group_actor_has_no_subscribers_left")]
+    public async Task Should_buffer_PublishWithAck_to_each_group_When_group_actor_has_no_subscribers_left()
+    {
+        var mediator = DistributedPubSub.Get(Sys).Mediator;
+        var subscriber = CreateTestProbe();
+        var publisher = CreateTestProbe();
+
+        mediator.Tell(new Subscribe("topic", subscriber.Ref, "group"), subscriber.Ref);
+        await subscriber.ExpectMsgAsync<SubscribeAck>(3.Seconds());
+        mediator.Tell(new Unsubscribe("topic", subscriber.Ref, "group"), subscriber.Ref);
+        await subscriber.ExpectMsgAsync<UnsubscribeAck>(3.Seconds());
+
+        mediator.Tell(new PublishWithAck("topic", "msg-1", 10.Seconds(), sendOneMessageToEachGroup: true), publisher.Ref);
+        await publisher.ExpectNoMsgAsync(500.Milliseconds());
+
+        mediator.Tell(new Subscribe("topic", subscriber.Ref, "group"), subscriber.Ref);
+        await subscriber.ExpectMsgAsync<SubscribeAck>(3.Seconds());
+        await subscriber.ExpectMsgAsync("msg-1", 3.Seconds());
+        await publisher.ExpectMsgAsync<PublishSucceeded>(3.Seconds());
     }
 }

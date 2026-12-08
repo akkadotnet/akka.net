@@ -525,6 +525,21 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     }
 
     /// <summary>
+    /// Local-only signal from a topic or group actor to its parent that its last direct subscriber was removed
+    /// (unsubscribed or terminated). The topic actor forwards it from its group children to the mediator, which
+    /// uses it with <see cref="Subscribed"/> to decide whether a local topic or group can deliver a
+    /// <see cref="PublishWithAck"/>.
+    /// </summary>
+    internal sealed class LastSubscriberRemoved
+    {
+        /// <summary>
+        /// Singleton signal that a topic or group actor has no direct subscribers left.
+        /// </summary>
+        public static LastSubscriberRemoved Instance { get; } = new();
+        private LastSubscriberRemoved() { }
+    }
+
+    /// <summary>
     /// Envelope that prevents a router from unwrapping a user-supplied router envelope prematurely.
     /// </summary>
     [Serializable]

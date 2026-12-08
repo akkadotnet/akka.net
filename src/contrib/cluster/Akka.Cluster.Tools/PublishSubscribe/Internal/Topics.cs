@@ -186,7 +186,8 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
 
         protected void Remove(IActorRef actorRef)
         {
-            Subscribers.Remove(actorRef);
+            if (Subscribers.Remove(actorRef) && Subscribers.Count == 0)
+                Context.Parent.Tell(LastSubscriberRemoved.Instance);
 
             if (Subscribers.Count == 0 && !Context.GetChildren().Any())
             {
@@ -266,6 +267,11 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
                     return true;
 
                 case Unsubscribed:
+                    Context.Parent.Forward(message);
+                    return true;
+
+                case LastSubscriberRemoved:
+                    // a group child lost its last subscriber; the mediator tracks this for PublishWithAck
                     Context.Parent.Forward(message);
                     return true;
 

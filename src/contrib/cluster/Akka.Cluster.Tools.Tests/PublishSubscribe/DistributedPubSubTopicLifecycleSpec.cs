@@ -138,6 +138,35 @@ public class DistributedPubSubTopicLifecycleSpec : AkkaSpec
         await grouped.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300));
     }
 
+    [Fact(DisplayName = "Should_buffer_PublishWithAck_When_publishing_to_each_group_and_only_removed_groups_remain")]
+    public async Task Should_buffer_PublishWithAck_When_publishing_to_each_group_and_only_removed_groups_remain()
+    {
+        var mediator = NewMediator("lifecycleMediator4", TimeSpan.FromSeconds(120));
+        var grouped = CreateTestProbe("grouped4");
+        var publisher = CreateTestProbe("publisher4");
+
+        await SubscribeAsync(mediator, "topic4", grouped, "g");
+        await StopGroupActorAsync("/user/lifecycleMediator4/topic4/g");
+
+        // wait until the mediator has replaced the group's registration with a tombstone (only the topic is left)
+        await AwaitAssertAsync(async () =>
+        {
+            var registered = await mediator.Ask<int>(Count.Instance, AckTimeout);
+            registered.Should().Be(1);
+        }, AckTimeout);
+
+        // the only group left is a tombstone, which can't receive the message, so it must not be acked
+        mediator.Tell(new PublishWithAck("topic4", "nobody-listens", TimeSpan.FromSeconds(10), sendOneMessageToEachGroup: true),
+            publisher.Ref);
+        await publisher.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(500));
+
+        // a new group subscriber gets the buffered message
+        await SubscribeAsync(mediator, "topic4", grouped, "g");
+        await grouped.ExpectMsgAsync("nobody-listens", AckTimeout);
+        var succeeded = await publisher.ExpectMsgAsync<PublishSucceeded>(AckTimeout);
+        succeeded.Message.Message.Should().Be("nobody-listens");
+    }
+
     [Theory(DisplayName = "Should_not_deliver_to_other_topic_When_publishing_to_each_group_and_topic_names_share_a_prefix")]
     [InlineData("orders", "ORDERS")] // culture-aware comparison treats these as nearly equal
     [InlineData("orders", "Orders")]
