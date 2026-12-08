@@ -236,6 +236,27 @@ namespace Akka.Remote.Artery
         private readonly ConcurrentDictionary<string, PendingRemoteDeployedResolve> _pendingRemoteDeployedResolves = new();
         private int _pendingRemoteDeployedResolveCount;
 
+        /// <summary>
+        /// The default for <see cref="RemoteDeployedBufferCapacity"/>. Pekko's decoder holds one message
+        /// per inbound stream while it retries. This transport buffers per recipient path instead, so it
+        /// caps the total. A legitimate burst only fills the buffers between a remote deployment and the
+        /// next retry tick (<see cref="RetryResolveRemoteDeployedRecipientInterval"/>).
+        /// </summary>
+        internal const int DefaultRemoteDeployedBufferCapacity = 10_000;
+
+        /// <summary>
+        /// How many inbound messages all remote-deploy retry buffers together may hold. The peer picks
+        /// the recipient paths, so without a cap it could grow the buffers without limit. INTERNAL: a
+        /// test may lower it before any traffic arrives.
+        /// </summary>
+        internal int RemoteDeployedBufferCapacity { get; set; } = DefaultRemoteDeployedBufferCapacity;
+
+        /// <summary>Messages held in the remote-deploy retry buffers now. INTERNAL: exposed for tests.</summary>
+        internal int BufferedRemoteDeployedMessageCount => Volatile.Read(ref _bufferedRemoteDeployedMessageCount);
+
+        private int _bufferedRemoteDeployedMessageCount;
+        private int _remoteDeployedBufferFullWarned;
+
         /// <summary>Local refs by the id the envelope header carries; see <see cref="ArteryLocalRefCache"/>.</summary>
         private readonly ArteryLocalRefCache _localRefs = new();
 
@@ -646,6 +667,7 @@ namespace Akka.Remote.Artery
                         while (pendingResolve.Buffered.Count > 0)
                         {
                             var (message, _, _) = pendingResolve.Buffered.Dequeue();
+                            ReleaseRemoteDeployedBufferSlot();
                             System.EventStream.Publish(new Dropped(
                                 message,
                                 $"Inbound message for unresolved remote-deployed recipient [{kvp.Key}] drained on transport shutdown",
@@ -1274,7 +1296,12 @@ namespace Akka.Remote.Artery
                 {
                     if (!pending.Done)
                     {
-                        pending.Buffered.Enqueue((message, senderPath ?? SenderPathOf(frame, sender), originUid));
+                        // Delivering it now would overtake the buffered messages, so a message over the
+                        // cap is dropped instead.
+                        if (TryReserveRemoteDeployedBufferSlot())
+                            pending.Buffered.Enqueue((message, senderPath ?? SenderPathOf(frame, sender), originUid));
+                        else
+                            DropOverRemoteDeployedBufferCap(recipientPath, message, sender, recipient);
                         return;
                     }
                 }
@@ -1515,6 +1542,16 @@ namespace Akka.Remote.Artery
                 return;
             }
 
+            // The peer picks these paths, so the buffers are capped in total: past the cap the message
+            // goes to dead letters at once, and no new retry chain starts. The slot reserved here is
+            // kept only if the message is buffered; every other way out of the loop releases it.
+            if (!TryReserveRemoteDeployedBufferSlot())
+            {
+                WarnRemoteDeployedBufferFull(recipientPath);
+                DeliverBufferedOrdinaryMessage(emptyRecipient, recipientPath, message, senderPath, originUid);
+                return;
+            }
+
             while (true)
             {
                 bool banned;
@@ -1525,6 +1562,7 @@ namespace Akka.Remote.Artery
 
                 if (banned)
                 {
+                    ReleaseRemoteDeployedBufferSlot();
                     _log.Warning(
                         "Message for banned (terminated, unresolved) remote deployed recipient [{0}].",
                         recipientPath);
@@ -1548,7 +1586,11 @@ namespace Akka.Remote.Artery
                         // A racing creator won AND already completed/removed its entry -- re-check
                         // from the top (the path may now be banned, resolvable, or need a new entry).
                         if (TryDeliverIfNowResolved(recipientPath, message, senderPath, originUid))
+                        {
+                            ReleaseRemoteDeployedBufferSlot();
                             return;
+                        }
+
                         continue;
                     }
                 }
@@ -1566,8 +1608,55 @@ namespace Akka.Remote.Artery
                 // latches only after delivery, under the gate). Either the actor exists now, or the
                 // path just got banned -- re-resolve and loop.
                 if (TryDeliverIfNowResolved(recipientPath, message, senderPath, originUid))
+                {
+                    ReleaseRemoteDeployedBufferSlot();
                     return;
+                }
             }
+        }
+
+        /// <summary>
+        /// Takes one of the <see cref="RemoteDeployedBufferCapacity"/> slots shared by every
+        /// remote-deploy retry buffer, or reports <see langword="false"/> when they are all taken.
+        /// </summary>
+        private bool TryReserveRemoteDeployedBufferSlot()
+        {
+            if (Interlocked.Increment(ref _bufferedRemoteDeployedMessageCount) <= RemoteDeployedBufferCapacity)
+                return true;
+
+            Interlocked.Decrement(ref _bufferedRemoteDeployedMessageCount);
+            return false;
+        }
+
+        private void ReleaseRemoteDeployedBufferSlot() => Interlocked.Decrement(ref _bufferedRemoteDeployedMessageCount);
+
+        /// <summary>
+        /// Logs that the remote-deploy retry buffers are full. It logs once, and again only after a retry
+        /// flush has freed slots, so a peer that keeps the buffers full cannot flood the log.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void WarnRemoteDeployedBufferFull(string recipientPath)
+        {
+            if (Interlocked.Exchange(ref _remoteDeployedBufferFullWarned, 1) == 0)
+                _log.Warning(
+                    "The buffers for messages to remote-deployed actors that do not exist yet are full ({0} messages). " +
+                    "Such messages, starting with one for [{1}], go to dead letters until the buffers drain.",
+                    RemoteDeployedBufferCapacity, PeerText.ForLog(recipientPath));
+        }
+
+        /// <summary>
+        /// Drops a message for a recipient that exists, but whose earlier messages still wait in the
+        /// full retry buffers: delivering it now would overtake them.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void DropOverRemoteDeployedBufferCap(string recipientPath, object message, IActorRef sender, IActorRef recipient)
+        {
+            WarnRemoteDeployedBufferFull(recipientPath);
+            System.EventStream.Publish(new Dropped(
+                message,
+                "The buffers for messages to remote-deployed actors that do not exist yet are full",
+                sender,
+                recipient));
         }
 
         /// <summary>
@@ -1632,6 +1721,7 @@ namespace Akka.Remote.Artery
                 while (pending.Buffered.Count > 0)
                 {
                     var (message, senderPath, originUid) = pending.Buffered.Dequeue();
+                    ReleaseRemoteDeployedBufferSlot();
                     DeliverBufferedOrdinaryMessage(recipient, recipientPath, message, senderPath, originUid);
                 }
 
@@ -1640,6 +1730,7 @@ namespace Akka.Remote.Artery
 
             _pendingRemoteDeployedResolves.TryRemove(recipientPath, out _);
             Interlocked.Decrement(ref _pendingRemoteDeployedResolveCount);
+            Volatile.Write(ref _remoteDeployedBufferFullWarned, 0);
         }
 
         /// <summary>
