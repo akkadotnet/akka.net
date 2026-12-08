@@ -135,11 +135,11 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         private readonly List<string> _newlyAddedKeys = new();
 
         /// <summary>
-        /// Registry keys of local topic and group actors that currently have at least one direct subscriber.
+        /// Incarnations of local topic and group actors that currently have at least one direct subscriber.
         /// A topic or group actor outlives its last subscriber by removed-time-to-live, so its registry entry
         /// alone doesn't mean a <see cref="PublishWithAck"/> sent to it will be delivered.
         /// </summary>
-        private readonly HashSet<string> _localKeysWithSubscribers = new();
+        private readonly HashSet<IActorRef> _localActorsWithSubscribers = new();
 
         public ITimerScheduler Timers { get; set; }
 
@@ -290,7 +290,10 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             Receive<Subscribed>(subscribed =>
             {
                 // the sender is the local topic or group actor that now has a subscriber
-                _localKeysWithSubscribers.Add(Internal.Utils.MakeKey(Sender));
+                var subscriberKey = Internal.Utils.MakeKey(Sender);
+                if (_registry.TryGetValue(_cluster.SelfAddress, out var local) &&
+                    local.Content.TryGetValue(subscriberKey, out var current) && Sender.Equals(current.Ref))
+                    _localActorsWithSubscribers.Add(Sender);
                 subscribed.Subscriber.Tell(subscribed.Ack);
 
                 // PublishWithAck messages buffered for this topic can now be delivered, even when the topic
@@ -307,7 +310,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             });
             Receive<LastSubscriberRemoved>(_ =>
             {
-                _localKeysWithSubscribers.Remove(Internal.Utils.MakeKey(Sender));
+                _localActorsWithSubscribers.Remove(Sender);
             });
             Receive<Unsubscribe>(unsubscribe =>
             {
@@ -428,7 +431,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             Receive<Terminated>(terminated =>
             {
                 var key = Internal.Utils.MakeKey(terminated.ActorRef);
-                _localKeysWithSubscribers.Remove(key);
+                _localActorsWithSubscribers.Remove(terminated.ActorRef);
 
                 if (_registry.TryGetValue(_cluster.SelfAddress, out var bucket))
                 {
@@ -695,7 +698,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
                         // A PublishWithAck is only acked once it reaches a subscriber, so skip a local topic
                         // actor that has none (it lingers for removed-time-to-live after its last subscriber).
                         // Remote topic actors still count, because their subscribers aren't known here.
-                        if (needsAck && isSelf && !_localKeysWithSubscribers.Contains(path))
+                        if (needsAck && isSelf && !_localActorsWithSubscribers.Contains(valueHolder.Ref))
                             continue;
 
                         yield return valueHolder.Ref;
@@ -757,7 +760,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
                     if (value.Ref.IsNobody())
                         continue;
 
-                    if (requireLocalSubscribers && isSelf && !_localKeysWithSubscribers.Contains(key))
+                    if (requireLocalSubscribers && isSelf && !_localActorsWithSubscribers.Contains(value.Ref))
                         continue;
 
                     yield return new KeyValuePair<string, Routee>(key, value.Routee);

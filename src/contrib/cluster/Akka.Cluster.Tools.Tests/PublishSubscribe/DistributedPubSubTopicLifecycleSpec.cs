@@ -74,6 +74,25 @@ public class DistributedPubSubTopicLifecycleSpec : AkkaSpec
         await ExpectTerminatedAsync(group, AckTimeout);
     }
 
+    [Fact(DisplayName = "Should keep the replacement topic subscribed when an old notification arrives")]
+    public async Task Should_KeepReplacementSubscribed_When_PreviousTopicReportsItsLastSubscriber()
+    {
+        const string topic = "jobs";
+        var mediator = NewMediator("replacementMediator", TimeSpan.FromMilliseconds(200));
+        var subscriber = CreateTestProbe();
+        await SubscribeAsync(mediator, topic, subscriber);
+        var path = "/user/replacementMediator/jobs";
+        var previous = await Sys.ActorSelection(path).ResolveOne(AckTimeout);
+        await UnsubscribeAsync(mediator, topic, subscriber);
+        await AwaitActorStoppedAsync(path);
+
+        await SubscribeAsync(mediator, topic, subscriber);
+        mediator.Tell(LastSubscriberRemoved.Instance, previous);
+        mediator.Tell(new PublishWithAck(topic, "next", AckTimeout), TestActor);
+        await subscriber.ExpectMsgAsync("next", AckTimeout);
+        await ExpectMsgAsync<PublishSucceeded>(AckTimeout);
+    }
+
     [Fact(DisplayName = "Should_not_forward_NoMoreSubscribers_to_topic_subscribers_When_group_becomes_empty")]
     public async Task Should_not_forward_NoMoreSubscribers_to_topic_subscribers_When_group_becomes_empty()
     {
