@@ -89,6 +89,37 @@ public sealed class ClusterMessagePackSerializerSpec : ClusterV2PortSpec
         error.Should().BeOfType<SerializationException>();
     }
 
+    [Theory(DisplayName = "Should_ThrowSerializationException_When_JoinAppVersionIsInvalid")]
+    [InlineData("1.2.3.4")] // AppVersion.Create: ArgumentOutOfRangeException (too many segments)
+    [InlineData("1.x.3")] // FormatException
+    [InlineData("99999999999.0.0")] // OverflowException
+    public void Should_ThrowSerializationException_When_JoinAppVersionIsInvalid(string appVersion)
+    {
+        // Arrange: a join whose only fault is its app version text
+        var serializer = CreateV2((ExtendedActorSystem)Sys);
+        var bytes = Pack((ref MessagePack.MessagePackWriter w) =>
+        {
+            w.WriteMapHeader(3);
+            w.Write(1);
+            w.WriteMapHeader(2);
+            w.Write(1);
+            w.WriteArrayHeader(4);
+            w.Write("akka"); w.Write("cluster"); w.Write("h"); w.Write(1);
+            w.Write(2);
+            w.Write(1L);
+            w.Write(2);
+            w.WriteArrayHeader(0);
+            w.Write(3);
+            w.Write(appVersion);
+        });
+
+        // Act
+        var error = Record.Exception(() => serializer.FromBinary(bytes, ClusterMessageSerializer.JoinManifest));
+
+        // Assert
+        error.Should().BeOfType<SerializationException>().Which.Message.Should().Contain("Invalid app version");
+    }
+
     private delegate void WriteBody(ref MessagePack.MessagePackWriter writer);
 
     private static byte[] Pack(WriteBody body)
