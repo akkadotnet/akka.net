@@ -1134,6 +1134,10 @@ namespace Akka.Streams.Tests.Dsl
             hubMaterializer.Shutdown();
 
             (await consumer.ExpectErrorAsync()).Should().BeOfType<AbruptStageTerminationException>();
+
+            var late = hub.RunWith(this.SinkProbe<int>(), Materializer);
+            await late.RequestAsync(1);
+            (await late.ExpectErrorAsync()).Should().BeOfType<AbruptStageTerminationException>();
         }
 
         [Fact(DisplayName = "Should_fail_registered_BroadcastHub_consumers_When_hub_is_terminated_abruptly")]
@@ -1152,6 +1156,10 @@ namespace Akka.Streams.Tests.Dsl
             hubMaterializer.Shutdown();
 
             (await consumer.ExpectErrorAsync()).Should().BeOfType<AbruptStageTerminationException>();
+
+            var late = hub.RunWith(this.SinkProbe<int>(), Materializer);
+            await late.RequestAsync(1);
+            (await late.ExpectErrorAsync()).Should().BeOfType<AbruptStageTerminationException>();
         }
 
         [Fact(DisplayName = "Should_complete_late_PartitionHub_consumer_When_upstream_finished_while_hub_kept_alive_by_other_consumer")]
