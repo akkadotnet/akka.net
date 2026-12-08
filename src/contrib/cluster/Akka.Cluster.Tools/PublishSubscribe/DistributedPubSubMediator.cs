@@ -682,9 +682,14 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         {
             foreach (var (_, bucket) in _registry)
             {
-                //TODO: optimize into tree-aware key range [prefix, lastKey]
-                foreach (var (key, value) in bucket.Content.Where(kv => kv.Key.CompareTo(prefix) != -1 && kv.Key.CompareTo(lastKey) != 1))
+                //TODO: optimize into tree-aware key range [prefix, lastKey)
+                foreach (var (key, value) in bucket.Content)
                 {
+                    // keys are actor paths: compare them ordinally, because a culture-aware comparison can put
+                    // another topic's keys (e.g. one differing only by case) inside the range
+                    if (string.CompareOrdinal(key, prefix) < 0 || string.CompareOrdinal(key, lastKey) >= 0)
+                        continue;
+
                     // a removed registration (tombstone) has no routee
                     if (value.Ref.IsNobody())
                         continue;

@@ -138,4 +138,27 @@ public class DistributedPubSubTopicLifecycleSpec : AkkaSpec
         await grouped.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300));
     }
 
+    [Theory(DisplayName = "Should_not_deliver_to_other_topic_When_publishing_to_each_group_and_topic_names_share_a_prefix")]
+    [InlineData("orders", "ORDERS")] // culture-aware comparison treats these as nearly equal
+    [InlineData("orders", "Orders")]
+    [InlineData("orders", "orders0")] // the key range end (topic + "0") belongs to another topic
+    public async Task Should_not_deliver_to_other_topic_When_publishing_to_each_group_and_topic_names_share_a_prefix(
+        string topic, string otherTopic)
+    {
+        var mediator = NewMediator("lifecycleMediator5", TimeSpan.FromSeconds(120));
+        var subscriber = CreateTestProbe("subscriber5");
+        var otherSubscriber = CreateTestProbe("otherSubscriber5");
+
+        await SubscribeAsync(mediator, topic, subscriber, "g");
+        await SubscribeAsync(mediator, otherTopic, otherSubscriber, "g");
+        // a direct subscription too, so the other topic's own actor (key "/user/<mediator>/<otherTopic>") has
+        // a subscriber that would see anything routed to it
+        await SubscribeAsync(mediator, otherTopic, otherSubscriber);
+
+        mediator.Tell(new Publish(topic, "only-for-this-topic", sendOneMessageToEachGroup: true));
+
+        await subscriber.ExpectMsgAsync("only-for-this-topic", AckTimeout);
+        await otherSubscriber.ExpectNoMsgAsync(TimeSpan.FromSeconds(1));
+    }
+
 }
