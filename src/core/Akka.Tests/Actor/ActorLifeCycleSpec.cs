@@ -106,6 +106,12 @@ namespace Akka.Tests
             }
         }
 
+        [Fact(DisplayName = "Should classify Kill as possibly harmful for inbound delivery")]
+        public void Should_ClassifyKillAsPossiblyHarmful_When_CheckingLifecycleMessages()
+        {
+            Assert.IsAssignableFrom<IPossiblyHarmful>(Kill.Instance);
+        }
+
         [Fact(DisplayName = "invoke preRestart, preStart, postRestart when using OneForOneStrategy")]
         public async Task Actor_lifecycle_test1()
         {

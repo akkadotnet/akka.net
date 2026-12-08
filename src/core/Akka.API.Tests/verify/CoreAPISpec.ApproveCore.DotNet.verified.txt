@@ -1307,7 +1307,7 @@ namespace Akka.Actor
         public InvalidMessageException(string message) { }
         protected InvalidMessageException(System.Runtime.Serialization.SerializationInfo info, System.Runtime.Serialization.StreamingContext context) { }
     }
-    public sealed class Kill : Akka.Actor.IAutoReceivedMessage
+    public sealed class Kill : Akka.Actor.IAutoReceivedMessage, Akka.Actor.IPossiblyHarmful
     {
         public static Akka.Actor.Kill Instance { get; }
         public override string ToString() { }

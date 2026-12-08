@@ -235,7 +235,7 @@ namespace Akka.Actor
     /// is processed, without throwing an exception, and 
     /// <see cref="IActorContext.Stop"/> which causes the actor to stop without processing any more messages. </para>
     /// </summary>
-    public sealed class Kill : IAutoReceivedMessage
+    public sealed class Kill : IAutoReceivedMessage, IPossiblyHarmful
     {
         private Kill() { }
 
