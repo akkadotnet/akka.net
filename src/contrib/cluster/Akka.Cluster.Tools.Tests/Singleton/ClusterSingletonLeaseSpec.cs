@@ -316,5 +316,70 @@ namespace Akka.Cluster.Tools.Tests.Singleton
                 testLease.Probe.ExpectMsg(new TestLease.ReleaseReq(_leaseOwner));
             });
         }
+
+        [Fact(DisplayName = "Should_release_lease_When_acquire_completes_after_manager_left_AcquiringLease")]
+        public async Task Should_release_lease_When_acquire_completes_after_manager_left_AcquiringLease()
+        {
+            var singletonProbe = CreateTestProbe();
+            var settings = NextSettings();
+
+            var manager = Sys.ActorOf(
+                ClusterSingletonManager.Props(Props.Create(() => new ImportantSingleton(singletonProbe.Ref)), PoisonPill.Instance, settings),
+                settings.SingletonName);
+
+            TestLease testLease = null;
+            await AwaitAssertAsync(() =>
+            {
+                testLease = _testLeaseExt.GetTestLease(LeaseNameFor(settings));
+            }, TimeSpan.FromSeconds(3));
+            await testLease.Probe.ExpectMsgAsync(new TestLease.AcquireReq(_leaseOwner), TimeSpan.FromSeconds(3));
+
+            // hand over while the acquire is still pending: AcquiringLease -> End, which releases the lease
+            var newOldestManager = CreateTestProbe();
+            manager.Tell(HandOverToMe.Instance, newOldestManager.Ref);
+            await newOldestManager.ExpectMsgAsync<HandOverDone>(TimeSpan.FromSeconds(3));
+            await testLease.Probe.ExpectMsgAsync(new TestLease.ReleaseReq(_leaseOwner), TimeSpan.FromSeconds(3));
+
+            // the acquire completes afterwards; the manager no longer wants the lease, so it releases it again
+            // instead of holding it until the lease times out
+            testLease.InitialPromise.SetResult(true);
+            await testLease.Probe.ExpectMsgAsync(new TestLease.ReleaseReq(_leaseOwner), TimeSpan.FromSeconds(3));
+            await singletonProbe.ExpectNoMsgAsync(_shortDuration);
+        }
+
+        [Fact(DisplayName = "Should_not_retry_lease_When_manager_left_AcquiringLease_before_retry_interval")]
+        public async Task Should_not_retry_lease_When_manager_left_AcquiringLease_before_retry_interval()
+        {
+            var singletonProbe = CreateTestProbe();
+            var settings = NextSettings();
+
+            var manager = Sys.ActorOf(
+                ClusterSingletonManager.Props(Props.Create(() => new ImportantSingleton(singletonProbe.Ref)), PoisonPill.Instance, settings),
+                settings.SingletonName);
+
+            TestLease testLease = null;
+            await AwaitAssertAsync(() =>
+            {
+                testLease = _testLeaseExt.GetTestLease(LeaseNameFor(settings));
+            }, TimeSpan.FromSeconds(3));
+            await testLease.Probe.ExpectMsgAsync(new TestLease.AcquireReq(_leaseOwner), TimeSpan.FromSeconds(3));
+
+            // the acquire is refused, so a retry is scheduled after lease-retry-interval (2s)
+            await EventFilter.Info(contains: "Acquire lease result False").ExpectOneAsync(() =>
+            {
+                testLease.InitialPromise.SetResult(false);
+                return Task.CompletedTask;
+            });
+
+            var newOldestManager = CreateTestProbe();
+            manager.Tell(HandOverToMe.Instance, newOldestManager.Ref);
+            await newOldestManager.ExpectMsgAsync<HandOverDone>(TimeSpan.FromSeconds(3));
+
+            // the retry belongs to AcquiringLease and must not fire (or be reported unhandled) after leaving it
+            await EventFilter.Warning(contains: "unhandled event").ExpectAsync(0, async () =>
+            {
+                await testLease.Probe.ExpectNoMsgAsync(TimeSpan.FromSeconds(3));
+            });
+        }
     }
 }

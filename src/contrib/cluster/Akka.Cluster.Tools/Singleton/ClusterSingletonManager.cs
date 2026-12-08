@@ -1412,6 +1412,16 @@ namespace Akka.Cluster.Tools.Singleton
 
                         return Stay();
                     }
+                    case AcquireLeaseResult { HoldingLease: true } when StateName != ClusterSingletonState.Oldest:
+                        // The acquire completed after this manager left AcquiringLease, so no singleton runs under
+                        // it. The release sent on that transition may have run before the acquire took effect, so
+                        // release again rather than hold the lease until it times out.
+                        Log.Info("Lease acquired after leaving AcquiringLease, releasing it in [{0}]", StateName);
+                        ReleaseLease();
+                        return Stay();
+                    case AcquireLeaseResult or AcquireLeaseFailure or LeaseRetry:
+                        // stale result or retry from an earlier AcquiringLease
+                        return Stay();
                     default:
                         return null;
                 }
@@ -1425,33 +1435,22 @@ namespace Akka.Cluster.Tools.Singleton
                     SetTimer(HandOverRetryTimer, new HandOverRetry(1), _settings.HandOverRetryInterval);
                 if (from == ClusterSingletonState.BecomingOldest) CancelTimer(HandOverRetryTimer);
                 if (from == ClusterSingletonState.WasOldest) CancelTimer(TakeOverRetryTimer);
+                if (from == ClusterSingletonState.AcquiringLease && to != ClusterSingletonState.AcquiringLease)
+                    CancelTimer(LeaseRetryTimer);
 
                 if (from == ClusterSingletonState.AcquiringLease && to != ClusterSingletonState.Oldest)
                 {
                     if (StateData is AcquiringLeaseData ald && ald.LeaseRequestInProgress)
                     {
                         Log.Info("Releasing lease as leaving AcquiringLease going to [{0}]", to);
-                        if (_lease != null)
-                        {
-                            _lease.Release().ContinueWith(r =>
-                            {
-                                if (r.IsCanceled || r.IsFaulted)
-                                    return (object)new ReleaseLeaseFailure(r.Exception ?? (Exception)new LeaseException("Failed to release lease"));
-                                return new ReleaseLeaseResult(r.Result);
-                            }).PipeTo(Self);
-                        }
+                        ReleaseLease();
                     }
                 }
 
                 if (from == ClusterSingletonState.Oldest && _lease != null)
                 {
                     Log.Info("Releasing lease as leaving Oldest");
-                    _lease.Release().ContinueWith(r =>
-                    {
-                        if (r.IsCanceled || r.IsFaulted)
-                            return (object)new ReleaseLeaseFailure(r.Exception ?? (Exception)new LeaseException("Failed to release lease"));
-                        return new ReleaseLeaseResult(r.Result);
-                    }).PipeTo(Self);
+                    ReleaseLease();
                 }
 
                 if (to is ClusterSingletonState.Younger or ClusterSingletonState.Oldest) GetNextOldestChanged();
@@ -1466,6 +1465,16 @@ namespace Akka.Cluster.Tools.Singleton
             });
 
             StartWith(ClusterSingletonState.Start, Uninitialized.Instance);
+        }
+
+        private void ReleaseLease()
+        {
+            _lease?.Release().ContinueWith(r =>
+            {
+                if (r.IsCanceled || r.IsFaulted)
+                    return (object)new ReleaseLeaseFailure(r.Exception ?? (Exception)new LeaseException("Failed to release lease"));
+                return new ReleaseLeaseResult(r.Result);
+            }).PipeTo(Self);
         }
 
         private void SelfMemberExited()
