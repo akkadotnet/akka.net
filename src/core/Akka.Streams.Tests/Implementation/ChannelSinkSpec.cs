@@ -310,6 +310,54 @@ namespace Akka.Streams.Tests.Implementation
             received.Should().Equal(Enumerable.Range(0, elementCount));
         }
 
+        /// <summary>
+        /// A writer shared with another producer: the first <see cref="WaitToWriteAsync"/> frees a slot (a consumer
+        /// drains the pre-filled item), but the other producer takes it before the stage's <see cref="TryWrite"/>.
+        /// </summary>
+        private sealed class CompetingWriter : ChannelWriter<int>
+        {
+            private readonly Channel<int> _inner;
+            private int _tryWriteCalls;
+            private int _waitCalls;
+
+            public CompetingWriter(Channel<int> inner) => _inner = inner;
+
+            public override bool TryWrite(int item)
+            {
+                // 2nd attempt: another producer sharing this writer grabs the slot that just freed up
+                if (Interlocked.Increment(ref _tryWriteCalls) == 2)
+                    _inner.Writer.TryWrite(-1);
+                return _inner.Writer.TryWrite(item);
+            }
+
+            public override ValueTask<bool> WaitToWriteAsync(CancellationToken cancellationToken = default)
+            {
+                // a consumer drains the pre-filled item, so space is (momentarily) available
+                if (Interlocked.Increment(ref _waitCalls) == 1)
+                    _inner.Reader.TryRead(out _);
+                return _inner.Writer.WaitToWriteAsync(cancellationToken);
+            }
+        }
+
+        [Fact(DisplayName = "Should_not_drop_element_When_ChannelSink_loses_write_race_to_another_producer")]
+        public async Task Should_not_drop_element_When_ChannelSink_loses_write_race_to_another_producer()
+        {
+            var channel = Channel.CreateBounded<int>(1);
+            channel.Writer.TryWrite(-2); // the channel starts full
+            var writer = new CompetingWriter(channel);
+
+            var termination = Source.Single(42)
+                .WatchTermination(Keep.Right)
+                .To(ChannelSink.FromWriter<int>(writer, isOwner: false))
+                .Run(_materializer);
+
+            await Task.Delay(300); // let the sink run its OnPush before the test starts consuming
+            (await channel.Reader.ReadAsync().AsTask().WaitAsync(3.Seconds())).Should().Be(-1);
+            // our element must eventually be written
+            (await channel.Reader.ReadAsync().AsTask().WaitAsync(3.Seconds())).Should().Be(42);
+            await termination.WaitAsync(3.Seconds());
+        }
+
         #endregion
     }
 }

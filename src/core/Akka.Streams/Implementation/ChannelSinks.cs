@@ -113,23 +113,28 @@ namespace Akka.Streams.Implementation
                 var continuation = _writer.WaitToWriteAsync();
                 if (continuation.IsCompletedSuccessfully)
                 {
-                    var available = continuation.GetAwaiter().GetResult();
-                    if (available && _writer.TryWrite(element))
+                    if (!continuation.GetAwaiter().GetResult())
+                    {
+                        // the writer will not accept any further writes
+                        TryComplete();
+                        return;
+                    }
+
+                    if (_writer.TryWrite(element))
                     {
                         Pull(_inlet);
+                        return;
                     }
-                    else
-                    {
-                        TryComplete();
-                    }
+
+                    // Space was signalled, but another producer sharing the writer took the free slot: keep the
+                    // element and wait again (like OnWriteAvailable does) instead of dropping it and completing.
+                    // The retry goes through an async callback, so a contended writer can't spin the stage.
+                    continuation = _writer.WaitToWriteAsync();
                 }
-                else
-                {
-                    var task = continuation.AsTask();
-                    _awaitingElement = element;
-                    _writeInFlight = true;
-                    task.ContinueWith(_onWriteReady);
-                }
+
+                _awaitingElement = element;
+                _writeInFlight = true;
+                continuation.AsTask().ContinueWith(_onWriteReady);
             }
 
         }
