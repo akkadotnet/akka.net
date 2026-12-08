@@ -190,6 +190,25 @@ public class DistributedPubSubTopicLifecycleSpec : AkkaSpec
         await otherSubscriber.ExpectNoMsgAsync(TimeSpan.FromSeconds(1));
     }
 
+    [Fact(DisplayName = "Should_return_only_topic_names_When_getting_topics_with_group_subscriptions_and_put_registrations")]
+    public async Task Should_return_only_topic_names_When_getting_topics_with_group_subscriptions_and_put_registrations()
+    {
+        var mediator = NewMediator("lifecycleMediator6", TimeSpan.FromSeconds(120));
+        var grouped = CreateTestProbe("grouped6");
+        var direct = CreateTestProbe("direct6");
+        var registered = CreateTestProbe("registered6");
+
+        await SubscribeAsync(mediator, "topic6", grouped, "g");
+        await SubscribeAsync(mediator, "topic6b", direct);
+        mediator.Tell(new Put(registered.Ref));
+
+        await AwaitAssertAsync(async () =>
+        {
+            var topics = await mediator.Ask<CurrentTopics>(GetTopics.Instance, AckTimeout);
+            topics.Topics.Should().BeEquivalentTo("topic6", "topic6b");
+        }, AckTimeout);
+    }
+
     [Fact(DisplayName = "Should_not_cache_topic_names_When_publishing_counting_or_unsubscribing_without_a_local_topic")]
     public async Task Should_not_cache_topic_names_When_publishing_counting_or_unsubscribing_without_a_local_topic()
     {

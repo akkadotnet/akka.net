@@ -606,7 +606,8 @@ namespace Akka.Cluster.Tools.PublishSubscribe
                 foreach (var (key, _) in bucket.Content)
                 {
                     var encodedTopic = Internal.Utils.KeyToEncodedTopic(key, topicPrefix);
-                    if (key is null)
+                    // group keys and Put registrations are not topics
+                    if (encodedTopic is null)
                         continue;
                     yield return encodedTopic;
                 }
