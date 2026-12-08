@@ -44,9 +44,23 @@ public sealed class ReplicatedDataMessagePackSerializerSpec : V2PortSpec
     {
         return Task.FromResult(new CompareResult(Normalize(received) == Normalize(verified)));
 
-        // Skip the first nine gzip bytes and replace only the two hex digits of the OS field.
+        // Legacy gzip output carries the platform in the header's OS byte, and some rows embed gzip
+        // inside Protobuf, so replace the OS byte of every gzip header found on a byte boundary.
         static string Normalize(string snapshot) =>
-            Regex.Replace(snapshot, @"(?m)^([^|\r\n]+ \| [^|\r\n]+ \| 1F8B08[0-9A-F]{12})[0-9A-F]{2}", "${1}FF");
+            Regex.Replace(snapshot, @"(?m)(?<=\| )[0-9A-F]+(?=\r?$)", match => NormalizeHex(match.Value));
+
+        static string NormalizeHex(string hex)
+        {
+            var chars = hex.ToCharArray();
+            for (var i = 0; i + 20 <= chars.Length; i += 2)
+            {
+                if (string.CompareOrdinal(hex, i, "1F8B08", 0, 6) != 0)
+                    continue;
+                chars[i + 18] = 'F';
+                chars[i + 19] = 'F';
+            }
+            return new string(chars);
+        }
     }
 
     protected override IReadOnlyList<V2PortCase> Cases => LegacyCases
