@@ -85,14 +85,17 @@ namespace Akka.Cluster.Metrics
                 var oldValue = _weightedRouteesRef.Value;
                 var (oldRoutees, oldMetrics, oldWeightedRoutees) = oldValue;
 
-                if (oldRoutees.Equals(routees.ToImmutableArray()))
+                // compare contents: ImmutableArray.Equals compares the underlying array reference, and the
+                // cached array is a copy, so it never matched and the weights were rebuilt for every message
+                if (SameRoutees(oldRoutees, routees))
                     return oldWeightedRoutees;
-                
-                var weightedRoutees = new WeightedRoutees(routees.ToImmutableArray(), _cluster.SelfAddress, 
+
+                var newRoutees = routees.ToImmutableArray();
+                var weightedRoutees = new WeightedRoutees(newRoutees, _cluster.SelfAddress,
                     _metricsSelector.Weights(oldMetrics).ToImmutableDictionary(pair => pair.Key, pair => pair.Value));
-                
+
                 // ignore, don't update, in case of CAS failure
-                _weightedRouteesRef.CompareAndSet(oldValue, Tuple.Create(routees.ToImmutableArray(), oldMetrics, weightedRoutees.AsOption()));
+                _weightedRouteesRef.CompareAndSet(oldValue, Tuple.Create(newRoutees, oldMetrics, weightedRoutees.AsOption()));
                 return weightedRoutees;
             }
 
@@ -109,6 +112,20 @@ namespace Akka.Cluster.Metrics
             {
                 return routees[ThreadLocalRandom.Current.Next(routees.Length)];
             }
+        }
+
+        private static bool SameRoutees(ImmutableArray<Routee> cached, Routee[] routees)
+        {
+            if (cached.Length != routees.Length)
+                return false;
+
+            for (var i = 0; i < routees.Length; i++)
+            {
+                if (!Equals(cached[i], routees[i]))
+                    return false;
+            }
+
+            return true;
         }
     }
 
