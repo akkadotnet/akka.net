@@ -580,9 +580,9 @@ namespace Akka.DistributedData
                         switch (msg)
                         {
                             case Status s:
-                                ReceiveStatus(s.Digests, s.Chunk, s.TotalChunks); return true;
+                                ReceiveStatus(s.Digests, s.Chunk, s.TotalChunks, s.FromSystemUid); return true;
                             case Gossip g:
-                                ReceiveGossip(g.UpdatedData, g.SendBack); return true;
+                                ReceiveGossip(g.UpdatedData, g.SendBack, g.FromSystemUid); return true;
                         }
                     }
                     return true;
@@ -1119,13 +1119,17 @@ namespace Akka.DistributedData
             }
         }
 
-        private void GossipTo(Address address)
+        private void GossipTo(UniqueAddress node)
         {
-            var to = Replica(address);
+            var to = Replica(node.Address);
+            // Address the gossip to this incarnation of the node: a process restarted on the same
+            // host:port that has not joined the cluster yet discards it (see IDestinationSystemUid).
+            long? toSystemUid = node.Uid;
             if (_dataEntries.Count <= _settings.MaxDeltaElements)
             {
                 var status = new Internal.Status(_dataEntries
-                    .ToImmutableDictionary(x => x.Key, y => GetDigest(y.Key)), chunk: 0, totalChunks: 1);
+                    .ToImmutableDictionary(x => x.Key, y => GetDigest(y.Key)), chunk: 0, totalChunks: 1,
+                    toSystemUid, SelfFromSystemUid);
                 to.Tell(status);
             }
             else
@@ -1145,20 +1149,26 @@ namespace Akka.DistributedData
                     var chunk = (int)(_statusCount % totChunks);
                     var entries = _dataEntries.Where(x => Math.Abs(MurmurHash.StringHash(x.Key) % totChunks) == chunk)
                         .ToImmutableDictionary(x => x.Key, y => GetDigest(y.Key));
-                    var status = new Internal.Status(entries, chunk, totChunks);
+                    var status = new Internal.Status(entries, chunk, totChunks, toSystemUid, SelfFromSystemUid);
                     to.Tell(status);
                 }
             }
         }
 
-        private Address SelectRandomNode(IReadOnlyList<UniqueAddress> nodes)
+        private static UniqueAddress SelectRandomNode(IReadOnlyList<UniqueAddress> nodes)
         {
             if (nodes.Count > 0)
             {
-                return nodes[ThreadLocalRandom.Current.Next(nodes.Count)].Address;
+                return nodes[ThreadLocalRandom.Current.Next(nodes.Count)];
             }
             return null;
         }
+
+        /// <summary>
+        /// Sent as <c>FromSystemUid</c> in <see cref="Internal.Status"/> and <see cref="Gossip"/>, so the receiver can
+        /// address its replies to this incarnation.
+        /// </summary>
+        private long? SelfFromSystemUid => _selfUniqueAddress.Uid;
 
         private ActorSelection Replica(Address address) => Context.ActorSelection(Self.Path.ToStringWithAddress(address));
 
@@ -1168,7 +1178,7 @@ namespace Akka.DistributedData
             return d != NotFoundDigest && d != otherDigest;
         }
 
-        private void ReceiveStatus(IImmutableDictionary<string, ByteString> otherDigests, int chunk, int totChunks)
+        private void ReceiveStatus(IImmutableDictionary<string, ByteString> otherDigests, int chunk, int totChunks, long? fromSystemUid)
         {
             if (_log.IsDebugEnabled && _settings.VerboseDebugLogging)
                 _log.Debug("Received gossip status from [{0}], chunk {1}/{2} containing [{3}]", Sender.Path.Address, chunk + 1, totChunks, string.Join(", ", otherDigests.Keys));
@@ -1200,7 +1210,8 @@ namespace Akka.DistributedData
                 if (_log.IsDebugEnabled && _settings.VerboseDebugLogging)
                     _log.Debug("Sending gossip to [{0}]: {1}", Sender.Path.Address, string.Join(", ", keys));
 
-                var g = new Gossip(keys.ToImmutableDictionary(x => x, _ => GetData(_)), !otherDifferentKeys.IsEmpty);
+                var g = new Gossip(keys.ToImmutableDictionary(x => x, _ => GetData(_)), !otherDifferentKeys.IsEmpty,
+                    fromSystemUid, SelfFromSystemUid);
                 Sender.Tell(g);
             }
 
@@ -1210,12 +1221,13 @@ namespace Akka.DistributedData
                 if (Context.System.Log.IsDebugEnabled)
                     Context.System.Log.Debug("Sending gossip status to {0}, requesting missing {1}", Sender.Path.Address, string.Join(", ", myMissingKeys));
 
-                var status = new Internal.Status(myMissingKeys.ToImmutableDictionary(x => x, _ => NotFoundDigest), chunk, totChunks);
+                var status = new Internal.Status(myMissingKeys.ToImmutableDictionary(x => x, _ => NotFoundDigest), chunk, totChunks,
+                    fromSystemUid, SelfFromSystemUid);
                 Sender.Tell(status);
             }
         }
 
-        private void ReceiveGossip(IImmutableDictionary<string, DataEnvelope> updatedData, bool sendBack)
+        private void ReceiveGossip(IImmutableDictionary<string, DataEnvelope> updatedData, bool sendBack, long? fromSystemUid)
         {
             if (_log.IsDebugEnabled && _settings.VerboseDebugLogging)
                 _log.Debug("Received gossip from [{0}], containing [{1}]", Sender.Path.Address, string.Join(", ", updatedData.Keys));
@@ -1235,7 +1247,8 @@ namespace Akka.DistributedData
                 }
             }
 
-            if (sendBack && replyData.Count != 0) Sender.Tell(new Gossip(replyData.ToImmutable(), sendBack: false));
+            if (sendBack && replyData.Count != 0)
+                Sender.Tell(new Gossip(replyData.ToImmutable(), sendBack: false, fromSystemUid, SelfFromSystemUid));
         }
 
         private void ReceiveSubscribe(IKey key, IActorRef subscriber)

@@ -34,7 +34,9 @@ namespace Akka.DistributedData
             _req = req;
             _replyTo = replyTo;
             _result = localValue;
-            _read = new Read(key.Id);
+            // FromNode lets the receiving replicator ignore reads from a node it doesn't know, the
+            // same check it applies to Write and DeltaPropagation.
+            _read = new Read(key.Id, Cluster.Cluster.Get(Context.System).SelfUniqueAddress);
             DoneWhenRemainingSize = GetDoneWhenRemainingSize();
         }
         protected override int DoneWhenRemainingSize { get; }
