@@ -48,7 +48,7 @@ add `Wire` when the bytes on the wire change.
 
 | Status | PR | Component | Type | Change | Migration |
 |--------|----|-----------|------|--------|-----------|
-| Proposed | Pending | `Akka.Remote` | Behavior | Both transports now drop `Kill` when untrusted mode is enabled. | Use an application message that the receiving actor authorizes to request a shutdown. |
+| Proposed | [#9212](https://github.com/akkadotnet/akka.net/pull/9212) | `Akka.Remote` | Behavior | Both transports now drop `Kill` when untrusted mode is enabled. | Use an application message that the receiving actor authorizes to request a shutdown. |
 | Proposed | [#9176](https://github.com/akkadotnet/akka.net/pull/9176) | `Akka.Reminders` | Behavior | Acknowledgement timeouts retry after a fixed delay of 2 seconds by default, including timeouts detected on scheduler startup. Each timeout still counts toward the attempt limit. | Set `AckTimeoutRedeliveryDelay` to tune timeout retries. `RetryBackoffBase` and `MaxRetryBackoff` continue to govern nacks and missing shard regions. |
 | Proposed | [#9161](https://github.com/akkadotnet/akka.net/pull/9161) | `Akka.DistributedData.LightningDB` | Behavior + Wire | New durable DistributedData records include a serializer ID and manifest. Unframed records written with the built-in Protobuf serializer remain readable. | Existing built-in records need no migration. Use v1.6 or later to reopen a database after it receives framed records. If unframed records used a custom outer serializer, convert them to the built-in Protobuf format before upgrading. |
 | Proposed | [#9153](https://github.com/akkadotnet/akka.net/pull/9153) | `Akka.Serialization.V2` | Behavior + Wire | A payload held in an `object` field (an envelope) whose serializer is a source-generated V2 serializer is now written inline under key 4 of the payload map, as one MessagePack value, instead of as `bin` bytes under key 3. Payloads from hand-written or classic serializers still use key 3. This version reads both forms. A node on an earlier 1.6 beta cannot read an inline payload (it throws "Missing envelope payload bytes"), so envelopes sent or persisted by this version cannot be read after rolling back to an earlier beta. | Upgrade all nodes that exchange these messages together. A top-level `[AkkaFormatter]` type's `Read` must now consume exactly one MessagePack value; fix any that does not. Do not roll back while inline envelopes are in flight or persisted. Envelope bytes written by earlier betas still read. |
@@ -103,20 +103,20 @@ add `Wire` when the bytes on the wire change.
   Send complete frames before closing a peer; this does not add message replay or a
   delivery guarantee. Artery is new in v1.6, so this changes unreleased behavior only.
 
-* **Proposed, Artery enforces `akka.remote.untrusted-mode` (behavior):** earlier 1.6 betas
+* **Proposed [#9212](https://github.com/akkadotnet/akka.net/pull/9212), Artery enforces `akka.remote.untrusted-mode` (behavior):** earlier 1.6 betas
   ignored the setting on Artery. Like classic remoting, Artery now refuses remote deployment,
   drops `PoisonPill`, `Terminated` and other `IPossiblyHarmful` messages, and delivers an actor
   selection only to a path in `akka.remote.trusted-selection-paths` without a harmful payload.
   Apps that set `untrusted-mode = on` and rely on any of these over Artery: add the selection
   paths to `trusted-selection-paths`, or turn untrusted mode off.
 
-* **Proposed, Artery drops messages for other nodes (behavior):** earlier 1.6 betas forwarded
+* **Proposed [#9212](https://github.com/akkadotnet/akka.net/pull/9212), Artery drops messages for other nodes (behavior):** earlier 1.6 betas forwarded
   an inbound message (system messages included) whose recipient path named another node to
   that node. Like classic remoting, Artery now drops it with a warning. A message addressed to
   the receiving node's own path for a child it deployed remotely is still forwarded. Send to
   the node that hosts the actor.
 
-* **Proposed, Artery control messages need a completed handshake (behavior):** heartbeats,
+* **Proposed [#9212](https://github.com/akkadotnet/akka.net/pull/9212), Artery control messages need a completed handshake (behavior):** heartbeats,
   quarantine notices, system messages and their Acks from an origin uid that has not
   handshaken, or from a superseded incarnation, are now dropped (as in Pekko), and a quarantine
   notice is acted on only when it names the system that sent it. System messages are resent
