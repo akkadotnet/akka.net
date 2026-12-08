@@ -180,17 +180,8 @@ public class ActorRegistrySpecs
         getter.Join();
         registrar.Join();
 
-        try
-        {
-            await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(10));
-        }
-        catch (TimeoutException)
-        {
-            // fall through to the assertion below
-        }
-
-        var hung = tasks.Count(t => !t.IsCompleted);
-        hung.Should().Be(0, "every GetAsync call must complete once the actor is registered");
+        var actors = await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.All(actors, actor => Assert.Same(ActorRefs.Nobody, actor));
     }
 
     [Fact(DisplayName = "Should_cancel_GetAsync_When_token_already_cancelled")]
