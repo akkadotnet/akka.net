@@ -141,5 +141,94 @@ namespace Akka.Streams.Tests.Implementation
                 processed.Count.Should().Be(5, $"iteration {iteration} failed");
             }
         }
+
+        /// <summary>
+        /// Simulates another consumer of the same channel that wins the race for the item whose arrival woke the
+        /// stage up: <see cref="WaitToReadAsync"/> reports data, but by the time the stage calls
+        /// <see cref="TryRead"/> it is gone.
+        /// </summary>
+        private sealed class CompetingReader : ChannelReader<int>
+        {
+            private readonly ChannelReader<int> _inner;
+            private int _stealsRemaining;
+
+            public CompetingReader(ChannelReader<int> inner, int steals)
+            {
+                _inner = inner;
+                _stealsRemaining = steals;
+            }
+
+            public override bool TryRead(out int item) => _inner.TryRead(out item);
+
+            public override async ValueTask<bool> WaitToReadAsync(CancellationToken cancellationToken = default)
+            {
+                var ok = await _inner.WaitToReadAsync(cancellationToken);
+                if (ok && Interlocked.Decrement(ref _stealsRemaining) >= 0)
+                    _inner.TryRead(out _);
+                return ok;
+            }
+
+            public override Task Completion => _inner.Completion;
+        }
+
+        /// <summary>
+        /// Same race, but the competing consumer takes the item between a synchronously completed
+        /// <see cref="WaitToReadAsync"/> and the stage's <see cref="TryRead"/>.
+        /// </summary>
+        private sealed class SynchronouslyRacedReader : ChannelReader<int>
+        {
+            private readonly ChannelReader<int> _inner;
+            private int _waitCalls;
+
+            public SynchronouslyRacedReader(ChannelReader<int> inner) => _inner = inner;
+
+            public override bool TryRead(out int item) => _inner.TryRead(out item);
+
+            public override ValueTask<bool> WaitToReadAsync(CancellationToken cancellationToken = default)
+                => Interlocked.Increment(ref _waitCalls) == 1
+                    ? new ValueTask<bool>(true) // data was there, but someone else already read it
+                    : _inner.WaitToReadAsync(cancellationToken);
+
+            public override Task Completion => _inner.Completion;
+        }
+
+        [Fact(DisplayName = "Should_not_complete_ChannelSource_When_competing_reader_wins_race_for_item")]
+        public async Task Should_not_complete_ChannelSource_When_competing_reader_wins_race_for_item()
+        {
+            var channel = Channel.CreateUnbounded<int>();
+            var reader = new CompetingReader(channel.Reader, steals: 1);
+            var probe = ChannelSource.FromReader<int>(reader).RunWith(this.SinkProbe<int>(), _materializer);
+
+            await probe.RequestAsync(3);
+            await Task.Delay(100); // let the stage park on WaitToReadAsync
+            channel.Writer.TryWrite(1); // stolen by the competing consumer
+            await Task.Delay(100);
+            channel.Writer.TryWrite(2);
+            channel.Writer.TryWrite(3);
+
+            // the channel is still open, so the stream must not complete
+            await probe.ExpectNextAsync(2, TimeSpan.FromSeconds(3));
+            await probe.ExpectNextAsync(3, TimeSpan.FromSeconds(3));
+            channel.Writer.Complete();
+            await probe.ExpectCompleteAsync();
+        }
+
+        [Fact(DisplayName = "Should_not_complete_ChannelSource_When_competing_reader_wins_race_after_synchronous_wait")]
+        public async Task Should_not_complete_ChannelSource_When_competing_reader_wins_race_after_synchronous_wait()
+        {
+            var channel = Channel.CreateUnbounded<int>();
+            var probe = ChannelSource.FromReader<int>(new SynchronouslyRacedReader(channel.Reader))
+                .RunWith(this.SinkProbe<int>(), _materializer);
+
+            await probe.RequestAsync(2);
+            await probe.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(200));
+            channel.Writer.TryWrite(1);
+            channel.Writer.TryWrite(2);
+
+            await probe.ExpectNextAsync(1, TimeSpan.FromSeconds(3));
+            await probe.ExpectNextAsync(2, TimeSpan.FromSeconds(3));
+            channel.Writer.Complete();
+            await probe.ExpectCompleteAsync();
+        }
     }
 }
