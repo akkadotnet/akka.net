@@ -166,7 +166,7 @@ namespace Akka.Hosting
             {
                 HoconAddMode.Append => AddHoconConfiguration((config, add) => config.WithFallback(add), newHocon),
                 HoconAddMode.Prepend => AddHoconConfiguration((config, add) => add.WithFallback(config), newHocon),
-                HoconAddMode.Replace => AddHoconConfiguration((config, add) => add.WithFallback(config), newHocon),
+                HoconAddMode.Replace => AddHoconConfiguration((_, add) => add, newHocon),
                 _ => throw new ArgumentOutOfRangeException(nameof(addMode), addMode, null)
             };
         }
