@@ -86,9 +86,10 @@ namespace Akka.IO
                 }
 
                 if (_connect.LocalAddress != null)
-                    _socket.Bind(address);
+                    _socket.Bind(_connect.LocalAddress);
 
-                _socket.Connect(_connect.RemoteAddress);
+                // address is the resolved remote endpoint (Connect.RemoteAddress may be a DnsEndPoint)
+                _socket.Connect(address);
 
                 foreach (var v2 in _connect.Options.OfType<Inet.SocketOptionV2>())
                 {

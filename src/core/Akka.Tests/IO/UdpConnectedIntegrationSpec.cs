@@ -8,6 +8,7 @@
 using System;
 using System.Linq;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -147,6 +148,30 @@ namespace Akka.Tests.IO
             raw = await clientProbe.ReceiveNAsync(3, default).ToListAsync();
             var clientMsgs = raw.Cast<UdpConnected.Received>();
             clientMsgs.Sum(x => x.Data.Length).Should().Be(data.Length * 3);
+        }
+
+        [Fact(DisplayName = "Should_BindRequestedLocalAddress_When_Connect_HasLocalAddress")]
+        public async Task Should_bind_requested_local_address_When_Connect_has_local_address()
+        {
+            var serverProbe = CreateTestProbe();
+            var (_, serverEndpoint) = await BindUdpAsync(serverProbe);
+
+            // pick a free local port for the client
+            int clientPort;
+            using (var probeSocket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
+            {
+                probeSocket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+                clientPort = ((IPEndPoint)probeSocket.LocalEndPoint).Port;
+            }
+
+            var requested = new IPEndPoint(IPAddress.Loopback, clientPort);
+            var (client, clientEndpoint) = await ConnectUdpAsync(requested, serverEndpoint, CreateTestProbe());
+            clientEndpoint.Should().Be(requested);
+
+            var data = Encoding.ASCII.GetBytes("from the requested port").AsMemory();
+            client.Tell(UdpConnected.Send.Create(data));
+            var received = await serverProbe.ExpectMsgAsync<Udp.Received>(TimeSpan.FromSeconds(3));
+            received.Sender.Should().Be(requested);
         }
 
     }
