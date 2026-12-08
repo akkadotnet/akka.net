@@ -26,6 +26,7 @@ public sealed class Slot
     public List<DateTimeOffset> Deliveries { get; } = [];
     public DateTimeOffset? RequiredAt { get; set; } // the first delivery must arrive by then; null = not required
     public DateTimeOffset? RetryAt { get; set; }    // retry time promised by the reply to a nack
+    public bool TimeoutRetry { get; set; }          // the newest delivery retried an ack timeout, not a nack
     public AcknowledgementState Acknowledgement { get; set; }
     public bool NackEndedIt { get; set; }           // a nack answered Failed or Expired
 }
@@ -183,6 +184,8 @@ public sealed partial class ReminderModel(ModelSettings settings)
     {
         if (Reminders.FirstOrDefault(x => x.Id == id) is not { } r)
             return;
+        // A resend with no nack before it retries an ack timeout.
+        r.Slot(due).TimeoutRetry = r.Slot(due).Deliveries.Count > 0 && r.Slot(due).RetryAt is null;
         r.Slot(due).Deliveries.Add(at);
         if (r.Slot(due).Acknowledgement == AcknowledgementState.AcceptanceUnknown)
             r.Slot(due).Acknowledgement = AcknowledgementState.NotAcknowledged;
@@ -218,11 +221,13 @@ public sealed partial class ReminderModel(ModelSettings settings)
 
     /// <summary>
     /// Where one occurrence stands now, worked out from its deliveries and the answers they got.
-    /// Example, a one-off with AckTimeout 10 s, AckTimeoutRedeliveryDelay 2 s, MaxDeliveryAttempts 3, never acked:
+    /// Example, a one-off with AckTimeout 10 s, AckTimeoutRedeliveryDelay 2 s, backoff 1 s then 2 s then 4 s,
+    /// MaxDeliveryAttempts 3, never acked:
     ///   delivered 10:00:00           -> AwaitingAck until 10:00:10
-    ///   10:00:10, no ack             -> RetryPending: the retry is due 10:00:12
+    ///   10:00:10, no ack             -> RetryPending: the retry is due 10:00:12 (first timeout: the 2 s delay)
     ///   10:00:12, nothing arrived    -> RetryOverdue (Liveness reports it)
     ///   delivered 10:00:12           -> AwaitingAck until 10:00:22, then retry due 10:00:24
+    ///                                   (a timeout again: the larger of the 2 s delay and the 2 s backoff)
     ///   delivered 10:00:24 (third)   -> AwaitingAck until 10:00:34, then Done: no attempts left
     /// An ack while AwaitingAck makes it Done at once. So does a newer occurrence being delivered,
     /// a passed deadline, or a cancel.
@@ -242,9 +247,9 @@ public sealed partial class ReminderModel(ModelSettings settings)
             var ackDeadline = slot.Deliveries[^1] + settings.AckTimeout;
             if (Now < ackDeadline)
                 return deadline > Now ? Phase.AwaitingAck : Phase.Done;
-            // No answer in time: retry after the fixed delay, if attempts and the deadline allow.
+            // No answer in time: retry after the timeout delay, if attempts and the deadline allow.
             var noticed = FirstAwake(ackDeadline);
-            retryAt = noticed + settings.AckTimeoutRedeliveryDelay;
+            retryAt = noticed + settings.AckTimeoutRetryDelay(slot.TimeoutRetry, slot.Deliveries.Count - 1);
             if (slot.Deliveries.Count >= settings.MaxAttempts || deadline <= noticed || retryAt >= deadline)
                 return Phase.Done;
         }

@@ -155,7 +155,7 @@ public sealed class RuleSpecs
 
         model.Delivered(1, T(0), T(30));
         Assert.Empty(rule.Broken(model, history, Settings));
-        model.RunTo(T(42)); // second retry: ack timeout 10 s, redelivery delay 2 s
+        model.RunTo(T(42)); // second retry: ack timeout 10 s, then the larger of the 2 s delay and the 2 s backoff
         Assert.Single(rule.Broken(model, history, Settings));
     }
 
@@ -391,7 +391,7 @@ public sealed class RuleSpecs
         app.Journal.Add(Sent(0)).At = T(33);
         app.Journal.Add(new Done()).At = T(33);
         model.Observe(app.Journal.Read()); // the observed delivery resolves that occurrence's acceptance ambiguity
-        app.Journal.Add(new Done()).At = T(45); // ack timeout and the fixed delay have elapsed
+        app.Journal.Add(new Done()).At = T(48); // two observed + one possible unsent attempt: backoff is 4 s
         Assert.Contains("RetriedOnTime", Assert.Throws<ModelViolation>(() => model.Observe(app.Journal.Read())).Message);
     }
 
@@ -428,10 +428,12 @@ public sealed class RuleSpecs
             Assert.Contains("RetriedOnTime", Assert.Throws<ModelViolation>(() => model.Observe(app.Journal.Read())).Message);
     }
 
-    [Theory(DisplayName = "Should_KeepTheTimeoutDelayFixed_When_AttemptsWereUnobserved")]
-    [InlineData(0)]
-    [InlineData(2)]
-    public void TimeoutDelayIsIndependentOfUnsentAttempts(int hiddenAttempts)
+    // The second delivery retried an ack timeout, so its own timeout backs off: 2 s for the one observed
+    // earlier attempt (no less than the 2 s redelivery delay), 8 s if two hidden attempts came before it.
+    [Theory(DisplayName = "Should_AccountForUnobservedAttempts_WithoutLooseningHealthyBackoff")]
+    [InlineData(0, 102)]
+    [InlineData(2, 108)]
+    public void RetryBackoffIncludesPossibleUnsentAttempts(int hiddenAttempts, int owedAt)
     {
         var settings = Settings with { AckTimeoutMs = 30000, BackoffBaseMs = 1000, MaxBackoffMs = 10000, MaxAttempts = 10 };
         var model = new ReminderModel(settings);
@@ -445,10 +447,42 @@ public sealed class RuleSpecs
         var history = HistoryOf(events.ToArray());
         var rule = Liveness.All.Single(r => r.Name == "RetriedOnTime");
 
-        model.RunTo(T(101));
+        model.RunTo(T(owedAt - 1));
         Assert.Empty(rule.Broken(model, history, settings));
-        model.RunTo(T(102));
+        model.RunTo(T(owedAt));
         Assert.Single(rule.Broken(model, history, settings));
+    }
+
+    [Fact(DisplayName = "Should_UseTheRedeliveryDelayOnce_Then_BackOff_When_AckTimeoutsRepeat")]
+    public void ModelBacksOffAfterConsecutiveAckTimeouts()
+    {
+        var settings = Settings with { AckTimeoutMs = 10000, BackoffBaseMs = 4000, MaxBackoffMs = 60000, MaxAttempts = 10 };
+        var model = new ReminderModel(settings);
+        var r = new Reminder(1, 0, 0, T(0), null, null);
+        model.Schedule(r);
+        model.Delivered(1, T(0), T(0));
+        model.RunTo(T(11.9));
+        Assert.Equal(Phase.RetryPending, model.PhaseOf(r, T(0))); // first timeout: the 2 s delay, due at 12 s
+        model.RunTo(T(12));
+        Assert.Equal(Phase.RetryOverdue, model.PhaseOf(r, T(0)));
+
+        model.Delivered(1, T(0), T(12));
+        model.RunTo(T(29.9));
+        Assert.Equal(Phase.RetryPending, model.PhaseOf(r, T(0))); // timed out again at 22 s: 8 s backoff, due at 30 s
+        model.RunTo(T(30));
+        Assert.Equal(Phase.RetryOverdue, model.PhaseOf(r, T(0)));
+
+        // A nack in between starts the timeout delay over.
+        model.Delivered(1, T(0), T(30));
+        var (code, retryAt) = model.Nack(0, 0, T(0));
+        Assert.Equal(ReminderNackResponseCode.RetryScheduled, code);
+        Assert.Equal(T(46), retryAt); // 16 s backoff
+        model.RunTo(T(46));
+        model.Delivered(1, T(0), T(46));
+        model.RunTo(T(57.9));
+        Assert.Equal(Phase.RetryPending, model.PhaseOf(r, T(0)));
+        model.RunTo(T(58));
+        Assert.Equal(Phase.RetryOverdue, model.PhaseOf(r, T(0)));
     }
 
     [Fact(DisplayName = "Should_StartRedeliveryDelay_When_TheSchedulerCanNoticeTheExpiredAck")]

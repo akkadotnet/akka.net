@@ -66,7 +66,8 @@ public sealed record ReminderSettings
     /// <summary>
     /// Base delay for exponential backoff when retrying failed reminders.
     /// Actual delay = min(RetryBackoffBase * (2 ^ attemptCount), MaxRetryBackoff)
-    /// Applies to negative acknowledgements and missing shard regions.
+    /// Applies to negative acknowledgements, missing shard regions, and an acknowledgement
+    /// timeout of a delivery that was itself a retry after an acknowledgement timeout.
     /// </summary>
     public TimeSpan RetryBackoffBase { get; init; } = TimeSpan.FromSeconds(60);
 
@@ -87,8 +88,13 @@ public sealed record ReminderSettings
     public TimeSpan AckTimeout { get; init; } = DefaultAckTimeout;
 
     /// <summary>
-    /// Fixed delay before retrying a delivery after an acknowledgement timeout. Defaults to two seconds.
+    /// Delay before retrying a delivery after its first acknowledgement timeout in a row. Defaults to two seconds.
     /// </summary>
+    /// <remarks>
+    /// When the retry times out as well, the next retry waits for the exponential backoff
+    /// (<see cref="RetryBackoffBase"/>, capped by <see cref="MaxRetryBackoff"/>), and never less than this delay.
+    /// A delivery that follows a negative acknowledgement or a missing shard region starts again with this delay.
+    /// </remarks>
     public TimeSpan AckTimeoutRedeliveryDelay { get; init; } = TimeSpan.FromSeconds(2);
 
     /// <summary>
@@ -932,7 +938,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             }
             // Fired by a deadline-driven one-shot timer (not periodic). Scans storage
             // for AwaitingAck rows whose ack deadline has elapsed, and either retries
-            // them after a fixed delay or marks them terminal (Failed/Expired).
+            // them (see AckTimeoutRetryDelay) or marks them terminal (Failed/Expired).
             // Flushes buffered acks first so we don't retry an occurrence that was
             // actually acked but not yet flushed.
             case CheckAckTimeouts:
@@ -1074,7 +1080,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     /// <see cref="ReminderEnvelope"/>. This tells the recipient how long the
     /// current delivery attempt is relevant:
     ///
-    /// - If another retry is possible (attempts remain and the redelivery delay fits within
+    /// - If another retry is possible (attempts remain and the ack-timeout retry delay fits within
     ///   the occurrence deadline), the deadline is the ack timeout for this attempt
     ///   (<paramref name="ackDeadline"/>), because a new delivery will replace this one.
     /// - If this is the final attempt (max attempts reached, or the next timeout retry
@@ -1096,7 +1102,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             // If the occurrence has no deadline, there's always room for another attempt.
             if (reminder.DeliveryDeadlineUtc.HasValue)
             {
-                var nextRetryAt = ackDeadline.Add(Settings.AckTimeoutRedeliveryDelay);
+                var nextRetryAt = ackDeadline.Add(AckTimeoutRetryDelay(reminder));
 
                 if (nextRetryAt >= reminder.DeliveryDeadlineUtc.Value)
                 {
@@ -1311,6 +1317,29 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
         return delay > Settings.MaxRetryBackoff ? Settings.MaxRetryBackoff : delay;
     }
 
+    /// <summary>
+    /// The failure reason stored on an occurrence that is retried, failed or expired after an ack timeout.
+    /// </summary>
+    private const string AckTimeoutFailureReason = "Ack timeout";
+
+    /// <summary>
+    /// How long to wait before retrying <paramref name="reminder"/> when its current delivery gets no ack.
+    /// The first timeout in a row usually means the recipient's node stopped or the delivery was lost, so it
+    /// is retried after <see cref="ReminderSettings.AckTimeoutRedeliveryDelay"/>. When the delivery was itself
+    /// the retry of an ack timeout (its stored failure reason says so), the recipient may still be unable to
+    /// ack, so the retry uses the exponential backoff, and never less than the redelivery delay. Otherwise a
+    /// never-acked occurrence would use up its attempts within minutes, and an UntilAcknowledged one would be
+    /// sent every AckTimeout plus the redelivery delay for as long as it lives.
+    /// </summary>
+    private TimeSpan AckTimeoutRetryDelay(ScheduledReminder reminder)
+    {
+        if (!string.Equals(reminder.LastFailureReason, AckTimeoutFailureReason, StringComparison.Ordinal))
+            return Settings.AckTimeoutRedeliveryDelay;
+
+        var backoff = RetryBackoff(reminder);
+        return backoff > Settings.AckTimeoutRedeliveryDelay ? backoff : Settings.AckTimeoutRedeliveryDelay;
+    }
+
     private static ScheduledReminder CreateTerminalAttempt(ScheduledReminder reminder, string failureReason)
         => reminder with
         {
@@ -1355,8 +1384,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
 
             foreach (var reminder in timedOut)
             {
-                const string failureReason = "Ack timeout";
-                if (TryCreateRetryReminder(reminder, now, Settings.AckTimeoutRedeliveryDelay, failureReason,
+                if (TryCreateRetryReminder(reminder, now, AckTimeoutRetryDelay(reminder), AckTimeoutFailureReason,
                         out var retryReminder, out var terminalStatus))
                 {
                     AddUpsert(occurrencesToUpsert, retryReminder);
@@ -1364,7 +1392,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                 }
                 else
                 {
-                    AddUpsert(occurrencesToUpsert, CreateTerminalAttempt(reminder, failureReason));
+                    AddUpsert(occurrencesToUpsert, CreateTerminalAttempt(reminder, AckTimeoutFailureReason));
                     terminalReminders.Add(new CompletedReminder(
                         reminder.Entity,
                         reminder.Key,

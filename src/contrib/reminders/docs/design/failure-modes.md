@@ -132,7 +132,9 @@ CheckAckTimeouts fires:
       -> If the occurrence is unreadable (its payload cannot be deserialized):
           storage marks it Failed and returns the other rows
       -> If retry is possible (within MaxDeliveryAttempts and deadline):
-          schedule retry at the current time plus AckTimeoutRedeliveryDelay
+          schedule retry at the current time plus AckTimeoutRedeliveryDelay, or, when the
+          timed-out delivery was itself an ack-timeout retry, plus the exponential backoff
+          (never less than AckTimeoutRedeliveryDelay)
       -> Otherwise: mark Failed or Expired
   -> Commit mutations via CommitReminderMutationsAsync
   -> Refresh ack-timeout schedule from storage
@@ -156,7 +158,7 @@ ReminderNack received:
 ```
 
 A negative acknowledgement shares the attempt count and deadline with ack timeouts. It uses
-exponential backoff.
+exponential backoff. An ack timeout of the delivery that follows it uses `AckTimeoutRedeliveryDelay` again.
 
 ### Occurrence status query
 
@@ -201,6 +203,11 @@ Delivery-state writes now happen **before** user messages are sent.
 - The occurrence remains `AwaitingAck`.
 - Once `AckTimeout` elapses, the deadline-driven `CheckAckTimeouts` timer fires.
 - The scheduler retries after `AckTimeoutRedeliveryDelay` and increments the attempt count.
+- If that retry also gets no ack, the next retry waits for the exponential backoff
+  (`RetryBackoffBase × 2^attempts`, capped by `MaxRetryBackoff`, and never less than
+  `AckTimeoutRedeliveryDelay`). The scheduler tells the two cases apart by the stored failure reason
+  (`Ack timeout`). With the defaults, a never-acked occurrence fails about 66 minutes after its first
+  delivery, and an `UntilAcknowledged` one settles at one attempt every `MaxRetryBackoff` plus `AckTimeout`.
 - Retries stop when the occurrence would exceed its deadline or `MaxDeliveryAttempts`.
 - A timed-out row whose payload cannot be deserialized cannot be sent again. Storage marks it `Failed`
   and returns the other timed-out rows, so it cannot block ack-timeout processing for the rest.
@@ -225,7 +232,7 @@ Delivery-state writes now happen **before** user messages are sent.
 
 - Awaiting-ack state is stored in the database, not only in memory.
 - On startup, the scheduler loads the next ack deadline from storage as part of `InitResult` and schedules the timeout check before processing any messages.
-- A deadline that passed during downtime uses the same fixed delay, measured from when the scheduler handles the timeout.
+- A deadline that passed during downtime uses the same retry delay, measured from when the scheduler handles the timeout.
 - Late acks remain safe because they are matched by `DueTimeUtc`.
 
 ### Storage read failure and automatic recovery

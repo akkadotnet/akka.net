@@ -32,6 +32,19 @@ public sealed record ModelSettings(int MaxSlippageMs, int AckTimeoutMs, int Back
     /// <summary>Backoff before retry number <paramref name="attemptCount"/> + 1 (same formula as the scheduler).</summary>
     public TimeSpan Backoff(int attemptCount) => TimeSpan.FromMilliseconds(Math.Min(BackoffBaseMs * Math.Pow(2, attemptCount), MaxBackoffMs));
 
+    /// <summary>
+    /// Delay before the retry of an ack timeout (same rule as the scheduler): AckTimeoutRedeliveryDelay, unless the
+    /// timed-out delivery was itself the retry of an ack timeout. Then the backoff for <paramref name="attemptCount"/>,
+    /// and never less than AckTimeoutRedeliveryDelay.
+    /// </summary>
+    public TimeSpan AckTimeoutRetryDelay(bool afterAckTimeout, int attemptCount)
+    {
+        if (!afterAckTimeout)
+            return AckTimeoutRedeliveryDelay;
+        var backoff = Backoff(attemptCount);
+        return backoff > AckTimeoutRedeliveryDelay ? backoff : AckTimeoutRedeliveryDelay;
+    }
+
     public ReminderSettings ToReminderSettings() => new()
     {
         MaxSlippage = MaxSlippage,
