@@ -132,6 +132,26 @@ namespace Akka.Tests.IO
             });         
         }
 
+        [Fact(DisplayName = "Should_ReleaseUdpPort_When_Listener_Stops_Without_Unbind")]
+        public async Task Should_release_udp_port_When_listener_stops_without_unbind()
+        {
+            var handler = CreateTestProbe();
+            var commander = CreateTestProbe();
+            commander.Send(Sys.Udp(), new Udp.Bind(handler.Ref, new IPEndPoint(IPAddress.Loopback, 0)));
+            var bound = await commander.ExpectMsgAsync<Udp.Bound>(TimeSpan.FromSeconds(3));
+            var listenerActor = commander.LastSender;
+            var port = ((IPEndPoint)bound.LocalAddress).Port;
+
+            var watcher = CreateTestProbe();
+            await watcher.WatchAsync(listenerActor);
+            Sys.Stop(listenerActor);
+            await watcher.ExpectTerminatedAsync(listenerActor, TimeSpan.FromSeconds(3));
+
+            // PostStop runs before Terminated is sent, so the port is free now
+            using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            socket.Bind(new IPEndPoint(IPAddress.Loopback, port));
+        }
+
         class MockUdpHandler : ReceiveActor
         {
             public MockUdpHandler()

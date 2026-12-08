@@ -132,17 +132,16 @@ namespace Akka.IO
         /// <inheritdoc/>
         protected override void PostStop()
         {
-            if (Socket.Connected)
+            // Always close: a bound (unconnected) UDP socket never reports Connected, so gating on it
+            // leaked the socket -- and its port -- whenever the listener stopped without an Unbind.
+            Log.Debug("Closing DatagramChannel after being stopped");
+            try
             {
-                Log.Debug("Closing DatagramChannel after being stopped");
-                try
-                {
-                    Socket.Dispose();
-                }
-                catch (Exception e)
-                {
-                    Log.Debug("Error closing DatagramChannel: {0}", e);
-                }
+                Socket.Dispose();
+            }
+            catch (Exception e)
+            {
+                Log.Debug("Error closing DatagramChannel: {0}", e);
             }
         }
         
