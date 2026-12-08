@@ -69,10 +69,13 @@ namespace Akka.Remote.Artery
     /// </description></item>
     /// <item><description>
     /// Any OTHER control envelope (task 6.2: <c>ArteryHeartbeat</c>/<c>ArteryHeartbeatRsp</c>/
-    /// <c>ArteryQuarantined</c>, and later reliable system-message ACK/NACK): NOT handshake-internal
-    /// -- pushed downstream unchanged (still <see cref="IInboundEnvelope.IsControl"/> true) so
-    /// <c>ArteryRemoting.DispatchInbound</c> can hand it to the registered
-    /// <see cref="IControlMessageSubscriber"/>s.
+    /// <c>ArteryQuarantined</c>, <see cref="SystemMessageEnvelope"/>, ACK/NACK): NOT
+    /// handshake-internal -- dropped, with a debug log, while the origin is unknown (Pekko's
+    /// <c>InboundHandshake</c> gates them the same way); once known, pushed downstream unchanged
+    /// (still <see cref="IInboundEnvelope.IsControl"/> true) so <c>ArteryRemoting.DispatchInbound</c>
+    /// can hand it to the registered <see cref="IControlMessageSubscriber"/>s. The drop loses
+    /// nothing for good: system messages are resent until acknowledged, and heartbeats and
+    /// quarantine notices repeat.
     /// </description></item>
     /// <item><description>
     /// Any ordinary (non-control) envelope: dropped while the origin is unknown — with a
@@ -169,9 +172,24 @@ namespace Akka.Remote.Artery
                             return;
 
                         default:
-                            // Not handshake-internal (heartbeat, quarantine notice, future
-                            // system-message ACK/NACK, ...) -- pass through so ArteryRemoting can
-                            // dispatch to its registered IControlMessageSubscribers (task 6.2).
+                            // Not handshake-internal (heartbeat, quarantine notice, system message,
+                            // ACK/NACK, ...) -- pass through so ArteryRemoting can dispatch to its
+                            // registered IControlMessageSubscribers (task 6.2), but only from an origin
+                            // that has handshaken, like Pekko's InboundHandshake. Otherwise a system
+                            // that never handshook, or a superseded incarnation of a peer, could
+                            // deliver system messages and quarantine notices. Nothing is lost for
+                            // good: system messages are resent until acknowledged, and heartbeats
+                            // and quarantine notices repeat.
+                            if (!_stage.Context.IsKnownOrigin(envelope.OriginUid))
+                            {
+                                if (Log.IsDebugEnabled)
+                                    Log.Debug(
+                                        "Dropping inbound control message [{0}] from unknown origin uid [{1}]: no completed handshake for this uid.",
+                                        envelope.Message.GetType(), envelope.OriginUid);
+                                Pull(_stage.In);
+                                return;
+                            }
+
                             Push(_stage.Out, envelope);
                             return;
                     }

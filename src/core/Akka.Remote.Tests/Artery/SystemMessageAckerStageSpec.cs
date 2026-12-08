@@ -299,8 +299,8 @@ namespace Akka.Remote.Tests.Artery
             streams.SelectMany(stream => stream.Delivered).OrderBy(x => x).Should().Equal(Enumerable.Range(1, count).Select(x => (long)x), "each sequence number is delivered exactly once in total");
         }
 
-        [Fact(DisplayName = "Should_ApplyOnlyConnectionMemory_When_UidIsNotRegistered")]
-        public async Task Should_ApplyOnlyConnectionMemory_When_UidIsNotRegistered()
+        [Fact(DisplayName = "Should_DropWithoutReply_When_OriginUidIsNotRegistered")]
+        public async Task Should_DropWithoutReply_When_OriginUidIsNotRegistered()
         {
             var (_, context, sentControl) = NewContext(NewRemotePeer(222L));
             var stranger = NewRemotePeer(999L);
@@ -308,8 +308,45 @@ namespace Akka.Remote.Tests.Artery
 
             await sub.RequestAsync(1);
             await pub.SendNextAsync(Envelope(Sme(1L, stranger, "stranger"), stranger.Uid));
-            ((TestSystemMessage)(await sub.ExpectNextAsync(TimeSpan.FromSeconds(3))).Message).Name.Should().Be("stranger");
-            sentControl.Should().ContainSingle().Which.Message.Should().BeOfType<SysAck>();
+            await sub.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300));
+            sentControl.Should().BeEmpty("an origin that never handshook gets neither delivery nor an Ack");
+        }
+
+        [Fact(DisplayName = "Should_DropWithoutReply_When_OriginUidWasSuperseded")]
+        public async Task Should_DropWithoutReply_When_OriginUidWasSuperseded()
+        {
+            var oldPeer = NewRemotePeer(222L);
+            var newPeer = NewRemotePeer(223L);
+            var (registry, context, sentControl) = NewContext(oldPeer);
+            registry.CompleteHandshake(newPeer.Address, newPeer); // the peer restarted under the same address
+            var (pub, sub) = Materialize(context);
+
+            await sub.RequestAsync(1);
+            await pub.SendNextAsync(Envelope(Sme(1L, oldPeer, "old1"), oldPeer.Uid));
+            await sub.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300));
+            sentControl.Should().BeEmpty();
+        }
+
+        [Fact(DisplayName = "Should_DropWithoutReply_When_AckReplyToNamesAnotherSystem")]
+        public async Task Should_DropWithoutReply_When_AckReplyToNamesAnotherSystem()
+        {
+            var peer = NewRemotePeer(222L);
+            var (registry, context, sentControl) = NewContext(peer);
+            var victim = new UniqueAddress(new Address("akka", "victim-sys", "victim-host", 2553), 777L);
+            registry.CompleteHandshake(victim.Address, victim);
+            var (pub, sub) = Materialize(context);
+
+            await sub.RequestAsync(1);
+
+            // A known peer names another known system as the one to acknowledge; the Ack must not go there.
+            await pub.SendNextAsync(Envelope(Sme(1L, victim, "forged"), peer.Uid));
+            await sub.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300));
+            sentControl.Should().BeEmpty();
+
+            // The same peer naming itself is delivered and acknowledged to its own address.
+            await pub.SendNextAsync(Envelope(Sme(1L, peer, "genuine"), peer.Uid));
+            ((TestSystemMessage)(await sub.ExpectNextAsync(TimeSpan.FromSeconds(3))).Message).Name.Should().Be("genuine");
+            sentControl.Should().ContainSingle().Which.To.Should().Be(peer.Address);
         }
     }
 }

@@ -102,6 +102,12 @@ add `Wire` when the bytes on the wire change.
   Send complete frames before closing a peer; this does not add message replay or a
   delivery guarantee. Artery is new in v1.6, so this changes unreleased behavior only.
 
+* **Proposed, Artery control messages need a completed handshake (behavior):** heartbeats,
+  quarantine notices, system messages and their Acks from an origin uid that has not
+  handshaken, or from a superseded incarnation, are now dropped (as in Pekko), and a quarantine
+  notice is acted on only when it names the system that sent it. System messages are resent
+  until acknowledged, so nothing is lost for good. No migration.
+
 
 * **Proposed #8857, `Akka.Remote` / Artery (behavior):** a failed stream with no
   queued traffic or unacknowledged system messages becomes dormant instead of retrying a

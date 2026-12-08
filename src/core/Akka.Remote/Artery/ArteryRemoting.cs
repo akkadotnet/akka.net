@@ -1555,6 +1555,22 @@ namespace Akka.Remote.Artery
                     // Only act when the notification is about THIS system's CURRENT incarnation --
                     // a notification about a stale/superseded uid must not be acted on (design.md's
                     // UID-scoped invariant, mirrored on the receiving side).
+                    //
+                    // From is part of the payload, so a peer can name any system there. Act only when it
+                    // names the system that sent the envelope: the uid in the header, which handshook with
+                    // this system, and the address that handshake registered for it. Otherwise one node
+                    // could make this system believe that another member quarantined it, and the split
+                    // brain resolver downs a node that a member quarantined.
+                    if (quarantined.From.Uid != originUid ||
+                        _registry.TryGetByUid(originUid)?.RemoteAddress is not { } originAddress ||
+                        !originAddress.Equals(quarantined.From.Address))
+                    {
+                        _log.Warning(
+                            "Ignoring a quarantine notice that names [{0}#{1}] as its sender but came from [{2}#{3}].",
+                            quarantined.From.Address, quarantined.From.Uid, _registry.TryGetByUid(originUid)?.RemoteAddress, originUid);
+                        break;
+                    }
+
                     _log.Warning(
                         "This system has been quarantined by [{0}] (uid [{1}]).",
                         quarantined.From.Address, quarantined.QuarantinedUid);

@@ -547,11 +547,74 @@ namespace Akka.Remote.Tests.Artery
             await sub.RequestAsync(1);
 
             var peer = new UniqueAddress(NewRemote(), 444L);
+            registry.CompleteHandshake(peer.Address, peer);
             await pub.SendNextAsync(ControlInbound(new ArteryHeartbeat(), peer.Uid));
 
             var delivered = await sub.ExpectNextAsync(TimeSpan.FromSeconds(2));
             delivered.IsControl.Should().BeTrue("a non-handshake control message is still a control envelope");
             delivered.Message.Should().BeOfType<ArteryHeartbeat>();
+        }
+
+        public static TheoryData<string> NonHandshakeControlMessages => new() { "heartbeat", "quarantined", "system-message", "ack" };
+
+        private static IArteryControlMessage NonHandshakeControlMessage(string kind, UniqueAddress from, UniqueAddress local) => kind switch
+        {
+            "heartbeat" => new ArteryHeartbeat(),
+            "quarantined" => new ArteryQuarantined(from, local.Uid),
+            "system-message" => new SystemMessageEnvelope(new Akka.Dispatch.SysMsg.Terminate(), 1L, from,
+                "akka://local-sys@local-host:2551/user/target"),
+            "ack" => new Akka.Remote.Artery.Ack(1L, from),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null)
+        };
+
+        [Theory(DisplayName = "Should_DropControlMessage_When_OriginHasNotHandshaken")]
+        [MemberData(nameof(NonHandshakeControlMessages))]
+        public async Task Should_DropControlMessage_When_OriginHasNotHandshaken(string kind)
+        {
+            var registry = new AssociationRegistry();
+            var localAddress = NewLocal();
+            var context = new AssociationRegistryInboundContext(registry, localAddress, (_, _) => { });
+
+            var (pub, sub) = this.SourceProbe<IInboundEnvelope>()
+                .ViaMaterialized(Flow.FromGraph(new InboundHandshakeStage(context)), Keep.Left)
+                .ToMaterialized(this.SinkProbe<IInboundEnvelope>(), Keep.Both)
+                .Run(ActorMaterializer.Create(Sys));
+            await sub.RequestAsync(2);
+
+            var stranger = new UniqueAddress(NewRemote(), 555L);
+            await pub.SendNextAsync(ControlInbound(NonHandshakeControlMessage(kind, stranger, localAddress), stranger.Uid));
+            await sub.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300));
+
+            // The same message passes once that origin has handshaken, so the drop above is the origin check.
+            registry.CompleteHandshake(stranger.Address, stranger);
+            await pub.SendNextAsync(ControlInbound(NonHandshakeControlMessage(kind, stranger, localAddress), stranger.Uid));
+            (await sub.ExpectNextAsync(TimeSpan.FromSeconds(2))).OriginUid.Should().Be(stranger.Uid);
+        }
+
+        [Theory(DisplayName = "Should_DropControlMessage_When_OriginIsASupersededIncarnation")]
+        [MemberData(nameof(NonHandshakeControlMessages))]
+        public async Task Should_DropControlMessage_When_OriginIsASupersededIncarnation(string kind)
+        {
+            var registry = new AssociationRegistry();
+            var localAddress = NewLocal();
+            var context = new AssociationRegistryInboundContext(registry, localAddress, (_, _) => { });
+
+            var (pub, sub) = this.SourceProbe<IInboundEnvelope>()
+                .ViaMaterialized(Flow.FromGraph(new InboundHandshakeStage(context)), Keep.Left)
+                .ToMaterialized(this.SinkProbe<IInboundEnvelope>(), Keep.Both)
+                .Run(ActorMaterializer.Create(Sys));
+            await sub.RequestAsync(2);
+
+            var oldIncarnation = new UniqueAddress(NewRemote(), 666L);
+            var newIncarnation = new UniqueAddress(NewRemote(), 667L);
+            registry.CompleteHandshake(oldIncarnation.Address, oldIncarnation);
+            registry.CompleteHandshake(newIncarnation.Address, newIncarnation); // the peer restarted
+
+            await pub.SendNextAsync(ControlInbound(NonHandshakeControlMessage(kind, oldIncarnation, localAddress), oldIncarnation.Uid));
+            await sub.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300));
+
+            await pub.SendNextAsync(ControlInbound(NonHandshakeControlMessage(kind, newIncarnation, localAddress), newIncarnation.Uid));
+            (await sub.ExpectNextAsync(TimeSpan.FromSeconds(2))).OriginUid.Should().Be(newIncarnation.Uid);
         }
 
         #endregion

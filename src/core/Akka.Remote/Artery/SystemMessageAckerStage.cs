@@ -7,8 +7,7 @@
 
 #nullable enable
 
-using System;
-using System.Collections.Generic;
+using Akka.Event;
 using Akka.Streams;
 using Akka.Streams.Stage;
 
@@ -44,10 +43,12 @@ namespace Akka.Remote.Artery
     /// </para>
     ///
     /// <para>
-    /// <b>Expectation.</b> The effective expected seq is the larger of the per-connection value and the shared
-    /// <see cref="InboundSequenceEntry"/> held by the sender's association, so a new control connection of the same
-    /// sender resumes instead of restarting at 1. Messages are handled under <c>lock (entry)</c>; a sender without a
-    /// completed handshake uses the per-connection value only.
+    /// <b>Expectation.</b> The expected seq is the <see cref="InboundSequenceEntry"/> held by the sender's
+    /// association, so a new control connection of the same sender resumes instead of restarting at 1, and a new
+    /// incarnation of the sender starts at 1. Messages are handled under <c>lock (entry)</c>. The stage keeps no
+    /// state of its own. An envelope that has no entry is dropped without a reply: its origin uid is not the
+    /// current incarnation of an association that handshook, or its <see cref="SystemMessageEnvelope.AckReplyTo"/>
+    /// names a different system than the origin. So Acks and Nacks only ever go to the origin's association.
     /// </para>
     ///
     /// <para>
@@ -75,9 +76,6 @@ namespace Akka.Remote.Artery
         private sealed class Logic : GraphStageLogic, IInHandler, IOutHandler
         {
             private readonly SystemMessageAckerStage _stage;
-
-            /// <summary>Next expected seq number, per sender uid. Absent == 1 (nothing seen yet).</summary>
-            private readonly Dictionary<long, long> _expectedByOriginUid = new();
 
             public Logic(SystemMessageAckerStage stage) : base(stage.Shape)
             {
@@ -112,10 +110,20 @@ namespace Akka.Remote.Artery
 
             private void HandleSystemMessageEnvelope(long originUid, SystemMessageEnvelope sme)
             {
+                // Null unless the sender is the current incarnation of an association that handshook,
+                // and AckReplyTo names that same system (uid and address). Anything else is dropped
+                // unacknowledged: it is not delivered, and no reply goes to an address the payload chose.
+                // The sequence state lives in the association, so it is bounded by the associations and
+                // a new incarnation replaces the old one's.
                 var entry = _stage.Context.GetInboundSequenceEntry(originUid, sme.AckReplyTo);
                 if (entry == null)
                 {
-                    HandleSerialized(originUid, sme, null);
+                    if (Log.IsDebugEnabled)
+                        Log.Debug(
+                            "Dropping system message [{0}] (seq [{1}]) from [{2}]: the envelope's origin uid [{3}] is not the " +
+                            "current incarnation of an association with that system.",
+                            sme.Message.GetType(), sme.SeqNo, sme.AckReplyTo, originUid);
+                    Pull(_stage.In);
                     return;
                 }
 
@@ -123,13 +131,9 @@ namespace Akka.Remote.Artery
                     HandleSerialized(originUid, sme, entry);
             }
 
-            private void HandleSerialized(long originUid, SystemMessageEnvelope sme, InboundSequenceEntry? entry)
+            private void HandleSerialized(long originUid, SystemMessageEnvelope sme, InboundSequenceEntry entry)
             {
-                var local = _expectedByOriginUid.TryGetValue(originUid, out var e) ? e : 1L;
-                var expected = entry == null ? local : Math.Max(local, entry.Next);
-
-                if (expected > local)
-                    _expectedByOriginUid[originUid] = expected;
+                var expected = entry.Next;
 
                 if (sme.SeqNo == expected)
                 {
@@ -142,9 +146,7 @@ namespace Akka.Remote.Artery
                     // resolved Message is an ISystemMessage).
                     Push(_stage.Out, new InboundEnvelope(sme.Message, null, sme.RecipientPath, originUid, SerializerId: 0, Manifest: string.Empty));
 
-                    _expectedByOriginUid[originUid] = expected + 1;
-                    if (entry != null)
-                        entry.Next = expected + 1;
+                    entry.Next = expected + 1;
                     return;
                 }
 
