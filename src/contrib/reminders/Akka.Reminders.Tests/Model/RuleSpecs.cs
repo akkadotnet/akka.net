@@ -1,3 +1,5 @@
+#nullable enable
+
 using Akka.Reminders.Storage;
 
 namespace Akka.Reminders.Tests.Model;
@@ -101,16 +103,16 @@ public sealed class RuleSpecs
     [Fact(DisplayName = "Should_FollowAnOccurrenceThroughItsPhases_When_NoAckArrives")]
     public void ModelFollowsRetries()
     {
-        var model = new ReminderModel(Settings); // ack timeout 10 s, backoff 1 s then 2 s, 3 attempts
+        var model = new ReminderModel(Settings);
         var r = new Reminder(1, 0, 0, T(0), null, null);
         model.Schedule(r);
         model.Delivered(1, T(0), T(0));
         Assert.Equal(Phase.AwaitingAck, model.PhaseOf(r, T(0)));
         model.RunTo(T(10.5));
-        Assert.Equal(Phase.RetryPending, model.PhaseOf(r, T(0))); // retry is due at 11 s
-        model.RunTo(T(11));
+        Assert.Equal(Phase.RetryPending, model.PhaseOf(r, T(0))); // retry is due at 12 s
+        model.RunTo(T(12));
         Assert.Equal(Phase.RetryOverdue, model.PhaseOf(r, T(0)));
-        model.Delivered(1, T(0), T(11));
+        model.Delivered(1, T(0), T(12));
         Assert.True(model.Ack(0, 0, T(0)));
         Assert.Equal(Phase.Done, model.PhaseOf(r, T(0)));
         Assert.False(model.Ack(0, 0, T(0)));
@@ -135,7 +137,7 @@ public sealed class RuleSpecs
 
         model.Delivered(1, T(0), T(30));
         Assert.Empty(rule.Broken(model, history, Settings));
-        model.RunTo(T(42)); // second retry: ack timeout 10 s, backoff 2 s
+        model.RunTo(T(42)); // second retry: ack timeout 10 s, redelivery delay 2 s
         Assert.Single(rule.Broken(model, history, Settings));
     }
 
@@ -371,7 +373,7 @@ public sealed class RuleSpecs
         app.Journal.Add(Sent(0)).At = T(33);
         app.Journal.Add(new Done()).At = T(33);
         model.Observe(app.Journal.Read()); // the observed delivery resolves that occurrence's acceptance ambiguity
-        app.Journal.Add(new Done()).At = T(48); // two observed + one possible unsent attempt: backoff is 4 s
+        app.Journal.Add(new Done()).At = T(45); // ack timeout and the fixed delay have elapsed
         Assert.Contains("RetriedOnTime", Assert.Throws<ModelViolation>(() => model.Observe(app.Journal.Read())).Message);
     }
 
@@ -408,10 +410,10 @@ public sealed class RuleSpecs
             Assert.Contains("RetriedOnTime", Assert.Throws<ModelViolation>(() => model.Observe(app.Journal.Read())).Message);
     }
 
-    [Theory(DisplayName = "Should_AccountForUnobservedAttempts_WithoutLooseningHealthyBackoff")]
-    [InlineData(0, 102)]
-    [InlineData(2, 108)]
-    public void RetryBackoffIncludesPossibleUnsentAttempts(int hiddenAttempts, int owedAt)
+    [Theory(DisplayName = "Should_KeepTheTimeoutDelayFixed_When_AttemptsWereUnobserved")]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void TimeoutDelayIsIndependentOfUnsentAttempts(int hiddenAttempts)
     {
         var settings = Settings with { AckTimeoutMs = 30000, BackoffBaseMs = 1000, MaxBackoffMs = 10000, MaxAttempts = 10 };
         var model = new ReminderModel(settings);
@@ -425,14 +427,14 @@ public sealed class RuleSpecs
         var history = HistoryOf(events.ToArray());
         var rule = Liveness.All.Single(r => r.Name == "RetriedOnTime");
 
-        model.RunTo(T(owedAt - 1));
+        model.RunTo(T(101));
         Assert.Empty(rule.Broken(model, history, settings));
-        model.RunTo(T(owedAt));
+        model.RunTo(T(102));
         Assert.Single(rule.Broken(model, history, settings));
     }
 
-    [Fact(DisplayName = "Should_StartTimeoutBackoff_When_TheSchedulerCanNoticeTheExpiredAck")]
-    public void SlowStorageDelaysTimeoutDetectionBeforeBackoff()
+    [Fact(DisplayName = "Should_StartRedeliveryDelay_When_TheSchedulerCanNoticeTheExpiredAck")]
+    public void SlowStorageDelaysTimeoutDetectionBeforeRedeliveryDelay()
     {
         var model = new ReminderModel(Settings);
         model.Schedule(new Reminder(1, 0, 0, T(0), null, null));
@@ -443,7 +445,7 @@ public sealed class RuleSpecs
 
         model.RunTo(T(20)); // the ack expired at 10 s, but its timeout pass could not run
         Assert.Empty(rule.Broken(model, history, Settings));
-        model.RunTo(T(21)); // noticed at 20 s, then 1 s backoff
+        model.RunTo(T(22)); // noticed at 20 s, then a 2 s delay
         Assert.Single(rule.Broken(model, history, Settings));
     }
 

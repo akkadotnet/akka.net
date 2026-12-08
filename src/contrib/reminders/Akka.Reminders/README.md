@@ -15,7 +15,7 @@ Akka.Reminders provides a reliable way to schedule reminders (time-delayed messa
 
 - ✅ **Single and recurring reminders** - Schedule one-time or repeating time-based messages
 - ✅ **SQL storage backends** - Production-ready SQL Server, PostgreSQL, and SQLite support
-- ✅ **Automatic retries** - Failed deliveries retry with exponential backoff
+- ✅ **Automatic retries** - Unacknowledged deliveries retry after a fixed delay. Nacks and missing shard regions use exponential backoff.
 - ✅ **Cluster singleton** - Reminder scheduler with automatic failover
 - ✅ **Akka.Hosting integration** - First-class configuration API
 - ✅ **Testable** - Uses `ITimeProvider` abstraction for deterministic testing
@@ -398,7 +398,7 @@ Configure reminder behavior and performance characteristics:
         // Lower values reduce duplicate blast radius during write outages.
         DeliveryCommitChunkSize = 100,
 
-        // Base delay for exponential backoff on retries
+        // Base delay for exponential backoff on nacks and missing shard regions
         // Retries are also bounded by each occurrence's delivery deadline.
         RetryBackoffBase = TimeSpan.FromSeconds(60),
 
@@ -408,8 +408,11 @@ Configure reminder behavior and performance characteristics:
         // How long to wait for a recipient ack before retrying delivery.
         // This also controls the Deadline on delivered ReminderEnvelope<T> messages —
         // when another retry is possible, the envelope deadline equals the ack timeout
-        // so recipients know exactly how long until the next delivery replaces this one.
-        AckTimeout = TimeSpan.FromSeconds(10)
+        // so recipients know when this attempt can time out.
+        AckTimeout = TimeSpan.FromSeconds(10),
+
+        // Fixed delay after an ack timeout, including timeouts found at startup
+        AckTimeoutRedeliveryDelay = TimeSpan.FromSeconds(2)
     }))
 ```
 
@@ -573,7 +576,9 @@ Task<ReminderAckResponse> AckAsync(
     CancellationToken cancellationToken = default)
 ```
 
-Acknowledges receipt of a delivered reminder. Must be called after processing a `ReminderEnvelope<T>`. If this call faults or times out, the scheduler will redeliver the reminder after `AckTimeout` elapses, subject to the occurrence deadline.
+Acknowledges receipt of a delivered reminder. Call it after processing the `ReminderEnvelope<T>`.
+If the acknowledgement did not reach storage, the scheduler can retry after `AckTimeout` and
+`AckTimeoutRedeliveryDelay`, subject to the attempt limit and occurrence deadline.
 
 #### Reject Reminder
 
@@ -617,8 +622,8 @@ Reminders are wrapped in `ReminderEnvelope<T>` before delivery. The envelope car
 
 The `Deadline` tells the recipient how long the current delivery is relevant:
 
-- **When another retry is possible** (attempts remain and the next backoff fits within the occurrence deadline): the deadline equals the ack timeout for this attempt (`now + AckTimeout`). A new delivery will replace this one when the deadline passes.
-- **When this is the final attempt** (max attempts reached, or backoff would exceed the occurrence deadline): the deadline equals the occurrence-level delivery deadline.
+- **When another timeout retry is possible** (attempts remain and the fixed delay fits within the occurrence deadline), the envelope deadline equals `now + AckTimeout`.
+- **When this is the final attempt** (max attempts reached, or the next timeout retry would reach or exceed the occurrence deadline), the envelope deadline equals the occurrence-level delivery deadline.
 - **When there is no occurrence deadline and no more retries**: the deadline is `ReminderDeadline.Infinite`.
 
 Use `envelope.Deadline.TimeRemaining()` to know how long you have, or `envelope.Deadline.IsExpired()` to check whether a new delivery has likely already replaced this one.
@@ -643,7 +648,7 @@ ReceiveAsync<ReminderEnvelope<DoSomething>>(async envelope =>
     var ack = await _reminders.AckAsync(envelope);
     if (ack.ResponseCode != ReminderAckResponseCode.Success)
     {
-        // Log the failure; the scheduler will retry after AckTimeout
+        // Log the failure. The scheduler can retry after the ack deadline and redelivery delay.
         Log.Warning("Ack failed: {0}", ack.Message);
     }
 });
@@ -655,7 +660,7 @@ ReceiveAsync<ReminderEnvelope<DoSomething>>(async envelope =>
 |---------|-------------------|
 | `AckAsync` succeeds | Current occurrence marked Delivered |
 | `NackAsync` succeeds | Current attempt fails and the normal retry policy runs immediately |
-| `AckAsync` times out or returns Error | Reminder retried after `AckTimeout` (default: 10s) with exponential backoff while it is still before the occurrence deadline |
+| A delivery remains unacknowledged | The scheduler retries after `AckTimeout` (10s by default) and `AckTimeoutRedeliveryDelay` (2s by default), within the attempt limit and occurrence deadline |
 | Retry attempts exhausted (`MaxDeliveryAttempts`) | Reminder marked Failed |
 | Reminder exceeds its deadline | Reminder marked Expired and will not be retried |
 | Ack received for a stale or superseded occurrence | Scheduler returns `NotFound`; the ack is a harmless no-op |
@@ -683,8 +688,8 @@ if (scheduled.ResponseCode != ReminderScheduleResponseCode.Success)
 ```
 
 The existing overload retains `MaxDeliveryAttempts`. `UntilAcknowledged` is supported for one-off
-reminders and keeps retrying missing-region failures, acknowledgement timeouts, and negative
-acknowledgements with the configured exponential backoff and cap. The policy survives scheduler
+reminders and keeps retrying acknowledgement timeouts after the fixed redelivery delay. Negative
+acknowledgements and missing regions use the configured exponential backoff and cap. The policy survives scheduler
 restarts and singleton handoff. Consumers must remain idempotent.
 
 **Delivery windows still apply.** Passing `maxDeliveryWindow: null` inherits
@@ -917,15 +922,15 @@ To test this behavior on the JIT before you publish, turn the switch off in your
 5. When due, the scheduler persists the occurrence's delivery state (and any next recurring occurrence) before sending
 6. Message wrapped in `ReminderEnvelope<T>` and delivered to the target shard region via `Tell`
 7. Recipient calls `IReminderClient.AckAsync(envelope)` to confirm receipt for that specific `DueTimeUtc`
-8. If ack times out: delivery retried with exponential backoff while the occurrence remains before deadline
+8. If the ack times out, delivery retries after `AckTimeoutRedeliveryDelay` while the budget and occurrence deadline allow
 9. Recurring reminders are latest-only; older occurrences expire when a later occurrence is delivered or the next one becomes due
 10. Completed/cancelled/expired reminders are pruned periodically based on PruneInterval setting
 
 ### Reliability Features
 
-- **At-least-once delivery with acknowledgement**: Reminders are wrapped in `ReminderEnvelope<T>` and delivered via `Tell`. Recipients call `IReminderClient.AckAsync(envelope)` to confirm receipt. Unacknowledged reminders are retried with exponential backoff until they expire or exhaust attempts. Consumers must be idempotent.
+- **At-least-once delivery with acknowledgement**: Reminders are wrapped in `ReminderEnvelope<T>` and delivered via `Tell`. Recipients call `IReminderClient.AckAsync(envelope)` to confirm receipt. Unacknowledged reminders retry after a fixed delay until they expire or exhaust attempts. Consumers must be idempotent.
 - **Durable persistence**: Reminders survive actor restarts and cluster failures
-- **Deadline-bounded retries**: Failed deliveries retry with exponential backoff inside each occurrence's absolute delivery deadline
+- **Deadline-bounded retries**: All retry paths respect the occurrence's absolute delivery deadline.
 - **Cluster singleton**: Single scheduler instance with automatic failover
 - **Occurrence identity**: Reminders track delivery attempts, deadlines, and due-time identity per occurrence
 - **Periodic pruning**: Automatic cleanup of old completed/cancelled reminders
