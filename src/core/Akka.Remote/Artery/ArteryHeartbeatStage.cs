@@ -104,10 +104,20 @@ namespace Akka.Remote.Artery
                     _pendingHeartbeat = null;
                     _lastActivity = DateTime.UtcNow;
                     Push(_stage.Out, heartbeat);
+
+                    // OnUpstreamFinish left the stage open only for this heartbeat; nothing else is coming.
+                    if (IsClosed(_stage.In))
+                        CompleteStage();
                     return;
                 }
 
-                if (!HasBeenPulled(_stage.In) && !IsClosed(_stage.In))
+                if (IsClosed(_stage.In))
+                {
+                    CompleteStage();
+                    return;
+                }
+
+                if (!HasBeenPulled(_stage.In))
                     Pull(_stage.In);
             }
 
