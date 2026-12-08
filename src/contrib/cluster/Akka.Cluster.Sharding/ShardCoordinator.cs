@@ -1628,6 +1628,9 @@ namespace Akka.Cluster.Sharding
         // rebalanceInProgress for the ShardId keys, pending GetShardHome requests by the ActorRef values
         private ImmutableDictionary<string, ImmutableHashSet<IActorRef>> _rebalanceInProgress = ImmutableDictionary<string, ImmutableHashSet<IActorRef>>.Empty;
         private ImmutableHashSet<IActorRef> _rebalanceWorkers = ImmutableHashSet<IActorRef>.Empty;
+        // shards whose last hand-off timed out while they were still allocated, by the region they were
+        // being handed off from; see the ShardStopped handler
+        private ImmutableDictionary<string, IActorRef> _timedOutHandOffs = ImmutableDictionary<string, IActorRef>.Empty;
         private ImmutableDictionary<string, ICancelable> _unAckedHostShards = ImmutableDictionary<string, ICancelable>.Empty;
         // regions that have requested handoff, for graceful shutdown
         private ImmutableHashSet<IActorRef> _gracefulShutdownInProgress = ImmutableHashSet<IActorRef>.Empty;
@@ -1811,9 +1814,22 @@ namespace Akka.Cluster.Sharding
                         _unAckedHostShards = _unAckedHostShards.Remove(m.Shard);
                     }
 
-                    // Safety net: if no rebalance is in progress for this shard (RebalanceWorker
-                    // already timed out), deallocate the shard so it can be reallocated elsewhere.
-                    // This prevents the shard from being endlessly recreated via GetShardHome/ShardHome.
+                    // Safety net (#7500): the owning region sends ShardStopped when a shard finishes
+                    // handing off. If the RebalanceWorker of that hand-off timed out before the shard
+                    // stopped, the shard is still allocated to that region, so deallocate it now so it
+                    // can be reallocated elsewhere. Only a timed-out hand-off qualifies: the region
+                    // sends this after every hand-off, often once the shard has already been
+                    // re-allocated (#8146), possibly to the same region again.
+                    //
+                    // The deallocation must not skip the BeginHandOff round. Once the worker timed
+                    // out, this coordinator answered GetShardHome with the owner again (including the
+                    // requests deferred during the rebalance), so regions and proxies - the owner
+                    // itself included - may be routing the shard to the owner, and the owner may have
+                    // restarted it. Re-allocating without telling them would leave them on a stale
+                    // home and the shard running on two nodes. A regular hand-off makes every region
+                    // and proxy forget the shard, stops it at the owner if it was restarted there (or
+                    // is acknowledged right away if it was not), and the RebalanceDone it ends with
+                    // deallocates and re-allocates the shard the usual way.
                     if (!_rebalanceInProgress.ContainsKey(m.Shard)
                         && State.Shards.TryGetValue(m.Shard, out var currentOwner))
                     {
@@ -1822,16 +1838,25 @@ namespace Akka.Cluster.Sharding
                         // an old region after the shard was successfully reallocated elsewhere.
                         if (currentOwner.Equals(_context.Sender))
                         {
-                            Log.Info("{0}: Shard [{1}] stopped - performing late deallocation " +
-                                     "(rebalance worker timed out). Sender [{2}] matches current owner.",
-                                TypeName, m.Shard, _context.Sender);
-                            Update(new ShardHomeDeallocated(m.Shard), evt =>
+                            if (_timedOutHandOffs.TryGetValue(m.Shard, out var handOffFrom)
+                                && handOffFrom.Equals(currentOwner))
                             {
-                                State = State.Updated(evt);
-                                Log.Debug("{0}: Shard [{1}] deallocated (late)", TypeName, m.Shard);
-                                AllocateShardHomesForRememberEntities();
-                                _context.Self.Tell(new GetShardHome(m.Shard), _ignoreRef);
-                            });
+                                Log.Info("{0}: Shard [{1}] stopped - performing late deallocation " +
+                                         "(rebalance worker timed out). Sender [{2}] matches current owner. " +
+                                         "Handing the shard off from [{2}] so that all regions forget its old home first.",
+                                    TypeName, m.Shard, _context.Sender);
+                                StartShardRebalanceIfNeeded(
+                                    m.Shard,
+                                    currentOwner,
+                                    Settings.TuningParameters.HandOffTimeout,
+                                    isRebalance: true);
+                            }
+                            else
+                            {
+                                Log.Debug("{0}: Ignoring ShardStopped for shard [{1}] from its owner [{2}] - " +
+                                          "no hand-off of the shard from that region timed out.",
+                                    TypeName, m.Shard, _context.Sender);
+                            }
                         }
                         else
                         {
@@ -1909,6 +1934,7 @@ namespace Akka.Cluster.Sharding
                         if (State.Shards.TryGetValue(m.Shard, out var region))
                         {
                             _gracefulShutdownInProgress = _gracefulShutdownInProgress.Remove(region);
+                            _timedOutHandOffs = _timedOutHandOffs.SetItem(m.Shard, region);
                         }
 
                         ClearRebalanceInProgress(m.Shard);
@@ -2243,6 +2269,7 @@ namespace Akka.Cluster.Sharding
                     _gracefulShutdownInProgress = _gracefulShutdownInProgress.Remove(@ref);
                     _regionTerminationInProgress = _regionTerminationInProgress.Remove(@ref);
                     _aliveRegions = _aliveRegions.Remove(@ref);
+                    _timedOutHandOffs = _timedOutHandOffs.RemoveRange(shards);
                     AllocateShardHomesForRememberEntities();
 
                     if (@ref.Path.Address.HasLocalScope && _waitingForLocalRegionToTerminate)
@@ -2357,6 +2384,7 @@ namespace Akka.Cluster.Sharding
             if (!_rebalanceInProgress.ContainsKey(shard))
             {
                 _rebalanceInProgress = _rebalanceInProgress.SetItem(shard, ImmutableHashSet<IActorRef>.Empty);
+                _timedOutHandOffs = _timedOutHandOffs.Remove(shard);
                 _rebalanceWorkers = _rebalanceWorkers.Add(_context.ActorOf(
                     RebalanceWorker.Props(
                         TypeName,

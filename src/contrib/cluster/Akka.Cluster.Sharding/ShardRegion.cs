@@ -1418,8 +1418,9 @@ namespace Akka.Cluster.Sharding
 
                     // Send backup ShardStopped to coordinator in case the RebalanceWorker
                     // has already timed out and missed the ShardStopped from HandOffStopper.
-                    // The coordinator's Active handler will only deallocate if no rebalance
-                    // is currently in progress for this shard.
+                    // The coordinator only acts on it when the hand-off of this shard from this
+                    // region timed out and the shard is still allocated here; it then hands the
+                    // shard off again (BeginHandOff to all regions) before re-allocating it.
                     _coordinator?.Tell(new ShardCoordinator.ShardStopped(shard));
                 }
                 else
