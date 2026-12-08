@@ -11,12 +11,14 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.DistributedData.Durable;
 using Akka.DistributedData.LightningDB;
 using Akka.DistributedData.Serialization;
+using Akka.Event;
 using Akka.Serialization;
 using LightningDB;
 using Xunit;
@@ -114,6 +116,112 @@ namespace Akka.DistributedData.Tests.LightningDb
                 directory.Delete(recursive: true);
             }
         }
+
+        [Fact(DisplayName = "Should_FlushSingleStore_When_WriteBehindIntervalElapses")]
+        public async Task Should_FlushSingleStore_When_WriteBehindIntervalElapses()
+        {
+            var directory = Directory.CreateTempSubdirectory("akka-lmdb-write-behind-single-");
+            var timeout = TimeSpan.FromSeconds(10);
+            var config = WriteBehindConfig(directory, "200ms");
+
+            try
+            {
+                await using var kit = new TestKit.Xunit.TestKit(config, output: _output);
+                var store = await StartStoreAsync(kit, config, timeout);
+                var flushes = SubscribeToDebugLog(kit);
+                var probe = kit.CreateTestProbe();
+
+                store.Tell(new Store("single-key", new DurableDataEnvelope(GCounter.Empty),
+                    new StoreReply("stored", "failed", probe.Ref)));
+                Assert.Equal("stored", await probe.ExpectMsgAsync<string>(timeout));
+
+                // No second Store and no stop: the interval alone must flush the pending write.
+                await ExpectFlushAsync(flushes, TimeSpan.FromSeconds(5));
+
+                using var environment = new LightningEnvironment(directory.FullName) { MaxDatabases = 1 };
+                environment.Open(EnvironmentOpenFlags.NoLock | EnvironmentOpenFlags.ReadOnly);
+                using var transaction = environment.BeginTransaction(TransactionBeginFlags.ReadOnly);
+                using var database = transaction.OpenDatabase(LmdbDurableStore.DatabaseName);
+                var (result, _, _) = transaction.Get(database, Encoding.UTF8.GetBytes("single-key"));
+                Assert.Equal(MDBResultCode.Success, result);
+            }
+            finally
+            {
+                directory.Delete(recursive: true);
+            }
+        }
+
+        [Fact(DisplayName = "Should_FlushPendingStores_When_StoresKeepArrivingWithinTheInterval")]
+        public async Task Should_FlushPendingStores_When_StoresKeepArrivingWithinTheInterval()
+        {
+            var directory = Directory.CreateTempSubdirectory("akka-lmdb-write-behind-busy-");
+            var timeout = TimeSpan.FromSeconds(10);
+            var config = WriteBehindConfig(directory, "300ms");
+
+            try
+            {
+                await using var kit = new TestKit.Xunit.TestKit(config, output: _output);
+                var store = await StartStoreAsync(kit, config, timeout);
+                var flushes = SubscribeToDebugLog(kit);
+
+                using var stopWriting = new CancellationTokenSource();
+                var envelope = new DurableDataEnvelope(GCounter.Empty);
+                var writer = Task.Run(async () =>
+                {
+                    for (var i = 0; !stopWriting.IsCancellationRequested; i++)
+                    {
+                        store.Tell(new Store($"key-{i}", envelope, null));
+                        await Task.Delay(TimeSpan.FromMilliseconds(50));
+                    }
+                });
+
+                try
+                {
+                    // A Store every 50ms must not keep pushing the 300ms flush back.
+                    await ExpectFlushAsync(flushes, TimeSpan.FromSeconds(3));
+                }
+                finally
+                {
+                    stopWriting.Cancel();
+                    await writer;
+                }
+            }
+            finally
+            {
+                directory.Delete(recursive: true);
+            }
+        }
+
+        private static Config WriteBehindConfig(DirectoryInfo directory, string writeBehindInterval) =>
+            ConfigurationFactory.ParseString($$"""
+                akka.loglevel = DEBUG
+                akka.cluster.distributed-data.durable.lmdb {
+                    dir = "{{directory.FullName.Replace('\\', '/')}}"
+                    write-behind-interval = {{writeBehindInterval}}
+                }
+                """).WithFallback(BaseConfig);
+
+        private static async Task<IActorRef> StartStoreAsync(TestKit.Xunit.TestKit kit, Config config, TimeSpan timeout)
+        {
+            var store = kit.Sys.ActorOf(LmdbDurableStore.Props(config.GetConfig("akka.cluster.distributed-data.durable")));
+            var probe = kit.CreateTestProbe();
+            store.Tell(LoadAll.Instance, probe.Ref);
+            await probe.ExpectMsgAsync<LoadAllCompleted>(timeout);
+            return store;
+        }
+
+        private static TestKit.TestProbe SubscribeToDebugLog(TestKit.Xunit.TestKit kit)
+        {
+            var probe = kit.CreateTestProbe();
+            kit.Sys.EventStream.Subscribe(probe.Ref, typeof(Debug));
+            return probe;
+        }
+
+        // LmdbDurableStore logs this at debug level after each write-behind commit.
+        private static async Task ExpectFlushAsync(TestKit.TestProbe debugLog, TimeSpan max) =>
+            await debugLog.FishForMessageAsync<Debug>(
+                debug => debug.Message?.ToString()?.StartsWith("store and commit of") == true, max,
+                hint: "write-behind flush");
 
         private static void AssertRecord(LightningTransaction transaction, LightningDatabase database, string key,
             byte[] payload)
