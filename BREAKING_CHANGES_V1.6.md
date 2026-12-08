@@ -111,6 +111,16 @@ add `Wire` when the bytes on the wire change.
   public API or wire change. Callers observing idle peer reincarnations must initiate demand
   rather than expect background re-handshakes without any traffic.
 
+* **#8248 (backported to v1.5 as #8258), `Akka.Streams` (binary + source):** `ISourceQueue<T>`
+  (and so `ISourceQueueWithComplete<T>`) gained `OfferAsync(T, CancellationToken)` with no
+  default implementation. A class that implements either interface and was compiled against
+  v1.5.68 or earlier throws `TypeLoadException` when loaded, and its source no longer
+  compiles (CS0535). The queues returned by `Source.Queue` are unaffected. The #8248 review
+  accepted this because Akka.Streams has never supported custom queue implementations. It is
+  not listed above because the backport shipped in v1.5.69, so v1.5.71 already has the
+  member. To migrate, implement the overload; to keep the old behavior, call
+  `cancellationToken.ThrowIfCancellationRequested()` and forward to `OfferAsync(element)`.
+
 * **Artery** is new in v1.6 (v1.5.71 has no Artery), so changes to its behavior and settings
   are not listed. Remote.conf always registers its `artery-control` serializer (id 23, inside
   Akka.NET's reserved 1-100 range), even with Artery off.
