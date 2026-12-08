@@ -639,8 +639,12 @@ namespace Akka.IO
             {
                 _handler = reg.Handler;
                 if (_traceLogging) Log.Debug("[{0}] registered as connection handler", reg.Handler);
+                // Drop the commander's watch first: when the handler IS the commander (e.g. an actor that
+                // sends Connect and then Register(Self)), WatchWith would be a no-op on the existing
+                // CommanderDied watch, and unwatching afterwards would leave the handler unwatched.
+                if (_commander is not null)
+                    Context.Unwatch(_commander);
                 Context.WatchWith(_handler, HandlerDied.Instance);
-                Context.Unwatch(_commander);
                 _keepOpenOnPeerClosed = reg.KeepOpenOnPeerClosed;
                 _closeInformation = CloseInformation.Single(_handler, Aborted.Instance);
                 Context.SetReceiveTimeout(null);
