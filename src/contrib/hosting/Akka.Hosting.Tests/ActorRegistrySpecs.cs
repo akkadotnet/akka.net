@@ -145,4 +145,81 @@ public class ActorRegistrySpecs
             await task.WaitAsync(TimeSpan.FromSeconds(3));
         }).Should().ThrowAsync<TaskCanceledException>();
     }
+
+    private sealed class RaceKey { }
+
+    [Fact(DisplayName = "Should_complete_GetAsync_When_actor_registered_concurrently")]
+    public async Task Should_complete_GetAsync_When_actor_registered_concurrently()
+    {
+        const int iterations = 20_000;
+        var tasks = new Task<IActorRef>[iterations];
+        var registries = new ActorRegistry[iterations];
+        for (var i = 0; i < iterations; i++)
+            registries[i] = new ActorRegistry();
+
+        // start each GetAsync and TryRegister pair together so they interleave as often as possible
+        using var barrier = new Barrier(2);
+        var getter = new Thread(() =>
+        {
+            for (var i = 0; i < iterations; i++)
+            {
+                barrier.SignalAndWait();
+                tasks[i] = registries[i].GetAsync<RaceKey>();
+            }
+        });
+        var registrar = new Thread(() =>
+        {
+            for (var i = 0; i < iterations; i++)
+            {
+                barrier.SignalAndWait();
+                registries[i].TryRegister<RaceKey>(ActorRefs.Nobody);
+            }
+        });
+        getter.Start();
+        registrar.Start();
+        getter.Join();
+        registrar.Join();
+
+        try
+        {
+            await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        catch (TimeoutException)
+        {
+            // fall through to the assertion below
+        }
+
+        var hung = tasks.Count(t => !t.IsCompleted);
+        hung.Should().Be(0, "every GetAsync call must complete once the actor is registered");
+    }
+
+    [Fact(DisplayName = "Should_cancel_GetAsync_When_token_already_cancelled")]
+    public async Task Should_cancel_GetAsync_When_token_already_cancelled()
+    {
+        var registry = new ActorRegistry();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Awaiting(() => registry.GetAsync<Nobody>(cts.Token).WaitAsync(TimeSpan.FromSeconds(3)))
+            .Should().ThrowAsync<OperationCanceledException>();
+
+        // a later registration still works and later waiters still complete
+        registry.Register<Nobody>(Nobody.Instance);
+        (await registry.GetAsync<Nobody>().WaitAsync(TimeSpan.FromSeconds(3))).Should().Be(Nobody.Instance);
+    }
+
+    [Fact(DisplayName = "Should complete remaining waiters when one caller cancels")]
+    public async Task Should_CompleteRemainingWaiters_When_OneCallerCancels()
+    {
+        var registry = new ActorRegistry();
+        using var cancellation = new CancellationTokenSource();
+        var first = registry.GetAsync<Nobody>(cancellation.Token);
+        var second = registry.GetAsync<Nobody>();
+
+        cancellation.Cancel();
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(TimeSpan.FromSeconds(3)));
+        error.CancellationToken.Should().Be(cancellation.Token);
+        registry.Register<Nobody>(Nobody.Instance);
+        (await second.WaitAsync(TimeSpan.FromSeconds(3))).Should().Be(Nobody.Instance);
+    }
 }
