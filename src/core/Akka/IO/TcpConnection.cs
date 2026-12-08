@@ -380,6 +380,15 @@ namespace Akka.IO
                 }
                 else
                 {
+                    if (!_transportStarted && _closeInformation?.ClosedEvent is Closed or ConfirmedClosed)
+                    {
+                        // Close / ConfirmedClose before Register: the pumps never ran, so there is nothing
+                        // to flush. Close the socket with the default linger (FIN) before Abort, which
+                        // would otherwise reset it.
+                        try { Socket.Close(); }
+                        catch (ObjectDisposedException) { } // slopwatch-ignore: SW003 socket may already be disposed
+                    }
+
                     // Abort cancels the CTS, sets linger=0, closes the socket.
                     // This unblocks any pending stream.ReadAsync/WriteAsync in the pump tasks.
                     // The pump tasks will exit with OperationCanceledException or IOException.
@@ -1455,6 +1464,17 @@ namespace Akka.IO
                     _handler?.Tell(PeerClosed.Instance);
                     _peerClosed = true;
                     Become(PeerSentEofBehaviour);
+                    break;
+
+                case not PeerClosed when !_transportStarted:
+                    // Close / ConfirmedClose before Register: the transport never started, so there is no
+                    // read pump to complete and nothing will ever deliver the peer's FIN -- ClosingBehaviour
+                    // would wait forever. Nothing has been written either (writes buffered before Register
+                    // are failed in PostStop), so finish the close now; PostStop closes the socket.
+                    if (_traceLogging)
+                        Log.Debug("Got close command with event [{0}] before Register, closing connection.", closeEvent);
+                    _closingGracefully = true;
+                    DoCloseConnection(closeSender, closeEvent);
                     break;
 
                 default:

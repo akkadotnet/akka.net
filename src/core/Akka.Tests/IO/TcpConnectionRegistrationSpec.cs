@@ -26,6 +26,11 @@ namespace Akka.Tests.IO
     {
         private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
 
+        private sealed class WriteAck : Tcp.Event
+        {
+            public static readonly WriteAck Instance = new();
+        }
+
         public TcpConnectionRegistrationSpec(ITestOutputHelper output)
             : base(@"akka.loglevel = DEBUG
                      akka.io.tcp.trace-logging = true
@@ -48,6 +53,57 @@ namespace Akka.Tests.IO
             var peer = await listener.AcceptAsync();
             await commander.ExpectMsgAsync<Tcp.Connected>(Timeout);
             return (commander.LastSender, peer);
+        }
+
+        private async Task CloseBeforeRegister(Tcp.CloseCommand command, Type expected)
+        {
+            var (listener, endpoint) = CreateListener();
+            using var _ = listener;
+            var commander = CreateTestProbe();
+            var (connection, peer) = await ConnectAsync(listener, endpoint, commander);
+            using var __ = peer;
+            await commander.WatchAsync(connection);
+
+            // reject the connection instead of registering a handler
+            commander.Send(connection, command);
+
+            await commander.ExpectMsgAsync<Tcp.ConnectionClosed>(m => m.GetType() == expected, Timeout);
+            await commander.ExpectTerminatedAsync(connection, Timeout);
+        }
+
+        [Fact(DisplayName = "Should_StopConnection_When_Close_SentBeforeRegister")]
+        public Task Should_stop_connection_When_Close_sent_before_Register() =>
+            CloseBeforeRegister(Tcp.Close.Instance, typeof(Tcp.Closed));
+
+        [Fact(DisplayName = "Should_StopConnection_When_ConfirmedClose_SentBeforeRegister")]
+        public Task Should_stop_connection_When_ConfirmedClose_sent_before_Register() =>
+            CloseBeforeRegister(Tcp.ConfirmedClose.Instance, typeof(Tcp.ConfirmedClosed));
+
+        [Fact(DisplayName = "Should_StopConnection_When_Abort_SentBeforeRegister")]
+        public Task Should_stop_connection_When_Abort_sent_before_Register() =>
+            CloseBeforeRegister(Tcp.Abort.Instance, typeof(Tcp.Aborted));
+
+        [Fact(DisplayName = "Should_SendFinAndFailBufferedWrites_When_Close_SentBeforeRegister")]
+        public async Task Should_send_FIN_and_fail_buffered_writes_When_Close_sent_before_Register()
+        {
+            var (listener, endpoint) = CreateListener();
+            using var _ = listener;
+            var commander = CreateTestProbe();
+            var (connection, peer) = await ConnectAsync(listener, endpoint, commander);
+            using var __ = peer;
+
+            // buffered until Register, which never comes
+            commander.Send(connection, Tcp.Write.Create(new byte[] { 1, 2, 3 }.AsMemory(), WriteAck.Instance));
+            commander.Send(connection, Tcp.Close.Instance);
+
+            var failed = await commander.ExpectMsgAsync<Tcp.CommandFailed>(Timeout);
+            failed.Cmd.Should().BeOfType<Tcp.Write>();
+            await commander.ExpectMsgAsync<Tcp.Closed>(Timeout);
+
+            // A graceful close: the peer reads EOF rather than a connection reset, and none of the buffered bytes.
+            var buffer = new byte[16];
+            var read = await peer.ReceiveAsync(buffer.AsMemory(), SocketFlags.None).AsTask().WaitAsync(Timeout);
+            read.Should().Be(0);
         }
 
         private async Task HandlerDeath(bool handlerIsCommander)
