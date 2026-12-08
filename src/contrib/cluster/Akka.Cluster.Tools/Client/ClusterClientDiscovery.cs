@@ -6,6 +6,7 @@
 //-----------------------------------------------------------------------
 
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Net.Http;
@@ -66,6 +67,13 @@ public class ClusterClientDiscovery: UntypedActor, IWithUnboundedStash, IWithTim
     /// this a subscriber would silently stop receiving contact-point events once the client rediscovers.
     /// </summary>
     private ImmutableHashSet<IActorRef> _contactPointSubscribers = ImmutableHashSet<IActorRef>.Empty;
+
+    /// <summary>
+    /// <see cref="ClusterClient.Send"/>, <see cref="ClusterClient.SendToAll"/> and <see cref="ClusterClient.Publish"/> messages received while discovering
+    /// contacts, bounded by <see cref="ClusterClientSettings.BufferSize"/> (the oldest is dropped when full).
+    /// Other messages are stashed.
+    /// </summary>
+    private readonly Queue<(object Message, IActorRef Sender)> _buffer = new();
 
     private readonly bool _verboseLogging;
     
@@ -336,9 +344,37 @@ public class ClusterClientDiscovery: UntypedActor, IWithUnboundedStash, IWithTim
                 StartSingleDiscoveryTimer();
                 return true;
             
+            case ClusterClient.Send or ClusterClient.SendToAll or ClusterClient.Publish:
+                // user messages are bounded by buffer-size like ClusterClient's own buffer; discovery can
+                // retry for a long time, and stashing them would grow without limit
+                Buffer(message);
+                return true;
+
             default:
                 Stash.Stash();
                 return true;
+        }
+    }
+
+    private void Buffer(object message)
+    {
+        if (_settings.BufferSize == 0)
+        {
+            _log.Warning("Cluster client contacts not discovered yet and buffering is disabled, dropping message [{0}]",
+                message.GetType().Name);
+        }
+        else if (_buffer.Count >= _settings.BufferSize)
+        {
+            var (dropped, _) = _buffer.Dequeue();
+            _log.Warning("Cluster client contacts not discovered yet, buffer is full, dropping first message [{0}]",
+                dropped.GetType().Name);
+            _buffer.Enqueue((message, Sender));
+        }
+        else
+        {
+            if (_log.IsDebugEnabled)
+                _log.Debug("Cluster client contacts not discovered yet, buffering message type [{0}]", message.GetType().Name);
+            _buffer.Enqueue((message, Sender));
         }
     }
 
@@ -377,6 +413,13 @@ public class ClusterClientDiscovery: UntypedActor, IWithUnboundedStash, IWithTim
         // the subscriber's behalf makes the child register it and reply with the current snapshot.
         foreach (var subscriber in _contactPointSubscribers)
             clusterClient.Tell(SubscribeContactPoints.Instance, subscriber);
+
+        // the new client buffers these itself (drop-oldest, buffer-size) until it reaches a receptionist
+        while (_buffer.Count > 0)
+        {
+            var (bufferedMessage, sender) = _buffer.Dequeue();
+            clusterClient.Tell(bufferedMessage, sender);
+        }
 
         Stash.UnstashAll();
 
