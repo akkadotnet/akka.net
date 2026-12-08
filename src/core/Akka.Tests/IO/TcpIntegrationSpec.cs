@@ -587,6 +587,35 @@ namespace Akka.Tests.IO
             });
         }
 
+        // By design: accepted connections are children of the listener, so unbinding stops them too.
+        // Artery's TCP transport relies on this to tear down inbound connections with the listener.
+        [Fact(DisplayName = "Should_StopAcceptedConnections_When_Listener_Unbinds")]
+        public async Task Should_stop_accepted_connections_When_listener_unbinds()
+        {
+            var timeout = TimeSpan.FromSeconds(5);
+            var bindHandler = CreateTestProbe();
+            var bindCommander = CreateTestProbe();
+            bindCommander.Send(Sys.Tcp(), new Tcp.Bind(bindHandler.Ref, new IPEndPoint(IPAddress.Loopback, 0)));
+            var bound = await bindCommander.ExpectMsgAsync<Tcp.Bound>(timeout);
+            var listenerActor = bindCommander.LastSender;
+
+            using var client = new Socket(SocketType.Stream, ProtocolType.Tcp);
+            await client.ConnectAsync(bound.LocalAddress);
+            await bindHandler.ExpectMsgAsync<Tcp.Connected>(timeout);
+            var connection = bindHandler.LastSender;
+            var handler = CreateTestProbe();
+            bindHandler.Send(connection, new Tcp.Register(handler.Ref));
+
+            await client.SendAsync(new byte[] { 1 }.AsMemory(), SocketFlags.None);
+            await handler.ExpectMsgAsync<Tcp.Received>(timeout);
+
+            var watcher = CreateTestProbe();
+            await watcher.WatchAsync(connection);
+            bindCommander.Send(listenerActor, Tcp.Unbind.Instance);
+            await bindCommander.ExpectMsgAsync<Tcp.Unbound>(timeout);
+            await watcher.ExpectTerminatedAsync(connection, timeout);
+        }
+
         private async Task ChitChat(TestSetup.ConnectionDetail actors, int rounds = 100)
         {
             var testData = new byte[]{0}.AsMemory();
