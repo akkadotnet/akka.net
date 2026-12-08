@@ -202,8 +202,9 @@ namespace Akka.IO
                     Log.Debug("Wrote [{0}] bytes to socket", bytesWritten);
 
                 // Datagram channel either sends the whole message or nothing
-                if (bytesWritten == 0) _commander.Tell(new CommandFailed(send));
-                else if (send.WantsAck) _commander.Tell(send.Ack);
+                // Reply to the Send's sender, not the Connect commander (as JVM Akka does)
+                if (bytesWritten == 0) sender.Tell(new CommandFailed(send));
+                else if (send.WantsAck) sender.Tell(send.Ack);
             }
             finally
             {

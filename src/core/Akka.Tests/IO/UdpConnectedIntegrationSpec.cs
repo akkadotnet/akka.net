@@ -174,5 +174,23 @@ namespace Akka.Tests.IO
             received.Sender.Should().Be(requested);
         }
 
+        [Fact(DisplayName = "Should_AckSend_ToItsSender_When_SenderIsNotTheCommander")]
+        public async Task Should_ack_send_to_its_sender_When_sender_is_not_the_commander()
+        {
+            var serverProbe = CreateTestProbe();
+            var (_, serverEndpoint) = await BindUdpAsync(serverProbe);
+
+            var commander = CreateTestProbe();
+            commander.Send(UdpConnected.Instance.Apply(Sys).Manager,
+                new UdpConnected.Connect(commander.Ref, serverEndpoint));
+            await commander.ExpectMsgAsync<UdpConnected.Connected>(TimeSpan.FromSeconds(3));
+            var connection = commander.LastSender;
+
+            var sender = CreateTestProbe();
+            sender.Send(connection, new UdpConnected.Send(new byte[] { 1, 2, 3 }, "ack"));
+            await sender.ExpectMsgAsync("ack", TimeSpan.FromSeconds(3));
+            await serverProbe.ExpectMsgAsync<Udp.Received>(TimeSpan.FromSeconds(3));
+            await commander.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(200));
+        }
     }
 }
