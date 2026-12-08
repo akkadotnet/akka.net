@@ -463,8 +463,11 @@ public sealed class GapHeartbeat : IGapFixProtocol
 
 ### Nested `[AkkaSerializable]` Value Objects
 
-A field can be typed as another `[AkkaSerializable]` type, with unlimited nesting depth. A
-nested-only type never serves as a top-level protocol message. It needs no `Manifest`. Manifests
+A field can be typed as another `[AkkaSerializable]` type. A type can even contain itself, directly
+(`Node? Next`), through another type, or through a union or collection (a `Branch` holding a
+`List<ITree>`); the data then nests as deep as it goes, up to the
+[nesting limit](#nesting-depth-limit) of 100 levels. A nested-only type never serves as a top-level
+protocol message. It needs no `Manifest`. Manifests
 exist for top-level dispatch. A nested type is never looked up by manifest on its own:
 
 ```csharp
@@ -1285,14 +1288,26 @@ payload does not. An envelope can also report an [`UnknownSize`](xref:Akka.Seria
 hint, whenever the inner serializer cannot report an exact size. Unknown size is transitive. One
 unknown-size payload makes every enclosing serializer's `SizeHint` report unknown too.
 
+### Nesting Depth Limit
+
 Envelope payloads legitimately nest a level or two. A delivery message might wrap a user payload
-that is itself enveloped. Unbounded nesting is only reachable when a message type declares itself,
-directly or transitively, as its own envelope payload. That is an application bug. Left unchecked,
-it recurses until the thread stack overflows, an uncatchable process kill. `AkkaSerializer` caps
-nesting at 100 per call. Past that depth, it throws a catchable `SerializationException` reporting
-it exceeded the maximum depth. This happens on write, size, and read alike. It matches the
-recursion limit `Google.Protobuf` already enforces. See `EnvelopeDepthGuardSpec` for the full
-behavior. That spec also proves the depth counter always unwinds after a failure.
+that is itself enveloped. Deeper nesting comes from a message type that declares itself, directly
+or transitively, as its own envelope payload, or from a [nested type](#nested-akkaserializable-value-objects)
+that contains itself, such as a linked list or a tree. The generated code reads, writes and sizes
+such data with one call per level, so a few hundred kilobytes of crafted bytes could otherwise
+recurse until the thread stack overflows, which kills the process and can't be caught.
+
+`AkkaSerializer` caps the nesting at 100 levels per call. Envelope payloads and self-containing
+types count toward the same limit, so ten envelopes around a linked list leave 90 levels for the
+list. Past the limit it throws a catchable `SerializationException` reporting that it exceeded the
+maximum depth, on write, size and read alike, so the sender fails before any bytes leave. The limit
+matches the recursion limit `Google.Protobuf` enforces. At 100 levels a message type with 100 fields
+uses about half of the 1 MB default thread stack on Windows; smaller types use far less. The
+generator only adds the check to
+types that can contain themselves, so other types pay nothing for it. Data that nests deeper, such
+as a long linked list, has to be flattened, for example into a list. See `EnvelopeDepthGuardSpec`
+and `RecursiveTypeDepthGuardSpec` for the full behavior, including that the depth counter always
+unwinds after a failure.
 
 ## Hand-Written Formatters
 

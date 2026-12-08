@@ -21,33 +21,59 @@ namespace Akka.Serialization.V2;
 public abstract class AkkaSerializer : SerializerV2
 {
     /// <summary>
-    /// Maximum depth of nested envelope payloads (properties whose static type is <c>object</c> or
-    /// <c>object?</c>) permitted within a single serialize / deserialize / size operation. Envelopes
-    /// legitimately nest a level or two (a
-    /// delivery message wraps a user payload that may itself be an enveloped message), but unbounded
-    /// nesting is only reachable when a message type declares itself (directly or transitively) as its own
-    /// envelope payload — an application bug. Left unchecked that recurses until the thread's stack
-    /// overflows, which in .NET is an uncatchable process kill. Past this depth we throw an ordinary,
-    /// catchable <see cref="SerializationException"/> instead, matching the recursion limit
-    /// <c>Google.Protobuf</c> already enforces. This is a robustness guard against accidental self-nesting,
-    /// not a security control: Akka remoting carries one application's own traffic between its own nodes.
+    /// Maximum nesting depth permitted within a single serialize / deserialize / size operation. Two kinds
+    /// of nesting count toward it, on one shared counter: an envelope payload (a property whose static type
+    /// is <c>object</c> or <c>object?</c>), and a source-generated message type that can contain itself,
+    /// directly or through a union or collection (the generator finds these cycles in the type graph and
+    /// guards only those types; see <see cref="EnterNestedMessage"/>). Envelopes legitimately nest a level
+    /// or two, and recursive data such as a tree rarely nests past a few dozen levels. Left unchecked,
+    /// either kind recurses as deep as the data goes: a message that holds itself as its own envelope
+    /// payload, a long self-linked chain, or a crafted payload a few hundred kilobytes long nests until
+    /// the thread's stack overflows, which in .NET is an uncatchable process kill. Past this depth we
+    /// throw an ordinary, catchable <see cref="SerializationException"/> instead.
     /// </summary>
-    private const int MaxEnvelopePayloadDepth = 100;
+    /// <remarks>
+    /// 100 matches the recursion limit <c>Google.Protobuf</c> enforces, which counts every nested message,
+    /// so data that nested within that limit under a Protobuf serializer stays within it here. Measured on
+    /// .NET 10 x64 with first-call (tier-0) code, one level of a generated read takes about 150 bytes of
+    /// stack for a two-field record, 400 bytes for a union node holding a list, and 1.2 KB for a 25-field
+    /// record, growing by roughly 45 bytes per field. At 100 levels even a 100-field record (about 5 KB a
+    /// level) stays near half of the 1 MB default thread stack on Windows, which leaves room for the frames
+    /// below the serializer; a limit of 1,000 would overflow that stack with the 25-field record.
+    /// </remarks>
+    private const int MaxNestingDepth = 100;
 
-    [ThreadStatic] private static int _envelopePayloadDepth;
+    [ThreadStatic] private static int _nestingDepth;
 
-    private static void EnterEnvelopePayload()
+    /// <summary>
+    /// Enters one level of nesting for a generated read, write or size of a message type that can contain
+    /// itself. Source-generated serializers call this, paired with <see cref="ExitNestedMessage"/> in a
+    /// <c>finally</c> block; it throws a <see cref="SerializationException"/> once the nesting on this thread
+    /// passes the maximum depth (100) shared with envelope payloads.
+    /// </summary>
+    protected static void EnterNestedMessage()
     {
-        if (_envelopePayloadDepth >= MaxEnvelopePayloadDepth)
-            throw new SerializationException(
-                $"Envelope payload nesting exceeded the maximum depth of {MaxEnvelopePayloadDepth}. " +
-                "This almost always means a message type declares an object-typed envelope field that (directly " +
-                "or transitively) holds itself, causing unbounded recursion. Break the self-reference in the message graph.");
+        if (_nestingDepth >= MaxNestingDepth)
+            ThrowNestingTooDeep();
 
-        _envelopePayloadDepth++;
+        _nestingDepth++;
     }
 
-    private static void ExitEnvelopePayload() => _envelopePayloadDepth--;
+    /// <summary>
+    /// Leaves one level of nesting entered by <see cref="EnterNestedMessage"/>.
+    /// </summary>
+    protected static void ExitNestedMessage() => _nestingDepth--;
+
+    private static void ThrowNestingTooDeep()
+        => throw new SerializationException(
+            $"Message nesting exceeded the maximum depth of {MaxNestingDepth}. Envelope payloads (object-typed fields) and " +
+            "message types that contain themselves, directly or through a union or collection, both count toward it. " +
+            "Either the data nests deeper than that, or a message type declares an object-typed envelope field that " +
+            "(directly or transitively) holds itself. Flatten the data, for example into a list, or break the self-reference.");
+
+    private static void EnterEnvelopePayload() => EnterNestedMessage();
+
+    private static void ExitEnvelopePayload() => ExitNestedMessage();
 
     protected AkkaSerializer(ExtendedActorSystem system) : base(system)
     {

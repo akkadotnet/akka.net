@@ -199,6 +199,13 @@ internal sealed class CodeWriter
     public IndentScope Indented() => new(this);
 
     /// <summary>
+    /// When <paramref name="active"/>, opens a <c>try</c> block; dispose closes it and writes a <c>finally</c>
+    /// block holding the single <paramref name="finallyStatement"/>. When not active, writes nothing, so the
+    /// body is emitted at the current level.
+    /// </summary>
+    public TryFinallyScope TryFinally(string finallyStatement, bool active = true) => new(this, finallyStatement, active);
+
+    /// <summary>
     /// Opens a switch-statement body after the caller has written the <c>switch (...)</c> header
     /// line. Case labels/bodies come from the returned scope's <c>Case*</c>/<c>Default</c> methods.
     /// </summary>
@@ -518,6 +525,41 @@ internal readonly ref struct BlockScope
     }
 
     public void Dispose() => _writer.CloseScope(_closer);
+}
+
+/// <summary>
+/// <c>try</c>/<c>finally</c> scope: created via <see cref="CodeWriter.TryFinally"/>; writes <c>try {</c> on
+/// creation and <c>} finally { statement }</c> on dispose, or nothing at all when created inactive.
+/// </summary>
+internal readonly ref struct TryFinallyScope
+{
+    private readonly CodeWriter _writer;
+    private readonly string _finallyStatement;
+    private readonly bool _active;
+
+    internal TryFinallyScope(CodeWriter writer, string finallyStatement, bool active)
+    {
+        _writer = writer;
+        _finallyStatement = finallyStatement;
+        _active = active;
+        if (!active)
+            return;
+
+        writer.Line("try");
+        writer.OpenScope();
+    }
+
+    public void Dispose()
+    {
+        if (!_active)
+            return;
+
+        _writer.CloseScope("}");
+        _writer.Line("finally");
+        _writer.OpenScope();
+        _writer.Line(_finallyStatement);
+        _writer.CloseScope("}");
+    }
 }
 
 /// <summary>Pure indentation scope for brace-less single-statement bodies.</summary>

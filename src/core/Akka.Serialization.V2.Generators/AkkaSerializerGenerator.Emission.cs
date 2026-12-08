@@ -854,11 +854,13 @@ public sealed partial class AkkaSerializerGenerator
             // Write/Read/SizeOf call sites below (GenerateSizeField et al.) that look a helper up by
             // BuildUnionSignature(field) rather than iterating the plan.
             var unionHelpers = resolved.UnionPlan.Helpers.ToImmutableDictionary(helper => helper.Signature, helper => helper.HelperName, StringComparer.Ordinal);
+            var recursiveMessages = FindRecursiveMessages(resolved.ReachableMessages);
             foreach (var message in resolved.ReachableMessages)
             {
-                GenerateSizeMessage(w, message, unionHelpers);
-                GenerateWriteMessage(w, message, unionHelpers);
-                GenerateReadMessage(w, message, unionHelpers);
+                var guardsDepth = recursiveMessages.Contains(message.Key);
+                GenerateSizeMessage(w, message, unionHelpers, guardsDepth);
+                GenerateWriteMessage(w, message, unionHelpers, guardsDepth);
+                GenerateReadMessage(w, message, unionHelpers, guardsDepth);
             }
 
             GenerateUnionHelpers(w, resolved.UnionPlan);
@@ -1525,7 +1527,7 @@ public sealed partial class AkkaSerializerGenerator
         w.BlankLine();
     }
 
-    private static void GenerateSizeMessage(CodeWriter w, MessageInfo message, ImmutableDictionary<string, string> unionHelpers)
+    private static void GenerateSizeMessage(CodeWriter w, MessageInfo message, ImmutableDictionary<string, string> unionHelpers, bool guardsDepth)
     {
         w.Raw("private int SizeOf").Identifier(GetMessageMethodName(message))
             .Raw("(").Type(TypeName.Global(message.FullyQualifiedName)).Line(" message)");
@@ -1541,19 +1543,22 @@ public sealed partial class AkkaSerializerGenerator
                 w.Raw("return SizeOf").Identifier(unionHelpers[BuildUnionSignature(message.Fields[0])]).Line("(message);");
                 return;
             }
-            w.Line("checked");
-            using (w.Block())
+            using (DepthGuard(w, guardsDepth))
             {
-                // The map header, every field-index key and every fixed-width field are known at generation
-                // time, so they fold into one constant instead of a helper call apiece.
-                var fixedSize = MapHeaderSize(message.Fields.Length);
-                foreach (var field in message.Fields)
-                    fixedSize += IntSize(field.Index) + (FixedValueSize(field) ?? 0);
-                w.Raw("var size = ").Number(fixedSize).Line(";");
-                var alloc = new NameAlloc();
-                foreach (var field in message.Fields)
-                    GenerateSizeField(w, unionHelpers, message, field, alloc);
-                w.Line("return size;");
+                w.Line("checked");
+                using (w.Block())
+                {
+                    // The map header, every field-index key and every fixed-width field are known at generation
+                    // time, so they fold into one constant instead of a helper call apiece.
+                    var fixedSize = MapHeaderSize(message.Fields.Length);
+                    foreach (var field in message.Fields)
+                        fixedSize += IntSize(field.Index) + (FixedValueSize(field) ?? 0);
+                    w.Raw("var size = ").Number(fixedSize).Line(";");
+                    var alloc = new NameAlloc();
+                    foreach (var field in message.Fields)
+                        GenerateSizeField(w, unionHelpers, message, field, alloc);
+                    w.Line("return size;");
+                }
             }
         }
 
@@ -1824,7 +1829,7 @@ public sealed partial class AkkaSerializerGenerator
         }
     }
 
-    private static void GenerateWriteMessage(CodeWriter w, MessageInfo message, ImmutableDictionary<string, string> unionHelpers)
+    private static void GenerateWriteMessage(CodeWriter w, MessageInfo message, ImmutableDictionary<string, string> unionHelpers, bool guardsDepth)
     {
         w.Raw("private void Write").Identifier(GetMessageMethodName(message))
             .Raw("(ref global::MessagePack.MessagePackWriter writer, ").Type(TypeName.Global(message.FullyQualifiedName)).Line(" message)");
@@ -1843,16 +1848,19 @@ public sealed partial class AkkaSerializerGenerator
                 w.Raw("Write").Identifier(unionHelpers[BuildUnionSignature(message.Fields[0])]).Line("(ref writer, message);");
                 return;
             }
-            w.Raw("writer.WriteMapHeader(").Number(message.Fields.Length).Line(");");
-            var alloc = new NameAlloc();
-            foreach (var field in message.Fields)
-                GenerateWriteField(w, unionHelpers, message, field, alloc);
+            using (DepthGuard(w, guardsDepth))
+            {
+                w.Raw("writer.WriteMapHeader(").Number(message.Fields.Length).Line(");");
+                var alloc = new NameAlloc();
+                foreach (var field in message.Fields)
+                    GenerateWriteField(w, unionHelpers, message, field, alloc);
+            }
         }
 
         w.BlankLine();
     }
 
-    private static void GenerateReadMessage(CodeWriter w, MessageInfo message, ImmutableDictionary<string, string> unionHelpers)
+    private static void GenerateReadMessage(CodeWriter w, MessageInfo message, ImmutableDictionary<string, string> unionHelpers, bool guardsDepth)
     {
         w.Raw("private ").Type(TypeName.Global(message.FullyQualifiedName)).Raw(" Read").Identifier(GetMessageMethodName(message))
             .Line("(ref global::MessagePack.MessagePackReader reader)");
@@ -1868,76 +1876,192 @@ public sealed partial class AkkaSerializerGenerator
                 w.Raw("return Read").Identifier(unionHelpers[BuildUnionSignature(message.Fields[0])]).Line("(ref reader);");
                 return;
             }
-            // Generator-owned locals are prefixed "__" so they cannot collide with a per-field local
-            // (Local.ForField(field.Name)/GetHasLocal below), no matter what the [AkkaField] property
-            // is named -- including adversarial names like "FieldCount" or "EntryIndex" that would
-            // otherwise camel-case straight into these identifiers (CS0128/CS0136).
-            w.Line("var __fieldCount = reader.ReadMapHeader();");
-            var alloc = new NameAlloc();
-            foreach (var field in message.Fields)
-            {
-                // A union or included generic with annotated arguments keeps its annotations on the local, so the
-                // constructor argument is checked against the real parameter type; the helper result is bridged instead.
-                w.Type(TypeName.Global(field.Mapping.NeedsNullabilityBridge && !field.IsOption ? field.Mapping.AnnotatedTypeName : field.DeclaredTypeFullName));
-                if (IsReferenceLike(field))
-                    w.Raw("?");
-                w.Raw(" ").Local(Local.ForField(field.Name)).Raw(" = ").Raw(DefaultValue(field)).Line(";");
-                if (TracksPresence(message, field))
-                    w.Raw("var ").Local(GetHasLocal(field)).Line(" = false;");
-            }
-
-            w.Line("for (var __entryIndex = 0; __entryIndex < __fieldCount; __entryIndex++)");
-            using (w.Block())
-            {
-                w.Line("var __fieldId = reader.ReadInt32();");
-                w.Line("switch (__fieldId)");
-                using (var sw = w.Switch())
-                {
-                    foreach (var field in message.Fields)
-                    {
-                        using (sw.CaseNumber(field.Index))
-                        {
-                            GenerateReadField(w, unionHelpers, field, alloc);
-                            if (TracksPresence(message, field))
-                                w.Local(GetHasLocal(field)).Line(" = true;");
-                            w.Line("break;");
-                        }
-                    }
-
-                    using (sw.Default())
-                    {
-                        w.Line("reader.Skip();");
-                        w.Line("break;");
-                    }
-                }
-            }
-
-            w.BlankLine();
-
-            foreach (var field in message.Fields.Where(field => TracksPresence(message, field)))
-            {
-                var constructorDefault = message.ConstructionPlan.GetConstructorDefault(field.Name);
-                if (constructorDefault != null)
-                {
-                    // A missing key takes the constructor parameter's C# default. A present key keeps
-                    // whatever was read, and a present nil reads as null (it does not take the default).
-                    w.Raw("if (!").Local(GetHasLocal(field)).Line(")");
-                    using (w.Block())
-                        w.Local(Local.ForField(field.Name)).Raw(" = ").ConstantLiteral(constructorDefault).Line(";");
-                    continue;
-                }
-
-                w.Raw("if (!").Local(GetHasLocal(field));
-                // Only a missing key is an error: a key that holds nil reads as null, and so does a
-                // formatter result of null.
-                w.Line(")");
-                EmitMissingRequiredFieldThrow(w, message, field);
-            }
-
-            GenerateReadMessageConstruction(w, message);
+            using (DepthGuard(w, guardsDepth))
+                GenerateReadMessageBody(w, message, unionHelpers);
         }
 
         w.BlankLine();
+    }
+
+    /// <summary>
+    /// Wraps a generated read, write or size body of a message type that can contain itself in the shared
+    /// nesting-depth guard (<c>AkkaSerializer.EnterNestedMessage</c>, with the exit in a <c>finally</c>).
+    /// Emits nothing for any other type, so a type that cannot recurse pays nothing.
+    /// </summary>
+    private static TryFinallyScope DepthGuard(CodeWriter w, bool guardsDepth)
+    {
+        if (guardsDepth)
+            w.Line("EnterNestedMessage();");
+        return w.TryFinally("ExitNestedMessage();", guardsDepth);
+    }
+
+    /// <summary>
+    /// The reachable messages whose generated read, write and size methods can call themselves again,
+    /// directly or through other messages: those on a cycle of the type graph. An edge runs from a message
+    /// to every message it writes inline -- a nested value field, a collection element, key or value, and
+    /// every member of a union field (the same edges <see cref="CollectReachableMessages"/> follows). A
+    /// formatter-backed message has no edges: its formatter owns its bytes. Envelope payloads are not edges
+    /// either; <c>AkkaSerializer</c> guards those itself. Only these messages need the depth guard: every
+    /// recursive call path passes through at least one of them, so counting their levels bounds the stack.
+    /// </summary>
+    private static HashSet<TypeKey> FindRecursiveMessages(ImmutableArray<MessageInfo> reachableMessages)
+    {
+        var recursive = new HashSet<TypeKey>();
+        var indexByKey = new Dictionary<TypeKey, int>(reachableMessages.Length);
+        for (var i = 0; i < reachableMessages.Length; i++)
+            indexByKey[reachableMessages[i].Key] = i;
+
+        var successors = new List<int>[reachableMessages.Length];
+        for (var i = 0; i < reachableMessages.Length; i++)
+        {
+            var targets = new List<int>();
+            successors[i] = targets;
+            var message = reachableMessages[i];
+            if (message.BackingFormatter is not null)
+                continue;
+
+            foreach (var field in message.Fields)
+            {
+                foreach (var objectMapping in EnumerateObjectMappings(field.Mapping))
+                {
+                    if (indexByKey.TryGetValue(objectMapping.Key, out var target))
+                        targets.Add(target);
+                }
+
+                foreach (var site in field.EnumerateUnionSites())
+                {
+                    foreach (var member in site.Members)
+                    {
+                        if (member.IsSupported && indexByKey.TryGetValue(member.Key, out var target))
+                            targets.Add(target);
+                    }
+                }
+            }
+        }
+
+        // Tarjan's strongly connected components: a message is recursive when its component has more
+        // than one message, or when it refers to itself.
+        var order = new int[reachableMessages.Length];
+        var lowLink = new int[reachableMessages.Length];
+        var onStack = new bool[reachableMessages.Length];
+        var stack = new Stack<int>();
+        var nextOrder = 1;
+        for (var i = 0; i < reachableMessages.Length; i++)
+        {
+            if (order[i] == 0)
+                Visit(i);
+        }
+
+        return recursive;
+
+        void Visit(int node)
+        {
+            order[node] = lowLink[node] = nextOrder++;
+            stack.Push(node);
+            onStack[node] = true;
+            foreach (var target in successors[node])
+            {
+                if (order[target] == 0)
+                {
+                    Visit(target);
+                    lowLink[node] = Math.Min(lowLink[node], lowLink[target]);
+                }
+                else if (onStack[target])
+                {
+                    lowLink[node] = Math.Min(lowLink[node], order[target]);
+                }
+            }
+
+            if (lowLink[node] != order[node])
+                return;
+
+            var component = new List<int>();
+            int member;
+            do
+            {
+                member = stack.Pop();
+                onStack[member] = false;
+                component.Add(member);
+            }
+            while (member != node);
+
+            if (component.Count > 1 || successors[node].Contains(node))
+            {
+                foreach (var index in component)
+                    recursive.Add(reachableMessages[index].Key);
+            }
+        }
+    }
+
+    private static void GenerateReadMessageBody(CodeWriter w, MessageInfo message, ImmutableDictionary<string, string> unionHelpers)
+    {
+        // Generator-owned locals are prefixed "__" so they cannot collide with a per-field local
+        // (Local.ForField(field.Name)/GetHasLocal below), no matter what the [AkkaField] property
+        // is named -- including adversarial names like "FieldCount" or "EntryIndex" that would
+        // otherwise camel-case straight into these identifiers (CS0128/CS0136).
+        w.Line("var __fieldCount = reader.ReadMapHeader();");
+        var alloc = new NameAlloc();
+        foreach (var field in message.Fields)
+        {
+            // A union or included generic with annotated arguments keeps its annotations on the local, so the
+            // constructor argument is checked against the real parameter type; the helper result is bridged instead.
+            w.Type(TypeName.Global(field.Mapping.NeedsNullabilityBridge && !field.IsOption ? field.Mapping.AnnotatedTypeName : field.DeclaredTypeFullName));
+            if (IsReferenceLike(field))
+                w.Raw("?");
+            w.Raw(" ").Local(Local.ForField(field.Name)).Raw(" = ").Raw(DefaultValue(field)).Line(";");
+            if (TracksPresence(message, field))
+                w.Raw("var ").Local(GetHasLocal(field)).Line(" = false;");
+        }
+
+        w.Line("for (var __entryIndex = 0; __entryIndex < __fieldCount; __entryIndex++)");
+        using (w.Block())
+        {
+            w.Line("var __fieldId = reader.ReadInt32();");
+            w.Line("switch (__fieldId)");
+            using (var sw = w.Switch())
+            {
+                foreach (var field in message.Fields)
+                {
+                    using (sw.CaseNumber(field.Index))
+                    {
+                        GenerateReadField(w, unionHelpers, field, alloc);
+                        if (TracksPresence(message, field))
+                            w.Local(GetHasLocal(field)).Line(" = true;");
+                        w.Line("break;");
+                    }
+                }
+
+                using (sw.Default())
+                {
+                    w.Line("reader.Skip();");
+                    w.Line("break;");
+                }
+            }
+        }
+
+        w.BlankLine();
+
+        foreach (var field in message.Fields.Where(field => TracksPresence(message, field)))
+        {
+            var constructorDefault = message.ConstructionPlan.GetConstructorDefault(field.Name);
+            if (constructorDefault != null)
+            {
+                // A missing key takes the constructor parameter's C# default. A present key keeps
+                // whatever was read, and a present nil reads as null (it does not take the default).
+                w.Raw("if (!").Local(GetHasLocal(field)).Line(")");
+                using (w.Block())
+                    w.Local(Local.ForField(field.Name)).Raw(" = ").ConstantLiteral(constructorDefault).Line(";");
+                continue;
+            }
+
+            w.Raw("if (!").Local(GetHasLocal(field));
+            // Only a missing key is an error: a key that holds nil reads as null, and so does a
+            // formatter result of null.
+            w.Line(")");
+            EmitMissingRequiredFieldThrow(w, message, field);
+        }
+
+        GenerateReadMessageConstruction(w, message);
     }
 
     private static void EmitMissingRequiredFieldThrow(CodeWriter w, MessageInfo message, FieldInfo field)
