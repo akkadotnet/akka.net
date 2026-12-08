@@ -18,6 +18,12 @@ public static class SqlReminderStorageHostingExtensions
     /// <param name="tableName">Optional table name (defaults to "reminders").</param>
     /// <param name="autoInitialize">Whether to automatically create the schema if it doesn't exist (defaults to true).</param>
     /// <returns>The builder for method chaining.</returns>
+    /// <remarks>
+    /// These defaults (<c>[dbo].[reminders]</c>) differ from the <c>Akka.Reminders.SqlServer</c> package and from
+    /// <see cref="SqlReminderStorageSettings"/>, which default to <c>[reminders].[scheduled_reminders]</c>. When moving
+    /// to the provider package, pass the schema and table names explicitly, or it uses (and with auto-initialization
+    /// creates) a different, empty table and the stored reminders never fire.
+    /// </remarks>
     /// <example>
     /// <code>
     /// builder.WithReminders("reminder-host", reminders => reminders
@@ -49,19 +55,38 @@ public static class SqlReminderStorageHostingExtensions
     /// Configures the reminder system to use SQL Server storage with custom settings.
     /// </summary>
     /// <param name="builder">The reminder configuration builder.</param>
-    /// <param name="configure">Action to configure the SQL Server storage settings.</param>
+    /// <param name="configure">
+    /// Returns the settings to use, given SQL Server settings with an empty connection string and the
+    /// <see cref="SqlReminderStorageSettings"/> defaults (<c>[reminders].[scheduled_reminders]</c>).
+    /// </param>
     /// <returns>The builder for method chaining.</returns>
     /// <example>
     /// <code>
     /// builder.WithReminders("reminder-host", reminders => reminders
-    ///     .WithSqlServerStorage(settings =>
+    ///     .WithSqlServerStorage(settings => settings with
     ///     {
-    ///         settings.ConnectionString = "Server=localhost;...";
-    ///         settings.SchemaName = "custom";
-    ///         settings.CommandTimeout = TimeSpan.FromSeconds(60);
+    ///         ConnectionString = "Server=localhost;...",
+    ///         SchemaName = "custom",
+    ///         CommandTimeout = TimeSpan.FromSeconds(60)
     ///     }));
     /// </code>
     /// </example>
+    public static ReminderConfigurationBuilder WithSqlServerStorage(
+        this ReminderConfigurationBuilder builder,
+        Func<SqlReminderStorageSettings, SqlReminderStorageSettings> configure)
+        => builder.WithConfiguredStorage(SqlReminderStorageSettings.CreateSqlServer(""), configure);
+
+    /// <summary>
+    /// Configures the reminder system to use SQL Server storage with custom settings.
+    /// </summary>
+    /// <param name="builder">The reminder configuration builder.</param>
+    /// <param name="configure">Action to configure the SQL Server storage settings.</param>
+    /// <returns>The builder for method chaining.</returns>
+    /// <remarks>
+    /// <see cref="SqlReminderStorageSettings"/> has only init-only properties, so this callback cannot set the
+    /// connection string and the storage always fails validation when it is created.
+    /// </remarks>
+    [Obsolete("SqlReminderStorageSettings is immutable, so this callback cannot set anything and validation always fails. Use the Func<SqlReminderStorageSettings, SqlReminderStorageSettings> overload, e.g. settings => settings with { ConnectionString = ... }. Obsolete since v1.6.0")]
     public static ReminderConfigurationBuilder WithSqlServerStorage(
         this ReminderConfigurationBuilder builder,
         Action<SqlReminderStorageSettings> configure)
@@ -115,19 +140,38 @@ public static class SqlReminderStorageHostingExtensions
     /// Configures the reminder system to use PostgreSQL storage with custom settings.
     /// </summary>
     /// <param name="builder">The reminder configuration builder.</param>
-    /// <param name="configure">Action to configure the PostgreSQL storage settings.</param>
+    /// <param name="configure">
+    /// Returns the settings to use, given PostgreSQL settings with an empty connection string and the
+    /// <see cref="SqlReminderStorageSettings"/> defaults (<c>"reminders"."scheduled_reminders"</c>).
+    /// </param>
     /// <returns>The builder for method chaining.</returns>
     /// <example>
     /// <code>
     /// builder.WithReminders("reminder-host", reminders => reminders
-    ///     .WithPostgreSqlStorage(settings =>
+    ///     .WithPostgreSqlStorage(settings => settings with
     ///     {
-    ///         settings.ConnectionString = "Host=localhost;...";
-    ///         settings.SchemaName = "custom";
-    ///         settings.CommandTimeout = TimeSpan.FromSeconds(60);
+    ///         ConnectionString = "Host=localhost;...",
+    ///         SchemaName = "custom",
+    ///         CommandTimeout = TimeSpan.FromSeconds(60)
     ///     }));
     /// </code>
     /// </example>
+    public static ReminderConfigurationBuilder WithPostgreSqlStorage(
+        this ReminderConfigurationBuilder builder,
+        Func<SqlReminderStorageSettings, SqlReminderStorageSettings> configure)
+        => builder.WithConfiguredStorage(SqlReminderStorageSettings.CreatePostgreSql(""), configure);
+
+    /// <summary>
+    /// Configures the reminder system to use PostgreSQL storage with custom settings.
+    /// </summary>
+    /// <param name="builder">The reminder configuration builder.</param>
+    /// <param name="configure">Action to configure the PostgreSQL storage settings.</param>
+    /// <returns>The builder for method chaining.</returns>
+    /// <remarks>
+    /// <see cref="SqlReminderStorageSettings"/> has only init-only properties, so this callback cannot set the
+    /// connection string and the storage always fails validation when it is created.
+    /// </remarks>
+    [Obsolete("SqlReminderStorageSettings is immutable, so this callback cannot set anything and validation always fails. Use the Func<SqlReminderStorageSettings, SqlReminderStorageSettings> overload, e.g. settings => settings with { ConnectionString = ... }. Obsolete since v1.6.0")]
     public static ReminderConfigurationBuilder WithPostgreSqlStorage(
         this ReminderConfigurationBuilder builder,
         Action<SqlReminderStorageSettings> configure)
@@ -183,6 +227,12 @@ public static class SqlReminderStorageHostingExtensions
     /// <param name="tableName">Optional table name (defaults to "reminders").</param>
     /// <param name="autoInitialize">Whether to automatically create the table if it doesn't exist (defaults to true).</param>
     /// <returns>The builder for method chaining.</returns>
+    /// <remarks>
+    /// This default (<c>reminders</c>) differs from the <c>Akka.Reminders.Sqlite</c> package and from
+    /// <see cref="SqlReminderStorageSettings"/>, which default to <c>scheduled_reminders</c>. When moving to the
+    /// provider package, pass the table name explicitly, or it uses (and with auto-initialization creates) a
+    /// different, empty table and the stored reminders never fire.
+    /// </remarks>
     public static ReminderConfigurationBuilder WithSqliteStorage(
         this ReminderConfigurationBuilder builder,
         string connectionString,
@@ -203,8 +253,33 @@ public static class SqlReminderStorageHostingExtensions
     /// Configures the reminder system to use SQLite storage with custom settings.
     /// </summary>
     /// <param name="builder">The reminder configuration builder.</param>
+    /// <param name="configure">
+    /// Returns the settings to use, given SQLite settings with an empty connection string and the
+    /// <see cref="SqlReminderStorageSettings"/> defaults (table <c>scheduled_reminders</c>).
+    /// </param>
+    /// <returns>The builder for method chaining.</returns>
+    /// <example>
+    /// <code>
+    /// builder.WithReminders("reminder-host", reminders => reminders
+    ///     .WithSqliteStorage(settings => settings with { ConnectionString = "Data Source=reminders.db" }));
+    /// </code>
+    /// </example>
+    public static ReminderConfigurationBuilder WithSqliteStorage(
+        this ReminderConfigurationBuilder builder,
+        Func<SqlReminderStorageSettings, SqlReminderStorageSettings> configure)
+        => builder.WithConfiguredStorage(SqlReminderStorageSettings.CreateSqlite(""), configure);
+
+    /// <summary>
+    /// Configures the reminder system to use SQLite storage with custom settings.
+    /// </summary>
+    /// <param name="builder">The reminder configuration builder.</param>
     /// <param name="configure">Action to configure the SQLite storage settings.</param>
     /// <returns>The builder for method chaining.</returns>
+    /// <remarks>
+    /// <see cref="SqlReminderStorageSettings"/> has only init-only properties, so this callback cannot set the
+    /// connection string and the storage always fails validation when it is created.
+    /// </remarks>
+    [Obsolete("SqlReminderStorageSettings is immutable, so this callback cannot set anything and validation always fails. Use the Func<SqlReminderStorageSettings, SqlReminderStorageSettings> overload, e.g. settings => settings with { ConnectionString = ... }. Obsolete since v1.6.0")]
     public static ReminderConfigurationBuilder WithSqliteStorage(
         this ReminderConfigurationBuilder builder,
         Action<SqlReminderStorageSettings> configure)
@@ -213,6 +288,22 @@ public static class SqlReminderStorageHostingExtensions
         {
             var settings = SqlReminderStorageSettings.CreateSqlite("");
             configure(settings);
+            settings.Validate();
+            return new SqlReminderStorage(settings, system);
+        });
+    }
+
+    private static ReminderConfigurationBuilder WithConfiguredStorage(
+        this ReminderConfigurationBuilder builder,
+        SqlReminderStorageSettings defaults,
+        Func<SqlReminderStorageSettings, SqlReminderStorageSettings> configure)
+    {
+        if (configure is null)
+            throw new ArgumentNullException(nameof(configure));
+
+        return builder.WithStorage(system =>
+        {
+            var settings = configure(defaults) ?? throw new InvalidOperationException("The settings callback returned null.");
             settings.Validate();
             return new SqlReminderStorage(settings, system);
         });

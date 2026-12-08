@@ -78,6 +78,22 @@ dotnet add package Akka.Reminders.Sql
 
 > **Compatibility:** `Akka.Reminders.Sql` remains available and fully functional as a compatibility package, but new projects should prefer provider-specific packages (`SqlServer`, `PostgreSql`, or `Sqlite`).
 
+> ⚠️ **Moving from `Akka.Reminders.Sql` to a provider package? Set the table explicitly.** Some
+> `Akka.Reminders.Sql` methods use different default tables than the provider packages:
+>
+> | `Akka.Reminders.Sql` method (namespace `Akka.Reminders`) | Its default table | Provider package default |
+> |---|---|---|
+> | `WithSqlServerStorage(connectionString)` | `[dbo].[reminders]` | `[reminders].[scheduled_reminders]` |
+> | `WithSqliteStorage(connectionString)` | `reminders` | `scheduled_reminders` |
+> | `WithPostgreSqlStorage(connectionString)` | `"reminders"."scheduled_reminders"` | same |
+>
+> If you relied on those defaults, pass the old names when you switch, for example
+> `.WithSqlServerStorage(connectionString, schemaName: "dbo", tableName: "reminders")` or
+> `.WithSqliteStorage(connectionString, tableName: "reminders")`. Otherwise the provider package uses a
+> different table (and creates it, empty, when `autoInitialize` is on), and the reminders already stored
+> are never delivered. The `Akka.Reminders.Sql.Hosting` methods and `SqlReminderStorageSettings` already
+> use the provider defaults.
+
 > **Note:** For production deployments, you can manually create database schemas using the provided SQL scripts instead of using auto-initialization.
 
 ## Quick Start
@@ -417,6 +433,18 @@ Configure reminder behavior and performance characteristics:
         AckTimeoutRedeliveryDelay = TimeSpan.FromSeconds(2)
     }))
 ```
+
+`ReminderSettings` is an immutable record. To change a few settings and keep the rest, return a copy
+from the callback overload:
+
+```csharp
+.WithReminders("reminder-host", reminders => reminders
+    .WithSettings(settings => settings with { MaxDeliveryAttempts = 5 }))
+```
+
+The older `WithSettings(Action<ReminderSettings>)` overload is obsolete: its callback cannot change an
+immutable record. The same applies to the `Action<SqlReminderStorageSettings>` overloads in
+`Akka.Reminders.Sql`; use `settings => settings with { ConnectionString = "..." }` instead.
 
 > ⚠️ **Warning:** By default a reminder has **no delivery deadline** — it is retried until `MaxDeliveryAttempts` is exhausted, no matter how far past its due time it drifts. After a restart, upgrade, or prolonged outage this can cause a large backlog of stale reminders to fire at once. Set `DefaultMaxDeliveryWindow` (or pass `maxDeliveryWindow` per call) to how long a reminder stays actionable after its due time — for example 24 hours — so overdue occurrences expire instead of replaying.
 

@@ -132,10 +132,32 @@ public sealed class LocalReminderConfigurationBuilder
     }
 
     /// <summary>
+    /// Configures the reminder settings from the current ones.
+    /// </summary>
+    /// <param name="configure">
+    /// Returns the settings to use, given the settings configured so far (the defaults unless
+    /// <c>WithSettings</c> was called before). <see cref="ReminderSettings"/> is an immutable record, so
+    /// copy it with a <c>with</c> expression: <c>settings => settings with { MaxDeliveryAttempts = 5 }</c>.
+    /// </param>
+    /// <returns>This builder instance for method chaining.</returns>
+    public LocalReminderConfigurationBuilder WithSettings(Func<ReminderSettings, ReminderSettings> configure)
+    {
+        if (configure is null)
+            throw new ArgumentNullException(nameof(configure));
+
+        _settings = configure(_settings) ?? throw new InvalidOperationException("The settings callback returned null.");
+        return this;
+    }
+
+    /// <summary>
     /// Configures the reminder settings using a configuration action.
     /// </summary>
     /// <param name="configure">An action that modifies the reminder settings.</param>
     /// <returns>This builder instance for method chaining.</returns>
+    /// <remarks>
+    /// <see cref="ReminderSettings"/> has only init-only properties, so this callback cannot change any setting.
+    /// </remarks>
+    [Obsolete("ReminderSettings is immutable, so this callback cannot change any setting. Use WithSettings(Func<ReminderSettings, ReminderSettings>), e.g. settings => settings with { ... }. Obsolete since v1.6.0")]
     public LocalReminderConfigurationBuilder WithSettings(Action<ReminderSettings> configure)
     {
         configure(_settings);
