@@ -560,8 +560,16 @@ namespace Akka.Remote.Transport
             // which keeps populating the existing string-keyed caches too.
             var path = Encoding.UTF8.GetString(span);
             var resolved = provider.ResolveActorRefWithLocalAddress(path, localAddress);
-            var key = contiguous ?? span.ToArray();
-            Volatile.Write(ref _refCache[slot], new RefCacheEntry(key, localAddress, resolved));
+
+            // The same filter as the string-keyed ActorRefResolveCache. An Ask future, an EmptyLocalActorRef or
+            // dead letters must not be cached: the first would keep its reply alive after the Ask completed, and
+            // the others would keep dead-lettering messages for an actor created at that path later.
+            if (ActorRefResolveCache.IsCacheableRef(resolved))
+            {
+                var key = contiguous ?? span.ToArray();
+                Volatile.Write(ref _refCache[slot], new RefCacheEntry(key, localAddress, resolved));
+            }
+
             return resolved;
         }
 

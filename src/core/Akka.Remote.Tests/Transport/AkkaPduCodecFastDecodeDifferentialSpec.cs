@@ -17,6 +17,7 @@ using Akka.Remote.Serialization.Proto.Msg;
 using Akka.Remote.Transport;
 using Akka.TestKit;
 using Akka.Util.Internal;
+using FluentAssertions;
 using Google.Protobuf;
 using Xunit;
 using SerializedMessage = Akka.Remote.Serialization.Proto.Msg.Payload;
@@ -274,6 +275,48 @@ namespace Akka.Remote.Tests.Transport
             AssertFastDecodeWith(new Address("akka.tcp", "WireCompat", "127.0.0.1", 9999), wire, "otherLocal",
                 recipient: "svc", sender: "cli", seq: new SeqNo(5), payload: Payload(7, "m", 9), ack: null);
         }
+
+        [Fact(DisplayName = "Should_ResolveTheNewActor_When_ItsPathWasDecodedBeforeTheActorExisted")]
+        public void Should_ResolveTheNewActor_When_ItsPathWasDecodedBeforeTheActorExisted()
+        {
+            var local = RARP.For(Sys).Provider.DefaultAddress;
+            var path = new RootActorPath(local) / "user" / "created-later";
+            var wire = _codec.ConstructMessage(local, new FixedActorRef(path, Sys.AsInstanceOf<ExtendedActorSystem>().Provider),
+                Payload(7, "m", 9), seqOption: new SeqNo(1)).ToByteArray();
+
+            DecodeRecipient(wire, local).Should().BeOfType<EmptyLocalActorRef>("no actor exists at the path yet");
+
+            var actor = Sys.ActorOf(Props.Empty, "created-later");
+
+            DecodeRecipient(wire, local).Should().Be(actor, "an empty ref resolved earlier must not stay cached for the path");
+        }
+
+        [Fact(DisplayName = "Should_NotRetainTempActor_When_ItWasUnregisteredAfterADecode")]
+        public void Should_NotRetainTempActor_When_ItWasUnregisteredAfterADecode()
+        {
+            var system = Sys.AsInstanceOf<ExtendedActorSystem>();
+            var local = RARP.For(Sys).Provider.DefaultAddress;
+            var tempPath = system.Provider.TempPath();
+            var temp = new FixedActorRef(tempPath, system.Provider);
+            system.Provider.RegisterTempActor(temp, tempPath);
+            var wire = _codec.ConstructMessage(local, new FixedActorRef(new RootActorPath(local) / tempPath.Elements, system.Provider),
+                Payload(7, "m", 9), seqOption: new SeqNo(1)).ToByteArray();
+
+            try
+            {
+                DecodeRecipient(wire, local).Should().BeSameAs(temp, "the reply reaches the registered temp actor, such as an Ask future");
+            }
+            finally
+            {
+                system.Provider.UnregisterTempActor(tempPath);
+            }
+
+            // A completed Ask unregisters its future; the codec must not keep it (and its reply) alive.
+            DecodeRecipient(wire, local).Should().NotBeSameAs(temp);
+        }
+
+        private IInternalActorRef DecodeRecipient(byte[] wire, Address localAddress) =>
+            _codec.DecodeMessageFast(new ReadOnlySequence<byte>(wire), RemoteProvider, localAddress).MessageOption!.Recipient;
 
         // ===================== defense-in-depth: matches the shipped generated parser =====================
 

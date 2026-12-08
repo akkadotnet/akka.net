@@ -60,10 +60,14 @@ namespace Akka.Remote.Serialization
             return _provider.InternalResolveActorRef(k);
         }
 
-        protected override bool IsCacheable(IActorRef v)
-        {
-            // don't cache any FutureActorRefs, et al
-            return !(v is MinimalActorRef && !(v is FunctionRef));
-        }
+        protected override bool IsCacheable(IActorRef v) => IsCacheableRef(v);
+
+        /// <summary>
+        /// Whether a resolved ref may be cached by path. A <see cref="MinimalActorRef"/> other than a
+        /// <see cref="FunctionRef"/> may not: an Ask future would keep its reply alive after the Ask
+        /// completed, and an <see cref="EmptyLocalActorRef"/> or dead letters would keep answering the
+        /// path after an actor is created there. The classic PDU codec's resolve cache uses this too.
+        /// </summary>
+        internal static bool IsCacheableRef(IActorRef v) => !(v is MinimalActorRef && v is not FunctionRef);
     }
 }
