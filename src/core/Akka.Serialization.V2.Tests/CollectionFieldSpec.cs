@@ -593,6 +593,21 @@ public sealed class CollectionFieldSpec : IAsyncLifetime
         deserialized.Should().BeOfType<IntArrayMessage>().Subject.Values.Should().Equal(10, 20);
     }
 
+    [Fact(DisplayName = "Should_FailWithoutAllocatingTheClaimedLength_When_ArrayHeaderClaimsMoreElementsThanThePayloadHolds")]
+    public void Should_FailWithoutAllocatingTheClaimedLength_When_ArrayHeaderClaimsMoreElementsThanThePayloadHolds()
+    {
+        // { 1: array32 header claiming int.MaxValue elements } and nothing after it. MessagePack checks the
+        // claim against the bytes left before the generated reader sizes its buffer, so a seven-byte payload
+        // can't make the receiver allocate gigabytes.
+        var bytes = new byte[] { 0x81, 0x01, 0xdd, 0x7f, 0xff, 0xff, 0xff };
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        Action read = () => _serializer.FromBinary(bytes, "coll-int-array-v1");
+
+        read.Should().Throw<Exception>();
+        (GC.GetAllocatedBytesForCurrentThread() - before).Should().BeLessThan(10_000_000);
+    }
+
     private TMessage RoundTrip<TMessage>(TMessage message)
         where TMessage : class, ICollectionProtocol
     {

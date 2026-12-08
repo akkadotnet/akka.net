@@ -177,6 +177,21 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         deserialized.Should().Be(new RequiredMessage("order-1", 42));
     }
 
+    [Fact(DisplayName = "Should_SkipUnknownField_When_ItNestsAMillionArraysDeep")]
+    public void Should_SkipUnknownField_When_ItNestsAMillionArraysDeep()
+    {
+        // MessagePack's Skip walks nested values iteratively, so an unknown key holding a value nested far
+        // past any stack (and past the generated serializer's nesting limit) is skipped, not recursed into.
+        var bytes = new List<byte> { 0x83, 0x01, 0xa1, (byte)'x', 0x02, 0x01, 99 };
+        for (var i = 0; i < 1_000_000; i++)
+            bytes.Add(0x91);
+        bytes.Add(0x00);
+
+        var deserialized = _serializer.FromBinary(bytes.ToArray(), RequiredMessage.ManifestName);
+
+        deserialized.Should().Be(new RequiredMessage("x", 1));
+    }
+
     [Fact(DisplayName = "Generated serializer should round-trip nullable value fields")]
     public void Generated_serializer_should_round_trip_nullable_value_fields()
     {
