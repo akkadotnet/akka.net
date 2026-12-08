@@ -1,9 +1,9 @@
 // Copyright (C) 2013-2026 .NET Foundation <https://github.com/akkadotnet/akka.net>
 #nullable enable
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Linq;
 using System.Runtime.Serialization;
 using Akka.Actor;
 using Akka.Serialization;
@@ -17,9 +17,11 @@ internal readonly record struct ScopedAddresses(Address[] Entries);
 
 internal sealed class ScopedAddressesFormatter : IAkkaMessagePackFormatter<ScopedAddresses>
 {
-    public void Write(ref MessagePackWriter writer, ScopedAddresses value)
+    public void Write(ref MessagePackWriter writer, ScopedAddresses value) =>
+        WriteEntries(ref writer, value.Entries);
+
+    internal static void WriteEntries(ref MessagePackWriter writer, scoped ReadOnlySpan<Address> entries)
     {
-        var entries = value.Entries;
         var scope = ScopedAddress.WriteArrayHeader(ref writer, entries.Length, entries.Length == 0 ? null : entries[0]);
         foreach (var entry in entries)
             scope.WriteAddress(ref writer, entry);
@@ -47,9 +49,25 @@ internal sealed class ScopedAddressSetFormatter : IAkkaMessagePackFormatter<IImm
 
     public void Write(ref MessagePackWriter writer, IImmutableSet<Address> value)
     {
-        var entries = value.ToArray();
-        Array.Sort(entries, ScopedAddress.Compare);
-        Addresses.Write(ref writer, new ScopedAddresses(entries));
+        var count = value.Count;
+        if (count == 0)
+        {
+            ScopedAddress.WriteArrayHeader(ref writer, 0, null);
+            return;
+        }
+
+        var buffer = ArrayPool<Address>.Shared.Rent(count);
+        try
+        {
+            ScopeSortBuffer.CopyTo(value, buffer);
+            var entries = buffer.AsSpan(0, count);
+            entries.Sort(ScopedAddress.Compare);
+            ScopedAddressesFormatter.WriteEntries(ref writer, entries);
+        }
+        finally
+        {
+            ArrayPool<Address>.Shared.Return(buffer, clearArray: true);
+        }
     }
 
     public IImmutableSet<Address> Read(ref MessagePackReader reader) =>
@@ -62,12 +80,29 @@ internal abstract class ScopedAddressMapFormatter<TValue> : IAkkaMessagePackForm
 {
     public virtual void Write(ref MessagePackWriter writer, IImmutableDictionary<Address, TValue> value)
     {
-        var entries = value.OrderBy(entry => entry.Key, ScopedAddress.Ordering).ToArray();
-        var scope = ScopedAddress.WriteMapHeader(ref writer, entries.Length, entries.Length == 0 ? null : entries[0].Key);
-        foreach (var entry in entries)
+        var count = value.Count;
+        if (count == 0)
         {
-            scope.WriteAddress(ref writer, entry.Key);
-            WriteValue(ref writer, entry.Value);
+            ScopedAddress.WriteMapHeader(ref writer, 0, null);
+            return;
+        }
+
+        var buffer = ArrayPool<KeyValuePair<Address, TValue>>.Shared.Rent(count);
+        try
+        {
+            ScopeSortBuffer.CopyTo(value, buffer);
+            var entries = buffer.AsSpan(0, count);
+            entries.Sort(static (left, right) => ScopedAddress.Compare(left.Key, right.Key));
+            var scope = ScopedAddress.WriteMapHeader(ref writer, count, entries[0].Key);
+            foreach (var entry in entries)
+            {
+                scope.WriteAddress(ref writer, entry.Key);
+                WriteValue(ref writer, entry.Value);
+            }
+        }
+        finally
+        {
+            ArrayPool<KeyValuePair<Address, TValue>>.Shared.Return(buffer, clearArray: true);
         }
     }
 
@@ -135,4 +170,20 @@ internal sealed class ScopedAddressLongMapFormatter : ScopedAddressMapFormatter<
     protected override void WriteValue(ref MessagePackWriter writer, long value) => writer.Write(value);
 
     protected override long ReadValue(ref MessagePackReader reader) => reader.ReadInt64();
+}
+
+file static class ScopeSortBuffer
+{
+    internal static void CopyTo<T>(IEnumerable<T> source, T[] buffer)
+    {
+        if (source is ICollection<T> collection)
+        {
+            collection.CopyTo(buffer, 0);
+            return;
+        }
+
+        var index = 0;
+        foreach (var item in source)
+            buffer[index++] = item;
+    }
 }
