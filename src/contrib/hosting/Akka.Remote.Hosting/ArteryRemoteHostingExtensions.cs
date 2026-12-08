@@ -63,7 +63,7 @@ namespace Akka.Remote.Hosting
             return builder;
         }
 
-        private static bool IsLocalProvider(string provider)
+        internal static bool IsLocalProvider(string provider)
         {
             if (string.Equals(provider, "local", StringComparison.OrdinalIgnoreCase))
                 return true;

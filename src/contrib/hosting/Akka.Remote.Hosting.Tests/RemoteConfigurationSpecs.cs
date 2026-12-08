@@ -677,4 +677,38 @@ public class RemoteConfigurationSpecs
         tcpConfig.GetString("public-hostname").Should().Be("localhost");
         tcpConfig.GetInt("public-port").Should().Be(12345);
     }
+
+    [Theory(DisplayName = "Should_keep_HOCON_provider_When_WithRemoting_called")]
+    [InlineData("cluster")]
+    [InlineData("Akka.Cluster.ClusterActorRefProvider, Akka.Cluster")]
+    [InlineData("My.CustomActorRefProvider, My.Assembly")]
+    public void Should_keep_HOCON_provider_When_WithRemoting_called(string provider)
+    {
+        var builder = new AkkaConfigurationBuilder(new ServiceCollection(), "RemoteSys");
+        builder.AddHocon(ConfigurationFactory.ParseString($"akka.actor.provider = \"{provider}\""),
+            HoconAddMode.Append);
+
+        builder.WithRemoting("localhost", 0);
+
+        // a typed provider would win over akka.actor.provider and replace the provider the HOCON asked for
+        builder.ActorRefProvider.HasValue.Should().BeFalse();
+        builder.Configuration.Value.GetString("akka.actor.provider").Should().Be(provider);
+    }
+
+    [Theory(DisplayName = "Should_select_Remote_provider_When_HOCON_provider_is_missing_or_local")]
+    [InlineData(null)]
+    [InlineData("local")]
+    [InlineData("Akka.Actor.LocalActorRefProvider, Akka")]
+    public void Should_select_Remote_provider_When_HOCON_provider_is_missing_or_local(string? provider)
+    {
+        var builder = new AkkaConfigurationBuilder(new ServiceCollection(), "RemoteSys");
+        if (provider is not null)
+            builder.AddHocon(ConfigurationFactory.ParseString($"akka.actor.provider = \"{provider}\""),
+                HoconAddMode.Append);
+
+        builder.WithRemoting("localhost", 0);
+
+        builder.ActorRefProvider.HasValue.Should().BeTrue();
+        builder.ActorRefProvider.Value.Should().BeOfType<ProviderSelection.Remote>();
+    }
 }

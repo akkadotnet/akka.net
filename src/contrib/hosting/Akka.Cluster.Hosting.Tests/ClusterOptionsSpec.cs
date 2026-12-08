@@ -171,4 +171,37 @@ public class ClusterOptionsSpec
         Assert.Equal(SplitBrainResolverSettings.KeepMajorityName, sbrConfig.GetString("active-strategy"));
         Assert.Equal("back-end", sbrConfig.GetString($"{SplitBrainResolverSettings.KeepMajorityName}.role"));
     }
+
+    [Fact(DisplayName = "Should_keep_HOCON_custom_provider_When_WithClustering_called")]
+    public void Should_keep_HOCON_custom_provider_When_WithClustering_called()
+    {
+        const string provider = "My.CustomClusterActorRefProvider, My.Assembly";
+        var builder = new AkkaConfigurationBuilder(new ServiceCollection(), "ClusterSys");
+        builder.AddHocon(ConfigurationFactory.ParseString($"akka.actor.provider = \"{provider}\""),
+            HoconAddMode.Append);
+
+        builder.WithClustering(new ClusterOptions());
+
+        // a typed provider would win over akka.actor.provider and replace the custom provider
+        Assert.False(builder.ActorRefProvider.HasValue);
+        Assert.Equal(provider, builder.Configuration.Value.GetString("akka.actor.provider"));
+    }
+
+    [Theory(DisplayName = "Should_select_Cluster_provider_When_HOCON_provider_is_missing_local_or_remote")]
+    [InlineData(null)]
+    [InlineData("local")]
+    [InlineData("remote")]
+    [InlineData("Akka.Remote.RemoteActorRefProvider, Akka.Remote")]
+    public void Should_select_Cluster_provider_When_HOCON_provider_is_missing_local_or_remote(string? provider)
+    {
+        var builder = new AkkaConfigurationBuilder(new ServiceCollection(), "ClusterSys");
+        if (provider is not null)
+            builder.AddHocon(ConfigurationFactory.ParseString($"akka.actor.provider = \"{provider}\""),
+                HoconAddMode.Append);
+
+        builder.WithClustering(new ClusterOptions());
+
+        Assert.True(builder.ActorRefProvider.HasValue);
+        Assert.IsType<ProviderSelection.Cluster>(builder.ActorRefProvider.Value);
+    }
 }

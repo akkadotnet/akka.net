@@ -9,6 +9,7 @@ using System;
 using System.Linq;
 using System.Text;
 using Akka.Actor;
+using Akka.Configuration;
 using Akka.Hosting;
 using Akka.Remote.Serialization;
 using Google.Protobuf.Reflection;
@@ -106,6 +107,16 @@ namespace Akka.Remote.Hosting
                     case ProviderSelection.Custom _:
                         return builder; // no-op
                 }
+            }
+            else
+            {
+                // A typed provider wins over akka.actor.provider, so selecting Remote here would silently
+                // replace a cluster or custom provider configured through HOCON or appsettings.
+                var hoconProvider = builder.Configuration.GetOrElse(Config.Empty)
+                    .GetString("akka.actor.provider", null);
+                if (!string.IsNullOrWhiteSpace(hoconProvider) &&
+                    !ArteryRemoteHostingExtensions.IsLocalProvider(hoconProvider))
+                    return builder;
             }
 
             return builder.WithActorRefProvider(ProviderSelection.Remote.Instance);
