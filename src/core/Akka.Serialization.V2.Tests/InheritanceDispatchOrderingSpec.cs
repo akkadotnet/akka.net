@@ -6,11 +6,12 @@
 //-----------------------------------------------------------------------
 
 #nullable enable
-using System;
 using System.Linq;
 using Akka.Serialization.V2.Tests.Harness;
 using FluentAssertions;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Xunit;
 
 namespace Akka.Serialization.V2.Tests;
@@ -123,18 +124,18 @@ public sealed class InheritanceDispatchOrderingSpec
 
     private static void AssertSubtypeArmPrecedesBaseArm(string generated, string subtype, string baseType)
     {
-        AssertArmOrder(generated, subtype + " => ", baseType + " => ");
-        AssertArmOrder(generated, "case " + subtype + " message:", "case " + baseType + " message:");
-        AssertArmOrder(generated, subtype + " message => SizeOf", baseType + " message => SizeOf");
-    }
+        var methods = CSharpSyntaxTree.ParseText(generated).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>();
+        foreach (var name in new[] { "Manifest", "SerializeMessagePack", "SizeHint" })
+        {
+            var method = methods.Single(candidate => candidate.Identifier.ValueText == name);
+            var types = method.DescendantNodes().OfType<PatternSyntax>()
+                .Where(pattern => pattern.Parent is SwitchExpressionArmSyntax or CasePatternSwitchLabelSyntax)
+                .Select(pattern => pattern is DeclarationPatternSyntax declaration ? declaration.Type.ToString() : pattern.ToString())
+                .Where(type => type == subtype || type == baseType).ToList();
 
-    private static void AssertArmOrder(string generated, string subtypeArm, string baseArm)
-    {
-        var subtypeIndex = generated.IndexOf(subtypeArm, StringComparison.Ordinal);
-        var baseIndex = generated.IndexOf(baseArm, StringComparison.Ordinal);
-
-        subtypeIndex.Should().BeGreaterOrEqualTo(0, "the generated serializer should contain the subtype dispatch arm");
-        baseIndex.Should().BeGreaterOrEqualTo(0, "the generated serializer should contain the base type dispatch arm");
-        subtypeIndex.Should().BeLessThan(baseIndex, "the subtype type-test arm must precede the base type's arm");
+            types.Should().Contain(subtype, "{0} must dispatch the subtype", name);
+            types.IndexOf(baseType).Should().BeGreaterThan(types.LastIndexOf(subtype),
+                "{0} must dispatch all subtype arms before its first base arm", name);
+        }
     }
 }
