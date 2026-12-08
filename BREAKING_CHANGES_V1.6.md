@@ -102,6 +102,19 @@ add `Wire` when the bytes on the wire change.
   Send complete frames before closing a peer; this does not add message replay or a
   delivery guarantee. Artery is new in v1.6, so this changes unreleased behavior only.
 
+* **Proposed, Artery enforces `akka.remote.untrusted-mode` (behavior):** earlier 1.6 betas
+  ignored the setting on Artery. Like classic remoting, Artery now refuses remote deployment,
+  drops `PoisonPill`, `Terminated` and other `IPossiblyHarmful` messages, and delivers an actor
+  selection only to a path in `akka.remote.trusted-selection-paths` without a harmful payload.
+  Apps that set `untrusted-mode = on` and rely on any of these over Artery: add the selection
+  paths to `trusted-selection-paths`, or turn untrusted mode off.
+
+* **Proposed, Artery drops messages for other nodes (behavior):** earlier 1.6 betas forwarded
+  an inbound message (system messages included) whose recipient path named another node to
+  that node. Like classic remoting, Artery now drops it with a warning. A message addressed to
+  the receiving node's own path for a child it deployed remotely is still forwarded. Send to
+  the node that hosts the actor.
+
 * **Proposed, Artery control messages need a completed handshake (behavior):** heartbeats,
   quarantine notices, system messages and their Acks from an origin uid that has not
   handshaken, or from a superseded incarnation, are now dropped (as in Pekko), and a quarantine

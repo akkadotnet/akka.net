@@ -174,7 +174,11 @@ namespace Akka.Remote
             }
         }
 
-        private static string FormatActorPath(ActorSelectionMessage sel)
+        /// <summary>
+        /// The selection's target path in the form <c>akka.remote.trusted-selection-paths</c> lists, for
+        /// example <c>/user/service</c>. Artery's dispatcher uses it too.
+        /// </summary>
+        internal static string FormatActorPath(ActorSelectionMessage sel)
         {
             return "/" + string.Join("/", sel.Elements.Select(x => x.ToString()));
         }

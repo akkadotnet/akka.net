@@ -97,6 +97,14 @@ namespace Akka.Remote.Artery
         private readonly AssociationRegistry _registry;
 
         /// <summary>
+        /// <c>akka.remote.untrusted-mode</c> and <c>akka.remote.trusted-selection-paths</c>, read once.
+        /// <see cref="DispatchToRecipient"/> applies them the way classic remoting's
+        /// <see cref="DefaultMessageDispatcher"/> does.
+        /// </summary>
+        private readonly bool _untrustedMode;
+        private readonly HashSet<string> _trustedSelectionPaths;
+
+        /// <summary>
         /// Failure-injection blackhole state (<c>akka.remote.artery.advanced.test-mode</c>), or
         /// <see langword="null"/> when test-mode is off -- see <see cref="TestState"/>.
         /// </summary>
@@ -325,6 +333,8 @@ namespace Akka.Remote.Artery
         {
             _log = Logging.GetLogger(system, "artery");
             _settings = new ArterySettings(system.Settings.Config.GetConfig("akka.remote.artery"));
+            _untrustedMode = provider.RemoteSettings.UntrustedMode;
+            _trustedSelectionPaths = new HashSet<string>(provider.RemoteSettings.TrustedSelectionPaths);
             _arterySocketOptions = BuildArterySocketOptions(_settings);
             // Sized from THIS transport's own settings (fix for the 78x-undersized 256 default that
             // caused spurious quarantines under a mass-termination Unwatch burst) rather than the
@@ -1120,7 +1130,7 @@ namespace Akka.Remote.Artery
                     return;
                 }
 
-                systemRecipient.SendSystemMessage(systemMessage);
+                DispatchToRecipient(systemRecipient, env.RecipientPath, systemMessage, System.DeadLetters, env.OriginUid);
                 return;
             }
 
@@ -1188,7 +1198,7 @@ namespace Akka.Remote.Artery
             // above, or an inbound lane's consumer loop -- ends up invoking it.
             if (message is ISystemMessage systemMessage)
             {
-                recipient.SendSystemMessage(systemMessage);
+                DispatchToRecipient(recipient, recipientPath, systemMessage, System.DeadLetters, originUid);
                 return;
             }
 
@@ -1244,8 +1254,9 @@ namespace Akka.Remote.Artery
             // arrive ahead of its create -- retry the resolve on a bounded schedule instead of
             // dead-lettering (Pekko Codecs.scala parity: "The remote deployed actor might not be
             // created yet when resolving the recipient for the first message that is sent to it,
-            // best effort retry").
-            if (recipientPath is not null && IsUnresolvedRemoteDeployedRecipient(recipient))
+            // best effort retry"). Untrusted mode drops every DaemonMsgCreate, so no such actor can
+            // appear there and the message goes straight to dead letters instead.
+            if (recipientPath is not null && !_untrustedMode && IsUnresolvedRemoteDeployedRecipient(recipient))
             {
                 BufferUnresolvedRemoteDeployedRecipient(recipientPath, message, senderPath ?? SenderPathOf(frame, sender), originUid, recipient);
                 return;
@@ -1269,7 +1280,7 @@ namespace Akka.Remote.Artery
                 }
             }
 
-            DeliverOrdinaryMessage(recipient, message, sender);
+            DispatchToRecipient(recipient, recipientPath, message, sender, originUid);
         }
 
         /// <summary>The Ask future registered in the temp container under the temp number in <paramref name="wireId"/>, or <see langword="null"/>.</summary>
@@ -1284,17 +1295,132 @@ namespace Akka.Remote.Artery
             frame.SenderKind == ArteryTagKind.Absent ? null : sender.Path.ToSerializationFormat();
 
         /// <summary>
-        /// The final Tell of the ordinary dispatch path -- factored out of
-        /// <see cref="DispatchOrdinaryMessage"/> so the remote-deploy retry-resolve flush
-        /// (<see cref="RetryResolveRemoteDeployedRecipient"/>) delivers with EXACTLY the same
-        /// semantics as a direct dispatch.
+        /// The last step of every inbound dispatch: the direct path, the system-message path and the
+        /// remote-deploy retry flush (<see cref="RetryResolveRemoteDeployedRecipient"/>) all deliver
+        /// through here. It applies classic remoting's <see cref="DefaultMessageDispatcher"/> rules,
+        /// which Pekko's artery <c>MessageDispatcher</c> shares:
+        /// <list type="bullet">
+        /// <item><description>
+        /// With <c>akka.remote.untrusted-mode = on</c>, a message for the remote daemon is dropped, so
+        /// remote deployment is refused. So is an <see cref="ActorSelectionMessage"/>, unless it is
+        /// anchored at the root guardian, targets a path in <c>akka.remote.trusted-selection-paths</c>
+        /// and does not carry an <see cref="IPossiblyHarmful"/> message. Any other
+        /// <see cref="IPossiblyHarmful"/> message (<see cref="PoisonPill"/>, <see cref="Terminated"/>,
+        /// the <see cref="Terminate"/> system message, ...) is dropped too.
+        /// </description></item>
+        /// <item><description>
+        /// A local recipient gets a system message through <c>SendSystemMessage</c> and anything else
+        /// through <c>Tell</c>. An unresolvable path resolves to an <see cref="EmptyLocalActorRef"/>, whose
+        /// <c>Tell</c> publishes the dead letter.
+        /// </description></item>
+        /// <item><description>
+        /// A remote recipient gets the message only when the peer addressed it to one of this system's
+        /// own addresses: that is a child this system deployed onto another node, which the local tree
+        /// resolves to a remote ref. Untrusted mode refuses even that. Any other remote recipient is
+        /// dropped. Forwarding it would relay the peer's message to a node the peer chose, under this
+        /// node's identity.
+        /// </description></item>
+        /// </list>
         /// </summary>
-        private static void DeliverOrdinaryMessage(IActorRef recipient, object message, IActorRef sender)
+        /// <param name="recipient">The resolved recipient.</param>
+        /// <param name="recipientPath">The recipient path from the envelope, or <see langword="null"/> when the recipient was found by its id (always a local actor).</param>
+        /// <param name="message">The deserialized message.</param>
+        /// <param name="sender">The resolved sender, or dead letters.</param>
+        /// <param name="originUid">The uid of the system that sent the message, for logging.</param>
+        private void DispatchToRecipient(IInternalActorRef recipient, string? recipientPath, object message, IActorRef sender, long originUid)
         {
-            // Mirrors classic's DefaultMessageDispatcher semantics without depending on classic types:
-            // an unresolvable recipient resolves to an EmptyLocalActorRef, whose Tell publishes a
-            // DeadLetter automatically.
-            recipient.Tell(message, sender);
+            var untrusted = _untrustedMode;
+            if (untrusted && recipient.Equals(Provider.RemoteDaemon))
+            {
+                LogUntrustedModeDrop("daemon message", message, originUid);
+                return;
+            }
+
+            switch (recipient)
+            {
+                case ILocalRef or RepointableActorRef when recipient.IsLocal:
+                    if (untrusted && !IsAllowedInUntrustedMode(recipient, message, originUid))
+                        return;
+
+                    if (message is ISystemMessage localSystemMessage)
+                        recipient.SendSystemMessage(localSystemMessage);
+                    else
+                        recipient.Tell(message, sender);
+                    return;
+
+                case IRemoteRef or RepointableActorRef when !untrusted && IsAddressedToThisSystem(recipientPath):
+                    if (message is ISystemMessage remoteSystemMessage)
+                        recipient.SendSystemMessage(remoteSystemMessage);
+                    else
+                        recipient.Tell(message, sender);
+                    return;
+
+                default:
+                    LogNonLocalRecipientDrop(recipient, message, originUid);
+                    return;
+            }
+        }
+
+        /// <summary>
+        /// The untrusted-mode filter for a message to a local recipient, as in classic remoting's
+        /// <see cref="DefaultMessageDispatcher"/>. Logs and returns <see langword="false"/> for a message
+        /// that must be dropped.
+        /// </summary>
+        internal bool IsAllowedInUntrustedMode(IInternalActorRef recipient, object message, long originUid)
+        {
+            switch (message)
+            {
+                case ActorSelectionMessage selection:
+                    var selectionPath = DefaultMessageDispatcher.FormatActorPath(selection);
+                    if (_trustedSelectionPaths.Contains(selectionPath) &&
+                        selection.Message is not IPossiblyHarmful &&
+                        recipient.Equals(Provider.RootGuardian))
+                        return true;
+
+                    if (_log.IsDebugEnabled)
+                        _log.Debug(
+                            "Operating in UntrustedMode, dropping inbound actor selection to [{0}] from [{1}#{2}]; allow it " +
+                            "by adding the path to 'akka.remote.trusted-selection-paths' in configuration",
+                            PeerText.ForLog(selectionPath), _inboundContext?.TryResolveOriginAddress(originUid), originUid);
+                    return false;
+
+                case IPossiblyHarmful:
+                    LogUntrustedModeDrop("IPossiblyHarmful message", message, originUid);
+                    return false;
+
+                default:
+                    return true;
+            }
+        }
+
+        /// <summary>
+        /// Whether <paramref name="recipientPath"/> names one of this system's own addresses -- the
+        /// address check classic remoting's <see cref="DefaultMessageDispatcher"/> makes before it
+        /// forwards to a remote-deployed child.
+        /// </summary>
+        internal bool IsAddressedToThisSystem(string? recipientPath) =>
+            recipientPath is not null &&
+            ActorPath.TryParseAddress(recipientPath, out var address) &&
+            _addresses is { } addresses &&
+            addresses.Contains(address!);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void LogUntrustedModeDrop(string what, object message, long originUid)
+        {
+            if (_log.IsDebugEnabled)
+                _log.Debug(
+                    "Operating in UntrustedMode, dropping inbound {0} of type [{1}] from [{2}#{3}]",
+                    what, message.GetType(), _inboundContext?.TryResolveOriginAddress(originUid), originUid);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void LogNonLocalRecipientDrop(IInternalActorRef recipient, object message, long originUid)
+        {
+            _log.Warning(
+                "Dropping inbound Artery message of type [{0}] from [{1}#{2}] for non-local recipient [{3}]: " +
+                "this system only accepts messages addressed to [{4}]",
+                message.GetType(), _inboundContext?.TryResolveOriginAddress(originUid), originUid,
+                PeerText.ForLog(recipient.Path.ToString()), DefaultAddress);
         }
 
         /// <summary>
@@ -1305,7 +1431,7 @@ namespace Akka.Remote.Artery
         /// the live actor. A sender path that cannot be resolved drops only this message (same warning
         /// as the direct path), so it cannot strand the messages buffered behind it.
         /// </summary>
-        private void DeliverBufferedOrdinaryMessage(IActorRef recipient, object message, string? senderPath, long originUid)
+        private void DeliverBufferedOrdinaryMessage(IInternalActorRef recipient, string recipientPath, object message, string? senderPath, long originUid)
         {
             IActorRef sender;
             if (senderPath is null)
@@ -1325,7 +1451,7 @@ namespace Akka.Remote.Artery
                 }
             }
 
-            DeliverOrdinaryMessage(recipient, message, sender);
+            DispatchToRecipient(recipient, recipientPath, message, sender, originUid);
         }
 
         /// <summary>
@@ -1377,7 +1503,7 @@ namespace Akka.Remote.Artery
         /// (prior give-up) skip the machinery and dead-letter immediately, mirroring Pekko's banned
         /// branch verbatim.
         /// </summary>
-        private void BufferUnresolvedRemoteDeployedRecipient(string recipientPath, object message, string? senderPath, long originUid, IActorRef emptyRecipient)
+        private void BufferUnresolvedRemoteDeployedRecipient(string recipientPath, object message, string? senderPath, long originUid, IInternalActorRef emptyRecipient)
         {
             // Shutdown guard: the transport is tearing down, so the DaemonMsgCreate this message is
             // waiting on will never be processed, Shutdown()'s drain of the pending buffers may
@@ -1385,7 +1511,7 @@ namespace Akka.Remote.Artery
             // scheduler. Account the message to dead letters immediately instead.
             if (_isShutdown)
             {
-                DeliverBufferedOrdinaryMessage(emptyRecipient, message, senderPath, originUid);
+                DeliverBufferedOrdinaryMessage(emptyRecipient, recipientPath, message, senderPath, originUid);
                 return;
             }
 
@@ -1402,7 +1528,7 @@ namespace Akka.Remote.Artery
                     _log.Warning(
                         "Message for banned (terminated, unresolved) remote deployed recipient [{0}].",
                         recipientPath);
-                    DeliverBufferedOrdinaryMessage(emptyRecipient, message, senderPath, originUid);
+                    DeliverBufferedOrdinaryMessage(emptyRecipient, recipientPath, message, senderPath, originUid);
                     return;
                 }
 
@@ -1456,7 +1582,7 @@ namespace Akka.Remote.Artery
             if (IsUnresolvedRemoteDeployedRecipient(recipient))
                 return false;
 
-            DeliverBufferedOrdinaryMessage(recipient, message, senderPath, originUid);
+            DeliverBufferedOrdinaryMessage(recipient, recipientPath, message, senderPath, originUid);
             return true;
         }
 
@@ -1506,7 +1632,7 @@ namespace Akka.Remote.Artery
                 while (pending.Buffered.Count > 0)
                 {
                     var (message, senderPath, originUid) = pending.Buffered.Dequeue();
-                    DeliverBufferedOrdinaryMessage(recipient, message, senderPath, originUid);
+                    DeliverBufferedOrdinaryMessage(recipient, recipientPath, message, senderPath, originUid);
                 }
 
                 pending.Done = true;

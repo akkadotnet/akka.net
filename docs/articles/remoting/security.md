@@ -655,19 +655,29 @@ See [Programmatic Certificate Validation](#programmatic-certificate-validation-v
 
 ## Untrusted Mode
 
-In addition to TLS, Akka.Remote supports "untrusted mode" which prevents clients from sending system-level messages:
+In addition to TLS, Akka.Remote supports "untrusted mode", which limits what other systems can make this node do. Both the classic DotNetty transport and Artery enforce it on inbound messages:
 
 ```hocon
 akka.remote {
   untrusted-mode = true
 
-  # Whitelist specific actors that can receive remote messages
+  # Actor selections from other systems are delivered only to these paths
   trusted-selection-paths = [
     "/user/api-handler",
     "/user/public-endpoint"
   ]
 }
 ```
+
+With untrusted mode on, a node:
+
+* Refuses remote deployment, so other systems can't create actors on it.
+* Drops messages that implement `IPossiblyHarmful`, such as `PoisonPill` and `Terminated`, and the `Terminate` system message, so other systems can't stop its actors that way.
+* Delivers an actor selection from another system only when the selection's path is in `trusted-selection-paths` and its message isn't `IPossiblyHarmful`. The list doesn't apply to messages sent to an `IActorRef`.
+
+Remote DeathWatch and Akka.Cluster send their heartbeats through actor selections (to `/system/remote-watcher` and `/system/cluster/heartbeatReceiver`), so a node in untrusted mode drops them unless those paths are trusted.
+
+Independent of untrusted mode, a node delivers an inbound message only to an actor on itself, or to a child it deployed onto another node when the message uses this node's path for that child. A message whose recipient path names another node is dropped and logged, never forwarded there.
 
 **When to enable:**
 
