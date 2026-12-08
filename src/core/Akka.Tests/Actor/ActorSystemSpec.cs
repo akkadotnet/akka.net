@@ -29,11 +29,11 @@ namespace Akka.Tests.Actor
 
     public class ActorSystemSpec : AkkaSpec
     {
-        public ActorSystemSpec()
+        public ActorSystemSpec(ITestOutputHelper output)
             : base(@"akka.extensions = [""Akka.Tests.Actor.TestExtension,Akka.Tests""]
-                     slow { 
-                        type = ""Akka.Tests.Actor.SlowDispatcher, Akka.Tests"" 
-                     }")
+                     slow {
+                        type = ""Akka.Tests.Actor.SlowDispatcher, Akka.Tests""
+                     }", output)
         {
         }
 
@@ -227,6 +227,40 @@ namespace Akka.Tests.Actor
 
             await actorSystem.WhenTerminated.AwaitWithTimeout(TimeSpan.FromSeconds(5));
             Assert.True(callbackWasRun);
+        }
+
+        [Fact(DisplayName = "Should_CompleteWhenTerminated_When_EveryTerminationCallbackHasRun")]
+        public async Task Should_CompleteWhenTerminated_When_EveryTerminationCallbackHasRun()
+        {
+            var actorSystem = ActorSystem.Create(Guid.NewGuid().ToString());
+            var firstDone = 0;
+            // callbacks run newest first, so the first one registered is the last one to run
+            actorSystem.RegisterOnTermination(() =>
+            {
+                Thread.Sleep(500);
+                Volatile.Write(ref firstDone, 1);
+            });
+            actorSystem.RegisterOnTermination(() => { });
+
+            await actorSystem.Terminate().WaitAsync(TimeSpan.FromSeconds(10));
+            await actorSystem.WhenTerminated.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Volatile.Read(ref firstDone).ShouldBe(1);
+        }
+
+        [Fact(DisplayName = "Should_RunEarlierCallbacksAndCompleteWhenTerminated_When_ATerminationCallbackThrows")]
+        public async Task Should_RunEarlierCallbacksAndCompleteWhenTerminated_When_ATerminationCallbackThrows()
+        {
+            var actorSystem = ActorSystem.Create(Guid.NewGuid().ToString());
+            var firstRan = 0;
+            actorSystem.RegisterOnTermination(() => Volatile.Write(ref firstRan, 1));
+            actorSystem.RegisterOnTermination(() => throw new InvalidOperationException("callback failure"));
+
+            await actorSystem.Terminate().WaitAsync(TimeSpan.FromSeconds(10));
+            await actorSystem.WhenTerminated.WaitAsync(TimeSpan.FromSeconds(10));
+
+            actorSystem.WhenTerminated.IsCompletedSuccessfully.ShouldBeTrue();
+            Volatile.Read(ref firstRan).ShouldBe(1);
         }
 
         [Fact]

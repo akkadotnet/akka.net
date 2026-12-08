@@ -871,52 +871,70 @@ namespace Akka.Actor.Internal
     /// <summary>
     /// This class represents a callback used to run a task when the actor system is terminating.
     /// </summary>
-    internal class TerminationCallbacks
+    internal sealed class TerminationCallbacks
     {
-        private Task _terminationTask;
-        private readonly AtomicReference<Task> _atomicRef;
+        // Completed after every registered callback has run. Each Add swaps in a new promise and chains
+        // "run the callback, then complete the previous promise" onto it, so when the system terminates the
+        // newest callback runs first and this (the very first) promise completes after the oldest one -
+        // the same structure as the JVM's TerminationCallbacks.
+        private readonly TaskCompletionSource<Done> _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly AtomicReference<TaskCompletionSource<Done>> _ref;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="TerminationCallbacks" /> class.
         /// </summary>
-        /// <param name="upStreamTerminated">The task to run when the actor system is terminating</param>
+        /// <param name="upStreamTerminated">The task that completes when the actor system has terminated</param>
         public TerminationCallbacks(Task upStreamTerminated)
         {
-            _atomicRef = new AtomicReference<Task>(new Task(() => { }));
+            _ref = new AtomicReference<TaskCompletionSource<Done>>(_done);
 
-            upStreamTerminated.ContinueWith(_ =>
-            {
-                _terminationTask = _atomicRef.GetAndSet(null);
-                _terminationTask.Start();
-            });
+            // TaskScheduler.Default: never run termination work on whatever scheduler created the system
+            upStreamTerminated.ContinueWith(_ => _ref.GetAndSet(null).TrySetResult(Done.Instance),
+                CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
         }
 
         /// <summary>
-        /// Adds a continuation to the current task being performed.
+        /// Registers a callback to run once the actor system has terminated. Callbacks run sequentially,
+        /// most recently registered first.
         /// </summary>
-        /// <param name="code">The method to run as part of the continuation</param>
+        /// <param name="code">The callback to run</param>
         /// <exception cref="InvalidOperationException">This exception is thrown if the actor system has been terminated.</exception>
         public void Add(Action code)
         {
-            var previous = _atomicRef.Value;
-
-            if (_atomicRef.Value == null)
-                throw new InvalidOperationException("ActorSystem already terminated.");
-
-            var t = new Task(code);
-
-            if (_atomicRef.CompareAndSet(previous, t))
+            var promise = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
+            while (true)
             {
-                t.ContinueWith(_ => previous.Start());
-                return;
-            }
+                var previous = _ref.Value;
+                if (previous == null)
+                    throw new InvalidOperationException("ActorSystem already terminated.");
 
-            Add(code);
+                if (_ref.CompareAndSet(previous, promise))
+                {
+                    promise.Task.ContinueWith(_ =>
+                    {
+                        try
+                        {
+                            code();
+                        }
+                        catch (Exception ex)
+                        {
+                            // a failing callback must not stop the remaining callbacks or fault WhenTerminated;
+                            // the logging system is already shut down, so report it on stdout
+                            StandardOutWriter.WriteLine($"Termination callback failed: {ex}");
+                        }
+                        finally
+                        {
+                            previous.TrySetResult(Done.Instance);
+                        }
+                    }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+                    return;
+                }
+            }
         }
 
         /// <summary>
-        /// The task that is currently being performed
+        /// A task that completes once the actor system has terminated and every registered callback has run.
         /// </summary>
-        public Task TerminationTask { get { return _atomicRef.Value ?? _terminationTask; } }
+        public Task TerminationTask => _done.Task;
     }
 }
