@@ -1,3 +1,5 @@
+#nullable enable
+
 namespace Akka.Reminders.Tests.Model;
 
 /// <summary>
@@ -16,7 +18,7 @@ public static class Liveness
             "docs: Scheduler tick; Scheduler lag longer than the repeat interval; Meaning of a scheduling error; Storage read failure and automatic recovery",
             DeliveredOnTime),
         ("RetriedOnTime",
-            "A delivery that gets no ack within AckTimeout is sent again after the backoff, and a nacked one at the time the nack reply gave, while attempts and the deadline allow.",
+            "A delivery that gets no ack within AckTimeout is sent again after AckTimeoutRedeliveryDelay, and a nacked one at the time the nack reply gave, while attempts and the deadline allow.",
             "docs: Ack lost or recipient crashes before acking; Negative acknowledgement handler",
             RetriedOnTime),
     ];
@@ -91,12 +93,9 @@ public static class Liveness
             if (!r.Slots.TryGetValue(due, out var slot) || slot.Acknowledgement == AcknowledgementState.AcceptanceUnknown || model.PhaseOf(r, due) != Phase.RetryOverdue)
                 continue;
             var attemptStart = FirstPossibleAttempt(r, due, s);
-            var possibleUnsent = AmbiguousAttempts(h, r.Entity, attemptStart, model.Now);
-            // The application sees fewer attempts when committed sends report failure. Their exact
-            // count is uncertain, so use the largest backoff consistent with the injected faults.
-            // A nack's promised time is already durable and does not get another backoff after a stall.
+            // A nack's promised time is already durable and does not get another delay after a stall.
             var retryAt = slot.RetryAt ?? AfterSlowCalls(h, r.Entity, model.FirstAwake(slot.Deliveries[^1] + s.AckTimeout)) +
-                s.Backoff(slot.Deliveries.Count - 1 + possibleUnsent);
+                s.AckTimeoutRedeliveryDelay;
             var by = h.TroubleOver(r.Entity, model.FirstAwake(retryAt));
             if (by > model.Now || r.Deadline(due) <= by ||
                 LostToTrouble(h, r.Entity, attemptStart, by, s, slot.Deliveries.Count))
