@@ -22,6 +22,10 @@ namespace Akka.Tests.Routing
 {
     public class TailChoppingSpec : AkkaSpec
     {
+        public TailChoppingSpec(ITestOutputHelper output) : base(output)
+        {
+        }
+
         class TailChopTestActor : ReceiveActor
         {
             private readonly TimeSpan _sleepTime;
@@ -161,6 +165,42 @@ namespace Akka.Tests.Routing
             await probe.ExpectMsgAsync("ack", 2.Seconds());
 
             routedActor.Tell(new Broadcast("stop"));
+        }
+
+        private sealed class CompletedRoutee : Routee
+        {
+            private readonly int _id;
+
+            public CompletedRoutee(int id) => _id = id;
+
+            public override Task<object> Ask(object message, TimeSpan? timeout) => Task.FromResult<object>("ok");
+
+            public override string ToString() => $"R{_id}";
+        }
+
+        [Fact(DisplayName = "Should_KeepRouterRouteesIntact_When_TailChoppingSendsRunConcurrently")]
+        public async Task Should_KeepRouterRouteesIntact_When_TailChoppingSendsRunConcurrently()
+        {
+            var routees = new Routee[8];
+            for (var i = 0; i < routees.Length; i++)
+                routees[i] = new CompletedRoutee(i);
+            var expected = routees.ToArray();
+            var router = new Router(new TailChopping(Sys.Scheduler, 5.Seconds(), 5.Seconds()), routees);
+
+            // RoutedActorCell routes on each sender's thread, so Route runs concurrently in practice
+            var senders = new Task[8];
+            for (var t = 0; t < senders.Length; t++)
+            {
+                senders[t] = Task.Factory.StartNew(() =>
+                {
+                    for (var n = 0; n < 5000; n++)
+                        router.Route("hello", ActorRefs.Nobody);
+                }, TaskCreationOptions.LongRunning);
+            }
+            await Task.WhenAll(senders).WaitAsync(30.Seconds());
+
+            router.Routees.Should().Equal(expected,
+                "a send must not reorder, duplicate or drop the router's routees");
         }
     }
 }

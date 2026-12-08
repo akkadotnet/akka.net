@@ -98,7 +98,10 @@ namespace Akka.Routing
         /// <param name="sender">The actor sending the message.</param>
         public override void Send(object message, IActorRef sender)
         {
-            _routees.Shuffle();
+            // _routees is the router's own routee array, shared by every concurrent sender:
+            // shuffle a private copy so the router's routees are never reordered in place
+            var routees = (Routee[])_routees.Clone();
+            routees.Shuffle();
             var routeeIndex = new AtomicCounter(0);
 
             var completion = new TaskCompletionSource<object>();
@@ -107,7 +110,7 @@ namespace Akka.Routing
             completion.Task
                 .ContinueWith(_ => cancelable.Cancel(false));
 
-            if (_routees.Length == 0)
+            if (routees.Length == 0)
             {
                 completion.TrySetResult(NoRoutee);
             }
@@ -116,14 +119,14 @@ namespace Akka.Routing
                 _scheduler.Advanced.ScheduleRepeatedly(TimeSpan.Zero, _interval, async () =>
                 {
                     var currentIndex = routeeIndex.GetAndIncrement();
-                    if (currentIndex >= _routees.Length) 
+                    if (currentIndex >= routees.Length)
                         return;
 
                     try
                     {
 
                         completion.TrySetResult(
-                            await (_routees[currentIndex].Ask(message, _within)).ConfigureAwait(false));
+                            await (routees[currentIndex].Ask(message, _within)).ConfigureAwait(false));
                     }
                     catch (AskTimeoutException)
                     {
