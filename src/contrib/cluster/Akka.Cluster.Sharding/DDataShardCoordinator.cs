@@ -55,6 +55,32 @@ namespace Akka.Cluster.Sharding
             }
         }
 
+        /// <summary>
+        /// The replicator did not answer the <see cref="Akka.DistributedData.Get"/> of the coordinator state, not even with
+        /// a <see cref="GetFailure"/>. See <see cref="ReplicatorResponseTimeout"/>.
+        /// </summary>
+        private sealed class StateReadTimeout
+        {
+            public static readonly StateReadTimeout Instance = new();
+
+            private StateReadTimeout()
+            {
+            }
+        }
+
+        /// <summary>
+        /// The replicator did not answer the <see cref="Akka.DistributedData.Update"/> of the coordinator state, not even with
+        /// an <see cref="UpdateTimeout"/>. See <see cref="ReplicatorResponseTimeout"/>.
+        /// </summary>
+        private sealed class StateUpdateTimeout
+        {
+            public static readonly StateUpdateTimeout Instance = new();
+
+            private StateUpdateTimeout()
+            {
+            }
+        }
+
         internal static Props Props(
             string typeName,
             ClusterShardingSettings settings,
@@ -74,6 +100,8 @@ namespace Akka.Cluster.Sharding
         }
 
         private const string RememberEntitiesTimeoutKey = "RememberEntityTimeout";
+        private const string StateResponseTimeoutKey = "StateResponseTimeout";
+        private static readonly TimeSpan MinReplicatorResponseMargin = TimeSpan.FromSeconds(1);
 
         private readonly ICanTell _replicator;
         private readonly ShardCoordinator _baseImpl;
@@ -170,6 +198,7 @@ namespace Akka.Cluster.Sharding
                 switch (message)
                 {
                     case GetSuccess g when g.Key.Equals(_coordinatorStateKey):
+                        Timers.Cancel(StateResponseTimeoutKey);
                         var existingState = g.Get(_coordinatorStateKey).Value.WithRememberEntities(Settings.RememberEntities);
                         if (VerboseDebug)
                             Log.Debug("{0}: Received initial coordinator state [{1}]", TypeName, existingState);
@@ -196,7 +225,17 @@ namespace Akka.Cluster.Sharding
                         GetCoordinatorState();
                         return true;
 
+                    case StateReadTimeout _:
+                        Log.Warning(
+                            "{0}: The ShardCoordinator got no reply from the replicator to its request for the initial " +
+                            "coordinator state within {1} millis; the request was lost (was the replicator restarted?). Retrying.",
+                            TypeName,
+                            ReplicatorResponseTimeout(_stateReadConsistency.Timeout).TotalMilliseconds);
+                        GetCoordinatorState();
+                        return true;
+
                     case NotFound m when m.Key.Equals(_coordinatorStateKey):
+                        Timers.Cancel(StateResponseTimeoutKey);
                         Log.Debug("{0}: Initial coordinator is empty.", TypeName);
                         // this.state is empty initially
                         OnInitialState(State, rememberedShards);
@@ -335,6 +374,7 @@ namespace Akka.Cluster.Sharding
                 switch (message)
                 {
                     case UpdateSuccess m when m.Key.Equals(_coordinatorStateKey) && m.Request.Equals(evt):
+                        Timers.Cancel(StateResponseTimeoutKey);
                         if (!waitingForRememberShard)
                         {
                             Log.Debug("{0}: The coordinator state was successfully updated with {1}", TypeName, evt);
@@ -364,6 +404,25 @@ namespace Akka.Cluster.Sharding
                             TypeName,
                             _stateWriteConsistency.Timeout.TotalMilliseconds,
                             _terminating ? "terminating" : "retrying",
+                            evt);
+                        if (_terminating)
+                        {
+                            Context.Stop(Self);
+                        }
+                        else
+                        {
+                            // repeat until UpdateSuccess
+                            SendCoordinatorStateUpdate(evt);
+                        }
+                        return true;
+
+                    case StateUpdateTimeout _ when waitingForStateWrite:
+                        Log.Error(
+                            "{0}: The ShardCoordinator got no reply from the replicator to its update of the distributed state " +
+                            "within {1} millis; the request was lost (was the replicator restarted?). {2} event={3}",
+                            TypeName,
+                            ReplicatorResponseTimeout(_stateWriteConsistency.Timeout).TotalMilliseconds,
+                            _terminating ? "Terminating." : "Retrying.",
                             evt);
                         if (_terminating)
                         {
@@ -584,6 +643,25 @@ namespace Akka.Cluster.Sharding
         private void GetCoordinatorState()
         {
             _replicator.Tell(Dsl.Get(_coordinatorStateKey, _stateReadConsistency), Self);
+            Timers.StartSingleTimer(
+                StateResponseTimeoutKey,
+                StateReadTimeout.Instance,
+                ReplicatorResponseTimeout(_stateReadConsistency.Timeout));
+        }
+
+        /// <summary>
+        /// The replicator answers every <see cref="Akka.DistributedData.Get"/> and <see cref="Akka.DistributedData.Update"/> itself, with a
+        /// <see cref="GetFailure"/> or <see cref="UpdateTimeout"/> once the consistency timeout has elapsed, so
+        /// the coordinator normally never needs a timer of its own. A request is lost, though, when the replicator
+        /// stops while it is in flight, or when it is sent to the replicator's path after the replicator stopped
+        /// and before the <see cref="ClusterShardingGuardian"/> recreated it. Without this timer the coordinator
+        /// would then wait (and stash everything) forever. It fires only well after the replicator's own reply
+        /// was due.
+        /// </summary>
+        private static TimeSpan ReplicatorResponseTimeout(TimeSpan consistencyTimeout)
+        {
+            var margin = consistencyTimeout > MinReplicatorResponseMargin ? consistencyTimeout : MinReplicatorResponseMargin;
+            return consistencyTimeout + margin;
         }
 
         private void GetAllRememberedShards()
@@ -607,6 +685,10 @@ namespace Akka.Cluster.Sharding
                 _stateWriteConsistency,
                 evt,
                 reg => reg.WithValue(_selfUniqueAddress, s)), Self);
+            Timers.StartSingleTimer(
+                StateResponseTimeoutKey,
+                StateUpdateTimeout.Instance,
+                ReplicatorResponseTimeout(_stateWriteConsistency.Timeout));
         }
 
         private void RememberShardAllocated(string newShard)
