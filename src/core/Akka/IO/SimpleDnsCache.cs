@@ -7,7 +7,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Akka.Util;
 
 namespace Akka.IO
@@ -36,7 +35,7 @@ namespace Akka.IO
         /// </summary>
         public SimpleDnsCache()
         {
-            _cache = new AtomicReference<Cache>(new Cache(new SortedSet<ExpiryEntry>(new ExpiryEntryComparer()), new Dictionary<string, CacheEntry>(), Clock));
+            _cache = new AtomicReference<Cache>(new Cache(new SortedSet<ExpiryEntry>(ExpiryEntryComparer.Instance), new Dictionary<string, CacheEntry>(), Clock));
             _ticksBase = DateTime.Now.Ticks;
         }
 
@@ -89,7 +88,6 @@ namespace Akka.IO
             private readonly SortedSet<ExpiryEntry> _queue;
             private readonly Dictionary<string, CacheEntry> _cache;
             private readonly Func<long> _clock;
-            private readonly object _queueCleanupLock = new();
 
             public Cache(SortedSet<ExpiryEntry> queue, Dictionary<string, CacheEntry> cache, Func<long> clock)
             {
@@ -114,28 +112,36 @@ namespace Akka.IO
                 cache[answer.Name] = new CacheEntry(answer, until);
 
                 return new Cache(
-                    queue: new SortedSet<ExpiryEntry>(_queue, new ExpiryEntryComparer()) { new(answer.Name, until) },
+                    queue: new SortedSet<ExpiryEntry>(_queue, ExpiryEntryComparer.Instance) { new(answer.Name, until) },
                     cache: cache,
                     clock: _clock); 
             }
 
             public Cache Cleanup()
             {
-                lock (_queueCleanupLock)
-                {
-                    var now = _clock();
-                    while (_queue.Any() && !_queue.First().IsValid(now))
-                    {
-                        var minEntry = _queue.First();
-                        var name = minEntry.Name;
-                        _queue.Remove(minEntry);
+                // copy-on-write: this instance is published and read concurrently through Get, and a lost
+                // CompareAndSet retries Cleanup on another instance, so never mutate this one's collections
+                var now = _clock();
+                if (_queue.Count == 0 || _queue.Min.IsValid(now))
+                    return this; // nothing has expired
 
-                        if (_cache.TryGetValue(name, out var cacheEntry) && !cacheEntry.IsValid(now))
-                            _cache.Remove(name);
+                var queue = new SortedSet<ExpiryEntry>(_queue, ExpiryEntryComparer.Instance);
+                Dictionary<string, CacheEntry> cache = null;
+                while (queue.Count > 0 && !queue.Min.IsValid(now))
+                {
+                    var minEntry = queue.Min;
+                    queue.Remove(minEntry);
+
+                    // the name may have been re-Put since this expiry entry was queued
+                    if (_cache.TryGetValue(minEntry.Name, out var cacheEntry) && !cacheEntry.IsValid(now))
+                    {
+                        cache ??= new Dictionary<string, CacheEntry>(_cache);
+                        cache.Remove(minEntry.Name);
                     }
                 }
-                
-                return new Cache(new SortedSet<ExpiryEntry>(), new Dictionary<string, CacheEntry>(_cache), _clock);
+
+                // keep the unexpired expiry entries, or their names would never be swept out
+                return new Cache(queue, cache ?? _cache, _clock);
             }
         }
 
@@ -175,10 +181,15 @@ namespace Akka.IO
 
         class ExpiryEntryComparer : IComparer<ExpiryEntry>
         {
+            public static readonly ExpiryEntryComparer Instance = new();
+
             /// <inheritdoc/>
             public int Compare(ExpiryEntry x, ExpiryEntry y)
             {
-                return x.Until.CompareTo(y.Until);
+                // tie-break on the name: a SortedSet drops elements that compare equal, so two names
+                // expiring at the same instant would otherwise keep only one of them in the expiry queue
+                var byUntil = x.Until.CompareTo(y.Until);
+                return byUntil != 0 ? byUntil : string.CompareOrdinal(x.Name, y.Name);
             }
         }
     }

@@ -5,6 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.IO;
@@ -83,6 +84,78 @@ namespace Akka.Tests.IO
             cache.Cached("test.local").ShouldBe(cacheEntryOne);
             cache.Put(cacheEntryTwo, ttl);
             cache.Cached("test.local").ShouldBe(cacheEntryTwo);
+        }
+
+        [Fact(DisplayName = "Should_SweepOutEntriesThatExpireLater_When_CleanupRunsMoreThanOnce")]
+        public async Task Should_SweepOutEntriesThatExpireLater_When_CleanupRunsMoreThanOnce()
+        {
+            var localClock = new AtomicReference<long>(0);
+            var cache = new SimpleDnsCacheTestDouble(localClock);
+            var hostEntry = await System.Net.Dns.GetHostEntryAsync("127.0.0.1");
+            var shortLived = Dns.Resolved.Create("short.local", hostEntry.AddressList);
+            var longLived = Dns.Resolved.Create("long.local", hostEntry.AddressList);
+            cache.Put(shortLived, 1000);
+            cache.Put(longLived, 5000);
+
+            // first sweep only expires short.local; long.local must stay queued for a later sweep
+            localClock.Value = 1000;
+            cache.CleanUp();
+            localClock.Value = 0;
+            cache.Cached("short.local").ShouldBe(null);
+            cache.Cached("long.local").ShouldBe(longLived);
+
+            localClock.Value = 5000;
+            cache.CleanUp();
+            // winding the clock back shows whether the entry was swept out or merely reads as expired
+            localClock.Value = 0;
+            cache.Cached("long.local").ShouldBe(null);
+        }
+
+        [Fact(DisplayName = "Should_SweepOutEveryEntry_When_EntriesExpireAtTheSameTime")]
+        public async Task Should_SweepOutEveryEntry_When_EntriesExpireAtTheSameTime()
+        {
+            var localClock = new AtomicReference<long>(0);
+            var cache = new SimpleDnsCacheTestDouble(localClock);
+            var hostEntry = await System.Net.Dns.GetHostEntryAsync("127.0.0.1");
+            var first = Dns.Resolved.Create("first.local", hostEntry.AddressList);
+            var second = Dns.Resolved.Create("second.local", hostEntry.AddressList);
+            cache.Put(first, 5000);
+            cache.Put(second, 5000);
+
+            localClock.Value = 5000;
+            cache.CleanUp();
+            localClock.Value = 0;
+            cache.Cached("first.local").ShouldBe(null);
+            cache.Cached("second.local").ShouldBe(null);
+        }
+
+        [Fact(DisplayName = "Should_KeepServingCachedEntries_When_CleanupRunsConcurrentlyWithLookups")]
+        public async Task Should_KeepServingCachedEntries_When_CleanupRunsConcurrentlyWithLookups()
+        {
+            var localClock = new AtomicReference<long>(0);
+            var cache = new SimpleDnsCacheTestDouble(localClock);
+            var hostEntry = await System.Net.Dns.GetHostEntryAsync("127.0.0.1");
+            var stable = Dns.Resolved.Create("stable.local", hostEntry.AddressList);
+            cache.Put(stable, long.MaxValue / 2);
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            var writer = Task.Run(() =>
+            {
+                // keep putting entries that are already expired and sweeping them out
+                var i = 0;
+                while (!cts.IsCancellationRequested)
+                {
+                    cache.Put(Dns.Resolved.Create($"transient-{i++}.local", hostEntry.AddressList), 0);
+                    cache.CleanUp();
+                }
+            });
+            var reader = Task.Run(() =>
+            {
+                while (!cts.IsCancellationRequested)
+                    cache.Cached("stable.local").ShouldBe(stable);
+            });
+
+            await Task.WhenAll(writer, reader).WaitAsync(TimeSpan.FromSeconds(10));
         }
 
 
