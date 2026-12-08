@@ -293,11 +293,12 @@ namespace Akka.Cluster.Tools.Singleton
 
         private void TrackIdentifyTimeout()
         {
+            // the first tick reports a failure only once the failure period has passed without identifying the singleton
             if(_settings.LogSingletonIdentificationFailure)
                 Timers.StartPeriodicTimer(
                     key: IdentifySingletonTimeOutTick.Instance,
                     msg: IdentifySingletonTimeOutTick.Instance,
-                    initialDelay: TimeSpan.Zero,
+                    initialDelay: _settings.SingletonIdentificationFailurePeriod,
                     interval: _settings.SingletonIdentificationFailurePeriod, 
                     sender: Self);
         }

@@ -155,6 +155,37 @@ namespace Akka.Cluster.Tools.Tests.Singleton
             }
         }
 
+        [Fact(DisplayName = "Should_not_report_identification_timeout_When_failure_period_has_not_elapsed")]
+        public async Task Should_not_report_identification_timeout_When_failure_period_has_not_elapsed()
+        {
+            ActorSys testSystem = null;
+            try
+            {
+                // the node never joins, so the proxy can't identify the singleton
+                testSystem = new ActorSys(
+                    config: """
+                            akka.cluster.singleton-proxy {
+                                log-singleton-identification-failure = true
+                                singleton-identification-failure-period = 2s
+                            }
+                            """,
+                    startSingleton: false,
+                    output: Output);
+
+                // nothing is reported while the failure period hasn't passed since the proxy started
+                await testSystem.IdentifyProbe.ExpectNoMsgAsync(TimeSpan.FromSeconds(1.5));
+
+                var result = await testSystem.IdentifyProbe.ExpectMsgAsync<ClusterSingletonProxy.IdentifySingletonResult>(
+                    TimeSpan.FromSeconds(3));
+                result.Result.Should().Be(ClusterSingletonProxy.IdentifyResult.Timeout);
+            }
+            finally
+            {
+                if (testSystem is not null)
+                    await testSystem.Sys.Terminate();
+            }
+        }
+
         [Fact(DisplayName = "ClusterSingletonProxy should not start singleton identify detection if a singleton reference already found")]
         public async Task ClusterSingletonProxySingletonTimeoutTest2()
         {
@@ -304,11 +335,17 @@ namespace Akka.Cluster.Tools.Tests.Singleton
             public IActorRef Proxy { get; private set; }
 
             /// <summary>
+            /// Receives every <see cref="ClusterSingletonProxy.IdentifySingletonResult"/> published since
+            /// before the proxy was created.
+            /// </summary>
+            public TestProbe IdentifyProbe => _identifyProbe;
+
+            /// <summary>
             /// Waits until this node's proxy has resolved the singleton. Membership alone does not prove
             /// that: a proxy with no singleton reference buffers what it is sent, and with BufferSize 0
             /// it drops it outright, so a send before this point can be lost with no trace.
-            /// The proxy also publishes Timeout results on a timer that starts with no initial delay,
-            /// so fish for the Success rather than reading the first result off the queue.
+            /// The proxy also publishes a Timeout result each failure period until it resolves the
+            /// singleton, so fish for the Success rather than reading the first result off the queue.
             /// </summary>
             public async Task AwaitSingletonIdentifiedAsync(TimeSpan max)
             {
