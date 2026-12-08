@@ -132,5 +132,33 @@ namespace Akka.Persistence.Query.InMemory.Tests
             (await Run(_journal.CurrentEventsByTag("green", NoOffset.Instance))).Should().BeEmpty();
             (await Run(_journal.CurrentAllEvents(NoOffset.Instance))).Should().BeEmpty();
         }
+
+        [Fact(DisplayName = "Should_not_emit_first_event_again_When_CurrentEventsByTag_resumes_from_its_offset")]
+        public async Task Should_not_emit_first_event_again_When_CurrentEventsByTag_resumes_from_its_offset()
+        {
+            var written = await WriteGreenEvents(5);
+            var first = (await _journal.CurrentEventsByTag("green", NoOffset.Instance).Take(1)
+                .RunWith(Sink.Seq<EventEnvelope>(), Sys.Materializer())
+                .WaitAsync(Timeout)).Single();
+            first.Offset.Should().Be(new Sequence(0));
+
+            var resumed = await Run(_journal.CurrentEventsByTag("green", first.Offset));
+
+            resumed.Should().Equal(written.Skip(1));
+        }
+
+        [Fact(DisplayName = "Should_not_emit_first_event_again_When_CurrentAllEvents_resumes_from_its_offset")]
+        public async Task Should_not_emit_first_event_again_When_CurrentAllEvents_resumes_from_its_offset()
+        {
+            var written = await WriteGreenEvents(5);
+            var first = (await _journal.CurrentAllEvents(NoOffset.Instance).Take(1)
+                .RunWith(Sink.Seq<EventEnvelope>(), Sys.Materializer())
+                .WaitAsync(Timeout)).Single();
+            first.Offset.Should().Be(new Sequence(0));
+
+            var resumed = await Run(_journal.CurrentAllEvents(first.Offset));
+
+            resumed.Should().Equal(written.Skip(1));
+        }
     }
 }
