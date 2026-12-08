@@ -5,8 +5,14 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
 using Akka.Actor;
 using Akka.Cluster;
+using FluentAssertions;
 using Xunit;
 
 namespace Akka.DistributedData.Tests
@@ -272,6 +278,113 @@ namespace Akka.DistributedData.Tests
             var c1 = c.Increment(_node3);
             Assert.True(c1.IsAfter(a2));
             Assert.True(c1.IsAfter(b1));
+        }
+
+        // Address order: _addressFirst ("a") < _addressLast ("b"). UniqueAddress.GetHashCode() is the
+        // uid's hash, so an ImmutableDictionary enumerates _addressLast (uid 1) before _addressFirst
+        // (uid 100): hash order disagrees with address order.
+        private readonly UniqueAddress _addressFirst = new(new Address("akka.tcp", "Sys", "a", 2552), 100);
+        private readonly UniqueAddress _addressLast = new(new Address("akka.tcp", "Sys", "b", 2552), 1);
+
+        [Fact(DisplayName = "Should_ReportAfter_When_VectorDominatesDot_And_UidOrderDisagreesWithAddressOrder")]
+        public void Should_ReportAfter_When_VectorDominatesDot_And_UidOrderDisagreesWithAddressOrder()
+        {
+            var vv = VersionVector.Create(ImmutableDictionary<UniqueAddress, long>.Empty
+                .Add(_addressFirst, 5)
+                .Add(_addressLast, 3));
+            var dot = VersionVector.Create(_addressFirst, 5);
+
+            vv.IsAfter(dot).Should().BeTrue("{a:5, b:3} dominates {a:5}");
+            vv.Compare(dot).Should().Be(VersionVector.Ordering.After);
+            dot.IsBefore(vv).Should().BeTrue();
+            dot.Compare(vv).Should().Be(VersionVector.Ordering.Before);
+        }
+
+        [Fact(DisplayName = "Should hash equal single-entry vectors identically across representations")]
+        public void Should_HashEqually_When_SingleAndMultiRepresentTheSameEntry()
+        {
+            var single = new SingleVersionVector(_node1, 7);
+            var multi = new MultiVersionVector(new KeyValuePair<UniqueAddress, long>(_node1, 7));
+            single.Equals(multi).Should().BeTrue();
+            single.GetHashCode().Should().Be(multi.GetHashCode());
+        }
+
+        [Theory(DisplayName = "Should distinguish node addresses with missing host or port")]
+        [InlineData(null, 0, "", 0)]
+        [InlineData("host", null, "host", 0)]
+        public void Should_DistinguishNodes_When_AddressComponentsCompareEqual(
+            string? leftHost, int? leftPort, string? rightHost, int? rightPort)
+        {
+            var left = new UniqueAddress(new Address("akka", "sys", leftHost, leftPort), 1);
+            var right = new UniqueAddress(new Address("akka", "sys", rightHost, rightPort), 1);
+            var a = new SingleVersionVector(left, 1);
+            var b = new SingleVersionVector(right, 1);
+
+            a.Compare(b).Should().Be(VersionVector.Ordering.Concurrent);
+            b.Compare(a).Should().Be(VersionVector.Ordering.Concurrent);
+            var merged = a.Merge(b);
+            merged.Compare(a).Should().Be(VersionVector.Ordering.After);
+            merged.Compare(b).Should().Be(VersionVector.Ordering.After);
+        }
+
+        [Fact(DisplayName = "Should_MatchPointwiseComparison_When_UidOrderDisagreesWithAddressOrder")]
+        public void Should_MatchPointwiseComparison_When_UidOrderDisagreesWithAddressOrder()
+        {
+            // Uids descend while addresses ascend, and two nodes share a uid, so their hashes collide
+            // and an ImmutableDictionary keeps them in insertion order.
+            var nodes = new[]
+            {
+                new UniqueAddress(new Address("akka.tcp", "Sys", "node-a", 2552), 40),
+                new UniqueAddress(new Address("akka.tcp", "Sys", "node-b", 2552), 30),
+                new UniqueAddress(new Address("akka.tcp", "Sys", "node-c", 2552), 7),
+                new UniqueAddress(new Address("akka.tcp", "Sys", "node-d", 2552), 7),
+            };
+
+            // every vector over the nodes with versions 0 (absent), 1 or 2
+            var all = new List<long[]>();
+            for (var i = 0; i < 81; i++)
+            {
+                var versions = new long[nodes.Length];
+                for (int n = 0, rest = i; n < nodes.Length; n++, rest /= 3)
+                    versions[n] = rest % 3;
+                all.Add(versions);
+            }
+
+            foreach (var left in all)
+            {
+                foreach (var right in all)
+                {
+                    var expected = PointwiseOrdering(left, right);
+                    // build the two sides in opposite insertion orders
+                    var leftVector = Create(nodes, left, reverse: false);
+                    var rightVector = Create(nodes, right, reverse: true);
+                    var because = $"comparing [{string.Join(",", left)}] with [{string.Join(",", right)}]";
+                    leftVector.Compare(rightVector).Should().Be(expected, because);
+                    leftVector.Equals(rightVector).Should().Be(expected == VersionVector.Ordering.Same, because);
+                    if (expected == VersionVector.Ordering.Same)
+                        leftVector.GetHashCode().Should().Be(rightVector.GetHashCode(), because);
+                }
+            }
+        }
+
+        private static VersionVector Create(UniqueAddress[] nodes, long[] versions, bool reverse)
+        {
+            var indexes = Enumerable.Range(0, nodes.Length);
+            if (reverse) indexes = indexes.Reverse();
+            var builder = ImmutableDictionary.CreateBuilder<UniqueAddress, long>();
+            foreach (var i in indexes.Where(i => versions[i] > 0))
+                builder.Add(nodes[i], versions[i]);
+            return VersionVector.Create(builder.ToImmutable());
+        }
+
+        private static VersionVector.Ordering PointwiseOrdering(long[] left, long[] right)
+        {
+            var leftHasMore = left.Where((v, i) => v > right[i]).Any();
+            var rightHasMore = right.Where((v, i) => v > left[i]).Any();
+            if (leftHasMore && rightHasMore) return VersionVector.Ordering.Concurrent;
+            if (leftHasMore) return VersionVector.Ordering.After;
+            if (rightHasMore) return VersionVector.Ordering.Before;
+            return VersionVector.Ordering.Same;
         }
     }
 }

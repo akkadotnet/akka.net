@@ -668,6 +668,27 @@ namespace Akka.DistributedData.Tests
             b3.Merge(a3).Merge(c).Elements.Should().BeEmpty();
         }
 
+        [Fact(DisplayName = "Should_NotResurrectRemovedElement_When_MergingFullState_And_UidOrderDisagreesWithAddressOrder")]
+        public void Should_NotResurrectRemovedElement_When_MergingFullState_And_UidOrderDisagreesWithAddressOrder()
+        {
+            // Address order: x ("a") < y ("b"), but UniqueAddress hashes on the uid, so hash order is y, x.
+            var x = new UniqueAddress(new Address("akka.tcp", "Sys", "a", 2552), 100);
+            var y = new UniqueAddress(new Address("akka.tcp", "Sys", "b", 2552), 1);
+
+            // replica 1 still holds "e" added by x
+            var r1 = new ORSet<string>(
+                ImmutableDictionary<string, VersionVector>.Empty.Add("e", VersionVector.Create(x, 5)),
+                VersionVector.Create(x, 5));
+
+            // replica 2 has seen x's add of "e", removed it, and has a later dot from y
+            var r2 = new ORSet<string>(
+                ImmutableDictionary<string, VersionVector>.Empty,
+                VersionVector.Create(ImmutableDictionary<UniqueAddress, long>.Empty.Add(x, 5).Add(y, 3)));
+
+            r2.Merge(r1).Contains("e").Should().BeFalse("r2 removed e after observing its dot");
+            r1.Merge(r2).Contains("e").Should().BeFalse("merge must be commutative; e was removed");
+        }
+
         #endregion
     }
 }

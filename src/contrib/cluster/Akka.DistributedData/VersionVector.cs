@@ -11,7 +11,6 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using Akka.Cluster;
 using Akka.Util.Internal;
 
@@ -50,21 +49,66 @@ namespace Akka.DistributedData
 
         protected static readonly AtomicCounterLong Counter = new(1L);
 
-        /// <summary>
-        /// Marker to signal that we have reached the end of a version vector.
-        /// </summary>
-        private static readonly (UniqueAddress addr, long version) EndMarker = (null, long.MinValue);
-
         public abstract bool IsEmpty { get; }
 
         public abstract int Count { get; }
 
         public abstract IEnumerator<KeyValuePair<UniqueAddress, long>> VersionEnumerator { get; }
 
-        internal abstract IEnumerable<(UniqueAddress addr, long version)> InternalVersions { get; }
+        /// <summary>
+        /// INTERNAL API
+        ///
+        /// The entries of this vector in ascending <see cref="UniqueAddress"/> order. <see cref="Compare(VersionVector)"/>
+        /// walks two vectors side by side and is only correct when both are in this order (JVM Akka keeps its
+        /// versions in a TreeMap for the same reason). <see cref="VersionEnumerator"/> makes no ordering promise.
+        /// </summary>
+        internal abstract SortedEntries SortedVersions { get; }
 
-        internal IEnumerator<(UniqueAddress addr, long version)> InternalVersionEnumerator =>
-            InternalVersions.GetEnumerator();
+        /// <summary>
+        /// INTERNAL API
+        ///
+        /// Allocation-free, index-based view of a vector's entries in ascending <see cref="UniqueAddress"/> order.
+        /// </summary>
+        internal readonly struct SortedEntries
+        {
+            private readonly KeyValuePair<UniqueAddress, long>[] _entries;
+            private readonly UniqueAddress _singleNode;
+            private readonly long _singleVersion;
+
+            public SortedEntries(UniqueAddress node, long version)
+            {
+                _entries = null;
+                _singleNode = node;
+                _singleVersion = version;
+                Count = 1;
+            }
+
+            public SortedEntries(KeyValuePair<UniqueAddress, long>[] sortedEntries)
+            {
+                _entries = sortedEntries;
+                _singleNode = null;
+                _singleVersion = 0L;
+                Count = sortedEntries.Length;
+            }
+
+            public int Count { get; }
+
+            public UniqueAddress NodeAt(int index) => _entries is null ? _singleNode : _entries[index].Key;
+
+            public long VersionAt(int index) => _entries is null ? _singleVersion : _entries[index].Value;
+        }
+
+        // Address.Comparer treats a missing host or port as empty or zero. Version vectors use
+        // address equality for their keys, so distinct nodes must also sort distinctly.
+        internal static int CompareNodes(UniqueAddress left, UniqueAddress right)
+        {
+            var order = left.CompareTo(right);
+            if (order != 0)
+                return order;
+
+            var hostOrder = string.CompareOrdinal(left.Address.Host, right.Address.Host);
+            return hostOrder != 0 ? hostOrder : Nullable.Compare(left.Address.Port, right.Address.Port);
+        }
 
         public static readonly VersionVector Empty = new MultiVersionVector(ImmutableDictionary<UniqueAddress, long>.Empty);
 
@@ -109,10 +153,14 @@ namespace Akka.DistributedData
         public override int GetHashCode()
         {
             var hash = 373;
-            foreach (var (addr, ver) in InternalVersions)
+            var versions = SortedVersions;
+            if (versions.Count == 1)
+                return unchecked((int)(versions.NodeAt(0).GetHashCode() ^ versions.VersionAt(0)));
+
+            for (var i = 0; i < versions.Count; i++)
             {
-                hash = hash * 31 + addr.GetHashCode();
-                hash = hash * 31 + ver.GetHashCode();
+                hash = hash * 31 + versions.NodeAt(i).GetHashCode();
+                hash = hash * 31 + versions.VersionAt(i).GetHashCode();
             }
             return hash;
         }
@@ -174,59 +222,63 @@ namespace Akka.DistributedData
         {
             if (ReferenceEquals(this, other)) return Ordering.Same;
 
-            using var ie1 = InternalVersionEnumerator;
-            using var ie2 = other.InternalVersionEnumerator;
-            return Compare(ie1, ie2, order == Ordering.Concurrent ? Ordering.FullOrder : order);
+            return Compare(SortedVersions, other.SortedVersions, order == Ordering.Concurrent ? Ordering.FullOrder : order);
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static T NextOrElse<T>(IEnumerator<T> enumerator, T defaultValue) =>
-            enumerator.MoveNext() ? enumerator.Current : defaultValue;
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static Ordering Compare(IEnumerator<(UniqueAddress addr, long version)> i1,
-            IEnumerator<(UniqueAddress addr, long version)> i2, Ordering requestedOrder)
+        /// <summary>
+        /// Walks two vectors side by side. Both must be in ascending <see cref="UniqueAddress"/> order,
+        /// otherwise a node present in both vectors is seen as present in only one of them.
+        /// </summary>
+        private static Ordering Compare(in SortedEntries v1, in SortedEntries v2, Ordering requestedOrder)
         {
-            var nt1 = NextOrElse(i1, EndMarker);
-            var nt2 = NextOrElse(i2, EndMarker);
+            var i1 = 0;
+            var i2 = 0;
             var currentOrder = Ordering.Same;
             while (true)
             {
                 if (requestedOrder != Ordering.FullOrder && currentOrder != Ordering.Same && currentOrder != requestedOrder) return currentOrder;
-                else if (Equals(nt1, EndMarker) && Equals(nt2, EndMarker)) return currentOrder;
-                else if (Equals(nt1, EndMarker)) return currentOrder == Ordering.After ? Ordering.Concurrent : Ordering.Before;
-                else if (Equals(nt2, EndMarker)) return currentOrder == Ordering.Before ? Ordering.Concurrent : Ordering.After;
-                else
-                {
-                    var nc = nt1.addr.CompareTo(nt2.addr);
-                    if (nc == 0)
-                    {
-                        if (nt1.version < nt2.version)
-                        {
-                            if (currentOrder == Ordering.After) return Ordering.Concurrent;
-                            currentOrder = Ordering.Before;
-                        }
-                        else if (nt1.version > nt2.version)
-                        {
-                            if (currentOrder == Ordering.Before) return Ordering.Concurrent;
-                            currentOrder = Ordering.After;
-                        }
 
-                        nt1 = NextOrElse(i1, EndMarker);
-                        nt2 = NextOrElse(i2, EndMarker);
-                    }
-                    else if (nc < 0)
-                    {
-                        if (currentOrder == Ordering.Before) return Ordering.Concurrent;
-                        currentOrder = Ordering.After;
-                        nt1 = NextOrElse(i1, EndMarker);
-                    }
-                    else
+                var end1 = i1 == v1.Count;
+                var end2 = i2 == v2.Count;
+                if (end1 && end2) return currentOrder;
+                // v1 is exhausted but v2 is not, so v1 can only be Before
+                if (end1) return currentOrder == Ordering.After ? Ordering.Concurrent : Ordering.Before;
+                // v2 is exhausted but v1 is not, so v1 can only be After
+                if (end2) return currentOrder == Ordering.Before ? Ordering.Concurrent : Ordering.After;
+
+                var nc = CompareNodes(v1.NodeAt(i1), v2.NodeAt(i2));
+                if (nc == 0)
+                {
+                    // both vectors have the node, compare its versions
+                    var t1 = v1.VersionAt(i1);
+                    var t2 = v2.VersionAt(i2);
+                    if (t1 < t2)
                     {
                         if (currentOrder == Ordering.After) return Ordering.Concurrent;
                         currentOrder = Ordering.Before;
-                        nt2 = NextOrElse(i2, EndMarker);
                     }
+                    else if (t1 > t2)
+                    {
+                        if (currentOrder == Ordering.Before) return Ordering.Concurrent;
+                        currentOrder = Ordering.After;
+                    }
+
+                    i1++;
+                    i2++;
+                }
+                else if (nc < 0)
+                {
+                    // the node is only in v1, so v1 can only be After
+                    if (currentOrder == Ordering.Before) return Ordering.Concurrent;
+                    currentOrder = Ordering.After;
+                    i1++;
+                }
+                else
+                {
+                    // the node is only in v2, so v1 can only be Before
+                    if (currentOrder == Ordering.After) return Ordering.Concurrent;
+                    currentOrder = Ordering.Before;
+                    i2++;
                 }
             }
         }
@@ -280,13 +332,7 @@ namespace Akka.DistributedData
         public override int Count => 1;
         public override IEnumerator<KeyValuePair<UniqueAddress, long>> VersionEnumerator => new Enumerator(Node, Version);
 
-        internal override IEnumerable<(UniqueAddress addr, long version)> InternalVersions
-        {
-            get
-            {
-                yield return (Node, Version);
-            }
-        }
+        internal override SortedEntries SortedVersions => new(Node, Version);
 
         public override VersionVector Increment(UniqueAddress node)
         {
@@ -351,6 +397,11 @@ namespace Akka.DistributedData
     {
         internal readonly ImmutableDictionary<UniqueAddress, long> Versions;
 
+        // Versions enumerates in hash order, so the address-ordered view that Compare needs is built
+        // on first use and cached. The instance is immutable, so a racing rebuild yields the same array.
+        [NonSerialized]
+        private volatile KeyValuePair<UniqueAddress, long>[] _sortedVersions;
+
         public MultiVersionVector(params KeyValuePair<UniqueAddress, long>[] nodeVersions)
         {
             Versions = nodeVersions.ToImmutableDictionary();
@@ -370,8 +421,15 @@ namespace Akka.DistributedData
         public override int Count => Versions.Count;
         public override IEnumerator<KeyValuePair<UniqueAddress, long>> VersionEnumerator => Versions.GetEnumerator();
 
-        internal override IEnumerable<(UniqueAddress addr, long version)> InternalVersions =>
-            Versions.Select(x => (x.Key, x.Value));
+        internal override SortedEntries SortedVersions => new(_sortedVersions ??= SortByNode(Versions));
+
+        private static KeyValuePair<UniqueAddress, long>[] SortByNode(ImmutableDictionary<UniqueAddress, long> versions)
+        {
+            var sorted = versions.ToArray();
+            if (sorted.Length > 1)
+                Array.Sort(sorted, static (x, y) => CompareNodes(x.Key, y.Key));
+            return sorted;
+        }
 
         // Construct results through VersionVector.Create so single-entry
         // dictionaries canonicalize to SingleVersionVector. That keeps
@@ -428,6 +486,10 @@ namespace Akka.DistributedData
         
         public override int GetHashCode()
         {
+            // A public MultiVersionVector constructor can also represent a single entry.
+            if (Versions.Count == 1)
+                return base.GetHashCode();
+
             unchecked
             {
                 var seed = 17;
