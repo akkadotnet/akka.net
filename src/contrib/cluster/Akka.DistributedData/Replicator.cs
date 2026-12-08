@@ -342,6 +342,8 @@ namespace Akka.DistributedData
 
         /// <summary>
         /// For pruning timeouts are based on clock that is only increased when all nodes are reachable.
+        /// Both values are in nanoseconds; <see cref="_previousClockTime"/> is read from <see cref="MonotonicClock"/>
+        /// (the counterpart of JVM's System.nanoTime), so the clock can't jump with the wall clock.
         /// </summary>
         private long _previousClockTime;
         private long _allReachableClockTime = 0;
@@ -409,7 +411,7 @@ namespace Akka.DistributedData
             _serializer = Context.System.Serialization.FindSerializerForType(typeof(DataEnvelope));
             _maxPruningDisseminationNanos = _settings.MaxPruningDissemination.Ticks * 100;
 
-            _previousClockTime = DateTime.UtcNow.Ticks * 100;
+            _previousClockTime = MonotonicClock.GetNanos();
 
             _hasDurableKeys = settings.DurableKeys.Count > 0;
             var durableKeysBuilder = ImmutableHashSet.CreateBuilder<string>();
@@ -1411,7 +1413,9 @@ namespace Akka.DistributedData
 
         private void ReceiveClockTick()
         {
-            var now = DateTime.UtcNow.Ticks * TimeSpan.TicksPerMillisecond / 100; // we need ticks per nanosec.
+            // Same monotonic nanosecond source as the constructor, so even the first tick adds only the
+            // time that really elapsed; nodes removed before it are recorded at clock time 0.
+            var now = MonotonicClock.GetNanos();
             if (_unreachable.Count == 0)
                 _allReachableClockTime += (now - _previousClockTime);
             _previousClockTime = now;
