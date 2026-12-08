@@ -2202,7 +2202,7 @@ public sealed partial class AkkaSerializerGenerator
     /// </summary>
     internal sealed class ClosedSetMember : IEquatable<ClosedSetMember>
     {
-        public ClosedSetMember(TypeKey key, string manifest, string methodName, bool isFieldless = false, bool isSealed = false, string sharedInstanceName = "")
+        public ClosedSetMember(TypeKey key, string manifest, string methodName, bool isFieldless = false, bool isSealed = false, string sharedInstanceName = "", bool requiresExactType = false)
         {
             Key = key;
             Manifest = manifest;
@@ -2210,6 +2210,7 @@ public sealed partial class AkkaSerializerGenerator
             IsFieldless = isFieldless;
             IsSealed = isSealed;
             SharedInstanceName = sharedInstanceName;
+            RequiresExactType = requiresExactType;
         }
 
         /// <summary>
@@ -2224,6 +2225,13 @@ public sealed partial class AkkaSerializerGenerator
 
         /// <summary>Static <c>Instance</c> member the read returns instead of constructing; empty when none. See <see cref="ConstructionPlan.SharedInstanceName"/>.</summary>
         public string SharedInstanceName { get; }
+
+        /// <summary>
+        /// Whether top-level dispatch must match this member's exact runtime type rather than a type
+        /// pattern, which also matches subclasses: true for a concrete, unsealed class the generator
+        /// writes itself (see <see cref="RequiresExactTypeCheck"/>). Only set for top-level dispatch members.
+        /// </summary>
+        public bool RequiresExactType { get; }
 
         public TypeKey Key { get; }
 
@@ -2246,7 +2254,8 @@ public sealed partial class AkkaSerializerGenerator
                 && string.Equals(MethodName, other.MethodName, StringComparison.Ordinal)
                 && IsFieldless == other.IsFieldless
                 && IsSealed == other.IsSealed
-                && string.Equals(SharedInstanceName, other.SharedInstanceName, StringComparison.Ordinal);
+                && string.Equals(SharedInstanceName, other.SharedInstanceName, StringComparison.Ordinal)
+                && RequiresExactType == other.RequiresExactType;
         }
 
         public override bool Equals(object? obj) => Equals(obj as ClosedSetMember);
@@ -2260,6 +2269,7 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, IsFieldless);
             hash = ValueEquality.Combine(hash, IsSealed);
             hash = ValueEquality.Combine(hash, SharedInstanceName);
+            hash = ValueEquality.Combine(hash, RequiresExactType);
             return hash;
         }
     }

@@ -848,6 +848,8 @@ public sealed partial class AkkaSerializerGenerator
             GenerateSizeHint(w, resolved.TopLevelMessages);
             GenerateCountingBufferWriter(w);
             GenerateFieldlessHelpers(w, resolved.TopLevelMessages);
+            if (resolved.ReachableMessages.Any(RequiresExactTypeCheck))
+                GenerateUnknownSubclassHelper(w);
 
             // The union plan was already resolved to (signature -> helper name) once, in
             // ResolveSerializer; this dictionary is just that view, rebuilt here for the per-field
@@ -900,11 +902,25 @@ public sealed partial class AkkaSerializerGenerator
                 GetMessageMethodName(message),
                 isFieldless,
                 message.IsSealed,
-                isFieldless ? message.ConstructionPlan.SharedInstanceName : string.Empty));
+                isFieldless ? message.ConstructionPlan.SharedInstanceName : string.Empty,
+                RequiresExactTypeCheck(message)));
         }
 
         return new ClosedSet(builder.ToImmutable());
     }
+
+    /// <summary>
+    /// Whether a value declared as <paramref name="message"/>'s type can be an instance of a subclass
+    /// the generated code would write as <paramref name="message"/> itself, losing the subclass's type
+    /// and its own fields: a concrete, unsealed class whose bytes the generator writes. A sealed class or
+    /// a struct has no subclasses; an abstract class is never the exact runtime type; a formatter-backed
+    /// type's formatter owns its bytes, subclasses included. For such a type, top-level dispatch matches
+    /// the exact runtime type (as union dispatch does) and the generated write rejects any other runtime type.
+    /// </summary>
+    private static bool RequiresExactTypeCheck(MessageInfo message)
+        => !message.IsSealed && !message.IsAbstract && !message.IsValueType && !message.IsGenericDefinition && message.BackingFormatter is null;
+
+    private const string UnknownSubclassHelperName = "AkkaGeneratedUnknownSubclass";
 
     private static ImmutableArray<FormatterInfo> CollectUsedFormatters(ImmutableArray<MessageInfo> reachableMessages)
     {
@@ -1035,7 +1051,20 @@ public sealed partial class AkkaSerializerGenerator
             using (w.ExpressionBlock())
             {
                 foreach (var message in messages.Members)
-                    w.Type(TypeName.Global(message.TypeFullName)).Raw(" => ").StringLiteral(message.Manifest).Line(",");
+                {
+                    var type = TypeName.Global(message.TypeFullName);
+                    if (!message.RequiresExactType)
+                    {
+                        w.Type(type).Raw(" => ").StringLiteral(message.Manifest).Line(",");
+                        continue;
+                    }
+
+                    // A subclass this serializer does not know matches the type pattern too; it gets no
+                    // manifest of its own, so it must not get its base's either.
+                    w.Type(type).Raw(" when obj.GetType() == typeof(").Type(type).Raw(") => ").StringLiteral(message.Manifest).Line(",");
+                    w.Type(type).Raw(" => throw ").Raw(UnknownSubclassHelperName).Raw("(obj, typeof(").Type(type).Line(")),");
+                }
+
                 w.Raw("_ => throw new global::System.ArgumentException(").Raw(BuildUnsupportedTypeExceptionMessage(generatingAssemblyName)).Line(", nameof(obj))");
             }
         }
@@ -1295,6 +1324,25 @@ public sealed partial class AkkaSerializerGenerator
         w.BlankLine();
     }
 
+    // Builds the exception for a value whose runtime type is a subclass of a type the serializer writes, but
+    // not itself known to the serializer. A cold path, so the throw sites stay one call.
+    private static void GenerateUnknownSubclassHelper(CodeWriter w)
+    {
+        w.Raw("private static global::System.Runtime.Serialization.SerializationException ").Raw(UnknownSubclassHelperName)
+            .Line("(object value, global::System.Type declaredType)");
+        using (w.Block())
+        {
+            w.Line("return new global::System.Runtime.Serialization.SerializationException(");
+            using (w.Indented())
+            {
+                w.Line("$\"Cannot serialize [{value.GetType()}] as [{declaredType}]: it is a subclass this serializer was not generated for, \" +");
+                w.Line("$\"and writing it as [{declaredType}] would drop its own type and fields.\");");
+            }
+        }
+
+        w.BlankLine();
+    }
+
     // The value a fieldless message reads back as: its shared Instance member when it has one,
     // otherwise a new instance (the same construction GenerateReadMessageConstruction emits).
     private static void WriteFieldlessValue(CodeWriter w, ClosedSetMember message)
@@ -1483,7 +1531,15 @@ public sealed partial class AkkaSerializerGenerator
             using (w.ExpressionBlock())
             {
                 foreach (var message in messages.Members)
-                    w.Type(TypeName.Global(message.TypeFullName)).Raw(" message => SizeOf").Identifier(message.MethodName).Line("(message),");
+                {
+                    var type = TypeName.Global(message.TypeFullName);
+                    w.Type(type).Raw(" message ");
+                    // An unknown subclass has no size: its write throws (see RequiresExactTypeCheck).
+                    if (message.RequiresExactType)
+                        w.Raw("when message.GetType() == typeof(").Type(type).Raw(") ");
+                    w.Raw("=> SizeOf").Identifier(message.MethodName).Line("(message),");
+                }
+
                 w.Line("_ => global::Akka.Serialization.SerializerV2.UnknownSize");
             }
         }
@@ -1847,6 +1903,16 @@ public sealed partial class AkkaSerializerGenerator
                     w.Line("throw new global::System.Runtime.Serialization.SerializationException(\"Cannot serialize a default union as a top-level message.\");");
                 w.Raw("Write").Identifier(unionHelpers[BuildUnionSignature(message.Fields[0])]).Line("(ref writer, message);");
                 return;
+            }
+            if (RequiresExactTypeCheck(message))
+            {
+                // A marked subclass has its own top-level dispatch arm, and union dispatch matches exact types,
+                // so only a subclass the generator never saw gets here: a nested value's subclass, or a top-level
+                // message's subclass declared in an assembly this serializer cannot see.
+                var type = TypeName.Global(message.FullyQualifiedName);
+                w.Raw("if (message.GetType() != typeof(").Type(type).Line("))");
+                using (w.Indented())
+                    w.Raw("throw ").Raw(UnknownSubclassHelperName).Raw("(message, typeof(").Type(type).Line("));");
             }
             using (DepthGuard(w, guardsDepth))
             {

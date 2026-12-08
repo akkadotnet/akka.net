@@ -278,7 +278,8 @@ public sealed partial class AkkaSerializerGenerator
     /// still an error here: with no [AkkaSerializable] on the definition, none of its closed
     /// constructions could ever be registered with [AkkaSerializerIncludes&lt;T&gt;] in the first place.
     /// A type this flags is invisible to the generated Manifest/Serialize/Deserialize switches
-    /// today and only fails at runtime, the first time it is sent.
+    /// and throws at runtime, the first time it is sent; a subclass of a marked message is
+    /// rejected too rather than written as its base (see <see cref="RequiresExactTypeCheck"/>).
     /// As of S5, the whole-compilation scan that used to run HERE, per serializer, now runs exactly
     /// once per compilation change for every serializer's protocol at once, inside
     /// <see cref="ComputeCompilationFacts"/> (see <see cref="ComputeLocalImplementorFacts"/>).

@@ -302,7 +302,7 @@ public sealed partial class AkkaSerializerGenerator
     private static readonly DiagnosticDescriptor ProtocolMessageNotSerializable = new(
         "AKKASG029",
         "Protocol message type is not [AkkaSerializable]",
-        "Type '{0}' implements protocol '{1}' of serializer '{2}' but is not [AkkaSerializable]; it is invisible to the generated Manifest/Serialize/Deserialize switches and fails only at runtime, when it is first sent",
+        "Type '{0}' implements protocol '{1}' of serializer '{2}' but is not [AkkaSerializable], so the generated serializer has no Manifest/Serialize/Deserialize entry for it and sending it throws at runtime, even when it derives from an [AkkaSerializable] message",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);

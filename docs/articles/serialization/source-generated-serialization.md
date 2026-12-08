@@ -582,7 +582,9 @@ Some types are never unions:
   when a class in this compilation derives from a concrete nested value class, the build fails
   (**AKKASG052**). Seal the class, or make the base abstract and remove its `[AkkaSerializable]`
   so the property becomes a union of its subclasses. The same check covers a concrete class used as
-  a collection element, dictionary key, or dictionary value; there, sealing is the only fix.
+  a collection element, dictionary key, or dictionary value; there, sealing is the only fix. A
+  subclass from an assembly this compilation can't see gets no build error, so its write throws a
+  `SerializationException` instead (see [Exact-Runtime-Type Dispatch](#exact-runtime-type-dispatch)).
 * `object` is always an [envelope payload](#envelope-payloads).
 * Framework types (the `System` namespace, such as `Stream` or `IComparable`, and Akka.NET's own
   core types, such as `ActorPath`) and collection
@@ -641,6 +643,12 @@ includes a subtype of a member that the generator never saw, such as a type load
 generator never silently widens the value to the base type and loses state. On read, an
 unrecognized manifest inside the union frame throws a `SerializationException` naming it. The
 caller decides what to do with either failure. The generator never guesses.
+
+Top-level messages and [nested values](#nested-akkaserializable-value-objects) follow the same rule
+when their class isn't sealed. A marked subclass of a top-level message is dispatched as itself. A
+subclass the generator didn't see, such as one declared in an assembly that references the
+serializer's, or one without `[AkkaSerializable]`, fails with a `SerializationException` when it is
+written. It is never written as its base class.
 
 ### Hierarchies Across Assemblies
 
@@ -1603,7 +1611,7 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG026 | Error | No matching constructor | No constructor covers every required `[AkkaField]` property or field, so the type can't be reconstructed. |
 | AKKASG027 | Warning | Constructor parameter not covered by [AkkaField] | A defaulted constructor parameter has no matching `[AkkaField]` property or field and silently resets on every deserialize. |
 | AKKASG028 | Error | [AkkaField] must be on an accessible instance property or field | The member is static, a constant, private or protected, has no accessible getter, or is the backing field of an auto-property (`[field: AkkaField]`). |
-| AKKASG029 | Error | Protocol message type is not [AkkaSerializable] | A type implements the serializer's protocol but isn't `[AkkaSerializable]`, so it's invisible to the generated dispatch. |
+| AKKASG029 | Error | Protocol message type is not [AkkaSerializable] | A type implements the serializer's protocol but isn't `[AkkaSerializable]`, so it's invisible to the generated dispatch and sending it throws. This includes a subclass of an `[AkkaSerializable]` message: it is not written as its base. Only this compilation and its references are checked; a subclass declared downstream fails when it is sent (see [Exact-Runtime-Type Dispatch](#exact-runtime-type-dispatch)). |
 | AKKASG031 | Error | Protocol interface bound by multiple serializers | Two `[AkkaSerializer]` classes bind the same protocol interface. Extended across assemblies: also fires when a local serializer's protocol is bound by a serializer declared in a referenced assembly. See [Serializer Placement](#serializer-placement). |
 | AKKASG032 | Error | Serializer class shape is invalid | The `[AkkaSerializer]` class isn't `partial`, is generic, or doesn't derive from `AkkaSerializer`. |
 | AKKASG033 | Error | Protocol type must be an interface | The `TProtocol` type argument to `[AkkaSerializer<TProtocol>]` isn't an interface. |
