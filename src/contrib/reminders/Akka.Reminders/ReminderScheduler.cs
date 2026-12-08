@@ -262,6 +262,22 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
         }
     }
 
+    /// <summary>
+    /// The termination message the cluster singleton manager sends at handover, in place of
+    /// <see cref="PoisonPill"/>. Acks that reached the mailbox before it are buffered, but the
+    /// <see cref="FlushBufferedAcks"/> message for them is queued behind it. The scheduler writes them
+    /// and then stops, so their senders get a reply and the next scheduler does not send those
+    /// occurrences again. Each storage write is bounded by <see cref="ReminderSettings.StorageTimeout"/>.
+    /// </summary>
+    internal sealed class FlushAcksAndStop : INoSerializationVerificationNeeded
+    {
+        public static readonly FlushAcksAndStop Instance = new();
+
+        private FlushAcksAndStop()
+        {
+        }
+    }
+
     private sealed class BufferedAckWrite
     {
         public BufferedAckWrite(ReminderAcknowledgement acknowledgement, IActorRef replyTo)
@@ -499,7 +515,8 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     /// buffered senders — the occurrence stays AwaitingAck and will be retried
     /// after the ack timeout fires.
     /// </summary>
-    private async Task FlushBufferedAcksAsync()
+    /// <param name="refreshAckTimeoutSchedule">False when the scheduler is about to stop and needs no timer.</param>
+    private async Task FlushBufferedAcksAsync(bool refreshAckTimeoutSchedule = true)
     {
         var shouldRefreshAckTimeoutSchedule = false;
 
@@ -559,7 +576,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                     replyTo.Tell(response, ActorRefs.NoSender);
 
                 if (result.Success)
-                    shouldRefreshAckTimeoutSchedule = true;
+                    shouldRefreshAckTimeoutSchedule = refreshAckTimeoutSchedule;
             }
         }
 
@@ -605,6 +622,10 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                 // TODO: fail after we've tried to load the reminder overview too many times
                 _log.Info("Retrying storage initialization...");
                 _ = LoadReminderOverview();
+                break;
+            case FlushAcksAndStop:
+                // Nothing is buffered before initialization, and stashing this would hold up the handover.
+                Context.Stop(Self);
                 break;
             default:
                 // Stash messages that arrive during initialization so they can be processed once ready
@@ -933,7 +954,31 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                 if (_bufferedAcknowledgements.Count == 0)
                     break;
 
-                RunTask(FlushBufferedAcksAsync);
+                RunTask(() => FlushBufferedAcksAsync());
+                break;
+            }
+            case FlushAcksAndStop:
+            {
+                // Handover: write the acks buffered so far (their flush message is queued behind this one),
+                // then stop. Messages still behind this one go to dead letters, as with PoisonPill.
+                RunTask(async () =>
+                {
+                    if (_bufferedAcknowledgements.Count > 0)
+                    {
+                        _log.Info("Writing [{0}] buffered acknowledgement(s) before stopping", _bufferedAcknowledgements.Count);
+                        try
+                        {
+                            _ackFlushScheduled = false;
+                            await FlushBufferedAcksAsync(refreshAckTimeoutSchedule: false);
+                        }
+                        catch (Exception ex)
+                        {
+                            _log.Warning(ex, "Failed to write buffered acknowledgements before stopping; the occurrences stay AwaitingAck");
+                        }
+                    }
+
+                    Context.Stop(Self);
+                });
                 break;
             }
             // Fired by a deadline-driven one-shot timer (not periodic). Scans storage

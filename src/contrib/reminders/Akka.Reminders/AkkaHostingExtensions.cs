@@ -78,10 +78,11 @@ public static class AkkaHostingExtensions
                     singletonSettings = singletonSettings.WithRole(setup.Role);
                 }
 
-                // Create and start the singleton manager as a /system actor
+                // Create and start the singleton manager as a /system actor. At handover the scheduler
+                // writes the acks it has buffered before it stops; a PoisonPill would drop them.
                 var singletonProps = ClusterSingletonManager.Props(
                     singletonProps: Props.Create(() => new ReminderScheduler(setup.Settings, resolver, storage, system.Scheduler)),
-                    terminationMessage: PoisonPill.Instance,
+                    terminationMessage: ReminderScheduler.FlushAcksAndStop.Instance,
                     settings: singletonSettings);
 
                 extendedSystem.SystemActorOf(singletonProps, "reminder-scheduler");

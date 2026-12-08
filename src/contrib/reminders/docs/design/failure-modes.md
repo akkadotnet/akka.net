@@ -231,6 +231,10 @@ Delivery-state writes now happen **before** user messages are sent.
 ### Scheduler restart / singleton handoff
 
 - Awaiting-ack state is stored in the database, not only in memory.
+- At handover the singleton manager sends the scheduler a termination message that writes the acks it
+  has buffered before it stops (each write bounded by `StorageTimeout`), instead of a `PoisonPill` that
+  would drop them. Messages that arrive after the termination message still go to dead letters; an ack
+  among them times out at the client, and the next scheduler retries that occurrence after its ack deadline.
 - On startup, the scheduler loads the next ack deadline from storage as part of `InitResult` and schedules the timeout check before processing any messages.
 - A deadline that passed during downtime uses the same retry delay, measured from when the scheduler handles the timeout.
 - Late acks remain safe because they are matched by `DueTimeUtc`.
