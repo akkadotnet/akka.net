@@ -15,6 +15,7 @@ parameters:
   # Extra environment variables injected into the test-execution step, e.g.
   # AKKA_MNTR_TRANSPORT: artery to re-point the suite at the Artery transport
   # (see src/core/Akka.Remote.TestKit/MultiNodeSpec.cs).
+  # AKKA_MNTR_SERIALIZATION_V2: "on" enables Serialization V2 by default for the suite.
   env: {}
 
 jobs:
