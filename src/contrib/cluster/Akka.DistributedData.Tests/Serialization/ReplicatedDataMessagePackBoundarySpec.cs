@@ -106,6 +106,22 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
             RoundTrip(multi.ResetDelta().AddItem(node, order, new Receipt(43)).Delta, "Ko");
 
             var count = new OrderCount(3);
+            var countSet = ORSet<OrderCount>.Empty.Add(node, count);
+            AssertWitness(RoundTrip(countSet, "C"), "order-count-v1", "C");
+            RoundTrip(countSet.Delta!, "Ca");
+            RoundTrip(GSet<OrderCount>.Empty.Add(count), "B");
+            RoundTrip(new LWWRegister<OrderCount>(node, count, 17), "E");
+
+            var countDictionary = LWWDictionary<string, OrderCount>.Empty.SetItem(node, "first", count);
+            RoundTrip(countDictionary, "I");
+            RoundTrip(countDictionary.Delta!, "Ig");
+
+            var countMulti = ORMultiValueDictionary<string, OrderCount>.EmptyWithValueDeltas.AddItem(node, "first", count);
+            RoundTrip(countMulti, "K");
+            RoundTrip(countMulti.Delta!, "Ko");
+            RoundTrip(countMulti.ResetDelta().AddItem(node, "first", new OrderCount(4)).Delta!, "Ko");
+            RoundTrip(ORDictionary<OrderCount, OrderCount>.Empty.SetItem(node, count, count), "H");
+
             var customMap = ORDictionary<Guid, OrderCount>.Empty.SetItem(node, Guid.Empty, count);
             var customMapValue = ReadField(RoundTrip(customMap, "H"), 3);
             AssertWitness(ref customMapValue, "order-count-v1");
