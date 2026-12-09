@@ -105,8 +105,10 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
             RoundTrip(multi.Delta, "Ko");
             RoundTrip(multi.ResetDelta().AddItem(node, order, new Receipt(43)).Delta, "Ko");
 
-            var customMap = ORDictionary<Guid, OrderCount>.Empty.SetItem(node, Guid.Empty, new OrderCount(3));
-            RoundTrip(customMap, "H");
+            var count = new OrderCount(3);
+            var customMap = ORDictionary<Guid, OrderCount>.Empty.SetItem(node, Guid.Empty, count);
+            var customMapValue = ReadField(RoundTrip(customMap, "H"), 3);
+            AssertWitness(ref customMapValue, "order-count-v1");
             RoundTrip(customMap.Delta!, "Ha");
             RoundTrip(new ORDictionaryKey<Guid, OrderCount>("custom"), "h");
             RoundTrip(ORDictionary<string, OrderState>.Empty.SetItem(node, "state", new OpenOrders(2)), "H");
@@ -411,10 +413,10 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
         }
     }
 
-    [Theory(DisplayName = "Should_RejectUnownedElementTypes_When_WritingEvenEmptySetsOrKeys")]
+    [Theory(DisplayName = "Should_RejectUnownedTypes_When_WritingSetsKeysOrDictionaries")]
     [InlineData(true)]
     [InlineData(false)]
-    public void Should_RejectUnownedElementTypes_When_WritingEvenEmptySetsOrKeys(bool dynamicLoading)
+    public void Should_RejectUnownedTypes_When_WritingSetsKeysOrDictionaries(bool dynamicLoading)
     {
         var hadSwitch = AppContext.TryGetSwitch(DynamicLoading, out var previous);
         try
@@ -427,6 +429,14 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
                 Assert.Throws<SerializationException>(() => codec.Serialize(value, writer));
                 Assert.Equal(0, writer.WrittenCount);
             }
+
+            var node = Cluster.Cluster.Get(Sys).SelfUniqueAddress;
+            var map = ORDictionary<string, UnregisteredCount>.Empty.SetItem(node, "count", new UnregisteredCount(3));
+            var mapWriter = new ArrayBufferWriter<byte>();
+            var error = Assert.Throws<SerializationException>(() => codec.Serialize(map, mapWriter));
+            Assert.Contains("Unsupported CRDT dictionary value type", error.Message);
+            Assert.Contains("A custom CRDT requires an unambiguous generated V2 serializer.", error.Message);
+            Assert.Equal(0, mapWriter.WrittenCount);
         }
         finally
         {
@@ -538,7 +548,7 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
 
         bytes = InflateIfNeeded(bytes);
         var text = Encoding.UTF8.GetString(bytes);
-        foreach (var type in new[] { typeof(Order), typeof(Receipt), typeof(ORSet<Order>) })
+        foreach (var type in new[] { typeof(Order), typeof(Receipt), typeof(OrderCount), typeof(ORSet<Order>) })
             Assert.DoesNotContain(type.FullName!, text, StringComparison.Ordinal);
         return bytes;
     }
@@ -612,5 +622,12 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
             """).WithFallback(DistributedData.DefaultConfig()).WithFallback(AkkaSpecConfig);
         return ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(config),
             SerializationSetup.Create(system => ImmutableHashSet.Create(OrdersSerializer.CreateSerializerDetails(system))));
+    }
+
+    private sealed record UnregisteredCount(int Count) : IReplicatedData<UnregisteredCount>
+    {
+        public UnregisteredCount Merge(UnregisteredCount other) => new(Math.Max(Count, other.Count));
+
+        IReplicatedData IReplicatedData.Merge(IReplicatedData other) => Merge((UnregisteredCount)other);
     }
 }
