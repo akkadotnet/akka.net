@@ -463,6 +463,18 @@ public sealed partial class AkkaSerializerGenerator
             allMessages = allMessages.Where(message => allMessagesByType.ContainsKey(message.Key)).ToImmutableArray();
         }
 
+        ImmutableDictionary<TypeKey, MessageInfo>.Builder? withEmbeddedSchemas = null;
+        foreach (var message in allMessagesByType.Values)
+        {
+            foreach (var schema in EnumerateEmbeddedSchemas(message))
+            {
+                withEmbeddedSchemas ??= allMessagesByType.ToBuilder();
+                if (!withEmbeddedSchemas.ContainsKey(schema.Key))
+                    withEmbeddedSchemas.Add(schema.Key, schema);
+            }
+        }
+        allMessagesByType = withEmbeddedSchemas?.ToImmutable() ?? allMessagesByType;
+
         // Case schemas participate in ordinary field validation, resolution and emission.
         // Only their owning union is a top-level dispatch candidate.
         allMessagesByType = allMessagesByType.AddRange(allMessagesByType.Values
@@ -624,7 +636,7 @@ public sealed partial class AkkaSerializerGenerator
                 if (FindFormatter(field.Mapping, message.Formatters, formattersByTarget) != null)
                     return true;
 
-                if (IsCollectionKind(field.Mapping.Kind) && CollectionNeedsResolution(field.Mapping, message.Formatters, formattersByTarget))
+                if (CollectionNeedsResolution(field.Mapping, message.Formatters, formattersByTarget))
                     return true;
             }
 
@@ -669,7 +681,7 @@ public sealed partial class AkkaSerializerGenerator
                     var isProtocol = protocolTypeFullName.Length > 0 && string.Equals(closedSetKey, protocolTypeFullName, StringComparison.Ordinal);
                     resolvedFields.Add(closedSetKey.Length == 0 ? field : field.WithUnion(GetClosedSetMembers(closedSetKey), isDiscovered: !isProtocol));
                 }
-                else if (IsCollectionKind(field.Mapping.Kind) && CollectionNeedsResolution(field.Mapping, message.Formatters, formattersByTarget))
+                else if (CollectionNeedsResolution(field.Mapping, message.Formatters, formattersByTarget))
                 {
                     // A formatter serves a collection's element, dictionary key, and dictionary value
                     // exactly as it serves a field: the position changes where the formatter is called,
@@ -730,7 +742,7 @@ public sealed partial class AkkaSerializerGenerator
             if (child.Kind == FieldKind.Union && child.UnionMembers.IsEmpty)
                 return true;
 
-            if (IsCollectionKind(child.Kind) && CollectionNeedsResolution(child, messageFormatters, serializerFormatters))
+            if (CollectionNeedsResolution(child, messageFormatters, serializerFormatters))
                 return true;
         }
 
@@ -773,7 +785,7 @@ public sealed partial class AkkaSerializerGenerator
                 var isProtocol = protocolTypeFullName.Length > 0 && string.Equals(closedSetKey, protocolTypeFullName, StringComparison.Ordinal);
                 resolved.Add(closedSetKey.Length == 0 ? child : child.WithUnion(getClosedSetMembers(closedSetKey), isDiscovered: !isProtocol));
             }
-            else if (IsCollectionKind(child.Kind))
+            else if (!child.TypeArguments.IsEmpty)
             {
                 resolved.Add(ResolveCollectionPositions(child, messageFormatters, serializerFormatters, protocolTypeFullName, getClosedSetMembers));
             }
@@ -931,7 +943,7 @@ public sealed partial class AkkaSerializerGenerator
                 if (field.Mapping.Kind == FieldKind.Formatted && field.Formatter is { } formatter && seen.Add((formatter.TargetTypeKey, formatter.FormatterTypeKey)))
                     used.Add(formatter);
 
-                if (IsCollectionKind(field.Mapping.Kind))
+                if (!field.Mapping.TypeArguments.IsEmpty)
                     CollectCollectionFormatters(field.Mapping, seen, used);
             }
         }
@@ -952,7 +964,7 @@ public sealed partial class AkkaSerializerGenerator
         {
             if (child.Kind == FieldKind.Formatted && child.Formatter is { } formatter && seen.Add((formatter.TargetTypeKey, formatter.FormatterTypeKey)))
                 used.Add(formatter);
-            else if (IsCollectionKind(child.Kind))
+            else if (!child.TypeArguments.IsEmpty)
                 CollectCollectionFormatters(child, seen, used);
         }
     }
@@ -982,7 +994,8 @@ public sealed partial class AkkaSerializerGenerator
     /// </summary>
     private static void GenerateRegistration(CodeWriter w, SerializerInfo serializer)
     {
-        w.Line("public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system)");
+        var partialModifier = serializer.DetailsDeclaration == SerializerDetailsDeclaration.Partial ? "partial " : string.Empty;
+        w.Line($"public static {partialModifier}global::Akka.Serialization.SerializerDetails {CreateSerializerDetailsMethodName}(global::Akka.Actor.ExtendedActorSystem system)");
         using (w.Block())
         {
             w.Raw("return global::Akka.Serialization.SerializerDetails.Create(").StringLiteral(serializer.Name).Line(",");
@@ -1751,6 +1764,13 @@ public sealed partial class AkkaSerializerGenerator
             return;
         }
 
+        if (IsFixedShape(field.Mapping.Kind))
+        {
+            var mapping = field.Mapping.AsCollectionElement(field.TypeFullName, field.IsNullable);
+            EmitSizeFixedShape(w, unionHelpers, mapping, value, Local.GeneratorOwned("size"), alloc);
+            return;
+        }
+
         if (IsCollectionKind(field.Mapping.Kind))
         {
             var fieldSize = alloc.Next("size");
@@ -1806,6 +1826,17 @@ public sealed partial class AkkaSerializerGenerator
     {
         var inner = field.AsOptionInner();
         var innerValue = value.Member("Value");
+        if (IsFixedShape(inner.Mapping.Kind))
+        {
+            w.Raw("if (!").Value(value.Member("HasValue")).Line(")");
+            using (w.Indented())
+                w.Line("size += SizeOfNil();");
+            w.Line("else");
+            using (w.Block())
+                EmitSizeFixedShape(w, unionHelpers, inner.Mapping, innerValue, Local.GeneratorOwned("size"), alloc);
+            return;
+        }
+
         if (IsCollectionKind(inner.Mapping.Kind))
         {
             var fieldSize = alloc.Next("size");
@@ -2496,7 +2527,8 @@ public sealed partial class AkkaSerializerGenerator
     /// </summary>
     private static void EmitRejectNull(CodeWriter w, MessageInfo message, FieldInfo field, ValueExpr value)
     {
-        if (!field.RejectsNull || field.Mapping.Kind == FieldKind.Formatted || field.Formatter is not null)
+        if (!field.RejectsNull || field.Mapping.Kind is FieldKind.Formatted or FieldKind.FSharpOption or FieldKind.FSharpUnit
+            || field.Formatter is not null)
             return;
 
         w.Raw("if (").Value(value).Line(" is null)");
@@ -2529,7 +2561,7 @@ public sealed partial class AkkaSerializerGenerator
             return;
         }
 
-        if (IsNullableValueField(field))
+        if (IsNullableValueField(field) && !IsFixedShape(field.Mapping.Kind))
         {
             w.Raw("if (").Value(value).Line(" is null)");
             using (w.Indented())
@@ -2545,6 +2577,12 @@ public sealed partial class AkkaSerializerGenerator
 
     private static void GenerateWriteFieldValue(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, FieldInfo field, ValueExpr value, NameAlloc alloc)
     {
+        if (IsFixedShape(field.Mapping.Kind))
+        {
+            EmitWriteFixedShape(w, unionHelpers, field.Mapping.AsCollectionElement(field.TypeFullName, field.IsNullable), value, alloc);
+            return;
+        }
+
         if (IsCollectionKind(field.Mapping.Kind))
         {
             EmitWriteCollectionBody(w, unionHelpers, field.Mapping, value, alloc);
@@ -2691,7 +2729,7 @@ public sealed partial class AkkaSerializerGenerator
             return;
         }
 
-        if (IsNullableValueField(field))
+        if (IsNullableValueField(field) && !IsFixedShape(field.Mapping.Kind))
         {
             w.Line("if (reader.TryReadNil())");
             using (w.Indented())
@@ -2729,6 +2767,12 @@ public sealed partial class AkkaSerializerGenerator
 
     private static void GenerateReadFieldValue(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, FieldInfo field, Local target, NameAlloc alloc)
     {
+        if (IsFixedShape(field.Mapping.Kind))
+        {
+            EmitReadFixedShape(w, unionHelpers, field.Mapping.AsCollectionElement(field.TypeFullName, field.IsNullable), target, alloc);
+            return;
+        }
+
         if (IsCollectionKind(field.Mapping.Kind))
         {
             EmitReadCollectionBody(w, unionHelpers, field.Mapping, target, alloc);
@@ -2907,6 +2951,9 @@ public sealed partial class AkkaSerializerGenerator
         if (IsCollectionKind(mapping.Kind))
             return true;
 
+        if (IsFixedShape(mapping.Kind))
+            return !mapping.IsValueType;
+
         return mapping.Kind switch
         {
             FieldKind.String or FieldKind.ByteArray or FieldKind.ActorRef or FieldKind.EnvelopePayload => true,
@@ -3065,6 +3112,12 @@ public sealed partial class AkkaSerializerGenerator
 
     private static void EmitWriteElement(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, TypeMapping mapping, ValueExpr value, NameAlloc alloc)
     {
+        if (IsFixedShape(mapping.Kind))
+        {
+            EmitWriteFixedShape(w, unionHelpers, mapping, value, alloc);
+            return;
+        }
+
         if (IsCollectionKind(mapping.Kind))
         {
             // A nullable ImmutableArray<T>? element is a Nullable<ImmutableArray<T>>: peel the wrapper
@@ -3435,6 +3488,12 @@ public sealed partial class AkkaSerializerGenerator
             w.Raw("?");
         w.Raw(" ").Local(resultVar).Line(";");
 
+        if (IsFixedShape(mapping.Kind))
+        {
+            EmitReadFixedShape(w, unionHelpers, mapping, resultVar, alloc);
+            return;
+        }
+
         if (IsCollectionKind(mapping.Kind))
         {
             EmitReadCollectionBody(w, unionHelpers, mapping, resultVar, alloc);
@@ -3443,9 +3502,10 @@ public sealed partial class AkkaSerializerGenerator
 
         if (mapping.Kind == FieldKind.Object)
         {
+            var bridge = mapping.EmbeddedSchema != null && mapping.NeedsNullabilityBridge ? "!" : "";
             if (mapping.IsValueType && !mapping.IsNullable)
             {
-                w.Local(resultVar).Raw(" = Read").Identifier(GetObjectMethodName(mapping)).Line("(ref reader);");
+                w.Local(resultVar).Raw(" = Read").Identifier(GetObjectMethodName(mapping)).Raw("(ref reader)").Raw(bridge).Line(";");
                 return;
             }
 
@@ -3454,7 +3514,7 @@ public sealed partial class AkkaSerializerGenerator
                 w.Local(resultVar).Line(" = null;");
             w.Line("else");
             using (w.Indented())
-                w.Local(resultVar).Raw(" = Read").Identifier(GetObjectMethodName(mapping)).Line("(ref reader);");
+                w.Local(resultVar).Raw(" = Read").Identifier(GetObjectMethodName(mapping)).Raw("(ref reader)").Raw(bridge).Line(";");
             return;
         }
 
@@ -3633,6 +3693,12 @@ public sealed partial class AkkaSerializerGenerator
 
     private static void EmitSizeElement(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, TypeMapping mapping, ValueExpr value, Local sizeVar, NameAlloc alloc)
     {
+        if (IsFixedShape(mapping.Kind))
+        {
+            EmitSizeFixedShape(w, unionHelpers, mapping, value, sizeVar, alloc);
+            return;
+        }
+
         if (IsCollectionKind(mapping.Kind))
         {
             var innerSize = alloc.Next("size");
@@ -3846,6 +3912,9 @@ public sealed partial class AkkaSerializerGenerator
 
         if (IsCollectionKind(field.Mapping.Kind))
             return true;
+
+        if (IsFixedShape(field.Mapping.Kind))
+            return !field.Mapping.IsValueType;
 
         if (field.Mapping.Kind == FieldKind.Formatted)
             return field.Formatter is { IsTargetValueType: false };

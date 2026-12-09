@@ -77,10 +77,39 @@ type Collections =
       [<AkkaField(3)>] Members: Set<int> }
     interface IProtocol
 
+type IOutcomePayload = interface end
+
+[<AkkaSerializable(Manifest = "outcome-payload")>]
+type OutcomePayload =
+    { [<AkkaField(1)>] Count: int }
+    interface IOutcomePayload
+
 [<AkkaSerializable(Manifest = "core-values")>]
 type CoreValues =
-    | CoreValues of maybe: int option * maybeValue: int voption * outcome: Result<int, string> * doneValue: unit
+    | Maybe of string option
+    | MaybeValue of int voption
+    | Outcomes of Result<int option, string> list
+    | Done of unit
+    | Pair of (int * string)
+    | StructPair of struct (int * string)
+    | LongTuple of (int * int * int * int * int * int * int * int)
+    | TupleOutcome of Result<struct (int * string), string>
+    | InterfaceOutcome of Result<IOutcomePayload, string>
+    interface IProtocol
 
+type WideEnum = Wide = 0UL
+
+[<AkkaSerializable(Manifest = "invalid-option")>]
+type InvalidOption = { [<AkkaField(1)>] Value: WideEnum option }
+
+[<AkkaSerializable(Manifest = "invalid-value-option")>]
+type InvalidValueOption = { [<AkkaField(1)>] Value: WideEnum voption }
+
+[<AkkaSerializable(Manifest = "invalid-result")>]
+type InvalidResult = { [<AkkaField(1)>] Value: Result<int, WideEnum> }
+
+[<AkkaSerializable(Manifest = "invalid-tuple")>]
+type InvalidTuple = { [<AkkaField(1)>] Value: int * WideEnum }
 
 [<AkkaSerializable(Manifest = "protocol-envelope")>]
 type ProtocolEnvelope =
