@@ -6,6 +6,7 @@
 //-----------------------------------------------------------------------
 
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
@@ -19,6 +20,7 @@ using Akka.Util.Internal;
 using FluentAssertions;
 using Xunit;
 
+#nullable enable
 namespace Akka.Tests.Actor.Scheduler
 {
     /// <summary>
@@ -26,6 +28,42 @@ namespace Akka.Tests.Actor.Scheduler
     /// </summary>
     public class SchedulerShutdownSpec
     {
+        private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(10);
+        private static readonly Config SchedulerConfig = ConfigurationFactory.Default();
+
+        private sealed class TickFailureLogger : LoggingAdapterBase
+        {
+            public readonly TaskCompletionSource<Exception> Failure =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public TickFailureLogger() : base(DefaultLogMessageFormatter.Instance) { }
+
+            public override bool IsDebugEnabled => false;
+            public override bool IsErrorEnabled => true;
+            public override bool IsInfoEnabled => false;
+            public override bool IsWarningEnabled => false;
+
+            protected override void NotifyLog(LogLevel logLevel, object message, Exception? cause)
+            {
+                if (cause is not null)
+                    Failure.TrySetResult(cause);
+            }
+        }
+
+        private sealed class ThrowOnSecondCancellationCheck(IActionScheduler scheduler, Exception failure)
+            : Cancelable(scheduler), ICancelable
+        {
+            private int _checks;
+
+            // The first check is during transfer. The second is inside the bucket.
+            bool ICancelable.IsCancellationRequested => Interlocked.Increment(ref _checks) switch
+            {
+                1 => false,
+                2 => throw failure,
+                _ => true
+            };
+        }
+
         /// <summary>
         /// Runs on the calling thread. Mostly used for testing shutdown behavior.
         /// </summary>
@@ -86,7 +124,7 @@ namespace Akka.Tests.Actor.Scheduler
         [Fact]
         public async Task ActorSystem_must_terminate_scheduler_on_shutdown()
         {
-            ActorSystem sys = null;
+            ActorSystem? sys = null;
             try
             {
                 sys = ActorSystem.Create("SchedulerShutdownSys1", Config);
@@ -97,14 +135,15 @@ namespace Akka.Tests.Actor.Scheduler
             }
             finally
             {
-                await sys?.Terminate().AwaitWithTimeout(TimeSpan.FromSeconds(5));
+                if (sys is not null)
+                    await sys.Terminate().AwaitWithTimeout(TimeSpan.FromSeconds(5));
             }
         }
 
         [Fact]
         public async Task ActorSystem_must_terminate_scheduler_with_queued_work_on_shutdown()
         {
-            ActorSystem sys = null;
+            ActorSystem? sys = null;
             try
             {
                 var i = 0;
@@ -122,7 +161,8 @@ namespace Akka.Tests.Actor.Scheduler
             }
             finally
             {
-                sys?.Terminate().AwaitWithTimeout(TimeSpan.FromSeconds(5));
+                if (sys is not null)
+                    await sys.Terminate().AwaitWithTimeout(TimeSpan.FromSeconds(5));
             }
         }
 
@@ -177,6 +217,70 @@ namespace Akka.Tests.Actor.Scheduler
             await Assert.ThrowsAsync<SchedulerException>(() =>
                 Task.Run(() => ((IActionScheduler)unusedScheduler).ScheduleOnce(TimeSpan.Zero, () => { }))
                     .WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+
+        [Fact(DisplayName = nameof(Should_RejectLaterWork_When_TickBookkeepingFails))]
+        public async Task Should_RejectLaterWork_When_TickBookkeepingFails()
+        {
+            var logger = new TickFailureLogger();
+            using var scheduler = new HashedWheelTimerScheduler(SchedulerConfig, logger);
+            var actions = (IActionScheduler)scheduler;
+            var failure = new InvalidOperationException("Injected cancellation bookkeeping failure.");
+            using var cancelable = new ThrowOnSecondCancellationCheck(actions, failure);
+            var leftoverRuns = 0;
+            actions.ScheduleOnce(TimeSpan.FromDays(1), () => leftoverRuns++);
+            actions.ScheduleOnce(TimeSpan.Zero, () => { }, cancelable);
+
+            Assert.Same(failure, await logger.Failure.Task.WithTimeout(TestTimeout));
+            Assert.Throws<SchedulerException>(() => actions.ScheduleOnce(TimeSpan.Zero, () => { }));
+            scheduler.Dispose();
+            Assert.Equal(1, leftoverRuns);
+        }
+
+        [Fact(DisplayName = nameof(Should_RejectEnqueue_When_ShutdownFinishesAfterStart))]
+        public void Should_RejectEnqueue_When_ShutdownFinishesAfterStart()
+        {
+            using var scheduler = new HashedWheelTimerScheduler(SchedulerConfig, NoLogger.Instance);
+            scheduler.BeforeEnqueue = scheduler.Dispose;
+
+            var runs = 0;
+            Assert.Throws<SchedulerException>(() =>
+                ((IActionScheduler)scheduler).ScheduleOnce(TimeSpan.FromDays(1), () => runs++));
+            Assert.Equal(0, runs);
+        }
+
+        [Fact(DisplayName = nameof(Should_RunEachLeftoverOnce_When_DisposeCallsOverlap))]
+        public async Task Should_RunEachLeftoverOnce_When_DisposeCallsOverlap()
+        {
+            using var scheduler = new HashedWheelTimerScheduler(SchedulerConfig, NoLogger.Instance);
+            using var resumeDrain = new ManualResetEventSlim();
+            var drainStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var runs = new int[16];
+            for (var i = 0; i < runs.Length; i++)
+            {
+                var index = i;
+                ((IActionScheduler)scheduler).ScheduleOnce(TimeSpan.FromDays(1), () =>
+                {
+                    Interlocked.Increment(ref runs[index]);
+                    if (drainStarted.TrySetResult(true))
+                        resumeDrain.Wait(TestTimeout);
+                });
+            }
+
+            var firstDispose = Task.Run(scheduler.Dispose);
+            try
+            {
+                Assert.True(await drainStarted.Task.AwaitWithTimeout(TestTimeout));
+                var calls = Enumerable.Range(0, 16).Select(_ => Task.Run(scheduler.Dispose));
+                Assert.True(await Task.WhenAll(calls).AwaitWithTimeout(TestTimeout));
+            }
+            finally
+            {
+                resumeDrain.Set();
+                Assert.True(await firstDispose.AwaitWithTimeout(TestTimeout));
+            }
+
+            Assert.All(runs, count => Assert.Equal(1, count));
         }
     }
 }
