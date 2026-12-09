@@ -1202,6 +1202,10 @@ public sealed partial class AkkaSerializerGenerator
 
     private static string RenderAnnotated(ITypeSymbol type, bool annotate)
     {
+        if (type is INamedTypeSymbol { IsTupleType: true } tuple)
+            return "global::System.ValueTuple<"
+                + string.Join(", ", (tuple.TupleUnderlyingType ?? tuple).TypeArguments.Select(argument => RenderAnnotated(argument, annotate: true))) + ">";
+
         var suffix = annotate && type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated ? "?" : string.Empty;
         switch (type)
         {
@@ -2135,6 +2139,9 @@ public sealed partial class AkkaSerializerGenerator
         if (mapping.Kind != FieldKind.Unsupported)
             return mapping;
 
+        if (type is INamedTypeSymbol named && TryMapBuiltInType(named, knownTypes) is { } builtIn)
+            return builtIn;
+
         if (TryMapCollection(type, knownTypes, out var collectionMapping))
             return collectionMapping;
 
@@ -2580,6 +2587,7 @@ public sealed partial class AkkaSerializerGenerator
         private KnownTypes(Compilation compilation)
         {
             CompilationAssembly = compilation.Assembly;
+            ObjectAssembly = compilation.GetSpecialType(SpecialType.System_Object).ContainingAssembly;
             FieldAttribute = compilation.GetTypeByMetadataName(FieldAttributeFullName);
             SerializableAttribute = compilation.GetTypeByMetadataName(SerializableAttributeFullName);
             SerializerAttribute = compilation.GetTypeByMetadataName(SerializerAttributeFullName);
@@ -2618,6 +2626,7 @@ public sealed partial class AkkaSerializerGenerator
         /// does not affect incremental caching.
         /// </summary>
         public IAssemblySymbol CompilationAssembly { get; }
+        public IAssemblySymbol ObjectAssembly { get; }
 
         public INamedTypeSymbol? FieldAttribute { get; }
         public INamedTypeSymbol? SerializableAttribute { get; }

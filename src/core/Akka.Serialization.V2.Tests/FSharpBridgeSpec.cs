@@ -16,6 +16,7 @@ using Akka.Serialization.V2.FSharp.TestTypes;
 using Akka.Serialization.V2.Tests.Harness;
 using Akka.TestKit;
 using Microsoft.FSharp.Collections;
+using Microsoft.FSharp.Core;
 using Xunit;
 using ProtocolEvent = Akka.Serialization.V2.FSharp.TestTypes.Event;
 
@@ -47,6 +48,19 @@ public sealed class FSharpBridgeSpec : AkkaSpec
             SetModule.OfSeq(new[] { 3, 1, 3 })) },
         { "empty F# collections", new Collections(FSharpList<ProtocolEvent>.Empty,
             MapModule.Empty<string, FSharpList<ProtocolEvent>>(), SetModule.Empty<int>()) },
+        { "result list with options", CoreValues.NewOutcomes(ListModule.OfSeq(new[]
+        {
+            FSharpResult<FSharpOption<int>, string>.NewOk(FSharpOption<int>.Some(3)),
+            FSharpResult<FSharpOption<int>, string>.NewOk(null!),
+            FSharpResult<FSharpOption<int>, string>.NewError("missing")
+        })) },
+        { "F# struct tuple", CoreValues.NewStructPair((7, "x")) },
+        { "F# reference tuple with Rest", CoreValues.NewLongTuple(Tuple.Create(1, 2, 3, 4, 5, 6, 7, 8)) },
+        { "struct tuple in Result", CoreValues.NewTupleOutcome(FSharpResult<(int, string), string>.NewOk((5, "x"))) },
+        { "referenced interface in Result", CoreValues.NewInterfaceOutcome(
+            FSharpResult<IOutcomePayload, string>.NewOk(new OutcomePayload(5))) },
+        { "C# named tuple with Rest", new CSharpTuple((1, 2, 3, 4, 5, 6, 7, null)) },
+        { "C# nullable tuple", new CSharpTuple(null) },
     };
 
     [Theory(DisplayName = "Should_RoundTrip_When_ProtocolIsDeclaredInFSharp")]
@@ -58,6 +72,31 @@ public sealed class FSharpBridgeSpec : AkkaSpec
         var bytes = serializer.ToBinary(value);
         Assert.Equal(bytes.Length, serializer.SizeHint(value));
         Assert.Equal(value, serializer.FromBinary(bytes, serializer.Manifest(value)));
+    }
+
+    public static TheoryData<string, object, string> CoreWireValues => new()
+    {
+        { "None", CoreValues.NewMaybe(null!), "8201A54D61796265028101C0" },
+        { "Some", CoreValues.NewMaybe(FSharpOption<string>.Some("Ada")), "8201A54D6179626502810191A3416461" },
+        { "Some null", CoreValues.NewMaybe(FSharpOption<string>.Some(null!)), "8201A54D6179626502810191C0" },
+        { "unit", CoreValues.NewDone(null!), "8201A4446F6E65028101C0" },
+        { "tuple", CoreValues.NewPair(Tuple.Create(7, "x")), "8201A4506169720281019207A178" },
+        { "ValueNone", CoreValues.NewMaybeValue(FSharpValueOption<int>.ValueNone), "8201AA4D6179626556616C75650281018201A956616C75654E6F6E650280" },
+        { "ValueSome", CoreValues.NewMaybeValue(FSharpValueOption<int>.NewValueSome(42)), "8201AA4D6179626556616C75650281018201A956616C7565536F6D650281012A" },
+        { "Error", CoreValues.NewOutcomes(ListModule.OfSeq(new[] { FSharpResult<FSharpOption<int>, string>.NewError("x") })),
+            "8201A84F7574636F6D6573028101918201A54572726F72028101A178" },
+    };
+
+    [Theory(DisplayName = "Should_MatchGoldenBytes_When_WritingBuiltInShapes")]
+    [MemberData(nameof(CoreWireValues))]
+    public void Should_MatchGoldenBytes_When_WritingBuiltInShapes(string shape, object value, string hex)
+    {
+        _ = shape;
+        var serializer = Assert.IsType<FSharpBridgeSerializer>(Sys.Serialization.FindSerializerFor(value));
+        var expected = Convert.FromHexString(hex);
+        Assert.Equal(expected.Length, serializer.SizeHint(value));
+        Assert.Equal(expected, serializer.ToBinary(value));
+        Assert.Equal(value, serializer.FromBinary(expected, serializer.Manifest(value)));
     }
 
     [Fact(DisplayName = "Should_RejectUnknownCaseName_When_ReadingFSharpUnion")]
@@ -87,26 +126,20 @@ public sealed class FSharpBridgeSpec : AkkaSpec
         Assert.Equal(reordered, reorderedSerializer.FromBinary(golden, "versioned"));
     }
 
-    [Theory(DisplayName = "Should_ExplainUnsupportedRepresentation_When_UnionCannotUsePublicCaseFactories")]
-    [InlineData(nameof(Opaque), "F# union cases must have a public representation")]
-    [InlineData(nameof(NullUnion), "Unions compiled with UseNullAsTrueValue are unsupported")]
-    public void Should_ExplainUnsupportedRepresentation_When_UnionCannotUsePublicCaseFactories(string type, string reason)
+    [Theory(DisplayName = "Should_ReportDiagnostic_When_FSharpSchemaIsUnsupported")]
+    [InlineData(nameof(Opaque), "AKKASG026", "F# union cases must have a public representation")]
+    [InlineData(nameof(NullUnion), "AKKASG026", "Unions compiled with UseNullAsTrueValue are unsupported")]
+    [InlineData(nameof(InvalidOption), "AKKASG014", nameof(WideEnum))]
+    [InlineData(nameof(InvalidValueOption), "AKKASG014", nameof(WideEnum))]
+    [InlineData(nameof(InvalidResult), "AKKASG014", nameof(WideEnum))]
+    [InlineData(nameof(InvalidTuple), "AKKASG014", nameof(WideEnum))]
+    public void Should_ReportDiagnostic_When_FSharpSchemaIsUnsupported(string type, string id, string reason)
     {
         var result = RunDiagnostic(type);
 
-        var diagnostic = Assert.Single(result.GeneratorDiagnostics, d => d.Id == "AKKASG026");
-        Assert.Contains(type, diagnostic.GetMessage());
+        var diagnostic = Assert.Single(result.GeneratorDiagnostics);
+        Assert.Equal(id, diagnostic.Id);
         Assert.Contains(reason, diagnostic.GetMessage());
-    }
-
-    [Fact(DisplayName = "Should_IdentifyFieldsNeedingFormatters_When_FSharpCoreValuesHaveNoNativeCodec")]
-    public void Should_IdentifyFieldsNeedingFormatters_When_FSharpCoreValuesHaveNoNativeCodec()
-    {
-        var result = RunDiagnostic(nameof(CoreValues));
-        Assert.Contains(result.GeneratorDiagnostics, d => d.Id == "AKKASG003" && d.GetMessage().Contains("FSharpOption"));
-        Assert.Contains(result.GeneratorDiagnostics, d => d.Id == "AKKASG003" && d.GetMessage().Contains("FSharpValueOption"));
-        Assert.Contains(result.GeneratorDiagnostics, d => d.Id == "AKKASG003" && d.GetMessage().Contains("FSharpResult"));
-        Assert.Contains(result.GeneratorDiagnostics, d => d.Id == "AKKASG007" && d.GetMessage().Contains("Unit"));
     }
 
     private static GeneratorRunResult RunDiagnostic(string type) =>
@@ -126,6 +159,10 @@ public sealed class FSharpBridgeSpec : AkkaSpec
             }
             """);
 }
+
+[AkkaSerializable(Manifest = "csharp-tuple")]
+public sealed record CSharpTuple([property: AkkaField(1)]
+    (int First, int Second, int Third, int Fourth, int Fifth, int Sixth, int Seventh, string? Eighth)? Value) : IProtocol;
 
 [AkkaSerializer<IProtocol>("fsharp-bridge", 130103)]
 public sealed partial class FSharpBridgeSerializer : AkkaSerializer

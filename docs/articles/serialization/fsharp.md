@@ -31,7 +31,10 @@ open Akka.Serialization.V2
 type IProtocol = interface end
 
 [<AkkaSerializable>]
-type Reading = { [<AkkaField(1)>] Celsius: int }
+type Reading =
+    { [<AkkaField(1)>] Celsius: int option
+      [<AkkaField(2)>] Check: Result<int, string>
+      [<AkkaField(3)>] Coordinates: int * int }
 
 [<AkkaSerializable(Manifest = "sensor-event")>]
 type SensorEvent =
@@ -98,19 +101,24 @@ factory or static case property.
 * Reordering cases is safe because the wire format stores the case name. Readers need to know
   about a new case before writers start sending it.
 * Case fields are numbered from 1 in declaration order. Keep each position and its type stable.
-  To assign explicit field numbers to an evolving payload, use an annotated record as the case's
-  payload.
+  F# supports `AkkaField` on record fields. Put a numbered record like `Reading` in the case
+  payload when the field numbers must be independent of declaration order.
 
 ## FSharp.Core Types
 
-* `list<'T>` and `Set<'T>` use MessagePack arrays. `Map<'Key, 'Value>` uses a MessagePack map.
-  Their elements, keys, and values follow the V2 field rules.
-* `option`, `voption`, `Result`, and `unit` require a formatter for each concrete CLR type you
-  use. For example, register a formatter for `FSharpOption<int>` on the C# bridge.
-  An `option` formatter should preserve the distinction between `None` and `Some null` when the
-  payload can be null.
-* F# reference and struct tuples also require a formatter. A numbered record is another way to
-  represent a group of values.
+The bridge generates codecs for these field types using the FSharp.Core reference from the F#
+project. Type arguments follow the usual V2 rules and can nest, as in
+`Result<int option, string> list`.
+
+* `list<'T>` and `Set<'T>` use MessagePack arrays. `Map<'Key, 'Value>` uses a map.
+* `None` writes `nil`. `Some value` writes a one-element array, so `Some null` writes
+  `[nil]`.
+* `voption` and `Result` use the union map `{1: case name, 2: payload map}`. A single case
+  field uses key `1` and a fieldless case has an empty payload map.
+* `unit` writes `nil` and reads as the F# unit value.
+* Reference and struct tuples use positional arrays. For more than seven positions, the eighth
+  entry contains the remaining positions in a nested array. Keep tuple arity, order, and types
+  stable.
 
 See [Hand-Written Formatters](source-generated-serialization.md#hand-written-formatters) for
 formatter registration and wire requirements.

@@ -8,6 +8,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -23,6 +24,9 @@ public sealed partial class AkkaSerializerGenerator
     private const int FSharpUnionCase = 8;
     private const int FSharpNonPublicRepresentation = 32;
 
+    private static readonly SymbolDisplayFormat FSharpUnionTypeFormat = SymbolDisplayFormat.FullyQualifiedFormat
+        .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.ExpandValueTuple);
+
     private static bool IsFSharpUnion(INamedTypeSymbol type)
         => (GetFSharpMappingFlags(type) & FSharpKindMask) == FSharpSumType;
 
@@ -37,6 +41,94 @@ public sealed partial class AkkaSerializerGenerator
             && type.ContainingAssembly.Name == "FSharp.Core"
             && type.ContainingNamespace.ToDisplayString() == "Microsoft.FSharp.Core"
             && attribute.ConstructorArguments.Length > 0;
+
+    private static TypeMapping? TryMapBuiltInType(INamedTypeSymbol type, KnownTypes knownTypes)
+    {
+        var definition = type.OriginalDefinition;
+        if (definition.ContainingAssembly.Name == "FSharp.Core"
+            && definition.ContainingNamespace.ToDisplayString() == "Microsoft.FSharp.Core")
+        {
+            switch (definition.MetadataName)
+            {
+                case "Unit":
+                    return new TypeMapping(FieldKind.FSharpUnit);
+                case "FSharpOption`1":
+                    return new TypeMapping(FieldKind.FSharpOption,
+                        declaredTypeName: GetAnnotatedTypeName(type),
+                        typeArguments: ImmutableArray.Create(MapCollectionElement(type.TypeArguments[0], knownTypes)));
+                case "FSharpValueOption`1":
+                case "FSharpResult`2":
+                    // These have the same Tag, compiled case factories and field mappings as
+                    // user-defined struct unions. Only registration is implicit.
+                    var identity = TypeKey.FromSymbol(type, includeDisplayName: false);
+                    var key = new TypeKey(identity.MetadataName, identity.TypeArguments, type.ToDisplayString(FSharpUnionTypeFormat));
+                    var schema = ExtractFSharpUnion(type, key, string.Empty, knownTypes,
+                        string.Empty, ImmutableArray<FormatterInfo>.Empty);
+                    return new TypeMapping(FieldKind.Object, key, isValueType: true,
+                        isGenericConstruction: true, embeddedSchema: schema);
+            }
+        }
+
+        var tuple = type.TupleUnderlyingType ?? type;
+        if (IsSystemTuple(tuple, knownTypes))
+        {
+            // The CLR constructors require the eighth argument to be a tuple of the same family.
+            if (tuple.Arity == 8 && (tuple.TypeArguments[7] is not INamedTypeSymbol rest
+                || rest.Name != tuple.Name || !IsSystemTuple(rest, knownTypes)))
+                return new TypeMapping(FieldKind.Unsupported);
+
+            return new TypeMapping(FieldKind.Tuple, isValueType: tuple.IsValueType,
+                declaredTypeName: GetAnnotatedTypeName(tuple),
+                typeArguments: tuple.TypeArguments.Select(argument => MapCollectionElement(argument, knownTypes)).ToImmutableArray());
+        }
+
+        return null;
+    }
+
+    private static bool IsSystemTuple(INamedTypeSymbol type, KnownTypes knownTypes)
+        => type.Name is "Tuple" or "ValueTuple"
+            && SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, knownTypes.ObjectAssembly)
+            && type.ContainingNamespace.ToDisplayString() == "System";
+
+    private static IEnumerable<MessageInfo> EnumerateEmbeddedSchemas(MessageInfo message)
+    {
+        foreach (var unionCase in message.FSharpCases)
+            foreach (var schema in EnumerateEmbeddedSchemas(unionCase))
+                yield return schema;
+
+        foreach (var field in message.Fields)
+            foreach (var schema in EnumerateEmbeddedSchemas(field.Mapping))
+                yield return schema;
+    }
+
+    private static IEnumerable<MessageInfo> EnumerateEmbeddedSchemas(TypeMapping mapping)
+    {
+        if (mapping.EmbeddedSchema is { } embedded)
+        {
+            yield return embedded;
+            foreach (var nested in EnumerateEmbeddedSchemas(embedded))
+                yield return nested;
+        }
+
+        foreach (var argument in mapping.TypeArguments)
+            foreach (var nested in EnumerateEmbeddedSchemas(argument))
+                yield return nested;
+    }
+
+    private static IEnumerable<FieldInfo> EnumerateSchemaFields(MessageInfo message)
+    {
+        foreach (var field in message.Fields)
+            yield return field;
+
+        foreach (var unionCase in message.FSharpCases)
+            foreach (var field in unionCase.Fields)
+                yield return field;
+
+        foreach (var schema in EnumerateEmbeddedSchemas(message))
+            foreach (var unionCase in schema.FSharpCases)
+                foreach (var field in unionCase.Fields)
+                    yield return field;
+    }
 
     private static MessageInfo ExtractFSharpUnion(
         INamedTypeSymbol symbol, TypeKey key, string manifest, KnownTypes knownTypes,
@@ -126,7 +218,7 @@ public sealed partial class AkkaSerializerGenerator
             if (fields.Count != factory.Parameters.Length)
                 return $"F# union case '{caseName}' must expose one public getter for each factory parameter";
 
-            var receiverKey = TypeKey.FromSymbol(receiver);
+            var receiverKey = SymbolEqualityComparer.Default.Equals(receiver, symbol) ? key : TypeKey.FromSymbol(receiver);
             var caseKey = new TypeKey(receiverKey.MetadataName + "|" + caseName, key.TypeArguments, receiverKey.DisplayName);
             var plan = new ConstructionPlan(arguments.ToImmutable(), ImmutableArray<string>.Empty,
                 ImmutableArray<string>.Empty, ImmutableArray<string>.Empty);
