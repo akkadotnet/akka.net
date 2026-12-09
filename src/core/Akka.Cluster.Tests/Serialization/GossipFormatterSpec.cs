@@ -417,8 +417,8 @@ public sealed class GossipFormatterSpec
         var bytes = Write(gossip);
 
         // Key 6 holds the reachability records; the legacy writer drops them too when the observer has no version.
-        using var source = new ReadOnlySequence<byte>(bytes);
-        var reader = new MessagePackReader(source);
+        var source = new ReadOnlySequence<byte>(bytes);
+        using var reader = new MessagePackReader(source);
         var keys = new List<int>();
         for (var fields = reader.ReadMapHeader(); fields > 0; fields--)
         {
