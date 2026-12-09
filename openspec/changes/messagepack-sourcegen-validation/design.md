@@ -71,10 +71,7 @@ The primary shape is:
 
 ```csharp
 [AkkaSerializer<IOrderProtocol>("orders", 120001)]
-public sealed partial class OrderSerializer : AkkaSerializer
-{
-    public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
-}
+public sealed partial class OrderSerializer : AkkaSerializer;
 ```
 
 `Name` and `SerializerId` are required, positional, get-only constructor arguments on

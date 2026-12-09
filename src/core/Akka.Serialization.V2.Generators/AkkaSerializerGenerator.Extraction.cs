@@ -36,6 +36,8 @@ public sealed partial class AkkaSerializerGenerator
 
     private const string AkkaSerializerBaseTypeFullName = "Akka.Serialization.V2.AkkaSerializer";
 
+    private const string CreateSerializerDetailsMethodName = "CreateSerializerDetails";
+
     private static ExtractedSerializer ExtractSerializer(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -140,7 +142,47 @@ public sealed partial class AkkaSerializerGenerator
             compilationAssemblyName: compilation.AssemblyName ?? string.Empty,
             prefixExpansions: prefixExpansions,
             explicitManifestsByTarget: explicitManifestsByTarget,
-            canGenerateUtf8Deserialize: CanGenerateUtf8Deserialize(symbol, compilation));
+            canGenerateUtf8Deserialize: CanGenerateUtf8Deserialize(symbol, compilation),
+            detailsDeclaration: GetSerializerDetailsDeclaration(symbol, knownTypes, serializerKey, locationEntries));
+    }
+
+    private static SerializerDetailsDeclaration GetSerializerDetailsDeclaration(
+        INamedTypeSymbol symbol,
+        KnownTypes knownTypes,
+        TypeKey serializerKey,
+        ImmutableArray<LocationEntry>.Builder? locationEntries)
+    {
+        // GetMembers includes all parts of the class. Use type identity so aliases and fully
+        // qualified names bind the same way.
+        var members = symbol.GetMembers(CreateSerializerDetailsMethodName);
+        if (members.IsEmpty)
+            return SerializerDetailsDeclaration.Absent;
+
+        foreach (var member in members)
+        {
+            if (member is IMethodSymbol
+                {
+                    IsPartialDefinition: true,
+                    PartialImplementationPart: null,
+                    DeclaredAccessibility: Accessibility.Public,
+                    IsStatic: true,
+                    Arity: 0,
+                    RefKind: RefKind.None,
+                    Parameters.Length: 1
+                } method
+                && SymbolEqualityComparer.Default.Equals(method.ReturnType, knownTypes.SerializerDetails)
+                && method.Parameters[0].RefKind == RefKind.None
+                && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, knownTypes.ExtendedActorSystem))
+            {
+                return SerializerDetailsDeclaration.Partial;
+            }
+        }
+
+        if (locationEntries != null)
+            AddLocationEntry(locationEntries, new LocationKey(serializerKey, CreateSerializerDetailsMethodName),
+                FirstLocationOrNull(members[0].Locations));
+
+        return SerializerDetailsDeclaration.Invalid;
     }
 
     // Never bypass user dispatch. Requiring an explicitly sealed input also keeps a future
@@ -2544,6 +2586,7 @@ public sealed partial class AkkaSerializerGenerator
             FormatterAttribute = compilation.GetTypeByMetadataName(FormatterAttributeFullName);
             MessageFormatterAttribute = compilation.GetTypeByMetadataName(MessageFormatterAttributeFullName);
             ExtendedActorSystem = compilation.GetTypeByMetadataName(ExtendedActorSystemFullName);
+            SerializerDetails = compilation.GetTypeByMetadataName("Akka.Serialization.SerializerDetails");
             GenericSerializableAttribute = compilation.GetTypeByMetadataName(GenericSerializableAttributeFullName);
             Guid = compilation.GetTypeByMetadataName("System.Guid");
             DateTimeOffset = compilation.GetTypeByMetadataName("System.DateTimeOffset");
@@ -2586,6 +2629,7 @@ public sealed partial class AkkaSerializerGenerator
         public INamedTypeSymbol? FormatterAttribute { get; }
         public INamedTypeSymbol? MessageFormatterAttribute { get; }
         public INamedTypeSymbol? ExtendedActorSystem { get; }
+        public INamedTypeSymbol? SerializerDetails { get; }
 
         /// <summary>The open <c>AkkaSerializerIncludesAttribute&lt;TMessage&gt;</c> definition -- resolved once per compilation, shared by <see cref="ExtractClosedGenericRegistrations"/> and <see cref="BuildSerializerLocationBag"/>.</summary>
         public INamedTypeSymbol? GenericSerializableAttribute { get; }
