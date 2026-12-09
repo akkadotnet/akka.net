@@ -9,6 +9,7 @@ using System;
 using System.Collections.Immutable;
 using System.IO;
 using Akka.Actor;
+using Akka.Actor.Setup;
 using Akka.Cluster;
 using Akka.Cluster.TestKit;
 using Akka.Configuration;
@@ -16,6 +17,8 @@ using Akka.DistributedData.Durable;
 using Akka.Event;
 using Akka.MultiNode.TestAdapter;
 using Akka.Remote.TestKit;
+using Akka.Serialization;
+using Akka.Serialization.V2;
 using Akka.TestKit;
 using FluentAssertions;
 using FluentAssertions.Extensions;
@@ -70,7 +73,10 @@ namespace Akka.DistributedData.Tests.MultiNode
         }
     }
 
-    internal sealed class PocoObject : IReplicatedData<PocoObject>
+    internal interface IPocoProtocol;
+
+    [AkkaSerializable(Manifest = "poco-v1")]
+    internal sealed class PocoObject : IReplicatedData<PocoObject>, IPocoProtocol
     {
         public PocoObject(string transactionId, int created)
         {
@@ -78,14 +84,20 @@ namespace Akka.DistributedData.Tests.MultiNode
             Created = created;
         }
 
-        public string TransactionId { get; }
-        public int Created { get; }
+        [AkkaField(1)] public string TransactionId { get; }
+        [AkkaField(2)] public int Created { get; }
 
         public PocoObject Merge(PocoObject other)
             => other != null && other.Created > Created ? other : this;
 
         public IReplicatedData Merge(IReplicatedData other)
             => other is PocoObject state ? Merge(state) : this;
+    }
+
+    [AkkaSerializer<IPocoProtocol>("durable-poco", 783)]
+    internal sealed partial class PocoSerializer : AkkaSerializer
+    {
+        public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
     }
 
     public abstract class DurableDataPocoSpecBase : MultiNodeClusterSpec
@@ -103,7 +115,8 @@ namespace Akka.DistributedData.Tests.MultiNode
 
         private int _testStepCounter = 0;
 
-        protected DurableDataPocoSpecBase(DurableDataPocoSpecConfig config, Type type) : base(config, type)
+        protected DurableDataPocoSpecBase(DurableDataPocoSpecConfig config, Type type)
+            : base(config.Myself, CreateSystem(type.Name, config.Config), config.Roles, config.Deployments)
         {
             _cluster = Akka.Cluster.Cluster.Get(Sys);
             var timeout = Dilated(14.Seconds()); // initialization of lmdb can be very slow in CI environment
@@ -113,6 +126,16 @@ namespace Akka.DistributedData.Tests.MultiNode
             _first = config.First;
             _second = config.Second;
             _third = config.Third;
+        }
+
+        private static ActorSystem CreateSystem(string name, Config config)
+        {
+            var bootstrap = BootstrapSetup.Create().WithConfig(config);
+            if (!config.GetBoolean("akka.actor.serialization-v2", false))
+                return ActorSystem.Create(name, bootstrap);
+
+            return ActorSystem.Create(name, ActorSystemSetup.Create(bootstrap,
+                SerializationSetup.Create(system => ImmutableHashSet.Create(PocoSerializer.CreateSerializerDetails(system)))));
         }
 
         [MultiNodeFact]
@@ -295,7 +318,7 @@ namespace Akka.DistributedData.Tests.MultiNode
         {
             RunOn(() =>
             {
-                var sys1 = ActorSystem.Create("AdditionalSys", Sys.Settings.Config);
+                var sys1 = CreateSystem("AdditionalSys", Sys.Settings.Config);
                 var cluster1 = Akka.Cluster.Cluster.Get(sys1);
                 var address = cluster1.SelfAddress;
                 try
@@ -339,7 +362,7 @@ namespace Akka.DistributedData.Tests.MultiNode
                 // Pin the fresh system to the SAME wire address for BOTH transports - under
                 // AKKA_MNTR_TRANSPORT=artery the classic dot-netty key is inert and the fresh
                 // system would bind a random artery canonical.port instead.
-                var sys2 = ActorSystem.Create(
+                var sys2 = CreateSystem(
                     "AdditionalSys",
                     ConfigurationFactory.ParseString($"akka.remote.dot-netty.tcp.port = {address.Port}" +
                         $"\nakka.remote.artery.canonical.port = {address.Port}")
