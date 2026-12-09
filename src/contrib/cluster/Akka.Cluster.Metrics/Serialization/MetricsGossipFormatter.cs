@@ -324,13 +324,15 @@ namespace Akka.Cluster.Metrics.Serialization
             {
                 case MessagePackCode.Int64:
                     return new AnyNumber(reader.ReadInt64());
+                case MessagePackCode.UInt64:
+                    return new AnyNumber(checked((int)reader.ReadUInt64()));
                 case MessagePackCode.Float32:
                     return new AnyNumber(reader.ReadSingle());
                 case MessagePackCode.Float64:
                     return new AnyNumber(reader.ReadDouble());
                 default:
                     if (reader.NextMessagePackType == MessagePackType.Integer)
-                        return new AnyNumber(reader.ReadInt32());
+                        return new AnyNumber(checked((int)reader.ReadInt64()));
 
                     throw new SerializationException("A metric value is not a number.");
             }

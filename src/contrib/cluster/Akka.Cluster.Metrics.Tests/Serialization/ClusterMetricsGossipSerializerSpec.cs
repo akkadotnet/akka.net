@@ -284,6 +284,7 @@ namespace Akka.Cluster.Metrics.Tests
         [InlineData("negative-int")]
         [InlineData("string-value")]
         [InlineData("uint32-above-int")]
+        [InlineData("uint64-above-int")]
         [InlineData("alpha-above-one")]
         [InlineData("average-without-alpha")]
         [InlineData("override-above-one")]
@@ -320,6 +321,8 @@ namespace Akka.Cluster.Metrics.Tests
                     PutGossip(ref w, cpu, PutNode(new[] { PutMetric(0, (ref MessagePackWriter v) => v.WriteString("five")) }))),
                 "uint32-above-int" => Bytes((ref MessagePackWriter w) =>
                     PutGossip(ref w, cpu, PutNode(new[] { PutMetric(0, (ref MessagePackWriter v) => v.WriteForcedUInt32(4_000_000_000u)) }))),
+                "uint64-above-int" => Bytes((ref MessagePackWriter w) =>
+                    PutGossip(ref w, cpu, PutNode(new[] { PutMetric(0, (ref MessagePackWriter v) => v.WriteForcedUInt64(ulong.MaxValue)) }))),
                 "alpha-above-one" => Bytes((ref MessagePackWriter w) => PutGossip(ref w, cpu, PutNode(new[] { PutMetric(0, One, 1.0) }, alpha: 2.0))),
                 "average-without-alpha" => Bytes((ref MessagePackWriter w) => PutGossip(ref w, cpu, PutNode(new[] { PutMetric(0, One, 1.0) }))),
                 "override-above-one" => Bytes((ref MessagePackWriter w) => PutGossip(ref w, cpu, PutNode(new[] { PutMetric(0, One, 1.0, 2.0) }, alpha: 0.5))),
