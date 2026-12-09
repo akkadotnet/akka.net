@@ -194,7 +194,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             throw new SerializationException("CRDT type descriptor does not match its containing type.");
     }
 
-    private CrdtElementWire WriteElement(object? value, CrdtTypeWire type)
+    private CrdtElementWire WriteElement(object? value, CrdtTypeWire type, ElementBuffer buffer)
     {
         if (value is null || type.Kind != CrdtTypeKind.Generated)
             return new CrdtElementWire.Scalar(value);
@@ -202,7 +202,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         var serializer = type.Serializer!;
         var runtimeType = value.GetType();
         if (runtimeType == type.DeclaredType && type.Manifest![0] != '\0')
-            return new CrdtElementWire.Inline(serializer, null, value);
+            return buffer.Add(serializer, null, value);
 
         var manifest = _valueManifests.GetOrAdd((serializer, runtimeType), static key =>
         {
@@ -216,7 +216,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
 
             return null;
         }) ?? throw new SerializationException($"CRDT element [{runtimeType}] is not owned by serializer ID [{serializer.Identifier}].");
-        return new CrdtElementWire.Inline(serializer, manifest, value);
+        return buffer.Add(serializer, manifest, value);
     }
 
     private T ReadElement<T>(CrdtElementWire? payload, CrdtTypeWire type, bool allowNull)
@@ -277,7 +277,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
                 return ((T[])(object)actors.Select(entry => entry.Actor).ToArray(),
                     new(type, [], actors.Select(entry => entry.Path).ToArray()));
             default:
-                var sorted = source.Select(value => (Value: value, Encoded: buffer.Add(WriteElement(value, type)))).ToArray();
+                var sorted = source.Select(value => (Value: value, Encoded: buffer.Add(WriteElement(value, type, buffer)))).ToArray();
                 Array.Sort(sorted, static (left, right) => left.Encoded.Bytes.SequenceCompareTo(right.Encoded.Bytes));
                 for (var index = 1; index < sorted.Length; index++)
                 {
@@ -292,7 +292,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         return (ordered, new(type, [], ordered));
     }
 
-    // Canonical ordering for custom elements uses one pooled buffer for the document.
+    // Generated elements and other elements that need canonical ordering share one pooled buffer.
     // Deferred slices refer to offsets, so growing that buffer leaves prior entries valid.
     internal sealed class ElementBuffer : IDisposable
     {
@@ -304,11 +304,33 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
 
         internal CrdtElementWire.Buffered Add(CrdtElementWire element)
         {
+            if (element is CrdtElementWire.Buffered buffered)
+                return buffered;
+
             var payload = _payload ??= new PooledPayloadWriter();
             var start = payload.WrittenCount;
             var writer = new MessagePackWriter(payload);
             Formatter.Write(ref writer, element);
             writer.Flush();
+            return new CrdtElementWire.Buffered(payload, start, payload.WrittenCount - start);
+        }
+
+        internal CrdtElementWire.Buffered Add(SerializerV2 serializer, string? manifest, object value)
+        {
+            var payload = _payload ??= new PooledPayloadWriter();
+            var start = payload.WrittenCount;
+            var writer = new MessagePackWriter(payload);
+            writer.WriteArrayHeader(manifest is null ? 1 : 2);
+            if (manifest is not null)
+                writer.Write(manifest);
+            writer.Flush();
+
+            var payloadStart = payload.WrittenCount;
+            var reported = serializer.Serialize(value, payload);
+            var written = payload.WrittenCount - payloadStart;
+            if (reported != written)
+                throw new SerializationException($"Serializer [{serializer.GetType()}] reported [{reported}] bytes but wrote [{written}] bytes.");
+
             return new CrdtElementWire.Buffered(payload, start, payload.WrittenCount - start);
         }
 
@@ -340,7 +362,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         {
             nameof(WriteGSet) => new CrdtGSetWire(codec.EncodeElements(((GSet<T>)value).Elements, type, buffer!).Wire),
             nameof(WriteORSet) => codec.WriteORSet((ORSet<T>)value, type, buffer!),
-            nameof(WriteRegister) => codec.WriteRegister((LWWRegister<T>)value, type),
+            nameof(WriteRegister) => codec.WriteRegister((LWWRegister<T>)value, type, buffer!),
             nameof(ReadGSet) => codec.ReadGSet<T>((CrdtGSetWire)value, type),
             nameof(ReadORSet) => codec.ReadORSet<T>((CrdtORSetWire)value, type),
             nameof(ReadRegister) => codec.ReadRegister<T>((CrdtRegisterWire)value, type),
@@ -358,7 +380,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         return VisitLeaf(resolved, new SetVisitor(this, resolved, operation, wire));
     }
 
-    private object WriteSetKind(string operation, object value, Type elementType, ElementBuffer? buffer = null)
+    private object WriteSetKind(string operation, object value, Type elementType, ElementBuffer buffer)
     {
         var type = DescribeSet(value, elementType);
         return VisitLeaf(type, new SetVisitor(this, type, operation, value, buffer));
@@ -366,8 +388,8 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
 
     private CrdtGSetWire WriteGSet(IGSet set, ElementBuffer buffer) => (CrdtGSetWire)WriteSetKind(nameof(WriteGSet), set, set.SetType, buffer);
     internal CrdtORSetWire ToORSet(IORSet set, ElementBuffer buffer) => (CrdtORSetWire)WriteSetKind(nameof(WriteORSet), set, set.SetType, buffer);
-    private CrdtRegisterWire ToRegister(ILWWRegister register)
-        => (CrdtRegisterWire)WriteSetKind(nameof(WriteRegister), register, register.RegisterType);
+    private CrdtRegisterWire ToRegister(ILWWRegister register, ElementBuffer buffer)
+        => (CrdtRegisterWire)WriteSetKind(nameof(WriteRegister), register, register.RegisterType, buffer);
 
     private GSet<T> ReadGSet<T>(CrdtGSetWire set, CrdtTypeWire type)
         => new(Values<T>(set.Elements, type, allowNull: true).ToImmutableHashSet());
@@ -395,8 +417,8 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         return new ORSet<T>(elements.ToImmutable(), set.Vector);
     }
 
-    private CrdtRegisterWire WriteRegister<T>(LWWRegister<T> register, CrdtTypeWire type)
-        => new(type, WriteElement(register.Value, type), register.UpdatedBy, register.Timestamp);
+    private CrdtRegisterWire WriteRegister<T>(LWWRegister<T> register, CrdtTypeWire type, ElementBuffer buffer)
+        => new(type, WriteElement(register.Value, type, buffer), register.UpdatedBy, register.Timestamp);
 
     private LWWRegister<T> ReadRegister<T>(CrdtRegisterWire register, CrdtTypeWire type)
     {

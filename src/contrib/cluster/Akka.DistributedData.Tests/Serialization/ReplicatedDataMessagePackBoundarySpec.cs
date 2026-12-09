@@ -25,6 +25,7 @@ using Akka.TestKit;
 using Akka.Util;
 using MessagePack;
 using Xunit;
+using Gossip = Akka.DistributedData.Internal.Gossip;
 
 namespace Akka.DistributedData.Tests.Serialization;
 
@@ -106,6 +107,14 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
             RoundTrip(multi.ResetDelta().AddItem(node, order, new Receipt(43)).Delta, "Ko");
 
             var count = new OrderCount(3);
+            var gossip = new Gossip(ImmutableDictionary<string, DataEnvelope>.Empty.WithComparers(StringComparer.Ordinal)
+                .Add("orders", new DataEnvelope(set))
+                .Add("register", new DataEnvelope(register))
+                .Add("custom", new DataEnvelope(count)), sendBack: true);
+            var gossipSerializer = Sys.Serialization.FindSerializerFor(gossip);
+            Assert.Equal(52, gossipSerializer.Identifier);
+            Assert.Equal(gossip, Sys.Serialization.Deserialize(gossipSerializer.ToBinary(gossip), 52, "N"));
+
             var countSet = ORSet<OrderCount>.Empty.Add(node, count);
             AssertWitness(RoundTrip(countSet, "C"), "order-count-v1", "C");
             RoundTrip(countSet.Delta!, "Ca");

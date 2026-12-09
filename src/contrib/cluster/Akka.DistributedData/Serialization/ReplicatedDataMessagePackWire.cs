@@ -41,6 +41,11 @@ internal interface IReplicatedDataWireMessage
 [AkkaSerializerFormatter<VersionVector, VersionVectorFormatter>]
 internal sealed partial class ReplicatedDataMessagePackCodec : AkkaSerializer
 {
+    internal void WriteInlineDocument(ref MessagePackWriter writer, object value) => SerializeMessagePack(value, ref writer);
+
+    internal void WriteGossipPayload(ref MessagePackWriter writer, IReplicatedData value) => WriteEnvelopePayload(ref writer, value);
+    internal object? ReadGossipPayload(ref MessagePackReader reader) => ReadEnvelopePayload(ref reader);
+
     internal static void WriteScalarDecimal(ref MessagePackWriter writer, decimal value) => WriteDecimal(ref writer, value);
     internal static decimal ReadScalarDecimal(ref MessagePackReader reader) => ReadDecimal(ref reader);
 
@@ -208,7 +213,7 @@ internal abstract record CrdtElementWire
 {
     internal sealed record Encoded(ReadOnlySequence<byte> Bytes) : CrdtElementWire;
     internal sealed record Scalar(object? Value) : CrdtElementWire;
-    internal sealed record Inline(AkkaSerializer Serializer, string? Manifest, object Value) : CrdtElementWire;
+    internal sealed record NestedState(ReplicatedDataMessagePackCodec Codec, string Manifest, object Value) : CrdtElementWire;
     internal sealed record DeflatedSet(ReplicatedDataMessagePackCodec Codec, CrdtORSetWire Set, NestedSetCompression Compression)
         : CrdtElementWire;
     internal sealed record Buffered(PooledPayloadWriter Buffer, int Offset, int Length) : CrdtElementWire

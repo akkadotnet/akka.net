@@ -229,7 +229,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
                 var underlying = dictionary.Underlying;
                 var (keys, entries) = EncodeElements(underlying.ValueMap.Keys, keyType, buffer!);
                 return new CrdtLWWDictionaryWire(WriteORSet(underlying.KeySet, keyType, buffer!), entries, valueType,
-                    keys.Select(key => WriteRegister(underlying.ValueMap[key], valueType.Element!)).ToArray());
+                    keys.Select(key => WriteRegister(underlying.ValueMap[key], valueType.Element!, buffer!)).ToArray());
             case CrdtLWWDictionaryWire map:
                 return new LWWDictionary<TKey, T>(new ORDictionary<TKey, LWWRegister<T>>(ReadORSet<TKey>(map.KeySet, keyType),
                     Pairs<TKey, LWWRegister<T>, CrdtRegisterWire>(map.EntryKeys, keyType, map.Values,
@@ -310,7 +310,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         if (type.Kind == CrdtTypeKind.Generated)
         {
             RequireGeneratedMapValue<TValue>(value, allowDelta);
-            return WriteElement(value, type);
+            return WriteElement(value, type, buffer);
         }
 
         var manifest = Manifest(value);
@@ -320,7 +320,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             RequireNestedMapType(wire, type);
         return compressSet && wire is CrdtORSetWire set
             ? new CrdtElementWire.DeflatedSet(_codec, set, buffer.NestedSets)
-            : new CrdtElementWire.Inline(_codec, manifest, wire);
+            : new CrdtElementWire.NestedState(_codec, manifest, wire);
     }
 
     private IReplicatedData ReadMapValue<TValue>(CrdtElementWire value, CrdtTypeWire type, bool allowDelta)

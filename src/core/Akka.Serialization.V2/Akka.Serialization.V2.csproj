@@ -24,7 +24,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="Akka.DistributedData" />
     <PackageReference Include="MessagePack" Version="$(MessagePackVersion)" />
   </ItemGroup>
 
