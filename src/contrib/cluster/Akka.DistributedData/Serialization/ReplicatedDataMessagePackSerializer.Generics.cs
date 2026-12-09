@@ -110,7 +110,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         var valid = replicatedData
             ? serializer is IReplicatedDataTypeWitness witness
                 && witness.TryVisitReplicatedDataType(manifest, ReplicatedDataTypeValidator.Instance, out _)
-            : serializer.TryVisitType(manifest, LeafValidator.Instance, out var isLeaf) && isLeaf;
+            : serializer.TryVisitType(manifest, TypeIdentityVisitor.Instance, out var visitedType) && visitedType == type;
         return valid
             ? new(CrdtTypeKind.Generated, serializer.Identifier, manifest) { DeclaredType = type, Serializer = serializer }
             : null;
@@ -173,7 +173,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             case CrdtTypeKind.Address: return visitor.Visit<Address>();
             case CrdtTypeKind.UniqueAddress: return visitor.Visit<UniqueAddress>();
             case CrdtTypeKind.Generated:
-                if ((type.Serializer ?? ElementSerializer(type)).TryVisitType(type.Manifest!, new GeneratedLeafVisitor<TResult>(visitor), out var result))
+                if ((type.Serializer ?? ElementSerializer(type)).TryVisitType(type.Manifest!, visitor, out var result))
                     return result;
                 throw new SerializationException($"Unknown CRDT element manifest [{type.Manifest}] for serializer ID [{type.SerializerId}].");
             default:
@@ -181,23 +181,11 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         }
     }
 
-    private sealed class LeafValidator : ITypeVisitor<bool>
+    private sealed class TypeIdentityVisitor : ITypeVisitor<Type>
     {
-        internal static readonly LeafValidator Instance = new();
+        internal static readonly TypeIdentityVisitor Instance = new();
 
-        // Covariance checks reference types including interfaces without an instance.
-        // A default value supplies the corresponding check for a struct.
-        public bool Visit<T>() where T : notnull => Array.Empty<T>() is not IReplicatedData[] && default(T) is not IReplicatedData;
-    }
-
-    private sealed class GeneratedLeafVisitor<TResult>(ITypeVisitor<TResult> next) : ITypeVisitor<TResult>
-    {
-        public TResult Visit<T>() where T : notnull
-        {
-            if (!LeafValidator.Instance.Visit<T>())
-                throw new SerializationException("A generated CRDT element descriptor must name a leaf type.");
-            return next.Visit<T>();
-        }
+        public Type Visit<T>() where T : notnull => typeof(T);
     }
 
     private static void RequireType(CrdtTypeWire actual, CrdtTypeWire expected)

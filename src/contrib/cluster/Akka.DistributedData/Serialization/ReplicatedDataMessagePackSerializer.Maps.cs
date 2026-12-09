@@ -118,9 +118,9 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         return VisitLeaf(keyType, new MapKeyVisitor(this, kind, message, keyType, valueType, buffer, nested));
     }
 
-    // The leaf constraint applies to declared key and element types. For example, an
-    // ORSet<IProtocol> can contain any implementation owned by the named serializer.
-    // Generated dictionary values use a separate witness constrained to IReplicatedData<T>.
+    // The descriptor's position determines which witness to use. Keys and elements can store
+    // any type owned by the generated serializer. ORDictionary values use the witness constrained
+    // to IReplicatedData<T> because the dictionary merges them.
     private sealed class MapKeyVisitor(ReplicatedDataMessagePackSerializer codec, MapKind kind, object message,
         CrdtTypeWire keyType, CrdtTypeWire valueType, ElementBuffer? buffer, INestedMapFactory? nested) : ITypeVisitor<object>
     {
