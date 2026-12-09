@@ -249,7 +249,30 @@ public sealed partial class AkkaSerializerGenerator
             arguments[i] = argumentSymbol;
         }
 
-        return definition.Construct(arguments);
+        if (definition.ContainingType is not { IsGenericType: true })
+            return definition.Construct(arguments);
+
+        var nextArgument = 0;
+        return ConstructNamedType(definition, arguments, ref nextArgument);
+    }
+
+    private static INamedTypeSymbol ConstructNamedType(INamedTypeSymbol definition, ITypeSymbol[] arguments, ref int nextArgument)
+    {
+        // TypeKey puts containing arguments first, and looking up the member on the constructed
+        // container substitutes those arguments even when the member has no type parameters.
+        if (definition.ContainingType is { IsGenericType: true } containing)
+        {
+            var constructedContaining = ConstructNamedType(containing, arguments, ref nextArgument);
+            definition = constructedContaining.GetTypeMembers(definition.Name, definition.Arity).Single();
+        }
+
+        if (definition.Arity == 0)
+            return definition;
+
+        var ownArguments = new ITypeSymbol[definition.Arity];
+        Array.Copy(arguments, nextArgument, ownArguments, 0, ownArguments.Length);
+        nextArgument += ownArguments.Length;
+        return definition.Construct(ownArguments);
     }
 
     /// <summary>

@@ -386,11 +386,33 @@ public sealed class GeneratorGoldenOutputSpec
         }
         """;
 
+    private const string NonGenericNestingSource = """
+        #nullable enable
+        using Akka.Serialization.V2;
+
+        namespace GoldenNesting;
+
+        public interface IProtocol;
+
+        public static class Outer
+        {
+            [AkkaSerializable(Manifest = "inner-v1")]
+            public sealed record Inner([property: AkkaField(1)] int Value) : IProtocol;
+        }
+
+        [AkkaSerializer<IProtocol>("golden-nesting", 150104)]
+        public sealed partial class NestingSerializer : AkkaSerializer
+        {
+            public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
+        }
+        """;
+
     private static readonly string[] ExpectedHintNames =
     {
         "GoldenSerializer.AkkaSerialization.g.cs",
         "MiniSerializer.AkkaSerialization.g.cs",
-        "RootSerializer.AkkaSerialization.g.cs"
+        "RootSerializer.AkkaSerialization.g.cs",
+        "NestingSerializer.AkkaSerialization.g.cs"
     };
 
     [Fact(DisplayName = "Generator output should be byte-identical to the golden baselines")]
@@ -460,7 +482,8 @@ public sealed class GeneratorGoldenOutputSpec
         var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp12);
         var compilation = CreateCompilation(
             CSharpSyntaxTree.ParseText(GoldenSource, parseOptions, path: "GoldenSample.cs"),
-            CSharpSyntaxTree.ParseText(GlobalNamespaceSource, parseOptions, path: "GlobalSample.cs"));
+            CSharpSyntaxTree.ParseText(GlobalNamespaceSource, parseOptions, path: "GlobalSample.cs"),
+            CSharpSyntaxTree.ParseText(NonGenericNestingSource, parseOptions, path: "NonGenericNesting.cs"));
 
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             new[] { new AkkaSerializerGenerator().AsSourceGenerator() },
