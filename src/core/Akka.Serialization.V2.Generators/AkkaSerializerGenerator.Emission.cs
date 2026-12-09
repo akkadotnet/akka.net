@@ -975,7 +975,8 @@ public sealed partial class AkkaSerializerGenerator
     /// </summary>
     private static void GenerateRegistration(CodeWriter w, SerializerInfo serializer)
     {
-        w.Line("public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system)");
+        var partialModifier = serializer.DetailsDeclaration == SerializerDetailsDeclaration.Partial ? "partial " : string.Empty;
+        w.Line($"public static {partialModifier}global::Akka.Serialization.SerializerDetails {CreateSerializerDetailsMethodName}(global::Akka.Actor.ExtendedActorSystem system)");
         using (w.Block())
         {
             w.Raw("return global::Akka.Serialization.SerializerDetails.Create(").StringLiteral(serializer.Name).Line(",");

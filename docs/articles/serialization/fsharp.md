@@ -58,16 +58,11 @@ Reference the F# class library and the V2 package from `Protocol.Bridge.csproj`.
 Declare a sealed partial class and choose a serializer ID unique to your application.
 
 ```csharp
-using Akka.Actor;
-using Akka.Serialization;
 using Akka.Serialization.V2;
 using Example.Protocol;
 
 [AkkaSerializer<IProtocol>("sensor-protocol", 130001)]
-public sealed partial class ProtocolSerializer : AkkaSerializer
-{
-    public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
-}
+public sealed partial class ProtocolSerializer : AkkaSerializer;
 ```
 
 ## 3. Bind the Serializer
