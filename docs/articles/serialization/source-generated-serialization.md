@@ -108,16 +108,16 @@ Can't edit the message type because it comes from a NuGet package? You can still
 ### The Serializer Class
 
 Declare a `sealed partial class` that derives from `AkkaSerializer`. Annotate it with
-`[AkkaSerializer<TProtocol>("name", id)]`. Declare a `static partial` `CreateSerializerDetails(system)`
-method. The generator fills in its body:
+`[AkkaSerializer<TProtocol>("name", id)]`. The generator adds the public static
+`CreateSerializerDetails(system)` factory.
 
 ```csharp
 [AkkaSerializer<IOrderBenchmarkProtocol>("order-benchmark", 120001)]
-public sealed partial class OrderBenchmarkSerializer : AkkaSerializer
-{
-    public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
-}
+public sealed partial class OrderBenchmarkSerializer : AkkaSerializer;
 ```
+
+The generator still accepts and implements an explicit `public static partial` declaration of
+`CreateSerializerDetails`.
 
 `Name` and `SerializerId` are both required, positional, and always explicit. There is no
 auto-assigned id or alias. A generator's registration order across a compilation is
@@ -784,10 +784,7 @@ public sealed record ChatResponse([property: AkkaField(0)] ChatResponseCode Resp
 
 [AkkaSerializer<IWithUserId>("user-serializer", 120001)]
 [AkkaSerializerIncludes<ChatResponse>]
-public sealed partial class ChatSerializer : AkkaSerializer
-{
-    public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
-}
+public sealed partial class ChatSerializer : AkkaSerializer;
 ```
 
 The two attributes do different jobs. `[AkkaSerializable]` describes the type: its fields and its
@@ -933,10 +930,7 @@ public sealed record Wrapper<T>(
 [AkkaSerializer<IClosedGenericTestProtocol>("closed-generic-test", 120404)]
 [AkkaSerializerIncludes<Wrapper<OrderRequest>>(Manifest = "wrap-request-v1")]
 [AkkaSerializerIncludes<Wrapper<OrderReceipt>>(Manifest = "wrap-receipt-v1")]
-public sealed partial class ClosedGenericTestSerializer : AkkaSerializer
-{
-    public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
-}
+public sealed partial class ClosedGenericTestSerializer : AkkaSerializer;
 ```
 
 A closed construction has no declaration of its own to carry a manifest, so it takes one from its
@@ -996,10 +990,7 @@ public sealed record Envelope<T>(
 
 [AkkaSerializer<ICommsMessage>("comms", 8677751)]
 [AkkaSerializerIncludes<Envelope<ICommsMessage>>(ManifestPrefix = "env")]
-public sealed partial class CommsSerializer : AkkaSerializer
-{
-    public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
-}
+public sealed partial class CommsSerializer : AkkaSerializer;
 ```
 
 This one attribute registers `Envelope<AcceptCassette>` and `Envelope<OrderCancelled>` -- one
@@ -1121,10 +1112,7 @@ public interface IOrderEvent { }
 
 // Wire.dll (references Contracts.dll and Messages.dll). The serializer lives here.
 [AkkaSerializer<IOrderEvent>("orders", 4001)]
-public sealed partial class OrderSerializer : AkkaSerializer
-{
-    public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
-}
+public sealed partial class OrderSerializer : AkkaSerializer;
 // OrderPlaced and OrderCancelled both get a Manifest dispatch arm, a typeof() binding, and their
 // own Write/Read/SizeOf helpers, even though neither is declared in Wire.dll.
 ```
@@ -1378,10 +1366,7 @@ Register a formatter on the serializer class alongside `[AkkaSerializer<TProtoco
 [AkkaSerializerFormatter<Address, AddressFormatter>]
 [AkkaSerializerFormatter<TestUniqueAddress, TestUniqueAddressFormatter>]
 [AkkaSerializerFormatter<ActorPath, ActorPathFormatter>]
-public sealed partial class ControlMirrorSerializer : AkkaSerializer
-{
-    public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
-}
+public sealed partial class ControlMirrorSerializer : AkkaSerializer;
 ```
 
 ### Formatters Inside Collections
@@ -1592,7 +1577,7 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG028 | Error | [AkkaField] must be on an accessible instance property or field | The member is static, a constant, private or protected, has no accessible getter, or is the backing field of an auto-property (`[field: AkkaField]`). |
 | AKKASG029 | Error | Protocol message type is not [AkkaSerializable] | A type implements the serializer's protocol but isn't `[AkkaSerializable]`, so it's invisible to the generated dispatch. |
 | AKKASG031 | Error | Protocol interface bound by multiple serializers | Two `[AkkaSerializer]` classes bind the same protocol interface. Extended across assemblies: also fires when a local serializer's protocol is bound by a serializer declared in a referenced assembly. See [Serializer Placement](#serializer-placement). |
-| AKKASG032 | Error | Serializer class shape is invalid | The `[AkkaSerializer]` class isn't `partial`, is generic, or doesn't derive from `AkkaSerializer`. |
+| AKKASG032 | Error | Serializer class shape is invalid | The `[AkkaSerializer]` class isn't `partial`, is generic, doesn't derive from `AkkaSerializer`, or has an invalid `CreateSerializerDetails` declaration. Remove the explicit factory declaration or use the signature given in the diagnostic. |
 | AKKASG033 | Error | Protocol type must be an interface | The `TProtocol` type argument to `[AkkaSerializer<TProtocol>]` isn't an interface. |
 | AKKASG036 | Warning | Union member type is abstract | An abstract union member can never be the exact runtime type, so its dispatch branch is dead code. |
 | AKKASG037 | Info | Manifest on a generic [AkkaSerializable] definition is ignored | A `Manifest` set on the *open* generic definition is ignored; only closed constructions carry one. |

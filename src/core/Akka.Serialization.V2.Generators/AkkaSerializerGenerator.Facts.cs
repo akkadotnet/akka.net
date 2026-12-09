@@ -89,7 +89,7 @@ public sealed partial class AkkaSerializerGenerator
 
         void CollectFrom(MessageInfo message)
         {
-            foreach (var field in message.Fields)
+            foreach (var field in EnumerateSchemaFields(message))
             {
                 // A union (a field's own type, or a collection element or dictionary value) whose
                 // static type is not a named type has a default key with a null MetadataName; there
@@ -157,7 +157,7 @@ public sealed partial class AkkaSerializerGenerator
 
         void CollectFrom(MessageInfo message)
         {
-            foreach (var field in message.Fields)
+            foreach (var field in EnumerateSchemaFields(message))
             {
                 foreach (var nested in EnumerateNestedValueMappings(field.Mapping, message.Formatters))
                 {
@@ -346,7 +346,7 @@ public sealed partial class AkkaSerializerGenerator
 
         void CollectFrom(MessageInfo message)
         {
-            foreach (var field in message.Fields)
+            foreach (var field in EnumerateSchemaFields(message))
             {
                 foreach (var site in field.EnumerateUnionSites())
                 {
@@ -784,6 +784,25 @@ public sealed partial class AkkaSerializerGenerator
             return ImmutableArray<TypeKey>.Empty;
 
         ImmutableArray<TypeKey>.Builder? keys = null;
+        void CollectKey(UnionSite site)
+        {
+            if (!site.Members.IsEmpty || string.IsNullOrEmpty(site.Key.MetadataName))
+                return;
+
+            keys ??= ImmutableArray.CreateBuilder<TypeKey>();
+            keys.Add(site.Key);
+        }
+
+        if (IsFSharpUnion(type))
+        {
+            var union = ExtractFSharpUnion(type, TypeKey.FromSymbol(type), string.Empty, knownTypes, string.Empty,
+                ImmutableArray<FormatterInfo>.Empty);
+            foreach (var field in EnumerateSchemaFields(union))
+                foreach (var site in field.EnumerateUnionSites())
+                    CollectKey(site);
+            return keys?.ToImmutable() ?? ImmutableArray<TypeKey>.Empty;
+        }
+
         foreach (var property in GetFieldCandidateMembers(type, knownTypes))
         {
             if (GetFieldAttribute(property, knownTypes, out _) == null)
@@ -803,13 +822,13 @@ public sealed partial class AkkaSerializerGenerator
             // A union that is a collection element or dictionary value needs its closed set collected
             // just like a property-typed one.
             foreach (var site in FieldInfo.EnumerateElementUnionSites(mapping))
-            {
-                if (!site.Members.IsEmpty || string.IsNullOrEmpty(site.Key.MetadataName))
-                    continue;
+                CollectKey(site);
 
-                keys ??= ImmutableArray.CreateBuilder<TypeKey>();
-                keys.Add(site.Key);
-            }
+            foreach (var schema in EnumerateEmbeddedSchemas(mapping))
+                foreach (var unionCase in schema.FSharpCases)
+                    foreach (var field in unionCase.Fields)
+                        foreach (var site in field.EnumerateUnionSites())
+                            CollectKey(site);
         }
 
         return keys?.ToImmutable() ?? ImmutableArray<TypeKey>.Empty;

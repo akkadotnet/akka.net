@@ -5,7 +5,6 @@
 #nullable enable
 using System;
 using System.Buffers;
-using Akka.Actor;
 using Akka.Cluster;
 using Akka.Cluster.Serialization;
 using Akka.DistributedData.Internal;
@@ -42,8 +41,6 @@ internal interface IReplicatedDataWireMessage
 [AkkaSerializerFormatter<VersionVector, VersionVectorFormatter>]
 internal sealed partial class ReplicatedDataMessagePackCodec : AkkaSerializer
 {
-    public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
-
     internal static void WriteScalarDecimal(ref MessagePackWriter writer, decimal value) => WriteDecimal(ref writer, value);
     internal static decimal ReadScalarDecimal(ref MessagePackReader reader) => ReadDecimal(ref reader);
 

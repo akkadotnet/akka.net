@@ -3,8 +3,6 @@
 // -----------------------------------------------------------------------
 
 #nullable enable
-using Akka.Actor;
-using Akka.Serialization;
 using Akka.Serialization.V2;
 
 namespace Akka.DistributedData.TestMessages;
@@ -51,8 +49,6 @@ public sealed record OpenOrders([property: AkkaField(1)] int Count) : OrderState
 public sealed partial class OrdersSerializer : AkkaSerializer
 {
     public const int Id = 781;
-
-    public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
 }
 
 public interface IAlternateOrders;
@@ -64,6 +60,4 @@ public sealed record AlternateOrder([property: AkkaField(1)] int Id) : SharedOrd
 public sealed partial class AlternateOrdersSerializer : AkkaSerializer
 {
     public const int Id = 782;
-
-    public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
 }

@@ -95,10 +95,7 @@ namespace Akka.DistributedData.Tests.MultiNode
     }
 
     [AkkaSerializer<IPocoProtocol>("durable-poco", 783)]
-    internal sealed partial class PocoSerializer : AkkaSerializer
-    {
-        public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
-    }
+    internal sealed partial class PocoSerializer : AkkaSerializer;
 
     public abstract class DurableDataPocoSpecBase : MultiNodeClusterSpec
     {

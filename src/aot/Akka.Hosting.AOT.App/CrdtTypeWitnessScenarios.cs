@@ -62,7 +62,4 @@ internal sealed record CanaryReference([property: AkkaField(1)] int Id) : ICrdtC
 internal readonly record struct CanaryValue([property: AkkaField(1)] int Id) : ICrdtCanaryMessage;
 
 [AkkaSerializer<ICrdtCanaryMessage>("crdt-canary", 781)]
-internal sealed partial class CrdtCanarySerializer : AkkaSerializer
-{
-    public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
-}
+internal sealed partial class CrdtCanarySerializer : AkkaSerializer;

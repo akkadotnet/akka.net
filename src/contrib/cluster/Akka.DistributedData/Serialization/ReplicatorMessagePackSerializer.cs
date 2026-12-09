@@ -159,10 +159,7 @@ internal sealed class ReplicatorMessagePackSerializer(ExtendedActorSystem system
 [AkkaSerializerFormatter<IReadConsistency, ReadConsistencyFormatter>]
 [AkkaSerializerFormatter<ByteString, DigestFormatter>]
 [AkkaSerializerFormatter<GossipEntries, GossipEntriesFormatter>]
-internal sealed partial class ReplicatorMessagePackCodec : AkkaSerializer
-{
-    public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
-}
+internal sealed partial class ReplicatorMessagePackCodec : AkkaSerializer;
 
 internal sealed class ReplicatorReadFormatter : IAkkaMessagePackFormatter<Read>
 {
