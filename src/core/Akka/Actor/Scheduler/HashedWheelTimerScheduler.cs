@@ -106,12 +106,9 @@ namespace Akka.Actor
         private readonly Bucket[] _wheel;
         private readonly object _startStopLock = new();
 
-        // The sign bit closes admission. The remaining bits count enqueues in progress.
-        private const int RegistrationsClosed = int.MinValue;
-        private int _pendingEnqueues;
         private int _disposed;
 
-        internal Action? BeforeEnqueue { get; set; }
+        internal Action<Action>? EnqueueHook { get; set; }
 
         // ReSharper disable InconsistentNaming
         private const int WORKER_STATE_INIT = 0;
@@ -122,7 +119,7 @@ namespace Akka.Actor
         /// <summary>
         /// 0 - init, 1 - started, 2 - shutdown
         /// </summary>
-        private volatile int _workerState = WORKER_STATE_INIT;
+        private int _workerState = WORKER_STATE_INIT;
 
         private static Bucket[] CreateWheel(int ticksPerWheel, ILoggingAdapter log)
         {
@@ -155,7 +152,7 @@ namespace Akka.Actor
 
         private void Start()
         {
-            if (_workerState == WORKER_STATE_STARTED)
+            if (Volatile.Read(ref _workerState) == WORKER_STATE_STARTED)
                 return;
 
             lock (_startStopLock)
@@ -176,7 +173,7 @@ namespace Akka.Actor
                 var worker = new Thread(Run) { IsBackground = true };
                 worker.Start();
 #endif
-                _workerState = WORKER_STATE_STARTED;
+                Volatile.Write(ref _workerState, WORKER_STATE_STARTED);
             }
         }
 
@@ -254,7 +251,7 @@ namespace Akka.Actor
                         bucket.ClearReschedule(_rescheduleRegistrations);
                         ProcessReschedule();
                     }
-                } while (_workerState != WORKER_STATE_SHUTDOWN);
+                } while (Volatile.Read(ref _workerState) != WORKER_STATE_SHUTDOWN);
             }
             catch (Exception ex)
             {
@@ -314,7 +311,7 @@ namespace Akka.Actor
                     break;
                 }
 
-                if (reg.Cancelled)
+                if (!reg.TryTake() || reg.Cancelled)
                 {
                     // cancelled before we could process it
                     continue;
@@ -360,20 +357,23 @@ namespace Akka.Actor
             var deadline = HighResMonotonicClock.Ticks + delay.Ticks - _startTime;
             var offset = interval.Ticks;
             var reg = new SchedulerRegistration(action, cancelable) { Deadline = deadline, Offset = offset };
-            BeforeEnqueue?.Invoke();
-            var pending = Interlocked.Increment(ref _pendingEnqueues);
-            try
-            {
-                if (pending < 0)
-                    throw new SchedulerException("cannot enqueue after timer shutdown");
-
+            if (EnqueueHook is { } hook)
+                EnqueueWithHook(hook, reg);
+            else
                 _registrations.Enqueue(reg);
-            }
-            finally
-            {
-                Interlocked.Decrement(ref _pendingEnqueues);
-            }
+
+            // On both .NET and .NET Framework, ConcurrentQueue.Enqueue reserves its slot with
+            // an interlocked operation, and TryDequeue waits for reserved slots to be published.
+            // That fence orders the reservation before this read. The shutdown exchange orders
+            // closing admission before the final drain. If we read STARTED, the drain must see
+            // our reservation unless the worker already dequeued it. If we read SHUTDOWN, the
+            // producer and the consumer settle ownership with a CAS on this registration.
+            if (Volatile.Read(ref _workerState) == WORKER_STATE_SHUTDOWN && reg.TryReject())
+                throw new SchedulerException("cannot enqueue after timer shutdown");
         }
+
+        private void EnqueueWithHook(Action<Action> hook, SchedulerRegistration registration)
+            => hook(() => _registrations.Enqueue(registration));
 
         /// <inheritdoc/>
         protected override void InternalScheduleTellRepeatedly(TimeSpan initialDelay, TimeSpan interval,
@@ -407,21 +407,13 @@ namespace Akka.Actor
             InternalSchedule(initialDelay, interval, action, cancelable);
         }
 
-        private readonly TaskCompletionSource<HashSet<SchedulerRegistration>> _stopped =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<HashSet<SchedulerRegistration>> _stopped = new();
 
         private int BeginShutdown()
         {
             lock (_startStopLock)
             {
-                var previousState = _workerState;
-                if (previousState != WORKER_STATE_SHUTDOWN)
-                {
-                    Interlocked.Add(ref _pendingEnqueues, RegistrationsClosed);
-                    _workerState = WORKER_STATE_SHUTDOWN;
-                }
-
-                return previousState;
+                return Interlocked.Exchange(ref _workerState, WORKER_STATE_SHUTDOWN);
             }
         }
 
@@ -429,27 +421,29 @@ namespace Akka.Actor
         {
             // A failed tick may have partially updated the wheel. Close admission before logging.
             BeginShutdown();
-            Log.Error(ex, "HashedWheelTimerScheduler loop terminated unexpectedly.");
+            Log.Error(ex, "HashedWheelTimerScheduler loop terminated unexpectedly. The scheduler has stopped and the actor system should be restarted.");
         }
 
         private void CompleteShutdown()
         {
-            // Wait for enqueues admitted before shutdown to publish their registrations.
-            var spin = new SpinWait();
-            while (Volatile.Read(ref _pendingEnqueues) != RegistrationsClosed)
-                spin.SpinOnce();
-
             var unprocessed = new HashSet<SchedulerRegistration>(_rescheduleRegistrations);
             _rescheduleRegistrations.Clear();
             foreach (var bucket in _wheel)
                 bucket.Drain(unprocessed);
 
             while (_registrations.TryDequeue(out var registration))
-                unprocessed.Add(registration);
+            {
+                if (registration.TryTake())
+                    unprocessed.Add(registration);
+            }
 
             _stopped.TrySetResult(unprocessed);
         }
 
+        /// <summary>
+        /// Stops the scheduler and runs outstanding work. Concurrent callers return immediately
+        /// while the first call completes shutdown and runs the remaining work.
+        /// </summary>
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
@@ -481,7 +475,7 @@ namespace Akka.Actor
                     try
                     {
                         if (!task.Cancelled)
-                            task.Action.Run();
+                            task.Run();
                     }
                     catch (SchedulerException)
                     {
@@ -547,17 +541,14 @@ namespace Akka.Actor
 #endif
         }
 
-        private class SchedulerRegistration
+        private sealed class SchedulerRegistration
         {
-            /// <summary>
-            /// The cancellation handle, if any
-            /// </summary>
-            public readonly ICancelable? Cancellation;
-
-            /// <summary>
-            /// The task to be executed
-            /// </summary>
-            public readonly IRunnable Action;
+            private const int Pending = 0;
+            private const int Taken = 1;
+            private const int Rejected = 2;
+            private int _claim;
+            private ICancelable? _cancellation;
+            private IRunnable? _action;
 
             /*
              * Linked list is only ever modified from the scheduler thread, so this
@@ -580,9 +571,25 @@ namespace Akka.Actor
 
             public SchedulerRegistration(IRunnable action, ICancelable? cancellation)
             {
-                Action = action;
-                Cancellation = cancellation;
+                _action = action;
+                _cancellation = cancellation;
             }
+
+            public bool TryTake() => Interlocked.CompareExchange(ref _claim, Taken, Pending) == Pending;
+
+            public bool TryReject()
+            {
+                if (Interlocked.CompareExchange(ref _claim, Rejected, Pending) != Pending)
+                    return false;
+
+                // The final drain may have already passed this slot. Release the rejected work
+                // even if the queue will keep the registration itself until the scheduler is collected.
+                _action = null;
+                _cancellation = null;
+                return true;
+            }
+
+            public void Run() => _action!.Run(); // Only the consumer that took the registration can run it.
 
             /// <summary>
             /// Determines if this task will need to be re-scheduled according to its <see cref="Offset"/>.
@@ -592,7 +599,7 @@ namespace Akka.Actor
             /// <summary>
             /// If <c>true</c>, we skip execution of this task.
             /// </summary>
-            public bool Cancelled => Cancellation?.IsCancellationRequested ?? false;
+            public bool Cancelled => _cancellation?.IsCancellationRequested ?? false;
 
             /// <summary>
             /// The <see cref="Bucket"/> to which this registration belongs.
@@ -614,7 +621,7 @@ namespace Akka.Actor
             public override string ToString()
             {
                 return
-                    $"ScheduledWork(Deadline={Deadline}, RepeatEvery={Offset}, Cancelled={Cancelled}, Work={Action})";
+                    $"ScheduledWork(Deadline={Deadline}, RepeatEvery={Offset}, Cancelled={Cancelled}, Work={_action})";
             }
         }
 
@@ -726,7 +733,7 @@ namespace Akka.Actor
                             try
                             {
                                 // Execute the scheduled work
-                                current.Action.Run();
+                                current.Run();
                             }
                             catch (Exception ex)
                             {

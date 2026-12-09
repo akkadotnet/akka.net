@@ -33,7 +33,7 @@ namespace Akka.Tests.Actor.Scheduler
 
         private sealed class TickFailureLogger : LoggingAdapterBase
         {
-            public readonly TaskCompletionSource<Exception> Failure =
+            public readonly TaskCompletionSource<(Exception Cause, object Message)> Failure =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 
             public TickFailureLogger() : base(DefaultLogMessageFormatter.Instance) { }
@@ -46,7 +46,7 @@ namespace Akka.Tests.Actor.Scheduler
             protected override void NotifyLog(LogLevel logLevel, object message, Exception? cause)
             {
                 if (cause is not null)
-                    Failure.TrySetResult(cause);
+                    Failure.TrySetResult((cause, message));
             }
         }
 
@@ -229,10 +229,14 @@ namespace Akka.Tests.Actor.Scheduler
             using var cancelable = new ThrowOnSecondCancellationCheck(actions, failure);
             var leftoverRuns = 0;
             actions.ScheduleOnce(TimeSpan.FromDays(1), () => leftoverRuns++);
+            // Transfer reads IsCancellationRequested once. The bucket's second read fails the
+            // tick, and the third read during Dispose marks the faulting registration cancelled.
             actions.ScheduleOnce(TimeSpan.Zero, () => { }, cancelable);
 
-            Assert.Same(failure, await logger.Failure.Task.WithTimeout(TestTimeout));
+            var (cause, message) = await logger.Failure.Task.WithTimeout(TestTimeout);
+            Assert.Same(failure, cause);
             Assert.Throws<SchedulerException>(() => actions.ScheduleOnce(TimeSpan.Zero, () => { }));
+            Assert.Contains("The scheduler has stopped and the actor system should be restarted.", message.ToString());
             scheduler.Dispose();
             Assert.Equal(1, leftoverRuns);
         }
@@ -241,12 +245,33 @@ namespace Akka.Tests.Actor.Scheduler
         public void Should_RejectEnqueue_When_ShutdownFinishesAfterStart()
         {
             using var scheduler = new HashedWheelTimerScheduler(SchedulerConfig, NoLogger.Instance);
-            scheduler.BeforeEnqueue = scheduler.Dispose;
+            scheduler.EnqueueHook = enqueue =>
+            {
+                scheduler.Dispose();
+                enqueue();
+            };
 
             var runs = 0;
             Assert.Throws<SchedulerException>(() =>
                 ((IActionScheduler)scheduler).ScheduleOnce(TimeSpan.FromDays(1), () => runs++));
             Assert.Equal(0, runs);
+        }
+
+        [Fact(DisplayName = nameof(Should_RunEnqueuedWork_When_ShutdownFinishesBeforeProducerReturns))]
+        public void Should_RunEnqueuedWork_When_ShutdownFinishesBeforeProducerReturns()
+        {
+            using var scheduler = new HashedWheelTimerScheduler(SchedulerConfig, NoLogger.Instance);
+            var runs = 0;
+            scheduler.EnqueueHook = enqueue =>
+            {
+                enqueue();
+                scheduler.Dispose();
+                Assert.Equal(1, runs);
+            };
+
+            ((IActionScheduler)scheduler).ScheduleOnce(TimeSpan.FromDays(1), () => runs++);
+            scheduler.Dispose();
+            Assert.Equal(1, runs);
         }
 
         [Fact(DisplayName = nameof(Should_RunEachLeftoverOnce_When_DisposeCallsOverlap))]
