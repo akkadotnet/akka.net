@@ -222,7 +222,7 @@ public sealed class InferredUnionSpec : AkkaSpec
 
             public sealed class ShapeFormatter : IAkkaMessagePackFormatter<IShape>
             {
-                public void Write(ref MessagePackWriter writer, IShape value) => writer.Write(((Circle)value).Radius);
+                public void Write(ref MessagePackWriter writer, IShape value) => writer.WriteDouble(((Circle)value).Radius);
                 public IShape Read(ref MessagePackReader reader) => new Circle(reader.ReadDouble());
                 public int SizeOf(IShape value) => Akka.Serialization.SerializerV2.UnknownSize;
             }

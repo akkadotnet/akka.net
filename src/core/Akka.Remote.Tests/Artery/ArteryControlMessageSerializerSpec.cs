@@ -115,10 +115,10 @@ namespace Akka.Remote.Tests.Artery
         public void Should_write_ArteryHeartbeat_as_empty_map()
         {
             var bytes = _serializer.ToBinary(new ArteryHeartbeat());
-            var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
+            using var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
 
             reader.ReadMapHeader().Should().Be(0);
-            reader.Consumed.Should().Be(bytes.Length);
+            reader.BytesConsumed.Should().Be(bytes.Length);
         }
 
         [Fact(DisplayName = "ArteryControlMessageSerializer should round-trip ArteryHeartbeatRsp (task group 6, task 6.4)")]

@@ -63,9 +63,9 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
         RoundTrip(heartbeatRsp).Should().Be(heartbeatRsp);
 
         var bytes = _serializer.ToBinary(heartbeat);
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
+        using var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
         reader.ReadMapHeader().Should().Be(0);
-        reader.Consumed.Should().Be(bytes.Length);
+        reader.BytesConsumed.Should().Be(bytes.Length);
         bytes.Should().HaveCount(1, because: "an empty MessagePack map header is a single byte (0x80)");
         _serializer.Serialize(heartbeat, new ArrayBufferWriter<byte>()).Should().Be(1);
 
@@ -128,15 +128,15 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
         // A future sender version adds fields to what is, on this reader, still a fieldless
         // message. The skip-loop read must tolerate them rather than choke on a non-zero map header.
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(2);
-        writer.Write(1);
-        writer.Write("future-field-value");
-        writer.Write(99);
+        writer.WriteInt32(1);
+        writer.WriteString("future-field-value");
+        writer.WriteInt32(99);
         writer.WriteArrayHeader(2);
-        writer.Write("nested");
-        writer.Write(7);
-        writer.Flush();
+        writer.WriteString("nested");
+        writer.WriteInt32(7);
+        writer.WriteTo(buffer);
 
         var deserialized = _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), GapHeartbeat.ManifestName);
 
@@ -191,7 +191,7 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
         var message = new GapHandshakeMessage(from);
 
         var bytes = _serializer.ToBinary(message);
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
+        using var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
 
         reader.ReadMapHeader().Should().Be(1);
         reader.ReadInt32().Should().Be(1);
@@ -207,7 +207,7 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
         reader.ReadInt32().Should().Be(2552);
         reader.ReadInt32().Should().Be(2);
         reader.ReadInt64().Should().Be(17L);
-        reader.Consumed.Should().Be(bytes.Length);
+        reader.BytesConsumed.Should().Be(bytes.Length);
     }
 
     [Fact(DisplayName = "Required [AkkaSerializable] struct nested field should report exact size hints")]
@@ -233,12 +233,12 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
     {
         var message = new GapOptionalHandshakeMessage(null);
         var bytes = _serializer.ToBinary(message);
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
+        using var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
 
         reader.ReadMapHeader().Should().Be(1);
         reader.ReadInt32().Should().Be(1);
         reader.TryReadNil().Should().BeTrue();
-        reader.Consumed.Should().Be(bytes.Length);
+        reader.BytesConsumed.Should().Be(bytes.Length);
 
         _serializer.SizeHint(message).Should().Be(bytes.Length);
 
@@ -250,9 +250,9 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
     public void Optional_struct_nested_field_should_allow_missing_field_on_read()
     {
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(0);
-        writer.Flush();
+        writer.WriteTo(buffer);
 
         var deserialized = _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), GapOptionalHandshakeMessage.ManifestName);
 

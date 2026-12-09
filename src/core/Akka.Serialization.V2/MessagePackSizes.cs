@@ -54,19 +54,34 @@ public static class MessagePackSizes
     /// Returns the encoded size of a 32-bit integer value.
     /// </summary>
     /// <param name="value">The value whose variable-length encoded size is being computed.</param>
-    public static int SizeOfInt32(int value) => MessagePackWriter.GetEncodedLength((long)value);
+    public static int SizeOfInt32(int value) => SizeOfInt64(value);
 
     /// <summary>
     /// Returns the encoded size of a 64-bit integer value.
     /// </summary>
     /// <param name="value">The value whose variable-length encoded size is being computed.</param>
-    public static int SizeOfInt64(long value) => MessagePackWriter.GetEncodedLength(value);
+    public static int SizeOfInt64(long value) => value switch
+    {
+        >= 0 => SizeOfUInt64((ulong)value),
+        >= -32 => 1,
+        >= sbyte.MinValue => 2,
+        >= short.MinValue => 3,
+        >= int.MinValue => 5,
+        _ => 9
+    };
 
     /// <summary>
     /// Returns the encoded size of an unsigned 64-bit integer value.
     /// </summary>
     /// <param name="value">The value whose variable-length encoded size is being computed.</param>
-    public static int SizeOfUInt64(ulong value) => MessagePackWriter.GetEncodedLength(value);
+    public static int SizeOfUInt64(ulong value) => value switch
+    {
+        <= 127 => 1,
+        <= byte.MaxValue => 2,
+        <= ushort.MaxValue => 3,
+        <= uint.MaxValue => 5,
+        _ => 9
+    };
 
     /// <summary>
     /// Returns the encoded size of an enum value written using the generated int32 convention.

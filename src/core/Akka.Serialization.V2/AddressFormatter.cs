@@ -29,16 +29,16 @@ public sealed class AddressFormatter : IAkkaMessagePackFormatter<Address>
     public void Write(ref MessagePackWriter writer, Address value)
     {
         writer.WriteArrayHeader(4);
-        writer.Write(value.Protocol);
-        writer.Write(value.System);
+        writer.WriteString(value.Protocol);
+        writer.WriteString(value.System);
 
         if (value.Host is { } host)
-            writer.Write(host);
+            writer.WriteString(host);
         else
             writer.WriteNil();
 
         if (value.Port is { } port)
-            writer.Write(port);
+            writer.WriteInt32(port);
         else
             writer.WriteNil();
     }

@@ -95,17 +95,24 @@ public sealed class FormatterEscapeHatchSpec : IAsyncLifetime
     {
         var expectedFrom = new TestUniqueAddress(new Address("akka", "sys", "localhost", 2552), 17L);
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
-        writer.WriteMapHeader(2);
-        writer.Write(99);
-        writer.Write("ignored-future-field");
-        writer.Write(1);
-        WriteExpectedUniqueAddress(ref writer, expectedFrom);
-        writer.Flush();
+        var writer = new MessagePackWriter();
+        try
+        {
+            writer.WriteMapHeader(2);
+            writer.WriteInt32(99);
+            writer.WriteString("ignored-future-field");
+            writer.WriteInt32(1);
+            WriteExpectedUniqueAddress(ref writer, expectedFrom);
+            writer.WriteTo(buffer);
 
-        var deserialized = _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), MirrorHandshakeRsp.ManifestName);
+            var deserialized = _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), MirrorHandshakeRsp.ManifestName);
 
-        deserialized.Should().Be(new MirrorHandshakeRsp(expectedFrom));
+            deserialized.Should().Be(new MirrorHandshakeRsp(expectedFrom));
+        }
+        finally
+        {
+            writer.Dispose();
+        }
     }
 
     [Fact(DisplayName = "Control-mirror serializer should round-trip nullable formatted fields")]
@@ -125,14 +132,14 @@ public sealed class FormatterEscapeHatchSpec : IAsyncLifetime
     {
         var message = new MirrorNullableMessage(null, null);
         var bytes = _serializer.ToBinary(message);
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
+        using var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
 
         reader.ReadMapHeader().Should().Be(2);
         reader.ReadInt32().Should().Be(1);
         reader.TryReadNil().Should().BeTrue();
         reader.ReadInt32().Should().Be(2);
         reader.TryReadNil().Should().BeTrue();
-        reader.Consumed.Should().Be(bytes.Length);
+        reader.BytesConsumed.Should().Be(bytes.Length);
 
         _serializer.SizeHint(message).Should().Be(bytes.Length);
 
@@ -169,7 +176,7 @@ public sealed class FormatterEscapeHatchSpec : IAsyncLifetime
         var defaultAddress = ((ExtendedActorSystem)_system).Provider.DefaultAddress;
 
         var bytes = _serializer.ToBinary(message);
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
+        using var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
         reader.ReadMapHeader().Should().Be(1);
         reader.ReadInt32().Should().Be(1);
         var writtenPath = reader.ReadString();
@@ -200,7 +207,7 @@ public sealed class FormatterEscapeHatchSpec : IAsyncLifetime
         var message = new SystemTaggedMessage(new SystemTaggedValue("hello"));
 
         var bytes = serializer.ToBinary(message);
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
+        using var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
         reader.ReadMapHeader().Should().Be(1);
         reader.ReadInt32().Should().Be(1);
         // SystemTaggedValueFormatter has BOTH a public parameterless ctor (sentinel tag) and a
@@ -237,48 +244,58 @@ public sealed class FormatterEscapeHatchSpec : IAsyncLifetime
 
     private static byte[] WriteExpectedReqBytes(TestUniqueAddress from, Address to)
     {
-        var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
-        writer.WriteMapHeader(2);
-        writer.Write(1);
-        WriteExpectedUniqueAddress(ref writer, from);
-        writer.Write(2);
-        WriteExpectedAddress(ref writer, to);
-        writer.Flush();
-        return buffer.WrittenMemory.ToArray();
+        var writer = new MessagePackWriter();
+        try
+        {
+            writer.WriteMapHeader(2);
+            writer.WriteInt32(1);
+            WriteExpectedUniqueAddress(ref writer, from);
+            writer.WriteInt32(2);
+            WriteExpectedAddress(ref writer, to);
+            return writer.ToArray();
+        }
+        finally
+        {
+            writer.Dispose();
+        }
     }
 
     private static byte[] WriteExpectedRspBytes(TestUniqueAddress from)
     {
-        var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
-        writer.WriteMapHeader(1);
-        writer.Write(1);
-        WriteExpectedUniqueAddress(ref writer, from);
-        writer.Flush();
-        return buffer.WrittenMemory.ToArray();
+        var writer = new MessagePackWriter();
+        try
+        {
+            writer.WriteMapHeader(1);
+            writer.WriteInt32(1);
+            WriteExpectedUniqueAddress(ref writer, from);
+            return writer.ToArray();
+        }
+        finally
+        {
+            writer.Dispose();
+        }
     }
 
     private static void WriteExpectedUniqueAddress(ref MessagePackWriter writer, TestUniqueAddress value)
     {
         writer.WriteArrayHeader(2);
         WriteExpectedAddress(ref writer, value.Address);
-        writer.Write(value.Uid);
+        writer.WriteInt64(value.Uid);
     }
 
     private static void WriteExpectedAddress(ref MessagePackWriter writer, Address address)
     {
         writer.WriteArrayHeader(4);
-        writer.Write(address.Protocol);
-        writer.Write(address.System);
+        writer.WriteString(address.Protocol);
+        writer.WriteString(address.System);
 
         if (address.Host is { } host)
-            writer.Write(host);
+            writer.WriteString(host);
         else
             writer.WriteNil();
 
         if (address.Port is { } port)
-            writer.Write(port);
+            writer.WriteInt32(port);
         else
             writer.WriteNil();
     }
@@ -314,7 +331,7 @@ public sealed class TestUniqueAddressFormatter : IAkkaMessagePackFormatter<TestU
     {
         writer.WriteArrayHeader(2);
         _addressFormatter.Write(ref writer, value.Address);
-        writer.Write(value.Uid);
+        writer.WriteInt64(value.Uid);
     }
 
     public TestUniqueAddress Read(ref MessagePackReader reader)
@@ -407,7 +424,7 @@ public sealed class SystemTaggedValueFormatter : IAkkaMessagePackFormatter<Syste
 
     public void Write(ref MessagePackWriter writer, SystemTaggedValue value)
     {
-        writer.Write($"{_tag}|{value.Value}");
+        writer.WriteString($"{_tag}|{value.Value}");
     }
 
     public SystemTaggedValue Read(ref MessagePackReader reader)

@@ -8,7 +8,6 @@
 #nullable enable
 using System;
 using System.Buffers;
-using System.IO;
 using System.Runtime.Serialization;
 using System.Text;
 using Akka.Actor;
@@ -49,10 +48,10 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
     {
         // Arrange
         var token = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(token);
+        using var writer = new MessagePackWriter();
         if (hasManifest)
-            writer.Write(manifest);
-        writer.Flush();
+            writer.WriteString(manifest);
+        writer.WriteTo(token);
         var bytes = EncodeEnvelope(token.WrittenSpan, out _);
 
         // Act
@@ -104,9 +103,9 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
         // Arrange: split in the middle of the 2-byte "é", so neither segment holds the whole manifest.
         const string manifest = "aé-manifest";
         var token = new ArrayBufferWriter<byte>();
-        var tokenWriter = new MessagePackWriter(token);
-        tokenWriter.Write(manifest);
-        tokenWriter.Flush();
+        using var tokenWriter = new MessagePackWriter();
+        tokenWriter.WriteString(manifest);
+        tokenWriter.WriteTo(token);
         var bytes = EncodeEnvelope(
             token.WrittenSpan,
             out var manifestOffset,
@@ -138,7 +137,7 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
 
     [Theory(DisplayName = "Should_RejectTheManifestBeforeInvokingThePayloadReader_When_TheTokenIsMalformed")]
     [InlineData(new byte[] { 1 }, typeof(MessagePackSerializationException))]
-    [InlineData(new byte[] { 0xa1 }, typeof(EndOfStreamException))]
+    [InlineData(new byte[] { 0xa1 }, typeof(MessagePackSerializationException))]
     public void Should_RejectTheManifestBeforeInvokingThePayloadReader_When_TheTokenIsMalformed(byte[] token, Type exceptionType)
     {
         // Arrange
@@ -159,9 +158,9 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
     {
         // Arrange
         var token = new ArrayBufferWriter<byte>();
-        var tokenWriter = new MessagePackWriter(token);
-        tokenWriter.Write(manifest);
-        tokenWriter.Flush();
+        using var tokenWriter = new MessagePackWriter();
+        tokenWriter.WriteString(manifest);
+        tokenWriter.WriteTo(token);
         var bytes = EncodeEnvelope(token.WrittenSpan, out _, serializerId: _utf8Payload.Identifier);
 
         // Act
@@ -180,9 +179,9 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
     {
         // Arrange
         var token = new ArrayBufferWriter<byte>();
-        var tokenWriter = new MessagePackWriter(token);
-        tokenWriter.Write(manifest);
-        tokenWriter.Flush();
+        using var tokenWriter = new MessagePackWriter();
+        tokenWriter.WriteString(manifest);
+        tokenWriter.WriteTo(token);
         var bytes = EncodeEnvelope(token.WrittenSpan, out _, serializerId: _legacyPayload.Identifier);
 
         // Act
@@ -207,39 +206,36 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
         bool manifestLast = true,
         int? serializerId = null)
     {
-        var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(2);
-        writer.Write(1);
-        writer.Write("outer");
-        writer.Write(2);
+        writer.WriteInt32(1);
+        writer.WriteString("outer");
+        writer.WriteInt32(2);
         writer.WriteMapHeader(manifestToken.IsEmpty ? 2 : 3);
         if (manifestLast)
         {
-            writer.Write(3);
-            writer.Write(new byte[] { 7, 8, 9 });
+            writer.WriteInt32(3);
+            writer.WriteBinary(new byte[] { 7, 8, 9 });
         }
 
-        writer.Write(1);
-        writer.Write(serializerId ?? _payload.Identifier);
+        writer.WriteInt32(1);
+        writer.WriteInt32(serializerId ?? _payload.Identifier);
 
         manifestOffset = 0;
         if (!manifestToken.IsEmpty)
         {
-            writer.Write(2);
-            writer.Flush();
-            manifestOffset = buffer.WrittenCount;
+            writer.WriteInt32(2);
+            manifestOffset = checked((int)writer.BytesWritten);
             // Truncated fixtures keep the token last; the segmented fixture also checks later fields.
             writer.WriteRaw(manifestToken);
         }
         if (!manifestLast)
         {
-            writer.Write(3);
-            writer.Write(new byte[] { 7, 8, 9 });
+            writer.WriteInt32(3);
+            writer.WriteBinary(new byte[] { 7, 8, 9 });
         }
 
-        writer.Flush();
-        return buffer.WrittenSpan.ToArray();
+        return writer.ToArray();
     }
 
     private sealed record ManifestPayload(string Manifest, byte[] Bytes);
@@ -252,7 +248,7 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
         public override int Serialize(object obj, IBufferWriter<byte> writer)
         {
             var bytes = ((ManifestPayload)obj).Bytes;
-            writer.Write(bytes);
+            System.Buffers.BuffersExtensions.Write(writer, bytes);
             return bytes.Length;
         }
 

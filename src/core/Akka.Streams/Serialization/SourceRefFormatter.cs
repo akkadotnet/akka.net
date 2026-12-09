@@ -32,7 +32,7 @@ public sealed class SourceRefFormatter<T> : IAkkaMessagePackFormatter<ISourceRef
     /// <inheritdoc />
     public void Write(ref MessagePackWriter writer, ISourceRef<T> value)
     {
-        writer.Write(GetPath(value));
+        writer.WriteString(GetPath(value));
     }
 
     /// <inheritdoc />

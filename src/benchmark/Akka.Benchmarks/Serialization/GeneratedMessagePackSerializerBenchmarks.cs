@@ -655,97 +655,109 @@ public sealed class CustomBenchmarkPayloadSerializer : SerializerWithStringManif
 
     private static byte[] SerializeSubmitOrder(CustomSubmitOrderPayload payload)
     {
-        var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
-        writer.WriteMapHeader(8);
-        writer.Write(0);
-        writer.Write(payload.OrderId);
-        writer.Write(1);
-        WriteGuid(ref writer, payload.CustomerId);
-        writer.Write(2);
-        writer.Write(payload.SequenceNr);
-        writer.Write(3);
-        writer.Write(payload.Expedited);
-        writer.Write(4);
-        WriteDecimal(ref writer, payload.Total);
-        writer.Write(5);
-        WriteDateTimeOffset(ref writer, payload.CreatedAt);
-        writer.Write(6);
-        writer.Write((int)payload.Priority);
-        writer.Write(7);
-        writer.Write(Akka.Serialization.Serialization.SerializedActorPath(payload.ReplyTo));
-        writer.Flush();
-        return buffer.WrittenMemory.ToArray();
+        var writer = new MessagePackWriter();
+        try
+        {
+            writer.WriteMapHeader(8);
+            writer.WriteInt32(0);
+            writer.WriteString(payload.OrderId);
+            writer.WriteInt32(1);
+            WriteGuid(ref writer, payload.CustomerId);
+            writer.WriteInt32(2);
+            writer.WriteInt64(payload.SequenceNr);
+            writer.WriteInt32(3);
+            writer.WriteBoolean(payload.Expedited);
+            writer.WriteInt32(4);
+            WriteDecimal(ref writer, payload.Total);
+            writer.WriteInt32(5);
+            WriteDateTimeOffset(ref writer, payload.CreatedAt);
+            writer.WriteInt32(6);
+            writer.WriteInt32((int)payload.Priority);
+            writer.WriteInt32(7);
+            writer.WriteString(Akka.Serialization.Serialization.SerializedActorPath(payload.ReplyTo));
+            return writer.ToArray();
+        }
+        finally
+        {
+            writer.Dispose();
+        }
     }
 
     private CustomSubmitOrderPayload DeserializeSubmitOrder(byte[] bytes)
     {
         var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
-        var fieldCount = reader.ReadMapHeader();
-        string? orderId = null;
-        var customerId = Guid.Empty;
-        var sequenceNr = 0L;
-        var expedited = false;
-        var total = 0m;
-        var createdAt = default(DateTimeOffset);
-        var priority = OrderPriority.Low;
-        IActorRef? replyTo = ActorRefs.NoSender;
-
-        for (var entryIndex = 0; entryIndex < fieldCount; entryIndex++)
+        try
         {
-            var fieldId = reader.ReadInt32();
-            switch (fieldId)
-            {
-                case 0:
-                    orderId = reader.ReadString();
-                    break;
-                case 1:
-                    customerId = ReadGuid(ref reader);
-                    break;
-                case 2:
-                    sequenceNr = reader.ReadInt64();
-                    break;
-                case 3:
-                    expedited = reader.ReadBoolean();
-                    break;
-                case 4:
-                    total = ReadDecimal(ref reader);
-                    break;
-                case 5:
-                    createdAt = ReadDateTimeOffset(ref reader);
-                    break;
-                case 6:
-                    priority = (OrderPriority)reader.ReadInt32();
-                    break;
-                case 7:
-                    var path = reader.ReadString();
-                    replyTo = string.IsNullOrEmpty(path) ? ActorRefs.NoSender : system.Provider.ResolveActorRef(path);
-                    break;
-                default:
-                    reader.Skip();
-                    break;
-            }
-        }
+            var fieldCount = reader.ReadMapHeader();
+            string? orderId = null;
+            var customerId = Guid.Empty;
+            var sequenceNr = 0L;
+            var expedited = false;
+            var total = 0m;
+            var createdAt = default(DateTimeOffset);
+            var priority = OrderPriority.Low;
+            IActorRef? replyTo = ActorRefs.NoSender;
 
-        return new CustomSubmitOrderPayload(orderId!, customerId, sequenceNr, expedited, total, createdAt, priority, replyTo);
+            for (var entryIndex = 0; entryIndex < fieldCount; entryIndex++)
+            {
+                var fieldId = reader.ReadInt32();
+                switch (fieldId)
+                {
+                    case 0:
+                        orderId = reader.ReadString();
+                        break;
+                    case 1:
+                        customerId = ReadGuid(ref reader);
+                        break;
+                    case 2:
+                        sequenceNr = reader.ReadInt64();
+                        break;
+                    case 3:
+                        expedited = reader.ReadBoolean();
+                        break;
+                    case 4:
+                        total = ReadDecimal(ref reader);
+                        break;
+                    case 5:
+                        createdAt = ReadDateTimeOffset(ref reader);
+                        break;
+                    case 6:
+                        priority = (OrderPriority)reader.ReadInt32();
+                        break;
+                    case 7:
+                        var path = reader.ReadString();
+                        replyTo = string.IsNullOrEmpty(path) ? ActorRefs.NoSender : system.Provider.ResolveActorRef(path);
+                        break;
+                    default:
+                        reader.Skip();
+                        break;
+                }
+            }
+
+            return new CustomSubmitOrderPayload(orderId!, customerId, sequenceNr, expedited, total, createdAt, priority, replyTo);
+        }
+        finally
+        {
+            reader.Dispose();
+        }
     }
 
     private static Guid ReadGuid(ref MessagePackReader reader)
     {
-        var bytes = reader.ReadBytes();
-        if (bytes == null || bytes.Value.Length != 16)
-            throw new SerializationException($"Expected 16 bytes for Guid, got {bytes?.Length ?? 0}.");
+        var length = reader.TryReadNil() ? 0 : reader.ReadBinHeader();
+        if (length != 16)
+            throw new SerializationException($"Expected 16 bytes for Guid, got {length}.");
 
         Span<byte> span = stackalloc byte[16];
-        bytes.Value.CopyTo(span);
+        reader.ReadRaw(span);
         return new Guid(span);
     }
 
     private static void WriteGuid(ref MessagePackWriter writer, Guid value)
     {
-        writer.WriteBinHeader(16);
-        value.TryWriteBytes(writer.GetSpan(16));
-        writer.Advance(16);
+        Span<byte> span = stackalloc byte[16];
+        value.TryWriteBytes(span);
+        writer.WriteBinary(span);
     }
 
     private static decimal ReadDecimal(ref MessagePackReader reader)
@@ -766,10 +778,10 @@ public sealed class CustomBenchmarkPayloadSerializer : SerializerWithStringManif
         Span<int> bits = stackalloc int[4];
         decimal.GetBits(value, bits);
         writer.WriteArrayHeader(4);
-        writer.Write(bits[0]);
-        writer.Write(bits[1]);
-        writer.Write(bits[2]);
-        writer.Write(bits[3]);
+        writer.WriteInt32(bits[0]);
+        writer.WriteInt32(bits[1]);
+        writer.WriteInt32(bits[2]);
+        writer.WriteInt32(bits[3]);
     }
 
     private static DateTimeOffset ReadDateTimeOffset(ref MessagePackReader reader)
@@ -786,8 +798,8 @@ public sealed class CustomBenchmarkPayloadSerializer : SerializerWithStringManif
     private static void WriteDateTimeOffset(ref MessagePackWriter writer, DateTimeOffset value)
     {
         writer.WriteArrayHeader(2);
-        writer.Write(value.Ticks);
-        writer.Write((int)value.Offset.TotalMinutes);
+        writer.WriteInt64(value.Ticks);
+        writer.WriteInt32((int)value.Offset.TotalMinutes);
     }
 }
 

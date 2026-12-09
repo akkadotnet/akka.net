@@ -93,9 +93,9 @@ public sealed class AkkaOptionFieldSpec : IAsyncLifetime
     public void Should_ReadMissingOptionFieldsAsNone_When_TheWireOmitsThem()
     {
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(0);
-        writer.Flush();
+        writer.WriteTo(buffer);
 
         var recovered = _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), OptionAll.ManifestName)
             .Should().BeOfType<OptionAll>().Subject;
@@ -337,7 +337,7 @@ public sealed class OptForeignFormatter : IAkkaMessagePackFormatter<OptForeign>
 {
     private const string Prefix = "foreign:";
 
-    public void Write(ref MessagePackWriter writer, OptForeign value) => writer.Write(Prefix + value.Value);
+    public void Write(ref MessagePackWriter writer, OptForeign value) => writer.WriteString(Prefix + value.Value);
 
     public OptForeign Read(ref MessagePackReader reader) => new((reader.ReadString() ?? string.Empty).Substring(Prefix.Length));
 

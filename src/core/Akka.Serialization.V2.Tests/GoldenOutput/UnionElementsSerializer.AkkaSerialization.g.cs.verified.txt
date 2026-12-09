@@ -32,29 +32,19 @@ public sealed partial class UnionElementsSerializer
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        if (writer is global::Akka.Serialization.PooledPayloadWriter pooledWriter)
+        writer.GetSpan(1);
+        var messagePackWriter = new global::MessagePack.MessagePackWriter();
+        try
         {
-            var pooledMessagePackWriter = new global::MessagePack.MessagePackWriter(pooledWriter);
-            var initialCount = pooledWriter.WrittenCount;
-            SerializeMessagePack(obj, ref pooledMessagePackWriter);
-            pooledMessagePackWriter.Flush();
-            return checked(pooledWriter.WrittenCount - initialCount);
+            SerializeMessagePack(obj, ref messagePackWriter);
+            var written = checked((int)messagePackWriter.BytesWritten);
+            messagePackWriter.WriteTo(writer);
+            return written;
         }
-
-        if (writer is global::System.Buffers.ArrayBufferWriter<byte> arrayWriter)
+        finally
         {
-            var arrayMessagePackWriter = new global::MessagePack.MessagePackWriter(arrayWriter);
-            var initialCount = arrayWriter.WrittenCount;
-            SerializeMessagePack(obj, ref arrayMessagePackWriter);
-            arrayMessagePackWriter.Flush();
-            return checked(arrayWriter.WrittenCount - initialCount);
+            messagePackWriter.Dispose();
         }
-
-        var countingWriter = new AkkaGeneratedCountingBufferWriter(writer);
-        var messagePackWriter = new global::MessagePack.MessagePackWriter(countingWriter);
-        SerializeMessagePack(obj, ref messagePackWriter);
-        messagePackWriter.Flush();
-        return checked((int)countingWriter.BytesWritten);
     }
 
     protected override bool WritesInlinePayload => true;
@@ -74,11 +64,18 @@ public sealed partial class UnionElementsSerializer
     public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
     {
         var reader = new global::MessagePack.MessagePackReader(bytes);
-        return manifest switch
+        try
         {
-            "elements-v1" => ReadElements_52d99115c68db512(ref reader),
-            _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
-        };
+            return manifest switch
+            {
+                "elements-v1" => ReadElements_52d99115c68db512(ref reader),
+                _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
+            };
+        }
+        finally
+        {
+            reader.Dispose();
+        }
     }
 
     public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
@@ -87,12 +84,19 @@ public sealed partial class UnionElementsSerializer
         {
             var manifestBytes = manifest.FirstSpan;
             var reader = new global::MessagePack.MessagePackReader(bytes);
-            switch (manifestBytes.Length)
+            try
             {
-                case 11:
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "elements-v1"u8))
-                        return ReadElements_52d99115c68db512(ref reader);
-                    break;
+                switch (manifestBytes.Length)
+                {
+                    case 11:
+                        if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "elements-v1"u8))
+                            return ReadElements_52d99115c68db512(ref reader);
+                        break;
+                }
+            }
+            finally
+            {
+                reader.Dispose();
             }
         }
         return base.Deserialize(bytes, manifest);
@@ -121,34 +125,6 @@ public sealed partial class UnionElementsSerializer
             global::UnionElementsGolden.Elements message => SizeOfElements_52d99115c68db512(message),
             _ => global::Akka.Serialization.SerializerV2.UnknownSize
         };
-    }
-
-    private sealed class AkkaGeneratedCountingBufferWriter : global::System.Buffers.IBufferWriter<byte>
-    {
-        private readonly global::System.Buffers.IBufferWriter<byte> _inner;
-
-        public AkkaGeneratedCountingBufferWriter(global::System.Buffers.IBufferWriter<byte> inner)
-        {
-            _inner = inner;
-        }
-
-        public long BytesWritten { get; private set; }
-
-        public void Advance(int count)
-        {
-            _inner.Advance(count);
-            BytesWritten += count;
-        }
-
-        public global::System.Memory<byte> GetMemory(int sizeHint = 0)
-        {
-            return _inner.GetMemory(sizeHint);
-        }
-
-        public global::System.Span<byte> GetSpan(int sizeHint = 0)
-        {
-            return _inner.GetSpan(sizeHint);
-        }
     }
 
     private int SizeOfElements_52d99115c68db512(global::UnionElementsGolden.Elements message)
@@ -259,11 +235,11 @@ public sealed partial class UnionElementsSerializer
         writer.WriteMapHeader(5);
         if (message.Shape is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [Shape] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it UnionElementsGolden.IShape? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(1);
+        writer.WriteInt32(1);
         WriteUnion_IShape(ref writer, message.Shape);
         if (message.ShapeArray is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [ShapeArray] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it UnionElementsGolden.IShape?[]? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(2);
+        writer.WriteInt32(2);
         if (message.ShapeArray is null)
         {
             writer.WriteNil();
@@ -279,7 +255,7 @@ public sealed partial class UnionElementsSerializer
                     WriteUnion_IShape(ref writer, __item0);
             }
         }
-        writer.Write(3);
+        writer.WriteInt32(3);
         if (message.Animals.IsDefault)
         {
             writer.WriteNil();
@@ -297,7 +273,7 @@ public sealed partial class UnionElementsSerializer
         }
         if (message.ShapesByName is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [ShapesByName] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<string, global::UnionElementsGolden.IShape?>? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(4);
+        writer.WriteInt32(4);
         if (message.ShapesByName is null)
         {
             writer.WriteNil();
@@ -307,7 +283,7 @@ public sealed partial class UnionElementsSerializer
             writer.WriteMapHeader(message.ShapesByName.Count);
             foreach (var __kvp2 in message.ShapesByName)
             {
-                writer.Write(__kvp2.Key);
+                writer.WriteString(__kvp2.Key);
                 if (__kvp2.Value is null)
                     writer.WriteNil();
                 else
@@ -316,7 +292,7 @@ public sealed partial class UnionElementsSerializer
         }
         if (message.AnimalGroups is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [AnimalGroups] on [global::UnionElementsGolden.Elements] is null but is not declared nullable. Declare it System.Collections.Generic.IReadOnlyList<global::System.Collections.Generic.List<global::UnionElementsGolden.Animal>>? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(5);
+        writer.WriteInt32(5);
         if (message.AnimalGroups is null)
         {
             writer.WriteNil();
@@ -506,8 +482,8 @@ public sealed partial class UnionElementsSerializer
     private void WriteCircle_ff1992b7116825aa(ref global::MessagePack.MessagePackWriter writer, global::UnionElementsGolden.Circle message)
     {
         writer.WriteMapHeader(1);
-        writer.Write(1);
-        writer.Write(message.Radius);
+        writer.WriteInt32(1);
+        writer.WriteDouble(message.Radius);
     }
 
     private global::UnionElementsGolden.Circle ReadCircle_ff1992b7116825aa(ref global::MessagePack.MessagePackReader reader)
@@ -547,8 +523,8 @@ public sealed partial class UnionElementsSerializer
     private void WriteSquare_485f9192dfd60016(ref global::MessagePack.MessagePackWriter writer, global::UnionElementsGolden.Square message)
     {
         writer.WriteMapHeader(1);
-        writer.Write(1);
-        writer.Write(message.Side);
+        writer.WriteInt32(1);
+        writer.WriteDouble(message.Side);
     }
 
     private global::UnionElementsGolden.Square ReadSquare_485f9192dfd60016(ref global::MessagePack.MessagePackReader reader)
@@ -593,8 +569,8 @@ public sealed partial class UnionElementsSerializer
         writer.WriteMapHeader(1);
         if (message.Name is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [Name] on [global::UnionElementsGolden.Dog] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(1);
-        writer.Write(message.Name);
+        writer.WriteInt32(1);
+        writer.WriteString(message.Name);
     }
 
     private global::UnionElementsGolden.Dog ReadDog_58f58c4c56a59ae6(ref global::MessagePack.MessagePackReader reader)
@@ -635,8 +611,8 @@ public sealed partial class UnionElementsSerializer
     private void WriteCat_2daf3395dbbbaa58(ref global::MessagePack.MessagePackWriter writer, global::UnionElementsGolden.Cat message)
     {
         writer.WriteMapHeader(1);
-        writer.Write(1);
-        writer.Write(message.Lives);
+        writer.WriteInt32(1);
+        writer.WriteInt32(message.Lives);
     }
 
     private global::UnionElementsGolden.Cat ReadCat_2daf3395dbbbaa58(ref global::MessagePack.MessagePackReader reader)
@@ -670,9 +646,9 @@ public sealed partial class UnionElementsSerializer
         if (runtimeType == typeof(global::UnionElementsGolden.Dog))
         {
             writer.WriteMapHeader(2);
-            writer.Write(1);
-            writer.Write("dog-v1");
-            writer.Write(2);
+            writer.WriteInt32(1);
+            writer.WriteString("dog-v1");
+            writer.WriteInt32(2);
             WriteDog_58f58c4c56a59ae6(ref writer, (global::UnionElementsGolden.Dog)value);
             return;
         }
@@ -680,9 +656,9 @@ public sealed partial class UnionElementsSerializer
         if (runtimeType == typeof(global::UnionElementsGolden.Cat))
         {
             writer.WriteMapHeader(2);
-            writer.Write(1);
-            writer.Write("cat-v1");
-            writer.Write(2);
+            writer.WriteInt32(1);
+            writer.WriteString("cat-v1");
+            writer.WriteInt32(2);
             WriteCat_2daf3395dbbbaa58(ref writer, (global::UnionElementsGolden.Cat)value);
             return;
         }
@@ -760,9 +736,9 @@ public sealed partial class UnionElementsSerializer
         if (runtimeType == typeof(global::UnionElementsGolden.Circle))
         {
             writer.WriteMapHeader(2);
-            writer.Write(1);
-            writer.Write("circle-v1");
-            writer.Write(2);
+            writer.WriteInt32(1);
+            writer.WriteString("circle-v1");
+            writer.WriteInt32(2);
             WriteCircle_ff1992b7116825aa(ref writer, (global::UnionElementsGolden.Circle)value);
             return;
         }
@@ -770,9 +746,9 @@ public sealed partial class UnionElementsSerializer
         if (runtimeType == typeof(global::UnionElementsGolden.Square))
         {
             writer.WriteMapHeader(2);
-            writer.Write(1);
-            writer.Write("square-v1");
-            writer.Write(2);
+            writer.WriteInt32(1);
+            writer.WriteString("square-v1");
+            writer.WriteInt32(2);
             WriteSquare_485f9192dfd60016(ref writer, (global::UnionElementsGolden.Square)value);
             return;
         }

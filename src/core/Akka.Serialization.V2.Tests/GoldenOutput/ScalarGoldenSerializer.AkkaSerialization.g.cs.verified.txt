@@ -34,29 +34,19 @@ public sealed partial class ScalarGoldenSerializer
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        if (writer is global::Akka.Serialization.PooledPayloadWriter pooledWriter)
+        writer.GetSpan(1);
+        var messagePackWriter = new global::MessagePack.MessagePackWriter();
+        try
         {
-            var pooledMessagePackWriter = new global::MessagePack.MessagePackWriter(pooledWriter);
-            var initialCount = pooledWriter.WrittenCount;
-            SerializeMessagePack(obj, ref pooledMessagePackWriter);
-            pooledMessagePackWriter.Flush();
-            return checked(pooledWriter.WrittenCount - initialCount);
+            SerializeMessagePack(obj, ref messagePackWriter);
+            var written = checked((int)messagePackWriter.BytesWritten);
+            messagePackWriter.WriteTo(writer);
+            return written;
         }
-
-        if (writer is global::System.Buffers.ArrayBufferWriter<byte> arrayWriter)
+        finally
         {
-            var arrayMessagePackWriter = new global::MessagePack.MessagePackWriter(arrayWriter);
-            var initialCount = arrayWriter.WrittenCount;
-            SerializeMessagePack(obj, ref arrayMessagePackWriter);
-            arrayMessagePackWriter.Flush();
-            return checked(arrayWriter.WrittenCount - initialCount);
+            messagePackWriter.Dispose();
         }
-
-        var countingWriter = new AkkaGeneratedCountingBufferWriter(writer);
-        var messagePackWriter = new global::MessagePack.MessagePackWriter(countingWriter);
-        SerializeMessagePack(obj, ref messagePackWriter);
-        messagePackWriter.Flush();
-        return checked((int)countingWriter.BytesWritten);
     }
 
     protected override bool WritesInlinePayload => true;
@@ -82,13 +72,20 @@ public sealed partial class ScalarGoldenSerializer
     public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
     {
         var reader = new global::MessagePack.MessagePackReader(bytes);
-        return manifest switch
+        try
         {
-            "required-v1" => ReadRequired_16ad6097acd319fa(ref reader),
-            "optional-v1" => ReadOptional_6961f19ed33b9c1d(ref reader),
-            "positions-v1" => ReadPositions_070ce42b774b53ba(ref reader),
-            _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
-        };
+            return manifest switch
+            {
+                "required-v1" => ReadRequired_16ad6097acd319fa(ref reader),
+                "optional-v1" => ReadOptional_6961f19ed33b9c1d(ref reader),
+                "positions-v1" => ReadPositions_070ce42b774b53ba(ref reader),
+                _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
+            };
+        }
+        finally
+        {
+            reader.Dispose();
+        }
     }
 
     public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
@@ -97,25 +94,32 @@ public sealed partial class ScalarGoldenSerializer
         {
             var manifestBytes = manifest.FirstSpan;
             var reader = new global::MessagePack.MessagePackReader(bytes);
-            switch (manifestBytes.Length)
+            try
             {
-                case 11:
-                    switch (manifestBytes[0])
-                    {
-                        case 111:
-                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "optional-v1"u8))
-                                return ReadOptional_6961f19ed33b9c1d(ref reader);
-                            break;
-                        case 114:
-                            if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "required-v1"u8))
-                                return ReadRequired_16ad6097acd319fa(ref reader);
-                            break;
-                    }
-                    break;
-                case 12:
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "positions-v1"u8))
-                        return ReadPositions_070ce42b774b53ba(ref reader);
-                    break;
+                switch (manifestBytes.Length)
+                {
+                    case 11:
+                        switch (manifestBytes[0])
+                        {
+                            case 111:
+                                if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "optional-v1"u8))
+                                    return ReadOptional_6961f19ed33b9c1d(ref reader);
+                                break;
+                            case 114:
+                                if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "required-v1"u8))
+                                    return ReadRequired_16ad6097acd319fa(ref reader);
+                                break;
+                        }
+                        break;
+                    case 12:
+                        if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "positions-v1"u8))
+                            return ReadPositions_070ce42b774b53ba(ref reader);
+                        break;
+                }
+            }
+            finally
+            {
+                reader.Dispose();
             }
         }
         return base.Deserialize(bytes, manifest);
@@ -161,34 +165,6 @@ public sealed partial class ScalarGoldenSerializer
         };
     }
 
-    private sealed class AkkaGeneratedCountingBufferWriter : global::System.Buffers.IBufferWriter<byte>
-    {
-        private readonly global::System.Buffers.IBufferWriter<byte> _inner;
-
-        public AkkaGeneratedCountingBufferWriter(global::System.Buffers.IBufferWriter<byte> inner)
-        {
-            _inner = inner;
-        }
-
-        public long BytesWritten { get; private set; }
-
-        public void Advance(int count)
-        {
-            _inner.Advance(count);
-            BytesWritten += count;
-        }
-
-        public global::System.Memory<byte> GetMemory(int sizeHint = 0)
-        {
-            return _inner.GetMemory(sizeHint);
-        }
-
-        public global::System.Span<byte> GetSpan(int sizeHint = 0)
-        {
-            return _inner.GetSpan(sizeHint);
-        }
-    }
-
     private int SizeOfRequired_16ad6097acd319fa(global::ScalarGolden.Required message)
     {
         checked
@@ -209,24 +185,24 @@ public sealed partial class ScalarGoldenSerializer
     private void WriteRequired_16ad6097acd319fa(ref global::MessagePack.MessagePackWriter writer, global::ScalarGolden.Required message)
     {
         writer.WriteMapHeader(9);
-        writer.Write(1);
-        writer.Write(message.Span.Ticks);
-        writer.Write(2);
-        writer.Write(message.Single);
-        writer.Write(3);
-        writer.Write(message.Int16);
-        writer.Write(4);
-        writer.Write(message.Byte);
-        writer.Write(5);
-        writer.Write(message.SByte);
-        writer.Write(6);
-        writer.Write(message.UInt16);
-        writer.Write(7);
-        writer.Write(message.UInt32);
-        writer.Write(8);
-        writer.Write(message.UInt64);
-        writer.Write(9);
-        writer.Write((ushort)message.Char);
+        writer.WriteInt32(1);
+        writer.WriteInt64(message.Span.Ticks);
+        writer.WriteInt32(2);
+        writer.WriteSingle(message.Single);
+        writer.WriteInt32(3);
+        writer.WriteInt16(message.Int16);
+        writer.WriteInt32(4);
+        writer.WriteByte(message.Byte);
+        writer.WriteInt32(5);
+        writer.WriteSByte(message.SByte);
+        writer.WriteInt32(6);
+        writer.WriteUInt16(message.UInt16);
+        writer.WriteInt32(7);
+        writer.WriteUInt32(message.UInt32);
+        writer.WriteInt32(8);
+        writer.WriteUInt64(message.UInt64);
+        writer.WriteInt32(9);
+        writer.WriteUInt16((ushort)message.Char);
     }
 
     private global::ScalarGolden.Required ReadRequired_16ad6097acd319fa(ref global::MessagePack.MessagePackReader reader)
@@ -339,51 +315,51 @@ public sealed partial class ScalarGoldenSerializer
     private void WriteOptional_6961f19ed33b9c1d(ref global::MessagePack.MessagePackWriter writer, global::ScalarGolden.Optional message)
     {
         writer.WriteMapHeader(9);
-        writer.Write(1);
+        writer.WriteInt32(1);
         if (message.Span is null)
             writer.WriteNil();
         else
-            writer.Write(message.Span.Value.Ticks);
-        writer.Write(2);
+            writer.WriteInt64(message.Span.Value.Ticks);
+        writer.WriteInt32(2);
         if (message.Single is null)
             writer.WriteNil();
         else
-            writer.Write(message.Single.Value);
-        writer.Write(3);
+            writer.WriteSingle(message.Single.Value);
+        writer.WriteInt32(3);
         if (message.Int16 is null)
             writer.WriteNil();
         else
-            writer.Write(message.Int16.Value);
-        writer.Write(4);
+            writer.WriteInt16(message.Int16.Value);
+        writer.WriteInt32(4);
         if (message.Byte is null)
             writer.WriteNil();
         else
-            writer.Write(message.Byte.Value);
-        writer.Write(5);
+            writer.WriteByte(message.Byte.Value);
+        writer.WriteInt32(5);
         if (message.SByte is null)
             writer.WriteNil();
         else
-            writer.Write(message.SByte.Value);
-        writer.Write(6);
+            writer.WriteSByte(message.SByte.Value);
+        writer.WriteInt32(6);
         if (message.UInt16 is null)
             writer.WriteNil();
         else
-            writer.Write(message.UInt16.Value);
-        writer.Write(7);
+            writer.WriteUInt16(message.UInt16.Value);
+        writer.WriteInt32(7);
         if (message.UInt32 is null)
             writer.WriteNil();
         else
-            writer.Write(message.UInt32.Value);
-        writer.Write(8);
+            writer.WriteUInt32(message.UInt32.Value);
+        writer.WriteInt32(8);
         if (message.UInt64 is null)
             writer.WriteNil();
         else
-            writer.Write(message.UInt64.Value);
-        writer.Write(9);
+            writer.WriteUInt64(message.UInt64.Value);
+        writer.WriteInt32(9);
         if (message.Char is null)
             writer.WriteNil();
         else
-            writer.Write((ushort)message.Char.Value);
+            writer.WriteUInt16((ushort)message.Char.Value);
     }
 
     private global::ScalarGolden.Optional ReadOptional_6961f19ed33b9c1d(ref global::MessagePack.MessagePackReader reader)
@@ -546,7 +522,7 @@ public sealed partial class ScalarGoldenSerializer
         writer.WriteMapHeader(4);
         if (message.Spans is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [Spans] on [global::ScalarGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::System.TimeSpan>? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(1);
+        writer.WriteInt32(1);
         if (message.Spans is null)
         {
             writer.WriteNil();
@@ -556,12 +532,12 @@ public sealed partial class ScalarGoldenSerializer
             writer.WriteArrayHeader(message.Spans.Count);
             foreach (var __item0 in message.Spans)
             {
-                writer.Write(__item0.Ticks);
+                writer.WriteInt64(__item0.Ticks);
             }
         }
         if (message.NullableShorts is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [NullableShorts] on [global::ScalarGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<short?>? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(2);
+        writer.WriteInt32(2);
         if (message.NullableShorts is null)
         {
             writer.WriteNil();
@@ -574,12 +550,12 @@ public sealed partial class ScalarGoldenSerializer
                 if (__item1 is null)
                     writer.WriteNil();
                 else
-                    writer.Write(__item1.Value);
+                    writer.WriteInt16(__item1.Value);
             }
         }
         if (message.ByChar is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [ByChar] on [global::ScalarGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<char, ulong>? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(3);
+        writer.WriteInt32(3);
         if (message.ByChar is null)
         {
             writer.WriteNil();
@@ -589,13 +565,13 @@ public sealed partial class ScalarGoldenSerializer
             writer.WriteMapHeader(message.ByChar.Count);
             foreach (var __kvp2 in message.ByChar)
             {
-                writer.Write((ushort)__kvp2.Key);
-                writer.Write(__kvp2.Value);
+                writer.WriteUInt16((ushort)__kvp2.Key);
+                writer.WriteUInt64(__kvp2.Value);
             }
         }
         if (message.NullableFloatBySpan is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [NullableFloatBySpan] on [global::ScalarGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<global::System.TimeSpan, float?>? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(4);
+        writer.WriteInt32(4);
         if (message.NullableFloatBySpan is null)
         {
             writer.WriteNil();
@@ -605,11 +581,11 @@ public sealed partial class ScalarGoldenSerializer
             writer.WriteMapHeader(message.NullableFloatBySpan.Count);
             foreach (var __kvp3 in message.NullableFloatBySpan)
             {
-                writer.Write(__kvp3.Key.Ticks);
+                writer.WriteInt64(__kvp3.Key.Ticks);
                 if (__kvp3.Value is null)
                     writer.WriteNil();
                 else
-                    writer.Write(__kvp3.Value.Value);
+                    writer.WriteSingle(__kvp3.Value.Value);
             }
         }
     }

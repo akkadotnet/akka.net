@@ -41,11 +41,19 @@ public sealed partial class FormatterPositionsSerializer
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        var countingWriter = new AkkaGeneratedCountingBufferWriter(writer);
-        var messagePackWriter = new global::MessagePack.MessagePackWriter(countingWriter);
-        SerializeMessagePack(obj, ref messagePackWriter);
-        messagePackWriter.Flush();
-        return checked((int)countingWriter.BytesWritten);
+        writer.GetSpan(1);
+        var messagePackWriter = new global::MessagePack.MessagePackWriter();
+        try
+        {
+            SerializeMessagePack(obj, ref messagePackWriter);
+            var written = checked((int)messagePackWriter.BytesWritten);
+            messagePackWriter.WriteTo(writer);
+            return written;
+        }
+        finally
+        {
+            messagePackWriter.Dispose();
+        }
     }
 
     protected override bool WritesInlinePayload => true;
@@ -65,11 +73,18 @@ public sealed partial class FormatterPositionsSerializer
     public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
     {
         var reader = new global::MessagePack.MessagePackReader(bytes);
-        return manifest switch
+        try
         {
-            "positions-v1" => ReadPositions_e67b34a2915bc257(ref reader),
-            _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
-        };
+            return manifest switch
+            {
+                "positions-v1" => ReadPositions_e67b34a2915bc257(ref reader),
+                _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
+            };
+        }
+        finally
+        {
+            reader.Dispose();
+        }
     }
 
     public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
@@ -78,12 +93,19 @@ public sealed partial class FormatterPositionsSerializer
         {
             var manifestBytes = manifest.FirstSpan;
             var reader = new global::MessagePack.MessagePackReader(bytes);
-            switch (manifestBytes.Length)
+            try
             {
-                case 12:
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "positions-v1"u8))
-                        return ReadPositions_e67b34a2915bc257(ref reader);
-                    break;
+                switch (manifestBytes.Length)
+                {
+                    case 12:
+                        if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "positions-v1"u8))
+                            return ReadPositions_e67b34a2915bc257(ref reader);
+                        break;
+                }
+            }
+            finally
+            {
+                reader.Dispose();
             }
         }
         return base.Deserialize(bytes, manifest);
@@ -112,34 +134,6 @@ public sealed partial class FormatterPositionsSerializer
             global::FormatterGolden.Positions message => SizeOfPositions_e67b34a2915bc257(message),
             _ => global::Akka.Serialization.SerializerV2.UnknownSize
         };
-    }
-
-    private sealed class AkkaGeneratedCountingBufferWriter : global::System.Buffers.IBufferWriter<byte>
-    {
-        private readonly global::System.Buffers.IBufferWriter<byte> _inner;
-
-        public AkkaGeneratedCountingBufferWriter(global::System.Buffers.IBufferWriter<byte> inner)
-        {
-            _inner = inner;
-        }
-
-        public long BytesWritten { get; private set; }
-
-        public void Advance(int count)
-        {
-            _inner.Advance(count);
-            BytesWritten += count;
-        }
-
-        public global::System.Memory<byte> GetMemory(int sizeHint = 0)
-        {
-            return _inner.GetMemory(sizeHint);
-        }
-
-        public global::System.Span<byte> GetSpan(int sizeHint = 0)
-        {
-            return _inner.GetSpan(sizeHint);
-        }
     }
 
     private int SizeOfPositions_e67b34a2915bc257(global::FormatterGolden.Positions message)
@@ -288,7 +282,7 @@ public sealed partial class FormatterPositionsSerializer
         writer.WriteMapHeader(6);
         if (message.ListOfAddress is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [ListOfAddress] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::Akka.Actor.Address>? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(1);
+        writer.WriteInt32(1);
         if (message.ListOfAddress is null)
         {
             writer.WriteNil();
@@ -306,7 +300,7 @@ public sealed partial class FormatterPositionsSerializer
         }
         if (message.NullableAddressElements is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [NullableAddressElements] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::Akka.Actor.Address?>? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(2);
+        writer.WriteInt32(2);
         if (message.NullableAddressElements is null)
         {
             writer.WriteNil();
@@ -324,7 +318,7 @@ public sealed partial class FormatterPositionsSerializer
         }
         if (message.AddressByCelsiusKey is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [AddressByCelsiusKey] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<global::FormatterGolden.Celsius, global::Akka.Actor.Address>? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(3);
+        writer.WriteInt32(3);
         if (message.AddressByCelsiusKey is null)
         {
             writer.WriteNil();
@@ -343,7 +337,7 @@ public sealed partial class FormatterPositionsSerializer
         }
         if (message.ListOfNullableCelsius is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [ListOfNullableCelsius] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::FormatterGolden.Celsius?>? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(4);
+        writer.WriteInt32(4);
         if (message.ListOfNullableCelsius is null)
         {
             writer.WriteNil();
@@ -361,7 +355,7 @@ public sealed partial class FormatterPositionsSerializer
         }
         if (message.MapOfTagLists is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [MapOfTagLists] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.Dictionary<string, global::System.Collections.Generic.List<global::FormatterGolden.Tag>>? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(5);
+        writer.WriteInt32(5);
         if (message.MapOfTagLists is null)
         {
             writer.WriteNil();
@@ -371,7 +365,7 @@ public sealed partial class FormatterPositionsSerializer
             writer.WriteMapHeader(message.MapOfTagLists.Count);
             foreach (var __kvp4 in message.MapOfTagLists)
             {
-                writer.Write(__kvp4.Key);
+                writer.WriteString(__kvp4.Key);
                 if (__kvp4.Value is null)
                 {
                     writer.WriteNil();
@@ -391,7 +385,7 @@ public sealed partial class FormatterPositionsSerializer
         }
         if (message.ListOfRef is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [ListOfRef] on [global::FormatterGolden.Positions] is null but is not declared nullable. Declare it System.Collections.Generic.List<global::Akka.Actor.IActorRef>? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(6);
+        writer.WriteInt32(6);
         if (message.ListOfRef is null)
         {
             writer.WriteNil();

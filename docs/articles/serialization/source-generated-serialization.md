@@ -1264,7 +1264,7 @@ var inner = (BenchmarkInnerEnvelope)outer.Inner;
 
 The wire frame is a 3-entry map, and the payload entry has two forms. When the payload's serializer is
 a source-generated serializer that gets the fast manifest read, the payload is written inline: `{1: serializerId, 2: manifest, 4: payload}`,
-where `payload` is the nested message as one MessagePack value, with no length prefix and no copy. A generated
+where `payload` is the nested message as one MessagePack value, with no length prefix or separate payload buffer. A generated
 serializer gets the fast manifest read when its declaration is `sealed`, it has no user
 `Deserialize(ReadOnlySequence<byte>, ReadOnlySequence<byte>)` override, and it has 1 to 128 messages. For any
 other serializer (a generated one that does not qualify, a hand-written `SerializerV2` or a classic
@@ -1343,7 +1343,7 @@ public sealed class TestUniqueAddressFormatter : IAkkaMessagePackFormatter<TestU
     {
         writer.WriteArrayHeader(2);
         _addressFormatter.Write(ref writer, value.Address);
-        writer.Write(value.Uid);
+        writer.WriteInt64(value.Uid);
     }
 
     public TestUniqueAddress Read(ref MessagePackReader reader)
@@ -1482,8 +1482,8 @@ a generated serializer's golden output, for a message with one required `string`
 private void WriteMiniMessage(ref MessagePackWriter writer, MiniMessage message)
 {
     writer.WriteMapHeader(1);
-    writer.Write(1);
-    writer.Write(message.Text);
+    writer.WriteInt32(1);
+    writer.WriteString(message.Text);
 }
 
 private MiniMessage ReadMiniMessage(ref MessagePackReader reader)

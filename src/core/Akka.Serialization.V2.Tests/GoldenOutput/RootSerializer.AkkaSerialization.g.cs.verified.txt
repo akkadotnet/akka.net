@@ -30,29 +30,19 @@ public sealed partial class RootSerializer
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        if (writer is global::Akka.Serialization.PooledPayloadWriter pooledWriter)
+        writer.GetSpan(1);
+        var messagePackWriter = new global::MessagePack.MessagePackWriter();
+        try
         {
-            var pooledMessagePackWriter = new global::MessagePack.MessagePackWriter(pooledWriter);
-            var initialCount = pooledWriter.WrittenCount;
-            SerializeMessagePack(obj, ref pooledMessagePackWriter);
-            pooledMessagePackWriter.Flush();
-            return checked(pooledWriter.WrittenCount - initialCount);
+            SerializeMessagePack(obj, ref messagePackWriter);
+            var written = checked((int)messagePackWriter.BytesWritten);
+            messagePackWriter.WriteTo(writer);
+            return written;
         }
-
-        if (writer is global::System.Buffers.ArrayBufferWriter<byte> arrayWriter)
+        finally
         {
-            var arrayMessagePackWriter = new global::MessagePack.MessagePackWriter(arrayWriter);
-            var initialCount = arrayWriter.WrittenCount;
-            SerializeMessagePack(obj, ref arrayMessagePackWriter);
-            arrayMessagePackWriter.Flush();
-            return checked(arrayWriter.WrittenCount - initialCount);
+            messagePackWriter.Dispose();
         }
-
-        var countingWriter = new AkkaGeneratedCountingBufferWriter(writer);
-        var messagePackWriter = new global::MessagePack.MessagePackWriter(countingWriter);
-        SerializeMessagePack(obj, ref messagePackWriter);
-        messagePackWriter.Flush();
-        return checked((int)countingWriter.BytesWritten);
     }
 
     protected override bool WritesInlinePayload => true;
@@ -72,11 +62,18 @@ public sealed partial class RootSerializer
     public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
     {
         var reader = new global::MessagePack.MessagePackReader(bytes);
-        return manifest switch
+        try
         {
-            "root-v1" => ReadRootMessage_bb5579f28219a839(ref reader),
-            _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
-        };
+            return manifest switch
+            {
+                "root-v1" => ReadRootMessage_bb5579f28219a839(ref reader),
+                _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
+            };
+        }
+        finally
+        {
+            reader.Dispose();
+        }
     }
 
     public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
@@ -85,12 +82,19 @@ public sealed partial class RootSerializer
         {
             var manifestBytes = manifest.FirstSpan;
             var reader = new global::MessagePack.MessagePackReader(bytes);
-            switch (manifestBytes.Length)
+            try
             {
-                case 7:
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "root-v1"u8))
-                        return ReadRootMessage_bb5579f28219a839(ref reader);
-                    break;
+                switch (manifestBytes.Length)
+                {
+                    case 7:
+                        if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "root-v1"u8))
+                            return ReadRootMessage_bb5579f28219a839(ref reader);
+                        break;
+                }
+            }
+            finally
+            {
+                reader.Dispose();
             }
         }
         return base.Deserialize(bytes, manifest);
@@ -121,34 +125,6 @@ public sealed partial class RootSerializer
         };
     }
 
-    private sealed class AkkaGeneratedCountingBufferWriter : global::System.Buffers.IBufferWriter<byte>
-    {
-        private readonly global::System.Buffers.IBufferWriter<byte> _inner;
-
-        public AkkaGeneratedCountingBufferWriter(global::System.Buffers.IBufferWriter<byte> inner)
-        {
-            _inner = inner;
-        }
-
-        public long BytesWritten { get; private set; }
-
-        public void Advance(int count)
-        {
-            _inner.Advance(count);
-            BytesWritten += count;
-        }
-
-        public global::System.Memory<byte> GetMemory(int sizeHint = 0)
-        {
-            return _inner.GetMemory(sizeHint);
-        }
-
-        public global::System.Span<byte> GetSpan(int sizeHint = 0)
-        {
-            return _inner.GetSpan(sizeHint);
-        }
-    }
-
     private int SizeOfRootMessage_bb5579f28219a839(global::RootMessage message)
     {
         checked
@@ -166,8 +142,8 @@ public sealed partial class RootSerializer
         writer.WriteMapHeader(1);
         if (message.Value is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [Value] on [global::RootMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(1);
-        writer.Write(message.Value);
+        writer.WriteInt32(1);
+        writer.WriteString(message.Value);
     }
 
     private global::RootMessage ReadRootMessage_bb5579f28219a839(ref global::MessagePack.MessagePackReader reader)

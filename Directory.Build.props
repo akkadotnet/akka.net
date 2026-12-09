@@ -38,7 +38,7 @@
     <ProtobufVersion>3.36.2</ProtobufVersion>
     <GrpcToolsVersion>2.85.0</GrpcToolsVersion>
     <BenchmarkDotNetVersion>0.15.8</BenchmarkDotNetVersion>
-    <MessagePackVersion>3.1.12</MessagePackVersion>
+    <MessagePackVersion>4.0.0</MessagePackVersion>
     <MicrosoftDataSqliteVersion>10.0.12</MicrosoftDataSqliteVersion>
     <MicrosoftCodeAnalysisCSharpVersion>4.13.0</MicrosoftCodeAnalysisCSharpVersion>
     <MicrosoftCodeAnalysisCSharpTestHarnessVersion>5.9.0</MicrosoftCodeAnalysisCSharpTestHarnessVersion>

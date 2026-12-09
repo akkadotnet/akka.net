@@ -32,7 +32,7 @@ public sealed class SinkRefFormatter<T> : IAkkaMessagePackFormatter<ISinkRef<T>>
     /// <inheritdoc />
     public void Write(ref MessagePackWriter writer, ISinkRef<T> value)
     {
-        writer.Write(GetPath(value));
+        writer.WriteString(GetPath(value));
     }
 
     /// <inheritdoc />

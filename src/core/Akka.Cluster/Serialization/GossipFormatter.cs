@@ -78,31 +78,31 @@ internal sealed class GossipFormatter : IAkkaMessagePackFormatter<Gossip>
         if (tombstones.Count > 0) count++;
         writer.WriteMapHeader(count);
 
-        writer.Write(1);
+        writer.WriteInt32(1);
         writer.WriteArrayHeader(addresses.Count);
         foreach (var address in addresses)
             UniqueAddresses.Write(ref writer, address);
 
-        writer.Write(2);
+        writer.WriteInt32(2);
         writer.WriteArrayHeader(roles.Length);
         foreach (var role in roles)
-            writer.Write(role);
+            writer.WriteString(role);
 
-        writer.Write(3);
+        writer.WriteInt32(3);
         writer.WriteArrayHeader(versions.Length);
         foreach (var version in versions)
-            writer.Write(version);
+            writer.WriteString(version);
 
         if (members.Count > 0)
         {
-            writer.Write(4);
+            writer.WriteInt32(4);
             writer.WriteArrayHeader(members.Count);
             foreach (var member in members)
             {
                 writer.WriteArrayHeader(5);
-                writer.Write(Index(addressIndexes, member.UniqueAddress));
-                writer.Write(member.UpNumber);
-                writer.Write((int)member.Status);
+                writer.WriteInt32(Index(addressIndexes, member.UniqueAddress));
+                writer.WriteInt32(member.UpNumber);
+                writer.WriteInt32((int)member.Status);
                 var memberRoles = new int[member.Roles.Count];
                 var roleIndex = 0;
                 foreach (var role in member.Roles)
@@ -111,8 +111,8 @@ internal sealed class GossipFormatter : IAkkaMessagePackFormatter<Gossip>
                 Array.Sort(memberRoles);
                 writer.WriteArrayHeader(memberRoles.Length);
                 foreach (var role in memberRoles)
-                    writer.Write(role);
-                writer.Write(versionIndexes[member.AppVersion.Version]);
+                    writer.WriteInt32(role);
+                writer.WriteInt32(versionIndexes[member.AppVersion.Version]);
             }
         }
 
@@ -124,10 +124,10 @@ internal sealed class GossipFormatter : IAkkaMessagePackFormatter<Gossip>
                 seenIndexes[seenIndex++] = Index(addressIndexes, address);
             // The table is in address order, so index order is address order.
             Array.Sort(seenIndexes);
-            writer.Write(5);
+            writer.WriteInt32(5);
             writer.WriteArrayHeader(seenIndexes.Length);
             foreach (var index in seenIndexes)
-                writer.Write(index);
+                writer.WriteInt32(index);
         }
 
         if (reachable.Count > 0)
@@ -141,15 +141,15 @@ internal sealed class GossipFormatter : IAkkaMessagePackFormatter<Gossip>
                 position++;
             }
             Array.Sort(sorted);
-            writer.Write(6);
+            writer.WriteInt32(6);
             writer.WriteArrayHeader(sorted.Length);
             foreach (var entry in sorted)
             {
                 writer.WriteArrayHeader(4);
-                writer.Write(entry.Observer);
-                writer.Write(entry.Subject);
-                writer.Write(entry.Status);
-                writer.Write(entry.Version);
+                writer.WriteInt32(entry.Observer);
+                writer.WriteInt32(entry.Subject);
+                writer.WriteInt32(entry.Status);
+                writer.WriteInt64(entry.Version);
             }
         }
 
@@ -160,7 +160,7 @@ internal sealed class GossipFormatter : IAkkaMessagePackFormatter<Gossip>
 
         if (clock.Count > 0)
         {
-            writer.Write(8);
+            writer.WriteInt32(8);
             VectorClockFormatter.WriteVersions(ref writer, clock);
         }
 
@@ -175,9 +175,8 @@ internal sealed class GossipFormatter : IAkkaMessagePackFormatter<Gossip>
         var state = new ReadState();
         var fields = reader.ReadMapHeader();
         var seenKeys = 0;
-        var deferredKeys = 0;
-        // Records that arrive before the tables they index into are decoded after the loop, so key order never matters.
-        MessagePackReader pending4 = default, pending5 = default, pending6 = default, pending7 = default, pending8 = default, pending9 = default;
+        // Values that arrive before their index tables are captured and decoded after the loop.
+        byte[]?[]? deferred = null;
         for (var field = 0; field < fields; field++)
         {
             var key = reader.ReadInt32();
@@ -209,18 +208,7 @@ internal sealed class GossipFormatter : IAkkaMessagePackFormatter<Gossip>
                     }
                     else
                     {
-                        // Keep a copy of the cursor, skip the value, and come back once the loop is done.
-                        deferredKeys |= 1 << key;
-                        switch (key)
-                        {
-                            case 4: pending4 = reader.CreatePeekReader(); break;
-                            case 5: pending5 = reader.CreatePeekReader(); break;
-                            case 6: pending6 = reader.CreatePeekReader(); break;
-                            case 7: pending7 = reader.CreatePeekReader(); break;
-                            case 8: pending8 = reader.CreatePeekReader(); break;
-                            default: pending9 = reader.CreatePeekReader(); break;
-                        }
-                        reader.Skip();
+                        (deferred ??= new byte[6][])[key - 4] = reader.ReadRaw();
                     }
                     break;
                 default:
@@ -230,12 +218,24 @@ internal sealed class GossipFormatter : IAkkaMessagePackFormatter<Gossip>
         }
 
         // A table that never arrived is empty; the deferred values index into whatever tables did arrive.
-        if ((deferredKeys & (1 << 4)) != 0) ReadData(4, ref pending4, state);
-        if ((deferredKeys & (1 << 5)) != 0) ReadData(5, ref pending5, state);
-        if ((deferredKeys & (1 << 6)) != 0) ReadData(6, ref pending6, state);
-        if ((deferredKeys & (1 << 7)) != 0) ReadData(7, ref pending7, state);
-        if ((deferredKeys & (1 << 8)) != 0) ReadData(8, ref pending8, state);
-        if ((deferredKeys & (1 << 9)) != 0) ReadData(9, ref pending9, state);
+        if (deferred is not null)
+        {
+            for (var index = 0; index < deferred.Length; index++)
+            {
+                if (deferred[index] is not { } bytes)
+                    continue;
+
+                var pending = new MessagePackReader(bytes.AsSpan());
+                try
+                {
+                    ReadData(index + 4, ref pending, state);
+                }
+                finally
+                {
+                    pending.Dispose();
+                }
+            }
+        }
 
         var observers = state.Observers.ToImmutable();
         var records = state.Records.ToImmutable();
@@ -353,13 +353,13 @@ internal sealed class GossipFormatter : IAkkaMessagePackFormatter<Gossip>
         foreach (var pair in values)
             entries[position++] = new KeyValuePair<int, long>(Index(addressIndexes, pair.Key), pair.Value);
         Array.Sort(entries, static (left, right) => left.Key.CompareTo(right.Key));
-        writer.Write(key);
+        writer.WriteInt32(key);
         writer.WriteArrayHeader(entries.Length);
         foreach (var entry in entries)
         {
             writer.WriteArrayHeader(2);
-            writer.Write(entry.Key);
-            writer.Write(entry.Value);
+            writer.WriteInt32(entry.Key);
+            writer.WriteInt64(entry.Value);
         }
     }
 

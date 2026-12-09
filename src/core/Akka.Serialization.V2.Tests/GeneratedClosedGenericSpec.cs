@@ -72,7 +72,7 @@ public sealed class GeneratedClosedGenericSpec : IAsyncLifetime
         var message = new Wrapper<OrderRequest>("wrap-4", new OrderRequest("order-4", 9), null);
         var bytes = _serializer.ToBinary(message);
 
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
+        using var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
         reader.ReadMapHeader().Should().Be(3);
         reader.ReadInt32().Should().Be(1);
         reader.ReadString().Should().Be("wrap-4");
@@ -84,7 +84,7 @@ public sealed class GeneratedClosedGenericSpec : IAsyncLifetime
         reader.ReadInt32().Should().Be(9);
         reader.ReadInt32().Should().Be(3);
         reader.TryReadNil().Should().BeTrue();
-        reader.Consumed.Should().Be(bytes.Length);
+        reader.BytesConsumed.Should().Be(bytes.Length);
     }
 
     [Fact(DisplayName = "Closed construction SizeHint should be exact")]

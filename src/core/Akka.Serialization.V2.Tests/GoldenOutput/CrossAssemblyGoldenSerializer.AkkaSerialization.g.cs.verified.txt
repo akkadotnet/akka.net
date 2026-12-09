@@ -36,29 +36,19 @@ public sealed partial class CrossAssemblyGoldenSerializer
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        if (writer is global::Akka.Serialization.PooledPayloadWriter pooledWriter)
+        writer.GetSpan(1);
+        var messagePackWriter = new global::MessagePack.MessagePackWriter();
+        try
         {
-            var pooledMessagePackWriter = new global::MessagePack.MessagePackWriter(pooledWriter);
-            var initialCount = pooledWriter.WrittenCount;
-            SerializeMessagePack(obj, ref pooledMessagePackWriter);
-            pooledMessagePackWriter.Flush();
-            return checked(pooledWriter.WrittenCount - initialCount);
+            SerializeMessagePack(obj, ref messagePackWriter);
+            var written = checked((int)messagePackWriter.BytesWritten);
+            messagePackWriter.WriteTo(writer);
+            return written;
         }
-
-        if (writer is global::System.Buffers.ArrayBufferWriter<byte> arrayWriter)
+        finally
         {
-            var arrayMessagePackWriter = new global::MessagePack.MessagePackWriter(arrayWriter);
-            var initialCount = arrayWriter.WrittenCount;
-            SerializeMessagePack(obj, ref arrayMessagePackWriter);
-            arrayMessagePackWriter.Flush();
-            return checked(arrayWriter.WrittenCount - initialCount);
+            messagePackWriter.Dispose();
         }
-
-        var countingWriter = new AkkaGeneratedCountingBufferWriter(writer);
-        var messagePackWriter = new global::MessagePack.MessagePackWriter(countingWriter);
-        SerializeMessagePack(obj, ref messagePackWriter);
-        messagePackWriter.Flush();
-        return checked((int)countingWriter.BytesWritten);
     }
 
     protected override bool WritesInlinePayload => true;
@@ -87,14 +77,21 @@ public sealed partial class CrossAssemblyGoldenSerializer
     public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
     {
         var reader = new global::MessagePack.MessagePackReader(bytes);
-        return manifest switch
+        try
         {
-            "pay-v1" => ReadPay_384df7fd858f6f7f(ref reader),
-            "order-notice-v1" => ReadOrderNotice_3def97761e06e807(ref reader),
-            "holder-v1" => ReadHolder_cb3017c4c200fc62(ref reader),
-            "wrapper-int-v1" => ReadWrapperInt_caa436395c8a15b6(ref reader),
-            _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
-        };
+            return manifest switch
+            {
+                "pay-v1" => ReadPay_384df7fd858f6f7f(ref reader),
+                "order-notice-v1" => ReadOrderNotice_3def97761e06e807(ref reader),
+                "holder-v1" => ReadHolder_cb3017c4c200fc62(ref reader),
+                "wrapper-int-v1" => ReadWrapperInt_caa436395c8a15b6(ref reader),
+                _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
+            };
+        }
+        finally
+        {
+            reader.Dispose();
+        }
     }
 
     public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
@@ -103,24 +100,31 @@ public sealed partial class CrossAssemblyGoldenSerializer
         {
             var manifestBytes = manifest.FirstSpan;
             var reader = new global::MessagePack.MessagePackReader(bytes);
-            switch (manifestBytes.Length)
+            try
             {
-                case 6:
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "pay-v1"u8))
-                        return ReadPay_384df7fd858f6f7f(ref reader);
-                    break;
-                case 9:
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "holder-v1"u8))
-                        return ReadHolder_cb3017c4c200fc62(ref reader);
-                    break;
-                case 14:
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "wrapper-int-v1"u8))
-                        return ReadWrapperInt_caa436395c8a15b6(ref reader);
-                    break;
-                case 15:
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "order-notice-v1"u8))
-                        return ReadOrderNotice_3def97761e06e807(ref reader);
-                    break;
+                switch (manifestBytes.Length)
+                {
+                    case 6:
+                        if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "pay-v1"u8))
+                            return ReadPay_384df7fd858f6f7f(ref reader);
+                        break;
+                    case 9:
+                        if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "holder-v1"u8))
+                            return ReadHolder_cb3017c4c200fc62(ref reader);
+                        break;
+                    case 14:
+                        if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "wrapper-int-v1"u8))
+                            return ReadWrapperInt_caa436395c8a15b6(ref reader);
+                        break;
+                    case 15:
+                        if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "order-notice-v1"u8))
+                            return ReadOrderNotice_3def97761e06e807(ref reader);
+                        break;
+                }
+            }
+            finally
+            {
+                reader.Dispose();
             }
         }
         return base.Deserialize(bytes, manifest);
@@ -166,34 +170,6 @@ public sealed partial class CrossAssemblyGoldenSerializer
         };
     }
 
-    private sealed class AkkaGeneratedCountingBufferWriter : global::System.Buffers.IBufferWriter<byte>
-    {
-        private readonly global::System.Buffers.IBufferWriter<byte> _inner;
-
-        public AkkaGeneratedCountingBufferWriter(global::System.Buffers.IBufferWriter<byte> inner)
-        {
-            _inner = inner;
-        }
-
-        public long BytesWritten { get; private set; }
-
-        public void Advance(int count)
-        {
-            _inner.Advance(count);
-            BytesWritten += count;
-        }
-
-        public global::System.Memory<byte> GetMemory(int sizeHint = 0)
-        {
-            return _inner.GetMemory(sizeHint);
-        }
-
-        public global::System.Span<byte> GetSpan(int sizeHint = 0)
-        {
-            return _inner.GetSpan(sizeHint);
-        }
-    }
-
     private int SizeOfPay_384df7fd858f6f7f(global::CrossAssemblyGolden.AssemblyB.Pay message)
     {
         checked
@@ -214,7 +190,7 @@ public sealed partial class CrossAssemblyGoldenSerializer
         writer.WriteMapHeader(1);
         if (message.Amount is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [Amount] on [global::CrossAssemblyGolden.AssemblyB.Pay] is null but is not declared nullable. Declare it CrossAssemblyGolden.AssemblyA.Money? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(1);
+        writer.WriteInt32(1);
         WriteMoney_03727203466ac988(ref writer, message.Amount);
     }
 
@@ -266,7 +242,7 @@ public sealed partial class CrossAssemblyGoldenSerializer
         writer.WriteMapHeader(1);
         if (message.Event is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [Event] on [global::CrossAssemblyGolden.AssemblyB.OrderNotice] is null but is not declared nullable. Declare it CrossAssemblyGolden.AssemblyA.IOrderEvent? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(1);
+        writer.WriteInt32(1);
         WriteUnion_IOrderEvent(ref writer, message.Event);
     }
 
@@ -318,7 +294,7 @@ public sealed partial class CrossAssemblyGoldenSerializer
         writer.WriteMapHeader(1);
         if (message.Count is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [Count] on [global::CrossAssemblyGolden.AssemblyB.Holder] is null but is not declared nullable. Declare it CrossAssemblyGolden.AssemblyA.Wrapper<int>? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(1);
+        writer.WriteInt32(1);
         WriteWrapperInt_caa436395c8a15b6(ref writer, message.Count);
     }
 
@@ -368,10 +344,10 @@ public sealed partial class CrossAssemblyGoldenSerializer
         writer.WriteMapHeader(2);
         if (message.Id is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::CrossAssemblyGolden.AssemblyA.Wrapper<int>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(1);
-        writer.Write(message.Id);
-        writer.Write(2);
-        writer.Write(message.Payload);
+        writer.WriteInt32(1);
+        writer.WriteString(message.Id);
+        writer.WriteInt32(2);
+        writer.WriteInt32(message.Payload);
     }
 
     private global::CrossAssemblyGolden.AssemblyA.Wrapper<int> ReadWrapperInt_caa436395c8a15b6(ref global::MessagePack.MessagePackReader reader)
@@ -420,8 +396,8 @@ public sealed partial class CrossAssemblyGoldenSerializer
     private void WriteMoney_03727203466ac988(ref global::MessagePack.MessagePackWriter writer, global::CrossAssemblyGolden.AssemblyA.Money message)
     {
         writer.WriteMapHeader(1);
-        writer.Write(1);
-        writer.Write(message.Cents);
+        writer.WriteInt32(1);
+        writer.WriteInt64(message.Cents);
     }
 
     private global::CrossAssemblyGolden.AssemblyA.Money ReadMoney_03727203466ac988(ref global::MessagePack.MessagePackReader reader)
@@ -466,8 +442,8 @@ public sealed partial class CrossAssemblyGoldenSerializer
         writer.WriteMapHeader(1);
         if (message.OrderId is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::CrossAssemblyGolden.AssemblyA.Cancelled] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(1);
-        writer.Write(message.OrderId);
+        writer.WriteInt32(1);
+        writer.WriteString(message.OrderId);
     }
 
     private global::CrossAssemblyGolden.AssemblyA.Cancelled ReadCancelled_d37c74148d117549(ref global::MessagePack.MessagePackReader reader)
@@ -512,8 +488,8 @@ public sealed partial class CrossAssemblyGoldenSerializer
         writer.WriteMapHeader(1);
         if (message.OrderId is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::CrossAssemblyGolden.AssemblyA.Placed] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(1);
-        writer.Write(message.OrderId);
+        writer.WriteInt32(1);
+        writer.WriteString(message.OrderId);
     }
 
     private global::CrossAssemblyGolden.AssemblyA.Placed ReadPlaced_319e66f54b337f1f(ref global::MessagePack.MessagePackReader reader)
@@ -547,9 +523,9 @@ public sealed partial class CrossAssemblyGoldenSerializer
         if (runtimeType == typeof(global::CrossAssemblyGolden.AssemblyA.Cancelled))
         {
             writer.WriteMapHeader(2);
-            writer.Write(1);
-            writer.Write("cancelled-v1");
-            writer.Write(2);
+            writer.WriteInt32(1);
+            writer.WriteString("cancelled-v1");
+            writer.WriteInt32(2);
             WriteCancelled_d37c74148d117549(ref writer, (global::CrossAssemblyGolden.AssemblyA.Cancelled)value);
             return;
         }
@@ -557,9 +533,9 @@ public sealed partial class CrossAssemblyGoldenSerializer
         if (runtimeType == typeof(global::CrossAssemblyGolden.AssemblyA.Placed))
         {
             writer.WriteMapHeader(2);
-            writer.Write(1);
-            writer.Write("placed-v1");
-            writer.Write(2);
+            writer.WriteInt32(1);
+            writer.WriteString("placed-v1");
+            writer.WriteInt32(2);
             WritePlaced_319e66f54b337f1f(ref writer, (global::CrossAssemblyGolden.AssemblyA.Placed)value);
             return;
         }

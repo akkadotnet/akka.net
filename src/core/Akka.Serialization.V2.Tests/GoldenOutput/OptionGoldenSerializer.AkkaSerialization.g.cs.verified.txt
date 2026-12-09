@@ -33,29 +33,19 @@ public sealed partial class OptionGoldenSerializer
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        if (writer is global::Akka.Serialization.PooledPayloadWriter pooledWriter)
+        writer.GetSpan(1);
+        var messagePackWriter = new global::MessagePack.MessagePackWriter();
+        try
         {
-            var pooledMessagePackWriter = new global::MessagePack.MessagePackWriter(pooledWriter);
-            var initialCount = pooledWriter.WrittenCount;
-            SerializeMessagePack(obj, ref pooledMessagePackWriter);
-            pooledMessagePackWriter.Flush();
-            return checked(pooledWriter.WrittenCount - initialCount);
+            SerializeMessagePack(obj, ref messagePackWriter);
+            var written = checked((int)messagePackWriter.BytesWritten);
+            messagePackWriter.WriteTo(writer);
+            return written;
         }
-
-        if (writer is global::System.Buffers.ArrayBufferWriter<byte> arrayWriter)
+        finally
         {
-            var arrayMessagePackWriter = new global::MessagePack.MessagePackWriter(arrayWriter);
-            var initialCount = arrayWriter.WrittenCount;
-            SerializeMessagePack(obj, ref arrayMessagePackWriter);
-            arrayMessagePackWriter.Flush();
-            return checked(arrayWriter.WrittenCount - initialCount);
+            messagePackWriter.Dispose();
         }
-
-        var countingWriter = new AkkaGeneratedCountingBufferWriter(writer);
-        var messagePackWriter = new global::MessagePack.MessagePackWriter(countingWriter);
-        SerializeMessagePack(obj, ref messagePackWriter);
-        messagePackWriter.Flush();
-        return checked((int)countingWriter.BytesWritten);
     }
 
     protected override bool WritesInlinePayload => true;
@@ -78,12 +68,19 @@ public sealed partial class OptionGoldenSerializer
     public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
     {
         var reader = new global::MessagePack.MessagePackReader(bytes);
-        return manifest switch
+        try
         {
-            "child-v1" => ReadChild_1a3d25faa911bae1(ref reader),
-            "parent-v1" => ReadParent_5cbd1d8b07eef81c(ref reader),
-            _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
-        };
+            return manifest switch
+            {
+                "child-v1" => ReadChild_1a3d25faa911bae1(ref reader),
+                "parent-v1" => ReadParent_5cbd1d8b07eef81c(ref reader),
+                _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
+            };
+        }
+        finally
+        {
+            reader.Dispose();
+        }
     }
 
     public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
@@ -92,16 +89,23 @@ public sealed partial class OptionGoldenSerializer
         {
             var manifestBytes = manifest.FirstSpan;
             var reader = new global::MessagePack.MessagePackReader(bytes);
-            switch (manifestBytes.Length)
+            try
             {
-                case 8:
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "child-v1"u8))
-                        return ReadChild_1a3d25faa911bae1(ref reader);
-                    break;
-                case 9:
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "parent-v1"u8))
-                        return ReadParent_5cbd1d8b07eef81c(ref reader);
-                    break;
+                switch (manifestBytes.Length)
+                {
+                    case 8:
+                        if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "child-v1"u8))
+                            return ReadChild_1a3d25faa911bae1(ref reader);
+                        break;
+                    case 9:
+                        if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "parent-v1"u8))
+                            return ReadParent_5cbd1d8b07eef81c(ref reader);
+                        break;
+                }
+            }
+            finally
+            {
+                reader.Dispose();
             }
         }
         return base.Deserialize(bytes, manifest);
@@ -137,34 +141,6 @@ public sealed partial class OptionGoldenSerializer
         };
     }
 
-    private sealed class AkkaGeneratedCountingBufferWriter : global::System.Buffers.IBufferWriter<byte>
-    {
-        private readonly global::System.Buffers.IBufferWriter<byte> _inner;
-
-        public AkkaGeneratedCountingBufferWriter(global::System.Buffers.IBufferWriter<byte> inner)
-        {
-            _inner = inner;
-        }
-
-        public long BytesWritten { get; private set; }
-
-        public void Advance(int count)
-        {
-            _inner.Advance(count);
-            BytesWritten += count;
-        }
-
-        public global::System.Memory<byte> GetMemory(int sizeHint = 0)
-        {
-            return _inner.GetMemory(sizeHint);
-        }
-
-        public global::System.Span<byte> GetSpan(int sizeHint = 0)
-        {
-            return _inner.GetSpan(sizeHint);
-        }
-    }
-
     private int SizeOfChild_1a3d25faa911bae1(global::OptionGolden.Child message)
     {
         checked
@@ -182,8 +158,8 @@ public sealed partial class OptionGoldenSerializer
         writer.WriteMapHeader(1);
         if (message.Name is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [Name] on [global::OptionGolden.Child] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(1);
-        writer.Write(message.Name);
+        writer.WriteInt32(1);
+        writer.WriteString(message.Name);
     }
 
     private global::OptionGolden.Child ReadChild_1a3d25faa911bae1(ref global::MessagePack.MessagePackReader reader)
@@ -252,28 +228,28 @@ public sealed partial class OptionGoldenSerializer
     private void WriteParent_5cbd1d8b07eef81c(ref global::MessagePack.MessagePackWriter writer, global::OptionGolden.Parent message)
     {
         writer.WriteMapHeader(4);
-        writer.Write(1);
+        writer.WriteInt32(1);
         if (!message.Child.HasValue)
             writer.WriteNil();
         else
         {
             WriteChild_1a3d25faa911bae1(ref writer, message.Child.Value);
         }
-        writer.Write(2);
+        writer.WriteInt32(2);
         if (!message.Text.HasValue)
             writer.WriteNil();
         else
         {
-            writer.Write(message.Text.Value);
+            writer.WriteString(message.Text.Value);
         }
-        writer.Write(3);
+        writer.WriteInt32(3);
         if (!message.Number.HasValue)
             writer.WriteNil();
         else
         {
-            writer.Write(message.Number.Value);
+            writer.WriteInt32(message.Number.Value);
         }
-        writer.Write(4);
+        writer.WriteInt32(4);
         if (!message.Numbers.HasValue)
             writer.WriteNil();
         else
@@ -287,7 +263,7 @@ public sealed partial class OptionGoldenSerializer
                 writer.WriteArrayHeader(message.Numbers.Value.Count);
                 foreach (var __item0 in message.Numbers.Value)
                 {
-                    writer.Write(__item0);
+                    writer.WriteInt32(__item0);
                 }
             }
         }
