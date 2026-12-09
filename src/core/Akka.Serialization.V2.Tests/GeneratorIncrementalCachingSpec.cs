@@ -74,11 +74,17 @@ public sealed class GeneratorIncrementalCachingSpec
         [AkkaSerializable]
         public sealed record Wrapper<T>(
             [property: AkkaField(1)] string Id,
-            [property: AkkaField(2)] T Payload) : IProtocol;
+            [property: AkkaField(2)] T Payload) : IProtocol
+        {
+            [AkkaSerializable]
+            public sealed record Nested([property: AkkaField(1)] T Payload);
+        }
 
         [AkkaSerializer<IProtocol>("caching-sample", 150001)]
         [AkkaSerializerFormatter<Foreign, ForeignFormatter>]
         [AkkaSerializerIncludes<Wrapper<int>>(Manifest = "wrapper-int-v1")]
+        [AkkaSerializerIncludes<Wrapper<int>.Nested>(Manifest = "nested-int-v1")]
+        [AkkaSerializerIncludes<Wrapper<string>.Nested>(Manifest = "nested-string-v1")]
         [AkkaSerializerIncludes<Foreign>(Manifest = "foreign-v1")]
         public sealed partial class SampleSerializer : AkkaSerializer
         {
@@ -131,6 +137,9 @@ public sealed class GeneratorIncrementalCachingSpec
         // Guard against a vacuous pass: the baseline source must actually generate, cleanly.
         firstRun.Diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         firstRun.GeneratedTrees.Should().NotBeEmpty();
+        firstRun.GeneratedTrees.Single().ToString().Should()
+            .Contain("global::CachingSample.Wrapper<int>.Nested => \"nested-int-v1\"")
+            .And.Contain("global::CachingSample.Wrapper<string>.Nested => \"nested-string-v1\"");
 
         // The unrelated edit: same trees except one file the generator does not care about.
         var editedTree = CSharpSyntaxTree.ParseText(UnrelatedSourceAfter, parseOptions, path: "Unrelated.cs");
