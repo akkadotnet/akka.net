@@ -5,6 +5,8 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+using System.Collections.Immutable;
 using Akka.Actor;
 using Akka.Cluster;
 using Xunit;
@@ -42,6 +44,24 @@ namespace Akka.DistributedData.Tests
             var vv4 = vv3.Increment(_node2);
             Assert.Equal(vv4.VersionAt(_node1), vv3.VersionAt(_node1));
             Assert.True(vv4.VersionAt(_node2) > vv3.VersionAt(_node2));
+        }
+
+        [Fact(DisplayName = "Equal version vectors ignore entry order and representation")]
+        public void Should_CompareAndHashEqually_When_VersionVectorRepresentationDiffers()
+        {
+            var otherIncarnation = new UniqueAddress(_node2.Address, _node1.Uid);
+            var versions = ImmutableDictionary<UniqueAddress, long>.Empty.Add(_node1, 10);
+            var single = VersionVector.Create(_node1, 10);
+            var multi = new MultiVersionVector(versions);
+            var left = new MultiVersionVector(versions.Add(otherIncarnation, 20));
+            var right = new MultiVersionVector(ImmutableDictionary<UniqueAddress, long>.Empty
+                .Add(otherIncarnation, 20).Add(_node1, 10));
+
+            Assert.Multiple(
+                () => Assert.True(left.Equals(right)),
+                () => Assert.True(left.IsSame(right)),
+                () => Assert.Equal(VersionVector.Ordering.Same, left.Compare(right)),
+                () => Assert.Equal(single.GetHashCode(), multi.GetHashCode()));
         }
 
         [Fact]

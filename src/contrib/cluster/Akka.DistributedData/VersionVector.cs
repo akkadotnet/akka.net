@@ -5,13 +5,13 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable warnings
 using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using Akka.Cluster;
 using Akka.Util.Internal;
 
@@ -50,11 +50,6 @@ namespace Akka.DistributedData
 
         protected static readonly AtomicCounterLong Counter = new(1L);
 
-        /// <summary>
-        /// Marker to signal that we have reached the end of a version vector.
-        /// </summary>
-        private static readonly (UniqueAddress addr, long version) EndMarker = (null, long.MinValue);
-
         public abstract bool IsEmpty { get; }
 
         public abstract int Count { get; }
@@ -62,9 +57,6 @@ namespace Akka.DistributedData
         public abstract IEnumerator<KeyValuePair<UniqueAddress, long>> VersionEnumerator { get; }
 
         internal abstract IEnumerable<(UniqueAddress addr, long version)> InternalVersions { get; }
-
-        internal IEnumerator<(UniqueAddress addr, long version)> InternalVersionEnumerator =>
-            InternalVersions.GetEnumerator();
 
         public static readonly VersionVector Empty = new MultiVersionVector(ImmutableDictionary<UniqueAddress, long>.Empty);
 
@@ -108,14 +100,21 @@ namespace Akka.DistributedData
 
         public override int GetHashCode()
         {
-            var hash = 373;
-            foreach (var (addr, ver) in InternalVersions)
+            unchecked
             {
-                hash = hash * 31 + addr.GetHashCode();
-                hash = hash * 31 + ver.GetHashCode();
+                var vector = NormalizeForComparison(this);
+                var hash = vector.Count;
+                foreach (var (node, version) in vector.InternalVersions)
+                {
+                    hash += VersionHashCode(node, version);
+                }
+
+                return hash;
             }
-            return hash;
         }
+
+        internal static int VersionHashCode(UniqueAddress node, long version)
+            => unchecked((node.GetHashCode() * 397) ^ version.GetHashCode());
 
         /// <summary>
         /// Returns true if this VersionVector has the same history
@@ -123,7 +122,7 @@ namespace Akka.DistributedData
         /// </summary>
         public bool IsSame(VersionVector y) => CompareOnlyTo(y, Ordering.Same) == Ordering.Same;
 
-        public bool IsConcurrent(VersionVector y) => CompareOnlyTo(y, Ordering.Concurrent) == Ordering.Concurrent;
+        public bool IsConcurrent(VersionVector y) => Compare(y) == Ordering.Concurrent;
 
         public bool IsBefore(VersionVector y) => CompareOnlyTo(y, Ordering.Before) == Ordering.Before;
 
@@ -174,61 +173,44 @@ namespace Akka.DistributedData
         {
             if (ReferenceEquals(this, other)) return Ordering.Same;
 
-            using var ie1 = InternalVersionEnumerator;
-            using var ie2 = other.InternalVersionEnumerator;
-            return Compare(ie1, ie2, order == Ordering.Concurrent ? Ordering.FullOrder : order);
+            var left = NormalizeForComparison(this);
+            var right = NormalizeForComparison(other);
+            var currentOrder = Ordering.Same;
+            var commonNodes = 0;
+            foreach (var (node, version) in left.InternalVersions)
+            {
+                var otherVersion = right.VersionAt(node);
+                var hasNode = otherVersion != 0 || right.Contains(node);
+                if (hasNode)
+                {
+                    commonNodes++;
+                    if (version == otherVersion) continue;
+                }
+
+                var nodeOrder = !hasNode || version > otherVersion ? Ordering.After : Ordering.Before;
+                if (currentOrder != Ordering.Same && currentOrder != nodeOrder) return Ordering.Concurrent;
+                if (order != Ordering.FullOrder && order != nodeOrder) return nodeOrder;
+                currentOrder = nodeOrder;
+            }
+
+            // A node present only in the other vector contributes a Before comparison.
+            if (commonNodes < right.Count)
+                return currentOrder == Ordering.After ? Ordering.Concurrent : Ordering.Before;
+
+            return currentOrder;
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static T NextOrElse<T>(IEnumerator<T> enumerator, T defaultValue) =>
-            enumerator.MoveNext() ? enumerator.Current : defaultValue;
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static Ordering Compare(IEnumerator<(UniqueAddress addr, long version)> i1,
-            IEnumerator<(UniqueAddress addr, long version)> i2, Ordering requestedOrder)
+        private static VersionVector NormalizeForComparison(VersionVector vector)
         {
-            var nt1 = NextOrElse(i1, EndMarker);
-            var nt2 = NextOrElse(i2, EndMarker);
-            var currentOrder = Ordering.Same;
-            while (true)
-            {
-                if (requestedOrder != Ordering.FullOrder && currentOrder != Ordering.Same && currentOrder != requestedOrder) return currentOrder;
-                else if (Equals(nt1, EndMarker) && Equals(nt2, EndMarker)) return currentOrder;
-                else if (Equals(nt1, EndMarker)) return currentOrder == Ordering.After ? Ordering.Concurrent : Ordering.Before;
-                else if (Equals(nt2, EndMarker)) return currentOrder == Ordering.Before ? Ordering.Concurrent : Ordering.After;
-                else
-                {
-                    var nc = nt1.addr.CompareTo(nt2.addr);
-                    if (nc == 0)
-                    {
-                        if (nt1.version < nt2.version)
-                        {
-                            if (currentOrder == Ordering.After) return Ordering.Concurrent;
-                            currentOrder = Ordering.Before;
-                        }
-                        else if (nt1.version > nt2.version)
-                        {
-                            if (currentOrder == Ordering.Before) return Ordering.Concurrent;
-                            currentOrder = Ordering.After;
-                        }
+            if (vector is not MultiVersionVector multi
+                || ReferenceEquals(multi.Versions.KeyComparer, EqualityComparer<UniqueAddress>.Default))
+                return vector;
 
-                        nt1 = NextOrElse(i1, EndMarker);
-                        nt2 = NextOrElse(i2, EndMarker);
-                    }
-                    else if (nc < 0)
-                    {
-                        if (currentOrder == Ordering.Before) return Ordering.Concurrent;
-                        currentOrder = Ordering.After;
-                        nt1 = NextOrElse(i1, EndMarker);
-                    }
-                    else
-                    {
-                        if (currentOrder == Ordering.After) return Ordering.Concurrent;
-                        currentOrder = Ordering.Before;
-                        nt2 = NextOrElse(i2, EndMarker);
-                    }
-                }
-            }
+            // Use UniqueAddress equality even when the supplied dictionary uses another comparer.
+            // Repeated entries for one node contribute its highest version.
+            var versions = multi.Versions.GroupBy(entry => entry.Key)
+                .ToImmutableDictionary(group => group.Key, group => group.Max(entry => entry.Value));
+            return Create(versions);
         }
     }
 
@@ -337,13 +319,7 @@ namespace Akka.DistributedData
 
         public override string ToString() => $"VersionVector({Node}->{Version})";
 
-        public override int GetHashCode()
-        {
-            unchecked
-            {
-                return (int)(Node.GetHashCode() ^ Version);
-            }
-        }
+        public override int GetHashCode() => unchecked(1 + VersionHashCode(Node, Version));
     }
 
     [Serializable]
@@ -426,18 +402,6 @@ namespace Akka.DistributedData
             $"VersionVector({string.Join(";", Versions.Select(kv => $"({kv.Key}->{kv.Value})"))})";
 
         
-        public override int GetHashCode()
-        {
-            unchecked
-            {
-                var seed = 17;
-                foreach (var v in Versions)
-                {
-                    seed *= (int)(v.Key.GetHashCode() ^ v.Value);
-                }
-
-                return seed;
-            }
-        }
+        public override int GetHashCode() => base.GetHashCode();
     }
 }
