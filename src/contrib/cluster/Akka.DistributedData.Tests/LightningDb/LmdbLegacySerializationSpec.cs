@@ -14,6 +14,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
+using Akka.Cluster.Sharding;
 using Akka.Cluster.Tools.PublishSubscribe;
 using Akka.Configuration;
 using Akka.DistributedData.Durable;
@@ -123,24 +124,38 @@ public sealed class LmdbLegacySerializationSpec
             var fixture = SeedLegacyRecords(directory.FullName, shardingKeys);
             Assert.Equal(shardingKeys.Count, fixture.Count);
 
-            var config = ConfigurationFactory.ParseString($"akka.actor.serialization-v2 = {(serializationV2 ? "on" : "off")}")
-                .WithFallback(GoldenSharding.Config(directory.FullName));
-            await using var kit = new ActorTestKit(config, GoldenSharding.SystemName, _output);
-            var cluster = Akka.Cluster.Cluster.Get(kit.Sys);
-            using var cancellation = new CancellationTokenSource(Timeout);
-            await cluster.JoinAsync(cluster.SelfAddress, cancellation.Token);
+            await Restart(serializationV2, GoldenSharding.EntityIds, startExtraEntity: serializationV2);
+            if (serializationV2)
+                await Restart(false, GoldenSharding.EntityIds.Append("east-3"), startExtraEntity: false);
 
-            var started = kit.CreateTestProbe();
-            await GoldenSharding.StartAsync(kit.Sys, started.Ref).WaitAsync(cancellation.Token);
-
-            var remaining = GoldenSharding.EntityIds.ToHashSet(StringComparer.Ordinal);
-            foreach (var _ in GoldenSharding.EntityIds)
+            async Task Restart(bool v2, IEnumerable<string> existing, bool startExtraEntity)
             {
-                var id = await started.ExpectMsgAsync<string>(Timeout);
-                Assert.True(remaining.Remove(id), $"Unexpected or duplicate entity startup for {id}.");
-            }
+                var config = ConfigurationFactory.ParseString($"akka.actor.serialization-v2 = {(v2 ? "on" : "off")}")
+                    .WithFallback(GoldenSharding.Config(directory.FullName));
+                await using var kit = new ActorTestKit(config, GoldenSharding.SystemName, _output);
+                Assert.Equal(v2 ? 53 : 13, ((ExtendedActorSystem)kit.Sys).Serialization
+                    .FindSerializerForType(typeof(ShardCoordinator.CoordinatorState)).Identifier);
+                var cluster = Akka.Cluster.Cluster.Get(kit.Sys);
+                using var cancellation = new CancellationTokenSource(Timeout);
+                await cluster.JoinAsync(cluster.SelfAddress, cancellation.Token);
 
-            await kit.ShutdownAsync(Timeout, verifySystemShutdown: true);
+                var started = kit.CreateTestProbe();
+                var region = await GoldenSharding.StartAsync(kit.Sys, started.Ref).WaitAsync(cancellation.Token);
+                var remaining = existing.ToHashSet(StringComparer.Ordinal);
+                for (var count = remaining.Count; count > 0; count--)
+                {
+                    var id = await started.ExpectMsgAsync<string>(Timeout, cancellationToken: cancellation.Token);
+                    Assert.True(remaining.Remove(id), $"Unexpected or duplicate entity startup for {id}.");
+                }
+
+                if (startExtraEntity)
+                {
+                    region.Tell(new ShardingEnvelope("east-3", "start"));
+                    await started.ExpectMsgAsync("east-3", Timeout, cancellationToken: cancellation.Token);
+                }
+
+                await kit.ShutdownAsync(Timeout, verifySystemShutdown: true);
+            }
         }
         finally
         {
