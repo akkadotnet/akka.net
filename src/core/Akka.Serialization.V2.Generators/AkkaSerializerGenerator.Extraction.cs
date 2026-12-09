@@ -1315,6 +1315,9 @@ public sealed partial class AkkaSerializerGenerator
     {
         var formatters = ExtractFormatters(symbol, knownTypes.MessageFormatterAttribute,
             knownTypes.ExtendedActorSystem, compilation, isMessageDefault: true);
+        if (IsFSharpUnion(symbol))
+            return ExtractFSharpUnion(symbol, key, manifest, knownTypes, definitionFullName, formatters);
+
         if (IsDeclaredAsUnion(symbol))
         {
             var unionField = new FieldInfo(0, string.Empty, key.DisplayName ?? string.Empty,
@@ -1379,68 +1382,7 @@ public sealed partial class AkkaSerializerGenerator
                 inheritedMembers.Add(annotated!);
 
             var index = (int)fieldAttribute.ConstructorArguments[0].Value!;
-            var memberType = GetMemberType(member);
-            // Akka.Util.Option<T> is written exactly as an optional T (None is nil, Some(v) is what a
-            // non-nullable T field writes), so everything below maps the INNER type; the field carries
-            // the option type separately (FieldInfo.OptionTypeFullName). An option whose inner type
-            // cannot be an optional value (Option<Option<T>>, Option<T?>, Option<object>) is not
-            // unwrapped and falls through as an unsupported generic type (AKKASG003).
-            var optionInner = TryGetOptionInnerType(memberType, knownTypes);
-            var fieldType = optionInner ?? memberType;
-            // An unconstrained `T? One` closed over a value type (Box<int>) is plain int, not Nullable<int>:
-            // its annotation stays Annotated but only a reference type can honor it.
-            var isNullable = optionInner != null
-                || (GetMemberNullableAnnotation(member) == NullableAnnotation.Annotated && !memberType.IsValueType)
-                || IsNullableValueType(memberType);
-            // A property whose static type is `object` (nullable or not), after generic
-            // substitution, is always the envelope-payload boundary: the type alone carries that
-            // meaning, with no attribute involved.
-            var isEnvelopePayload = fieldType.SpecialType == SpecialType.System_Object;
-            // Precedence: an `object`-typed field is always the envelope boundary (matching its
-            // documented precedence over formatter registrations). A C# 15 union field (TUnion or
-            // Nullable<TUnion>) is a union whose cases are the union's own; a Union mapping with
-            // IsValueType marks it (see FieldInfo.IsCSharpUnion). A field typed as an open or closed
-            // hierarchy base (see IsInferredUnionBase) is a union whose members are resolved later,
-            // once per compilation, from every [AkkaSerializable] type that derives from or
-            // implements it: an empty UnionMembers on a Union mapping is that "resolve later" signal.
-            var unionMembers = ImmutableArray<UnionMemberInfo>.Empty;
-            TypeMapping mapping;
-            if (isEnvelopePayload)
-            {
-                mapping = new TypeMapping(FieldKind.EnvelopePayload);
-            }
-            else if (TryGetCSharpUnionType(fieldType, knownTypes) is { } csharpUnionType)
-            {
-                unionMembers = ExtractCSharpUnionCases(csharpUnionType, knownTypes);
-                mapping = WithFormatterTarget(new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(csharpUnionType), isValueType: true), csharpUnionType);
-            }
-            else
-            {
-                mapping = MapType(fieldType, knownTypes);
-                if (fieldType is INamedTypeSymbol namedFieldType && IsInferredUnionBase(namedFieldType, mapping, knownTypes))
-                    mapping = new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(namedFieldType), formatterTarget: mapping.FormatterTarget);
-
-                // A union or included generic is named by its unannotated identity (GetMappedTypeName); keep
-                // the annotated text so the call sites can bridge to it.
-                if (mapping.Kind == FieldKind.Union || (mapping.Kind == FieldKind.Object && mapping.IsGenericConstruction))
-                    mapping = mapping.WithAnnotatedTypeName(BridgeName(GetAnnotatedTypeName(fieldType), fieldType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
-            }
-
-            fields.Add(new FieldInfo(
-                index,
-                member.Name,
-                GetMappedTypeName(fieldType, mapping),
-                mapping,
-                isNullable,
-                unionMembers: unionMembers,
-                optionTypeFullName: optionInner != null ? GetOptionTypeName(memberType) : string.Empty,
-                rejectsNull: optionInner == null
-                    && memberType.IsReferenceType
-                    && memberType.TypeKind != TypeKind.TypeParameter
-                    // A closed generic's substituted member (Wrapper<string>.Payload) is declared as T, whose
-                    // nullability the closing cannot express, so it is exempt like the open definition.
-                    && GetMemberType(member.OriginalDefinition).TypeKind != TypeKind.TypeParameter
-                    && GetMemberNullableAnnotation(member) == NullableAnnotation.NotAnnotated));
+            fields.Add(ExtractField(member, index, knownTypes));
             fieldSymbols.Add(member);
         }
 
@@ -1507,6 +1449,72 @@ public sealed partial class AkkaSerializerGenerator
         bool IsLocal(INamedTypeSymbol type)
             => SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, symbol.ContainingAssembly)
                 && compilation.IsSymbolAccessibleWithin(type, compilation.Assembly);
+    }
+
+    private static FieldInfo ExtractField(ISymbol member, int index, KnownTypes knownTypes)
+    {
+        var memberType = GetMemberType(member);
+        // Akka.Util.Option<T> is written exactly as an optional T (None is nil, Some(v) is what a
+        // non-nullable T field writes), so everything below maps the INNER type; the field carries
+        // the option type separately (FieldInfo.OptionTypeFullName). An option whose inner type
+        // cannot be an optional value (Option<Option<T>>, Option<T?>, Option<object>) is not
+        // unwrapped and falls through as an unsupported generic type (AKKASG003).
+        var optionInner = TryGetOptionInnerType(memberType, knownTypes);
+        var fieldType = optionInner ?? memberType;
+        // An unconstrained `T? One` closed over a value type (Box<int>) is plain int, not Nullable<int>:
+        // its annotation stays Annotated but only a reference type can honor it.
+        var isNullable = optionInner != null
+            || (GetMemberNullableAnnotation(member) == NullableAnnotation.Annotated && !memberType.IsValueType)
+            || IsNullableValueType(memberType);
+        // A property whose static type is `object` (nullable or not), after generic
+        // substitution, is always the envelope-payload boundary: the type alone carries that
+        // meaning, with no attribute involved.
+        var isEnvelopePayload = fieldType.SpecialType == SpecialType.System_Object;
+        // Precedence: an `object`-typed field is always the envelope boundary (matching its
+        // documented precedence over formatter registrations). A C# 15 union field (TUnion or
+        // Nullable<TUnion>) is a union whose cases are the union's own; a Union mapping with
+        // IsValueType marks it (see FieldInfo.IsCSharpUnion). A field typed as an open or closed
+        // hierarchy base (see IsInferredUnionBase) is a union whose members are resolved later,
+        // once per compilation, from every [AkkaSerializable] type that derives from or
+        // implements it: an empty UnionMembers on a Union mapping is that "resolve later" signal.
+        var unionMembers = ImmutableArray<UnionMemberInfo>.Empty;
+        TypeMapping mapping;
+        if (isEnvelopePayload)
+        {
+            mapping = new TypeMapping(FieldKind.EnvelopePayload);
+        }
+        else if (TryGetCSharpUnionType(fieldType, knownTypes) is { } csharpUnionType)
+        {
+            unionMembers = ExtractCSharpUnionCases(csharpUnionType, knownTypes);
+            mapping = WithFormatterTarget(new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(csharpUnionType), isValueType: true), csharpUnionType);
+        }
+        else
+        {
+            mapping = MapType(fieldType, knownTypes);
+            if (fieldType is INamedTypeSymbol namedFieldType && IsInferredUnionBase(namedFieldType, mapping, knownTypes))
+                mapping = new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(namedFieldType), formatterTarget: mapping.FormatterTarget);
+
+            // A union or included generic is named by its unannotated identity (GetMappedTypeName); keep
+            // the annotated text so the call sites can bridge to it.
+            if (mapping.Kind == FieldKind.Union || (mapping.Kind == FieldKind.Object && mapping.IsGenericConstruction))
+                mapping = mapping.WithAnnotatedTypeName(BridgeName(GetAnnotatedTypeName(fieldType), fieldType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
+        }
+
+        return new FieldInfo(
+            index,
+            member.Name,
+            GetMappedTypeName(fieldType, mapping),
+            mapping,
+            isNullable,
+            unionMembers: unionMembers,
+            optionTypeFullName: optionInner != null ? GetOptionTypeName(memberType) : string.Empty,
+            rejectsNull: optionInner == null
+                && memberType.IsReferenceType
+                && memberType.TypeKind != TypeKind.TypeParameter
+                // A closed generic's substituted member (Wrapper<string>.Payload) is declared as T, whose
+                // nullability the closing cannot express, so it is exempt like the open definition.
+                && GetMemberType(member.OriginalDefinition).TypeKind != TypeKind.TypeParameter
+                && GetMemberNullableAnnotation(member) == NullableAnnotation.NotAnnotated);
     }
 
     /// <summary>
@@ -1892,7 +1900,7 @@ public sealed partial class AkkaSerializerGenerator
         if (mapping.Kind is not (FieldKind.Unsupported or FieldKind.MissingSerializableDefinition))
             return false;
 
-        if (IsInSystemNamespace(type) || IsEnumerable(type) || IsAkkaCoreType(type, knownTypes))
+        if (IsInSystemNamespace(type) || IsEnumerable(type) || IsAkkaCoreType(type, knownTypes) || IsFSharpUnion(type))
             return false;
 
         if (type.TypeKind == TypeKind.Interface)
@@ -2188,6 +2196,23 @@ public sealed partial class AkkaSerializerGenerator
             return false;
 
         var definition = namedType.OriginalDefinition;
+
+        if (definition.ContainingAssembly.Name == "FSharp.Core"
+            && definition.ContainingNamespace.ToDisplayString() == "Microsoft.FSharp.Collections")
+        {
+            switch (definition.MetadataName)
+            {
+                case "FSharpList`1":
+                    mapping = MapSingleArgumentCollection(FieldKind.FSharpList, namedType, knownTypes);
+                    return true;
+                case "FSharpSet`1":
+                    mapping = MapSingleArgumentCollection(FieldKind.FSharpSet, namedType, knownTypes);
+                    return true;
+                case "FSharpMap`2":
+                    mapping = MapKeyValueCollection(FieldKind.FSharpMap, namedType, knownTypes);
+                    return true;
+            }
+        }
 
         if (TryMatchSingleArgumentKind(definition, knownTypes, out var singleArgumentKind))
         {

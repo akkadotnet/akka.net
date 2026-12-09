@@ -252,6 +252,9 @@ public sealed partial class AkkaSerializerGenerator
     private static void CollectForeignReferences(
         MessageInfo message, HashSet<TypeKey> destination, Dictionary<TypeKey, FormatterInfo>? serializerFormatters = null)
     {
+        foreach (var unionCase in message.FSharpCases)
+            CollectForeignReferences(unionCase, destination, serializerFormatters);
+
         foreach (var field in message.Fields)
         {
             if (FindFormatter(field.Mapping, message.Formatters, serializerFormatters) != null)
