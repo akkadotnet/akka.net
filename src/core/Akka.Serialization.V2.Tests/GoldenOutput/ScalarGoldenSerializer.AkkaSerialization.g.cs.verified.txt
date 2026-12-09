@@ -76,9 +76,9 @@ public sealed partial class ScalarGoldenSerializer
         {
             return manifest switch
             {
-                "required-v1" => ReadRequired_16ad6097acd319fa(ref reader),
-                "optional-v1" => ReadOptional_6961f19ed33b9c1d(ref reader),
-                "positions-v1" => ReadPositions_070ce42b774b53ba(ref reader),
+                "required-v1" => ReadRequired_16ad6097acd319fa(ref reader, in bytes),
+                "optional-v1" => ReadOptional_6961f19ed33b9c1d(ref reader, in bytes),
+                "positions-v1" => ReadPositions_070ce42b774b53ba(ref reader, in bytes),
                 _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
             };
         }
@@ -103,17 +103,17 @@ public sealed partial class ScalarGoldenSerializer
                         {
                             case 111:
                                 if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "optional-v1"u8))
-                                    return ReadOptional_6961f19ed33b9c1d(ref reader);
+                                    return ReadOptional_6961f19ed33b9c1d(ref reader, in bytes);
                                 break;
                             case 114:
                                 if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "required-v1"u8))
-                                    return ReadRequired_16ad6097acd319fa(ref reader);
+                                    return ReadRequired_16ad6097acd319fa(ref reader, in bytes);
                                 break;
                         }
                         break;
                     case 12:
                         if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "positions-v1"u8))
-                            return ReadPositions_070ce42b774b53ba(ref reader);
+                            return ReadPositions_070ce42b774b53ba(ref reader, in bytes);
                         break;
                 }
             }
@@ -125,7 +125,7 @@ public sealed partial class ScalarGoldenSerializer
         return base.Deserialize(bytes, manifest);
     }
 
-    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest, in ReadOnlySequence<byte> __source)
     {
         if (manifest.IsSingleSegment)
         {
@@ -137,21 +137,21 @@ public sealed partial class ScalarGoldenSerializer
                     {
                         case 111:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "optional-v1"u8))
-                                return ReadOptional_6961f19ed33b9c1d(ref reader);
+                                return ReadOptional_6961f19ed33b9c1d(ref reader, in __source);
                             break;
                         case 114:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "required-v1"u8))
-                                return ReadRequired_16ad6097acd319fa(ref reader);
+                                return ReadRequired_16ad6097acd319fa(ref reader, in __source);
                             break;
                     }
                     break;
                 case 12:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "positions-v1"u8))
-                        return ReadPositions_070ce42b774b53ba(ref reader);
+                        return ReadPositions_070ce42b774b53ba(ref reader, in __source);
                     break;
             }
         }
-        return base.DeserializeMessagePack(ref reader, manifest);
+        return DeserializeMessagePackValue(ref reader, manifest, in __source);
     }
 
     public override int SizeHint(object obj)
@@ -205,7 +205,7 @@ public sealed partial class ScalarGoldenSerializer
         writer.WriteUInt16((ushort)message.Char);
     }
 
-    private global::ScalarGolden.Required ReadRequired_16ad6097acd319fa(ref global::MessagePack.MessagePackReader reader)
+    private global::ScalarGolden.Required ReadRequired_16ad6097acd319fa(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         global::System.TimeSpan span = default;
@@ -362,7 +362,7 @@ public sealed partial class ScalarGoldenSerializer
             writer.WriteUInt16((ushort)message.Char.Value);
     }
 
-    private global::ScalarGolden.Optional ReadOptional_6961f19ed33b9c1d(ref global::MessagePack.MessagePackReader reader)
+    private global::ScalarGolden.Optional ReadOptional_6961f19ed33b9c1d(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         global::System.TimeSpan? span = null;
@@ -590,7 +590,7 @@ public sealed partial class ScalarGoldenSerializer
         }
     }
 
-    private global::ScalarGolden.Positions ReadPositions_070ce42b774b53ba(ref global::MessagePack.MessagePackReader reader)
+    private global::ScalarGolden.Positions ReadPositions_070ce42b774b53ba(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         global::System.Collections.Generic.List<global::System.TimeSpan>? spans = default;

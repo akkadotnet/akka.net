@@ -97,13 +97,13 @@ public sealed partial class ExpansionGoldenSerializer
         {
             return manifest switch
             {
-                "cassette-v1" => ReadCassette_4bdc6a9e228a3ee8(ref reader),
-                "notice-v1" => ReadNotice_f843c0b53d323017(ref reader),
-                "env-any" => ReadEnvelopeIComms_e248a202263adb26(ref reader),
-                "env/notice-v1" => ReadEnvelopeNotice_475b77b9a42b5388(ref reader),
-                "env-cassette-v1" => ReadEnvelopeCassette_08f82fc0022c9673(ref reader),
-                "pair/cassette-v1/env-cassette-v1" => ReadPairCassetteEnvelopeCassette_8cd1964eb419015a(ref reader),
-                "pair/notice-v1/env-cassette-v1" => ReadPairNoticeEnvelopeCassette_d58f37ca5fd78c52(ref reader),
+                "cassette-v1" => ReadCassette_4bdc6a9e228a3ee8(ref reader, in bytes),
+                "notice-v1" => ReadNotice_f843c0b53d323017(ref reader, in bytes),
+                "env-any" => ReadEnvelopeIComms_e248a202263adb26(ref reader, in bytes),
+                "env/notice-v1" => ReadEnvelopeNotice_475b77b9a42b5388(ref reader, in bytes),
+                "env-cassette-v1" => ReadEnvelopeCassette_08f82fc0022c9673(ref reader, in bytes),
+                "pair/cassette-v1/env-cassette-v1" => ReadPairCassetteEnvelopeCassette_8cd1964eb419015a(ref reader, in bytes),
+                "pair/notice-v1/env-cassette-v1" => ReadPairNoticeEnvelopeCassette_d58f37ca5fd78c52(ref reader, in bytes),
                 _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
             };
         }
@@ -125,31 +125,31 @@ public sealed partial class ExpansionGoldenSerializer
                 {
                     case 7:
                         if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env-any"u8))
-                            return ReadEnvelopeIComms_e248a202263adb26(ref reader);
+                            return ReadEnvelopeIComms_e248a202263adb26(ref reader, in bytes);
                         break;
                     case 9:
                         if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "notice-v1"u8))
-                            return ReadNotice_f843c0b53d323017(ref reader);
+                            return ReadNotice_f843c0b53d323017(ref reader, in bytes);
                         break;
                     case 11:
                         if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "cassette-v1"u8))
-                            return ReadCassette_4bdc6a9e228a3ee8(ref reader);
+                            return ReadCassette_4bdc6a9e228a3ee8(ref reader, in bytes);
                         break;
                     case 13:
                         if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env/notice-v1"u8))
-                            return ReadEnvelopeNotice_475b77b9a42b5388(ref reader);
+                            return ReadEnvelopeNotice_475b77b9a42b5388(ref reader, in bytes);
                         break;
                     case 15:
                         if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env-cassette-v1"u8))
-                            return ReadEnvelopeCassette_08f82fc0022c9673(ref reader);
+                            return ReadEnvelopeCassette_08f82fc0022c9673(ref reader, in bytes);
                         break;
                     case 30:
                         if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "pair/notice-v1/env-cassette-v1"u8))
-                            return ReadPairNoticeEnvelopeCassette_d58f37ca5fd78c52(ref reader);
+                            return ReadPairNoticeEnvelopeCassette_d58f37ca5fd78c52(ref reader, in bytes);
                         break;
                     case 32:
                         if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "pair/cassette-v1/env-cassette-v1"u8))
-                            return ReadPairCassetteEnvelopeCassette_8cd1964eb419015a(ref reader);
+                            return ReadPairCassetteEnvelopeCassette_8cd1964eb419015a(ref reader, in bytes);
                         break;
                 }
             }
@@ -161,7 +161,7 @@ public sealed partial class ExpansionGoldenSerializer
         return base.Deserialize(bytes, manifest);
     }
 
-    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest, in ReadOnlySequence<byte> __source)
     {
         if (manifest.IsSingleSegment)
         {
@@ -170,35 +170,35 @@ public sealed partial class ExpansionGoldenSerializer
             {
                 case 7:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env-any"u8))
-                        return ReadEnvelopeIComms_e248a202263adb26(ref reader);
+                        return ReadEnvelopeIComms_e248a202263adb26(ref reader, in __source);
                     break;
                 case 9:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "notice-v1"u8))
-                        return ReadNotice_f843c0b53d323017(ref reader);
+                        return ReadNotice_f843c0b53d323017(ref reader, in __source);
                     break;
                 case 11:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "cassette-v1"u8))
-                        return ReadCassette_4bdc6a9e228a3ee8(ref reader);
+                        return ReadCassette_4bdc6a9e228a3ee8(ref reader, in __source);
                     break;
                 case 13:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env/notice-v1"u8))
-                        return ReadEnvelopeNotice_475b77b9a42b5388(ref reader);
+                        return ReadEnvelopeNotice_475b77b9a42b5388(ref reader, in __source);
                     break;
                 case 15:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env-cassette-v1"u8))
-                        return ReadEnvelopeCassette_08f82fc0022c9673(ref reader);
+                        return ReadEnvelopeCassette_08f82fc0022c9673(ref reader, in __source);
                     break;
                 case 30:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "pair/notice-v1/env-cassette-v1"u8))
-                        return ReadPairNoticeEnvelopeCassette_d58f37ca5fd78c52(ref reader);
+                        return ReadPairNoticeEnvelopeCassette_d58f37ca5fd78c52(ref reader, in __source);
                     break;
                 case 32:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "pair/cassette-v1/env-cassette-v1"u8))
-                        return ReadPairCassetteEnvelopeCassette_8cd1964eb419015a(ref reader);
+                        return ReadPairCassetteEnvelopeCassette_8cd1964eb419015a(ref reader, in __source);
                     break;
             }
         }
-        return base.DeserializeMessagePack(ref reader, manifest);
+        return DeserializeMessagePackValue(ref reader, manifest, in __source);
     }
 
     public override int SizeHint(object obj)
@@ -233,7 +233,7 @@ public sealed partial class ExpansionGoldenSerializer
         writer.WriteInt32(message.Layer);
     }
 
-    private global::ExpansionGolden.Cassette ReadCassette_4bdc6a9e228a3ee8(ref global::MessagePack.MessagePackReader reader)
+    private global::ExpansionGolden.Cassette ReadCassette_4bdc6a9e228a3ee8(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         int layer = 0;
@@ -279,7 +279,7 @@ public sealed partial class ExpansionGoldenSerializer
         writer.WriteString(message.Text);
     }
 
-    private global::ExpansionGolden.Notice ReadNotice_f843c0b53d323017(ref global::MessagePack.MessagePackReader reader)
+    private global::ExpansionGolden.Notice ReadNotice_f843c0b53d323017(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? text = null;
@@ -334,7 +334,7 @@ public sealed partial class ExpansionGoldenSerializer
         writer.WriteString(message.TraceId);
     }
 
-    private global::ExpansionGolden.Envelope<global::ExpansionGolden.IComms> ReadEnvelopeIComms_e248a202263adb26(ref global::MessagePack.MessagePackReader reader)
+    private global::ExpansionGolden.Envelope<global::ExpansionGolden.IComms> ReadEnvelopeIComms_e248a202263adb26(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         global::ExpansionGolden.IComms? message = null;
@@ -350,7 +350,7 @@ public sealed partial class ExpansionGoldenSerializer
                     if (reader.TryReadNil())
                         message = null;
                     else
-                        message = ReadUnion_IComms(ref reader);
+                        message = ReadUnion_IComms(ref reader, in __source);
                     __hasMessage = true;
                     break;
                 case 2:
@@ -400,7 +400,7 @@ public sealed partial class ExpansionGoldenSerializer
         writer.WriteString(message.TraceId);
     }
 
-    private global::ExpansionGolden.Envelope<global::ExpansionGolden.Notice> ReadEnvelopeNotice_475b77b9a42b5388(ref global::MessagePack.MessagePackReader reader)
+    private global::ExpansionGolden.Envelope<global::ExpansionGolden.Notice> ReadEnvelopeNotice_475b77b9a42b5388(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         global::ExpansionGolden.Notice? message = null;
@@ -416,7 +416,7 @@ public sealed partial class ExpansionGoldenSerializer
                     if (reader.TryReadNil())
                         message = null;
                     else
-                        message = ReadNotice_f843c0b53d323017(ref reader);
+                        message = ReadNotice_f843c0b53d323017(ref reader, in __source);
                     __hasMessage = true;
                     break;
                 case 2:
@@ -466,7 +466,7 @@ public sealed partial class ExpansionGoldenSerializer
         writer.WriteString(message.TraceId);
     }
 
-    private global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette> ReadEnvelopeCassette_08f82fc0022c9673(ref global::MessagePack.MessagePackReader reader)
+    private global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette> ReadEnvelopeCassette_08f82fc0022c9673(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         global::ExpansionGolden.Cassette? message = null;
@@ -482,7 +482,7 @@ public sealed partial class ExpansionGoldenSerializer
                     if (reader.TryReadNil())
                         message = null;
                     else
-                        message = ReadCassette_4bdc6a9e228a3ee8(ref reader);
+                        message = ReadCassette_4bdc6a9e228a3ee8(ref reader, in __source);
                     __hasMessage = true;
                     break;
                 case 2:
@@ -534,7 +534,7 @@ public sealed partial class ExpansionGoldenSerializer
             WriteEnvelopeCassette_08f82fc0022c9673(ref writer, message.Second);
     }
 
-    private global::ExpansionGolden.Pair<global::ExpansionGolden.Cassette, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>> ReadPairCassetteEnvelopeCassette_8cd1964eb419015a(ref global::MessagePack.MessagePackReader reader)
+    private global::ExpansionGolden.Pair<global::ExpansionGolden.Cassette, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>> ReadPairCassetteEnvelopeCassette_8cd1964eb419015a(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         global::ExpansionGolden.Cassette? first = null;
@@ -550,14 +550,14 @@ public sealed partial class ExpansionGoldenSerializer
                     if (reader.TryReadNil())
                         first = null;
                     else
-                        first = ReadCassette_4bdc6a9e228a3ee8(ref reader);
+                        first = ReadCassette_4bdc6a9e228a3ee8(ref reader, in __source);
                     __hasFirst = true;
                     break;
                 case 2:
                     if (reader.TryReadNil())
                         second = null;
                     else
-                        second = ReadEnvelopeCassette_08f82fc0022c9673(ref reader);
+                        second = ReadEnvelopeCassette_08f82fc0022c9673(ref reader, in __source);
                     __hasSecond = true;
                     break;
                 default:
@@ -605,7 +605,7 @@ public sealed partial class ExpansionGoldenSerializer
             WriteEnvelopeCassette_08f82fc0022c9673(ref writer, message.Second);
     }
 
-    private global::ExpansionGolden.Pair<global::ExpansionGolden.Notice, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>> ReadPairNoticeEnvelopeCassette_d58f37ca5fd78c52(ref global::MessagePack.MessagePackReader reader)
+    private global::ExpansionGolden.Pair<global::ExpansionGolden.Notice, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>> ReadPairNoticeEnvelopeCassette_d58f37ca5fd78c52(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         global::ExpansionGolden.Notice? first = null;
@@ -621,14 +621,14 @@ public sealed partial class ExpansionGoldenSerializer
                     if (reader.TryReadNil())
                         first = null;
                     else
-                        first = ReadNotice_f843c0b53d323017(ref reader);
+                        first = ReadNotice_f843c0b53d323017(ref reader, in __source);
                     __hasFirst = true;
                     break;
                 case 2:
                     if (reader.TryReadNil())
                         second = null;
                     else
-                        second = ReadEnvelopeCassette_08f82fc0022c9673(ref reader);
+                        second = ReadEnvelopeCassette_08f82fc0022c9673(ref reader, in __source);
                     __hasSecond = true;
                     break;
                 default:
@@ -670,7 +670,7 @@ public sealed partial class ExpansionGoldenSerializer
         throw new global::System.Runtime.Serialization.SerializationException($"Type [{runtimeType}] is not a declared union member for union [global::ExpansionGolden.IComms].");
     }
 
-    private global::ExpansionGolden.IComms ReadUnion_IComms(ref global::MessagePack.MessagePackReader reader)
+    private global::ExpansionGolden.IComms ReadUnion_IComms(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var fieldCount = reader.ReadMapHeader();
         string? manifest = null;
@@ -688,10 +688,10 @@ public sealed partial class ExpansionGoldenSerializer
                     switch (manifest)
                     {
                         case "cassette-v1":
-                            result = ReadCassette_4bdc6a9e228a3ee8(ref reader);
+                            result = ReadCassette_4bdc6a9e228a3ee8(ref reader, in __source);
                             break;
                         case "notice-v1":
-                            result = ReadNotice_f843c0b53d323017(ref reader);
+                            result = ReadNotice_f843c0b53d323017(ref reader, in __source);
                             break;
                         case null:
                             throw new global::System.Runtime.Serialization.SerializationException("Union manifest must precede the payload for union [global::ExpansionGolden.IComms].");

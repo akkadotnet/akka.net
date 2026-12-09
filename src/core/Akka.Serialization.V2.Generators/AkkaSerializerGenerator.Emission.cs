@@ -1160,7 +1160,7 @@ public sealed partial class AkkaSerializerGenerator
                     using (w.ExpressionBlock())
                     {
                         foreach (var message in messages.Members)
-                            w.StringLiteral(message.Manifest).Raw(" => Read").Identifier(message.MethodName).Line("(ref reader),");
+                            w.StringLiteral(message.Manifest).Raw(" => Read").Identifier(message.MethodName).Line("(ref reader, in bytes),");
                         w.Line("_ => throw new global::System.Runtime.Serialization.SerializationException($\"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].\")");
                     }
                 });
@@ -1217,7 +1217,7 @@ public sealed partial class AkkaSerializerGenerator
                 for (var i = 0; i < messages.Members.Length; i++)
                 {
                     using (sw.CaseNumber(i))
-                        w.Raw("return Read").Identifier(messages.Members[i].MethodName).Line("(ref reader);");
+                        w.Raw("return Read").Identifier(messages.Members[i].MethodName).Line("(ref reader, in bytes);");
                 }
 
                 using (sw.Default())
@@ -1330,7 +1330,7 @@ public sealed partial class AkkaSerializerGenerator
 
         var hasFieldless = !inlineRead && candidates.Any(candidate => candidate.Message.IsFieldless);
         w.Line(inlineRead
-            ? "protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)"
+            ? "protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest, in ReadOnlySequence<byte> __source)"
             : "public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)");
         using (w.Block())
         {
@@ -1345,9 +1345,9 @@ public sealed partial class AkkaSerializerGenerator
                     w.Line("int arm;");
                 }
                 if (hasFieldless || inlineRead)
-                    GenerateUtf8LengthSwitch(w, candidates, hasFieldless ? messages : null);
+                    GenerateUtf8LengthSwitch(w, candidates, "__source", hasFieldless ? messages : null);
                 else
-                    GenerateWithReader(w, () => GenerateUtf8LengthSwitch(w, candidates, null));
+                    GenerateWithReader(w, () => GenerateUtf8LengthSwitch(w, candidates, "bytes", null));
 
                 if (hasFieldless)
                 {
@@ -1361,7 +1361,7 @@ public sealed partial class AkkaSerializerGenerator
                             foreach (var candidate in candidates)
                             {
                                 using (arms.CaseNumber(messages.Members.IndexOf(candidate.Message)))
-                                    w.Raw("return Read").Identifier(candidate.Message.MethodName).Line("(ref reader);");
+                                    w.Raw("return Read").Identifier(candidate.Message.MethodName).Line("(ref reader, in bytes);");
                             }
                         }
                     });
@@ -1372,13 +1372,13 @@ public sealed partial class AkkaSerializerGenerator
             if (hasFieldless)
                 w.Line("AkkaNoMatch:");
             w.Line(inlineRead
-                ? "return base.DeserializeMessagePack(ref reader, manifest);"
+                ? "return DeserializeMessagePackValue(ref reader, manifest, in __source);"
                 : "return base.Deserialize(bytes, manifest);");
         }
         w.BlankLine();
     }
 
-    private static void GenerateUtf8LengthSwitch(CodeWriter w, Utf8Candidate[] candidates, ClosedSet? fieldlessMessages)
+    private static void GenerateUtf8LengthSwitch(CodeWriter w, Utf8Candidate[] candidates, string source, ClosedSet? fieldlessMessages)
     {
         w.Line("switch (manifestBytes.Length)");
         using (var lengths = w.Switch())
@@ -1387,7 +1387,7 @@ public sealed partial class AkkaSerializerGenerator
             {
                 using (lengths.CaseNumber(group.Key))
                 {
-                    GenerateUtf8Match(w, group.ToArray(), fieldlessMessages);
+                    GenerateUtf8Match(w, group.ToArray(), source, fieldlessMessages);
                     w.Line("break;");
                 }
             }
@@ -1399,7 +1399,7 @@ public sealed partial class AkkaSerializerGenerator
     // strings of equal length differ somewhere, so every split makes the groups smaller.
     // A non-null selectorMessages is the serializer's message set when it has fieldless messages: a match
     // then sets the arm number and jumps to the one place that builds the reader.
-    private static void GenerateUtf8Match(CodeWriter w, Utf8Candidate[] candidates, ClosedSet? selectorMessages = null)
+    private static void GenerateUtf8Match(CodeWriter w, Utf8Candidate[] candidates, string source, ClosedSet? selectorMessages)
     {
         if (candidates.Length == 1)
         {
@@ -1419,7 +1419,7 @@ public sealed partial class AkkaSerializerGenerator
             else
             {
                 using (w.Indented())
-                    w.Raw("return Read").Identifier(candidates[0].Message.MethodName).Line("(ref reader);");
+                    w.Raw("return Read").Identifier(candidates[0].Message.MethodName).Raw("(ref reader, in ").Raw(source).Line(");");
             }
 
             return;
@@ -1435,7 +1435,7 @@ public sealed partial class AkkaSerializerGenerator
             {
                 using (values.CaseNumber(group.Key))
                 {
-                    GenerateUtf8Match(w, group.ToArray(), selectorMessages);
+                    GenerateUtf8Match(w, group.ToArray(), source, selectorMessages);
                     w.Line("break;");
                 }
             }
@@ -1820,17 +1820,17 @@ public sealed partial class AkkaSerializerGenerator
     private static void GenerateReadMessage(CodeWriter w, MessageInfo message, ImmutableDictionary<string, string> unionHelpers)
     {
         w.Raw("private ").Type(TypeName.Global(message.FSharpCase?.UnionType ?? message.FullyQualifiedName)).Raw(" Read").Identifier(GetMessageMethodName(message))
-            .Line("(ref global::MessagePack.MessagePackReader reader)");
+            .Line("(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)");
         using (w.Block())
         {
             if (message.BackingFormatter is { } readFormatter)
             {
-                w.Raw("return ").Identifier(GetFormatterFieldName(readFormatter)).Line(".Read(ref reader);");
+                w.Raw("return ReadFormatted(ref reader, in __source, ").Identifier(GetFormatterFieldName(readFormatter)).Line(");");
                 return;
             }
             if (message.IsTopLevelUnion)
             {
-                w.Raw("return Read").Identifier(unionHelpers[BuildUnionSignature(message.Fields[0])]).Line("(ref reader);");
+                w.Raw("return Read").Identifier(unionHelpers[BuildUnionSignature(message.Fields[0])]).Line("(ref reader, in __source);");
                 return;
             }
             // Generator-owned locals are prefixed "__" so they cannot collide with a per-field local
@@ -2172,7 +2172,7 @@ public sealed partial class AkkaSerializerGenerator
     private static void GenerateUnionRead(CodeWriter w, UnionHelperPlan helper)
     {
         w.Raw("private ").Type(TypeName.Global(helper.FieldTypeFullName)).Raw(" Read").Identifier(helper.HelperName)
-            .Line("(ref global::MessagePack.MessagePackReader reader)");
+            .Line("(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)");
         using (w.Block())
         {
             if (helper.IsCSharpUnion)
@@ -2213,9 +2213,9 @@ public sealed partial class AkkaSerializerGenerator
                                 using (manifestSwitch.CaseStringLiteral(member.Manifest))
                                 {
                                     if (helper.IsCSharpUnion)
-                                        w.Raw("result = new ").Type(TypeName.Global(helper.FieldTypeFullName)).Raw("(Read").Identifier(member.MethodName).Line("(ref reader));");
+                                        w.Raw("result = new ").Type(TypeName.Global(helper.FieldTypeFullName)).Raw("(Read").Identifier(member.MethodName).Line("(ref reader, in __source));");
                                     else
-                                        w.Raw("result = Read").Identifier(member.MethodName).Line("(ref reader);");
+                                        w.Raw("result = Read").Identifier(member.MethodName).Line("(ref reader, in __source);");
                                     w.Line("break;");
                                 }
                             }
@@ -2615,19 +2615,19 @@ public sealed partial class AkkaSerializerGenerator
                 w.Local(target).Line(" = ReadActorRef(ref reader);");
                 break;
             case FieldKind.EnvelopePayload:
-                w.Local(target).Raw(" = ReadEnvelopePayload<").Type(TypeName.Global(field.TypeFullName)).Line(">(ref reader);");
+                w.Local(target).Raw(" = ReadEnvelopePayload<").Type(TypeName.Global(field.TypeFullName)).Line(">(ref reader, in __source);");
                 break;
             case FieldKind.Enum:
                 w.Local(target).Raw(" = (").Type(TypeName.Global(field.Mapping.TypeFullName)).Line(")reader.ReadInt32();");
                 break;
             case FieldKind.Object:
-                w.Local(target).Raw(" = Read").Identifier(GetObjectMethodName(field.Mapping)).Raw("(ref reader)").Raw(field.Mapping.NeedsNullabilityBridge ? "!" : "").Line(";");
+                w.Local(target).Raw(" = Read").Identifier(GetObjectMethodName(field.Mapping)).Raw("(ref reader, in __source)").Raw(field.Mapping.NeedsNullabilityBridge ? "!" : "").Line(";");
                 break;
             case FieldKind.Formatted:
-                w.Local(target).Raw(" = ").Identifier(GetFormatterFieldName(field.Formatter!)).Line(".Read(ref reader);");
+                w.Local(target).Raw(" = ReadFormatted(ref reader, in __source, ").Identifier(GetFormatterFieldName(field.Formatter!)).Line(");");
                 break;
             case FieldKind.Union:
-                w.Local(target).Raw(" = Read").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(ref reader)").Raw(field.Mapping.NeedsNullabilityBridge ? "!" : "").Line(";");
+                w.Local(target).Raw(" = Read").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(ref reader, in __source)").Raw(field.Mapping.NeedsNullabilityBridge ? "!" : "").Line(";");
                 break;
         }
     }
@@ -3274,7 +3274,7 @@ public sealed partial class AkkaSerializerGenerator
         {
             if (mapping.IsValueType && !mapping.IsNullable)
             {
-                w.Local(resultVar).Raw(" = Read").Identifier(GetObjectMethodName(mapping)).Line("(ref reader);");
+                w.Local(resultVar).Raw(" = Read").Identifier(GetObjectMethodName(mapping)).Line("(ref reader, in __source);");
                 return;
             }
 
@@ -3283,7 +3283,7 @@ public sealed partial class AkkaSerializerGenerator
                 w.Local(resultVar).Line(" = null;");
             w.Line("else");
             using (w.Indented())
-                w.Local(resultVar).Raw(" = Read").Identifier(GetObjectMethodName(mapping)).Line("(ref reader);");
+                w.Local(resultVar).Raw(" = Read").Identifier(GetObjectMethodName(mapping)).Line("(ref reader, in __source);");
             return;
         }
 
@@ -3292,7 +3292,7 @@ public sealed partial class AkkaSerializerGenerator
             var helperName = unionHelpers[BuildUnionSignature(mapping)];
             if (mapping.IsCSharpUnion && !mapping.IsNullable)
             {
-                w.Local(resultVar).Raw(" = Read").Identifier(helperName).Line("(ref reader);");
+                w.Local(resultVar).Raw(" = Read").Identifier(helperName).Line("(ref reader, in __source);");
                 return;
             }
 
@@ -3301,7 +3301,7 @@ public sealed partial class AkkaSerializerGenerator
                 w.Local(resultVar).Line(" = null;");
             w.Line("else");
             using (w.Indented())
-                w.Local(resultVar).Raw(" = Read").Identifier(helperName).Line("(ref reader);");
+                w.Local(resultVar).Raw(" = Read").Identifier(helperName).Line("(ref reader, in __source);");
             return;
         }
 
@@ -3314,7 +3314,7 @@ public sealed partial class AkkaSerializerGenerator
                 w.Local(resultVar).Line(" = null;");
             w.Line("else");
             using (w.Indented())
-                w.Local(resultVar).Raw(" = ReadEnvelopePayload<").Type(TypeName.Global(mapping.DeclaredTypeName)).Line(">(ref reader);");
+                w.Local(resultVar).Raw(" = ReadEnvelopePayload<").Type(TypeName.Global(mapping.DeclaredTypeName)).Line(">(ref reader, in __source);");
             return;
         }
 
@@ -3324,7 +3324,7 @@ public sealed partial class AkkaSerializerGenerator
         {
             if (mapping.IsValueType && !mapping.IsNullable)
             {
-                w.Local(resultVar).Raw(" = ").Identifier(GetFormatterFieldName(mapping.Formatter!)).Line(".Read(ref reader);");
+                w.Local(resultVar).Raw(" = ReadFormatted(ref reader, in __source, ").Identifier(GetFormatterFieldName(mapping.Formatter!)).Line(");");
                 return;
             }
 
@@ -3333,7 +3333,7 @@ public sealed partial class AkkaSerializerGenerator
                 w.Local(resultVar).Line(" = null;");
             w.Line("else");
             using (w.Indented())
-                w.Local(resultVar).Raw(" = ").Identifier(GetFormatterFieldName(mapping.Formatter!)).Line(".Read(ref reader);");
+                w.Local(resultVar).Raw(" = ReadFormatted(ref reader, in __source, ").Identifier(GetFormatterFieldName(mapping.Formatter!)).Line(");");
             return;
         }
 

@@ -89,10 +89,11 @@ public sealed class GossipFormatterSpec
 
     private static Gossip Read(byte[] bytes)
     {
-        var reader = new MessagePackReader((ReadOnlyMemory<byte>)bytes);
+        var source = new ReadOnlySequence<byte>(bytes);
+        var reader = new MessagePackReader(source);
         try
         {
-            return Formatter.Read(ref reader);
+            return Formatter.Read(ref reader, in source);
         }
         finally
         {
@@ -241,7 +242,8 @@ public sealed class GossipFormatterSpec
     // Decodes the gossip map and checks each table and index list ascends, so a failure names the list that leaked.
     private static void AssertAscending(byte[] bytes)
     {
-        var reader = new MessagePackReader((ReadOnlyMemory<byte>)bytes);
+        var source = new ReadOnlySequence<byte>(bytes);
+        var reader = new MessagePackReader(source);
         try
         {
             var addresses = new List<UniqueAddress>();
@@ -415,7 +417,8 @@ public sealed class GossipFormatterSpec
         var bytes = Write(gossip);
 
         // Key 6 holds the reachability records; the legacy writer drops them too when the observer has no version.
-        using var reader = new MessagePackReader((ReadOnlyMemory<byte>)bytes);
+        using var source = new ReadOnlySequence<byte>(bytes);
+        var reader = new MessagePackReader(source);
         var keys = new List<int>();
         for (var fields = reader.ReadMapHeader(); fields > 0; fields--)
         {

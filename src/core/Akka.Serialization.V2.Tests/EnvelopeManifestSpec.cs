@@ -161,7 +161,12 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
         using var tokenWriter = new MessagePackWriter();
         tokenWriter.WriteString(manifest);
         tokenWriter.WriteTo(token);
-        var bytes = EncodeEnvelope(token.WrittenSpan, out _, serializerId: _utf8Payload.Identifier);
+        var bytes = EncodeEnvelope(token.WrittenSpan, out var manifestOffset, serializerId: _utf8Payload.Identifier);
+        _utf8Payload.ExpectedManifest = bytes.AsMemory(manifestOffset + 1, Encoding.UTF8.GetByteCount(manifest));
+        // The opaque payload precedes the serializer ID and manifest in this fixture.
+        var payloadOffset = bytes.AsSpan().IndexOf(new byte[] { 0xc4, 3, 7, 8, 9 });
+        Assert.True(payloadOffset >= 0);
+        _utf8Payload.ExpectedPayload = bytes.AsMemory(payloadOffset + 2, 3);
 
         // Act
         var outer = Assert.IsType<AttributeInnerEnvelope>(_outer.Deserialize(new ReadOnlySequence<byte>(bytes), "attribute-inner-envelope-v1"));
@@ -171,6 +176,8 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
         Assert.Equal(Encoding.UTF8.GetBytes(manifest), _utf8Payload.ReceivedManifest);
         Assert.Equal(1, _utf8Payload.SequenceReadCount);
         Assert.Equal(0, _utf8Payload.StringReadCount);
+        Assert.True(_utf8Payload.BorrowedManifest);
+        Assert.True(_utf8Payload.BorrowedPayload);
     }
 
     [Theory(DisplayName = "Should_PassTheExactManifestString_When_ThePayloadSerializerIsLegacy")]
@@ -264,6 +271,10 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
     private sealed class Utf8ManifestPayloadSerializer(ExtendedActorSystem system) : SerializerV2(system)
     {
         public byte[]? ReceivedManifest { get; private set; }
+        public ReadOnlyMemory<byte> ExpectedManifest { get; set; }
+        public ReadOnlyMemory<byte> ExpectedPayload { get; set; }
+        public bool BorrowedManifest { get; private set; }
+        public bool BorrowedPayload { get; private set; }
         public int SequenceReadCount { get; private set; }
         public int StringReadCount { get; private set; }
         public override int Identifier => 198703;
@@ -279,6 +290,8 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
         public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
         {
             SequenceReadCount++;
+            BorrowedManifest = manifest.IsSingleSegment && manifest.First.Equals(ExpectedManifest);
+            BorrowedPayload = bytes.IsSingleSegment && bytes.First.Equals(ExpectedPayload);
             ReceivedManifest = manifest.ToArray();
             return new Utf8ManifestPayload(Encoding.UTF8.GetString(ReceivedManifest));
         }

@@ -1,6 +1,7 @@
 // Copyright (C) 2013-2026 .NET Foundation <https://github.com/akkadotnet/akka.net>
 #nullable enable
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Runtime.Serialization;
@@ -170,13 +171,17 @@ internal sealed class GossipFormatter : IAkkaMessagePackFormatter<Gossip>
         }
     }
 
-    public Gossip Read(ref MessagePackReader reader)
+    public Gossip Read(ref MessagePackReader reader) => Read(ref reader, default);
+
+    public Gossip Read(ref MessagePackReader reader, in ReadOnlySequence<byte> source)
     {
         var state = new ReadState();
         var fields = reader.ReadMapHeader();
         var seenKeys = 0;
         // Values that arrive before their index tables are captured and decoded after the loop.
-        byte[]?[]? deferred = null;
+        Span<(long Start, long Length)> deferred = stackalloc (long, long)[6];
+        var deferredKeys = 0;
+        byte[]?[]? copied = null;
         for (var field = 0; field < fields; field++)
         {
             var key = reader.ReadInt32();
@@ -208,7 +213,18 @@ internal sealed class GossipFormatter : IAkkaMessagePackFormatter<Gossip>
                     }
                     else
                     {
-                        (deferred ??= new byte[6][])[key - 4] = reader.ReadRaw();
+                        var index = key - 4;
+                        deferredKeys |= 1 << index;
+                        if (source.IsEmpty)
+                        {
+                            (copied ??= new byte[6][])[index] = reader.ReadRaw();
+                        }
+                        else
+                        {
+                            var start = reader.BytesConsumed;
+                            reader.Skip();
+                            deferred[index] = (start, reader.BytesConsumed - start);
+                        }
                     }
                     break;
                 default:
@@ -218,22 +234,23 @@ internal sealed class GossipFormatter : IAkkaMessagePackFormatter<Gossip>
         }
 
         // A table that never arrived is empty; the deferred values index into whatever tables did arrive.
-        if (deferred is not null)
+        for (var index = 0; deferredKeys != 0; index++, deferredKeys >>= 1)
         {
-            for (var index = 0; index < deferred.Length; index++)
-            {
-                if (deferred[index] is not { } bytes)
-                    continue;
+            if ((deferredKeys & 1) == 0)
+                continue;
 
-                var pending = new MessagePackReader(bytes.AsSpan());
-                try
-                {
-                    ReadData(index + 4, ref pending, state);
-                }
-                finally
-                {
-                    pending.Dispose();
-                }
+            // Deferred slices are consumed in Read while the caller still owns the source.
+            var bytes = copied is null
+                ? source.Slice(deferred[index].Start, deferred[index].Length)
+                : new ReadOnlySequence<byte>(copied[index]!);
+            var pending = new MessagePackReader(bytes);
+            try
+            {
+                ReadData(index + 4, ref pending, state);
+            }
+            finally
+            {
+                pending.Dispose();
             }
         }
 

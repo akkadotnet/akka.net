@@ -77,7 +77,7 @@ public sealed partial class FormatterPositionsSerializer
         {
             return manifest switch
             {
-                "positions-v1" => ReadPositions_e67b34a2915bc257(ref reader),
+                "positions-v1" => ReadPositions_e67b34a2915bc257(ref reader, in bytes),
                 _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
             };
         }
@@ -99,7 +99,7 @@ public sealed partial class FormatterPositionsSerializer
                 {
                     case 12:
                         if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "positions-v1"u8))
-                            return ReadPositions_e67b34a2915bc257(ref reader);
+                            return ReadPositions_e67b34a2915bc257(ref reader, in bytes);
                         break;
                 }
             }
@@ -111,7 +111,7 @@ public sealed partial class FormatterPositionsSerializer
         return base.Deserialize(bytes, manifest);
     }
 
-    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest, in ReadOnlySequence<byte> __source)
     {
         if (manifest.IsSingleSegment)
         {
@@ -120,11 +120,11 @@ public sealed partial class FormatterPositionsSerializer
             {
                 case 12:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "positions-v1"u8))
-                        return ReadPositions_e67b34a2915bc257(ref reader);
+                        return ReadPositions_e67b34a2915bc257(ref reader, in __source);
                     break;
             }
         }
-        return base.DeserializeMessagePack(ref reader, manifest);
+        return DeserializeMessagePackValue(ref reader, manifest, in __source);
     }
 
     public override int SizeHint(object obj)
@@ -403,7 +403,7 @@ public sealed partial class FormatterPositionsSerializer
         }
     }
 
-    private global::FormatterGolden.Positions ReadPositions_e67b34a2915bc257(ref global::MessagePack.MessagePackReader reader)
+    private global::FormatterGolden.Positions ReadPositions_e67b34a2915bc257(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         global::System.Collections.Generic.List<global::Akka.Actor.Address>? listOfAddress = default;
@@ -438,7 +438,7 @@ public sealed partial class FormatterPositionsSerializer
                             if (reader.TryReadNil())
                                 __item3 = null;
                             else
-                                __item3 = _akkaFormatter_Akka_Actor_Address.Read(ref reader);
+                                __item3 = ReadFormatted(ref reader, in __source, _akkaFormatter_Akka_Actor_Address);
                             __col1.Add(__item3!);
                         }
                         listOfAddress = __col1;
@@ -460,7 +460,7 @@ public sealed partial class FormatterPositionsSerializer
                             if (reader.TryReadNil())
                                 __item7 = null;
                             else
-                                __item7 = _akkaFormatter_Akka_Actor_Address.Read(ref reader);
+                                __item7 = ReadFormatted(ref reader, in __source, _akkaFormatter_Akka_Actor_Address);
                             __col5.Add(__item7!);
                         }
                         nullableAddressElements = __col5;
@@ -479,12 +479,12 @@ public sealed partial class FormatterPositionsSerializer
                         for (var __i10 = 0; __i10 < __len8; __i10++)
                         {
                             global::FormatterGolden.Celsius __key11;
-                            __key11 = _akkaFormatter_FormatterGolden_Celsius.Read(ref reader);
+                            __key11 = ReadFormatted(ref reader, in __source, _akkaFormatter_FormatterGolden_Celsius);
                             global::Akka.Actor.Address? __val12;
                             if (reader.TryReadNil())
                                 __val12 = null;
                             else
-                                __val12 = _akkaFormatter_Akka_Actor_Address.Read(ref reader);
+                                __val12 = ReadFormatted(ref reader, in __source, _akkaFormatter_Akka_Actor_Address);
                             __col9[__key11] = __val12!;
                         }
                         addressByCelsiusKey = __col9;
@@ -506,7 +506,7 @@ public sealed partial class FormatterPositionsSerializer
                             if (reader.TryReadNil())
                                 __item16 = null;
                             else
-                                __item16 = _akkaFormatter_FormatterGolden_Celsius.Read(ref reader);
+                                __item16 = ReadFormatted(ref reader, in __source, _akkaFormatter_FormatterGolden_Celsius);
                             __col14.Add(__item16);
                         }
                         listOfNullableCelsius = __col14;
@@ -541,7 +541,7 @@ public sealed partial class FormatterPositionsSerializer
                                     if (reader.TryReadNil())
                                         __item25 = null;
                                     else
-                                        __item25 = _akkaFormatter_FormatterGolden_Tag.Read(ref reader);
+                                        __item25 = ReadFormatted(ref reader, in __source, _akkaFormatter_FormatterGolden_Tag);
                                     __col23.Add(__item25!);
                                 }
                                 __val21 = __col23;
@@ -567,7 +567,7 @@ public sealed partial class FormatterPositionsSerializer
                             if (reader.TryReadNil())
                                 __item29 = null;
                             else
-                                __item29 = _akkaFormatter_Akka_Actor_IActorRef.Read(ref reader);
+                                __item29 = ReadFormatted(ref reader, in __source, _akkaFormatter_Akka_Actor_IActorRef);
                             __col27.Add(__item29!);
                         }
                         listOfRef = __col27;

@@ -110,13 +110,13 @@ public sealed partial class OrdersFormatterSerializer
             switch (arm)
             {
                 case 0:
-                    return ReadOrder_de12dc78c35d9409(ref reader);
+                    return ReadOrder_de12dc78c35d9409(ref reader, in bytes);
                 case 1:
-                    return ReadClash_3c2cca926a7ecc3e(ref reader);
+                    return ReadClash_3c2cca926a7ecc3e(ref reader, in bytes);
                 case 2:
-                    return ReadPing_257698afd827e71b(ref reader);
+                    return ReadPing_257698afd827e71b(ref reader, in bytes);
                 case 3:
-                    return ReadMoney_0fbd9521fe820c27(ref reader);
+                    return ReadMoney_0fbd9521fe820c27(ref reader, in bytes);
                 default:
                     throw new global::System.InvalidOperationException();
             }
@@ -174,13 +174,13 @@ public sealed partial class OrdersFormatterSerializer
                 switch (arm)
                 {
                     case 0:
-                        return ReadOrder_de12dc78c35d9409(ref reader);
+                        return ReadOrder_de12dc78c35d9409(ref reader, in bytes);
                     case 1:
-                        return ReadClash_3c2cca926a7ecc3e(ref reader);
+                        return ReadClash_3c2cca926a7ecc3e(ref reader, in bytes);
                     case 2:
-                        return ReadPing_257698afd827e71b(ref reader);
+                        return ReadPing_257698afd827e71b(ref reader, in bytes);
                     case 3:
-                        return ReadMoney_0fbd9521fe820c27(ref reader);
+                        return ReadMoney_0fbd9521fe820c27(ref reader, in bytes);
                 }
             }
             finally
@@ -192,7 +192,7 @@ public sealed partial class OrdersFormatterSerializer
         return base.Deserialize(bytes, manifest);
     }
 
-    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest, in ReadOnlySequence<byte> __source)
     {
         if (manifest.IsSingleSegment)
         {
@@ -201,23 +201,23 @@ public sealed partial class OrdersFormatterSerializer
             {
                 case 5:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "money"u8))
-                        return ReadMoney_0fbd9521fe820c27(ref reader);
+                        return ReadMoney_0fbd9521fe820c27(ref reader, in __source);
                     break;
                 case 7:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "ping-v1"u8))
-                        return ReadPing_257698afd827e71b(ref reader);
+                        return ReadPing_257698afd827e71b(ref reader, in __source);
                     break;
                 case 8:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "order-v1"u8))
-                        return ReadOrder_de12dc78c35d9409(ref reader);
+                        return ReadOrder_de12dc78c35d9409(ref reader, in __source);
                     break;
                 case 11:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "money-clash"u8))
-                        return ReadClash_3c2cca926a7ecc3e(ref reader);
+                        return ReadClash_3c2cca926a7ecc3e(ref reader, in __source);
                     break;
             }
         }
-        return base.DeserializeMessagePack(ref reader, manifest);
+        return DeserializeMessagePackValue(ref reader, manifest, in __source);
     }
 
     public override int SizeHint(object obj)
@@ -271,7 +271,7 @@ public sealed partial class OrdersFormatterSerializer
         writer.WriteString(message.Id);
     }
 
-    private global::FormatterBackedSample.Order ReadOrder_de12dc78c35d9409(ref global::MessagePack.MessagePackReader reader)
+    private global::FormatterBackedSample.Order ReadOrder_de12dc78c35d9409(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? id = null;
@@ -317,7 +317,7 @@ public sealed partial class OrdersFormatterSerializer
         writer.WriteString(message.Id);
     }
 
-    private global::FormatterBackedSample.Clash ReadClash_3c2cca926a7ecc3e(ref global::MessagePack.MessagePackReader reader)
+    private global::FormatterBackedSample.Clash ReadClash_3c2cca926a7ecc3e(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? id = null;
@@ -356,7 +356,7 @@ public sealed partial class OrdersFormatterSerializer
         writer.WriteMapHeader(0);
     }
 
-    private global::FormatterBackedSample.Ping ReadPing_257698afd827e71b(ref global::MessagePack.MessagePackReader reader)
+    private global::FormatterBackedSample.Ping ReadPing_257698afd827e71b(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         for (var __entryIndex = 0; __entryIndex < __fieldCount; __entryIndex++)
@@ -381,8 +381,8 @@ public sealed partial class OrdersFormatterSerializer
     {
         _akkaFormatter_FormatterBackedSample_Money.Write(ref writer, message);
     }
-    private global::FormatterBackedSample.Money ReadMoney_0fbd9521fe820c27(ref global::MessagePack.MessagePackReader reader)
+    private global::FormatterBackedSample.Money ReadMoney_0fbd9521fe820c27(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
-        return _akkaFormatter_FormatterBackedSample_Money.Read(ref reader);
+        return ReadFormatted(ref reader, in __source, _akkaFormatter_FormatterBackedSample_Money);
     }
 }

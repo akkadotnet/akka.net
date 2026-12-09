@@ -68,7 +68,7 @@ public sealed partial class UnionElementsSerializer
         {
             return manifest switch
             {
-                "elements-v1" => ReadElements_52d99115c68db512(ref reader),
+                "elements-v1" => ReadElements_52d99115c68db512(ref reader, in bytes),
                 _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
             };
         }
@@ -90,7 +90,7 @@ public sealed partial class UnionElementsSerializer
                 {
                     case 11:
                         if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "elements-v1"u8))
-                            return ReadElements_52d99115c68db512(ref reader);
+                            return ReadElements_52d99115c68db512(ref reader, in bytes);
                         break;
                 }
             }
@@ -102,7 +102,7 @@ public sealed partial class UnionElementsSerializer
         return base.Deserialize(bytes, manifest);
     }
 
-    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest, in ReadOnlySequence<byte> __source)
     {
         if (manifest.IsSingleSegment)
         {
@@ -111,11 +111,11 @@ public sealed partial class UnionElementsSerializer
             {
                 case 11:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "elements-v1"u8))
-                        return ReadElements_52d99115c68db512(ref reader);
+                        return ReadElements_52d99115c68db512(ref reader, in __source);
                     break;
             }
         }
-        return base.DeserializeMessagePack(ref reader, manifest);
+        return DeserializeMessagePackValue(ref reader, manifest, in __source);
     }
 
     public override int SizeHint(object obj)
@@ -321,7 +321,7 @@ public sealed partial class UnionElementsSerializer
         }
     }
 
-    private global::UnionElementsGolden.Elements ReadElements_52d99115c68db512(ref global::MessagePack.MessagePackReader reader)
+    private global::UnionElementsGolden.Elements ReadElements_52d99115c68db512(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         global::UnionElementsGolden.IShape? shape = null;
@@ -343,7 +343,7 @@ public sealed partial class UnionElementsSerializer
                     if (reader.TryReadNil())
                         shape = null;
                     else
-                        shape = ReadUnion_IShape(ref reader);
+                        shape = ReadUnion_IShape(ref reader, in __source);
                     __hasShape = true;
                     break;
                 case 2:
@@ -361,7 +361,7 @@ public sealed partial class UnionElementsSerializer
                             if (reader.TryReadNil())
                                 __item3 = null;
                             else
-                                __item3 = ReadUnion_IShape(ref reader);
+                                __item3 = ReadUnion_IShape(ref reader, in __source);
                             __col1[__i2] = __item3!;
                         }
                         shapeArray = __col1;
@@ -383,7 +383,7 @@ public sealed partial class UnionElementsSerializer
                             if (reader.TryReadNil())
                                 __item7 = null;
                             else
-                                __item7 = ReadUnion_Animal(ref reader);
+                                __item7 = ReadUnion_Animal(ref reader, in __source);
                             __col5.Add(__item7!);
                         }
                         animals = __col5.MoveToImmutable();
@@ -407,7 +407,7 @@ public sealed partial class UnionElementsSerializer
                             if (reader.TryReadNil())
                                 __val12 = null;
                             else
-                                __val12 = ReadUnion_IShape(ref reader);
+                                __val12 = ReadUnion_IShape(ref reader, in __source);
                             __col9[__key11!] = __val12!;
                         }
                         shapesByName = __col9;
@@ -440,7 +440,7 @@ public sealed partial class UnionElementsSerializer
                                     if (reader.TryReadNil())
                                         __item20 = null;
                                     else
-                                        __item20 = ReadUnion_Animal(ref reader);
+                                        __item20 = ReadUnion_Animal(ref reader, in __source);
                                     __col18.Add(__item20!);
                                 }
                                 __item16 = __col18;
@@ -486,7 +486,7 @@ public sealed partial class UnionElementsSerializer
         writer.WriteDouble(message.Radius);
     }
 
-    private global::UnionElementsGolden.Circle ReadCircle_ff1992b7116825aa(ref global::MessagePack.MessagePackReader reader)
+    private global::UnionElementsGolden.Circle ReadCircle_ff1992b7116825aa(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         double radius = 0.0;
@@ -527,7 +527,7 @@ public sealed partial class UnionElementsSerializer
         writer.WriteDouble(message.Side);
     }
 
-    private global::UnionElementsGolden.Square ReadSquare_485f9192dfd60016(ref global::MessagePack.MessagePackReader reader)
+    private global::UnionElementsGolden.Square ReadSquare_485f9192dfd60016(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         double side = 0.0;
@@ -573,7 +573,7 @@ public sealed partial class UnionElementsSerializer
         writer.WriteString(message.Name);
     }
 
-    private global::UnionElementsGolden.Dog ReadDog_58f58c4c56a59ae6(ref global::MessagePack.MessagePackReader reader)
+    private global::UnionElementsGolden.Dog ReadDog_58f58c4c56a59ae6(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? name = null;
@@ -615,7 +615,7 @@ public sealed partial class UnionElementsSerializer
         writer.WriteInt32(message.Lives);
     }
 
-    private global::UnionElementsGolden.Cat ReadCat_2daf3395dbbbaa58(ref global::MessagePack.MessagePackReader reader)
+    private global::UnionElementsGolden.Cat ReadCat_2daf3395dbbbaa58(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         int lives = 0;
@@ -666,7 +666,7 @@ public sealed partial class UnionElementsSerializer
         throw new global::System.Runtime.Serialization.SerializationException($"Type [{runtimeType}] is not a declared union member for union [global::UnionElementsGolden.Animal].");
     }
 
-    private global::UnionElementsGolden.Animal ReadUnion_Animal(ref global::MessagePack.MessagePackReader reader)
+    private global::UnionElementsGolden.Animal ReadUnion_Animal(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var fieldCount = reader.ReadMapHeader();
         string? manifest = null;
@@ -684,10 +684,10 @@ public sealed partial class UnionElementsSerializer
                     switch (manifest)
                     {
                         case "dog-v1":
-                            result = ReadDog_58f58c4c56a59ae6(ref reader);
+                            result = ReadDog_58f58c4c56a59ae6(ref reader, in __source);
                             break;
                         case "cat-v1":
-                            result = ReadCat_2daf3395dbbbaa58(ref reader);
+                            result = ReadCat_2daf3395dbbbaa58(ref reader, in __source);
                             break;
                         case null:
                             throw new global::System.Runtime.Serialization.SerializationException("Union manifest must precede the payload for union [global::UnionElementsGolden.Animal].");
@@ -756,7 +756,7 @@ public sealed partial class UnionElementsSerializer
         throw new global::System.Runtime.Serialization.SerializationException($"Type [{runtimeType}] is not a declared union member for union [global::UnionElementsGolden.IShape].");
     }
 
-    private global::UnionElementsGolden.IShape ReadUnion_IShape(ref global::MessagePack.MessagePackReader reader)
+    private global::UnionElementsGolden.IShape ReadUnion_IShape(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var fieldCount = reader.ReadMapHeader();
         string? manifest = null;
@@ -774,10 +774,10 @@ public sealed partial class UnionElementsSerializer
                     switch (manifest)
                     {
                         case "circle-v1":
-                            result = ReadCircle_ff1992b7116825aa(ref reader);
+                            result = ReadCircle_ff1992b7116825aa(ref reader, in __source);
                             break;
                         case "square-v1":
-                            result = ReadSquare_485f9192dfd60016(ref reader);
+                            result = ReadSquare_485f9192dfd60016(ref reader, in __source);
                             break;
                         case null:
                             throw new global::System.Runtime.Serialization.SerializationException("Union manifest must precede the payload for union [global::UnionElementsGolden.IShape].");

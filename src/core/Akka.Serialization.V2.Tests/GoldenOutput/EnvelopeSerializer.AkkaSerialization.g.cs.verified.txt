@@ -68,7 +68,7 @@ public sealed partial class EnvelopeSerializer
         {
             return manifest switch
             {
-                "envelope-v1" => ReadEnvelope_7bca714b00b3d3cd(ref reader),
+                "envelope-v1" => ReadEnvelope_7bca714b00b3d3cd(ref reader, in bytes),
                 _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
             };
         }
@@ -90,7 +90,7 @@ public sealed partial class EnvelopeSerializer
                 {
                     case 11:
                         if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "envelope-v1"u8))
-                            return ReadEnvelope_7bca714b00b3d3cd(ref reader);
+                            return ReadEnvelope_7bca714b00b3d3cd(ref reader, in bytes);
                         break;
                 }
             }
@@ -102,7 +102,7 @@ public sealed partial class EnvelopeSerializer
         return base.Deserialize(bytes, manifest);
     }
 
-    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest, in ReadOnlySequence<byte> __source)
     {
         if (manifest.IsSingleSegment)
         {
@@ -111,11 +111,11 @@ public sealed partial class EnvelopeSerializer
             {
                 case 11:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "envelope-v1"u8))
-                        return ReadEnvelope_7bca714b00b3d3cd(ref reader);
+                        return ReadEnvelope_7bca714b00b3d3cd(ref reader, in __source);
                     break;
             }
         }
-        return base.DeserializeMessagePack(ref reader, manifest);
+        return DeserializeMessagePackValue(ref reader, manifest, in __source);
     }
 
     public override int SizeHint(object obj)
@@ -151,7 +151,7 @@ public sealed partial class EnvelopeSerializer
         WriteUnion_IDestination(ref writer, message.Destination);
     }
 
-    private global::MarkedUnionGolden.AssemblyB.Envelope ReadEnvelope_7bca714b00b3d3cd(ref global::MessagePack.MessagePackReader reader)
+    private global::MarkedUnionGolden.AssemblyB.Envelope ReadEnvelope_7bca714b00b3d3cd(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         global::MarkedUnionGolden.AssemblyA.IDestination? destination = null;
@@ -165,7 +165,7 @@ public sealed partial class EnvelopeSerializer
                     if (reader.TryReadNil())
                         destination = null;
                     else
-                        destination = ReadUnion_IDestination(ref reader);
+                        destination = ReadUnion_IDestination(ref reader, in __source);
                     __hasDestination = true;
                     break;
                 default:
@@ -200,7 +200,7 @@ public sealed partial class EnvelopeSerializer
         writer.WriteString(message.Cluster);
     }
 
-    private global::MarkedUnionGolden.AssemblyB.TechDestination ReadTechDestination_20ca26b7928e3c94(ref global::MessagePack.MessagePackReader reader)
+    private global::MarkedUnionGolden.AssemblyB.TechDestination ReadTechDestination_20ca26b7928e3c94(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? cluster = null;
@@ -246,7 +246,7 @@ public sealed partial class EnvelopeSerializer
         writer.WriteString(message.Host);
     }
 
-    private global::MarkedUnionGolden.AssemblyA.CommsDestination ReadCommsDestination_62f69448f3711ba6(ref global::MessagePack.MessagePackReader reader)
+    private global::MarkedUnionGolden.AssemblyA.CommsDestination ReadCommsDestination_62f69448f3711ba6(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? host = null;
@@ -297,7 +297,7 @@ public sealed partial class EnvelopeSerializer
         throw new global::System.Runtime.Serialization.SerializationException($"Type [{runtimeType}] is not a declared union member for union [global::MarkedUnionGolden.AssemblyA.IDestination].");
     }
 
-    private global::MarkedUnionGolden.AssemblyA.IDestination ReadUnion_IDestination(ref global::MessagePack.MessagePackReader reader)
+    private global::MarkedUnionGolden.AssemblyA.IDestination ReadUnion_IDestination(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var fieldCount = reader.ReadMapHeader();
         string? manifest = null;
@@ -315,10 +315,10 @@ public sealed partial class EnvelopeSerializer
                     switch (manifest)
                     {
                         case "dest-tech-v1":
-                            result = ReadTechDestination_20ca26b7928e3c94(ref reader);
+                            result = ReadTechDestination_20ca26b7928e3c94(ref reader, in __source);
                             break;
                         case "dest-comms-v1":
-                            result = ReadCommsDestination_62f69448f3711ba6(ref reader);
+                            result = ReadCommsDestination_62f69448f3711ba6(ref reader, in __source);
                             break;
                         case null:
                             throw new global::System.Runtime.Serialization.SerializationException("Union manifest must precede the payload for union [global::MarkedUnionGolden.AssemblyA.IDestination].");

@@ -230,45 +230,45 @@ public sealed partial class GoldenSerializer
             switch (arm)
             {
                 case 0:
-                    return ReadBoxHolderMessage_23a7140c0dfece02(ref reader);
+                    return ReadBoxHolderMessage_23a7140c0dfece02(ref reader, in bytes);
                 case 1:
-                    return ReadNullableStructArgsMessage_76e02bc709defc8b(ref reader);
+                    return ReadNullableStructArgsMessage_76e02bc709defc8b(ref reader, in bytes);
                 case 2:
-                    return ReadNullableArgsMessage_99814298aa8a0726(ref reader);
+                    return ReadNullableArgsMessage_99814298aa8a0726(ref reader, in bytes);
                 case 3:
-                    return ReadScalarMessage_0cff499cdb0b31ce(ref reader);
+                    return ReadScalarMessage_0cff499cdb0b31ce(ref reader, in bytes);
                 case 4:
-                    return ReadCollectionMessage_c8218f1253c00ea2(ref reader);
+                    return ReadCollectionMessage_c8218f1253c00ea2(ref reader, in bytes);
                 case 5:
-                    return ReadUnionMessage_f4c965afe72b140e(ref reader);
+                    return ReadUnionMessage_f4c965afe72b140e(ref reader, in bytes);
                 case 6:
-                    return ReadEnvelopeMessage_c3a85f5c62ed7533(ref reader);
+                    return ReadEnvelopeMessage_c3a85f5c62ed7533(ref reader, in bytes);
                 case 7:
-                    return ReadEnvelopeListMessage_a37cb1020f361af1(ref reader);
+                    return ReadEnvelopeListMessage_a37cb1020f361af1(ref reader, in bytes);
                 case 8:
-                    return ReadHybridMessage_0dae6980678443e5(ref reader);
+                    return ReadHybridMessage_0dae6980678443e5(ref reader, in bytes);
                 case 9:
-                    return ReadNestedMessage_875b410232607e0c(ref reader);
+                    return ReadNestedMessage_875b410232607e0c(ref reader, in bytes);
                 case 10:
-                    return ReadPing_f8aeaaa9c761e1ea(ref reader);
+                    return ReadPing_f8aeaaa9c761e1ea(ref reader, in bytes);
                 case 11:
-                    return ReadStructMessage_8cba7794b9d04c1d(ref reader);
+                    return ReadStructMessage_8cba7794b9d04c1d(ref reader, in bytes);
                 case 12:
-                    return ReadEscapedManifestMessage_caca4f1f93f7e5f3(ref reader);
+                    return ReadEscapedManifestMessage_caca4f1f93f7e5f3(ref reader, in bytes);
                 case 13:
-                    return ReadWrapperInt_8f156262e28f43c2(ref reader);
+                    return ReadWrapperInt_8f156262e28f43c2(ref reader, in bytes);
                 case 14:
-                    return ReadBoxInt_aee40f5543cf1896(ref reader);
+                    return ReadBoxInt_aee40f5543cf1896(ref reader, in bytes);
                 case 15:
-                    return ReadBoxString_4cfd8f2060e11b04(ref reader);
+                    return ReadBoxString_4cfd8f2060e11b04(ref reader, in bytes);
                 case 16:
-                    return ReadGStructString_8278c6bcbc1eb8ee(ref reader);
+                    return ReadGStructString_8278c6bcbc1eb8ee(ref reader, in bytes);
                 case 17:
-                    return ReadWrapperGeoPoint_7bf1bee1797e06ad(ref reader);
+                    return ReadWrapperGeoPoint_7bf1bee1797e06ad(ref reader, in bytes);
                 case 18:
-                    return ReadWrapperPairIntString_a9600d95fb2635e5(ref reader);
+                    return ReadWrapperPairIntString_a9600d95fb2635e5(ref reader, in bytes);
                 case 19:
-                    return ReadPairIntString_49e45acef9fbb2c2(ref reader);
+                    return ReadPairIntString_49e45acef9fbb2c2(ref reader, in bytes);
                 default:
                     throw new global::System.InvalidOperationException();
             }
@@ -463,45 +463,45 @@ public sealed partial class GoldenSerializer
                 switch (arm)
                 {
                     case 0:
-                        return ReadBoxHolderMessage_23a7140c0dfece02(ref reader);
+                        return ReadBoxHolderMessage_23a7140c0dfece02(ref reader, in bytes);
                     case 1:
-                        return ReadNullableStructArgsMessage_76e02bc709defc8b(ref reader);
+                        return ReadNullableStructArgsMessage_76e02bc709defc8b(ref reader, in bytes);
                     case 2:
-                        return ReadNullableArgsMessage_99814298aa8a0726(ref reader);
+                        return ReadNullableArgsMessage_99814298aa8a0726(ref reader, in bytes);
                     case 3:
-                        return ReadScalarMessage_0cff499cdb0b31ce(ref reader);
+                        return ReadScalarMessage_0cff499cdb0b31ce(ref reader, in bytes);
                     case 4:
-                        return ReadCollectionMessage_c8218f1253c00ea2(ref reader);
+                        return ReadCollectionMessage_c8218f1253c00ea2(ref reader, in bytes);
                     case 5:
-                        return ReadUnionMessage_f4c965afe72b140e(ref reader);
+                        return ReadUnionMessage_f4c965afe72b140e(ref reader, in bytes);
                     case 6:
-                        return ReadEnvelopeMessage_c3a85f5c62ed7533(ref reader);
+                        return ReadEnvelopeMessage_c3a85f5c62ed7533(ref reader, in bytes);
                     case 7:
-                        return ReadEnvelopeListMessage_a37cb1020f361af1(ref reader);
+                        return ReadEnvelopeListMessage_a37cb1020f361af1(ref reader, in bytes);
                     case 8:
-                        return ReadHybridMessage_0dae6980678443e5(ref reader);
+                        return ReadHybridMessage_0dae6980678443e5(ref reader, in bytes);
                     case 9:
-                        return ReadNestedMessage_875b410232607e0c(ref reader);
+                        return ReadNestedMessage_875b410232607e0c(ref reader, in bytes);
                     case 10:
-                        return ReadPing_f8aeaaa9c761e1ea(ref reader);
+                        return ReadPing_f8aeaaa9c761e1ea(ref reader, in bytes);
                     case 11:
-                        return ReadStructMessage_8cba7794b9d04c1d(ref reader);
+                        return ReadStructMessage_8cba7794b9d04c1d(ref reader, in bytes);
                     case 12:
-                        return ReadEscapedManifestMessage_caca4f1f93f7e5f3(ref reader);
+                        return ReadEscapedManifestMessage_caca4f1f93f7e5f3(ref reader, in bytes);
                     case 13:
-                        return ReadWrapperInt_8f156262e28f43c2(ref reader);
+                        return ReadWrapperInt_8f156262e28f43c2(ref reader, in bytes);
                     case 14:
-                        return ReadBoxInt_aee40f5543cf1896(ref reader);
+                        return ReadBoxInt_aee40f5543cf1896(ref reader, in bytes);
                     case 15:
-                        return ReadBoxString_4cfd8f2060e11b04(ref reader);
+                        return ReadBoxString_4cfd8f2060e11b04(ref reader, in bytes);
                     case 16:
-                        return ReadGStructString_8278c6bcbc1eb8ee(ref reader);
+                        return ReadGStructString_8278c6bcbc1eb8ee(ref reader, in bytes);
                     case 17:
-                        return ReadWrapperGeoPoint_7bf1bee1797e06ad(ref reader);
+                        return ReadWrapperGeoPoint_7bf1bee1797e06ad(ref reader, in bytes);
                     case 18:
-                        return ReadWrapperPairIntString_a9600d95fb2635e5(ref reader);
+                        return ReadWrapperPairIntString_a9600d95fb2635e5(ref reader, in bytes);
                     case 19:
-                        return ReadPairIntString_49e45acef9fbb2c2(ref reader);
+                        return ReadPairIntString_49e45acef9fbb2c2(ref reader, in bytes);
                 }
             }
             finally
@@ -513,7 +513,7 @@ public sealed partial class GoldenSerializer
         return base.Deserialize(bytes, manifest);
     }
 
-    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest, in ReadOnlySequence<byte> __source)
     {
         if (manifest.IsSingleSegment)
         {
@@ -522,22 +522,22 @@ public sealed partial class GoldenSerializer
             {
                 case 7:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "ping-v1"u8))
-                        return ReadPing_f8aeaaa9c761e1ea(ref reader);
+                        return ReadPing_f8aeaaa9c761e1ea(ref reader, in __source);
                     break;
                 case 8:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "union-v1"u8))
-                        return ReadUnionMessage_f4c965afe72b140e(ref reader);
+                        return ReadUnionMessage_f4c965afe72b140e(ref reader, in __source);
                     break;
                 case 9:
                     switch (manifestBytes[0])
                     {
                         case 104:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "hybrid-v1"u8))
-                                return ReadHybridMessage_0dae6980678443e5(ref reader);
+                                return ReadHybridMessage_0dae6980678443e5(ref reader, in __source);
                             break;
                         case 110:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "nested-v1"u8))
-                                return ReadNestedMessage_875b410232607e0c(ref reader);
+                                return ReadNestedMessage_875b410232607e0c(ref reader, in __source);
                             break;
                     }
                     break;
@@ -546,32 +546,32 @@ public sealed partial class GoldenSerializer
                     {
                         case 98:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "box-int-v1"u8))
-                                return ReadBoxInt_aee40f5543cf1896(ref reader);
+                                return ReadBoxInt_aee40f5543cf1896(ref reader, in __source);
                             break;
                         case 115:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "scalars-v1"u8))
-                                return ReadScalarMessage_0cff499cdb0b31ce(ref reader);
+                                return ReadScalarMessage_0cff499cdb0b31ce(ref reader, in __source);
                             break;
                     }
                     break;
                 case 11:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "envelope-v1"u8))
-                        return ReadEnvelopeMessage_c3a85f5c62ed7533(ref reader);
+                        return ReadEnvelopeMessage_c3a85f5c62ed7533(ref reader, in __source);
                     break;
                 case 13:
                     switch (manifestBytes[4])
                     {
                         case 99:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "struct-msg-v1"u8))
-                                return ReadStructMessage_8cba7794b9d04c1d(ref reader);
+                                return ReadStructMessage_8cba7794b9d04c1d(ref reader, in __source);
                             break;
                         case 104:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "box-holder-v1"u8))
-                                return ReadBoxHolderMessage_23a7140c0dfece02(ref reader);
+                                return ReadBoxHolderMessage_23a7140c0dfece02(ref reader, in __source);
                             break;
                         case 115:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "box-string-v1"u8))
-                                return ReadBoxString_4cfd8f2060e11b04(ref reader);
+                                return ReadBoxString_4cfd8f2060e11b04(ref reader, in __source);
                             break;
                     }
                     break;
@@ -580,54 +580,54 @@ public sealed partial class GoldenSerializer
                     {
                         case 103:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "wrapper-geo-v1"u8))
-                                return ReadWrapperGeoPoint_7bf1bee1797e06ad(ref reader);
+                                return ReadWrapperGeoPoint_7bf1bee1797e06ad(ref reader, in __source);
                             break;
                         case 105:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "wrapper-int-v1"u8))
-                                return ReadWrapperInt_8f156262e28f43c2(ref reader);
+                                return ReadWrapperInt_8f156262e28f43c2(ref reader, in __source);
                             break;
                         case 111:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "collections-v1"u8))
-                                return ReadCollectionMessage_c8218f1253c00ea2(ref reader);
+                                return ReadCollectionMessage_c8218f1253c00ea2(ref reader, in __source);
                             break;
                     }
                     break;
                 case 15:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "wrapper-pair-v1"u8))
-                        return ReadWrapperPairIntString_a9600d95fb2635e5(ref reader);
+                        return ReadWrapperPairIntString_a9600d95fb2635e5(ref reader, in __source);
                     break;
                 case 16:
                     switch (manifestBytes[1])
                     {
                         case 110:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "envelope-list-v1"u8))
-                                return ReadEnvelopeListMessage_a37cb1020f361af1(ref reader);
+                                return ReadEnvelopeListMessage_a37cb1020f361af1(ref reader, in __source);
                             break;
                         case 115:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "esc-\"quote\"-\\-v1"u8))
-                                return ReadEscapedManifestMessage_caca4f1f93f7e5f3(ref reader);
+                                return ReadEscapedManifestMessage_caca4f1f93f7e5f3(ref reader, in __source);
                             break;
                         case 117:
                             if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "nullable-args-v1"u8))
-                                return ReadNullableArgsMessage_99814298aa8a0726(ref reader);
+                                return ReadNullableArgsMessage_99814298aa8a0726(ref reader, in __source);
                             break;
                     }
                     break;
                 case 17:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "gstruct-string-v1"u8))
-                        return ReadGStructString_8278c6bcbc1eb8ee(ref reader);
+                        return ReadGStructString_8278c6bcbc1eb8ee(ref reader, in __source);
                     break;
                 case 18:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "pair-int-string-v1"u8))
-                        return ReadPairIntString_49e45acef9fbb2c2(ref reader);
+                        return ReadPairIntString_49e45acef9fbb2c2(ref reader, in __source);
                     break;
                 case 23:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "nullable-struct-args-v1"u8))
-                        return ReadNullableStructArgsMessage_76e02bc709defc8b(ref reader);
+                        return ReadNullableStructArgsMessage_76e02bc709defc8b(ref reader, in __source);
                     break;
             }
         }
-        return base.DeserializeMessagePack(ref reader, manifest);
+        return DeserializeMessagePackValue(ref reader, manifest, in __source);
     }
 
     public override int SizeHint(object obj)
@@ -700,7 +700,7 @@ public sealed partial class GoldenSerializer
         WriteBoxInt_aee40f5543cf1896(ref writer, message.IntBox);
     }
 
-    private global::GoldenSample.BoxHolderMessage ReadBoxHolderMessage_23a7140c0dfece02(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.BoxHolderMessage ReadBoxHolderMessage_23a7140c0dfece02(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         global::GoldenSample.Box<int>? intBox = null;
@@ -714,7 +714,7 @@ public sealed partial class GoldenSerializer
                     if (reader.TryReadNil())
                         intBox = null;
                     else
-                        intBox = ReadBoxInt_aee40f5543cf1896(ref reader);
+                        intBox = ReadBoxInt_aee40f5543cf1896(ref reader, in __source);
                     __hasIntBox = true;
                     break;
                 default:
@@ -796,7 +796,7 @@ public sealed partial class GoldenSerializer
         WriteGStructString_8278c6bcbc1eb8ee(ref writer, message.Direct!);
     }
 
-    private global::GoldenSample.NullableStructArgsMessage ReadNullableStructArgsMessage_76e02bc709defc8b(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.NullableStructArgsMessage ReadNullableStructArgsMessage_76e02bc709defc8b(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         global::System.Collections.Generic.List<global::GoldenSample.GStruct<string?>?>? items = default;
@@ -824,7 +824,7 @@ public sealed partial class GoldenSerializer
                             if (reader.TryReadNil())
                                 __item3 = null;
                             else
-                                __item3 = ReadGStructString_8278c6bcbc1eb8ee(ref reader);
+                                __item3 = ReadGStructString_8278c6bcbc1eb8ee(ref reader, in __source);
                             __col1.Add(__item3!);
                         }
                         items = __col1;
@@ -837,12 +837,12 @@ public sealed partial class GoldenSerializer
                     else
                     {
                         global::GoldenSample.GStruct<string> __option4 = default!;
-                        __option4 = ReadGStructString_8278c6bcbc1eb8ee(ref reader)!;
+                        __option4 = ReadGStructString_8278c6bcbc1eb8ee(ref reader, in __source)!;
                         maybe = global::Akka.Util.Option<global::GoldenSample.GStruct<string?>>.Create(__option4!);
                     }
                     break;
                 case 3:
-                    direct = ReadGStructString_8278c6bcbc1eb8ee(ref reader)!;
+                    direct = ReadGStructString_8278c6bcbc1eb8ee(ref reader, in __source)!;
                     __hasDirect = true;
                     break;
                 default:
@@ -1123,7 +1123,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private global::GoldenSample.NullableArgsMessage ReadNullableArgsMessage_99814298aa8a0726(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.NullableArgsMessage ReadNullableArgsMessage_99814298aa8a0726(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         global::GoldenSample.IEvt<string?>? evt = null;
@@ -1151,7 +1151,7 @@ public sealed partial class GoldenSerializer
                     if (reader.TryReadNil())
                         evt = null;
                     else
-                        evt = ReadUnion_IEvtString(ref reader)!;
+                        evt = ReadUnion_IEvtString(ref reader, in __source)!;
                     __hasEvt = true;
                     break;
                 case 2:
@@ -1169,7 +1169,7 @@ public sealed partial class GoldenSerializer
                             if (reader.TryReadNil())
                                 __item3 = null;
                             else
-                                __item3 = ReadUnion_IEvtString(ref reader);
+                                __item3 = ReadUnion_IEvtString(ref reader, in __source);
                             __col1.Add(__item3!);
                         }
                         evts = __col1;
@@ -1193,7 +1193,7 @@ public sealed partial class GoldenSerializer
                             if (reader.TryReadNil())
                                 __val8 = null;
                             else
-                                __val8 = ReadUnion_IEvtString(ref reader);
+                                __val8 = ReadUnion_IEvtString(ref reader, in __source);
                             __col5[__key7!] = __val8!;
                         }
                         evtMap = __col5;
@@ -1204,14 +1204,14 @@ public sealed partial class GoldenSerializer
                     if (reader.TryReadNil())
                         stringBox = null;
                     else
-                        stringBox = ReadBoxString_4cfd8f2060e11b04(ref reader)!;
+                        stringBox = ReadBoxString_4cfd8f2060e11b04(ref reader, in __source)!;
                     __hasStringBox = true;
                     break;
                 case 5:
                     if (reader.TryReadNil())
                         maybeEvt = null;
                     else
-                        maybeEvt = ReadUnion_IEvtString(ref reader)!;
+                        maybeEvt = ReadUnion_IEvtString(ref reader, in __source)!;
                     break;
                 case 6:
                     if (reader.TryReadNil())
@@ -1239,7 +1239,7 @@ public sealed partial class GoldenSerializer
                                     if (reader.TryReadNil())
                                         __item16 = null;
                                     else
-                                        __item16 = ReadUnion_IEvtString(ref reader);
+                                        __item16 = ReadUnion_IEvtString(ref reader, in __source);
                                     __col14.Add(__item16!);
                                 }
                                 __item12 = __col14;
@@ -1254,7 +1254,7 @@ public sealed partial class GoldenSerializer
                     if (reader.TryReadNil())
                         maybeStringBox = null;
                     else
-                        maybeStringBox = ReadBoxString_4cfd8f2060e11b04(ref reader)!;
+                        maybeStringBox = ReadBoxString_4cfd8f2060e11b04(ref reader, in __source)!;
                     break;
                 case 8:
                     if (reader.TryReadNil())
@@ -1273,7 +1273,7 @@ public sealed partial class GoldenSerializer
                             if (reader.TryReadNil())
                                 __val21 = null;
                             else
-                                __val21 = ReadBoxString_4cfd8f2060e11b04(ref reader);
+                                __val21 = ReadBoxString_4cfd8f2060e11b04(ref reader, in __source);
                             __col18[__key20!] = __val21!;
                         }
                         boxMap = __col18;
@@ -1295,7 +1295,7 @@ public sealed partial class GoldenSerializer
                             if (reader.TryReadNil())
                                 __item25 = null;
                             else
-                                __item25 = ReadBoxString_4cfd8f2060e11b04(ref reader);
+                                __item25 = ReadBoxString_4cfd8f2060e11b04(ref reader, in __source);
                             __col23[__i24] = __item25!;
                         }
                         boxArray = __col23;
@@ -1422,7 +1422,7 @@ public sealed partial class GoldenSerializer
         writer.WriteString(message.HasFoo);
     }
 
-    private global::GoldenSample.ScalarMessage ReadScalarMessage_0cff499cdb0b31ce(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.ScalarMessage ReadScalarMessage_0cff499cdb0b31ce(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? name = null;
@@ -2699,7 +2699,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private global::GoldenSample.CollectionMessage ReadCollectionMessage_c8218f1253c00ea2(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.CollectionMessage ReadCollectionMessage_c8218f1253c00ea2(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         int[]? codes = default;
@@ -2870,7 +2870,7 @@ public sealed partial class GoldenSerializer
                             if (reader.TryReadNil())
                                 __val25 = null;
                             else
-                                __val25 = ReadReading_bc591f9c394af069(ref reader);
+                                __val25 = ReadReading_bc591f9c394af069(ref reader, in __source);
                             __col22[__key24] = __val25!;
                         }
                         readingsById = __col22;
@@ -2911,7 +2911,7 @@ public sealed partial class GoldenSerializer
                             if (reader.TryReadNil())
                                 __item33 = null;
                             else
-                                __item33 = ReadReading_bc591f9c394af069(ref reader);
+                                __item33 = ReadReading_bc591f9c394af069(ref reader, in __source);
                             __col31.Add(__item33!);
                         }
                         readings = __col31.ToImmutable();
@@ -2970,7 +2970,7 @@ public sealed partial class GoldenSerializer
                         for (var __i45 = 0; __i45 < __len43; __i45++)
                         {
                             global::GoldenSample.GeoPoint __item46;
-                            __item46 = ReadGeoPoint_dc8a89e835da1091(ref reader);
+                            __item46 = ReadGeoPoint_dc8a89e835da1091(ref reader, in __source);
                             __col44.Add(__item46);
                         }
                         maybeTrack = __col44.MoveToImmutable();
@@ -3056,7 +3056,7 @@ public sealed partial class GoldenSerializer
                                     if (reader.TryReadNil())
                                         __item67 = null;
                                     else
-                                        __item67 = ReadReading_bc591f9c394af069(ref reader);
+                                        __item67 = ReadReading_bc591f9c394af069(ref reader, in __source);
                                     __col65.Add(__item67!);
                                 }
                                 __val63 = __col65;
@@ -3082,7 +3082,7 @@ public sealed partial class GoldenSerializer
                             if (reader.TryReadNil())
                                 __item71 = null;
                             else
-                                __item71 = ReadReading_bc591f9c394af069(ref reader);
+                                __item71 = ReadReading_bc591f9c394af069(ref reader, in __source);
                             __col69.Add(__item71!);
                         }
                         sparseReadings = __col69;
@@ -3101,7 +3101,7 @@ public sealed partial class GoldenSerializer
                         for (var __i74 = 0; __i74 < __len72; __i74++)
                         {
                             global::GoldenSample.GeoPoint __item75;
-                            __item75 = ReadGeoPoint_dc8a89e835da1091(ref reader);
+                            __item75 = ReadGeoPoint_dc8a89e835da1091(ref reader, in __source);
                             __col73.Add(__item75);
                         }
                         track = __col73;
@@ -3123,7 +3123,7 @@ public sealed partial class GoldenSerializer
                             if (reader.TryReadNil())
                                 __item79 = null;
                             else
-                                __item79 = ReadGeoPoint_dc8a89e835da1091(ref reader);
+                                __item79 = ReadGeoPoint_dc8a89e835da1091(ref reader, in __source);
                             __col77.Add(__item79);
                         }
                         sparseTrack = __col77;
@@ -3321,7 +3321,7 @@ public sealed partial class GoldenSerializer
                             if (reader.TryReadNil())
                                 __item121 = null;
                             else
-                                __item121 = ReadReading_bc591f9c394af069(ref reader);
+                                __item121 = ReadReading_bc591f9c394af069(ref reader, in __source);
                             __col119.Add(__item121!);
                         }
                         nullableSparseReadings = __col119;
@@ -3478,7 +3478,7 @@ public sealed partial class GoldenSerializer
             WriteUnion_IOrderEvent(ref writer, message.MaybeEvent);
     }
 
-    private global::GoldenSample.UnionMessage ReadUnionMessage_f4c965afe72b140e(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.UnionMessage ReadUnionMessage_f4c965afe72b140e(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         global::GoldenSample.IOrderEvent? @event = null;
@@ -3493,14 +3493,14 @@ public sealed partial class GoldenSerializer
                     if (reader.TryReadNil())
                         @event = null;
                     else
-                        @event = ReadUnion_IOrderEvent(ref reader);
+                        @event = ReadUnion_IOrderEvent(ref reader, in __source);
                     __hasEvent = true;
                     break;
                 case 2:
                     if (reader.TryReadNil())
                         maybeEvent = null;
                     else
-                        maybeEvent = ReadUnion_IOrderEvent(ref reader);
+                        maybeEvent = ReadUnion_IOrderEvent(ref reader, in __source);
                     break;
                 default:
                     reader.Skip();
@@ -3550,7 +3550,7 @@ public sealed partial class GoldenSerializer
         WriteEnvelopePayload(ref writer, message.MaybePayload);
     }
 
-    private global::GoldenSample.EnvelopeMessage ReadEnvelopeMessage_c3a85f5c62ed7533(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.EnvelopeMessage ReadEnvelopeMessage_c3a85f5c62ed7533(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? correlationId = null;
@@ -3571,14 +3571,14 @@ public sealed partial class GoldenSerializer
                     if (reader.TryReadNil())
                         payload = null;
                     else
-                        payload = ReadEnvelopePayload<object>(ref reader);
+                        payload = ReadEnvelopePayload<object>(ref reader, in __source);
                     __hasPayload = true;
                     break;
                 case 3:
                     if (reader.TryReadNil())
                         maybePayload = null;
                     else
-                        maybePayload = ReadEnvelopePayload<object>(ref reader);
+                        maybePayload = ReadEnvelopePayload<object>(ref reader, in __source);
                     break;
                 default:
                     reader.Skip();
@@ -3641,7 +3641,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private global::GoldenSample.EnvelopeListMessage ReadEnvelopeListMessage_a37cb1020f361af1(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.EnvelopeListMessage ReadEnvelopeListMessage_a37cb1020f361af1(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         global::System.Collections.Generic.List<object>? items = default;
@@ -3666,7 +3666,7 @@ public sealed partial class GoldenSerializer
                             if (reader.TryReadNil())
                                 __item3 = null;
                             else
-                                __item3 = ReadEnvelopePayload<object>(ref reader);
+                                __item3 = ReadEnvelopePayload<object>(ref reader, in __source);
                             __col1.Add(__item3!);
                         }
                         items = __col1;
@@ -3724,7 +3724,7 @@ public sealed partial class GoldenSerializer
         WriteGeoPoint_dc8a89e835da1091(ref writer, message.Origin);
     }
 
-    private global::GoldenSample.HybridMessage ReadHybridMessage_0dae6980678443e5(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.HybridMessage ReadHybridMessage_0dae6980678443e5(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? id = null;
@@ -3757,7 +3757,7 @@ public sealed partial class GoldenSerializer
                     note = reader.ReadString();
                     break;
                 case 5:
-                    origin = ReadGeoPoint_dc8a89e835da1091(ref reader);
+                    origin = ReadGeoPoint_dc8a89e835da1091(ref reader, in __source);
                     __hasOrigin = true;
                     break;
                 default:
@@ -3865,7 +3865,7 @@ public sealed partial class GoldenSerializer
         WriteWrapperInt_8f156262e28f43c2(ref writer, message.WrappedCount);
     }
 
-    private global::GoldenSample.NestedMessage ReadNestedMessage_875b410232607e0c(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.NestedMessage ReadNestedMessage_875b410232607e0c(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         global::GoldenSample.Reading? primary = null;
@@ -3891,50 +3891,50 @@ public sealed partial class GoldenSerializer
                     if (reader.TryReadNil())
                         primary = null;
                     else
-                        primary = ReadReading_bc591f9c394af069(ref reader);
+                        primary = ReadReading_bc591f9c394af069(ref reader, in __source);
                     __hasPrimary = true;
                     break;
                 case 2:
                     if (reader.TryReadNil())
                         secondary = null;
                     else
-                        secondary = ReadReading_bc591f9c394af069(ref reader);
+                        secondary = ReadReading_bc591f9c394af069(ref reader, in __source);
                     break;
                 case 3:
-                    location = ReadGeoPoint_dc8a89e835da1091(ref reader);
+                    location = ReadGeoPoint_dc8a89e835da1091(ref reader, in __source);
                     __hasLocation = true;
                     break;
                 case 4:
                     if (reader.TryReadNil())
                         maybeLocation = null;
                     else
-                        maybeLocation = ReadGeoPoint_dc8a89e835da1091(ref reader);
+                        maybeLocation = ReadGeoPoint_dc8a89e835da1091(ref reader, in __source);
                     break;
                 case 5:
-                    foreign = _akkaFormatter_GoldenSample_Foreign.Read(ref reader);
+                    foreign = ReadFormatted(ref reader, in __source, _akkaFormatter_GoldenSample_Foreign);
                     __hasForeign = true;
                     break;
                 case 6:
                     if (reader.TryReadNil())
                         maybeForeign = null;
                     else
-                        maybeForeign = _akkaFormatter_GoldenSample_Foreign.Read(ref reader);
+                        maybeForeign = ReadFormatted(ref reader, in __source, _akkaFormatter_GoldenSample_Foreign);
                     break;
                 case 7:
-                    temperature = _akkaFormatter_GoldenSample_Temperature.Read(ref reader);
+                    temperature = ReadFormatted(ref reader, in __source, _akkaFormatter_GoldenSample_Temperature);
                     __hasTemperature = true;
                     break;
                 case 8:
                     if (reader.TryReadNil())
                         maybeTemperature = null;
                     else
-                        maybeTemperature = _akkaFormatter_GoldenSample_Temperature.Read(ref reader);
+                        maybeTemperature = ReadFormatted(ref reader, in __source, _akkaFormatter_GoldenSample_Temperature);
                     break;
                 case 9:
                     if (reader.TryReadNil())
                         wrappedCount = null;
                     else
-                        wrappedCount = ReadWrapperInt_8f156262e28f43c2(ref reader);
+                        wrappedCount = ReadWrapperInt_8f156262e28f43c2(ref reader, in __source);
                     __hasWrappedCount = true;
                     break;
                 default:
@@ -3970,7 +3970,7 @@ public sealed partial class GoldenSerializer
         writer.WriteMapHeader(0);
     }
 
-    private global::GoldenSample.Ping ReadPing_f8aeaaa9c761e1ea(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.Ping ReadPing_f8aeaaa9c761e1ea(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         for (var __entryIndex = 0; __entryIndex < __fieldCount; __entryIndex++)
@@ -4011,7 +4011,7 @@ public sealed partial class GoldenSerializer
         writer.WriteString(message.B);
     }
 
-    private global::GoldenSample.StructMessage ReadStructMessage_8cba7794b9d04c1d(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.StructMessage ReadStructMessage_8cba7794b9d04c1d(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         int a = 0;
@@ -4065,7 +4065,7 @@ public sealed partial class GoldenSerializer
         writer.WriteString(message.Text);
     }
 
-    private global::GoldenSample.EscapedManifestMessage ReadEscapedManifestMessage_caca4f1f93f7e5f3(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.EscapedManifestMessage ReadEscapedManifestMessage_caca4f1f93f7e5f3(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? text = null;
@@ -4114,7 +4114,7 @@ public sealed partial class GoldenSerializer
         writer.WriteInt32(message.Payload);
     }
 
-    private global::GoldenSample.Wrapper<int> ReadWrapperInt_8f156262e28f43c2(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.Wrapper<int> ReadWrapperInt_8f156262e28f43c2(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? id = null;
@@ -4164,7 +4164,7 @@ public sealed partial class GoldenSerializer
         writer.WriteInt32(message.One);
     }
 
-    private global::GoldenSample.Box<int> ReadBoxInt_aee40f5543cf1896(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.Box<int> ReadBoxInt_aee40f5543cf1896(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         int one = 0;
@@ -4206,7 +4206,7 @@ public sealed partial class GoldenSerializer
         writer.WriteString(message.One);
     }
 
-    private global::GoldenSample.Box<string> ReadBoxString_4cfd8f2060e11b04(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.Box<string> ReadBoxString_4cfd8f2060e11b04(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? one = null;
@@ -4244,7 +4244,7 @@ public sealed partial class GoldenSerializer
         writer.WriteString(message.One);
     }
 
-    private global::GoldenSample.GStruct<string> ReadGStructString_8278c6bcbc1eb8ee(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.GStruct<string> ReadGStructString_8278c6bcbc1eb8ee(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? one = null;
@@ -4296,7 +4296,7 @@ public sealed partial class GoldenSerializer
         WriteGeoPoint_dc8a89e835da1091(ref writer, message.Payload);
     }
 
-    private global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint> ReadWrapperGeoPoint_7bf1bee1797e06ad(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint> ReadWrapperGeoPoint_7bf1bee1797e06ad(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? id = null;
@@ -4313,7 +4313,7 @@ public sealed partial class GoldenSerializer
                     __hasId = true;
                     break;
                 case 2:
-                    payload = ReadGeoPoint_dc8a89e835da1091(ref reader);
+                    payload = ReadGeoPoint_dc8a89e835da1091(ref reader, in __source);
                     __hasPayload = true;
                     break;
                 default:
@@ -4359,7 +4359,7 @@ public sealed partial class GoldenSerializer
             WritePairIntString_49e45acef9fbb2c2(ref writer, message.Payload);
     }
 
-    private global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>> ReadWrapperPairIntString_a9600d95fb2635e5(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>> ReadWrapperPairIntString_a9600d95fb2635e5(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? id = null;
@@ -4379,7 +4379,7 @@ public sealed partial class GoldenSerializer
                     if (reader.TryReadNil())
                         payload = null;
                     else
-                        payload = ReadPairIntString_49e45acef9fbb2c2(ref reader);
+                        payload = ReadPairIntString_49e45acef9fbb2c2(ref reader, in __source);
                     __hasPayload = true;
                     break;
                 default:
@@ -4415,7 +4415,7 @@ public sealed partial class GoldenSerializer
         writer.WriteString(message.Second);
     }
 
-    private global::GoldenSample.Pair<int, string> ReadPairIntString_49e45acef9fbb2c2(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.Pair<int, string> ReadPairIntString_49e45acef9fbb2c2(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         int first = 0;
@@ -4469,7 +4469,7 @@ public sealed partial class GoldenSerializer
         writer.WriteString(message.Id);
     }
 
-    private global::GoldenSample.EvtA ReadEvtA_38d7d2f848eac00d(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.EvtA ReadEvtA_38d7d2f848eac00d(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? id = null;
@@ -4517,7 +4517,7 @@ public sealed partial class GoldenSerializer
         writer.WriteDouble(message.Value);
     }
 
-    private global::GoldenSample.Reading ReadReading_bc591f9c394af069(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.Reading ReadReading_bc591f9c394af069(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? sensor = null;
@@ -4568,7 +4568,7 @@ public sealed partial class GoldenSerializer
         writer.WriteDouble(message.Lon);
     }
 
-    private global::GoldenSample.GeoPoint ReadGeoPoint_dc8a89e835da1091(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.GeoPoint ReadGeoPoint_dc8a89e835da1091(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         double lat = 0.0;
@@ -4622,7 +4622,7 @@ public sealed partial class GoldenSerializer
         writer.WriteString(message.OrderId);
     }
 
-    private global::GoldenSample.OrderPlaced ReadOrderPlaced_52bdf597a009434f(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.OrderPlaced ReadOrderPlaced_52bdf597a009434f(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? orderId = null;
@@ -4671,7 +4671,7 @@ public sealed partial class GoldenSerializer
         writer.WriteString(message.Reason);
     }
 
-    private global::GoldenSample.OrderCancelled ReadOrderCancelled_76715fe24db6852f(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.OrderCancelled ReadOrderCancelled_76715fe24db6852f(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? orderId = null;
@@ -4717,7 +4717,7 @@ public sealed partial class GoldenSerializer
         writer.WriteInt64(message.ExpiredAtTicks);
     }
 
-    private global::GoldenSample.OrderExpired ReadOrderExpired_229d90eb12e6b0fb(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.OrderExpired ReadOrderExpired_229d90eb12e6b0fb(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         long expiredAtTicks = 0L;
@@ -4758,7 +4758,7 @@ public sealed partial class GoldenSerializer
         throw new global::System.Runtime.Serialization.SerializationException($"Type [{runtimeType}] is not a declared union member for union [global::GoldenSample.IEvt<string>].");
     }
 
-    private global::GoldenSample.IEvt<string> ReadUnion_IEvtString(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.IEvt<string> ReadUnion_IEvtString(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var fieldCount = reader.ReadMapHeader();
         string? manifest = null;
@@ -4776,7 +4776,7 @@ public sealed partial class GoldenSerializer
                     switch (manifest)
                     {
                         case "evt-a-v1":
-                            result = ReadEvtA_38d7d2f848eac00d(ref reader);
+                            result = ReadEvtA_38d7d2f848eac00d(ref reader, in __source);
                             break;
                         case null:
                             throw new global::System.Runtime.Serialization.SerializationException("Union manifest must precede the payload for union [global::GoldenSample.IEvt<string>].");
@@ -4847,7 +4847,7 @@ public sealed partial class GoldenSerializer
         throw new global::System.Runtime.Serialization.SerializationException($"Type [{runtimeType}] is not a declared union member for union [global::GoldenSample.IOrderEvent].");
     }
 
-    private global::GoldenSample.IOrderEvent ReadUnion_IOrderEvent(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.IOrderEvent ReadUnion_IOrderEvent(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var fieldCount = reader.ReadMapHeader();
         string? manifest = null;
@@ -4865,13 +4865,13 @@ public sealed partial class GoldenSerializer
                     switch (manifest)
                     {
                         case "order-placed-v1":
-                            result = ReadOrderPlaced_52bdf597a009434f(ref reader);
+                            result = ReadOrderPlaced_52bdf597a009434f(ref reader, in __source);
                             break;
                         case "order-cancelled-v1":
-                            result = ReadOrderCancelled_76715fe24db6852f(ref reader);
+                            result = ReadOrderCancelled_76715fe24db6852f(ref reader, in __source);
                             break;
                         case "order-expired-v1":
-                            result = ReadOrderExpired_229d90eb12e6b0fb(ref reader);
+                            result = ReadOrderExpired_229d90eb12e6b0fb(ref reader, in __source);
                             break;
                         case null:
                             throw new global::System.Runtime.Serialization.SerializationException("Union manifest must precede the payload for union [global::GoldenSample.IOrderEvent].");

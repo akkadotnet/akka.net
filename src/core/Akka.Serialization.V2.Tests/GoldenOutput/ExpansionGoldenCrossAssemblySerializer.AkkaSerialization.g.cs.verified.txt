@@ -73,8 +73,8 @@ public sealed partial class ExpansionGoldenCrossAssemblySerializer
         {
             return manifest switch
             {
-                "ping-v1" => ReadPing_fb0b5d4b5f2cc776(ref reader),
-                "audit-v1" => ReadAuditStamp_408ed35f688734b8(ref reader),
+                "ping-v1" => ReadPing_fb0b5d4b5f2cc776(ref reader, in bytes),
+                "audit-v1" => ReadAuditStamp_408ed35f688734b8(ref reader, in bytes),
                 _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
             };
         }
@@ -96,11 +96,11 @@ public sealed partial class ExpansionGoldenCrossAssemblySerializer
                 {
                     case 7:
                         if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "ping-v1"u8))
-                            return ReadPing_fb0b5d4b5f2cc776(ref reader);
+                            return ReadPing_fb0b5d4b5f2cc776(ref reader, in bytes);
                         break;
                     case 8:
                         if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "audit-v1"u8))
-                            return ReadAuditStamp_408ed35f688734b8(ref reader);
+                            return ReadAuditStamp_408ed35f688734b8(ref reader, in bytes);
                         break;
                 }
             }
@@ -112,7 +112,7 @@ public sealed partial class ExpansionGoldenCrossAssemblySerializer
         return base.Deserialize(bytes, manifest);
     }
 
-    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest, in ReadOnlySequence<byte> __source)
     {
         if (manifest.IsSingleSegment)
         {
@@ -121,15 +121,15 @@ public sealed partial class ExpansionGoldenCrossAssemblySerializer
             {
                 case 7:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "ping-v1"u8))
-                        return ReadPing_fb0b5d4b5f2cc776(ref reader);
+                        return ReadPing_fb0b5d4b5f2cc776(ref reader, in __source);
                     break;
                 case 8:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "audit-v1"u8))
-                        return ReadAuditStamp_408ed35f688734b8(ref reader);
+                        return ReadAuditStamp_408ed35f688734b8(ref reader, in __source);
                     break;
             }
         }
-        return base.DeserializeMessagePack(ref reader, manifest);
+        return DeserializeMessagePackValue(ref reader, manifest, in __source);
     }
 
     public override int SizeHint(object obj)
@@ -159,7 +159,7 @@ public sealed partial class ExpansionGoldenCrossAssemblySerializer
         writer.WriteInt32(message.Value);
     }
 
-    private global::ExpansionGoldenCrossAssembly.AssemblyB.Ping ReadPing_fb0b5d4b5f2cc776(ref global::MessagePack.MessagePackReader reader)
+    private global::ExpansionGoldenCrossAssembly.AssemblyB.Ping ReadPing_fb0b5d4b5f2cc776(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         int value = 0;
@@ -205,7 +205,7 @@ public sealed partial class ExpansionGoldenCrossAssemblySerializer
         writer.WriteString(message.ActorPath);
     }
 
-    private global::ExpansionGoldenCrossAssembly.AssemblyA.AuditStamp ReadAuditStamp_408ed35f688734b8(ref global::MessagePack.MessagePackReader reader)
+    private global::ExpansionGoldenCrossAssembly.AssemblyA.AuditStamp ReadAuditStamp_408ed35f688734b8(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? actorPath = null;

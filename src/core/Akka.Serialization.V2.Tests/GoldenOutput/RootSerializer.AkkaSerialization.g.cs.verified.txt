@@ -66,7 +66,7 @@ public sealed partial class RootSerializer
         {
             return manifest switch
             {
-                "root-v1" => ReadRootMessage_bb5579f28219a839(ref reader),
+                "root-v1" => ReadRootMessage_bb5579f28219a839(ref reader, in bytes),
                 _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
             };
         }
@@ -88,7 +88,7 @@ public sealed partial class RootSerializer
                 {
                     case 7:
                         if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "root-v1"u8))
-                            return ReadRootMessage_bb5579f28219a839(ref reader);
+                            return ReadRootMessage_bb5579f28219a839(ref reader, in bytes);
                         break;
                 }
             }
@@ -100,7 +100,7 @@ public sealed partial class RootSerializer
         return base.Deserialize(bytes, manifest);
     }
 
-    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest, in ReadOnlySequence<byte> __source)
     {
         if (manifest.IsSingleSegment)
         {
@@ -109,11 +109,11 @@ public sealed partial class RootSerializer
             {
                 case 7:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "root-v1"u8))
-                        return ReadRootMessage_bb5579f28219a839(ref reader);
+                        return ReadRootMessage_bb5579f28219a839(ref reader, in __source);
                     break;
             }
         }
-        return base.DeserializeMessagePack(ref reader, manifest);
+        return DeserializeMessagePackValue(ref reader, manifest, in __source);
     }
 
     public override int SizeHint(object obj)
@@ -146,7 +146,7 @@ public sealed partial class RootSerializer
         writer.WriteString(message.Value);
     }
 
-    private global::RootMessage ReadRootMessage_bb5579f28219a839(ref global::MessagePack.MessagePackReader reader)
+    private global::RootMessage ReadRootMessage_bb5579f28219a839(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? value = null;

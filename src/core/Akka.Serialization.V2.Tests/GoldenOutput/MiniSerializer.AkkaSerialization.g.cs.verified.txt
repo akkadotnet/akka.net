@@ -68,7 +68,7 @@ internal sealed partial class MiniSerializer
         {
             return manifest switch
             {
-                "mini-v1" => ReadMiniMessage_3541da1b354a69dd(ref reader),
+                "mini-v1" => ReadMiniMessage_3541da1b354a69dd(ref reader, in bytes),
                 _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
             };
         }
@@ -90,7 +90,7 @@ internal sealed partial class MiniSerializer
                 {
                     case 7:
                         if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "mini-v1"u8))
-                            return ReadMiniMessage_3541da1b354a69dd(ref reader);
+                            return ReadMiniMessage_3541da1b354a69dd(ref reader, in bytes);
                         break;
                 }
             }
@@ -102,7 +102,7 @@ internal sealed partial class MiniSerializer
         return base.Deserialize(bytes, manifest);
     }
 
-    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest, in ReadOnlySequence<byte> __source)
     {
         if (manifest.IsSingleSegment)
         {
@@ -111,11 +111,11 @@ internal sealed partial class MiniSerializer
             {
                 case 7:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "mini-v1"u8))
-                        return ReadMiniMessage_3541da1b354a69dd(ref reader);
+                        return ReadMiniMessage_3541da1b354a69dd(ref reader, in __source);
                     break;
             }
         }
-        return base.DeserializeMessagePack(ref reader, manifest);
+        return DeserializeMessagePackValue(ref reader, manifest, in __source);
     }
 
     public override int SizeHint(object obj)
@@ -148,7 +148,7 @@ internal sealed partial class MiniSerializer
         writer.WriteString(message.Text);
     }
 
-    private global::GoldenSample.MiniMessage ReadMiniMessage_3541da1b354a69dd(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenSample.MiniMessage ReadMiniMessage_3541da1b354a69dd(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? text = null;

@@ -68,7 +68,7 @@ public sealed partial class NestingSerializer
         {
             return manifest switch
             {
-                "inner-v1" => ReadInner_dd37edd7379fcc91(ref reader),
+                "inner-v1" => ReadInner_dd37edd7379fcc91(ref reader, in bytes),
                 _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
             };
         }
@@ -90,7 +90,7 @@ public sealed partial class NestingSerializer
                 {
                     case 8:
                         if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "inner-v1"u8))
-                            return ReadInner_dd37edd7379fcc91(ref reader);
+                            return ReadInner_dd37edd7379fcc91(ref reader, in bytes);
                         break;
                 }
             }
@@ -102,7 +102,7 @@ public sealed partial class NestingSerializer
         return base.Deserialize(bytes, manifest);
     }
 
-    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest, in ReadOnlySequence<byte> __source)
     {
         if (manifest.IsSingleSegment)
         {
@@ -111,11 +111,11 @@ public sealed partial class NestingSerializer
             {
                 case 8:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "inner-v1"u8))
-                        return ReadInner_dd37edd7379fcc91(ref reader);
+                        return ReadInner_dd37edd7379fcc91(ref reader, in __source);
                     break;
             }
         }
-        return base.DeserializeMessagePack(ref reader, manifest);
+        return DeserializeMessagePackValue(ref reader, manifest, in __source);
     }
 
     public override int SizeHint(object obj)
@@ -144,7 +144,7 @@ public sealed partial class NestingSerializer
         writer.WriteInt32(message.Value);
     }
 
-    private global::GoldenNesting.Outer.Inner ReadInner_dd37edd7379fcc91(ref global::MessagePack.MessagePackReader reader)
+    private global::GoldenNesting.Outer.Inner ReadInner_dd37edd7379fcc91(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         int value = 0;
