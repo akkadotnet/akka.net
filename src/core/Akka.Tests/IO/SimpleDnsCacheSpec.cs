@@ -23,11 +23,11 @@ namespace Akka.Tests.IO
             public long Now { get; set; }
 
             protected override long Clock() => Now;
-            }
+        }
 
         [Fact]
         public void Cache_should_not_reply_with_expired_but_not_yet_swept_out_entries()
-            {
+        {
             var cache = new SimpleDnsCacheTestDouble();
             var entry = Resolved("test.local");
             cache.Put(entry, 5000);
@@ -109,5 +109,5 @@ namespace Akka.Tests.IO
         }
 
         private static Dns.Resolved Resolved(string name) => Dns.Resolved.Create(name, new[] { IPAddress.Loopback });
-                }
-            }
+    }
+}

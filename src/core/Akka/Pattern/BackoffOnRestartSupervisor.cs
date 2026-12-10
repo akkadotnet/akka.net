@@ -97,7 +97,7 @@ namespace Akka.Pattern
                             Become(message => WaitChildTerminatedBeforeBackoff(message, childRef, restartCount, retryDeadline)
                                               || HandleSupervisorMessage(message));
                         }
-                        
+
                         return Directive.Stop;
                     }
                     return directive;
@@ -115,7 +115,7 @@ namespace Akka.Pattern
             {
                 ResetRetryWindow();
                 return true;
-        }
+            }
 
             return HandleBackoff(message);
         }
@@ -132,23 +132,23 @@ namespace Akka.Pattern
             switch (message)
             {
                 case Terminated terminated when terminated.ActorRef.Equals(childRef):
-                {
-                    Become(Receive);
-                    Child = null;
+                    {
+                        Become(Receive);
+                        Child = null;
                         var scheduler = Context.System.Scheduler;
-                    var windowExpired = retryDeadline is { } deadline
-                                        && (_retryDeadline != deadline || scheduler.MonotonicClock >= deadline);
+                        var windowExpired = retryDeadline is { } deadline
+                                            && (_retryDeadline != deadline || scheduler.MonotonicClock >= deadline);
                         var delayCount = windowExpired ? restartCount : RestartCountN;
                         var restartDelay = BackoffSupervisor.CalculateDelay(delayCount, _minBackoff, _maxBackoff, _randomFactor);
-                    scheduler.ScheduleTellOnce(restartDelay, Self, BackoffSupervisor.StartChild.Instance, Self);
+                        scheduler.ScheduleTellOnce(restartDelay, Self, BackoffSupervisor.StartChild.Instance, Self);
                         // A child that stops after the deadline does not consume a retry in the next window.
                         if (windowExpired)
                             ResetRetryWindow();
                         else
-                    RestartCountN++;
+                            RestartCountN++;
 
-                    break;
-                }
+                        break;
+                    }
                 case BackoffSupervisor.StartChild _:
                     // Ignore it, we will schedule a new one once current child terminated.
                     break;

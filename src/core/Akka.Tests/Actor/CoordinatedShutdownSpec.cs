@@ -348,7 +348,7 @@ namespace Akka.Tests.Actor
 
             var task = co.Run(CoordinatedShutdown.UnknownReason.Instance);
             await ExpectMsgAsync("B");
-            await Assert.ThrowsAsync<TimeoutException>(async() => await task.AwaitWithTimeout(RemainingOrDefault));
+            await Assert.ThrowsAsync<TimeoutException>(async () => await task.AwaitWithTimeout(RemainingOrDefault));
             await ExpectNoMsgAsync(TimeSpan.FromMilliseconds(200)); // C not run
         }
 
@@ -424,7 +424,7 @@ namespace Akka.Tests.Actor
         public async Task CoordinatedShutdown_must_not_be_run_by_ActorSystem_Terminate_when_run_by_actor_system_terminate_is_off()
         {
             var sys = ActorSystem.Create(
-                "name", 
+                "name",
                 ConfigurationFactory
                     .ParseString(@"
                         akka.coordinated-shutdown.terminate-actor-system = on
@@ -485,8 +485,8 @@ namespace Akka.Tests.Actor
                         Context.Stop(Self);
                     return Task.CompletedTask;
                 });
-    }
-}
+            }
+        }
 
         [Theory(DisplayName = "Should_CompleteShutdown_When_StartedFromReceiveAsync")]
         [InlineData(false, true)]

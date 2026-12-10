@@ -272,7 +272,7 @@ namespace Akka.Actor
         public class ClusterJoinUnsuccessfulReason : Reason
         {
             public static readonly Reason Instance = new ClusterJoinUnsuccessfulReason();
-            
+
             public override int ExitCode => (int)CommonExitCodes.ClusterJoinFailed;
 
             private ClusterJoinUnsuccessfulReason() { }
@@ -414,7 +414,7 @@ namespace Akka.Actor
         /// has not been started.
         /// </summary>
         public Reason ShutdownReason => _runStarted.Value;
-        
+
         /// <summary>
         /// Run tasks of all phases including and after the given phase.
         /// </summary>
@@ -430,7 +430,7 @@ namespace Akka.Actor
             if (_runStarted.CompareAndSet(null, reason))
             {
                 Log.Info("CoordinatedShutdown invoked due to [Reason:{Reason}]. Exiting with [ExitCode:{ExitCode}].", reason.GetType(), reason.ExitCode);
-                
+
                 var debugEnabled = Log.IsDebugEnabled;
 
                 Task<Done> Loop(List<string> remainingPhases)

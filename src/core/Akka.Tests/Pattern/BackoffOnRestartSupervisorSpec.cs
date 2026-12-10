@@ -151,8 +151,8 @@ namespace Akka.Tests.Pattern
         {
             var options = Backoff.OnFailure(RestartTestActor.Props(probeRef), "someChildName", 200.Milliseconds(), 10.Seconds(), 0.0, -1)
                 .WithManualReset()
-                .WithSupervisorStrategy(new OneForOneStrategy(4, TimeSpan.FromSeconds(30), ex => ex is StoppingException 
-                    ? Directive.Stop 
+                .WithSupervisorStrategy(new OneForOneStrategy(4, TimeSpan.FromSeconds(30), ex => ex is StoppingException
+                    ? Directive.Stop
                     : SupervisorStrategy.DefaultStrategy.Decider.Decide(ex)));
 
             return BackoffSupervisor.Props(options);
@@ -213,7 +213,7 @@ namespace Akka.Tests.Pattern
             var supervisor = Sys.ActorOf(SupervisorProps(probe.Ref));
             await probe.ExpectMsgAsync("STARTED");
 
-            await EventFilter.Exception<TestException>().ExpectAsync(1, async() =>
+            await EventFilter.Exception<TestException>().ExpectAsync(1, async () =>
             {
                 probe.Watch(supervisor);
                 // This should cause the supervisor to stop the child actor and then
@@ -240,8 +240,8 @@ namespace Akka.Tests.Pattern
         {
             var postStopLatch = CreateTestLatch(1);
             var options = Backoff.OnFailure(SlowlyFailingActor.Props(postStopLatch), "someChildName", 1.Ticks(), 1.Ticks(), 0.0, -1)
-                .WithSupervisorStrategy(new OneForOneStrategy(ex => ex is StoppingException 
-                    ? Directive.Stop 
+                .WithSupervisorStrategy(new OneForOneStrategy(ex => ex is StoppingException
+                    ? Directive.Stop
                     : SupervisorStrategy.DefaultStrategy.Decider.Decide(ex)));
             var supervisor = Sys.ActorOf(BackoffSupervisor.Props(options));
 
@@ -282,7 +282,7 @@ namespace Akka.Tests.Pattern
             var supervisor = Sys.ActorOf(SupervisorProps(probe.Ref));
             await probe.ExpectMsgAsync("STARTED");
 
-            await EventFilter.Exception<TestException>().ExpectAsync(5, async() =>
+            await EventFilter.Exception<TestException>().ExpectAsync(5, async () =>
             {
                 probe.Watch(supervisor);
                 for (var i = 1; i <= 5; i++)
@@ -348,7 +348,7 @@ namespace Akka.Tests.Pattern
             try
             {
                 await probe.ExpectMsgAsync("STARTED", timeout);
-            probe.Watch(supervisor);
+                probe.Watch(supervisor);
                 supervisor.Tell("THROW");
                 await stopping.ExpectMsgAsync("STOPPING", timeout);
                 scheduler.Advance(200.Milliseconds());
@@ -367,11 +367,11 @@ namespace Akka.Tests.Pattern
                 releaseChild.Set();
                 await RestartChild(100.Milliseconds());
                 for (var attempt = 0; attempt < 2; attempt++)
-            {
-                supervisor.Tell("THROW");
+                {
+                    supervisor.Tell("THROW");
                     await stopping.ExpectMsgAsync("STOPPING", timeout);
                     await RestartChild(attempt == 0 ? 50.Milliseconds() : 100.Milliseconds());
-            }
+                }
 
                 supervisor.Tell("THROW");
                 await probe.ExpectTerminatedAsync(supervisor, timeout);
@@ -380,7 +380,7 @@ namespace Akka.Tests.Pattern
             {
                 releaseChild.Set();
                 await system.Terminate().WaitAsync(timeout);
+            }
         }
     }
-}
 }

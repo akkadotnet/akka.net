@@ -115,7 +115,7 @@ namespace Akka.IO
                 return new Cache(
                     queue: new SortedSet<ExpiryEntry>(_queue, ExpiryEntryComparer.Instance) { new(answer.Name, until) },
                     cache: cache,
-                    clock: _clock); 
+                    clock: _clock);
             }
 
             public Cache Cleanup()
@@ -163,7 +163,7 @@ namespace Akka.IO
             }
         }
 
-        class ExpiryEntry 
+        class ExpiryEntry
         {
             public ExpiryEntry(string name, long until)
             {

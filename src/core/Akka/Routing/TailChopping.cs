@@ -430,7 +430,7 @@ namespace Akka.Routing
             IEnumerable<string> routeePaths,
             TimeSpan within,
             TimeSpan interval,
-            string routerDispatcher) 
+            string routerDispatcher)
             : base(routeePaths, routerDispatcher)
         {
             Within = within;
@@ -454,7 +454,7 @@ namespace Akka.Routing
         /// <returns>The newly created router tied to the given system.</returns>
         public override Router CreateRouter(ActorSystem system)
         {
-            
+
             return new Router(new TailChopping(system.Scheduler, Within, Interval));
         }
 

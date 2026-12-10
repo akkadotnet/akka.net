@@ -85,12 +85,12 @@ namespace Akka.Actor.Internal
             ActorSystemSetup setup,
             Option<Props>? guardianProps = null)
         {
-            if(!Regex.Match(name, "^[a-zA-Z0-9][a-zA-Z0-9-]*$").Success)
+            if (!Regex.Match(name, "^[a-zA-Z0-9][a-zA-Z0-9-]*$").Success)
                 throw new ArgumentException(
                     $"Invalid ActorSystem name [{name}], must contain only word characters (i.e. [a-zA-Z0-9] plus non-leading '-')", nameof(name));
 
             // Not checking for empty Config here, default values will be substituted in Settings class constructor (called in ConfigureSettings)
-            if(config is null)
+            if (config is null)
                 throw new ArgumentNullException(nameof(config), $"Cannot create {typeof(ActorSystemImpl)}: Configuration must not be null.");
 
             _name = name;
@@ -238,7 +238,7 @@ namespace Akka.Actor.Internal
                 }
                 catch (Exception)
                 {
-                    try { StopScheduler();}
+                    try { StopScheduler(); }
                     catch
                     {
                         // ignored
@@ -254,7 +254,7 @@ namespace Akka.Actor.Internal
             var showSerializerWarning = Settings.Config.HasPath(configPath) && !Settings.Config.GetBoolean(configPath, false);
 
             if (showSerializerWarning &&
-                Serialization.FindSerializerForType(typeof (object)) is NewtonSoftJsonSerializer)
+                Serialization.FindSerializerForType(typeof(object)) is NewtonSoftJsonSerializer)
             {
                 Log.Warning($"NewtonSoftJsonSerializer has been detected as a default serializer. " +
                             $"It will be obsoleted in Akka.NET starting from version 1.5 in the favor of Hyperion " +
@@ -266,9 +266,9 @@ namespace Akka.Actor.Internal
         /// <inheritdoc/>
         public override IActorRef ActorOf(Props props, string name = null)
         {
-            if(GuardianProps.IsEmpty)
+            if (GuardianProps.IsEmpty)
                 return _provider.Guardian.Cell.AttachChild(props, false, name);
-            throw new InvalidOperationException($"cannot create top-level actor { (string.IsNullOrEmpty(name) ? "" : $"[{name} ]")}from the outside on ActorSystem with custom user guardian");
+            throw new InvalidOperationException($"cannot create top-level actor {(string.IsNullOrEmpty(name) ? "" : $"[{name} ]")}from the outside on ActorSystem with custom user guardian");
         }
 
         /// <inheritdoc/>
@@ -388,7 +388,7 @@ namespace Akka.Actor.Internal
             // Setup ids go first; one also named in HOCON registers once, since RegisterExtension keys by type
             var extensions = new List<IExtensionId>(_settings.Setup.Get<ExtensionsSetup>()
                 .Select(s => s.ExtensionIds).GetOrElse(Array.Empty<IExtensionId>()));
-            foreach(var extensionFqn in _settings.Config.GetStringList("akka.extensions", new string[] { }))
+            foreach (var extensionFqn in _settings.Config.GetStringList("akka.extensions", new string[] { }))
             {
                 try
                 {
@@ -398,7 +398,7 @@ namespace Akka.Actor.Internal
                         continue;
                     }
                 }
-                catch(Exception ex)
+                catch (Exception ex)
                 {
                     _log.Error(ex, "While trying to load extension [{0}], skipping...", extensionFqn);
                     continue;
@@ -418,7 +418,7 @@ namespace Akka.Actor.Internal
                         "akka.extensions", extensionFqn, "an IExtensionId registered through ExtensionsSetup"));
 
                 var extensionType = ResolveExtensionType(extensionFqn);
-                if(extensionType == null || !typeof(IExtensionId).IsAssignableFrom(extensionType) || extensionType.IsAbstract || !extensionType.IsClass)
+                if (extensionType == null || !typeof(IExtensionId).IsAssignableFrom(extensionType) || extensionType.IsAbstract || !extensionType.IsClass)
                 {
                     _log.Error("[{0}] is not an 'ExtensionId', skipping...", extensionFqn);
                     continue;
@@ -429,7 +429,7 @@ namespace Akka.Actor.Internal
                     var extension = (IExtensionId)Activator.CreateInstance(extensionType);
                     extensions.Add(extension);
                 }
-                catch(Exception ex)
+                catch (Exception ex)
                 {
                     _log.Error(ex, "While trying to load extension [{0}], skipping...", extensionFqn);
                 }
@@ -444,7 +444,7 @@ namespace Akka.Actor.Internal
 
         private void ConfigureExtensions(IEnumerable<IExtensionId> extensionIdProviders)
         {
-            foreach(var extensionId in extensionIdProviders)
+            foreach (var extensionId in extensionIdProviders)
             {
                 RegisterExtension(extensionId);
             }
@@ -579,7 +579,7 @@ namespace Akka.Actor.Internal
 
         void ISupportSerializationConfigReload.ReloadSerialization()
         {
-            if(_serialization != null)
+            if (_serialization != null)
                 ConfigureSerialization();
         }
 
@@ -750,7 +750,7 @@ namespace Akka.Actor.Internal
         /// </returns>
         public override Task Terminate()
         {
-            if(Settings.CoordinatedShutdownRunByActorSystemTerminate)
+            if (Settings.CoordinatedShutdownRunByActorSystemTerminate)
             {
                 return CoordinatedShutdown.Get(this)
                     .Run(CoordinatedShutdown.ActorSystemTerminateReason.Instance);
@@ -805,9 +805,9 @@ namespace Akka.Actor.Internal
                 {
                     const string space = " ";
                     var cell = wc.Underlying;
-                    sb.Append(string.IsNullOrEmpty(indent) ? "-> " : indent.Remove(indent.Length-1) + "L-> ")
+                    sb.Append(string.IsNullOrEmpty(indent) ? "-> " : indent.Remove(indent.Length - 1) + "L-> ")
                         .Append($"{node.Path.Name} {Logging.SimpleName(node)} ");
-                    
+
                     if (cell is ActorCell real)
                     {
                         var realActor = real.Actor;
@@ -903,10 +903,10 @@ namespace Akka.Actor.Internal
             {
                 var previous = Volatile.Read(ref _head);
                 if (previous == null)
-                throw new InvalidOperationException("ActorSystem already terminated.");
+                    throw new InvalidOperationException("ActorSystem already terminated.");
 
                 if (Interlocked.CompareExchange(ref _head, promise, previous) == previous)
-            {
+                {
                     promise.Task.ContinueWith(_ =>
                     {
                         try
@@ -923,8 +923,8 @@ namespace Akka.Actor.Internal
                             previous.SetResult();
                         }
                     }, TaskScheduler.Default);
-                return;
-            }
+                    return;
+                }
             }
         }
 

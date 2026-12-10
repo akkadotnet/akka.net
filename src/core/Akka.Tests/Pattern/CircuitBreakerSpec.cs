@@ -428,7 +428,7 @@ namespace Akka.Tests.Pattern
         {
             return AwaitConditionAsync(() => childTask.Status >= TaskStatus.Running);
         }
-        
+
         public Task WaitForTaskToBeScheduled(IReadOnlyCollection<Task> childTasks)
         {
             return AwaitConditionAsync(() => childTasks.All(t => t.Status >= TaskStatus.Running));

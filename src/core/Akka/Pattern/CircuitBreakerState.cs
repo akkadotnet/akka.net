@@ -31,7 +31,7 @@ namespace Akka.Pattern
         {
             _breaker = breaker;
         }
-        
+
         /// <summary>
         /// Calculate remaining duration until reset to inform the caller in case a backoff algorithm is useful
         /// </summary>
@@ -50,7 +50,7 @@ namespace Akka.Pattern
         /// <param name="body">Implementation of the call that needs protected</param>
         /// <returns><see cref="Task"/> containing result of protected call</returns>
         [Obsolete("Use Invoke() that accepts functions with CancellationToken parameter. Since 1.5.42")]
-        public override Task<T> Invoke<T>(Func<Task<T>> body) => 
+        public override Task<T> Invoke<T>(Func<Task<T>> body) =>
             Task.FromException<T>(new OpenCircuitException(_breaker.LastCaughtException, RemainingDuration()));
 
         /// <summary>
@@ -59,7 +59,7 @@ namespace Akka.Pattern
         /// <typeparam name="T">The return value <see cref="Type"/> of the invoked function</typeparam>
         /// <param name="body">Implementation of the call that needs protected</param>
         /// <returns><see cref="Task"/> containing result of protected call</returns>
-        public override Task<T> Invoke<T>(Func<CancellationToken, Task<T>> body) => 
+        public override Task<T> Invoke<T>(Func<CancellationToken, Task<T>> body) =>
             Task.FromException<T>(new OpenCircuitException(_breaker.LastCaughtException, RemainingDuration()));
 
         [Obsolete("Use InvokeState() that accepts functions with CancellationToken parameter. Since 1.5.42")]
@@ -70,10 +70,10 @@ namespace Akka.Pattern
             Task.FromException(new OpenCircuitException(_breaker.LastCaughtException, RemainingDuration()));
 
         [Obsolete("Use InvokeState() that accepts functions with CancellationToken parameter. Since 1.5.42")]
-        public override Task<T> InvokeState<T, TState>(TState state, Func<TState, Task<T>> body) => 
+        public override Task<T> InvokeState<T, TState>(TState state, Func<TState, Task<T>> body) =>
             Task.FromException<T>(new OpenCircuitException(_breaker.LastCaughtException, RemainingDuration()));
 
-        public override Task<T> InvokeState<T, TState>(TState state, Func<TState, CancellationToken, Task<T>> body) => 
+        public override Task<T> InvokeState<T, TState>(TState state, Func<TState, CancellationToken, Task<T>> body) =>
             Task.FromException<T>(new OpenCircuitException(_breaker.LastCaughtException, RemainingDuration()));
 
         /// <summary>
@@ -82,7 +82,7 @@ namespace Akka.Pattern
         /// <param name="body">Implementation of the call that needs protected</param>
         /// <returns><see cref="Task"/> containing result of protected call</returns>
         [Obsolete("Use Invoke() that accepts functions with CancellationToken parameter. Since 1.5.42")]
-        public override Task Invoke(Func<Task> body) => 
+        public override Task Invoke(Func<Task> body) =>
             Task.FromException(new OpenCircuitException(_breaker.LastCaughtException, RemainingDuration()));
 
         /// <summary>
@@ -90,7 +90,7 @@ namespace Akka.Pattern
         /// </summary>
         /// <param name="body">Implementation of the call that needs protected</param>
         /// <returns><see cref="Task"/> containing result of protected call</returns>
-        public override Task Invoke(Func<CancellationToken, Task> body) => 
+        public override Task Invoke(Func<CancellationToken, Task> body) =>
             Task.FromException(new OpenCircuitException(_breaker.LastCaughtException, RemainingDuration()));
 
         /// <summary>
@@ -180,7 +180,7 @@ namespace Akka.Pattern
             CheckState();
             return CallThrough(body);
         }
-        
+
         /// <summary>
         /// Allows a single call through, during which all other callers fail-fast. If the call fails, the breaker reopens.
         /// If the call succeeds, the breaker closes.
@@ -195,7 +195,7 @@ namespace Akka.Pattern
         }
 
         [Obsolete("Use InvokeState() that accepts functions with CancellationToken parameter. Since 1.5.42")]
-        public override Task<T> InvokeState<T,TState>(TState state, Func<TState, Task<T>> body)
+        public override Task<T> InvokeState<T, TState>(TState state, Func<TState, Task<T>> body)
         {
             CheckState();
             return CallThrough(state, body);
