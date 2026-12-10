@@ -743,7 +743,7 @@ namespace Akka.Streams.Dsl
                                         var result = await _callbackCompletion.Task;
                                         result(new UnRegister(consumer.Id, startFrom, startFrom));
                                     }
-                                    catch
+                                    catch // slopwatch-ignore: SW003 best-effort undo for a consumer that already stopped; if the hub has stopped too there is nothing left to unregister
                                     {
                                         // no-op
                                     }
