@@ -407,18 +407,15 @@ namespace Akka.DistributedData.Tests.MultiNode
                 (await changedProbe.ExpectMsgAsync<Changed>(c => Equals(c.Key, KeyC))).Get(KeyC).Value.ShouldBe(31UL);
             }, _first);
 
+            await EnterBarrierAsync("verified-c31");
+
+            // and also for concurrent updates
             await RunOnAsync(async () =>
             {
                 _replicator.Tell(Dsl.Get(KeyC, ReadLocal.Instance));
                 var c31 = (await ExpectMsgAsync<GetSuccess>(g => Equals(g.Key, KeyC))).Get(KeyC);
                 c31.Value.ShouldBe(31UL);
-            }, _first, _second);
 
-            // Both nodes must read 31 before either starts its next increment.
-            await EnterBarrierAsync("verified-c31");
-
-            await RunOnAsync(async () =>
-            {
                 _replicator.Tell(Dsl.Update(KeyC, GCounter.Empty, WriteLocal.Instance, x => x.Increment(_cluster, 1)));
                 await ExpectMsgAsync(new UpdateSuccess(KeyC, null));
 

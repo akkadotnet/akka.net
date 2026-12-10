@@ -48,7 +48,6 @@ add `Wire` when the bytes on the wire change.
 
 | Status | PR | Component | Type | Change | Migration |
 |--------|----|-----------|------|--------|-----------|
-| Proposed | [#9208](https://github.com/akkadotnet/akka.net/pull/9208) | `Akka.Streams` | Behavior | A completed PartitionHub keeps unassigned buffered elements until a consumer attaches. | Materialize a consumer to drain a finite producer. An empty hub still completes immediately. |
 | Proposed | [#9176](https://github.com/akkadotnet/akka.net/pull/9176) | `Akka.Reminders` | Behavior | Acknowledgement timeouts retry after a fixed delay of 2 seconds by default, including timeouts detected on scheduler startup. Each timeout still counts toward the attempt limit. | Set `AckTimeoutRedeliveryDelay` to tune timeout retries. `RetryBackoffBase` and `MaxRetryBackoff` continue to govern nacks and missing shard regions. |
 | Proposed | [#9161](https://github.com/akkadotnet/akka.net/pull/9161) | `Akka.DistributedData.LightningDB` | Behavior + Wire | New durable DistributedData records include a serializer ID and manifest. Unframed records written with the built-in Protobuf serializer remain readable. | Existing built-in records need no migration. Use v1.6 or later to reopen a database after it receives framed records. If unframed records used a custom outer serializer, convert them to the built-in Protobuf format before upgrading. |
 | Proposed | [#9153](https://github.com/akkadotnet/akka.net/pull/9153) | `Akka.Serialization.V2` | Behavior + Wire | A payload held in an `object` field (an envelope) whose serializer is a source-generated V2 serializer is now written inline under key 4 of the payload map, as one MessagePack value, instead of as `bin` bytes under key 3. Payloads from hand-written or classic serializers still use key 3. This version reads both forms. A node on an earlier 1.6 beta cannot read an inline payload (it throws "Missing envelope payload bytes"), so envelopes sent or persisted by this version cannot be read after rolling back to an earlier beta. | Upgrade all nodes that exchange these messages together. A top-level `[AkkaFormatter]` type's `Read` must now consume exactly one MessagePack value; fix any that does not. Do not roll back while inline envelopes are in flight or persisted. Envelope bytes written by earlier betas still read. |
@@ -111,16 +110,6 @@ add `Wire` when the bytes on the wire change.
   work still retries until acknowledged or its existing give-up policy applies. There is no
   public API or wire change. Callers observing idle peer reincarnations must initiate demand
   rather than expect background re-handshakes without any traffic.
-
-* **#8248 (backported to v1.5 as #8258), `Akka.Streams` (binary + source):** `ISourceQueue<T>`
-  (and so `ISourceQueueWithComplete<T>`) gained `OfferAsync(T, CancellationToken)` with no
-  default implementation. A class that implements either interface and was compiled against
-  v1.5.68 or earlier throws `TypeLoadException` when loaded, and its source no longer
-  compiles (CS0535). The queues returned by `Source.Queue` are unaffected. The #8248 review
-  accepted this because Akka.Streams has never supported custom queue implementations. It is
-  not listed above because the backport shipped in v1.5.69, so v1.5.71 already has the
-  member. To migrate, implement the overload; to keep the old behavior, call
-  `cancellationToken.ThrowIfCancellationRequested()` and forward to `OfferAsync(element)`.
 
 * **Artery** is new in v1.6 (v1.5.71 has no Artery), so changes to its behavior and settings
   are not listed. Remote.conf always registers its `artery-control` serializer (id 23, inside

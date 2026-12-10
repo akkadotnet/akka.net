@@ -645,9 +645,6 @@ namespace Akka.Streams.Dsl
             // Start from values that will almost immediately overflow.This has no effect on performance, any starting
             // number will do, however, this protects from regressions as these values *almost surely* overflow and fail
             // tests if someone makes a mistake.
-            // _tail is read by consumer stages running on other threads (see Poll): it is only ever written by the
-            // hub with release semantics (after the queue slot) and read by consumers with acquire semantics, so a
-            // consumer that observes a new tail is guaranteed to also observe the element stored in that slot.
             private int _tail = int.MaxValue;
             private int _head = int.MaxValue;
 
@@ -740,8 +737,16 @@ namespace Akka.Streams.Dsl
                                 }
                                 catch (StreamDetachedException) // stopped
                                 {
-                                    var notifyHub = await _callbackCompletion.Task;
-                                    notifyHub(new UnRegister(consumer.Id, startFrom, startFrom));
+                                    try
+                                    {
+                                        // Make sure that the task completed successfully
+                                        var result = await _callbackCompletion.Task;
+                                        result(new UnRegister(consumer.Id, startFrom, startFrom));
+                                    }
+                                    catch
+                                    {
+                                        // no-op
+                                    }
                                 }
                             }
                         }
@@ -931,8 +936,8 @@ namespace Akka.Streams.Dsl
                 var index = _tail & _stage._mask;
                 var wheelSlot = _tail & _stage._wheelMask;
                 _queue[index] = Completed.Instance;
-                Volatile.Write(ref _tail, _tail + 1);
                 WakeupIndex(wheelSlot);
+                _tail++;
                 if (_activeConsumer == 0)
                 {
                     // Existing consumers have already consumed all elements and will see completion status in the queue
@@ -988,15 +993,15 @@ namespace Akka.Streams.Dsl
                 var index = _tail & _stage._mask;
                 var wheelSlot = _tail & _stage._wheelMask;
                 _queue[index] = element;
-                // Publish the new tail (release, so the slot write above is visible first) before calling the wakeup
-                Volatile.Write(ref _tail, _tail + 1);
+                // Publish the new tail before calling the wakeup
+                _tail++;
                 WakeupIndex(wheelSlot);
             }
 
             /// <summary>
             /// Consumer API
             /// </summary>
-            public object Poll(int offset) => offset == Volatile.Read(ref _tail) ? null : _queue[offset & _stage._mask];
+            public object Poll(int offset) => offset == _tail ? null : _queue[offset & _stage._mask];
         }
 
         private sealed class HubSourceLogic : GraphStage<SourceShape<T>>
@@ -1696,10 +1701,6 @@ namespace Akka.Streams.Dsl
 
             public override void OnUpstreamFinish()
             {
-                // Unassigned elements still belong to the next set of consumers.
-                if (_pending.Count != 0)
-                    return;
-
                 if (_consumerInfo.Consumers.Count == 0)
                     CompleteHub();
                 else
@@ -1751,22 +1752,18 @@ namespace Akka.Streams.Dsl
 
                         consumer.Callback(Initialize.Instance);
 
-                        if (_initialized && _pending.Count != 0)
+                        // Existing consumers may still be draining the queues they received before completion.
+                        if (IsClosed(_hub.In))
+                        {
+                            Complete(consumer.Id);
+                        }
+                        else if (_initialized && _pending.Count != 0)
                         {
                             foreach (var p in _pending)
                                 Publish(p);
 
                             _pending.Clear();
-                            if (IsClosed(_hub.In))
-                            {
-                                foreach (var registered in newConsumers)
-                                    Complete(registered.Id);
-                            }
                         }
-                        // Upstream already finished while the hub is kept alive by other consumers: this consumer
-                        // would otherwise never see the completion marker that OnUpstreamFinish handed out.
-                        else if (_pending.Count == 0 && IsClosed(_hub.In))
-                            Complete(consumer.Id);
 
                         TryPull();
                     }
@@ -1776,10 +1773,9 @@ namespace Akka.Streams.Dsl
                     var newConsumers = _consumerInfo.Consumers.RemoveAll(c => c.Id == u.Id);
                     _consumerInfo = new ConsumerInfo(this, newConsumers);
                     _queue.Remove(u.Id);
-                    _needWakeup.Remove(u.Id);
                     if (newConsumers.IsEmpty)
                     {
-                        if (_pending.Count == 0 && IsClosed(_hub.In))
+                        if (IsClosed(_hub.In))
                             CompleteHub();
                     }
                     else
