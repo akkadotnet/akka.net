@@ -5,6 +5,8 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
 using Akka.Actor;
 using Akka.Event;
@@ -30,6 +32,8 @@ namespace Akka.Pattern
         private readonly double _randomFactor;
         private readonly OneForOneStrategy _strategy;
         private readonly ILoggingAdapter _log = Context.GetLogger();
+        private readonly TimeSpan _retryWindow;
+        private TimeSpan? _retryDeadline;
 
         /// <devremarks>
         /// If the arguments here change, you -must- change the invocation in <see cref="BackoffOptions"/> accordingly!
@@ -43,13 +47,14 @@ namespace Akka.Pattern
             IBackoffReset reset,
             double randomFactor,
             OneForOneStrategy strategy,
-            object replyWhileStopped = null,
-            Func<object, bool> finalStopMessage = null) : base(childProps, childName, reset, replyWhileStopped, finalStopMessage)
+            object? replyWhileStopped = null,
+            Func<object, bool>? finalStopMessage = null) : base(childProps, childName, reset, replyWhileStopped, finalStopMessage)
         {
             _minBackoff = minBackoff;
             _maxBackoff = maxBackoff;
             _randomFactor = randomFactor;
             _strategy = strategy;
+            _retryWindow = TimeSpan.FromMilliseconds(strategy.WithinTimeRangeMilliseconds);
         }
 
         protected override SupervisorStrategy SupervisorStrategy()
@@ -63,18 +68,34 @@ namespace Akka.Pattern
                     // to our own Restarts, which involves stopping the child.
                     if (directive == Directive.Restart)
                     {
-                        var nextRestartCount = RestartCountN + 1;
+                        var now = _retryWindow > TimeSpan.Zero
+                            ? Context.System.Scheduler.MonotonicClock
+                            : TimeSpan.Zero;
+                        if (_retryDeadline is { } deadline && now >= deadline)
+                            ResetRetryWindow();
+
+                        var restartCount = RestartCountN;
+                        var nextRestartCount = restartCount + 1;
                         var childRef = Sender;
                         if (_strategy.MaxNumberOfRetries >= 0 && nextRestartCount > _strategy.MaxNumberOfRetries)
                         {
                             // If we've exceeded the maximum # of retries allowed by the Strategy, die.
-                            _log.Debug($"Terminating on restart #{0} which exceeds max allowed restarts ({1})", nextRestartCount, _strategy.MaxNumberOfRetries);
+                            _log.Debug("Terminating on restart #{0} which exceeds max allowed restarts ({1})", nextRestartCount, _strategy.MaxNumberOfRetries);
                             Become(Receive);
                             Context.Stop(Self);
                         }
                         else
                         {
-                            Become(message => WaitChildTerminatedBeforeBackoff(message, childRef) || HandleSupervisorMessage(message));
+                            if (restartCount == 0 && _retryWindow > TimeSpan.Zero)
+                            {
+                                _retryDeadline = now + _retryWindow;
+                                var elapsed = RetryWindowElapsed.Instance;
+                                Timers.StartSingleTimer(elapsed, elapsed, _retryWindow);
+                            }
+
+                            var retryDeadline = _retryDeadline;
+                            Become(message => WaitChildTerminatedBeforeBackoff(message, childRef, restartCount, retryDeadline)
+                                              || HandleSupervisorMessage(message));
                         }
                         
                         return Directive.Stop;
@@ -92,14 +113,21 @@ namespace Akka.Pattern
         {
             if (message is RetryWindowElapsed)
             {
-                RestartCountN = 0;
+                ResetRetryWindow();
                 return true;
-            }
+        }
 
             return HandleBackoff(message);
         }
 
-        private bool WaitChildTerminatedBeforeBackoff(object message, IActorRef childRef)
+        private void ResetRetryWindow()
+        {
+            _retryDeadline = null;
+            RestartCountN = 0;
+        }
+
+        private bool WaitChildTerminatedBeforeBackoff(object message, IActorRef childRef, int restartCount,
+            TimeSpan? retryDeadline)
         {
             switch (message)
             {
@@ -107,15 +135,18 @@ namespace Akka.Pattern
                 {
                     Become(Receive);
                     Child = null;
-                    if (RestartCountN == 0 && _strategy.WithinTimeRangeMilliseconds > 0)
-                    {
-                        var elapsed = RetryWindowElapsed.Instance;
-                        Timers.StartSingleTimer(elapsed, elapsed, TimeSpan.FromMilliseconds(_strategy.WithinTimeRangeMilliseconds));
-                    }
-
-                    var restartDelay = BackoffSupervisor.CalculateDelay(RestartCountN, _minBackoff, _maxBackoff, _randomFactor);
-                    Context.System.Scheduler.ScheduleTellOnce(restartDelay, Self, BackoffSupervisor.StartChild.Instance, Self);
+                        var scheduler = Context.System.Scheduler;
+                    var windowExpired = retryDeadline is { } deadline
+                                        && (_retryDeadline != deadline || scheduler.MonotonicClock >= deadline);
+                        var delayCount = windowExpired ? restartCount : RestartCountN;
+                        var restartDelay = BackoffSupervisor.CalculateDelay(delayCount, _minBackoff, _maxBackoff, _randomFactor);
+                    scheduler.ScheduleTellOnce(restartDelay, Self, BackoffSupervisor.StartChild.Instance, Self);
+                        // A child that stops after the deadline does not consume a retry in the next window.
+                        if (windowExpired)
+                            ResetRetryWindow();
+                        else
                     RestartCountN++;
+
                     break;
                 }
                 case BackoffSupervisor.StartChild _:
