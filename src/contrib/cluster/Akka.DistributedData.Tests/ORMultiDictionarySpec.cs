@@ -5,6 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
@@ -60,6 +61,23 @@ namespace Akka.DistributedData.Tests
             {
                 new KeyValuePair<string, IImmutableSet<string>>("b", ImmutableHashSet.Create("B"))
             }));
+        }
+
+        [Fact(DisplayName = "Equal ORMultiValueDictionaries ignore nested set order")]
+        public void Should_CompareEqual_When_NestedSetOrderDiffers()
+        {
+            var first = ORSet<long>.Empty.Add(_node1, 1L);
+            var second = ORSet<long>.Empty.Add(_node2, 1L << 32);
+            var keys = ORSet<string>.Empty.Add(_node1, "key");
+            var values = ImmutableDictionary<string, ORSet<long>>.Empty;
+            var left = new ORMultiValueDictionary<string, long>(
+                new ORDictionary<string, ORSet<long>>(keys, values.Add("key", first.Merge(second))), false);
+            var right = new ORMultiValueDictionary<string, long>(
+                new ORDictionary<string, ORSet<long>>(keys, values.Add("key", second.Merge(first))), false);
+
+            Assert.Multiple(
+                () => Assert.True(left.Equals(right)),
+                () => Assert.Equal(left.GetHashCode(), right.GetHashCode()));
         }
 
         [Fact]

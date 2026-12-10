@@ -8,6 +8,8 @@
 #nullable enable
 using System;
 using Akka.Actor;
+using Akka.Cluster.Sharding.Serialization;
+using Akka.Serialization.V2;
 
 namespace Akka.Cluster.Sharding;
 
@@ -18,15 +20,25 @@ namespace Akka.Cluster.Sharding;
 /// and have the message types themselves carry identifiers.
 /// </para>
 /// </summary>
-public sealed class ShardingEnvelope: IWrappedMessage, IClusterShardingSerializable, IEquatable<ShardingEnvelope>
+[AkkaSerializable(Manifest = ClusterShardingMessageSerializer.ShardingEnvelopeManifest)]
+public sealed class ShardingEnvelope: IWrappedMessage, IClusterShardingSerializable, IEquatable<ShardingEnvelope>, IShardingWireMessage
 {
+    [AkkaField(1)]
     public string EntityId { get; }
-    public object Message { get; }
+    // Older senders can put a null payload on the wire.
+    [AkkaField(2)]
+    internal object? Payload { get; init; }
 
-    public ShardingEnvelope(string entityId, object message)
+    public object Message => Payload!;
+
+    public ShardingEnvelope(string entityId, object message) : this(entityId)
+    {
+        Payload = message;
+    }
+
+    internal ShardingEnvelope(string entityId)
     {
         EntityId = entityId;
-        Message = message;
     }
     
     public override string ToString() => $"ShardingEnvelope({EntityId}, {Message})";
@@ -35,7 +47,7 @@ public sealed class ShardingEnvelope: IWrappedMessage, IClusterShardingSerializa
     {
         if (ReferenceEquals(null, other)) return false;
         if (ReferenceEquals(this, other)) return true;
-        return EntityId == other.EntityId && Message.Equals(other.Message);
+        return EntityId == other.EntityId && Equals(Payload, other.Payload);
     }
 
     public override bool Equals(object? obj)
@@ -47,7 +59,7 @@ public sealed class ShardingEnvelope: IWrappedMessage, IClusterShardingSerializa
     {
         unchecked
         {
-            return (EntityId.GetHashCode() * 397) ^ Message.GetHashCode();
+            return (EntityId.GetHashCode() * 397) ^ (Payload?.GetHashCode() ?? 0);
         }
     }
 }

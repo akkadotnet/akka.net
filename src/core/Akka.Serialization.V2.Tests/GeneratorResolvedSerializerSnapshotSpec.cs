@@ -51,7 +51,9 @@ public sealed class GeneratorResolvedSerializerSnapshotSpec
             new SourceFile("GlobalSample.cs", GeneratorGoldenOutputSpec.GlobalNamespaceSource)
         });
 
-        var compilation = result.OutputCompilation;
+        // Extract from the same input as the generator so the emitted factory does not appear
+        // among the serializer's user declarations.
+        var compilation = result.InputCompilation;
         var serializableAttributeType = compilation.GetTypeByMetadataName(typeof(AkkaSerializableAttribute).FullName!)
             ?? throw new InvalidOperationException($"Could not resolve {typeof(AkkaSerializableAttribute).FullName} in the harness compilation.");
 

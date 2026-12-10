@@ -44,12 +44,14 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
     [InlineData("")]
     [InlineData("é")]
     [InlineData(null)]
-    public void Should_PassTheExactManifest_When_ReadingARegisteredEnvelopePayload(string? manifest)
+    [InlineData(null, false)]
+    public void Should_PassTheExactManifest_When_ReadingARegisteredEnvelopePayload(string? manifest, bool hasManifest = true)
     {
         // Arrange
         var token = new ArrayBufferWriter<byte>();
         var writer = new MessagePackWriter(token);
-        writer.Write(manifest);
+        if (hasManifest)
+            writer.Write(manifest);
         writer.Flush();
         var bytes = EncodeEnvelope(token.WrittenSpan, out _);
 
@@ -60,6 +62,21 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
         Assert.Equal(manifest ?? string.Empty, recovered.Manifest);
         Assert.Equal(new byte[] { 7, 8, 9 }, recovered.Bytes);
         Assert.Equal(1, _payload.ReadCount);
+    }
+
+    [Fact(DisplayName = "Should_OmitTheManifestAndSizeTheEnvelopeExactly_When_ThePayloadHasAnEmptyManifest")]
+    public void Should_OmitTheManifestAndSizeTheEnvelopeExactly_When_ThePayloadHasAnEmptyManifest()
+    {
+        var payload = new byte[] { 7, 8, 9 };
+        var envelope = new AttributeInnerEnvelope("outer", payload);
+        var serializerId = Sys.Serialization.FindSerializerFor(payload).Identifier;
+        var expected = EncodeEnvelope(default, out _, manifestLast: false, serializerId: serializerId);
+
+        var bytes = _outer.ToBinary(envelope);
+        Assert.Equal(expected, bytes);
+        Assert.Equal(bytes.Length, _outer.SizeHint(envelope));
+        var recovered = Assert.IsType<AttributeInnerEnvelope>(_outer.FromBinary(bytes, _outer.Manifest(envelope)));
+        Assert.Equal(payload, Assert.IsType<byte[]>(recovered.Payload));
     }
 
     [Theory(DisplayName = "Should_PreserveStringDecoding_When_AnEnvelopeUsesANoncanonicalOrInvalidUtf8Manifest")]
@@ -196,7 +213,7 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
         writer.Write(1);
         writer.Write("outer");
         writer.Write(2);
-        writer.WriteMapHeader(3);
+        writer.WriteMapHeader(manifestToken.IsEmpty ? 2 : 3);
         if (manifestLast)
         {
             writer.Write(3);
@@ -206,11 +223,15 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
         writer.Write(1);
         writer.Write(serializerId ?? _payload.Identifier);
 
-        writer.Write(2);
-        writer.Flush();
-        manifestOffset = buffer.WrittenCount;
-        // Truncated fixtures keep the token last; the segmented fixture also checks later fields.
-        writer.WriteRaw(manifestToken);
+        manifestOffset = 0;
+        if (!manifestToken.IsEmpty)
+        {
+            writer.Write(2);
+            writer.Flush();
+            manifestOffset = buffer.WrittenCount;
+            // Truncated fixtures keep the token last; the segmented fixture also checks later fields.
+            writer.WriteRaw(manifestToken);
+        }
         if (!manifestLast)
         {
             writer.Write(3);
