@@ -34,11 +34,10 @@ internal sealed class CrdtElementFormatter : IAkkaMessagePackFormatter<CrdtEleme
             case CrdtElementWire.Buffered buffered:
                 writer.WriteRaw(buffered.Bytes);
                 break;
-            case CrdtElementWire.Inline inline:
-                writer.WriteArrayHeader(inline.Manifest is null ? 1 : 2);
-                if (inline.Manifest is { } manifest)
-                    writer.Write(manifest);
-                inline.Serializer.WriteInline(inline.Value, ref writer);
+            case CrdtElementWire.NestedState nested:
+                writer.WriteArrayHeader(2);
+                writer.Write(nested.Manifest);
+                nested.Codec.WriteInlineDocument(ref writer, nested.Value);
                 break;
             case CrdtElementWire.Scalar scalar:
                 WriteScalar(ref writer, scalar.Value);

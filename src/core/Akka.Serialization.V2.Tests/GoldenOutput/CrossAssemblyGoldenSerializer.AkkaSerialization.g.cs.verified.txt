@@ -34,56 +34,15 @@ public sealed partial class CrossAssemblyGoldenSerializer
         };
     }
 
-    public override bool TryGetTypeManifest(global::System.Type type, out string manifest)
-    {
-        if (type == typeof(global::CrossAssemblyGolden.AssemblyB.Pay))
-        {
-            manifest = "pay-v1";
-            return true;
-        }
-        if (type == typeof(global::CrossAssemblyGolden.AssemblyB.OrderNotice))
-        {
-            manifest = "order-notice-v1";
-            return true;
-        }
-        if (type == typeof(global::CrossAssemblyGolden.AssemblyB.Holder))
-        {
-            manifest = "holder-v1";
-            return true;
-        }
-        if (type == typeof(global::CrossAssemblyGolden.AssemblyA.Wrapper<int>))
-        {
-            manifest = "wrapper-int-v1";
-            return true;
-        }
-        if (type == typeof(global::CrossAssemblyGolden.AssemblyB.IComms))
-        {
-            manifest = "\0p";
-            return true;
-        }
-        manifest = string.Empty;
-        return false;
-    }
-
     public override bool TryVisitType<TResult>(string manifest, global::Akka.Serialization.V2.ITypeVisitor<TResult> visitor, out TResult result)
     {
         switch (manifest)
         {
-            case "pay-v1":
-                result = visitor.Visit<global::CrossAssemblyGolden.AssemblyB.Pay>();
-                return true;
-            case "order-notice-v1":
-                result = visitor.Visit<global::CrossAssemblyGolden.AssemblyB.OrderNotice>();
-                return true;
-            case "holder-v1":
-                result = visitor.Visit<global::CrossAssemblyGolden.AssemblyB.Holder>();
-                return true;
-            case "wrapper-int-v1":
-                result = visitor.Visit<global::CrossAssemblyGolden.AssemblyA.Wrapper<int>>();
-                return true;
-            case "\0p":
-                result = visitor.Visit<global::CrossAssemblyGolden.AssemblyB.IComms>();
-                return true;
+            case "pay-v1": result = visitor.Visit<global::CrossAssemblyGolden.AssemblyB.Pay>(); return true;
+            case "order-notice-v1": result = visitor.Visit<global::CrossAssemblyGolden.AssemblyB.OrderNotice>(); return true;
+            case "holder-v1": result = visitor.Visit<global::CrossAssemblyGolden.AssemblyB.Holder>(); return true;
+            case "wrapper-int-v1": result = visitor.Visit<global::CrossAssemblyGolden.AssemblyA.Wrapper<int>>(); return true;
+            case "\0p": result = visitor.Visit<global::CrossAssemblyGolden.AssemblyB.IComms>(); return true;
         }
         result = default!;
         return false;
@@ -91,31 +50,11 @@ public sealed partial class CrossAssemblyGoldenSerializer
 
     public override bool TryMatchTypeManifest(global::Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest)
     {
-        if (matcher.Visit<global::CrossAssemblyGolden.AssemblyB.Pay>())
-        {
-            manifest = "pay-v1";
-            return true;
-        }
-        if (matcher.Visit<global::CrossAssemblyGolden.AssemblyB.OrderNotice>())
-        {
-            manifest = "order-notice-v1";
-            return true;
-        }
-        if (matcher.Visit<global::CrossAssemblyGolden.AssemblyB.Holder>())
-        {
-            manifest = "holder-v1";
-            return true;
-        }
-        if (matcher.Visit<global::CrossAssemblyGolden.AssemblyA.Wrapper<int>>())
-        {
-            manifest = "wrapper-int-v1";
-            return true;
-        }
-        if (matcher.Visit<global::CrossAssemblyGolden.AssemblyB.IComms>())
-        {
-            manifest = "\0p";
-            return true;
-        }
+        if (matcher.Visit<global::CrossAssemblyGolden.AssemblyB.Pay>()) { manifest = "pay-v1"; return true; }
+        if (matcher.Visit<global::CrossAssemblyGolden.AssemblyB.OrderNotice>()) { manifest = "order-notice-v1"; return true; }
+        if (matcher.Visit<global::CrossAssemblyGolden.AssemblyB.Holder>()) { manifest = "holder-v1"; return true; }
+        if (matcher.Visit<global::CrossAssemblyGolden.AssemblyA.Wrapper<int>>()) { manifest = "wrapper-int-v1"; return true; }
+        if (matcher.Visit<global::CrossAssemblyGolden.AssemblyB.IComms>()) { manifest = "\0p"; return true; }
         manifest = string.Empty;
         return false;
     }

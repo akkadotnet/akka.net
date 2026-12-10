@@ -1,5 +1,4 @@
 ﻿[assembly: System.Reflection.AssemblyMetadata("RepositoryUrl", "https://github.com/akkadotnet/akka.net")]
-[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.DistributedData")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETCoreApp,Version=v10.0", FrameworkDisplayName=".NET 10.0")]
 namespace Akka.Serialization.V2
 {
@@ -34,7 +33,6 @@ namespace Akka.Serialization.V2
         protected TPayload ReadEnvelopePayload<TPayload>(ref MessagePack.MessagePackReader reader) { }
         protected virtual void SerializeMessagePack(object obj, ref MessagePack.MessagePackWriter writer) { }
         protected int SizeOfEnvelopePayload(object? payload) { }
-        public virtual bool TryGetTypeManifest(System.Type type, out string manifest) { }
         public virtual bool TryMatchTypeManifest(Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest) { }
         public virtual bool TryVisitType<TResult>(string manifest, Akka.Serialization.V2.ITypeVisitor<TResult> visitor, out TResult result) { }
         protected void WriteEnvelopePayload(ref MessagePack.MessagePackWriter writer, object? payload) { }

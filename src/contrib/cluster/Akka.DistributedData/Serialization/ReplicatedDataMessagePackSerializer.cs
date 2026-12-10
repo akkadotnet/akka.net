@@ -29,6 +29,8 @@ internal sealed partial class ReplicatedDataMessagePackSerializer : SerializerV2
 
     public override int Identifier => SerializerIdentifier;
 
+    internal ReplicatedDataMessagePackCodec Codec => _codec;
+
     public override string Manifest(object obj) => obj switch
     {
         DeletedData => "A",
@@ -83,8 +85,8 @@ internal sealed partial class ReplicatedDataMessagePackSerializer : SerializerV2
         if (obj is DeletedData or Flag or GCounter or PNCounter or VersionVector)
             return _codec.Serialize(obj, writer);
 
-        using var buffer = new ElementBuffer();
-        var wire = ToWire(obj, buffer);
+        using var lease = ElementBuffer.Rent();
+        var wire = ToWire(obj, lease.Buffer);
         return wire is CrdtORSetWire or CrdtDictionaryWire or CrdtLWWDictionaryWire or CrdtPNDictionaryWire or CrdtMultiDictionaryWire
             ? DDataMessagePackCompression.Serialize(_codec, wire, writer)
             : _codec.Serialize(wire, writer);
@@ -105,11 +107,8 @@ internal sealed partial class ReplicatedDataMessagePackSerializer : SerializerV2
         }
     }
 
-    internal void WriteInlineState(ref MessagePackWriter writer, IReplicatedData data)
-    {
-        using var buffer = new ElementBuffer();
-        _codec.WriteInline(ToWire(data, buffer), ref writer);
-    }
+    internal void WriteInlineState(ref MessagePackWriter writer, IReplicatedData data, ElementBuffer buffer)
+        => _codec.WriteInlineDocument(ref writer, ToWire(data, buffer));
 
     internal object ReadInlineState(ReadOnlySequence<byte> bytes, string manifest)
         => FromWire(_codec.Deserialize(bytes, manifest));
@@ -136,16 +135,14 @@ internal sealed partial class ReplicatedDataMessagePackSerializer : SerializerV2
         => UsesGeneratedType(map.Key) || UsesGeneratedType(map.Value);
 
     private static bool UsesGeneratedType(CrdtTypeWire type)
-        => type.Kind == CrdtTypeKind.Generated
-            || type.Element is { } element && UsesGeneratedType(element)
-            || type.Key is { } key && UsesGeneratedType(key);
+        => type.Kind == CrdtTypeKind.Generated || type.Element?.Kind == CrdtTypeKind.Generated;
 
     private object ToWire(object obj, ElementBuffer buffer) => obj switch
     {
         DeletedData or Flag or GCounter or PNCounter or VersionVector => obj,
         IGSet set => WriteGSet(set, buffer),
         IORSet set => ToORSet(set, buffer),
-        ILWWRegister register => ToRegister(register),
+        ILWWRegister register => ToRegister(register, buffer),
         IORDictionary map => WriteMap(MapKind.Dictionary, map, map.KeyType, map.ValueType, buffer),
         ILWWDictionary map => WriteMap(MapKind.Lww, map, map.KeyType, map.ValueType, buffer),
         IPNCounterDictionary map => WriteMap(MapKind.Pn, map, map.KeyType, null, buffer),

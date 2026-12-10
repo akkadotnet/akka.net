@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using Akka.Actor;
 using Akka.DistributedData.Internal;
+using Akka.DistributedData.TestMessages;
 using UniqueAddress = Akka.Cluster.UniqueAddress;
 
 namespace Akka.DistributedData.Tests.Serialization;
@@ -17,7 +18,8 @@ internal static class ReplicatedDataWireCases
 {
     internal const string ReferencePath = "akka.tcp://crdt-wire@127.0.0.1:2552/user/ref#42";
 
-    internal static IReadOnlyList<(object Message, string Manifest, string Name)> Create(string systemName, Func<string, IActorRef> resolve, string protocol = "akka.tcp")
+    internal static IReadOnlyList<(object Message, string Manifest, string Name)> Create(
+        string systemName, Func<string, IActorRef> resolve, string protocol, bool includeGenerated)
     {
         var node = new UniqueAddress(new Address(protocol, systemName, "counter.example", 2552), 1L << 40);
         var vector = VersionVector.Create(node, 17);
@@ -41,7 +43,7 @@ internal static class ReplicatedDataWireCases
             new[] { new ORDictionary<string, ORSet<string>>.PutDeltaOperation(added, "key", Set("item")) });
         var reference = resolve(ReferencePath);
 
-        return new List<(object, string, string)>
+        var cases = new List<(object, string, string)>
         {
             (DeletedData.Instance, "A", "Deleted"),
             (GSet.Create("value"), "B", "GSetString"),
@@ -108,6 +110,15 @@ internal static class ReplicatedDataWireCases
             (new ORMultiValueDictionary<string, string>(Map(Set("item")), true), "K", "MultiDictionaryValueDeltas"),
             (new ORMultiValueDictionary<string, string>.ORMultiValueDictionaryDelta(multiGroup, true), "Ko", "MultiDictionaryDeltaValueDeltas")
         };
+
+        if (includeGenerated)
+        {
+            var order = new Order(42, "widget", 3);
+            cases.Add((new LWWRegister<Order>(node, order, 123456789), "E", "RegisterGenerated"));
+            cases.Add((new LWWRegister<OrderEvent>(node, order, 123456789), "E", "RegisterGeneratedSubtype"));
+        }
+
+        return cases;
 
         ORSet<T> Set<T>(T value) where T : notnull => new(ImmutableDictionary<T, VersionVector>.Empty.Add(value, vector), vector);
         ORDictionary<string, T> Map<T>(T value) where T : IReplicatedData<T> => new(keys,

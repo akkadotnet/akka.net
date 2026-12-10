@@ -37,56 +37,15 @@ public sealed partial class OrdersFormatterSerializer
         };
     }
 
-    public override bool TryGetTypeManifest(global::System.Type type, out string manifest)
-    {
-        if (type == typeof(global::FormatterBackedSample.Order))
-        {
-            manifest = "order-v1";
-            return true;
-        }
-        if (type == typeof(global::FormatterBackedSample.Clash))
-        {
-            manifest = "money-clash";
-            return true;
-        }
-        if (type == typeof(global::FormatterBackedSample.Ping))
-        {
-            manifest = "ping-v1";
-            return true;
-        }
-        if (type == typeof(global::FormatterBackedSample.Money))
-        {
-            manifest = "money";
-            return true;
-        }
-        if (type == typeof(global::FormatterBackedSample.IOrderProtocol))
-        {
-            manifest = "\0p";
-            return true;
-        }
-        manifest = string.Empty;
-        return false;
-    }
-
     public override bool TryVisitType<TResult>(string manifest, global::Akka.Serialization.V2.ITypeVisitor<TResult> visitor, out TResult result)
     {
         switch (manifest)
         {
-            case "order-v1":
-                result = visitor.Visit<global::FormatterBackedSample.Order>();
-                return true;
-            case "money-clash":
-                result = visitor.Visit<global::FormatterBackedSample.Clash>();
-                return true;
-            case "ping-v1":
-                result = visitor.Visit<global::FormatterBackedSample.Ping>();
-                return true;
-            case "money":
-                result = visitor.Visit<global::FormatterBackedSample.Money>();
-                return true;
-            case "\0p":
-                result = visitor.Visit<global::FormatterBackedSample.IOrderProtocol>();
-                return true;
+            case "order-v1": result = visitor.Visit<global::FormatterBackedSample.Order>(); return true;
+            case "money-clash": result = visitor.Visit<global::FormatterBackedSample.Clash>(); return true;
+            case "ping-v1": result = visitor.Visit<global::FormatterBackedSample.Ping>(); return true;
+            case "money": result = visitor.Visit<global::FormatterBackedSample.Money>(); return true;
+            case "\0p": result = visitor.Visit<global::FormatterBackedSample.IOrderProtocol>(); return true;
         }
         result = default!;
         return false;
@@ -94,31 +53,11 @@ public sealed partial class OrdersFormatterSerializer
 
     public override bool TryMatchTypeManifest(global::Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest)
     {
-        if (matcher.Visit<global::FormatterBackedSample.Order>())
-        {
-            manifest = "order-v1";
-            return true;
-        }
-        if (matcher.Visit<global::FormatterBackedSample.Clash>())
-        {
-            manifest = "money-clash";
-            return true;
-        }
-        if (matcher.Visit<global::FormatterBackedSample.Ping>())
-        {
-            manifest = "ping-v1";
-            return true;
-        }
-        if (matcher.Visit<global::FormatterBackedSample.Money>())
-        {
-            manifest = "money";
-            return true;
-        }
-        if (matcher.Visit<global::FormatterBackedSample.IOrderProtocol>())
-        {
-            manifest = "\0p";
-            return true;
-        }
+        if (matcher.Visit<global::FormatterBackedSample.Order>()) { manifest = "order-v1"; return true; }
+        if (matcher.Visit<global::FormatterBackedSample.Clash>()) { manifest = "money-clash"; return true; }
+        if (matcher.Visit<global::FormatterBackedSample.Ping>()) { manifest = "ping-v1"; return true; }
+        if (matcher.Visit<global::FormatterBackedSample.Money>()) { manifest = "money"; return true; }
+        if (matcher.Visit<global::FormatterBackedSample.IOrderProtocol>()) { manifest = "\0p"; return true; }
         manifest = string.Empty;
         return false;
     }

@@ -28,32 +28,12 @@ public sealed partial class RootSerializer
         };
     }
 
-    public override bool TryGetTypeManifest(global::System.Type type, out string manifest)
-    {
-        if (type == typeof(global::RootMessage))
-        {
-            manifest = "root-v1";
-            return true;
-        }
-        if (type == typeof(global::IRootProtocol))
-        {
-            manifest = "\0p";
-            return true;
-        }
-        manifest = string.Empty;
-        return false;
-    }
-
     public override bool TryVisitType<TResult>(string manifest, global::Akka.Serialization.V2.ITypeVisitor<TResult> visitor, out TResult result)
     {
         switch (manifest)
         {
-            case "root-v1":
-                result = visitor.Visit<global::RootMessage>();
-                return true;
-            case "\0p":
-                result = visitor.Visit<global::IRootProtocol>();
-                return true;
+            case "root-v1": result = visitor.Visit<global::RootMessage>(); return true;
+            case "\0p": result = visitor.Visit<global::IRootProtocol>(); return true;
         }
         result = default!;
         return false;
@@ -61,16 +41,8 @@ public sealed partial class RootSerializer
 
     public override bool TryMatchTypeManifest(global::Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest)
     {
-        if (matcher.Visit<global::RootMessage>())
-        {
-            manifest = "root-v1";
-            return true;
-        }
-        if (matcher.Visit<global::IRootProtocol>())
-        {
-            manifest = "\0p";
-            return true;
-        }
+        if (matcher.Visit<global::RootMessage>()) { manifest = "root-v1"; return true; }
+        if (matcher.Visit<global::IRootProtocol>()) { manifest = "\0p"; return true; }
         manifest = string.Empty;
         return false;
     }

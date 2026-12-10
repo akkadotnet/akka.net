@@ -184,9 +184,10 @@ registered generated serializer must name that type. The protocol interface
 token is stable across renames. Other base types have generated tokens that change when the fully
 qualified type name changes.
 
-An `ORDictionary` can store a built-in scalar CRDT, a `GSet<T>`, `ORSet<T>`, `LWWRegister<T>`,
-one level of nested dictionary, or a custom `IReplicatedData<T>` owned by a generated V2 serializer.
-The same type rules apply to nested keys and elements. If an update uses an unsupported type,
+An `ORDictionary` can store a built-in scalar CRDT, a `GSet<T>`, an `ORSet<T>`, or an `LWWRegister<T>`.
+V2 refuses nested maps and custom CRDTs in map values, keys, set elements, and register values.
+Custom CRDTs can still be stored directly in the Replicator with their own serializer.
+If an update uses an unsupported type,
 the Replicator returns `ModifyFailure`, logs an error once for the key, and drops the update
 before replication or durable storage.
 

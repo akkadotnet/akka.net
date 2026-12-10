@@ -34,7 +34,8 @@ internal sealed class GossipEntriesFormatter(ExtendedActorSystem system) : IAkka
 
     public void Write(ref MessagePackWriter writer, GossipEntries value)
     {
-        using var elements = new ReplicatedDataMessagePackSerializer.ElementBuffer();
+        using var lease = ReplicatedDataMessagePackSerializer.ElementBuffer.Rent();
+        var elements = lease.Buffer;
         var entries = value.Select(entry =>
         {
             var serializer = system.Serialization.FindSerializerFor(entry.Value.Data);
@@ -69,10 +70,10 @@ internal sealed class GossipEntriesFormatter(ExtendedActorSystem system) : IAkka
                 writer.WriteArrayHeader(3);
                 writer.Write(crdt.Identifier);
                 writer.Write(crdt.Manifest(envelope.Data));
-                crdt.WriteInlineState(ref writer, envelope.Data);
+                crdt.WriteInlineState(ref writer, envelope.Data, elements);
             }
             else
-                AkkaSerializer.WriteEnvelopePayload(ref writer, envelope.Data, entry.Serializer);
+                GetCrdtSerializer().Codec.WriteGossipPayload(ref writer, envelope.Data);
 
             if (fields >= 2)
                 Pruning.Write(ref writer, envelope.WirePruning);
@@ -118,11 +119,10 @@ internal sealed class GossipEntriesFormatter(ExtendedActorSystem system) : IAkka
         {
             var fields = reader.ReadArrayHeader();
             if (fields is not (3 or 6) || reader.ReadInt32() != ReplicatedDataMessagePackSerializer.SerializerIdentifier
-                || reader.ReadString() is not { } manifest
-                || system.Serialization.TryGetSerializerById(ReplicatedDataMessagePackSerializer.SerializerIdentifier)
-                    is not ReplicatedDataMessagePackSerializer crdt)
+                || reader.ReadString() is not { } manifest)
                 throw new SerializationException("Invalid inline gossip CRDT.");
 
+            var crdt = GetCrdtSerializer();
             if (fields == 6)
             {
                 if (manifest != "C")
@@ -134,10 +134,14 @@ internal sealed class GossipEntriesFormatter(ExtendedActorSystem system) : IAkka
                 value = crdt.ReadInlineState(reader.ReadRaw(), manifest);
         }
         else
-            value = AkkaSerializer.ReadEnvelopePayload(system, ref reader);
+            value = GetCrdtSerializer().Codec.ReadGossipPayload(ref reader);
 
         return value as IReplicatedData ?? throw new SerializationException("A gossip envelope requires replicated data.");
     }
+
+    private ReplicatedDataMessagePackSerializer GetCrdtSerializer()
+        => system.Serialization.TryGetSerializerById(ReplicatedDataMessagePackSerializer.SerializerIdentifier)
+            as ReplicatedDataMessagePackSerializer ?? throw new SerializationException("Missing V2 serializer for gossip CRDTs.");
 
     public int SizeOf(GossipEntries value) => SerializerV2.UnknownSize;
 }

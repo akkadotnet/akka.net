@@ -13,8 +13,7 @@ namespace Akka.DistributedData.Serialization;
 
 internal sealed class CrdtTypeFormatter : IAkkaMessagePackFormatter<CrdtTypeWire>
 {
-    // The manifest identifies the root. A nested dictionary descriptor can contain
-    // a set or register descriptor and its element, at depth three.
+    // Bound recursion before validating the shape of a received descriptor.
     private const int MaxDepth = 3;
 
     public void Write(ref MessagePackWriter writer, CrdtTypeWire value)
@@ -25,7 +24,7 @@ internal sealed class CrdtTypeFormatter : IAkkaMessagePackFormatter<CrdtTypeWire
             return;
         }
 
-        writer.WriteArrayHeader(value.Kind == CrdtTypeKind.Generated || value.Key is not null ? 3 : 2);
+        writer.WriteArrayHeader(value.Kind == CrdtTypeKind.Generated ? 3 : 2);
         writer.Write((int)value.Kind);
         if (value.Kind == CrdtTypeKind.Generated)
         {
@@ -34,8 +33,6 @@ internal sealed class CrdtTypeFormatter : IAkkaMessagePackFormatter<CrdtTypeWire
         }
         else if (value.Element is { } element)
         {
-            if (value.Key is { } key)
-                Write(ref writer, key);
             Write(ref writer, element);
         }
     }
@@ -83,17 +80,8 @@ internal sealed class CrdtTypeFormatter : IAkkaMessagePackFormatter<CrdtTypeWire
                     : throw new SerializationException("A generated CRDT type descriptor requires a manifest.")),
             (CrdtTypeKind.ORSet or CrdtTypeKind.LWWRegister or CrdtTypeKind.GSet, 2) =>
                 new CrdtTypeWire(kind, Element: Read(ref reader, depth + 1)),
-            (>= CrdtTypeKind.ORDictionary and <= CrdtTypeKind.ORMultiValueDictionary, 3) when depth == 1 =>
-                ReadDictionary(ref reader, kind, depth),
             _ => throw new SerializationException($"Invalid CRDT type descriptor for kind [{kind}].")
         };
-    }
-
-    private static CrdtTypeWire ReadDictionary(ref MessagePackReader reader, CrdtTypeKind kind, int depth)
-    {
-        var key = Read(ref reader, depth + 1);
-        var value = Read(ref reader, depth + 1);
-        return new CrdtTypeWire(kind, Element: value, Key: key);
     }
 
     public int SizeOf(CrdtTypeWire value) => SerializerV2.UnknownSize;

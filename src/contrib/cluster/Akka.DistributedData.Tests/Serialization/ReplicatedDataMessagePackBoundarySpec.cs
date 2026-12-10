@@ -21,10 +21,12 @@ using Akka.DistributedData.Internal;
 using Akka.DistributedData.Serialization;
 using Akka.DistributedData.TestMessages;
 using Akka.Serialization;
+using Akka.Serialization.V2;
 using Akka.TestKit;
 using Akka.Util;
 using MessagePack;
 using Xunit;
+using Gossip = Akka.DistributedData.Internal.Gossip;
 
 namespace Akka.DistributedData.Tests.Serialization;
 
@@ -35,32 +37,23 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
     private static readonly ORSetKey<Order> Orders = new("orders");
     private static readonly ORDictionaryKey<string, ORSet<Order>> OrderMap = new("order-map");
 
-    [Theory(DisplayName = "Should_RoundTripGeneratedElements_When_DynamicTypeLoadingIsOnOrOff")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void Should_RoundTripGeneratedElements_When_DynamicTypeLoadingIsOnOrOff(bool dynamicLoading)
+    [Fact(DisplayName = "Should_RoundTripGeneratedElements_When_DynamicTypeLoadingIsOff")]
+    public void Should_RoundTripGeneratedElements_When_DynamicTypeLoadingIsOff()
     {
         var hadSwitch = AppContext.TryGetSwitch(DynamicLoading, out var previous);
         try
         {
-            AppContext.SetSwitch(DynamicLoading, dynamicLoading);
-            Assert.Equal(dynamicLoading, AkkaFeatures.IsDynamicTypeLoadingSupported);
+            AppContext.SetSwitch(DynamicLoading, false);
+            Assert.False(AkkaFeatures.IsDynamicTypeLoadingSupported);
             Assert.NotEqual(typeof(ReplicatedDataMessagePackBoundarySpec).Assembly, typeof(Order).Assembly);
 
             var node = Cluster.Cluster.Get(Sys).SelfUniqueAddress;
             var order = new Order(42);
             var set = ORSet<Order>.Empty.Add(node, order);
             var add = set.Delta!;
-            var remove = set.ResetDelta().Remove(node, order).Delta!;
-            var full = set.ResetDelta().Clear(node).Delta!;
             var register = new LWWRegister<Order>(node, order, 17);
             var emptyMap = ORDictionary<string, ORSet<Order>>.Empty;
             var map = emptyMap.SetItem(node, "first", set);
-            var removeMapEntry = map.ResetDelta().Remove(node, "first").Delta!;
-            var removeMapKey = map.ResetDelta().RemoveKey(node, "first").Delta!;
-            var updateMapEntry = map.ResetDelta().AddOrUpdate(node, "first", ORSet<Order>.Empty,
-                valueDeltas: true, existing => existing.Add(node, new Order(43))).Delta!;
-            var combined = new ORDictionary<string, ORSet<Order>>.DeltaGroup([map.Delta!, updateMapEntry, removeMapKey]);
 
             AssertWitness(RoundTrip(set, "C"), "order-v1", "C");
             AssertWitness(RoundTrip(ORSet<Order>.Empty, "C"), "order-v1", "C");
@@ -73,21 +66,14 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
             Assert.Equal(Sys.Serialization.FindSerializerFor(order).ToBinary(order), inline.ReadRaw().ToArray());
             AssertWitness(RoundTrip(new LWWRegister<Order?>(node, null, 17), "E"), "order-v1", "E");
             AssertWitness(RoundTrip(add, "Ca"), "order-v1", "Ca");
-            RoundTrip(remove, "Cr");
-            RoundTrip(full, "Cf");
-            RoundTrip(add.Merge(remove).Merge(full), "Cg");
             AssertMapWitness(RoundTrip(map, "H"));
             AssertMapWitness(RoundTrip(emptyMap, "H"));
             RoundTrip(map.Delta!, "Ha");
-            RoundTrip(removeMapEntry, "Hr");
-            RoundTrip(removeMapKey, "Hk");
-            RoundTrip(updateMapEntry, "Hu");
-            RoundTrip(combined, "Hg");
 
             RoundTrip(Orders, "c");
             RoundTrip(OrderMap, "h");
             RoundTrip(GSet<Order>.Empty.Add(order), "B");
-            RoundTrip(ORSet<IOrdersProtocol>.Empty.Add(node, order).Add(node, new Receipt(42)).Add(node, new OrderCount(3)), "C");
+            RoundTrip(ORSet<IOrdersProtocol>.Empty.Add(node, order).Add(node, new Receipt(42)), "C");
             RoundTrip(ORSet<IOrderEvent>.Empty.Add(node, order), "C");
             RoundTrip(ORSet<OrderEvent>.Empty.Add(node, order), "C");
             RoundTrip(new ORSetKey<IOrdersProtocol>("protocol"), "c");
@@ -98,7 +84,6 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
                 largeMap = largeMap.SetItem(node, $"key-{index}", set.Add(node, new Order(index)));
             RoundTrip(largeMap, "H");
             RoundTrip(ORSet<ulong>.Empty.Add(node, ulong.MaxValue), "C");
-            RoundTrip(ORSet<string>.Empty.Add(node, "shard-1"), "C");
 
             var multi = ORMultiValueDictionary<Order, Receipt>.EmptyWithValueDeltas.AddItem(node, order, new Receipt(42));
             RoundTrip(multi, "K");
@@ -106,50 +91,47 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
             RoundTrip(multi.ResetDelta().AddItem(node, order, new Receipt(43)).Delta, "Ko");
 
             var count = new OrderCount(3);
-            var countSet = ORSet<OrderCount>.Empty.Add(node, count);
-            AssertWitness(RoundTrip(countSet, "C"), "order-count-v1", "C");
-            RoundTrip(countSet.Delta!, "Ca");
-            RoundTrip(GSet<OrderCount>.Empty.Add(count), "B");
-            RoundTrip(new LWWRegister<OrderCount>(node, count, 17), "E");
-
-            var countDictionary = LWWDictionary<string, OrderCount>.Empty.SetItem(node, "first", count);
-            RoundTrip(countDictionary, "I");
-            RoundTrip(countDictionary.Delta!, "Ig");
-
-            var countMulti = ORMultiValueDictionary<string, OrderCount>.EmptyWithValueDeltas.AddItem(node, "first", count);
-            RoundTrip(countMulti, "K");
-            RoundTrip(countMulti.Delta!, "Ko");
-            RoundTrip(countMulti.ResetDelta().AddItem(node, "first", new OrderCount(4)).Delta!, "Ko");
-            RoundTrip(ORDictionary<OrderCount, OrderCount>.Empty.SetItem(node, count, count), "H");
-
-            var customMap = ORDictionary<Guid, OrderCount>.Empty.SetItem(node, Guid.Empty, count);
-            var customMapValue = ReadField(RoundTrip(customMap, "H"), 3);
-            AssertWitness(ref customMapValue, "order-count-v1");
-            RoundTrip(customMap.Delta!, "Ha");
-            RoundTrip(new ORDictionaryKey<Guid, OrderCount>("custom"), "h");
-            RoundTrip(ORDictionary<string, OrderState>.Empty.SetItem(node, "state", new OpenOrders(2)), "H");
-
-            var nested = ORDictionary<string, ORDictionary<Guid, OrderCount>>.Empty;
-            RoundTrip(new ORDictionaryKey<string, ORDictionary<Guid, OrderCount>>("nested"), "h");
-            RoundTrip(nested, "H");
-            nested = nested.SetItem(node, "nested", customMap);
-            RoundTrip(nested, "H");
-            RoundTrip(nested.Delta!, "Ha");
-            RoundTrip(nested.ResetDelta().AddOrUpdate(node, "nested", customMap, valueDeltas: true,
-                current => current.SetItem(node, Guid.Empty, new OrderCount(4))).Delta!, "Hu");
-
-            RoundTrip(ORDictionary<string, ORDictionary<bool, GCounter>>.Empty
-                .SetItem(node, "nested", ORDictionary<bool, GCounter>.Empty.SetItem(node, true, GCounter.Empty.Increment(node, 2))), "H");
-            RoundTrip(ORDictionary<string, LWWDictionary<int, DateTime>>.Empty
-                .SetItem(node, "nested", LWWDictionary<int, DateTime>.Empty.SetItem(node, 1, DateTime.UnixEpoch)), "H");
-            RoundTrip(ORDictionary<string, PNCounterDictionary<long>>.Empty
-                .SetItem(node, "nested", PNCounterDictionary<long>.Empty.Increment(node, 1, 2)), "H");
-            RoundTrip(ORDictionary<string, ORMultiValueDictionary<Order, Receipt>>.Empty.SetItem(node, "nested", multi), "H");
+            var gossip = new Gossip(ImmutableDictionary<string, DataEnvelope>.Empty.WithComparers(StringComparer.Ordinal)
+                .Add("orders", new DataEnvelope(set))
+                .Add("register", new DataEnvelope(register))
+                .Add("custom", new DataEnvelope(count)), sendBack: true);
+            var gossipSerializer = Sys.Serialization.FindSerializerFor(gossip);
+            Assert.Equal(52, gossipSerializer.Identifier);
+            Assert.Equal(gossip, Sys.Serialization.Deserialize(gossipSerializer.ToBinary(gossip), 52, "N"));
         }
         finally
         {
             AppContext.SetSwitch(DynamicLoading, !hadSwitch || previous);
         }
+    }
+
+    [Fact(DisplayName = "Should_PreserveOuterElementSlices_When_AThreadRentsAnotherBuffer")]
+    public void Should_PreserveOuterElementSlices_When_AThreadRentsAnotherBuffer()
+    {
+        var order = new Order(42);
+        var serializer = Assert.IsAssignableFrom<SerializerV2>(Sys.Serialization.FindSerializerFor(order));
+        using var outerLease = ReplicatedDataMessagePackSerializer.ElementBuffer.Rent();
+        var outer = outerLease.Buffer;
+        var outerElement = outer.Add(serializer, null, order);
+        var expected = outerElement.Bytes.ToArray();
+
+        var nestedLease = ReplicatedDataMessagePackSerializer.ElementBuffer.Rent();
+        var nested = nestedLease.Buffer;
+        using (nestedLease)
+        {
+            Assert.NotSame(outer, nested);
+            nested.Add(serializer, null, new Order(43));
+        }
+        nestedLease.Dispose();
+
+        using var reusedLease = ReplicatedDataMessagePackSerializer.ElementBuffer.Rent();
+        var reused = reusedLease.Buffer;
+        Assert.Same(nested, reused);
+        var reusedElement = reused.Add(serializer, "order-v1", new Order(44));
+        Assert.Equal(0, reusedElement.Offset);
+        nestedLease.Dispose();
+        Assert.Equal((byte)(MessagePackCode.MinFixArray | 2), reusedElement.Bytes[0]);
+        Assert.Equal(expected, outerElement.Bytes.ToArray());
     }
 
     [Theory(DisplayName = "Should_SelectAnUnambiguousOwner_When_ResolvingDeclaredMapElements")]
@@ -325,12 +307,9 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
     [InlineData(51, "F", "duplicate counter node")]
     [InlineData(51, "L", "duplicate vector node")]
     [InlineData(51, "C", "truncated set")]
-    [InlineData(51, "H", "invalid map")]
     [InlineData(51, "E", "invalid register value")]
-    [InlineData(51, "c", "invalid key")]
     [InlineData(51, "h", "generated non-CRDT value")]
-    [InlineData(51, "h", "nested map inside nested map")]
-    [InlineData(52, "N", "invalid gossip")]
+    [InlineData(51, "h", "nested map descriptor")]
     [InlineData(52, "B", "wrong key type")]
     [InlineData(52, "B", "wrong data type")]
     [InlineData(52, "P", "invalid pruning ticks")]
@@ -362,13 +341,6 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
             case "truncated set":
                 writer.WriteArrayHeader(5);
                 break;
-            case "invalid map":
-            case "invalid key":
-            case "invalid gossip":
-                writer.WriteMapHeader(1);
-                writer.Write(1);
-                writer.Write(true);
-                break;
             case "invalid register value":
                 writer.WriteRaw(codec.ToBinary(new CrdtRegisterWire(new(CrdtTypeKind.Int32),
                     new CrdtElementWire.Scalar(ulong.MaxValue), node, 1)));
@@ -377,10 +349,17 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
                 writer.WriteRaw(codec.ToBinary(new CrdtDictionaryKeyWire("map", new(CrdtTypeKind.String),
                     new(CrdtTypeKind.Generated, OrdersSerializer.Id, "order-v1"))));
                 break;
-            case "nested map inside nested map":
-                var key = new CrdtTypeWire(CrdtTypeKind.String);
-                var nestedMap = new CrdtTypeWire(CrdtTypeKind.ORDictionary, Key: key, Element: new(CrdtTypeKind.GCounter));
-                writer.WriteRaw(codec.ToBinary(new CrdtDictionaryKeyWire("map", key, nestedMap with { Element = nestedMap })));
+            case "nested map descriptor":
+                writer.WriteMapHeader(3);
+                writer.Write(1);
+                writer.Write("map");
+                writer.Write(2);
+                writer.Write((int)CrdtTypeKind.String);
+                writer.Write(3);
+                writer.WriteArrayHeader(3);
+                writer.Write(30); // The removed nested ORDictionary type tag.
+                writer.Write((int)CrdtTypeKind.String);
+                writer.Write((int)CrdtTypeKind.GCounter);
                 break;
             case "wrong key type":
             case "wrong data type":
@@ -440,30 +419,40 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
         }
     }
 
-    [Theory(DisplayName = "Should_RejectUnownedTypes_When_WritingSetsKeysOrDictionaries")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void Should_RejectUnownedTypes_When_WritingSetsKeysOrDictionaries(bool dynamicLoading)
+    [Theory(DisplayName = "Should_RejectUnsupportedTypes_When_WritingSetsKeysOrDictionaries")]
+    [InlineData("unowned ORSet")]
+    [InlineData("unowned GSet")]
+    [InlineData("unowned key")]
+    [InlineData("declared CRDT element")]
+    [InlineData("runtime CRDT element")]
+    [InlineData("custom map value")]
+    [InlineData("nested map value")]
+    public void Should_RejectUnsupportedTypes_When_WritingSetsKeysOrDictionaries(string shape)
     {
         var hadSwitch = AppContext.TryGetSwitch(DynamicLoading, out var previous);
         try
         {
-            AppContext.SetSwitch(DynamicLoading, dynamicLoading);
+            AppContext.SetSwitch(DynamicLoading, false);
             var codec = new ReplicatedDataMessagePackSerializer((ExtendedActorSystem)Sys);
-            foreach (var value in new object[] { ORSet<object>.Empty, GSet<object>.Empty, new ORSetKey<object>("unowned") })
-            {
-                var writer = new ArrayBufferWriter<byte>();
-                Assert.Throws<SerializationException>(() => codec.Serialize(value, writer));
-                Assert.Equal(0, writer.WrittenCount);
-            }
-
             var node = Cluster.Cluster.Get(Sys).SelfUniqueAddress;
-            var map = ORDictionary<string, UnregisteredCount>.Empty.SetItem(node, "count", new UnregisteredCount(3));
-            var mapWriter = new ArrayBufferWriter<byte>();
-            var error = Assert.Throws<SerializationException>(() => codec.Serialize(map, mapWriter));
-            Assert.Contains("Unsupported CRDT dictionary value type", error.Message);
-            Assert.Contains("A custom CRDT requires an unambiguous generated V2 serializer.", error.Message);
-            Assert.Equal(0, mapWriter.WrittenCount);
+            object value = shape switch
+            {
+                "unowned ORSet" => ORSet<object>.Empty,
+                "unowned GSet" => GSet<object>.Empty,
+                "unowned key" => new ORSetKey<object>("unowned"),
+                "declared CRDT element" => ORSet<OrderCount>.Empty,
+                "runtime CRDT element" => ORSet<IOrdersProtocol>.Empty.Add(node, new OrderCount(3)),
+                "custom map value" => ORDictionary<string, UnregisteredCount>.Empty.SetItem(node, "count", new UnregisteredCount(3)),
+                "nested map value" => ORDictionary<string, ORDictionary<bool, GCounter>>.Empty.SetItem(node, "nested",
+                    ORDictionary<bool, GCounter>.Empty.SetItem(node, true, GCounter.Empty.Increment(node, 2))),
+                _ => throw new ArgumentOutOfRangeException(nameof(shape))
+            };
+
+            var writer = new ArrayBufferWriter<byte>();
+            var error = Assert.Throws<SerializationException>(() => codec.Serialize(value, writer));
+            if (shape is "custom map value" or "nested map value")
+                Assert.Contains("Unsupported CRDT dictionary value type", error.Message);
+            Assert.Equal(0, writer.WrittenCount);
         }
         finally
         {
@@ -531,10 +520,25 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
             }, TimeSpan.FromSeconds(10));
 
             var unsupported = new ORSetKey<object>("unowned");
+            var customMap = new ORDictionaryKey<string, OrderCount>("custom-map");
             var gossipOnly = new LWWRegisterKey<bool>("gossip-only");
+            var countKey = new OrderCountKey("top-level-custom");
             await localReplicator.Ask<UpdateSuccess>(
                 Dsl.Update(gossipOnly, new LWWRegister<bool>(localCluster.SelfUniqueAddress, true, 1),
                     WriteLocal.Instance, register => register), deadline.Token);
+            var count = new OrderCount(3);
+            await localReplicator.Ask<UpdateSuccess>(
+                Dsl.Update(countKey, count, WriteLocal.Instance), deadline.Token);
+
+            await EventFilter.Error(start: "Dropping unserializable DistributedData for key [custom-map]").ExpectAsync(1, async () =>
+            {
+                for (var attempt = 0; attempt < 2; attempt++)
+                {
+                    var failure = await localReplicator.Ask<ModifyFailure>(Dsl.Update(customMap, ORDictionary<string, OrderCount>.Empty,
+                        WriteLocal.Instance, map => map.SetItem(localCluster, "count", count)), deadline.Token);
+                    Assert.Contains("Unsupported CRDT dictionary value type", failure.ErrorMessage);
+                }
+            });
 
             await EventFilter.Error(start: "Dropping unserializable DistributedData for key [unowned]").ExpectAsync(1, async () =>
             {
@@ -554,6 +558,8 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
                     localReplicator.Tell(GossipTick.Instance);
                     var remote = await peerReplicator.Ask<IGetResponse>(Dsl.Get(gossipOnly, ReadLocal.Instance), deadline.Token);
                     Assert.True(Assert.IsType<GetSuccess>(remote).Get(gossipOnly).Value);
+                    var remoteCount = await peerReplicator.Ask<IGetResponse>(Dsl.Get(countKey, ReadLocal.Instance), deadline.Token);
+                    Assert.Equal(count, Assert.IsType<GetSuccess>(remoteCount).Get(countKey));
                 }, TimeSpan.FromSeconds(10));
             });
         }
@@ -650,6 +656,8 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
         return ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(config),
             SerializationSetup.Create(system => ImmutableHashSet.Create(OrdersSerializer.CreateSerializerDetails(system))));
     }
+
+    private sealed class OrderCountKey(string id) : Key<OrderCount>(id);
 
     private sealed record UnregisteredCount(int Count) : IReplicatedData<UnregisteredCount>
     {

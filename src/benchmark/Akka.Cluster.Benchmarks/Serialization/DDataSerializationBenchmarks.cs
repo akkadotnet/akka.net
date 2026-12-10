@@ -11,22 +11,27 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Actor.Dsl;
+using Akka.Actor.Setup;
 using Akka.Benchmarks.Configurations;
 using Akka.Cluster.Sharding;
-using Akka.Cluster.Sharding.Serialization.Proto.Msg;
 using Akka.Cluster.Tests;
 using Akka.Configuration;
 using Akka.DistributedData;
 using Akka.DistributedData.Internal;
 using Akka.DistributedData.Serialization;
+using Akka.DistributedData.TestMessages;
 using Akka.Serialization;
 using Akka.Util;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
+using Google.Protobuf;
 using DDataGossip = Akka.DistributedData.Internal.Gossip;
+using DDataStatus = Akka.DistributedData.Internal.Status;
 
 namespace Akka.Cluster.Benchmarks.Serialization;
 
@@ -40,23 +45,24 @@ public class DDataShardCoordinatorStateSerializationBenchmarks
     private ExtendedActorSystem _system = null!;
     private ReplicatedDataSerializer _replicatedDataSerializer = null!;
     private ReplicatorMessageSerializer _replicatorMessageSerializer = null!;
-
+    
     private static readonly Member FakeNode = TestMember.Create(new Address("akka.tcp", "sys", "b", 2552), MemberStatus.Up,
         ImmutableHashSet.Create("r1"), appVersion: AppVersion.Create("1.1.0"));
-
+    
     [Params(1, 20, 100, 1000)]
     public int ShardCount { get; set; }
 
     [Params(false, true)]
     public bool SerializationV2 { get; set; }
 
-    public int RegionCount => Math.Max(ShardCount / 10, 1);
 
+    public int RegionCount => Math.Max(ShardCount / 10, 1);
+    
     // Used to represent shards and regions
     private IActorRef[] _placeHolders = null!;
-
+    
     private readonly LWWRegisterKey<ShardCoordinator.CoordinatorState> _coordinatorStateKey = new("CoordinatorState");
-
+    
     private LWWRegister<ShardCoordinator.CoordinatorState> _coordinatorState = null!;
     private byte[] _serializedCoordinatorState = null!;
     private string _lwwRegisterManifest = string.Empty;
@@ -68,7 +74,7 @@ public class DDataShardCoordinatorStateSerializationBenchmarks
     private Write _dataWrite = null!;
     private byte[] _serializedDataWrite = null!;
     private string _dataWriteManifest = string.Empty;
-
+    
 
     internal static ShardCoordinator.CoordinatorState ComputedState(IActorRef[] placeholders, int shardCount,
         int regionCount)
@@ -91,19 +97,19 @@ public class DDataShardCoordinatorStateSerializationBenchmarks
         _placeHolders = Enumerable.Range(0, RegionCount).Select(c => _system.ActorOf(ctx => { })).ToArray();
         _replicatedDataSerializer = new ReplicatedDataSerializer(_system);
         _replicatorMessageSerializer = new ReplicatorMessageSerializer(_system);
-        _coordinatorState = new LWWRegister<ShardCoordinator.CoordinatorState>(FakeNode.UniqueAddress,
+        _coordinatorState = new LWWRegister<ShardCoordinator.CoordinatorState>(FakeNode.UniqueAddress, 
             ComputedState(_placeHolders, ShardCount, RegionCount));
-
+        
         // LWWRegister
-
+        
         _serializedCoordinatorState = _replicatedDataSerializer.ToBinary(_coordinatorState);
         _lwwRegisterManifest = _replicatedDataSerializer.Manifest(_coordinatorState);
-
+        
         // DataEnvelope
         _dataEnvelope = new DataEnvelope(_coordinatorState);
         _serializedDataEnvelope = _replicatorMessageSerializer.ToBinary(_dataEnvelope);
         _dataEnvelopeManifest = _replicatorMessageSerializer.Manifest(_dataEnvelope);
-
+        
         // Write
         _dataWrite = new Write(_coordinatorStateKey.Id, _dataEnvelope, FakeNode.UniqueAddress);
         _serializedDataWrite = _replicatorMessageSerializer.ToBinary(_dataWrite);
@@ -130,37 +136,37 @@ public class DDataShardCoordinatorStateSerializationBenchmarks
     {
         return _replicatedDataSerializer.ToBinary(_coordinatorState);
     }
-
+    
     [Benchmark]
     public object DeserializeCoordinatorState()
     {
         return _replicatedDataSerializer.FromBinary(_serializedCoordinatorState, _lwwRegisterManifest);
-    }
-
+    } 
+    
     [Benchmark]
     public byte[] SerializeDataEnvelope()
     {
         return _replicatorMessageSerializer.ToBinary(_dataEnvelope);
     }
-
+    
     [Benchmark]
     public object DeserializeDataEnvelope()
     {
         return _replicatorMessageSerializer.FromBinary(_serializedDataEnvelope, _dataEnvelopeManifest);
     }
-
+    
     [Benchmark]
     public byte[] SerializeDataWrite()
     {
         return _replicatorMessageSerializer.ToBinary(_dataWrite);
     }
-
+    
     [Benchmark]
     public object DeserializeDataWrite()
     {
         return _replicatorMessageSerializer.FromBinary(_serializedDataWrite, _dataWriteManifest);
     }
-
+    
     [GlobalCleanup]
     public void Cleanup()
     {
@@ -173,7 +179,8 @@ public class DDataShardCoordinatorStateSerializationBenchmarks
 [CategoriesColumn]
 public class DDataSerializerComparisonBenchmarks
 {
-    [Params("WriteAck", "Delta4", "Gossip20", "Counter", "ObservedSet", "MapDelta")]
+    [Params("WriteAck", "Delta4", "Gossip20", "Counter", "ObservedSet", "MapDelta",
+        "ORSet10", "LWWRegister", "ORDictionary", "Write", "Status", "ORSetOrder", "RegisterOrder")]
     public string Shape { get; set; } = "WriteAck";
 
     private readonly ArrayBufferWriter<byte> _writer = new();
@@ -190,7 +197,7 @@ public class DDataSerializerComparisonBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        var protocol = Shape is "WriteAck" or "Delta4" or "Gossip20";
+        var protocol = Shape is "WriteAck" or "Delta4" or "Gossip20" or "Write" or "Status";
         var name = protocol ? "replicator-bench" : "crdt-benchmark";
         _legacySystem = CreateSystem(name, false);
         _v2System = CreateSystem(name, true);
@@ -210,9 +217,16 @@ public class DDataSerializerComparisonBenchmarks
     }
 
     private static ExtendedActorSystem CreateSystem(string name, bool useV2)
-        => (ExtendedActorSystem)ActorSystem.Create(name,
-            ConfigurationFactory.ParseString($"akka.actor.serialization-v2 = {(useV2 ? "on" : "off")}")
-                .WithFallback(DistributedData.DistributedData.DefaultConfig()));
+    {
+        var config = ConfigurationFactory.ParseString($"akka.actor.serialization-v2 = {(useV2 ? "on" : "off")}")
+            .WithFallback(DistributedData.DistributedData.DefaultConfig());
+        var setup = ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(config),
+            SerializationSetup.Create(system => ImmutableHashSet.Create(OrdersSerializer.CreateSerializerDetails(system))));
+        return (ExtendedActorSystem)ActorSystem.Create(name, setup);
+    }
+
+    private static ORSet<string> CreateSet(UniqueAddress node)
+        => Enumerable.Range(0, 10).Aggregate(ORSet<string>.Empty, (set, i) => set.Add(node, $"element-{i}"));
 
     private object CreateProtocolMessage()
     {
@@ -223,6 +237,15 @@ public class DDataSerializerComparisonBenchmarks
         if (Shape == "Delta4")
             return new DeltaPropagation(owner, true, Enumerable.Range(0, 4).ToImmutableDictionary(
                 i => $"counter-{i}", i => new Delta(new DataEnvelope(GCounter.Empty.Increment(owner, (ulong)i + 1)), i + 1, i + 2)));
+
+        if (Shape == "Write")
+            return new Write("key-0", new DataEnvelope(CreateSet(owner)), owner);
+        if (Shape == "Status")
+        {
+            IImmutableDictionary<string, ByteString> digests = Enumerable.Range(0, 10).ToImmutableDictionary(
+                i => $"key-{i}", i => ByteString.CopyFrom(SHA1.HashData(Encoding.UTF8.GetBytes($"key-{i}"))));
+            return new DDataStatus(digests, chunk: 0, totalChunks: 1, toSystemUid: 2, fromSystemUid: 1);
+        }
 
         var removed = new UniqueAddress(new Address(protocol, _legacySystem.Name, "removed.example", 2552), 2L << 40);
         var pruning = ImmutableDictionary<UniqueAddress, IPruningState>.Empty
@@ -238,6 +261,23 @@ public class DDataSerializerComparisonBenchmarks
     {
         var nodes = Enumerable.Range(0, 4).Select(i => new UniqueAddress(
             new Address("akka", _legacySystem.Name, $"node-{i}.example", 2552 + i), (1L << 40) + i)).ToArray();
+        var owner = nodes[0];
+        switch (Shape)
+        {
+            case "ORSet10":
+                return CreateSet(owner);
+            case "LWWRegister":
+                return new LWWRegister<string>(owner, "value", timestamp: 1);
+            case "ORDictionary":
+                var set = CreateSet(owner);
+                return ORDictionary.Create(Enumerable.Range(0, 10).Select(i => (owner, $"key-{i}", set)));
+            case "ORSetOrder":
+                return Enumerable.Range(0, 100).Aggregate(ORSet<Order>.Empty,
+                    (orders, i) => orders.Add(owner, new Order(i, $"sku-{i:D3}", i + 1)));
+            case "RegisterOrder":
+                return new LWWRegister<Order>(owner, new Order(42, "sku-042", 43), 17);
+        }
+
         var counter = nodes.Aggregate(GCounter.Empty, (c, node) => c.Increment(node, 123456789));
         if (Shape == "Counter")
             return counter;

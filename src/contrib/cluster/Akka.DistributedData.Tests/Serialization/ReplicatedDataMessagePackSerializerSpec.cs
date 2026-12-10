@@ -11,9 +11,11 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Akka.Actor;
+using Akka.Actor.Setup;
 using Akka.Cluster;
 using Akka.Configuration;
 using Akka.DistributedData.Serialization;
+using Akka.DistributedData.TestMessages;
 using Akka.Serialization;
 using Akka.TestKit;
 using VerifyTests;
@@ -30,7 +32,9 @@ public sealed class ReplicatedDataMessagePackSerializerSpec : V2PortSpec
         """).WithFallback(DistributedData.DefaultConfig());
 
     public ReplicatedDataMessagePackSerializerSpec(ITestOutputHelper output)
-        : base(ActorSystem.Create("crdt-wire", PortConfig.WithFallback(AkkaSpecConfig)), output)
+        : base(ActorSystem.Create("crdt-wire", ActorSystemSetup.Create(
+            BootstrapSetup.Create().WithConfig(PortConfig.WithFallback(AkkaSpecConfig)),
+            SerializationSetup.Create(system => ImmutableHashSet.Create(OrdersSerializer.CreateSerializerDetails(system))))), output)
     {
     }
 
@@ -63,11 +67,13 @@ public sealed class ReplicatedDataMessagePackSerializerSpec : V2PortSpec
         }
     }
 
-    protected override IReadOnlyList<V2PortCase> Cases => LegacyCases
+    protected override IReadOnlyList<V2PortCase> Cases => CreateCases(includeGenerated: true)
         .Where(sample => sample.Message is not (GSet<object> or ORSet<object>)).ToArray();
 
-    protected override IReadOnlyList<V2PortCase> LegacyCases => ReplicatedDataWireCases.Create(Sys.Name,
-        ((ExtendedActorSystem)Sys).Provider.ResolveActorRef, ((ExtendedActorSystem)Sys).Provider.DefaultAddress.Protocol)
+    protected override IReadOnlyList<V2PortCase> LegacyCases => CreateCases(includeGenerated: false);
+
+    private V2PortCase[] CreateCases(bool includeGenerated) => ReplicatedDataWireCases.Create(Sys.Name,
+        ((ExtendedActorSystem)Sys).Provider.ResolveActorRef, ((ExtendedActorSystem)Sys).Provider.DefaultAddress.Protocol, includeGenerated)
         .Select(item => new V2PortCase(item.Message, item.Manifest, item.Name)
         {
             AssertEquivalent = AssertFields

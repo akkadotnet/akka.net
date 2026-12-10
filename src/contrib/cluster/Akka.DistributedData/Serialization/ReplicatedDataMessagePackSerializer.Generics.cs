@@ -69,18 +69,13 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         if (BuiltInTypes.TryGetValue(type, out var builtIn))
             return builtIn;
 
-        return DescribeGeneratedType(type, replicatedData: false);
-    }
-
-    private CrdtTypeWire? DescribeGeneratedType(Type type, bool replicatedData)
-    {
-        if (DescribeOwnedType(type, FindBoundGeneratedSerializer(type), replicatedData) is { } bound)
+        if (DescribeOwnedType(type, FindBoundGeneratedSerializer(type)) is { } bound)
             return bound;
 
         CrdtTypeWire? owner = null;
         foreach (var serializer in system.Serialization.RegisteredSerializers.OfType<AkkaSerializer>())
         {
-            if (DescribeOwnedType(type, serializer, replicatedData) is not { } candidate)
+            if (DescribeOwnedType(type, serializer) is not { } candidate)
                 continue;
             if (owner is not null)
                 return null;
@@ -102,19 +97,15 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         }
     }
 
-    private static CrdtTypeWire? DescribeOwnedType(Type type, AkkaSerializer? serializer, bool replicatedData)
+    private static CrdtTypeWire? DescribeOwnedType(Type type, AkkaSerializer? serializer)
     {
-        if (serializer is null || !serializer.TryGetTypeManifest(type, out var manifest))
-            return null;
-
-        var valid = replicatedData
-            ? serializer is IReplicatedDataTypeWitness witness
-                && witness.TryVisitReplicatedDataType(manifest, ReplicatedDataTypeValidator.Instance, out _)
-            : serializer.TryVisitType(manifest, TypeIdentityVisitor.Instance, out var visitedType) && visitedType == type;
-        return valid
+        return serializer is not null && serializer.TryMatchTypeManifest(new ExactTypeMatcher(type), out var manifest)
             ? new(CrdtTypeKind.Generated, serializer.Identifier, manifest) { DeclaredType = type, Serializer = serializer }
             : null;
     }
+
+    private static SerializationException UnsupportedElementType(Type type)
+        => new($"Unsupported CRDT element type [{type}].");
 
     private AkkaSerializer ElementSerializer(CrdtTypeWire type)
     {
@@ -126,18 +117,14 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
     }
 
     private CrdtTypeWire ResolveElementSerializer(CrdtTypeWire type)
-        => type.Kind == CrdtTypeKind.Generated && type.Serializer is null
-            ? type with { Serializer = ElementSerializer(type) }
-            : type;
-
-    private CrdtTypeWire ResolveDescriptorSerializers(CrdtTypeWire type)
     {
-        var resolved = ResolveElementSerializer(type);
-        var element = type.Element is { } child ? ResolveDescriptorSerializers(child) : null;
-        var key = type.Key is { } nestedKey ? ResolveElementSerializer(nestedKey) : null;
-        return ReferenceEquals(type.Element, element) && ReferenceEquals(type.Key, key)
-            ? resolved
-            : resolved with { Element = element, Key = key };
+        if (type.Kind != CrdtTypeKind.Generated || type.Serializer is not null)
+            return type;
+
+        var serializer = ElementSerializer(type);
+        if (!serializer.TryVisitType(type.Manifest!, GeneratedElementTypeValidator.Instance, out _))
+            throw new SerializationException($"Unknown CRDT element manifest [{type.Manifest}] for serializer ID [{type.SerializerId}].");
+        return type with { Serializer = serializer };
     }
 
     // Only these built-in types and the exact compile-time types in an installed
@@ -173,7 +160,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             case CrdtTypeKind.Address: return visitor.Visit<Address>();
             case CrdtTypeKind.UniqueAddress: return visitor.Visit<UniqueAddress>();
             case CrdtTypeKind.Generated:
-                if ((type.Serializer ?? ElementSerializer(type)).TryVisitType(type.Manifest!, visitor, out var result))
+                if (ResolveElementSerializer(type).Serializer!.TryVisitType(type.Manifest!, visitor, out var result))
                     return result;
                 throw new SerializationException($"Unknown CRDT element manifest [{type.Manifest}] for serializer ID [{type.SerializerId}].");
             default:
@@ -181,11 +168,24 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         }
     }
 
-    private sealed class TypeIdentityVisitor : ITypeVisitor<Type>
+    private sealed class ExactTypeMatcher(Type type) : ITypeVisitor<bool>
     {
-        internal static readonly TypeIdentityVisitor Instance = new();
+        public bool Visit<T>() where T : notnull
+            => typeof(T) == type && GeneratedElementTypeValidator.Instance.Visit<T>();
+    }
 
-        public Type Visit<T>() where T : notnull => typeof(T);
+    private sealed class GeneratedElementTypeValidator : ITypeVisitor<bool>
+    {
+        internal static readonly GeneratedElementTypeValidator Instance = new();
+
+        public bool Visit<T>() where T : notnull
+        {
+            // The default value tests structs. Array covariance tests classes and interfaces.
+            if (default(T) is IReplicatedData || Array.Empty<T>() is IReplicatedData[])
+                throw UnsupportedElementType(typeof(T));
+
+            return true;
+        }
     }
 
     private static void RequireType(CrdtTypeWire actual, CrdtTypeWire expected)
@@ -194,19 +194,21 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             throw new SerializationException("CRDT type descriptor does not match its containing type.");
     }
 
-    private CrdtElementWire WriteElement(object? value, CrdtTypeWire type)
+    private CrdtElementWire WriteElement(object? value, CrdtTypeWire type, ElementBuffer buffer)
     {
         if (value is null || type.Kind != CrdtTypeKind.Generated)
             return new CrdtElementWire.Scalar(value);
 
         var serializer = type.Serializer!;
         var runtimeType = value.GetType();
+        if (value is IReplicatedData)
+            throw UnsupportedElementType(runtimeType);
         if (runtimeType == type.DeclaredType && type.Manifest![0] != '\0')
-            return new CrdtElementWire.Inline(serializer, null, value);
+            return buffer.Add(serializer, null, value);
 
         var manifest = _valueManifests.GetOrAdd((serializer, runtimeType), static key =>
         {
-            if (key.Serializer.TryGetTypeManifest(key.Type, out var token) && token.Length > 0)
+            if (key.Serializer.TryMatchTypeManifest(new ExactTypeMatcher(key.Type), out var token) && token.Length > 0)
             {
                 if (token[0] != '\0')
                     return token;
@@ -216,7 +218,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
 
             return null;
         }) ?? throw new SerializationException($"CRDT element [{runtimeType}] is not owned by serializer ID [{serializer.Identifier}].");
-        return new CrdtElementWire.Inline(serializer, manifest, value);
+        return buffer.Add(serializer, manifest, value);
     }
 
     private T ReadElement<T>(CrdtElementWire? payload, CrdtTypeWire type, bool allowNull)
@@ -250,7 +252,10 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         var manifest = count == 2 ? reader.ReadString() : type.Manifest;
         if (count is < 1 or > 2 || manifest is null)
             throw new SerializationException("Invalid inline CRDT element.");
-        return (type.Serializer ?? ElementSerializer(type)).Deserialize(reader.ReadRaw(), manifest);
+        var value = (type.Serializer ?? ElementSerializer(type)).Deserialize(reader.ReadRaw(), manifest);
+        if (value is IReplicatedData)
+            throw UnsupportedElementType(value.GetType());
+        return value;
     }
 
     private (T[] Values, CrdtElementsWire Wire) EncodeElements<T>(IEnumerable<T> source, CrdtTypeWire type, ElementBuffer buffer)
@@ -277,7 +282,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
                 return ((T[])(object)actors.Select(entry => entry.Actor).ToArray(),
                     new(type, [], actors.Select(entry => entry.Path).ToArray()));
             default:
-                var sorted = source.Select(value => (Value: value, Encoded: buffer.Add(WriteElement(value, type)))).ToArray();
+                var sorted = source.Select(value => (Value: value, Encoded: buffer.Add(WriteElement(value, type, buffer)))).ToArray();
                 Array.Sort(sorted, static (left, right) => left.Encoded.Bytes.SequenceCompareTo(right.Encoded.Bytes));
                 for (var index = 1; index < sorted.Length; index++)
                 {
@@ -292,18 +297,47 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         return (ordered, new(type, [], ordered));
     }
 
-    // Canonical ordering for custom elements uses one pooled buffer for the document.
+    // Generated elements and other elements that need canonical ordering share one pooled buffer.
     // Deferred slices refer to offsets, so growing that buffer leaves prior entries valid.
-    internal sealed class ElementBuffer : IDisposable
+    // Reading a slice after its lease ends is undefined.
+    internal sealed class ElementBuffer
     {
+        private const int MaxRetainedCapacity = 16 * 1024;
         private static readonly CrdtElementFormatter Formatter = new();
+        [ThreadStatic] private static ElementBuffer? _cached;
+
         private PooledPayloadWriter? _payload;
         private NestedSetCompression? _nestedSets;
+        private bool _leased;
+        private ulong _leaseVersion;
+
+        private ElementBuffer()
+        {
+        }
+
+        internal static Lease Rent()
+        {
+            // A generated serializer can re-enter DData while this document still owns its slices.
+            var buffer = _cached ?? new ElementBuffer();
+            _cached = null;
+            buffer._leased = true;
+            return new Lease(buffer, ++buffer._leaseVersion);
+        }
+
+        internal readonly struct Lease(ElementBuffer buffer, ulong version) : IDisposable
+        {
+            internal ElementBuffer Buffer => buffer;
+
+            public void Dispose() => buffer?.Dispose(version);
+        }
 
         internal NestedSetCompression NestedSets => _nestedSets ??= new NestedSetCompression();
 
         internal CrdtElementWire.Buffered Add(CrdtElementWire element)
         {
+            if (element is CrdtElementWire.Buffered buffered)
+                return buffered;
+
             var payload = _payload ??= new PooledPayloadWriter();
             var start = payload.WrittenCount;
             var writer = new MessagePackWriter(payload);
@@ -312,10 +346,54 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             return new CrdtElementWire.Buffered(payload, start, payload.WrittenCount - start);
         }
 
-        public void Dispose()
+        internal CrdtElementWire.Buffered Add(SerializerV2 serializer, string? manifest, object value)
         {
+            var payload = _payload ??= new PooledPayloadWriter();
+            var start = payload.WrittenCount;
+            if (manifest is null)
+            {
+                payload.GetSpan(1)[0] = MessagePackCode.MinFixArray | 1;
+                payload.Advance(1);
+            }
+            else
+            {
+                var writer = new MessagePackWriter(payload);
+                writer.WriteArrayHeader(2);
+                writer.Write(manifest);
+                writer.Flush();
+            }
+
+            serializer.Serialize(value, payload);
+            return new CrdtElementWire.Buffered(payload, start, payload.WrittenCount - start);
+        }
+
+        private void Dispose(ulong version)
+        {
+            if (!_leased || version != _leaseVersion)
+                return;
+
+            _leased = false;
             _nestedSets?.Dispose();
-            _payload?.Dispose();
+            _nestedSets = null;
+
+            // A nested document may already have returned a buffer to this thread.
+            if (_cached is not null)
+            {
+                _payload?.Dispose();
+                return;
+            }
+
+            if (_payload is { } payload)
+            {
+                payload.Reset();
+                if (payload.GetSpan().Length > MaxRetainedCapacity)
+                {
+                    payload.Dispose();
+                    _payload = null;
+                }
+            }
+
+            _cached = this;
         }
     }
 
@@ -340,7 +418,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         {
             nameof(WriteGSet) => new CrdtGSetWire(codec.EncodeElements(((GSet<T>)value).Elements, type, buffer!).Wire),
             nameof(WriteORSet) => codec.WriteORSet((ORSet<T>)value, type, buffer!),
-            nameof(WriteRegister) => codec.WriteRegister((LWWRegister<T>)value, type),
+            nameof(WriteRegister) => codec.WriteRegister((LWWRegister<T>)value, type, buffer!),
             nameof(ReadGSet) => codec.ReadGSet<T>((CrdtGSetWire)value, type),
             nameof(ReadORSet) => codec.ReadORSet<T>((CrdtORSetWire)value, type),
             nameof(ReadRegister) => codec.ReadRegister<T>((CrdtRegisterWire)value, type),
@@ -358,7 +436,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         return VisitLeaf(resolved, new SetVisitor(this, resolved, operation, wire));
     }
 
-    private object WriteSetKind(string operation, object value, Type elementType, ElementBuffer? buffer = null)
+    private object WriteSetKind(string operation, object value, Type elementType, ElementBuffer buffer)
     {
         var type = DescribeSet(value, elementType);
         return VisitLeaf(type, new SetVisitor(this, type, operation, value, buffer));
@@ -366,8 +444,8 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
 
     private CrdtGSetWire WriteGSet(IGSet set, ElementBuffer buffer) => (CrdtGSetWire)WriteSetKind(nameof(WriteGSet), set, set.SetType, buffer);
     internal CrdtORSetWire ToORSet(IORSet set, ElementBuffer buffer) => (CrdtORSetWire)WriteSetKind(nameof(WriteORSet), set, set.SetType, buffer);
-    private CrdtRegisterWire ToRegister(ILWWRegister register)
-        => (CrdtRegisterWire)WriteSetKind(nameof(WriteRegister), register, register.RegisterType);
+    private CrdtRegisterWire ToRegister(ILWWRegister register, ElementBuffer buffer)
+        => (CrdtRegisterWire)WriteSetKind(nameof(WriteRegister), register, register.RegisterType, buffer);
 
     private GSet<T> ReadGSet<T>(CrdtGSetWire set, CrdtTypeWire type)
         => new(Values<T>(set.Elements, type, allowNull: true).ToImmutableHashSet());
@@ -395,8 +473,8 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         return new ORSet<T>(elements.ToImmutable(), set.Vector);
     }
 
-    private CrdtRegisterWire WriteRegister<T>(LWWRegister<T> register, CrdtTypeWire type)
-        => new(type, WriteElement(register.Value, type), register.UpdatedBy, register.Timestamp);
+    private CrdtRegisterWire WriteRegister<T>(LWWRegister<T> register, CrdtTypeWire type, ElementBuffer buffer)
+        => new(type, WriteElement(register.Value, type, buffer), register.UpdatedBy, register.Timestamp);
 
     private LWWRegister<T> ReadRegister<T>(CrdtRegisterWire register, CrdtTypeWire type)
     {
