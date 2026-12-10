@@ -17,6 +17,8 @@ using Akka.TestKit.Extensions;
 using FluentAssertions.Extensions;
 using static FluentAssertions.FluentActions;
 
+#nullable enable
+
 namespace Akka.Streams.Tests.Dsl
 {
     public class ValveSpec : Akka.TestKit.Xunit.TestKit
@@ -352,37 +354,27 @@ namespace Akka.Streams.Tests.Dsl
             complete.Should().Be(1);
         }
 
-        [Fact]
-        public async Task Open_Valve_should_be_in_open_state()
+        [Fact(DisplayName = "Should reject control requests after an open Valve completes")]
+        public async Task Should_RejectControlRequests_When_OpenValveCompletes()
         {
-            var t = Source.From(Enumerable.Range(1, 5))
-                .ViaMaterialized(new Valve<int>(), Keep.Right)
+            var ((source, switchTask), probe) = this.SourceProbe<int>()
+                .ViaMaterialized(new Valve<int>(), Keep.Both)
                 .ToMaterialized(this.SinkProbe<int>(), Keep.Both)
                 .Run(Sys.Materializer());
 
-            var switchTask = t.Item1;
-
             var valveSwitch = await switchTask.WaitAsync(3.Seconds());
-            var complete = await valveSwitch.GetMode().WaitAsync(3.Seconds());
-            complete.Should().Be(SwitchMode.Open);
-        }
+            (await valveSwitch.GetMode().WaitAsync(3.Seconds())).Should().Be(SwitchMode.Open);
+            await probe.RequestAsync(1);
+            await source.SendNextAsync(1);
+            await source.SendCompleteAsync();
+            await probe.ExpectNextAsync(1, 3.Seconds());
+            await probe.ExpectCompleteAsync();
 
-        [Fact(DisplayName = "Should_fail_Flip_and_GetMode_When_valve_stage_has_stopped")]
-        public async Task Should_fail_Flip_and_GetMode_When_valve_stage_has_stopped()
-        {
-            var (switchTask, done) = Source.From(Enumerable.Range(1, 3))
-                .ViaMaterialized(new Valve<int>(), Keep.Right)
-                .ToMaterialized(Sink.Ignore<int>(), Keep.Both)
-                .Run(Sys.Materializer());
-
-            var valveSwitch = await switchTask.WaitAsync(3.Seconds());
-            await done.WaitAsync(3.Seconds());
-
-            // the stage is gone: the tasks must fail instead of never completing
-            await Awaiting(() => valveSwitch.Flip(SwitchMode.Close).WaitAsync(3.Seconds()))
-                .Should().ThrowAsync<StreamDetachedException>();
-            await Awaiting(() => valveSwitch.GetMode().WaitAsync(3.Seconds()))
-                .Should().ThrowAsync<StreamDetachedException>();
+            await Task.WhenAll(
+                Awaiting(() => valveSwitch.Flip(SwitchMode.Close).WaitAsync(3.Seconds()))
+                    .Should().ThrowAsync<StreamDetachedException>(),
+                Awaiting(() => valveSwitch.GetMode().WaitAsync(3.Seconds()))
+                    .Should().ThrowAsync<StreamDetachedException>());
         }
     }
 }

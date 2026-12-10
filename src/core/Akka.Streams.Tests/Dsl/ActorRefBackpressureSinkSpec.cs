@@ -16,6 +16,8 @@ using Akka.TestKit;
 using FluentAssertions;
 using Xunit;
 
+#nullable enable
+
 namespace Akka.Streams.Tests.Dsl
 {
     public class ActorRefBackpressureSinkSpec : AkkaSpec
@@ -229,26 +231,10 @@ namespace Akka.Streams.Tests.Dsl
             Source.Single(1).Invoking(s => s.RunWith(badSink, Materializer)).Should().Throw<ArgumentException>();
         }
 
-        [Fact]
-        public void ActorBackpressurSink_should_signal_failure_on_abrupt_termination()
-        {
-            var materializer = ActorMaterializer.Create(Sys);
-            var probe = CreateTestProbe();
-            var sink = Sink.ActorRefWithAck<string>(probe.Ref, InitMessage, AckMessage, CompleteMessage)
-                .WithAttributes(Attributes.CreateInputBuffer(1, 1));
-
-            Source.Maybe<string>().To(sink).Run(materializer);
-
-            probe.ExpectMsg(InitMessage);
-            materializer.Shutdown();
-            probe.ExpectMsg<Status.Failure>();
-        }
-
         [Fact(DisplayName = "Should_send_failure_to_target_actor_When_stage_is_terminated_abruptly_without_upstream_failure")]
         public async Task Should_send_failure_to_target_actor_When_stage_is_terminated_abruptly_without_upstream_failure()
         {
-            // a dedicated (non-default) materializer, so that only this stream is shut down
-            var materializer = ActorMaterializer.Create(Sys, ActorMaterializerSettings.Create(Sys));
+            using var materializer = ActorMaterializer.Create(Sys);
             var probe = CreateTestProbe();
             var sink = Sink.ActorRefWithAck<string>(probe.Ref, InitMessage, AckMessage, CompleteMessage)
                 .WithAttributes(Attributes.CreateInputBuffer(1, 1));
@@ -258,8 +244,10 @@ namespace Akka.Streams.Tests.Dsl
             Source.Never<string>().To(sink).Run(materializer);
 
             await probe.ExpectMsgAsync(InitMessage, TimeSpan.FromSeconds(3));
+            var stage = probe.Sender;
             materializer.Shutdown();
             var failure = await probe.ExpectMsgAsync<Status.Failure>(TimeSpan.FromSeconds(3));
+            probe.Sender.Should().Be(stage);
             failure.Cause.Should().BeOfType<AbruptStageTerminationException>();
         }
     }

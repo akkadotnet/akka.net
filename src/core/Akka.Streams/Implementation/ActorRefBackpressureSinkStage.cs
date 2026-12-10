@@ -11,6 +11,8 @@ using Akka.Actor;
 using Akka.Streams.Implementation.Stages;
 using Akka.Streams.Stage;
 
+#nullable enable
+
 namespace Akka.Streams.Implementation
 {
     /// <summary>
@@ -128,9 +130,8 @@ namespace Akka.Streams.Implementation
 
             public override void PostStop()
             {
-                // the target actor must learn that no further elements (and no completion) will arrive
                 if (!_completionSignalled)
-                    _stage._actorRef.Tell(_stage._onFailureMessage(new AbruptStageTerminationException(this)), ActorRefs.NoSender);
+                    _stage._actorRef.Tell(_stage._onFailureMessage(new AbruptStageTerminationException(this)), Self);
             }
 
             public override string ToString() => "ActorRefBackpressureSink";
@@ -153,7 +154,7 @@ namespace Akka.Streams.Implementation
         /// <param name="onInitMessage">The message sent to the actor when the stage starts.</param>
         /// <param name="ackMessage">The message type that acknowledges one sent element.</param>
         /// <param name="onCompleteMessage">The message sent after upstream completes and all buffered elements have been sent.</param>
-        /// <param name="onFailureMessage">Creates the message used when upstream fails or the stage stops abruptly; abrupt termination of the stage sends it as well.</param>
+        /// <param name="onFailureMessage">Creates the message sent to the target when upstream fails or the stage stops abruptly.</param>
         public ActorRefBackpressureSinkStage(IActorRef actorRef, object onInitMessage, object ackMessage,
             object onCompleteMessage, Func<Exception, object> onFailureMessage)
         {
