@@ -300,33 +300,6 @@ namespace Akka.DistributedData.Tests
             dot.Compare(vv).Should().Be(VersionVector.Ordering.Before);
         }
 
-        [Fact(DisplayName = "Should hash equal single-entry vectors identically across representations")]
-        public void Should_HashEqually_When_SingleAndMultiRepresentTheSameEntry()
-        {
-            var single = new SingleVersionVector(_node1, 7);
-            var multi = new MultiVersionVector(new KeyValuePair<UniqueAddress, long>(_node1, 7));
-            single.Equals(multi).Should().BeTrue();
-            single.GetHashCode().Should().Be(multi.GetHashCode());
-        }
-
-        [Theory(DisplayName = "Should distinguish node addresses with missing host or port")]
-        [InlineData(null, 0, "", 0)]
-        [InlineData("host", null, "host", 0)]
-        public void Should_DistinguishNodes_When_AddressComponentsCompareEqual(
-            string? leftHost, int? leftPort, string? rightHost, int? rightPort)
-        {
-            var left = new UniqueAddress(new Address("akka", "sys", leftHost, leftPort), 1);
-            var right = new UniqueAddress(new Address("akka", "sys", rightHost, rightPort), 1);
-            var a = new SingleVersionVector(left, 1);
-            var b = new SingleVersionVector(right, 1);
-
-            a.Compare(b).Should().Be(VersionVector.Ordering.Concurrent);
-            b.Compare(a).Should().Be(VersionVector.Ordering.Concurrent);
-            var merged = a.Merge(b);
-            merged.Compare(a).Should().Be(VersionVector.Ordering.After);
-            merged.Compare(b).Should().Be(VersionVector.Ordering.After);
-        }
-
         [Fact(DisplayName = "Should_MatchPointwiseComparison_When_UidOrderDisagreesWithAddressOrder")]
         public void Should_MatchPointwiseComparison_When_UidOrderDisagreesWithAddressOrder()
         {

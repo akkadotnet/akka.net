@@ -421,7 +421,8 @@ namespace Akka.DistributedData.Internal
         /// <param name="owner">Address whose state will absorb the removed node state.</param>
         /// <returns>A new envelope with initialized pruning state for the removed node.</returns>
         internal DataEnvelope InitRemovedNodePruning(UniqueAddress removed, UniqueAddress owner) =>
-            WithPruning(Pruning.SetItem(removed, new PruningInitialized(owner, ImmutableHashSet<Address>.Empty)));
+            new(Data, Pruning.SetItem(removed, new PruningInitialized(owner, ImmutableHashSet<Address>.Empty)),
+                CleanedDeltaVersions(removed));
         /// <summary>
         /// Applies pruning for a removed node when its pruning state is initialized.
         /// </summary>

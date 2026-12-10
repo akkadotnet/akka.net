@@ -5,6 +5,8 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
 using System.Collections.Immutable;
 using Akka.Actor;
@@ -29,11 +31,13 @@ namespace Akka.DistributedData.Tests
         public void DataEnvelope_must_handle_pruning_transitions()
         {
             var g1 = GCounter.Empty.Increment(node1, 1);
-            var d1 = new DataEnvelope(g1);
+            var deltaVersions = VersionVector.Create(node2, 7);
+            var d1 = new DataEnvelope(g1, deltaVersions: deltaVersions.Merge(VersionVector.Create(node1, 5)));
 
             var d2 = d1.InitRemovedNodePruning(node1, node2);
             d2.Pruning[node1].Should().BeOfType<PruningInitialized>();
             ((PruningInitialized)d2.Pruning[node1]).Owner.Should().Be(node2);
+            d2.DeltaVersions.Should().Be(deltaVersions);
 
             // bug check for https://github.com/akkadotnet/akka.net/issues/4200
             var merged = d1.Merge(d2);
@@ -64,6 +68,11 @@ namespace Akka.DistributedData.Tests
             ((GCounter)d3.Data).Value.Should().Be(3);
             ((GCounter)d3.Data).ModifiedByNodes.Should().BeEquivalentTo(node1, node2);
             var d4 = d3.InitRemovedNodePruning(node1, node2);
+            var deltaVersions = VersionVector.Create(node2, 7);
+            var seen = d4.WithDeltaVersions(deltaVersions).AddSeen(node3.Address);
+            ((PruningInitialized)seen.Pruning[node1]).Seen.Should().BeEquivalentTo(node3.Address);
+            seen.DeltaVersions.Should().Be(deltaVersions);
+
             var d5 = d4.Prune(node1, new PruningPerformed(obsoleteTimeInFuture));
             ((GCounter)d5.Data).ModifiedByNodes.Should().BeEquivalentTo(node2);
 
@@ -125,25 +134,6 @@ namespace Akka.DistributedData.Tests
                 ImmutableDictionary<UniqueAddress, IPruningState>.Empty.Add(node2, new PruningPerformed(obsoleteTime)));
             d3.Should().Be(d3b);
             d3.GetHashCode().Should().Be(d3b.GetHashCode());
-        }
-
-        [Fact(DisplayName = "Should_KeepDeltaVersions_When_PruningIsInitializedOrSeen")]
-        public void Should_KeepDeltaVersions_When_PruningIsInitializedOrSeen()
-        {
-            // DeltaVersions is the per-sender sequence number the Replicator checks before applying a
-            // causal delta. Losing it makes the next delta look like it skipped some, so it is rejected
-            // until full state gossip catches up.
-            var removed = new UniqueAddress(new Address("akka.tcp", "Sys", "localhost", 2555), 9);
-            var deltaVersions = VersionVector.Create(node2, 7);
-            var envelope = new DataEnvelope(GCounter.Empty.Increment(removed, 1), deltaVersions: deltaVersions);
-
-            var initialized = envelope.InitRemovedNodePruning(removed, node3);
-            initialized.Pruning[removed].Should().BeOfType<PruningInitialized>();
-            initialized.DeltaVersions.Should().Be(deltaVersions);
-
-            var seen = initialized.AddSeen(node4.Address);
-            ((PruningInitialized)seen.Pruning[removed]).Seen.Should().BeEquivalentTo(node4.Address);
-            seen.DeltaVersions.Should().Be(deltaVersions);
         }
     }
 }
