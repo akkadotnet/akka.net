@@ -452,43 +452,38 @@ namespace Akka.Actor
         }
 
         /// <summary>
-        /// Returns false if this actor has already been stopped (its watchers have been cleared), in which case
-        /// the caller must notify the watcher itself. Adding a watcher that is already present is a no-op.
+        /// Returns false if the <see cref="_promise"/> is already completed.
         /// </summary>
         private bool AddWatcher(IActorRef watcher)
         {
-            while (true)
+            if (WatchedBy.Contains(watcher))
             {
-                var watchedBy = WatchedBy;
-                if (watchedBy == null)
-                    return false;
-                if (UpdateWatchedBy(watchedBy, watchedBy.Add(watcher)))
-                    return true;
+                return false;
             }
+            return UpdateWatchedBy(WatchedBy, WatchedBy.Add(watcher)) || AddWatcher(watcher);
         }
 
         private void RemoveWatcher(IActorRef watcher)
         {
             while (true)
             {
-                var watchedBy = WatchedBy;
-                if (watchedBy == null || UpdateWatchedBy(watchedBy, watchedBy.Remove(watcher)))
+                if (!WatchedBy.Contains(watcher))
+                {
                     return;
+                }
+
+                if (!UpdateWatchedBy(WatchedBy, WatchedBy.Remove(watcher))) continue;
+                break;
             }
         }
 
-        /// <summary>
-        /// Atomically marks this actor as no longer watchable and returns the watchers registered so far.
-        /// </summary>
         private ImmutableHashSet<IActorRef> ClearWatchers()
         {
             while (true)
             {
-                var watchedBy = WatchedBy;
-                if (watchedBy == null)
-                    return ImmutableHashSet<IActorRef>.Empty;
-                if (UpdateWatchedBy(watchedBy, null))
-                    return watchedBy;
+                if (WatchedBy == null || WatchedBy.IsEmpty) return ImmutableHashSet<IActorRef>.Empty;
+                if (!UpdateWatchedBy(WatchedBy, null)) continue;
+                return WatchedBy;
             }
         }
 
@@ -590,19 +585,25 @@ namespace Akka.Actor
                 case DeathWatchNotification dw:
                     Tell(new Terminated(dw.Actor, dw.ExistenceConfirmed, dw.AddressTerminated), this);
                     break;
-                case Watch watch when Equals(watch.Watchee, this) && !Equals(watch.Watcher, this):
-                    if (!AddWatcher(watch.Watcher))
-                    {
-                        // already stopped: tell the watcher right away
-                        // ➡➡➡ NEVER SEND THE SAME SYSTEM MESSAGE OBJECT TO TWO ACTORS ⬅⬅⬅
-                        watch.Watcher.SendSystemMessage(new DeathWatchNotification(watch.Watchee, existenceConfirmed: true,
-                            addressTerminated: false));
-                    }
-                    break;
                 case Watch watch:
-                    //TODO: find a way to get access to logger?
-                    Console.WriteLine("BUG: illegal Watch({0},{1}) for {2}", watch.Watchee, watch.Watcher, this);
+                {
+                    if (Equals(watch.Watchee, this))
+                    {
+                        if (!AddWatcher(watch.Watcher))
+                        {
+                            // ➡➡➡ NEVER SEND THE SAME SYSTEM MESSAGE OBJECT TO TWO ACTORS ⬅⬅⬅
+                            watch.Watcher.SendSystemMessage(new DeathWatchNotification(watch.Watchee, existenceConfirmed: true,
+                                addressTerminated: false));
+                        }
+                        else
+                        {
+                            //TODO: find a way to get access to logger?
+                            Console.WriteLine("BUG: illegal Watch({0},{1}) for {2}", watch.Watchee, watch.Watcher, this);
+                        }
+                    }
+
                     break;
+                }
                 case Unwatch unwatch when Equals(unwatch.Watchee, this) && !Equals(unwatch.Watcher, this):
                     RemoveWatcher(unwatch.Watcher);
                     break;
@@ -660,12 +661,15 @@ namespace Akka.Actor
         private void StopEnsureCompleted()
         {
             _promise.TrySetResult(ActorStopResult);
-            foreach (var watcher in ClearWatchers())
+            var watchers = ClearWatchers();
+            if (watchers.Any())
             {
-                // ➡➡➡ NEVER SEND THE SAME SYSTEM MESSAGE OBJECT TO TWO ACTORS ⬅⬅⬅
-                watcher.AsInstanceOf<IInternalActorRef>()
-                    .SendSystemMessage(new DeathWatchNotification(this, existenceConfirmed: true,
-                        addressTerminated: false));
+                foreach (var watcher in watchers)
+                {
+                    watcher.AsInstanceOf<IInternalActorRef>()
+                        .SendSystemMessage(new DeathWatchNotification(watcher, existenceConfirmed: true,
+                            addressTerminated: false));
+                }
             }
         }
     }

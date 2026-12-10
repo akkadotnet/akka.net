@@ -7,7 +7,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
@@ -43,10 +42,7 @@ namespace Akka.Event
         private static readonly LogLevel[] AllLogLevels = Enum.GetValues(typeof(LogLevel)).Cast<LogLevel>().ToArray();
 
         private static int _loggerId;
-        // copy-on-write: added from logger-initialization continuations, which run on whichever thread
-        // completes each logger's Ask (so concurrently with 2+ loggers), while SetLogLevel and
-        // StopDefaultLoggers iterate it from other threads
-        private ImmutableList<IActorRef> _loggers = ImmutableList<IActorRef>.Empty;
+        private readonly List<IActorRef> _loggers = new();
         
         // Async load support
         private readonly CancellationTokenSource _shutdownCts = new();
@@ -224,7 +220,7 @@ namespace Akka.Event
         internal void StopDefaultLoggers(ActorSystem system)
         {
             var level = LogLevel; // volatile access before reading loggers
-            if (!Volatile.Read(ref _loggers).Any(c => c is MinimalLogger))
+            if (!_loggers.Any(c => c is MinimalLogger))
             {
                 SetUpStdoutLogger(system.Settings);
                 Publish(new Debug(SimpleName(this), GetType(), $"Shutting down: {Logging.SimpleName(system.Settings.StdoutLogger)} started"));
@@ -235,7 +231,7 @@ namespace Akka.Event
             _shutdownCts.Dispose();
             
             // Stop all currently running loggers
-            foreach (var logger in Volatile.Read(ref _loggers))
+            foreach (var logger in _loggers)
             {
                 RemoveLogger(logger);
             }
@@ -373,7 +369,7 @@ namespace Akka.Event
                     }
 
                     // Logger initialized successfully
-                    ImmutableInterlocked.Update(ref _loggers, (loggers, l) => loggers.Add(l), logger);
+                    _loggers.Add(logger);
                     SubscribeLogLevelAndAbove(LogLevel, logger);
                     Publish(new Debug(loggingBusName, GetType(), $"Logger {fullLoggerName} started"));
                 }, TaskContinuationOptions.ExecuteSynchronously);
@@ -413,7 +409,7 @@ namespace Akka.Event
         {
             LogLevel = logLevel;
 
-            foreach (var logger in Volatile.Read(ref _loggers))
+            foreach (var logger in _loggers)
             {
                 //subscribe to given log level and above
                 SubscribeLogLevelAndAbove(LogLevel, logger);
