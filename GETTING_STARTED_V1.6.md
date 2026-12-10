@@ -30,11 +30,8 @@ you need a reproducible build.
   for MessagePack-backed serializers: a compile-time schema, no reflection, AOT-safe
   registration. See
   [Source-generated serializer](#source-generated-serializer-akkaserializationv2) below.
-* **Native AOT support, in progress.** A local `ActorSystem` and a basic Akka.Hosting app
-  publish and run clean under Native AOT in CI. Classic remoting does not work under AOT at
-  all; Artery is the target transport for Remote under AOT, but only a manual probe has tried
-  it so far. Akka.Persistence runs under AOT through the Akka.Persistence.Hosting builders; Akka.Cluster
-  and cluster tools aren't supported under AOT yet. See
+* **Native AOT support, in progress.** CI covers local actor systems, Akka.Hosting, persistence,
+  and a two-node cluster over experimental Artery TCP. See
   [Native AOT and trimming](#native-aot-and-trimming) below.
 
 Every breaking change in this cycle is tracked in
@@ -102,17 +99,15 @@ sharding, see the larger samples under `src/examples/Hosting/` in this repo.
 
 ## Native AOT and Trimming
 
-CI publishes two canary apps on every PR, with `PublishAot=true`, and fails the build on any
-new trimming/AOT warning: `src/aot/Akka.AOT.App` (a plain `ActorSystem`) and
-`src/aot/Akka.Hosting.AOT.App` (an Akka.Hosting app). Both run clean today.
+CI publishes and runs four Native AOT canaries under `src/aot/` and checks for new warnings
+against their baselines. They cover Core, Hosting, Persistence, and Persistence.Embedded.
+The Hosting canary starts two Cluster nodes over [experimental Artery TCP](#enabling-artery),
+checks mixed legacy and V2 cluster messaging, and tests remote DeathWatch.
 
-Everything beyond that is unverified by CI. Classic DotNetty remoting does not work under
-Native AOT - it loads its transport by type name, and that lookup fails at startup.
-[Artery](#enabling-artery) is the target transport for Remote under AOT; a manual probe has
-round-tripped a remote `Ask` over Artery under AOT, but no CI canary covers it yet. Treat
-Akka.Cluster and cluster tools (ClusterClient, PubSub, Singleton) as
-unsupported under AOT for now - several of their own settings (the downing provider, the DData
-durable store) still resolve a type by name, unguarded, regardless of the switch below.
+Classic DotNetty remoting still loads transport and adapter types from HOCON. The cluster tools
+have separate limitations, including the DData durable store and custom sharding state stores.
+The [Native AOT support guide](docs/articles/deployment/native-aot.md) lists the scope of the
+distributed coverage and the configuration paths that still require dynamic loading.
 
 Akka.Persistence works under AOT when you configure it through the Akka.Persistence.Hosting
 builders (`WithJournal`, `WithSnapshot`, `WithInMemoryJournal` and the others): they hand core the
@@ -171,17 +166,15 @@ Put every serializer into that one `SerializationSetup` call. `ActorSystemSetup`
 one setup per type, so a second `.And(SerializationSetup.Create(...))` replaces the first
 instead of adding to it.
 
-Two more things this doesn't cover: stream refs need the switch left **on**
-([#8667](https://github.com/akkadotnet/akka.net/issues/8667)), and a serializer that writes a
-manifest has to map it back to a type itself - override `FromBinary(byte[], string)`, or
-derive from `SerializerWithStringManifest`, instead of relying on `Type.GetType` from the
-manifest string.
+Stream refs can travel in typed fields of source-generated messages with the switch off.
+Bare stream refs still require dynamic loading to reconstruct the element type.
+A legacy serializer that writes a manifest can handle it without dynamic loading by overriding
+`FromBinary(byte[], string)` or deriving from `SerializerWithStringManifest`.
 
-The default JSON serializer, Newtonsoft.Json, is reflection-based and gets trimmed away when
-the switch is off. Use the
+When the switch is off, use the
 [source-generated serializer](#source-generated-serializer-akkaserializationv2) for your own
-message types instead - it's designed for AOT (no reflection, an AOT-safe `CreateSetup()`),
-though no CI canary exercises it under Native AOT yet either.
+messages. The Hosting canary exercises this registration path. The reflection-based default
+JSON serializer is omitted.
 
 To opt back into reflection-based loading (and bring back its `IL2026`/`IL3050` warnings):
 

@@ -130,6 +130,7 @@ try
     // Akka.Streams graphs that cross island boundaries (#8731) - see StreamsScenarios.cs.
     await StreamsScenarios.RunAsync(system);
     await BuiltInCodecScenarios.RunAsync();
+    await ArteryScenarios.RunAsync();
 
     system.Log.Info(RoundTripMarker);
 
