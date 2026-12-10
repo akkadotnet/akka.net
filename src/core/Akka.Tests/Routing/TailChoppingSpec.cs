@@ -37,19 +37,63 @@ namespace Akka.Tests.Routing
         }
 
         [Fact]
-        public async Task Tail_chopping_group_router_must_try_another_routee_before_the_first_replies()
+        public async Task Tail_chopping_router_must_try_one_other_routee_after_inactivity()
         {
-            var first = CreateTestProbe();
-            var second = CreateTestProbe();
+            var scheduler = new TestScheduler(Sys.Settings.Config, Sys.Log);
+            var attempts = CreateTestProbe();
             var sender = CreateTestProbe();
-            var router = CreateGroup(first, second, 5.Seconds());
+            var interval = 100.Milliseconds();
+            var quietPeriod = 50.Milliseconds();
 
-            sender.Send(router, "request");
-            await first.ExpectMsgAsync("request");
-            await second.ExpectMsgAsync("request");
-            second.Reply("ack");
+            TestProbe CreateRoutee()
+            {
+                var routee = CreateTestProbe();
+                routee.SetAutoPilot(new DelegateAutoPilot((_, _) =>
+                {
+                    attempts.Ref.Tell(routee);
+                    return AutoPilot.KeepRunning;
+                }));
+                return routee;
+            }
+
+            var first = CreateRoutee();
+            var second = CreateRoutee();
+            var router = new Router(new TailChopping(scheduler, 5.Seconds(), interval),
+                Routee.FromActorRef(first.Ref), Routee.FromActorRef(second.Ref));
+
+            router.Route("request", sender.Ref);
+            scheduler.Advance(TimeSpan.Zero);
+            var initial = await attempts.ExpectMsgAsync<TestProbe>();
+            await initial.ExpectMsgAsync("request");
+            scheduler.Advance(interval - TimeSpan.FromTicks(1));
+            await attempts.ExpectNoMsgAsync(quietPeriod);
+
+            scheduler.Advance(TimeSpan.FromTicks(1));
+            var hedged = await attempts.ExpectMsgAsync<TestProbe>();
+            Assert.NotSame(initial, hedged);
+            await hedged.ExpectMsgAsync("request");
+            hedged.Reply("ack");
 
             await sender.ExpectMsgAsync("ack");
+            await attempts.ExpectNoMsgAsync(quietPeriod);
+        }
+
+        [Fact]
+        public async Task Tail_chopping_group_router_must_use_the_fast_routees_reply()
+        {
+            var slow = CreateTestProbe();
+            var fast = CreateTestProbe();
+            var sender = CreateTestProbe();
+            var router = CreateGroup(slow, fast, 5.Seconds());
+
+            sender.Send(router, "request");
+            await slow.ExpectMsgAsync("request");
+            await fast.ExpectMsgAsync("request");
+            fast.Reply("fast");
+
+            await sender.ExpectMsgAsync("fast");
+            slow.Reply("slow");
+            await sender.ExpectNoMsgAsync(50.Milliseconds());
         }
 
         [Fact]
@@ -66,6 +110,8 @@ namespace Akka.Tests.Routing
 
             var failure = await sender.ExpectMsgAsync<Status.Failure>();
             Assert.IsType<AskTimeoutException>(failure.Cause);
+            await first.ExpectNoMsgAsync(50.Milliseconds());
+            await second.ExpectNoMsgAsync(50.Milliseconds());
         }
 
         private IActorRef CreateGroup(TestProbe first, TestProbe second, TimeSpan within) =>
