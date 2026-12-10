@@ -294,25 +294,36 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
 
     // Generated elements and other elements that need canonical ordering share one pooled buffer.
     // Deferred slices refer to offsets, so growing that buffer leaves prior entries valid.
-    internal sealed class ElementBuffer : IDisposable
+    // Reading a slice after its lease ends is undefined.
+    internal sealed class ElementBuffer
     {
-        private const int MaxRetainedCapacity = 64 * 1024;
+        private const int MaxRetainedCapacity = 16 * 1024;
         private static readonly CrdtElementFormatter Formatter = new();
         [ThreadStatic] private static ElementBuffer? _cached;
 
         private PooledPayloadWriter? _payload;
         private NestedSetCompression? _nestedSets;
+        private bool _leased;
+        private ulong _leaseVersion;
 
         private ElementBuffer()
         {
         }
 
-        internal static ElementBuffer Rent()
+        internal static Lease Rent()
         {
             // A generated serializer can re-enter DData while this document still owns its slices.
             var buffer = _cached ?? new ElementBuffer();
             _cached = null;
-            return buffer;
+            buffer._leased = true;
+            return new Lease(buffer, ++buffer._leaseVersion);
+        }
+
+        internal readonly struct Lease(ElementBuffer buffer, ulong version) : IDisposable
+        {
+            internal ElementBuffer Buffer => buffer;
+
+            public void Dispose() => buffer?.Dispose(version);
         }
 
         internal NestedSetCompression NestedSets => _nestedSets ??= new NestedSetCompression();
@@ -358,8 +369,12 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             return new CrdtElementWire.Buffered(payload, start, end - start);
         }
 
-        public void Dispose()
+        private void Dispose(ulong version)
         {
+            if (!_leased || version != _leaseVersion)
+                return;
+
+            _leased = false;
             _nestedSets?.Dispose();
             _nestedSets = null;
 

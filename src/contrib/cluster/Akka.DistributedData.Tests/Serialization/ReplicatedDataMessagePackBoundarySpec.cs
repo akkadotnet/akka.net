@@ -21,6 +21,7 @@ using Akka.DistributedData.Internal;
 using Akka.DistributedData.Serialization;
 using Akka.DistributedData.TestMessages;
 using Akka.Serialization;
+using Akka.Serialization.V2;
 using Akka.TestKit;
 using Akka.Util;
 using MessagePack;
@@ -166,22 +167,45 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
     {
         var order = new Order(42);
         var serializer = Assert.IsAssignableFrom<SerializerV2>(Sys.Serialization.FindSerializerFor(order));
-        using var outer = ReplicatedDataMessagePackSerializer.ElementBuffer.Rent();
+        using var outerLease = ReplicatedDataMessagePackSerializer.ElementBuffer.Rent();
+        var outer = outerLease.Buffer;
         var outerElement = outer.Add(serializer, null, order);
         var expected = outerElement.Bytes.ToArray();
 
-        var nested = ReplicatedDataMessagePackSerializer.ElementBuffer.Rent();
-        using (nested)
+        var nestedLease = ReplicatedDataMessagePackSerializer.ElementBuffer.Rent();
+        var nested = nestedLease.Buffer;
+        using (nestedLease)
         {
             Assert.NotSame(outer, nested);
             nested.Add(serializer, null, new Order(43));
         }
+        nestedLease.Dispose();
 
-        using var reused = ReplicatedDataMessagePackSerializer.ElementBuffer.Rent();
+        using var reusedLease = ReplicatedDataMessagePackSerializer.ElementBuffer.Rent();
+        var reused = reusedLease.Buffer;
         Assert.Same(nested, reused);
         var reusedElement = reused.Add(serializer, "order-v1", new Order(44));
         Assert.Equal(0, reusedElement.Offset);
+        nestedLease.Dispose();
+        Assert.Equal((byte)(MessagePackCode.MinFixArray | 2), reusedElement.Bytes[0]);
         Assert.Equal(expected, outerElement.Bytes.ToArray());
+    }
+
+    [Fact(DisplayName = "Should_RejectGeneratedElement_When_SerializerReportsWrongByteCount")]
+    public void Should_RejectGeneratedElement_When_SerializerReportsWrongByteCount()
+    {
+        var system = (ExtendedActorSystem)Sys;
+        var elementSerializer = new WrongByteCountSerializer(system);
+        system.Serialization.AddSerializer("wrong-byte-count", elementSerializer);
+        system.Serialization.AddSerializationMap(typeof(WrongByteCountElement), elementSerializer);
+        var register = new LWWRegister<WrongByteCountElement>(
+            Cluster.Cluster.Get(Sys).SelfUniqueAddress, new WrongByteCountElement(), 17);
+        var serializer = new ReplicatedDataMessagePackSerializer(system);
+        var writer = new ArrayBufferWriter<byte>();
+
+        var error = Assert.Throws<SerializationException>(() => serializer.Serialize(register, writer));
+        Assert.Equal($"Serializer [{elementSerializer.GetType()}] reported [2] bytes but wrote [1] bytes.", error.Message);
+        Assert.Equal(0, writer.WrittenCount);
     }
 
     [Theory(DisplayName = "Should_SelectAnUnambiguousOwner_When_ResolvingDeclaredMapElements")]
@@ -677,5 +701,40 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
         public UnregisteredCount Merge(UnregisteredCount other) => new(Math.Max(Count, other.Count));
 
         IReplicatedData IReplicatedData.Merge(IReplicatedData other) => Merge((UnregisteredCount)other);
+    }
+
+    private sealed record WrongByteCountElement;
+
+    private sealed class WrongByteCountSerializer(ExtendedActorSystem system) : AkkaSerializer(system)
+    {
+        private const string ElementManifest = "wrong-byte-count-v1";
+
+        public override int Identifier => 783;
+
+        public override string Manifest(object obj) => ElementManifest;
+
+        public override bool TryGetTypeManifest(Type type, out string manifest)
+        {
+            var matches = type == typeof(WrongByteCountElement);
+            manifest = matches ? ElementManifest : string.Empty;
+            return matches;
+        }
+
+        public override bool TryVisitType<TResult>(string manifest, ITypeVisitor<TResult> visitor, out TResult result)
+        {
+            var matches = manifest == ElementManifest;
+            result = matches ? visitor.Visit<WrongByteCountElement>() : default!;
+            return matches;
+        }
+
+        public override int Serialize(object obj, IBufferWriter<byte> writer)
+        {
+            writer.GetSpan(1)[0] = MessagePackCode.Nil;
+            writer.Advance(1);
+            return 2;
+        }
+
+        public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
+            => throw new NotSupportedException();
     }
 }
