@@ -218,7 +218,7 @@ internal abstract record CrdtElementWire
         : CrdtElementWire;
     internal sealed record Buffered(PooledPayloadWriter Buffer, int Offset, int Length) : CrdtElementWire
     {
-        internal ReadOnlySpan<byte> Bytes => Buffer.WrittenMemory.Span.Slice(Offset, Length);
+        internal ReadOnlySpan<byte> Bytes => Buffer.WrittenSpan.Slice(Offset, Length);
     }
 }
 

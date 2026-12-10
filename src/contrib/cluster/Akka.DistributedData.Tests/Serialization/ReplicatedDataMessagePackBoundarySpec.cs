@@ -161,6 +161,29 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
         }
     }
 
+    [Fact(DisplayName = "Should_PreserveOuterElementSlices_When_AThreadRentsAnotherBuffer")]
+    public void Should_PreserveOuterElementSlices_When_AThreadRentsAnotherBuffer()
+    {
+        var order = new Order(42);
+        var serializer = Assert.IsAssignableFrom<SerializerV2>(Sys.Serialization.FindSerializerFor(order));
+        using var outer = ReplicatedDataMessagePackSerializer.ElementBuffer.Rent();
+        var outerElement = outer.Add(serializer, null, order);
+        var expected = outerElement.Bytes.ToArray();
+
+        var nested = ReplicatedDataMessagePackSerializer.ElementBuffer.Rent();
+        using (nested)
+        {
+            Assert.NotSame(outer, nested);
+            nested.Add(serializer, null, new Order(43));
+        }
+
+        using var reused = ReplicatedDataMessagePackSerializer.ElementBuffer.Rent();
+        Assert.Same(nested, reused);
+        var reusedElement = reused.Add(serializer, "order-v1", new Order(44));
+        Assert.Equal(0, reusedElement.Offset);
+        Assert.Equal(expected, outerElement.Bytes.ToArray());
+    }
+
     [Theory(DisplayName = "Should_SelectAnUnambiguousOwner_When_ResolvingDeclaredMapElements")]
     [InlineData(false, false, OrdersSerializer.Id)]
     [InlineData(true, true, AlternateOrdersSerializer.Id)]

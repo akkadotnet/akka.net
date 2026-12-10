@@ -296,9 +296,24 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
     // Deferred slices refer to offsets, so growing that buffer leaves prior entries valid.
     internal sealed class ElementBuffer : IDisposable
     {
+        private const int MaxRetainedCapacity = 64 * 1024;
         private static readonly CrdtElementFormatter Formatter = new();
+        [ThreadStatic] private static ElementBuffer? _cached;
+
         private PooledPayloadWriter? _payload;
         private NestedSetCompression? _nestedSets;
+
+        private ElementBuffer()
+        {
+        }
+
+        internal static ElementBuffer Rent()
+        {
+            // A generated serializer can re-enter DData while this document still owns its slices.
+            var buffer = _cached ?? new ElementBuffer();
+            _cached = null;
+            return buffer;
+        }
 
         internal NestedSetCompression NestedSets => _nestedSets ??= new NestedSetCompression();
 
@@ -319,25 +334,53 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         {
             var payload = _payload ??= new PooledPayloadWriter();
             var start = payload.WrittenCount;
-            var writer = new MessagePackWriter(payload);
-            writer.WriteArrayHeader(manifest is null ? 1 : 2);
-            if (manifest is not null)
+            int payloadStart;
+            if (manifest is null)
+            {
+                payload.GetSpan(1)[0] = MessagePackCode.MinFixArray | 1;
+                payload.Advance(1);
+                payloadStart = start + 1;
+            }
+            else
+            {
+                var writer = new MessagePackWriter(payload);
+                writer.WriteArrayHeader(2);
                 writer.Write(manifest);
-            writer.Flush();
+                writer.Flush();
+                payloadStart = payload.WrittenCount;
+            }
 
-            var payloadStart = payload.WrittenCount;
             var reported = serializer.Serialize(value, payload);
-            var written = payload.WrittenCount - payloadStart;
-            if (reported != written)
-                throw new SerializationException($"Serializer [{serializer.GetType()}] reported [{reported}] bytes but wrote [{written}] bytes.");
+            var end = payload.WrittenCount;
+            if (reported != end - payloadStart)
+                throw new SerializationException($"Serializer [{serializer.GetType()}] reported [{reported}] bytes but wrote [{end - payloadStart}] bytes.");
 
-            return new CrdtElementWire.Buffered(payload, start, payload.WrittenCount - start);
+            return new CrdtElementWire.Buffered(payload, start, end - start);
         }
 
         public void Dispose()
         {
             _nestedSets?.Dispose();
-            _payload?.Dispose();
+            _nestedSets = null;
+
+            // A nested document may already have returned a buffer to this thread.
+            if (_cached is not null)
+            {
+                _payload?.Dispose();
+                return;
+            }
+
+            if (_payload is { } payload)
+            {
+                payload.Reset();
+                if (payload.GetSpan().Length > MaxRetainedCapacity)
+                {
+                    payload.Dispose();
+                    _payload = null;
+                }
+            }
+
+            _cached = this;
         }
     }
 

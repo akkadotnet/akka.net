@@ -34,7 +34,7 @@ internal sealed class GossipEntriesFormatter(ExtendedActorSystem system) : IAkka
 
     public void Write(ref MessagePackWriter writer, GossipEntries value)
     {
-        using var elements = new ReplicatedDataMessagePackSerializer.ElementBuffer();
+        using var elements = ReplicatedDataMessagePackSerializer.ElementBuffer.Rent();
         var entries = value.Select(entry =>
         {
             var serializer = system.Serialization.FindSerializerFor(entry.Value.Data);

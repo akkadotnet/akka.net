@@ -85,7 +85,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer : SerializerV2
         if (obj is DeletedData or Flag or GCounter or PNCounter or VersionVector)
             return _codec.Serialize(obj, writer);
 
-        using var buffer = new ElementBuffer();
+        using var buffer = ElementBuffer.Rent();
         var wire = ToWire(obj, buffer);
         return wire is CrdtORSetWire or CrdtDictionaryWire or CrdtLWWDictionaryWire or CrdtPNDictionaryWire or CrdtMultiDictionaryWire
             ? DDataMessagePackCompression.Serialize(_codec, wire, writer)
