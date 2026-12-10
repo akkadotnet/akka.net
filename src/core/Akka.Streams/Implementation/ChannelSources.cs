@@ -11,6 +11,8 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 using Akka.Streams.Stage;
 
+#nullable enable
+
 namespace Akka.Streams.Implementation
 {
     sealed class ChannelSourceLogic<T> : OutGraphStageLogic
@@ -21,7 +23,7 @@ namespace Akka.Streams.Implementation
         private readonly Action _onDataAvailable;
         private readonly Action _onNoMoreData;
         private readonly Action<Exception> _onValueReadFailure;
-        private readonly Action<Exception> _onReaderComplete;
+        private readonly Action<Exception?> _onReaderComplete;
         private readonly Action _onWaitCompleted;
         // The pending WaitToReadAsync; written before its continuation is registered, read once by it.
         private ValueTask<bool> _pendingWait;
@@ -41,11 +43,11 @@ namespace Akka.Streams.Implementation
             _onNoMoreData = GetAsyncCallback(() => OnValueRead(false));
             _onValueReadFailure =
                 GetAsyncCallback<Exception>(OnValueReadFailure);
-            _onReaderComplete = GetAsyncCallback<Exception>(OnReaderComplete);
+            _onReaderComplete = GetAsyncCallback<Exception?>(OnReaderComplete);
             _onWaitCompleted = OnWaitCompleted;
             _reader.Completion.ContinueWith(t =>
             {
-                if (t.IsFaulted) _onReaderComplete(t.Exception);
+                if (t.Exception is { } failure) _onReaderComplete(failure);
                 else if (t.IsCanceled)
                     _onReaderComplete(new TaskCanceledException(t));
                 else _onReaderComplete(null);
@@ -54,7 +56,7 @@ namespace Akka.Streams.Implementation
             SetHandler(_outlet, this);
         }
 
-        private void OnReaderComplete(Exception reason)
+        private void OnReaderComplete(Exception? reason)
         {
             // Use atomic compare-exchange to ensure only one completion path runs
             // This prevents race with OnValueRead when both fire simultaneously
@@ -159,8 +161,8 @@ namespace Akka.Streams.Implementation
 
         private void ContinueAsyncRead(Task<bool> t)
         {
-            if (t.IsFaulted)
-                _onValueReadFailure(t.Exception);
+            if (t.Exception is { } failure)
+                _onValueReadFailure(failure);
             else if (t.IsCanceled)
                 _onValueReadFailure(new TaskCanceledException(t));
             else

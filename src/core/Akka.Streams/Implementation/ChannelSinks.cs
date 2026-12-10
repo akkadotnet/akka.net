@@ -10,6 +10,8 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 using Akka.Streams.Stage;
 
+#nullable enable
+
 namespace Akka.Streams.Implementation
 {
     internal sealed class ChannelSinkLogic<T> : InGraphStageLogic
@@ -19,7 +21,7 @@ namespace Akka.Streams.Implementation
         private readonly Action<bool> _onWriteAvailable;
         private readonly Action<Exception> _onWriteFailed;
         private readonly Action<Task<bool>> _onWriteReady;
-        private T _awaitingElement;
+        private T _awaitingElement = default!;
         private readonly bool _isOwner;
         private bool _writeInFlight;
         private bool _finishPending;
@@ -43,7 +45,7 @@ namespace Akka.Streams.Implementation
             if (available && _writer.TryWrite(_awaitingElement))
             {
                 _writeInFlight = false;
-                _awaitingElement = default;
+                _awaitingElement = default!;
                 if (_finishPending)
                     TryComplete();
                 else
@@ -141,7 +143,7 @@ namespace Akka.Streams.Implementation
 
         private void OnWriteReady(Task<bool> t)
         {
-            if (t.IsFaulted) _onWriteFailed(t.Exception);
+            if (t.Exception is { } failure) _onWriteFailed(failure);
             else if (t.IsCanceled)
                 _onWriteFailed(new TaskCanceledException(t));
             else _onWriteAvailable(t.Result);

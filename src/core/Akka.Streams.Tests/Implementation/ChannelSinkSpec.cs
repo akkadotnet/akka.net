@@ -18,6 +18,8 @@ using FluentAssertions;
 using FluentAssertions.Extensions;
 using Xunit;
 
+#nullable enable
+
 namespace Akka.Streams.Tests.Implementation
 {
     public class ChannelSinkSpec : Akka.TestKit.Xunit.TestKit
@@ -317,17 +319,24 @@ namespace Akka.Streams.Tests.Implementation
         private sealed class CompetingWriter : ChannelWriter<int>
         {
             private readonly Channel<int> _inner;
+            private readonly TaskCompletionSource _slotTaken = new(TaskCreationOptions.RunContinuationsAsynchronously);
             private int _tryWriteCalls;
             private int _waitCalls;
 
             public CompetingWriter(Channel<int> inner) => _inner = inner;
 
+            public Task SlotTaken => _slotTaken.Task;
+
             public override bool TryWrite(int item)
             {
                 // 2nd attempt: another producer sharing this writer grabs the slot that just freed up
-                if (Interlocked.Increment(ref _tryWriteCalls) == 2)
-                    _inner.Writer.TryWrite(-1);
-                return _inner.Writer.TryWrite(item);
+                if (Interlocked.Increment(ref _tryWriteCalls) != 2)
+                    return _inner.Writer.TryWrite(item);
+
+                _inner.Writer.TryWrite(-1);
+                var written = _inner.Writer.TryWrite(item);
+                _slotTaken.SetResult();
+                return written;
             }
 
             public override ValueTask<bool> WaitToWriteAsync(CancellationToken cancellationToken = default)
@@ -351,7 +360,7 @@ namespace Akka.Streams.Tests.Implementation
                 .To(ChannelSink.FromWriter<int>(writer, isOwner: false))
                 .Run(_materializer);
 
-            await Task.Delay(300); // let the sink run its OnPush before the test starts consuming
+            await writer.SlotTaken.WaitAsync(3.Seconds());
             (await channel.Reader.ReadAsync().AsTask().WaitAsync(3.Seconds())).Should().Be(-1);
             // our element must eventually be written
             (await channel.Reader.ReadAsync().AsTask().WaitAsync(3.Seconds())).Should().Be(42);
