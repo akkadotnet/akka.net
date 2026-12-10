@@ -511,7 +511,7 @@ jobs:
   - template: azure-pipeline.mntr-template.yaml
     parameters:
       name: "net_mntr_linux_artery"
-      displayName: ".NET Multi-Node Tests (Linux, Artery)"
+      displayName: ".NET Multi-Node Tests (Linux, Artery V2)"
       vmImage: "ubuntu-latest"
       command: "dotnet incrementalist run --config .incrementalist/mutliNodeOnly.json --branch $(IncrementalistBaseBranch) -- test -c Release --no-build --framework net10.0 --logger:trx --results-directory TestResults/multinode"
       outputDirectory: "TestResults"
@@ -521,6 +521,8 @@ jobs:
       continueOnError: true
       env:
         AKKA_MNTR_TRANSPORT: artery
+        # Windows Artery keeps coverage of legacy serializers on Artery.
+        AKKA_MNTR_SERIALIZATION_V2: "on"
         # 2-vCPU hosted agents can't comfortably run StressSpec's 10-node default; 7 is the
         # smallest count StressSpecConfig.BuildConfig can still fit (see its doc comment).
         MNTR_STRESSSPEC_NODECOUNT: "7"
