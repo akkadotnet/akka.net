@@ -270,7 +270,9 @@ namespace Akka.Hosting
                 // Register after publishing the waiter so cancellation can never leave it behind.
                 using var registration = ct.Register(() => tcs.TrySetCanceled(ct));
                 if (TryGet(key, out storedActor))
+                {
                     tcs.TrySetResult(storedActor);
+                }
 
                 return await tcs.Task.ConfigureAwait(false);
             }
@@ -282,7 +284,9 @@ namespace Akka.Hosting
                     if (set.Count == 1
                         ? _actorWaiters.TryRemove(new KeyValuePair<Type, ImmutableHashSet<TaskCompletionSource<IActorRef>>>(key, set))
                         : _actorWaiters.TryUpdate(key, set.Remove(tcs), set))
+                    {
                         break;
+                    }
                 }
             }
         }
@@ -292,7 +296,9 @@ namespace Akka.Hosting
             if (_actorWaiters.TryRemove(key, out var waiters))
             {
                 foreach (var waiter in waiters)
+                {
                     waiter.TrySetResult(value);
+                }
             }
         }
 

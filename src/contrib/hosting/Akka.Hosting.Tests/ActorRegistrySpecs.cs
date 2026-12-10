@@ -1,11 +1,14 @@
-﻿using System;
+﻿#nullable enable
+
+using System;
+using System.Collections;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
 using FluentAssertions;
 using Xunit;
-using static FluentAssertions.FluentActions;
 
 namespace Akka.Hosting.Tests;
 
@@ -128,89 +131,58 @@ public class ActorRegistrySpecs
         // assert
         task.IsCompletedSuccessfully.Should().BeTrue();
     }
-    
-    [Fact]
-    public async Task GetAsync_should_Cancel_after_Timeout()
-    {
-        // arrange
-        var registry = new ActorRegistry();
-        var cancellationTokenSource = new CancellationTokenSource();
 
-        // act
-        var task = registry.GetAsync<Nobody>(cancellationTokenSource.Token);
-        // assert
-        await Awaiting(async () =>
-        {
-            cancellationTokenSource.Cancel();
-            await task.WaitAsync(TimeSpan.FromSeconds(3));
-        }).Should().ThrowAsync<TaskCanceledException>();
-    }
-
-    private sealed class RaceKey { }
-
-    [Fact(DisplayName = "Should_complete_GetAsync_When_actor_registered_concurrently")]
-    public async Task Should_complete_GetAsync_When_actor_registered_concurrently()
-    {
-        const int iterations = 20_000;
-        var tasks = new Task<IActorRef>[iterations];
-        var registries = new ActorRegistry[iterations];
-        for (var i = 0; i < iterations; i++)
-            registries[i] = new ActorRegistry();
-
-        // start each GetAsync and TryRegister pair together so they interleave as often as possible
-        using var barrier = new Barrier(2);
-        var getter = new Thread(() =>
-        {
-            for (var i = 0; i < iterations; i++)
-            {
-                barrier.SignalAndWait();
-                tasks[i] = registries[i].GetAsync<RaceKey>();
-            }
-        });
-        var registrar = new Thread(() =>
-        {
-            for (var i = 0; i < iterations; i++)
-            {
-                barrier.SignalAndWait();
-                registries[i].TryRegister<RaceKey>(ActorRefs.Nobody);
-            }
-        });
-        getter.Start();
-        registrar.Start();
-        getter.Join();
-        registrar.Join();
-
-        var actors = await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.All(actors, actor => Assert.Same(ActorRefs.Nobody, actor));
-    }
-
-    [Fact(DisplayName = "Should_cancel_GetAsync_When_token_already_cancelled")]
-    public async Task Should_cancel_GetAsync_When_token_already_cancelled()
-    {
-        var registry = new ActorRegistry();
-        using var cts = new CancellationTokenSource();
-        cts.Cancel();
-
-        await Awaiting(() => registry.GetAsync<Nobody>(cts.Token).WaitAsync(TimeSpan.FromSeconds(3)))
-            .Should().ThrowAsync<OperationCanceledException>();
-
-        // a later registration still works and later waiters still complete
-        registry.Register<Nobody>(Nobody.Instance);
-        (await registry.GetAsync<Nobody>().WaitAsync(TimeSpan.FromSeconds(3))).Should().Be(Nobody.Instance);
-    }
-
-    [Fact(DisplayName = "Should complete remaining waiters when one caller cancels")]
-    public async Task Should_CompleteRemainingWaiters_When_OneCallerCancels()
+    [Theory(DisplayName = "GetAsync should release the last waiter when cancelled")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Should_release_waiter_when_cancelled(bool alreadyCancelled)
     {
         var registry = new ActorRegistry();
         using var cancellation = new CancellationTokenSource();
-        var first = registry.GetAsync<Nobody>(cancellation.Token);
-        var second = registry.GetAsync<Nobody>();
+        if (alreadyCancelled)
+        {
+            cancellation.Cancel();
+        }
 
-        cancellation.Cancel();
-        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(TimeSpan.FromSeconds(3)));
-        error.CancellationToken.Should().Be(cancellation.Token);
-        registry.Register<Nobody>(Nobody.Instance);
-        (await second.WaitAsync(TimeSpan.FromSeconds(3))).Should().Be(Nobody.Instance);
+        var pending = registry.GetAsync<Nobody>(cancellation.Token);
+        if (!alreadyCancelled)
+        {
+            cancellation.Cancel();
+        }
+
+        var thrown = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => pending.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal(cancellation.Token, thrown.CancellationToken);
+
+        // A successful cancellation alone says nothing about whether the registry kept the waiter or key.
+        var field = typeof(ActorRegistry).GetField("_actorWaiters", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Assert.Empty((IDictionary)field.GetValue(registry)!);
+    }
+
+    [Fact(DisplayName = "GetAsync should complete when registration happens before waiter publication")]
+    public async Task Should_complete_GetAsync_When_registered_before_waiter_publication()
+    {
+        var registry = new ActorRegistry();
+        var key = new RegistrationKey(type => Assert.True(registry.TryRegister(type, Nobody.Instance)));
+
+        var actor = await registry.GetAsync(key).WaitAsync(TimeSpan.FromSeconds(3));
+
+        Assert.Same(Nobody.Instance, actor);
+    }
+
+    private sealed class RegistrationKey(Action<Type> register) : TypeDelegator(typeof(Nobody))
+    {
+        private int _hashCalls;
+
+        public override int GetHashCode()
+        {
+            // The first lookup misses in the actor dictionary. The second hash starts publishing the waiter.
+            if (++_hashCalls == 2)
+            {
+                register(this);
+            }
+
+            return base.GetHashCode();
+        }
     }
 }

@@ -687,29 +687,8 @@ namespace Akka.Cluster.Hosting
                         return hoconBuilder; // no-op
                 }
             }
-            else
-            {
-                // A typed provider wins over akka.actor.provider, so selecting Cluster here would silently
-                // replace a custom provider configured through HOCON or appsettings.
-                var hoconProvider = hoconBuilder.Configuration.GetOrElse(Config.Empty)
-                    .GetString("akka.actor.provider", null);
-                if (!string.IsNullOrWhiteSpace(hoconProvider) && !IsLocalOrRemoteProvider(hoconProvider))
-                    return hoconBuilder;
-            }
 
             return hoconBuilder.WithActorRefProvider(ProviderSelection.Cluster.Instance);
-        }
-
-        private static bool IsLocalOrRemoteProvider(string provider)
-        {
-            if (string.Equals(provider, "local", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(provider, "remote", StringComparison.OrdinalIgnoreCase))
-                return true;
-
-            var comma = provider.IndexOf(',');
-            var typeName = (comma < 0 ? provider : provider.Substring(0, comma)).Trim();
-            return string.Equals(typeName, "Akka.Actor.LocalActorRefProvider", StringComparison.Ordinal) ||
-                   string.Equals(typeName, "Akka.Remote.RemoteActorRefProvider", StringComparison.Ordinal);
         }
         
         /// <summary>

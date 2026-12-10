@@ -91,6 +91,10 @@ namespace Akka.Remote.Hosting
         /// <param name="options">
         ///     A <see cref="RemoteOptions"/> instance to configure Akka.Remote
         /// </param>
+        /// <remarks>
+        /// Load HOCON that selects a cluster or custom provider before calling this method.
+        /// If no provider has been selected or the selected provider is local, remoting selects the remote provider.
+        /// </remarks>
         /// <returns>The same <see cref="AkkaConfigurationBuilder"/> instance originally passed in.</returns>
         public static AkkaConfigurationBuilder WithRemoting(
             this AkkaConfigurationBuilder builder,
@@ -116,7 +120,9 @@ namespace Akka.Remote.Hosting
                     .GetString("akka.actor.provider", null);
                 if (!string.IsNullOrWhiteSpace(hoconProvider) &&
                     !ArteryRemoteHostingExtensions.IsLocalProvider(hoconProvider))
+                {
                     return builder;
+                }
             }
 
             return builder.WithActorRefProvider(ProviderSelection.Remote.Instance);

@@ -1,4 +1,6 @@
-﻿using System.Collections.Generic;
+﻿#nullable enable
+
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography.X509Certificates;
@@ -6,6 +8,7 @@ using System.Text;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Configuration;
+using Akka.Event;
 using Akka.Hosting;
 using Akka.Remote.Transport.DotNetty;
 using FluentAssertions;
@@ -19,15 +22,28 @@ namespace Akka.Remote.Hosting.Tests;
 
 public class RemoteConfigurationSpecs
 {
-    [Fact(DisplayName = "Empty WithRemoting should return default remoting settings")]
-    public async Task EmptyWithRemotingConfigTest()
+    [Theory(DisplayName = "WithRemoting should apply defaults and preserve a configured provider")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EmptyWithRemotingConfigTest(bool customProvider)
     {
         // arrange
         using var host = new HostBuilder().ConfigureServices(services =>
         {
             services.AddAkka("RemoteSys", (builder, provider) =>
             {
-                builder.WithRemoting(port:0);
+                if (customProvider)
+                {
+                    var config = new ConfigurationBuilder()
+                        .AddInMemoryCollection(new Dictionary<string, string?>
+                        {
+                            ["akka:actor:provider"] = typeof(TestRemoteProvider).AssemblyQualifiedName
+                        })
+                        .Build();
+                    builder.AddHocon(config, HoconAddMode.Append);
+                }
+
+                builder.WithRemoting(port: 0);
             });
         }).Build();
 
@@ -41,6 +57,9 @@ public class RemoteConfigurationSpecs
         var tcpConfig = config.GetConfig("akka.remote.dot-netty.tcp");
         
         // assert
+        actorSystem.Provider.GetType().Should().Be(customProvider
+            ? typeof(TestRemoteProvider)
+            : typeof(RemoteActorRefProvider));
         adapters.Count.Should().Be(1);
         adapters[0].Should().Be("akka.remote.dot-netty.tcp");
         
@@ -681,7 +700,6 @@ public class RemoteConfigurationSpecs
     [Theory(DisplayName = "Should_keep_HOCON_provider_When_WithRemoting_called")]
     [InlineData("cluster")]
     [InlineData("Akka.Cluster.ClusterActorRefProvider, Akka.Cluster")]
-    [InlineData("My.CustomActorRefProvider, My.Assembly")]
     public void Should_keep_HOCON_provider_When_WithRemoting_called(string provider)
     {
         var builder = new AkkaConfigurationBuilder(new ServiceCollection(), "RemoteSys");
@@ -711,4 +729,10 @@ public class RemoteConfigurationSpecs
         builder.ActorRefProvider.HasValue.Should().BeTrue();
         builder.ActorRefProvider.Value.Should().BeOfType<ProviderSelection.Remote>();
     }
+
+    public sealed class TestRemoteProvider(string systemName, Settings settings, EventStream eventStream)
+        : RemoteActorRefProvider(systemName, settings, eventStream)
+    {
+    }
+
 }

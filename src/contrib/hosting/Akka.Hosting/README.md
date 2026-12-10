@@ -406,7 +406,7 @@ var host = new HostBuilder()
 
 ### Special Characters And Case Sensitivity
 
-This advanced usage of the `IConfiguration` adapter is solely used for edge cases where HOCON key capitalization needs to be preserved, such as declaring serialization binding. Note that when you're using this feature, keys are not converted to lower case, so you will have to write all of your keys in a HOCON compatible way. Underscores (`_`) in keys are still converted to dashes (`-`), as in the environment variable examples below.
+This advanced usage of the `IConfiguration` adapter is solely used for edge cases where HOCON key capitalization needs to be preserved, such as declaring serialization binding. Note that when you're using this feature, none of the keys are normalized, you will have to write all of your keys in a HOCON compatible way.
 
 `appsettings.json`:
 
