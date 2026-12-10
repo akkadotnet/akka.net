@@ -1286,6 +1286,12 @@ behavior. That spec also proves the depth counter always unwinds after a failure
 
 ## Hand-Written Formatters
 
+Serialization V2 uses MessagePack 4. If your application pins MessagePack 3, update the
+reference to 4.x before upgrading Akka. Rebuild custom formatters against the MessagePack 4
+reader and writer, and replace overloaded `Write` calls with typed methods such as
+`WriteInt64`, `WriteString`, and `WriteBinary`. The serialized bytes remain compatible
+with MessagePack 3.
+
 Some types cannot be annotated with `[AkkaSerializable]`. If you need to send one by itself as a
 message, see [Including a Type You Don't Own](#including-a-type-you-dont-own), which builds on
 this section. A core Akka type like
@@ -1300,9 +1306,14 @@ public interface IAkkaMessagePackFormatter<T>
 {
     void Write(ref MessagePackWriter writer, T value);
     T Read(ref MessagePackReader reader);
+    T Read(ref MessagePackReader reader, in ReadOnlySequence<byte> source) => Read(ref reader);
     int SizeOf(T value);
 }
 ```
+
+The second `Read` overload is optional. It receives the sequence backing the reader when
+available. Treat it as borrowed for the duration of the call. An empty sequence means only
+the reader is available.
 
 The contract has four rules. `Write` and `Read` must be symmetric, reproducing an equivalent
 value. `Write` must produce exactly **one** top-level MessagePack value. Wrap several values in a
@@ -1471,7 +1482,7 @@ private void WriteMiniMessage(ref MessagePackWriter writer, MiniMessage message)
     writer.WriteString(message.Text);
 }
 
-private MiniMessage ReadMiniMessage(ref MessagePackReader reader)
+private MiniMessage ReadMiniMessage(ref MessagePackReader reader, in ReadOnlySequence<byte> source)
 {
     var fieldCount = reader.ReadMapHeader();
     string? text = null;
