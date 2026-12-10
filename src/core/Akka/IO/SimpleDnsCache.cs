@@ -83,7 +83,8 @@ namespace Akka.IO
                 CleanUp();
         }
 
-        class Cache
+#nullable enable
+        private sealed class Cache
         {
             private readonly SortedSet<ExpiryEntry> _queue;
             private readonly Dictionary<string, CacheEntry> _cache;
@@ -96,7 +97,7 @@ namespace Akka.IO
                 _clock = clock;
             }
 
-            public Dns.Resolved Get(string name)
+            public Dns.Resolved? Get(string name)
             {
                 if (_cache.TryGetValue(name, out var e) && e.IsValid(_clock()))
                     return e.Answer;
@@ -122,21 +123,20 @@ namespace Akka.IO
                 // copy-on-write: this instance is published and read concurrently through Get, and a lost
                 // CompareAndSet retries Cleanup on another instance, so never mutate this one's collections
                 var now = _clock();
-                if (_queue.Count == 0 || _queue.Min.IsValid(now))
+                if (_queue.Min is not { } earliest || earliest.IsValid(now))
                     return this; // nothing has expired
 
                 var queue = new SortedSet<ExpiryEntry>(_queue, ExpiryEntryComparer.Instance);
-                Dictionary<string, CacheEntry> cache = null;
-                while (queue.Count > 0 && !queue.Min.IsValid(now))
+                Dictionary<string, CacheEntry>? cache = null;
+                while (queue.Min is { } expired && !expired.IsValid(now))
                 {
-                    var minEntry = queue.Min;
-                    queue.Remove(minEntry);
+                    queue.Remove(expired);
 
                     // the name may have been re-Put since this expiry entry was queued
-                    if (_cache.TryGetValue(minEntry.Name, out var cacheEntry) && !cacheEntry.IsValid(now))
+                    if (_cache.TryGetValue(expired.Name, out var cacheEntry) && !cacheEntry.IsValid(now))
                     {
                         cache ??= new Dictionary<string, CacheEntry>(_cache);
-                        cache.Remove(minEntry.Name);
+                        cache.Remove(expired.Name);
                     }
                 }
 
@@ -144,6 +144,7 @@ namespace Akka.IO
                 return new Cache(queue, cache ?? _cache, _clock);
             }
         }
+#nullable restore
 
         class CacheEntry
         {

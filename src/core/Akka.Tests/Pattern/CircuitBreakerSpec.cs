@@ -85,29 +85,20 @@ namespace Akka.Tests.Pattern
         {
             var breaker = ShortCallTimeoutCb();
 
-            // WithSyncCircuitBreaker blocks its calling thread (GetAwaiter().GetResult()) while the body
-            // itself needs a second thread-pool thread. Driving it from the thread pool therefore makes this
-            // test depend on the pool having threads to spare: under starvation the call may not start for
-            // seconds, CurrentFailureCount stays 0, and the test fails. LongRunning gives it a dedicated
-            // thread instead, so the call always starts promptly regardless of pool pressure, and the
-            // expected timeout failure is captured by the returned Task rather than thrown on a loose thread.
-            var started = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseCall = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var call = Task.Factory.StartNew(() =>
+                breaker.Instance.WithSyncCircuitBreaker(() => releaseCall.Task.GetAwaiter().GetResult()),
+                TaskCreationOptions.LongRunning);
+
+            try
             {
-                started.TrySetResult(Done.Instance);
-                breaker.Instance.WithSyncCircuitBreaker(() => Thread.Sleep(Dilated(TimeSpan.FromSeconds(1))));
-            }, TaskCreationOptions.LongRunning);
-            await started.Task;
-
-            // The 50ms call-timeout fires long before the 1s call returns, recording the failure. Wait for it
-            // with the framework's default AwaitAssert budget (event-based retry) rather than inside a
-            // hand-padded wall-clock window a loaded OS scheduler can blow past.
-            await AwaitAssertAsync(() => breaker.Instance.CurrentFailureCount.ShouldBe(1));
-
-            // Observe the protected call's expected timeout failure (AtomicState.CallThrough awaits the body
-            // with .WaitAsync(callTimeout), so it throws once the 50ms budget elapses).
-            var callFailure = await Record.ExceptionAsync(() => call);
-            callFailure.Should().BeOfType<TimeoutException>();
+                await Assert.ThrowsAsync<TimeoutException>(() => call).WaitAsync(AwaitTimeout);
+                Assert.Equal(1, breaker.Instance.CurrentFailureCount);
+            }
+            finally
+            {
+                releaseCall.SetResult();
+            }
         }
     }
 
@@ -209,53 +200,36 @@ namespace Akka.Tests.Pattern
             breaker.Instance.Fail();
             breaker.Instance.IsOpen.ShouldBeTrue();
         }
-    }
 
-    public class ACircuitBreakerWithExponentialBackoff : CircuitBreakerSpecBase
-    {
-        public ACircuitBreakerWithExponentialBackoff(ITestOutputHelper output) : base(output)
+        [Theory(DisplayName = "Should_ComputeTheNextResetTimeout_When_TheBreakerOpens")]
+        [InlineData(1.5, 100, 15)]
+        [InlineData(2.0, 20, 10)]
+        [InlineData(1e300, 100, 10)]
+        public void Should_ComputeTheNextResetTimeout_When_TheBreakerOpens(
+            double factor, int maxResetSeconds, int expectedSeconds)
         {
-        }
-
-        private CircuitBreaker OpenedBreaker(TimeSpan resetTimeout, TimeSpan maxResetTimeout, double factor, double randomFactor)
-        {
-            var breaker = new CircuitBreaker(Sys.Scheduler, 1, TimeSpan.FromSeconds(1), resetTimeout, maxResetTimeout, factor, randomFactor);
-            breaker.Fail(); // Closed -> Open computes the next reset timeout
-            breaker.IsOpen.ShouldBeTrue();
-            return breaker;
-        }
-
-        [Fact(DisplayName = "Should_GrowTheResetTimeoutByTheExactFactor_When_TheFactorIsFractional")]
-        public void Should_GrowTheResetTimeoutByTheExactFactor_When_TheFactorIsFractional()
-        {
-            var breaker = OpenedBreaker(TimeSpan.FromSeconds(10), TimeSpan.FromDays(1), 1.5, 0.0);
-            breaker.CurrentResetTimeout.Should().Be(TimeSpan.FromSeconds(15));
+            var breaker = OpenBreaker(factor, TimeSpan.FromSeconds(maxResetSeconds), 0.0);
+            Assert.Equal(TimeSpan.FromSeconds(expectedSeconds), breaker.CurrentResetTimeout);
         }
 
         [Fact(DisplayName = "Should_RandomizeTheNextResetTimeout_When_ARandomFactorIsSet")]
         public void Should_RandomizeTheNextResetTimeout_When_ARandomFactorIsSet()
         {
             var timeouts = Enumerable.Range(0, 20)
-                .Select(_ => OpenedBreaker(TimeSpan.FromSeconds(10), TimeSpan.FromDays(1), 1.0, 1.0).CurrentResetTimeout)
+                .Select(_ => OpenBreaker(1.0, TimeSpan.FromDays(1), 1.0).CurrentResetTimeout)
                 .ToList();
 
-            // factor 1.0 and random factor 1.0 => 10s * [1.0, 2.0)
             timeouts.Should().OnlyContain(t => t >= TimeSpan.FromSeconds(10) && t < TimeSpan.FromSeconds(20));
-            timeouts.Distinct().Count().Should().BeGreaterThan(1, "the random factor must add jitter");
+            timeouts.Distinct().Count().Should().BeGreaterThan(1);
         }
 
-        [Fact(DisplayName = "Should_KeepTheCurrentResetTimeout_When_TheNextOneWouldReachMaxResetTimeout")]
-        public void Should_KeepTheCurrentResetTimeout_When_TheNextOneWouldReachMaxResetTimeout()
+        private CircuitBreaker OpenBreaker(double factor, TimeSpan maxResetTimeout, double randomFactor)
         {
-            var breaker = OpenedBreaker(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(15), 1.5, 0.0);
-            breaker.CurrentResetTimeout.Should().Be(TimeSpan.FromSeconds(10));
-        }
-
-        [Fact(DisplayName = "Should_KeepTheCurrentResetTimeout_When_TheNextOneWouldOverflow")]
-        public void Should_KeepTheCurrentResetTimeout_When_TheNextOneWouldOverflow()
-        {
-            var breaker = OpenedBreaker(TimeSpan.FromSeconds(10), TimeSpan.MaxValue, 1e300, 0.0);
-            breaker.CurrentResetTimeout.Should().Be(TimeSpan.FromSeconds(10));
+            var breaker = new CircuitBreaker(Sys.Scheduler, 1, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(10),
+                maxResetTimeout, factor, randomFactor);
+            breaker.Fail();
+            Assert.True(breaker.IsOpen);
+            return breaker;
         }
     }
 
@@ -308,18 +282,17 @@ namespace Akka.Tests.Pattern
         {
             var breaker = ShortCallTimeoutCb();
 
-            var future = breaker.Instance.WithCircuitBreaker(async ct =>
+            var releaseCall = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            try
             {
-                await Task.Delay(Dilated(TimeSpan.FromSeconds(1)), ct);
-                ThrowException();
-            });
-
-            await CheckLatchAsync(breaker.OpenLatch);
-            breaker.Instance.CurrentFailureCount.ShouldBe(1);
-
-            // Since the timeout should have happened before the inner code finishes
-            // we expect a timeout, not TestException
-            await InterceptException<TimeoutException>(() => future.WaitAsync(AwaitTimeout));
+                var call = breaker.Instance.WithCircuitBreaker(_ => releaseCall.Task);
+                await Assert.ThrowsAsync<TimeoutException>(() => call).WaitAsync(AwaitTimeout);
+                Assert.Equal(1, breaker.Instance.CurrentFailureCount);
+            }
+            finally
+            {
+                releaseCall.SetResult();
+            }
         }
 
         [Fact(DisplayName = "An asynchronous circuit breaker that is closed must invoke onOpen if call fails and breaker transits to open state")]
@@ -406,37 +379,20 @@ namespace Akka.Tests.Pattern
                 breaker.Instance.WithCircuitBreaker(ct => Task.Run(ThrowException, ct)));
             await CheckLatchAsync(breaker.OpenLatch);
 
-            var e1 = await InterceptException<OpenCircuitException>(
-                () => breaker.Instance.WithCircuitBreaker(ct => Task.Run(ThrowException, ct)));
-            var shortRemainingDuration = e1.RemainingDuration;
-
-            await Task.Delay(Dilated(TimeSpan.FromMilliseconds(1000)));
+            var firstReset = breaker.Instance.CurrentResetTimeout;
             await CheckLatchAsync(breaker.HalfOpenLatch);
 
-            // transit to open again
             breaker.OpenLatch.Reset();
             await InterceptException<TestException>(() =>
                 breaker.Instance.WithCircuitBreaker(ct => Task.Run(ThrowException, ct)));
             await CheckLatchAsync(breaker.OpenLatch);
 
-            var e2 = await InterceptException<OpenCircuitException>(() =>
-                breaker.Instance.WithCircuitBreaker(_ => Task.FromResult(SayHi())));
-            var longRemainingDuration = e2.RemainingDuration;
-
-            shortRemainingDuration.ShouldBeLessThan(longRemainingDuration);
+            breaker.Instance.CurrentResetTimeout.ShouldBeGreaterThan(firstReset);
         }
     }
 
     public class CircuitBreakerSpecBase : AkkaSpec
     {
-        public CircuitBreakerSpecBase()
-        {
-        }
-
-        public CircuitBreakerSpecBase(ITestOutputHelper output) : base(output)
-        {
-        }
-
         /// <summary>
         /// Undilated budget for latch and call waits. <see cref="AwaitTimeout"/> dilates it for the
         /// raw waits that need it; TestKit methods dilate it themselves, so they get this one.

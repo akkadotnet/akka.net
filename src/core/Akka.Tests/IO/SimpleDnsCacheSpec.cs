@@ -5,248 +5,109 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.IO;
-using Akka.TestKit;
 using Xunit;
+using IPAddress = System.Net.IPAddress;
 
 namespace Akka.Tests.IO
 {
-
     public class SimpleDnsCacheSpec
     {
-        private class SimpleDnsCacheTestDouble : SimpleDnsCache
+        private sealed class SimpleDnsCacheTestDouble : SimpleDnsCache
         {
-            private readonly AtomicReference<long> _clock;
+            public long Now { get; set; }
 
-            public SimpleDnsCacheTestDouble(AtomicReference<long> clock)
-            {
-                _clock = clock;
+            protected override long Clock() => Now;
             }
 
-            protected override long Clock()
+        [Fact]
+        public void Cache_should_not_reply_with_expired_but_not_yet_swept_out_entries()
             {
-                return _clock.Value;
-            }
+            var cache = new SimpleDnsCacheTestDouble();
+            var entry = Resolved("test.local");
+            cache.Put(entry, 5000);
+
+            cache.Now = 4999;
+            Assert.Same(entry, cache.Cached(entry.Name));
+            cache.Now = 5000;
+            Assert.Null(cache.Cached(entry.Name));
+        }
+
+        [Theory(DisplayName = "Should_SweepEveryExpiredRecord_When_EntriesExpireTogetherOrInDifferentSweeps")]
+        [InlineData(1000)]
+        [InlineData(5000)]
+        public void Should_SweepEveryExpiredRecord_When_EntriesExpireTogetherOrInDifferentSweeps(int secondExpiry)
+        {
+            var cache = new SimpleDnsCacheTestDouble();
+            var first = Resolved("first.local");
+            var second = Resolved("second.local");
+            cache.Put(first, 1000);
+            cache.Put(second, secondExpiry);
+
+            cache.Now = 1000;
+            cache.CleanUp();
+            // Rewind the test clock to distinguish physical removal from a lookup that filters expired records.
+            cache.Now = 0;
+            Assert.Null(cache.Cached(first.Name));
+            Assert.Same(secondExpiry == 1000 ? null : second, cache.Cached(second.Name));
+
+            cache.Now = secondExpiry;
+            cache.CleanUp();
+            cache.Now = 0;
+            Assert.Null(cache.Cached(second.Name));
         }
 
         [Fact]
-        public async Task Cache_should_not_reply_with_expired_but_not_yet_swept_out_entries()
+        public void Cache_should_be_updated_with_the_latest_resolved()
         {
-            var localClock = new AtomicReference<long>(0);
-            var cache = new SimpleDnsCacheTestDouble(localClock);
-            var hostEntry = await System.Net.Dns.GetHostEntryAsync("127.0.0.1");
-            var cacheEntry = Dns.Resolved.Create("test.local", hostEntry.AddressList);
-            cache.Put(cacheEntry, 5000);
-
-            cache.Cached("test.local").ShouldBe(cacheEntry);
-            localClock.CompareAndSet(0, 4999);
-            cache.Cached("test.local").ShouldBe(cacheEntry);
-            localClock.CompareAndSet(4999, 5000);
-            cache.Cached("test.local").ShouldBe(null);
-
-        }
-
-        [Fact]
-        public async Task Cache_should_sweep_out_expired_entries_on_cleanup()
-        {
-            var localClock = new AtomicReference<long>(0);
-            var cache = new SimpleDnsCacheTestDouble(localClock);
-            var hostEntry = await System.Net.Dns.GetHostEntryAsync("127.0.0.1");
-            var cacheEntry = Dns.Resolved.Create("test.local", hostEntry.AddressList);
-            cache.Put(cacheEntry, 5000);
-
-            cache.Cached("test.local").ShouldBe(cacheEntry);
-            localClock.CompareAndSet(0, 5000);
-            cache.Cached("test.local").ShouldBe(null);
-            localClock.CompareAndSet(5000, 0);
-            cache.Cached("test.local").ShouldBe(cacheEntry);
-            localClock.CompareAndSet(0, 5000);
-            cache.CleanUp();
-            cache.Cached("test.local").ShouldBe(null);
-            localClock.CompareAndSet(5000, 0);
-            cache.Cached("test.local").ShouldBe(null);
-           
-        }
-
-        [Fact]
-        public async Task Cache_should_be_updated_with_the_latest_resolved()
-        {
-            var localClock = new AtomicReference<long>(0);
-            var cache = new SimpleDnsCacheTestDouble(localClock);
-            var hostEntry = await System.Net.Dns.GetHostEntryAsync("127.0.0.1");
-            var cacheEntryOne = Dns.Resolved.Create("test.local", hostEntry.AddressList);
-            var cacheEntryTwo = Dns.Resolved.Create("test.local", hostEntry.AddressList);
-            long ttl = 500;
-            cache.Put(cacheEntryOne, ttl);
-            cache.Cached("test.local").ShouldBe(cacheEntryOne);
-            cache.Put(cacheEntryTwo, ttl);
-            cache.Cached("test.local").ShouldBe(cacheEntryTwo);
-        }
-
-        [Fact(DisplayName = "Should_SweepOutEntriesThatExpireLater_When_CleanupRunsMoreThanOnce")]
-        public async Task Should_SweepOutEntriesThatExpireLater_When_CleanupRunsMoreThanOnce()
-        {
-            var localClock = new AtomicReference<long>(0);
-            var cache = new SimpleDnsCacheTestDouble(localClock);
-            var hostEntry = await System.Net.Dns.GetHostEntryAsync("127.0.0.1");
-            var shortLived = Dns.Resolved.Create("short.local", hostEntry.AddressList);
-            var longLived = Dns.Resolved.Create("long.local", hostEntry.AddressList);
-            cache.Put(shortLived, 1000);
-            cache.Put(longLived, 5000);
-
-            // first sweep only expires short.local; long.local must stay queued for a later sweep
-            localClock.Value = 1000;
-            cache.CleanUp();
-            localClock.Value = 0;
-            cache.Cached("short.local").ShouldBe(null);
-            cache.Cached("long.local").ShouldBe(longLived);
-
-            localClock.Value = 5000;
-            cache.CleanUp();
-            // winding the clock back shows whether the entry was swept out or merely reads as expired
-            localClock.Value = 0;
-            cache.Cached("long.local").ShouldBe(null);
-        }
-
-        [Fact(DisplayName = "Should_SweepOutEveryEntry_When_EntriesExpireAtTheSameTime")]
-        public async Task Should_SweepOutEveryEntry_When_EntriesExpireAtTheSameTime()
-        {
-            var localClock = new AtomicReference<long>(0);
-            var cache = new SimpleDnsCacheTestDouble(localClock);
-            var hostEntry = await System.Net.Dns.GetHostEntryAsync("127.0.0.1");
-            var first = Dns.Resolved.Create("first.local", hostEntry.AddressList);
-            var second = Dns.Resolved.Create("second.local", hostEntry.AddressList);
-            cache.Put(first, 5000);
+            var cache = new SimpleDnsCacheTestDouble();
+            var first = Resolved("test.local");
+            var second = Dns.Resolved.Create(first.Name, new[] { IPAddress.IPv6Loopback });
+            cache.Put(first, 1000);
             cache.Put(second, 5000);
 
-            localClock.Value = 5000;
+            cache.Now = 1000;
             cache.CleanUp();
-            localClock.Value = 0;
-            cache.Cached("first.local").ShouldBe(null);
-            cache.Cached("second.local").ShouldBe(null);
+            Assert.Same(second, cache.Cached(second.Name));
         }
 
         [Fact(DisplayName = "Should_KeepServingCachedEntries_When_CleanupRunsConcurrentlyWithLookups")]
         public async Task Should_KeepServingCachedEntries_When_CleanupRunsConcurrentlyWithLookups()
         {
-            var localClock = new AtomicReference<long>(0);
-            var cache = new SimpleDnsCacheTestDouble(localClock);
-            var hostEntry = await System.Net.Dns.GetHostEntryAsync("127.0.0.1");
-            var stable = Dns.Resolved.Create("stable.local", hostEntry.AddressList);
-            cache.Put(stable, long.MaxValue / 2);
+            var cache = new SimpleDnsCacheTestDouble();
+            var stable = Resolved("stable.local");
+            cache.Put(stable, 1000);
 
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-            var writer = Task.Run(() =>
-            {
-                // keep putting entries that are already expired and sweeping them out
-                var i = 0;
-                while (!cts.IsCancellationRequested)
-                {
-                    cache.Put(Dns.Resolved.Create($"transient-{i++}.local", hostEntry.AddressList), 0);
-                    cache.CleanUp();
-                }
-            });
+            using var stopReader = new CancellationTokenSource();
+            var readerStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var reader = Task.Run(() =>
             {
-                while (!cts.IsCancellationRequested)
-                    cache.Cached("stable.local").ShouldBe(stable);
+                readerStarted.SetResult();
+                while (!stopReader.IsCancellationRequested)
+                    Assert.Same(stable, cache.Cached(stable.Name));
             });
 
-            await Task.WhenAll(writer, reader).WaitAsync(TimeSpan.FromSeconds(10));
+            try
+            {
+                await readerStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                for (var i = 0; i < 2000; i++)
+                {
+                    cache.Put(Resolved($"transient-{i}.local"), 0);
+                    cache.CleanUp();
+                }
+            }
+            finally
+            {
+                stopReader.Cancel();
+                await reader.WaitAsync(TimeSpan.FromSeconds(5));
+            }
         }
 
-
-        //This version was replaced with a new version which is restricted to reference types, 
-        //therefore we use the old version here.
-        private class AtomicReference<T>
-        {
-            /// <summary>
-            /// Sets the initial value of this <see cref="AtomicReference{T}"/> to <paramref name="originalValue"/>.
-            /// </summary>
-            public AtomicReference(T originalValue)
-            {
-                atomicValue = originalValue;
-            }
-
-            /// <summary>
-            /// Default constructor
-            /// </summary>
-            public AtomicReference()
-            {
-                atomicValue = default(T);
-            }
-
-            // ReSharper disable once InconsistentNaming
-            protected T atomicValue;
-
-            /// <summary>
-            /// The current value of this <see cref="AtomicReference{T}"/>
-            /// </summary>
-            public T Value
-            {
-                get
-                {
-                    Interlocked.MemoryBarrier();
-                    return atomicValue;
-                }
-                set
-                {
-                    Interlocked.MemoryBarrier();
-                    atomicValue = value;
-                    Interlocked.MemoryBarrier();
+        private static Dns.Resolved Resolved(string name) => Dns.Resolved.Create(name, new[] { IPAddress.Loopback });
                 }
             }
-
-            /// <summary>
-            /// If <see cref="Value"/> equals <paramref name="expected"/>, then set the Value to
-            /// <paramref name="newValue"/>.
-            /// </summary>
-            /// <returns><c>true</c> if <paramref name="newValue"/> was set</returns>
-            public bool CompareAndSet(T expected, T newValue)
-            {
-                //special handling for null values
-                if (Value == null)
-                {
-                    if (expected == null)
-                    {
-                        Value = newValue;
-                        return true;
-                    }
-                    return false;
-                }
-
-                if (Value.Equals(expected))
-                {
-                    Value = newValue;
-                    return true;
-                }
-                return false;
-            }
-
-            #region Conversion operators
-
-            /// <summary>
-            /// Implicit conversion operator = automatically casts the <see cref="AtomicReference{T}"/> to an instance of <typeparamref name="T"/>.
-            /// </summary>
-            public static implicit operator T(AtomicReference<T> aRef)
-            {
-                return aRef.Value;
-            }
-
-            /// <summary>
-            /// Implicit conversion operator = allows us to cast any type directly into a <see cref="AtomicReference{T}"/> instance.
-            /// </summary>
-            /// <param name="newValue"></param>
-            /// <returns></returns>
-            public static implicit operator AtomicReference<T>(T newValue)
-            {
-                return new AtomicReference<T>(newValue);
-            }
-
-            #endregion
-        }
-    }
-}

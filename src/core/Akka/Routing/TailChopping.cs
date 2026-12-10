@@ -98,10 +98,9 @@ namespace Akka.Routing
         /// <param name="sender">The actor sending the message.</param>
         public override void Send(object message, IActorRef sender)
         {
-            // _routees is the router's own routee array, shared by every concurrent sender:
-            // shuffle a private copy so the router's routees are never reordered in place
+            // Each send owns the ordering used by its scheduled attempts.
             var routees = (Routee[])_routees.Clone();
-            routees.Shuffle();
+            Random.Shared.Shuffle(routees);
             var routeeIndex = new AtomicCounter(0);
 
             var completion = new TaskCompletionSource<object>();
