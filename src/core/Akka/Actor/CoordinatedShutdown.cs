@@ -403,7 +403,7 @@ namespace Akka.Actor
                     {
                         _hooksRunPromise.SetResult(Done.Instance);
                     }
-                }, TaskScheduler.Default);
+                });
             }
 
             return ClrShutdownTask;
@@ -544,14 +544,10 @@ namespace Akka.Actor
                     ? OrderedPhases // all
                     : OrderedPhases.From(fromPhase)).ToList();
 
-                // Every phase task and continuation must run on the thread pool, never on the caller's
-                // TaskScheduler.Current: when Run (or ActorSystem.Terminate) is called from a ReceiveAsync
-                // handler, that is the calling actor's scheduler, which drops work once the actor stops,
-                // and would leave the shutdown (and the task returned to every caller) hanging forever.
+                // The first phase must also start independently of a calling actor's scheduler.
                 var done = TaskScheduler.Current == TaskScheduler.Default
                     ? Loop(runningPhases)
-                    : Task.Factory.StartNew(() => Loop(runningPhases), CancellationToken.None,
-                        TaskCreationOptions.DenyChildAttach, TaskScheduler.Default).Unwrap();
+                    : Task.Run(() => Loop(runningPhases));
                 done.ContinueWith(tr =>
                 {
                     if (!tr.IsFaulted && !tr.IsCanceled)
@@ -761,7 +757,7 @@ namespace Akka.Actor
             });
 
             // Cleanup handler when system terminates normally
-            system.WhenTerminated.ContinueWith(_ => signalHandler.Dispose(), TaskScheduler.Default);
+            system.WhenTerminated.ContinueWith(_ => signalHandler.Dispose());
         }
 
         /// <summary>

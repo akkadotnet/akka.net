@@ -200,22 +200,27 @@ namespace Akka.Tests.Actor
                 return TaskEx.Completed;
             });
 
-            co.AddTask("b", "b2", async () =>
-            {
-                // to verify that c is not performed before b
-                await Task.Delay(TimeSpan.FromMilliseconds(100));
-                TestActor.Tell("B");
-                return Done.Instance;
-            });
-
+            var finishPhaseB = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
+            co.AddTask("b", "b2", () => finishPhaseB.Task);
             co.AddTask("c", "c1", () =>
             {
-                TestActor.Tell("C");
+                TestActor.Tell(finishPhaseB.Task.IsCompletedSuccessfully ? "C" : "C ran early");
                 return TaskEx.Completed;
             });
 
-            await co.Run(CoordinatedShutdown.UnknownReason.Instance).AwaitWithTimeout(RemainingOrDefault);
-            (await ReceiveNAsync(4, default).ToListAsync()).Should().Equal(new object[] { "A", "B", "B", "C" });
+            var run = co.Run(UnknownReason.Instance);
+            try
+            {
+                await ExpectMsgAsync("A");
+                await ExpectMsgAsync("B");
+            }
+            finally
+            {
+                finishPhaseB.SetResult(Done.Instance);
+            }
+
+            await run.WaitAsync(RemainingOrDefault);
+            await ExpectMsgAsync("C");
         }
 
         [Fact]
@@ -296,7 +301,6 @@ namespace Akka.Tests.Actor
 
             co.AddTask("a", "a2", () =>
             {
-                Task.Delay(TimeSpan.FromMilliseconds(100)).Wait();
                 TestActor.Tell("A");
                 return TaskEx.Completed;
             });
@@ -443,7 +447,8 @@ namespace Akka.Tests.Actor
         [Fact]
         public void CoordinatedShutdown_must_not_allow_terminate_actor_system_set_to_off_and_run_by_actor_system_terminate_set_to_on()
         {
-            Action act = () => {
+            Action act = () =>
+            {
                 ActorSystem sys = null;
                 try
                 {
@@ -466,118 +471,60 @@ namespace Akka.Tests.Actor
             act.Invoking(a => a()).Should().Throw<ConfigurationException>();
         }
 
-        /// <summary>
-        /// Starts CoordinatedShutdown from inside a ReceiveAsync handler, i.e. while TaskScheduler.Current is
-        /// the actor's own task scheduler, and optionally stops itself straight after.
-        /// </summary>
-        private sealed class RunShutdownFromReceiveAsync : ReceiveActor
+        private sealed class StartShutdown : ReceiveActor
         {
-            public RunShutdownFromReceiveAsync(bool stopSelf, TaskCompletionSource<Task<Done>> runTask)
+            public StartShutdown(bool terminate, bool stopSelf, TaskCompletionSource<Task> shutdown)
             {
                 ReceiveAsync<string>(_ =>
                 {
-                    runTask.TrySetResult(CoordinatedShutdown.Get(Context.System).Run(UnknownReason.Instance));
+                    var system = Context.System;
+                    shutdown.SetResult(terminate
+                        ? system.Terminate()
+                        : Get(system).Run(UnknownReason.Instance, PhaseServiceUnbind));
                     if (stopSelf)
                         Context.Stop(Self);
                     return Task.CompletedTask;
                 });
-            }
-        }
+    }
+}
 
-        private sealed class TerminateFromReceiveAsync : ReceiveActor
+        [Theory(DisplayName = "Should_CompleteShutdown_When_StartedFromReceiveAsync")]
+        [InlineData(false, true)]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        public async Task Should_CompleteShutdown_When_StartedFromReceiveAsync(bool terminate, bool stopSelf)
         {
-            public TerminateFromReceiveAsync(TaskCompletionSource<Task> terminateTask)
+            var system = ActorSystem.Create("shutdown-from-receive-async", Sys.Settings.Config);
+            var shutdown = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var phaseStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var finishPhase = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var coordinatedShutdown = Get(system);
+            coordinatedShutdown.AddTask(PhaseServiceUnbind, "wait-for-test", () =>
             {
-                ReceiveAsync<string>(_ =>
-                {
-                    terminateTask.TrySetResult(Context.System.Terminate());
-                    return Task.CompletedTask;
-                });
-            }
-        }
+                phaseStarted.SetResult();
+                return finishPhase.Task;
+            });
 
-        private ActorSystem CreateSystemWithShortPhaseTimeouts(string name)
-        {
-            return ActorSystem.Create(name, ConfigurationFactory.ParseString(@"
-                akka.coordinated-shutdown.default-phase-timeout = 2s
-                akka.coordinated-shutdown.phases.actor-system-terminate.timeout = 2s")
-                .WithFallback(Sys.Settings.Config));
-        }
-
-        private static async Task ForceTerminate(ActorSystem sys)
-        {
-            if (sys.WhenTerminated.IsCompleted)
-                return;
-            // don't await Terminate(): it returns the CoordinatedShutdown run task under test
-            _ = ((ActorSystemImpl)sys).FinalTerminate();
-            await Task.WhenAny(sys.WhenTerminated, Task.Delay(TimeSpan.FromSeconds(5)));
-        }
-
-        [Fact(DisplayName = "Should_TerminateTheSystem_When_RunIsCalledFromReceiveAsyncOfAnActorThatThenStops")]
-        public async Task Should_TerminateTheSystem_When_RunIsCalledFromReceiveAsyncOfAnActorThatThenStops()
-        {
-            var sys = CreateSystemWithShortPhaseTimeouts("cs-receive-async-stop");
+            var caller = system.ActorOf(Props.Create(() => new StartShutdown(terminate, stopSelf, shutdown)));
+            var callerStopped = caller.WatchAsync();
             try
             {
-                // a phase task that completes asynchronously, so the phase transition is a real continuation
-                CoordinatedShutdown.Get(sys).AddTask(PhaseServiceUnbind, "async-task", async () =>
-                {
-                    await Task.Delay(200).ConfigureAwait(false);
-                    return Done.Instance;
-                });
+                caller.Tell("go");
+                var run = await shutdown.Task.WaitAsync(RemainingOrDefault);
+                await phaseStarted.Task.WaitAsync(RemainingOrDefault);
+                if (stopSelf)
+                    Assert.True(await callerStopped.WaitAsync(RemainingOrDefault));
 
-                var runTask = new TaskCompletionSource<Task<Done>>(TaskCreationOptions.RunContinuationsAsynchronously);
-                sys.ActorOf(Props.Create(() => new RunShutdownFromReceiveAsync(true, runTask))).Tell("go");
-                var run = await runTask.Task.WaitAsync(TimeSpan.FromSeconds(5));
-
-                await sys.WhenTerminated.WaitAsync(TimeSpan.FromSeconds(15));
-                await run.WaitAsync(TimeSpan.FromSeconds(5));
+                finishPhase.SetResult(Done.Instance);
+                await system.WhenTerminated.WaitAsync(RemainingOrDefault);
+                await run.WaitAsync(RemainingOrDefault);
+                Assert.Same(run, coordinatedShutdown.Run(UnknownReason.Instance));
             }
             finally
             {
-                await ForceTerminate(sys);
-            }
-        }
-
-        [Fact(DisplayName = "Should_CompleteTheRunTask_When_RunIsCalledFromReceiveAsync")]
-        public async Task Should_CompleteTheRunTask_When_RunIsCalledFromReceiveAsync()
-        {
-            var sys = CreateSystemWithShortPhaseTimeouts("cs-receive-async");
-            try
-            {
-                var runTask = new TaskCompletionSource<Task<Done>>(TaskCreationOptions.RunContinuationsAsynchronously);
-                sys.ActorOf(Props.Create(() => new RunShutdownFromReceiveAsync(false, runTask))).Tell("go");
-                var run = await runTask.Task.WaitAsync(TimeSpan.FromSeconds(5));
-
-                await sys.WhenTerminated.WaitAsync(TimeSpan.FromSeconds(10));
-                // the very task that Terminate() and every other Run caller is handed
-                var result = await run.WaitAsync(TimeSpan.FromSeconds(10));
-                result.Should().Be(Done.Instance);
-                CoordinatedShutdown.Get(sys).Run(ClrExitReason.Instance).Should().BeSameAs(run);
-            }
-            finally
-            {
-                await ForceTerminate(sys);
-            }
-        }
-
-        [Fact(DisplayName = "Should_CompleteTheTerminateTask_When_TerminateIsCalledFromReceiveAsync")]
-        public async Task Should_CompleteTheTerminateTask_When_TerminateIsCalledFromReceiveAsync()
-        {
-            var sys = CreateSystemWithShortPhaseTimeouts("cs-terminate-receive-async");
-            try
-            {
-                var terminateTask = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
-                sys.ActorOf(Props.Create(() => new TerminateFromReceiveAsync(terminateTask))).Tell("go");
-                var terminate = await terminateTask.Task.WaitAsync(TimeSpan.FromSeconds(5));
-
-                // what ActorSystem.Dispose() blocks on
-                await terminate.WaitAsync(TimeSpan.FromSeconds(15));
-                sys.WhenTerminated.IsCompleted.Should().BeTrue();
-            }
-            finally
-            {
-                await ForceTerminate(sys);
+                finishPhase.TrySetResult(Done.Instance);
+                if (!system.WhenTerminated.IsCompleted)
+                    await ((ActorSystemImpl)system).FinalTerminate().WaitAsync(RemainingOrDefault);
             }
         }
     }
