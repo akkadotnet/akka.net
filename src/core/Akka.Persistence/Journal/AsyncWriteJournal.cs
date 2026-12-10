@@ -13,8 +13,8 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
-using Akka.Pattern;
 using Akka.Configuration;
+using Akka.Pattern;
 
 namespace Akka.Persistence.Journal
 {
@@ -31,7 +31,7 @@ namespace Akka.Persistence.Journal
         private readonly int _replayFilterWindowSize;
         private readonly int _replayFilterMaxOldWriters;
         private readonly bool _replayDebugEnabled;
-        private static readonly ConditionalWeakTable<IActorRef, ReplyOrder> ReplyOrders = new();
+        private static readonly ConditionalWeakTable<IActorRef, ReplyOrder> _replyOrders = new();
         private readonly ReplyOrder _replyOrder;
 
         private readonly IReadOnlyDictionary<string, object> _defaultHealthCheckTags;
@@ -92,8 +92,10 @@ namespace Akka.Persistence.Journal
             _replayFilterMaxOldWriters = config.GetInt("replay-filter.max-old-writers", 10);
             _replayDebugEnabled = config.GetBoolean("replay-filter.debug", false);
 
+            // In-flight writes outlive a journal instance, so their receiver must survive the default
+            // restart behavior that stops the journal's children.
             var system = (ExtendedActorSystem)Context.System;
-            _replyOrder = ReplyOrders.GetValue(Self, journal =>
+            _replyOrder = _replyOrders.GetValue(Self, journal =>
                 new ReplyOrder(system.SystemActorOf(Props.Create(() => new Resequencer(journal)))));
             _defaultHealthCheckTags = new Dictionary<string, object>
             {
@@ -377,11 +379,8 @@ namespace Akka.Persistence.Journal
             var self = Self;
             _replyOrder.NextSequenceNr += message.Messages.Aggregate(1, (acc, m) => acc + m.Size);
             var atomicWriteCount = message.Messages.Count(x => x is AtomicWrite);
-            
-            // Using an async local function instead of ContinueWith
-#pragma warning disable CS4014
-            ExecuteBatch(message, atomicWriteCount, self, counter);
-#pragma warning restore CS4014
+
+            _ = ExecuteBatch(message, atomicWriteCount, self, counter);
         }
 
         private async Task ExecuteBatch(WriteMessages message, int atomicWriteCount, IActorRef self, long resequencerCounter)
@@ -423,7 +422,7 @@ namespace Akka.Persistence.Journal
                 ? new WriteMessageSuccess(x, writeMessage.ActorInstanceId)
                 : new WriteMessageRejected(x, exception, writeMessage.ActorInstanceId), results, resequencerCounter, writeMessage, resequencer, writeJournal);
         }
-        
+
         private static void Resequence(Func<IPersistentRepresentation, Exception?, object> mapper,
             IImmutableList<Exception>? results, long resequencerCounter, WriteMessages msg, IActorRef resequencer, IActorRef writeJournal)
         {
@@ -487,13 +486,14 @@ namespace Akka.Persistence.Journal
             public IActorRef Sender { get; }
         }
 
-        internal sealed class Resequencer : ActorBase
+        private sealed class Resequencer : ActorBase
         {
             private readonly IDictionary<long, Desequenced> _delayed = new Dictionary<long, Desequenced>();
             private long _delivered = 0L;
 
             public Resequencer(IActorRef journal)
             {
+                // The receiver is a sibling, so stopping the journal will not stop it automatically.
                 Context.Watch(journal);
             }
 

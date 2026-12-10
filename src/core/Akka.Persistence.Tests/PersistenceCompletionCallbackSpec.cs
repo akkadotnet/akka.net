@@ -5,6 +5,8 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -590,6 +592,24 @@ namespace Akka.Persistence.Tests
                         });
                         break;
 
+                    case "persist-empty":
+                        PersistAllAsync(Array.Empty<TestEvent>(), _ => _probe.Tell("unexpected-handler"));
+                        _probe.Tell("empty-processed");
+                        break;
+
+                    case "persist-empty-async-handler":
+                        PersistAllAsync(Array.Empty<TestEvent>(), _ =>
+                        {
+                            _probe.Tell("unexpected-handler");
+                            return Task.CompletedTask;
+                        });
+                        _probe.Tell("empty-processed");
+                        break;
+
+                    case "persist-one":
+                        Persist(new TestEvent("one"), _ => _probe.Tell(LastSequenceNr));
+                        break;
+
                     case "check":
                         Sender.Tell(_completionCalled);
                         break;
@@ -833,6 +853,21 @@ namespace Akka.Persistence.Tests
             actor.Tell("check");
             var completionCalled = await ExpectMsgAsync<bool>();
             completionCalled.Should().BeTrue();
+        }
+
+        [Theory(DisplayName = "PersistAllAsync without a completion callback should ignore an empty batch")]
+        [InlineData("persist-empty")]
+        [InlineData("persist-empty-async-handler")]
+        public async Task Should_ignore_empty_PersistAllAsync_batch(string command)
+        {
+            var probe = CreateTestProbe();
+            var actor = ActorOf(Props.Create(() => new EmptyEventsWithCompletionActor(Name, probe)));
+            var timeout = TimeSpan.FromSeconds(5);
+
+            actor.Tell(command);
+            await probe.ExpectMsgAsync("empty-processed", timeout);
+            actor.Tell("persist-one");
+            await probe.ExpectMsgAsync(1L, timeout);
         }
 
         [Fact(DisplayName = "Persist followed by PersistAll with empty events should maintain execution order")]

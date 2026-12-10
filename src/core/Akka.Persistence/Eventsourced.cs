@@ -622,11 +622,11 @@ namespace Akka.Persistence
             }
 
             void Inv(object o) => handler((TEvent)o);
-            // like PersistAll, persisting no events is a no-op: an AtomicWrite cannot be empty
-            if (events == null) return;
-
             var enumerable = events as TEvent[] ?? events.ToArray();
-            if (enumerable.Length == 0) return;
+            if (enumerable.Length == 0)
+            {
+                return;
+            }
 
             foreach (var @event in enumerable)
             {
@@ -703,11 +703,11 @@ namespace Akka.Persistence
 
             Func<object, Task> Inv(Func<TEvent, Task> h) => o => h((TEvent)o);
             var asyncInv = Inv(handler);
-            // like PersistAll, persisting no events is a no-op: an AtomicWrite cannot be empty
-            if (events == null) return;
-
             var enumerable = events as TEvent[] ?? events.ToArray();
-            if (enumerable.Length == 0) return;
+            if (enumerable.Length == 0)
+            {
+                return;
+            }
 
             foreach (var @event in enumerable)
             {
