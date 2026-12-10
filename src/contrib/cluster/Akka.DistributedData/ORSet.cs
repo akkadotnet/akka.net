@@ -736,8 +736,17 @@ namespace Akka.DistributedData
                 }
             }
 
+            // Advance the version vector by the remove dot only, as JVM Akka does. The remover's whole
+            // vector may cover adds by third nodes that reached the remover before this replica; merging
+            // it would make this replica treat those adds as already seen, and drop them on arrival.
+            // A dot at version 0 means the remover never added anything, so there is nothing to record.
+            var removeDot = kv.Value;
+            var newVersionVector = removeDot is SingleVersionVector { Version: 0L }
+                ? VersionVector
+                : VersionVector.Merge(removeDot);
+
             ClearAncestor();
-            return new ORSet<T>(newElementsMap, VersionVector.Merge(other.VersionVector));
+            return new ORSet<T>(newElementsMap, newVersionVector);
         }
 
         public ORSet<T> ResetDelta()
