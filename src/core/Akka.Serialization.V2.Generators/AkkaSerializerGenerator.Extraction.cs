@@ -464,8 +464,7 @@ public sealed partial class AkkaSerializerGenerator
             baseTypeNames: GetBaseTypeNames(target),
             inaccessibleReason: DescribeInaccessibleDeclaration(target),
             backingFormatter: formatter,
-            witnessBaseTypes: GetWitnessBaseTypes(target, compilation),
-            replicatedDataWitnessTypes: GetReplicatedDataWitnessTypes(target, compilation));
+            witnessBaseTypes: GetWitnessBaseTypes(target, compilation));
     }
 
     private static string? ReadStringNamedArgument(AttributeData attribute, string name)
@@ -1374,8 +1373,7 @@ public sealed partial class AkkaSerializerGenerator
                 constructionPlan: ConstructionPlan.Empty, definitionFullName: definitionFullName,
                 isSealed: true, isValueType: true, foreignAssemblyName: GetForeignAssemblyName(symbol, knownTypes),
                 inaccessibleReason: DescribeInaccessibleDeclaration(symbol), formatters: formatters,
-                witnessBaseTypes: GetWitnessBaseTypes(symbol, compilation),
-                replicatedDataWitnessTypes: GetReplicatedDataWitnessTypes(symbol, compilation));
+                witnessBaseTypes: GetWitnessBaseTypes(symbol, compilation));
         }
 
         var fields = new List<FieldInfo>();
@@ -1455,24 +1453,7 @@ public sealed partial class AkkaSerializerGenerator
             foreignAssemblyName: GetForeignAssemblyName(symbol, knownTypes),
             baseTypeNames: GetBaseTypeNames(symbol),
             inaccessibleReason: DescribeInaccessibleDeclaration(symbol), formatters: formatters,
-            witnessBaseTypes: GetWitnessBaseTypes(symbol, compilation),
-            replicatedDataWitnessTypes: GetReplicatedDataWitnessTypes(symbol, compilation));
-    }
-
-    private static ImmutableArray<string> GetReplicatedDataWitnessTypes(INamedTypeSymbol symbol, Compilation compilation)
-    {
-        const string replicatedData = "Akka.DistributedData.IReplicatedData`1";
-        const string witness = "Akka.DistributedData.Serialization.IReplicatedDataTypeWitness";
-        var definition = compilation.GetTypeByMetadataName(replicatedData);
-        if (definition == null || compilation.GetTypeByMetadataName(witness) == null)
-            return ImmutableArray<string>.Empty;
-
-        return GetLocalHierarchyTypes(symbol, compilation).Prepend(symbol)
-            .Where(candidate => candidate.AllInterfaces.Any(implemented =>
-                SymbolEqualityComparer.Default.Equals(implemented.OriginalDefinition, definition)
-                && SymbolEqualityComparer.Default.Equals(implemented.TypeArguments[0], candidate)))
-            .Select(candidate => candidate.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
-            .ToImmutableArray();
+            witnessBaseTypes: GetWitnessBaseTypes(symbol, compilation));
     }
 
     private static ImmutableArray<string> GetWitnessBaseTypes(INamedTypeSymbol symbol, Compilation compilation)

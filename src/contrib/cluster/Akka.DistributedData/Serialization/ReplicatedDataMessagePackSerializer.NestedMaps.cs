@@ -1,7 +1,6 @@
 // Copyright (C) 2013-2026 .NET Foundation <https://github.com/akkadotnet/akka.net>
 #nullable enable
 using System;
-using System.Linq;
 using System.Runtime.Serialization;
 using Akka.Serialization.V2;
 
@@ -18,13 +17,11 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         return MatchLeaf(matcher) ? matcher.Descriptor : null;
     }
 
-    private bool MatchDictionaryValue(IReplicatedDataTypeVisitor<bool> matcher)
+    private bool MatchDictionaryValue(IDictionaryValueVisitor<bool> matcher)
         => matcher.Visit<GCounter>() || matcher.Visit<PNCounter>() || matcher.Visit<Flag>() || matcher.Visit<VersionVector>()
-            || MatchLeaf(new SetValueMatcher(matcher))
-            || system.Serialization.RegisteredSerializers.OfType<IReplicatedDataTypeWitness>()
-                .Any(serializer => serializer.MatchesReplicatedDataType(matcher));
+            || MatchLeaf(new SetValueMatcher(matcher));
 
-    private sealed class SetValueMatcher(IReplicatedDataTypeVisitor<bool> matcher) : ITypeVisitor<bool>
+    private sealed class SetValueMatcher(IDictionaryValueVisitor<bool> matcher) : ITypeVisitor<bool>
     {
         public bool Visit<T>() where T : notnull
             => matcher.Visit<ORSet<T>>() || matcher.Visit<GSet<T>>() || matcher.Visit<LWWRegister<T>>();
@@ -86,7 +83,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         }
     }
 
-    private sealed class NestedMapValueMatcher<TKey>(Type type) : IReplicatedDataTypeVisitor<bool> where TKey : notnull
+    private sealed class NestedMapValueMatcher<TKey>(Type type) : IDictionaryValueVisitor<bool> where TKey : notnull
     {
         internal Type? ValueType { get; private set; }
 
@@ -133,7 +130,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         };
     }
 
-    private sealed class NestedMapValueVisitor<TKey> : IReplicatedDataTypeVisitor<NestedMapWitness> where TKey : notnull
+    private sealed class NestedMapValueVisitor<TKey> : IDictionaryValueVisitor<NestedMapWitness> where TKey : notnull
     {
         public NestedMapWitness Visit<TValue>() where TValue : IReplicatedData<TValue>
             => new(NestedMapFactory<ORDictionary<TKey, TValue>>.Instance);

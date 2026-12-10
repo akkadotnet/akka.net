@@ -69,18 +69,13 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         if (BuiltInTypes.TryGetValue(type, out var builtIn))
             return builtIn;
 
-        return DescribeGeneratedType(type, replicatedData: false);
-    }
-
-    private CrdtTypeWire? DescribeGeneratedType(Type type, bool replicatedData)
-    {
-        if (DescribeOwnedType(type, FindBoundGeneratedSerializer(type), replicatedData) is { } bound)
+        if (DescribeOwnedType(type, FindBoundGeneratedSerializer(type)) is { } bound)
             return bound;
 
         CrdtTypeWire? owner = null;
         foreach (var serializer in system.Serialization.RegisteredSerializers.OfType<AkkaSerializer>())
         {
-            if (DescribeOwnedType(type, serializer, replicatedData) is not { } candidate)
+            if (DescribeOwnedType(type, serializer) is not { } candidate)
                 continue;
             if (owner is not null)
                 return null;
@@ -102,19 +97,18 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         }
     }
 
-    private static CrdtTypeWire? DescribeOwnedType(Type type, AkkaSerializer? serializer, bool replicatedData)
+    private static CrdtTypeWire? DescribeOwnedType(Type type, AkkaSerializer? serializer)
     {
         if (serializer is null || !serializer.TryGetTypeManifest(type, out var manifest))
             return null;
 
-        var valid = replicatedData
-            ? serializer is IReplicatedDataTypeWitness witness
-                && witness.TryVisitReplicatedDataType(manifest, ReplicatedDataTypeValidator.Instance, out _)
-            : serializer.TryVisitType(manifest, TypeIdentityVisitor.Instance, out var visitedType) && visitedType == type;
-        return valid
+        return serializer.TryVisitType(manifest, GeneratedElementTypeVisitor.Instance, out var visitedType) && visitedType == type
             ? new(CrdtTypeKind.Generated, serializer.Identifier, manifest) { DeclaredType = type, Serializer = serializer }
             : null;
     }
+
+    private static SerializationException UnsupportedElementType(Type type)
+        => new($"Unsupported CRDT element type [{type}].");
 
     private AkkaSerializer ElementSerializer(CrdtTypeWire type)
     {
@@ -126,9 +120,15 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
     }
 
     private CrdtTypeWire ResolveElementSerializer(CrdtTypeWire type)
-        => type.Kind == CrdtTypeKind.Generated && type.Serializer is null
-            ? type with { Serializer = ElementSerializer(type) }
-            : type;
+    {
+        if (type.Kind != CrdtTypeKind.Generated || type.Serializer is not null)
+            return type;
+
+        var serializer = ElementSerializer(type);
+        if (!serializer.TryVisitType(type.Manifest!, GeneratedElementTypeVisitor.Instance, out _))
+            throw new SerializationException($"Unknown CRDT element manifest [{type.Manifest}] for serializer ID [{type.SerializerId}].");
+        return type with { Serializer = serializer };
+    }
 
     private CrdtTypeWire ResolveDescriptorSerializers(CrdtTypeWire type)
     {
@@ -173,7 +173,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             case CrdtTypeKind.Address: return visitor.Visit<Address>();
             case CrdtTypeKind.UniqueAddress: return visitor.Visit<UniqueAddress>();
             case CrdtTypeKind.Generated:
-                if ((type.Serializer ?? ElementSerializer(type)).TryVisitType(type.Manifest!, visitor, out var result))
+                if (ResolveElementSerializer(type).Serializer!.TryVisitType(type.Manifest!, visitor, out var result))
                     return result;
                 throw new SerializationException($"Unknown CRDT element manifest [{type.Manifest}] for serializer ID [{type.SerializerId}].");
             default:
@@ -181,11 +181,18 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         }
     }
 
-    private sealed class TypeIdentityVisitor : ITypeVisitor<Type>
+    private sealed class GeneratedElementTypeVisitor : ITypeVisitor<Type>
     {
-        internal static readonly TypeIdentityVisitor Instance = new();
+        internal static readonly GeneratedElementTypeVisitor Instance = new();
 
-        public Type Visit<T>() where T : notnull => typeof(T);
+        public Type Visit<T>() where T : notnull
+        {
+            // The default value tests structs. Array covariance tests classes and interfaces.
+            if (default(T) is IReplicatedData || Array.Empty<T>() is IReplicatedData[])
+                throw UnsupportedElementType(typeof(T));
+
+            return typeof(T);
+        }
     }
 
     private static void RequireType(CrdtTypeWire actual, CrdtTypeWire expected)
@@ -201,6 +208,8 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
 
         var serializer = type.Serializer!;
         var runtimeType = value.GetType();
+        if (value is IReplicatedData)
+            throw UnsupportedElementType(runtimeType);
         if (runtimeType == type.DeclaredType && type.Manifest![0] != '\0')
             return buffer.Add(serializer, null, value);
 
@@ -250,7 +259,10 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         var manifest = count == 2 ? reader.ReadString() : type.Manifest;
         if (count is < 1 or > 2 || manifest is null)
             throw new SerializationException("Invalid inline CRDT element.");
-        return (type.Serializer ?? ElementSerializer(type)).Deserialize(reader.ReadRaw(), manifest);
+        var value = (type.Serializer ?? ElementSerializer(type)).Deserialize(reader.ReadRaw(), manifest);
+        if (value is IReplicatedData)
+            throw UnsupportedElementType(value.GetType());
+        return value;
     }
 
     private (T[] Values, CrdtElementsWire Wire) EncodeElements<T>(IEnumerable<T> source, CrdtTypeWire type, ElementBuffer buffer)
