@@ -85,7 +85,6 @@ namespace Akka.DistributedData
 
         public abstract VersionVector PruningCleanup(UniqueAddress removedNode);
 
-
         public bool Equals(VersionVector other)
         {
             if (ReferenceEquals(other, null)) return false;
@@ -94,7 +93,7 @@ namespace Akka.DistributedData
             return CompareOnlyTo(other, Ordering.Same) == Ordering.Same;
         }
 
-        
+
         public override bool Equals(object obj) => obj is VersionVector vector && Equals(vector);
 
         public override int GetHashCode()
@@ -150,7 +149,11 @@ namespace Akka.DistributedData
         /// </summary>
         public Ordering Compare(VersionVector other) => CompareOnlyTo(other, Ordering.FullOrder);
 
-        // When a caller asks about one order, a conflicting direction is enough to reject it.
+        /// <summary>
+        /// Compares versions by node. Extra nodes or higher versions place a vector after the other.
+        /// Differences in both directions make the vectors concurrent. A request for a specific
+        /// before, after, or same result can stop once that result is impossible.
+        /// </summary>
         private Ordering CompareOnlyTo(VersionVector other, Ordering requestedOrder)
         {
             if (ReferenceEquals(this, other)) return Ordering.Same;
@@ -223,7 +226,6 @@ namespace Akka.DistributedData
             if (current == Ordering.Same) return next;
             return next == Ordering.Same || current == next ? current : Ordering.Concurrent;
         }
-
     }
 
     [DebuggerDisplay("VersionVector({Node}->{Version})")]
@@ -238,7 +240,7 @@ namespace Akka.DistributedData
                 Current = new KeyValuePair<UniqueAddress, long>(node, version);
             }
 
-            
+
             public void Dispose() { }
 
             public bool MoveNext()
@@ -301,13 +303,13 @@ namespace Akka.DistributedData
             switch (other)
             {
                 case MultiVersionVector vector1:
-                {
-                    var v2 = vector1.Versions.GetValueOrDefault(Node, 0L);
-                    var mergedVersions = v2 >= Version ? vector1.Versions : vector1.Versions.SetItem(Node, Version);
-                    // Canonicalize single-entry results so logically single-dot
-                    // vectors do not leak into the MVV/MVV ORSet merge path.
-                    return VersionVector.Create(mergedVersions);
-                }
+                    {
+                        var v2 = vector1.Versions.GetValueOrDefault(Node, 0L);
+                        var mergedVersions = v2 >= Version ? vector1.Versions : vector1.Versions.SetItem(Node, Version);
+                        // Canonicalize single-entry results so logically single-dot
+                        // vectors do not leak into the MVV/MVV ORSet merge path.
+                        return VersionVector.Create(mergedVersions);
+                    }
                 case SingleVersionVector vector when Node == vector.Node:
                     return Version >= vector.Version ? this : new SingleVersionVector(vector.Node, vector.Version);
                 case SingleVersionVector vector:
@@ -383,23 +385,23 @@ namespace Akka.DistributedData
             switch (other)
             {
                 case MultiVersionVector vector1:
-                {
-                    var merged = vector1.Versions.ToBuilder();
-                    foreach (var pair in Versions)
                     {
-                        var mergedCurrentTime = merged.GetValueOrDefault(pair.Key, 0L);
-                        if (pair.Value >= mergedCurrentTime)
-                            merged[pair.Key] = pair.Value;
-                    }
+                        var merged = vector1.Versions.ToBuilder();
+                        foreach (var pair in Versions)
+                        {
+                            var mergedCurrentTime = merged.GetValueOrDefault(pair.Key, 0L);
+                            if (pair.Value >= mergedCurrentTime)
+                                merged[pair.Key] = pair.Value;
+                        }
 
-                    return VersionVector.Create(merged.ToImmutable());
-                }
+                        return VersionVector.Create(merged.ToImmutable());
+                    }
                 case SingleVersionVector vector:
-                {
-                    var v1 = Versions.GetValueOrDefault(vector.Node, 0L);
-                    var merged = v1 >= vector.Version ? Versions : Versions.SetItem(vector.Node, vector.Version);
-                    return VersionVector.Create(merged);
-                }
+                    {
+                        var v1 = Versions.GetValueOrDefault(vector.Node, 0L);
+                        var merged = v1 >= vector.Version ? Versions : Versions.SetItem(vector.Node, vector.Version);
+                        return VersionVector.Create(merged);
+                    }
                 default:
                     throw new NotSupportedException("MultiVersionVector doesn't support merge with provided version vector");
             }
@@ -415,11 +417,11 @@ namespace Akka.DistributedData
         public override VersionVector PruningCleanup(UniqueAddress removedNode) =>
             VersionVector.Create(Versions.Remove(removedNode));
 
-        
+
         public override string ToString() =>
             $"VersionVector({string.Join(";", Versions.Select(kv => $"({kv.Key}->{kv.Value})"))})";
 
-        
+
         public override int GetHashCode()
         {
             unchecked
