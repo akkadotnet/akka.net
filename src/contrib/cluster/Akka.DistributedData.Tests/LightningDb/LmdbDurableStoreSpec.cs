@@ -6,7 +6,6 @@
 //-----------------------------------------------------------------------
 
 #nullable enable
-#nullable enable
 
 using System;
 using System.Buffers;
@@ -60,11 +59,12 @@ namespace Akka.DistributedData.Tests.LightningDb
         }
 
         [Theory(DisplayName = "Should_WriteFramedRecords_When_TheSerializerWritesDirectlyToTheBuffer")]
-        [InlineData(false, true)]
-        [InlineData(true, false)]
-        [InlineData(true, true)]
+        [InlineData(false, true, false)]
+        [InlineData(true, false, false)]
+        [InlineData(true, true, false)]
+        [InlineData(true, false, true)]
         public async Task Should_WriteFramedRecords_When_TheSerializerWritesDirectlyToTheBuffer(
-            bool writeBehind, bool secondWrite)
+            bool writeBehind, bool secondWrite, bool flushOnShutdown)
         {
             var directory = Directory.CreateTempSubdirectory("akka-lmdb-direct-writer-");
             var interval = TimeSpan.FromSeconds(1);
@@ -102,7 +102,12 @@ namespace Akka.DistributedData.Tests.LightningDb
                     await probe.ExpectMsgAsync("stored", ReplyTimeout);
                 }
 
-                if (writeBehind)
+                if (flushOnShutdown)
+                {
+                    // Leave the virtual timer pending so only PostStop can flush this write.
+                    await kit.ShutdownAsync(ReplyTimeout, verifySystemShutdown: true);
+                }
+                else if (writeBehind)
                 {
                     // Advance only to the first write's deadline, then wait for the timer's mailbox turn.
                     scheduler.Advance(secondWrite ? midpoint : interval);
@@ -110,7 +115,6 @@ namespace Akka.DistributedData.Tests.LightningDb
                     await probe.ExpectMsgAsync<ActorIdentity>(identity => identity.Subject == store, ReplyTimeout);
                 }
 
-                // Read the committed records before shutdown can flush pending writes.
                 using var environment = new LightningEnvironment(directory.FullName) { MaxDatabases = 1 };
                 environment.Open(EnvironmentOpenFlags.NoLock | EnvironmentOpenFlags.ReadOnly);
                 using var transaction = environment.BeginTransaction(TransactionBeginFlags.ReadOnly);
