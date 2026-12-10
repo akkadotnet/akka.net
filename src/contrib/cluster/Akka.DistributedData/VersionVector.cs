@@ -56,7 +56,7 @@ namespace Akka.DistributedData
 
         public abstract IEnumerator<KeyValuePair<UniqueAddress, long>> VersionEnumerator { get; }
 
-        internal abstract IEnumerable<(UniqueAddress addr, long version)> InternalVersions { get; }
+        internal abstract Ordering CompareToSingle(SingleVersionVector other);
 
         public static readonly VersionVector Empty = new MultiVersionVector(ImmutableDictionary<UniqueAddress, long>.Empty);
 
@@ -100,13 +100,15 @@ namespace Akka.DistributedData
 
         public override int GetHashCode()
         {
+            if (this is SingleVersionVector single) return single.GetHashCode();
+
             unchecked
             {
-                var vector = NormalizeForComparison(this);
-                var hash = vector.Count;
-                foreach (var (node, version) in vector.InternalVersions)
+                var versions = ((MultiVersionVector)this).NormalizeForComparison();
+                var hash = versions.Count;
+                foreach (var entry in versions)
                 {
-                    hash += VersionHashCode(node, version);
+                    hash += VersionHashCode(entry.Key, entry.Value);
                 }
 
                 return hash;
@@ -173,21 +175,33 @@ namespace Akka.DistributedData
         {
             if (ReferenceEquals(this, other)) return Ordering.Same;
 
-            var left = NormalizeForComparison(this);
-            var right = NormalizeForComparison(other);
+            if (other is SingleVersionVector rightSingle)
+                return CompareToSingle(rightSingle);
+
+            if (this is SingleVersionVector leftSingle)
+            {
+                return other.CompareToSingle(leftSingle) switch
+                {
+                    Ordering.Before => Ordering.After,
+                    Ordering.After => Ordering.Before,
+                    var ordering => ordering
+                };
+            }
+
+            var left = ((MultiVersionVector)this).NormalizeForComparison();
+            var right = ((MultiVersionVector)other).NormalizeForComparison();
             var currentOrder = Ordering.Same;
             var commonNodes = 0;
-            foreach (var (node, version) in left.InternalVersions)
+            foreach (var entry in left)
             {
-                var otherVersion = right.VersionAt(node);
-                var hasNode = otherVersion != 0 || right.Contains(node);
+                var hasNode = right.TryGetValue(entry.Key, out var otherVersion);
                 if (hasNode)
                 {
                     commonNodes++;
-                    if (version == otherVersion) continue;
+                    if (entry.Value == otherVersion) continue;
                 }
 
-                var nodeOrder = !hasNode || version > otherVersion ? Ordering.After : Ordering.Before;
+                var nodeOrder = !hasNode || entry.Value > otherVersion ? Ordering.After : Ordering.Before;
                 if (currentOrder != Ordering.Same && currentOrder != nodeOrder) return Ordering.Concurrent;
                 if (order != Ordering.FullOrder && order != nodeOrder) return nodeOrder;
                 currentOrder = nodeOrder;
@@ -198,19 +212,6 @@ namespace Akka.DistributedData
                 return currentOrder == Ordering.After ? Ordering.Concurrent : Ordering.Before;
 
             return currentOrder;
-        }
-
-        private static VersionVector NormalizeForComparison(VersionVector vector)
-        {
-            if (vector is not MultiVersionVector multi
-                || ReferenceEquals(multi.Versions.KeyComparer, EqualityComparer<UniqueAddress>.Default))
-                return vector;
-
-            // Use UniqueAddress equality even when the supplied dictionary uses another comparer.
-            // Repeated entries for one node contribute its highest version.
-            var versions = multi.Versions.GroupBy(entry => entry.Key)
-                .ToImmutableDictionary(group => group.Key, group => group.Max(entry => entry.Value));
-            return Create(versions);
         }
     }
 
@@ -262,12 +263,11 @@ namespace Akka.DistributedData
         public override int Count => 1;
         public override IEnumerator<KeyValuePair<UniqueAddress, long>> VersionEnumerator => new Enumerator(Node, Version);
 
-        internal override IEnumerable<(UniqueAddress addr, long version)> InternalVersions
+        internal override Ordering CompareToSingle(SingleVersionVector other)
         {
-            get
-            {
-                yield return (Node, Version);
-            }
+            if (Node != other.Node) return Ordering.Concurrent;
+            if (Version == other.Version) return Ordering.Same;
+            return Version > other.Version ? Ordering.After : Ordering.Before;
         }
 
         public override VersionVector Increment(UniqueAddress node)
@@ -346,8 +346,33 @@ namespace Akka.DistributedData
         public override int Count => Versions.Count;
         public override IEnumerator<KeyValuePair<UniqueAddress, long>> VersionEnumerator => Versions.GetEnumerator();
 
-        internal override IEnumerable<(UniqueAddress addr, long version)> InternalVersions =>
-            Versions.Select(x => (x.Key, x.Value));
+        internal override Ordering CompareToSingle(SingleVersionVector other)
+        {
+            var versions = NormalizeForComparison();
+            if (!versions.TryGetValue(other.Node, out var version))
+                return versions.IsEmpty ? Ordering.Before : Ordering.Concurrent;
+
+            if (version < other.Version)
+                return versions.Count == 1 ? Ordering.Before : Ordering.Concurrent;
+
+            return version > other.Version || versions.Count > 1 ? Ordering.After : Ordering.Same;
+        }
+
+        internal ImmutableDictionary<UniqueAddress, long> NormalizeForComparison()
+        {
+            if (ReferenceEquals(Versions.KeyComparer, EqualityComparer<UniqueAddress>.Default))
+                return Versions;
+
+            // Repeated entries for one node under UniqueAddress equality contribute its highest version.
+            var normalized = ImmutableDictionary.CreateBuilder<UniqueAddress, long>();
+            foreach (var entry in Versions)
+            {
+                if (!normalized.TryGetValue(entry.Key, out var version) || entry.Value > version)
+                    normalized[entry.Key] = entry.Value;
+            }
+
+            return normalized.ToImmutable();
+        }
 
         // Construct results through VersionVector.Create so single-entry
         // dictionaries canonicalize to SingleVersionVector. That keeps

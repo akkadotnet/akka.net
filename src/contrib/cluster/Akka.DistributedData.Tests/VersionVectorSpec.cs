@@ -141,6 +141,19 @@ namespace Akka.DistributedData.Tests
             var vv5_2 = vv4_2.Increment(_node3);
             Assert.True(vv3_1.IsBefore(vv5_2));
             Assert.True(vv5_2.IsAfter(vv3_1));
+
+            // The lower port sorts first by address, but its higher UID puts it last in hash order.
+            var lowerPort = new UniqueAddress(_node1.Address, 3);
+            var single = VersionVector.Create(lowerPort, 10);
+            var multi = VersionVector.Create(ImmutableDictionary<UniqueAddress, long>.Empty
+                .Add(lowerPort, 10).Add(_node2, 20));
+
+            Assert.Multiple(
+                () => Assert.Equal(VersionVector.Ordering.Before, single.Compare(multi)),
+                () => Assert.Equal(VersionVector.Ordering.After, multi.Compare(single)),
+                () => Assert.True(single.IsBefore(multi)),
+                () => Assert.True(multi.IsAfter(single)),
+                () => Assert.False(single.IsConcurrent(multi)));
         }
         [Fact]
         public void VersionVector_must_pass_misc_comparison_test_6()
