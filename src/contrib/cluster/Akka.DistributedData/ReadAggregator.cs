@@ -98,16 +98,16 @@ namespace Akka.DistributedData
                         _result);
                     if (Remaining.Count == done) Reply(true);
                     return true;
-
+                
                 case SendToSecondary x:
                     foreach (var n in SecondaryNodes)
                         Replica(n).Tell(_read);
                     return true;
-
+                
                 case ReceiveTimeout _:
                     Reply(false);
                     return true;
-
+                
                 default:
                     return false;
             }
@@ -188,12 +188,12 @@ namespace Akka.DistributedData
 
         private ReadLocal() { }
 
-
+        
         public override bool Equals(object obj) => obj != null && obj is ReadLocal;
 
-
+        
         public override string ToString() => "ReadLocal";
-
+        
         public override int GetHashCode() => nameof(ReadLocal).GetHashCode();
     }
 
@@ -224,10 +224,10 @@ namespace Akka.DistributedData
             Timeout = timeout;
         }
 
-
+        
         public override bool Equals(object obj) => obj is ReadFrom from && Equals(from);
 
-
+        
         public bool Equals(ReadFrom other)
         {
             if (ReferenceEquals(other, null)) return false;
@@ -235,7 +235,7 @@ namespace Akka.DistributedData
             return N == other.N && Timeout.Equals(other.Timeout);
         }
 
-
+        
         public override int GetHashCode()
         {
             unchecked
@@ -244,7 +244,7 @@ namespace Akka.DistributedData
             }
         }
 
-
+        
         public override string ToString() => $"ReadFrom({N}, timeout={Timeout})";
     }
 
@@ -277,16 +277,16 @@ namespace Akka.DistributedData
             MinCapacity = minCapacity;
         }
 
-
+        
         public override bool Equals(object obj)
         {
             return obj is ReadMajority majority && Equals(majority);
         }
 
-
+        
         public override string ToString() => $"ReadMajority(timeout={Timeout})";
 
-
+        
         public bool Equals(ReadMajority other)
         {
             if (ReferenceEquals(null, other)) return false;
@@ -294,7 +294,7 @@ namespace Akka.DistributedData
             return Timeout.Equals(other.Timeout) && MinCapacity == other.MinCapacity;
         }
 
-
+        
         public override int GetHashCode()
         {
             unchecked
@@ -341,16 +341,16 @@ namespace Akka.DistributedData
             MinCapacity = minCapacity;
         }
 
-
+        
         public override bool Equals(object obj)
         {
             return obj is ReadMajorityPlus plus && Equals(plus);
         }
 
-
+        
         public override string ToString() => $"ReadMajorityPlus(timeout={Timeout}, additional={Additional})";
 
-
+        
         public bool Equals(ReadMajorityPlus other)
         {
             if (ReferenceEquals(null, other)) return false;
@@ -358,7 +358,7 @@ namespace Akka.DistributedData
             return Timeout.Equals(other.Timeout) && Additional == other.Additional && MinCapacity == other.MinCapacity;
         }
 
-
+        
         public override int GetHashCode()
         {
             unchecked
@@ -392,16 +392,16 @@ namespace Akka.DistributedData
             Timeout = timeout;
         }
 
-
+        
         public override bool Equals(object obj)
         {
             return obj is ReadAll all && Equals(all);
         }
 
-
+        
         public override string ToString() => $"ReadAll(timeout={Timeout})";
 
-
+        
         public bool Equals(ReadAll other)
         {
             if (ReferenceEquals(null, other)) return false;
@@ -409,7 +409,7 @@ namespace Akka.DistributedData
             return Timeout.Equals(other.Timeout);
         }
 
-
+        
         public override int GetHashCode()
         {
             return Timeout.GetHashCode();
