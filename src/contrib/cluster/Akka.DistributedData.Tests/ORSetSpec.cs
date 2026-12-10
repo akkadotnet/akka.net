@@ -5,6 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
@@ -91,6 +92,23 @@ namespace Akka.DistributedData.Tests
             var c7 = c5.Merge(c3);
             Assert.DoesNotContain(_user1, c7.Elements);
             Assert.DoesNotContain(_user2, c7.Elements);
+        }
+
+        [Fact(DisplayName = "Equal ORSets support hash-based lookups regardless of element order")]
+        public void Should_SupportHashBasedLookups_When_ElementOrderDiffers()
+        {
+            // Merge the same adds in opposite orders to preserve their dots.
+            // These long values have the same hash and share a dictionary bucket.
+            var first = ORSet<long>.Empty.Add(_node1, 1L);
+            var second = ORSet<long>.Empty.Add(_node2, 1L << 32);
+            var left = first.Merge(second);
+            var right = second.Merge(first);
+
+            Assert.Multiple(
+                () => Assert.True(left.Equals(right)),
+                () => Assert.Equal(left.GetHashCode(), right.GetHashCode()),
+                () => Assert.Contains(right, new HashSet<ORSet<long>> { left }),
+                () => Assert.True(ORSet<ORSet<long>>.Empty.Add(_node1, left).Contains(right)));
         }
 
         [Fact]
