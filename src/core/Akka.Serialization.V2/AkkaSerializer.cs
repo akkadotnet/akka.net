@@ -70,23 +70,13 @@ public abstract class AkkaSerializer : SerializerV2
         => throw new NotSupportedException($"Serializer [{GetType()}] does not write inline payloads.");
 
     /// <summary>
-    /// Reads one message, written by <see cref="SerializeMessagePack"/>, from <paramref name="reader"/>, leaving
-    /// the reader just past it. <paramref name="manifest"/> is a borrowed UTF-8 manifest that must not be retained.
-    /// Overridden by the source generator so an envelope can parse an inline payload once, in place. The base
-    /// implementation is the fallback: it captures the raw value and deserializes its bytes.
-    /// </summary>
-    protected virtual object DeserializeMessagePack(ref MessagePackReader reader, ReadOnlySequence<byte> manifest)
-    {
-        return Deserialize(new ReadOnlySequence<byte>(reader.ReadRaw()), manifest);
-    }
-
-    /// <summary>
-    /// Reads an inline value with access to the sequence backing the reader. The sequence and manifest
-    /// are borrowed for this call only. Generated serializers use the source to slice deferred values.
+    /// Reads one inline message and leaves the reader just past it. The backing sequence and UTF-8
+    /// manifest are borrowed for this call only. Generated serializers can parse the value in place.
+    /// The base implementation captures the raw value and deserializes its bytes.
     /// </summary>
     protected virtual object DeserializeMessagePack(ref MessagePackReader reader, ReadOnlySequence<byte> manifest,
         in ReadOnlySequence<byte> source)
-        => DeserializeMessagePack(ref reader, manifest);
+        => Deserialize(new ReadOnlySequence<byte>(reader.ReadRaw()), manifest);
 
     /// <summary>
     /// Reads an inline value through the sequence deserializer when generated manifest dispatch cannot match it.
@@ -230,9 +220,6 @@ public abstract class AkkaSerializer : SerializerV2
             writer.WriteString(manifest);
         }
     }
-
-    protected object? ReadEnvelopePayload(ref MessagePackReader reader)
-        => ReadEnvelopePayload(ref reader, default);
 
     /// <summary>
     /// Reads an envelope using the sequence backing the reader. Its manifest and payload slices
@@ -448,9 +435,6 @@ public abstract class AkkaSerializer : SerializerV2
             _buffer = newBuffer;
         }
     }
-
-    protected TPayload ReadEnvelopePayload<TPayload>(ref MessagePackReader reader)
-        => ReadEnvelopePayload<TPayload>(ref reader, default);
 
     /// <summary>
     /// Reads an envelope payload of the requested type using the reader's borrowed source sequence.

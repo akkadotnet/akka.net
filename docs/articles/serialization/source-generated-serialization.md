@@ -1286,11 +1286,15 @@ behavior. That spec also proves the depth counter always unwinds after a failure
 
 ## Hand-Written Formatters
 
-Serialization V2 uses MessagePack 4. If your application pins MessagePack 3, update the
-reference to 4.x before upgrading Akka. Rebuild custom formatters against the MessagePack 4
-reader and writer, and replace overloaded `Write` calls with typed methods such as
-`WriteInt64`, `WriteString`, and `WriteBinary`. The serialized bytes remain compatible
-with MessagePack 3.
+Serialization V2 uses MessagePack 4. Libraries compiled against MessagePack 2.x or 3.x,
+including the ASP.NET Core SignalR MessagePack protocol 10.0.16, can fail at runtime when
+NuGet resolves MessagePack 4. Projects that use MessagePack's own source generator need C# 13 or later.
+
+Rebuild custom formatters against MessagePack 4. Migrate v3's overloaded `Write(x)` to the
+corresponding typed `WriteX` method. In v3, `WriteInt16`, `WriteInt32`, `WriteInt64`,
+`WriteUInt16`, `WriteUInt32`, and `WriteUInt64` wrote fixed widths. In v4 those names
+write the smallest encoding. Migrate those v3 calls to the corresponding `WriteForced*`
+methods to keep the same bytes.
 
 Some types cannot be annotated with `[AkkaSerializable]`. If you need to send one by itself as a
 message, see [Including a Type You Don't Own](#including-a-type-you-dont-own), which builds on

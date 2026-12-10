@@ -80,14 +80,19 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
 
     [Theory(DisplayName = "Should_PreserveStringDecoding_When_AnEnvelopeUsesANoncanonicalOrInvalidUtf8Manifest")]
     [InlineData(new byte[] { 0xd9, 1, 0x63 }, "c")]
+    [InlineData(new byte[] { 0xd9, 1, 0x63 }, "c", 1)] // Split between the str8 code and length.
     [InlineData(new byte[] { 0xa1, 0x80 }, "\ufffd")]
-    public void Should_PreserveStringDecoding_When_AnEnvelopeUsesANoncanonicalOrInvalidUtf8Manifest(byte[] token, string expected)
+    public void Should_PreserveStringDecoding_When_AnEnvelopeUsesANoncanonicalOrInvalidUtf8Manifest(
+        byte[] token, string expected, int splitOffset = 0)
     {
         // Arrange
-        var bytes = EncodeEnvelope(token, out _);
+        var bytes = EncodeEnvelope(token, out var manifestOffset);
+        var sequence = splitOffset == 0
+            ? new ReadOnlySequence<byte>(bytes)
+            : SplitSequence(bytes, manifestOffset + splitOffset);
 
         // Act
-        var recovered = Decode(new ReadOnlySequence<byte>(bytes));
+        var recovered = Decode(sequence);
 
         // Assert
         Assert.Equal(expected, recovered.Manifest);
@@ -112,10 +117,7 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
             manifestLast: false,
             serializerId: utf8Payload ? _utf8Payload.Identifier : _payload.Identifier);
         var split = manifestOffset + 1 + 2; // str header, 'a', first byte of 'é'
-        var first = new Segment(bytes.AsMemory(0, split));
-        var last = new Segment(bytes.AsMemory(split), split);
-        first.Append(last);
-        var sequence = new ReadOnlySequence<byte>(first, 0, last, last.Memory.Length);
+        var sequence = SplitSequence(bytes, split);
 
         // Act
         var outer = Assert.IsType<AttributeInnerEnvelope>(_outer.Deserialize(sequence, "attribute-inner-envelope-v1"));
@@ -205,6 +207,14 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
         var outer = Assert.IsType<AttributeInnerEnvelope>(_outer.Deserialize(bytes, "attribute-inner-envelope-v1"));
         Assert.Equal("outer", outer.EnvelopeId);
         return Assert.IsType<ManifestPayload>(outer.Payload);
+    }
+
+    private static ReadOnlySequence<byte> SplitSequence(byte[] bytes, int split)
+    {
+        var first = new Segment(bytes.AsMemory(0, split));
+        var last = new Segment(bytes.AsMemory(split), split);
+        first.Append(last);
+        return new ReadOnlySequence<byte>(first, 0, last, last.Memory.Length);
     }
 
     private byte[] EncodeEnvelope(
