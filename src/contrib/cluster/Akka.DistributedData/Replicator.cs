@@ -654,7 +654,7 @@ namespace Akka.DistributedData
             {
                 var excludeExiting = consistency is ReadMajorityPlus or ReadAll;
 
-                Context.ActorOf(ReadAggregator.Props(key, consistency, req, NodesForReadWrite(excludeExiting), UnreachableAddresses, !_settings.PreferOldest, localValue, Sender)
+                Context.ActorOf(ReadAggregator.Props(key, consistency, req, NodesForReadWrite(excludeExiting), UnreachableAddresses, !_settings.PreferOldest, localValue, Sender, _selfUniqueAddress)
                     .WithDispatcher(Context.Props.Dispatcher));
             }
         }

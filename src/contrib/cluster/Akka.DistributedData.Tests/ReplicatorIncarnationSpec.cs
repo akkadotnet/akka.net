@@ -18,7 +18,9 @@ using Akka.DistributedData.Internal;
 using Akka.TestKit;
 using Akka.Util;
 using FluentAssertions;
+using Google.Protobuf;
 using Xunit;
+using Status = Akka.DistributedData.Internal.Status;
 
 namespace Akka.DistributedData.Tests
 {
@@ -70,14 +72,30 @@ namespace Akka.DistributedData.Tests
         private static Member CreateMember(UniqueAddress node, int upNumber, MemberStatus status) =>
             (Member)MemberCreate.Invoke(null, new object[] { node, upNumber, status, ImmutableHashSet<string>.Empty, AppVersion.Zero })!;
 
-        private async Task JoinSelfAsync()
+        private async Task<Member> JoinSelfAsync(ActorSystem? system = null)
         {
-            var cluster = Cluster.Cluster.Get(Sys);
+            var cluster = Cluster.Cluster.Get(system ?? Sys);
             cluster.Join(cluster.SelfAddress);
             await AwaitAssertAsync(() => cluster.SelfMember.Status.Should().Be(MemberStatus.Up));
+            return cluster.SelfMember;
         }
 
-        private IActorRef CreateReplicator() => Sys.ActorOf(Replicator.Props(ReplicatorSettings.Create(Sys)));
+        // Tests drive gossip and pruning with explicit ticks.
+        private static ReplicatorSettings Settings(ActorSystem system) => ReplicatorSettings.Create(system)
+            .WithGossipInterval(TimeSpan.FromHours(1))
+            .WithPruning(TimeSpan.Zero, TimeSpan.FromMilliseconds(1));
+
+        private IActorRef CreateReplicator() => Sys.ActorOf(Replicator.Props(Settings(Sys)));
+
+        private ActorSystem CreatePeer() => ActorSystem.Create(Sys.Name, Sys.Settings.Config);
+
+        private sealed class Forwarder : ReceiveActor
+        {
+            public Forwarder(IActorRef target)
+            {
+                ReceiveAny(target.Forward);
+            }
+        }
 
         private static Write WriteFrom(UniqueAddress node, string key) =>
             new(key, new DataEnvelope(GCounter.Empty.Increment(node)), node);
@@ -134,6 +152,134 @@ namespace Akka.DistributedData.Tests
             // A write from the incarnation that is a member still goes through.
             replicator.Tell(WriteFrom(oldNode, "incarnation-not-joined"), probe.Ref);
             await probe.ExpectMsgAsync<WriteAck>(ReplyTimeout);
+        }
+
+        [Fact(DisplayName = "Should_AddressGossipStatus_When_SendingToAReplica")]
+        public async Task Should_AddressGossipStatus_When_SendingToAReplica()
+        {
+            const string name = "gossip-incarnation";
+            var peer = CreatePeer();
+            try
+            {
+                var local = await JoinSelfAsync();
+                var remote = await JoinSelfAsync(peer);
+                var probe = CreateTestProbe();
+                peer.ActorOf(Props.Create(() => new Forwarder(probe.Ref)), name);
+
+                var replicator = Sys.ActorOf(Replicator.Props(Settings(Sys)), name);
+                probe.Send(replicator, new ClusterEvent.MemberUp(remote));
+                probe.Send(replicator, GossipTick.Instance);
+
+                var status = await probe.ExpectMsgAsync<Status>(ReplyTimeout);
+                status.ToSystemUid.Should().Be(remote.UniqueAddress.Uid);
+                status.FromSystemUid.Should().Be(local.UniqueAddress.Uid);
+            }
+            finally
+            {
+                await ShutdownAsync(peer);
+            }
+        }
+
+        [Fact(DisplayName = "Should_AddressGossipReplies_When_TheSenderProvidesItsIncarnation")]
+        public async Task Should_AddressGossipReplies_When_TheSenderProvidesItsIncarnation()
+        {
+            var local = (await JoinSelfAsync()).UniqueAddress;
+            const long peerUid = 4711;
+            var replicator = CreateReplicator();
+            var probe = CreateTestProbe();
+            var key = new GCounterKey("gossip-reply");
+            probe.Send(replicator, Dsl.Update(key, GCounter.Empty, WriteLocal.Instance, c => c.Increment(local)));
+            await probe.ExpectMsgAsync<UpdateSuccess>(ReplyTimeout);
+
+            var digests = ImmutableDictionary<string, ByteString>.Empty.Add("missing", ByteString.CopyFromUtf8("digest"));
+            probe.Send(replicator, new Status(digests, 0, 1, local.Uid, peerUid));
+            var gossip = await probe.ExpectMsgAsync<Gossip>(ReplyTimeout);
+            gossip.ToSystemUid.Should().Be(peerUid);
+            gossip.FromSystemUid.Should().Be(local.Uid);
+            var status = await probe.ExpectMsgAsync<Status>(ReplyTimeout);
+            status.ToSystemUid.Should().Be(peerUid);
+            status.FromSystemUid.Should().Be(local.Uid);
+
+            probe.Send(replicator, new Gossip(gossip.UpdatedData, sendBack: true, local.Uid, peerUid + 1));
+            var returned = await probe.ExpectMsgAsync<Gossip>(ReplyTimeout);
+            returned.SendBack.Should().BeFalse();
+            returned.ToSystemUid.Should().Be(peerUid + 1);
+            returned.FromSystemUid.Should().Be(local.Uid);
+
+            // An incorrectly addressed status must produce no reply. The following legacy status must.
+            probe.Send(replicator, new Status(digests, 0, 1, local.Uid + 1, peerUid));
+            probe.Send(replicator, new Status(digests, 0, 1, null, null));
+            (await probe.ExpectMsgAsync<Gossip>(ReplyTimeout)).ToSystemUid.Should().BeNull();
+            (await probe.ExpectMsgAsync<Status>(ReplyTimeout)).ToSystemUid.Should().BeNull();
+        }
+
+        [Fact(DisplayName = "Should_FailReadAll_When_ThePeerDoesNotYetKnowTheReader")]
+        public async Task Should_FailReadAll_When_ThePeerDoesNotYetKnowTheReader()
+        {
+            const string name = "read-incarnation";
+            var peer = CreatePeer();
+            try
+            {
+                // Independent memberships make each view deterministic while the reads use real remoting.
+                var local = await JoinSelfAsync();
+                var remote = await JoinSelfAsync(peer);
+                var localReplica = Sys.ActorOf(Replicator.Props(Settings(Sys)), name);
+                var remoteReplica = peer.ActorOf(Replicator.Props(Settings(peer)), name);
+                var probe = CreateTestProbe();
+                var key = new GCounterKey("remote-counter");
+                probe.Send(remoteReplica, Dsl.Update(key, GCounter.Empty, WriteLocal.Instance,
+                    c => c.Increment(remote.UniqueAddress, 3)));
+                await probe.ExpectMsgAsync<UpdateSuccess>(ReplyTimeout);
+                probe.Send(localReplica, new ClusterEvent.MemberUp(remote));
+
+                var selection = Sys.ActorSelection(remoteReplica.Path.ToStringWithAddress(remote.Address));
+                selection.Tell(new Read(key.Id), probe.Ref);
+                (await probe.ExpectMsgAsync<ReadResult>(ReplyTimeout)).Envelope.Should().NotBeNull();
+
+                var get = Dsl.Get(key, new ReadAll(TimeSpan.FromSeconds(1)));
+                probe.Send(localReplica, get);
+                await probe.ExpectMsgAsync<GetFailure>(ReplyTimeout);
+
+                probe.Send(remoteReplica, new ClusterEvent.MemberUp(local));
+                probe.Send(remoteReplica, GetReplicaCount.Instance);
+                (await probe.ExpectMsgAsync<ReplicaCount>(ReplyTimeout)).N.Should().Be(2);
+                probe.Send(localReplica, get);
+                (await probe.ExpectMsgAsync<GetSuccess>(ReplyTimeout)).Get(key).Value.Should().Be(3UL);
+            }
+            finally
+            {
+                await ShutdownAsync(peer);
+            }
+        }
+
+        [Fact(DisplayName = "Should_PruneNodeRemovedBeforeFirstClockTick_When_DisseminationHasCompleted")]
+        public async Task Should_PruneNodeRemovedBeforeFirstClockTick_When_DisseminationHasCompleted()
+        {
+            var local = await JoinSelfAsync();
+            var replicator = CreateReplicator();
+            var probe = CreateTestProbe();
+            var removed = new UniqueAddress(_restartedAddress, 4242);
+            var key = new GCounterKey("pruning-clock");
+            probe.Send(replicator, new ClusterEvent.MemberUp(local));
+            probe.Send(replicator, new ClusterEvent.MemberRemoved(CreateMember(removed, 1, MemberStatus.Removed), MemberStatus.Down));
+            probe.Send(replicator, Dsl.Update(key, GCounter.Empty, WriteLocal.Instance, c => c.Increment(removed, 3)));
+            await probe.ExpectMsgAsync<UpdateSuccess>(ReplyTimeout);
+
+            async Task<GCounter> GetAfterPruningTickAsync()
+            {
+                probe.Send(replicator, RemovedNodePruningTick.Instance);
+                probe.Send(replicator, Dsl.Get(key, ReadLocal.Instance));
+                return (await probe.ExpectMsgAsync<GetSuccess>(ReplyTimeout)).Get(key);
+            }
+
+            (await GetAfterPruningTickAsync()).NeedPruningFrom(removed).Should().BeTrue();
+            await AwaitAssertAsync(async () =>
+            {
+                probe.Send(replicator, ClockTick.Instance);
+                var counter = await GetAfterPruningTickAsync();
+                counter.NeedPruningFrom(removed).Should().BeFalse();
+                counter.Value.Should().Be(3UL);
+            }, ReplyTimeout);
         }
     }
 }
