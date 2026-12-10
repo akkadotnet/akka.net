@@ -55,7 +55,8 @@ namespace Akka.Tests.Actor.Scheduler
         {
             private int _checks;
 
-            // The first check is during transfer. The second is inside the bucket.
+            // TransferRegistrationsToBuckets reads Cancelled first. Bucket.Execute reads it
+            // second and fails the tick. Dispose reads it third and skips the registration.
             bool ICancelable.IsCancellationRequested => Interlocked.Increment(ref _checks) switch
             {
                 1 => false,
@@ -229,8 +230,6 @@ namespace Akka.Tests.Actor.Scheduler
             using var cancelable = new ThrowOnSecondCancellationCheck(actions, failure);
             var leftoverRuns = 0;
             actions.ScheduleOnce(TimeSpan.FromDays(1), () => leftoverRuns++);
-            // Transfer reads IsCancellationRequested once. The bucket's second read fails the
-            // tick, and the third read during Dispose marks the faulting registration cancelled.
             actions.ScheduleOnce(TimeSpan.Zero, () => { }, cancelable);
 
             var (cause, message) = await logger.Failure.Task.WithTimeout(TestTimeout);

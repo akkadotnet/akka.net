@@ -108,7 +108,8 @@ namespace Akka.Actor
 
         private int _disposed;
 
-        internal Action<Action>? EnqueueHook { get; set; }
+        // Test-only hook for pausing before or after the registration is enqueued.
+        internal Action<Action>? EnqueueHook;
 
         // ReSharper disable InconsistentNaming
         private const int WORKER_STATE_INIT = 0;
@@ -144,11 +145,9 @@ namespace Akka.Actor
         }
 
         private readonly HashSet<SchedulerRegistration> _rescheduleRegistrations = new();
-        
-#if NET6_0_OR_GREATER
+
         private PeriodicTimer? _timer;
         private readonly CancellationTokenSource _cts = new();
-#endif
 
         private void Start()
         {
@@ -162,22 +161,15 @@ namespace Akka.Actor
                 if (_workerState == WORKER_STATE_SHUTDOWN)
                     throw new SchedulerException("cannot enqueue after timer shutdown");
 
-#if NET6_0_OR_GREATER
                 var timer = new PeriodicTimer(_timerDuration);
                 _timer = timer;
                 _startTime = Util.MonotonicClock.GetTicksHighRes();
                 var token = _cts.Token;
                 Task.Run(() => RunAsync(timer, token));
-#else
-                _startTime = HighResMonotonicClock.Ticks;
-                var worker = new Thread(Run) { IsBackground = true };
-                worker.Start();
-#endif
                 Volatile.Write(ref _workerState, WORKER_STATE_STARTED);
             }
         }
 
-#if NET6_0_OR_GREATER
         private async Task RunAsync(PeriodicTimer timer, CancellationToken token)
         {
             try
@@ -229,80 +221,10 @@ namespace Akka.Actor
 
             _rescheduleRegistrations.Clear();
         }
-#else
-        /// <summary>
-        /// Scheduler thread entry method
-        /// </summary>
-        private void Run()
-        {
-            try
-            {
-                do
-                {
-                    var deadline = WaitForNextTick();
-                    if (deadline > 0)
-                    {
-                        var idx = (int)(_tick & _mask);
-                        var bucket = _wheel[idx];
-                        TransferRegistrationsToBuckets();
-                        bucket.Execute(deadline);
-                        _tick++; // it will take 2^64 * 10ms for this to overflow
-
-                        bucket.ClearReschedule(_rescheduleRegistrations);
-                        ProcessReschedule();
-                    }
-                } while (Volatile.Read(ref _workerState) != WORKER_STATE_SHUTDOWN);
-            }
-            catch (Exception ex)
-            {
-                FailWorker(ex);
-            }
-            finally
-            {
-                CompleteShutdown();
-            }
-        }
-
-        private void ProcessReschedule()
-        {
-            foreach (var sched in _rescheduleRegistrations)
-            {
-                var nextDeadline = HighResMonotonicClock.Ticks - _startTime + sched.Offset;
-                sched.Deadline = nextDeadline;
-                PlaceInBucket(sched);
-            }
-
-            _rescheduleRegistrations.Clear();
-        }
-
-        private long WaitForNextTick()
-        {
-            var deadline = _tickDuration * (_tick + 1);
-            unchecked // just to avoid trouble with long-running applications
-            {
-                for (;;)
-                {
-                    long currentTime = HighResMonotonicClock.Ticks - _startTime;
-                    var sleepMs = ((deadline - currentTime + TimeSpan.TicksPerMillisecond - 1) / TimeSpan.TicksPerMillisecond);
-
-                    if (sleepMs <= 0) // no need to sleep
-                    {
-                        if (currentTime == long.MinValue) // wrap-around
-                            return -long.MaxValue;
-                        return currentTime;
-                    }
-
-                    Thread.Sleep(TimeSpan.FromMilliseconds(sleepMs));
-                }
-            }
-        }
-#endif
-
 
         private void TransferRegistrationsToBuckets()
         {
-            // transfer only max. 100000 registrations per tick to prevent a thread to stale the workerThread when it just
-            // adds new timeouts in a loop.
+            // Bound transfers per tick so continuous enqueues cannot stall the timer loop.
             for (var i = 0; i < 100000; i++)
             {
                 if (!_registrations.TryDequeue(out var reg))
@@ -362,8 +284,8 @@ namespace Akka.Actor
             else
                 _registrations.Enqueue(reg);
 
-            // On both .NET and .NET Framework, ConcurrentQueue.Enqueue reserves its slot with
-            // an interlocked operation, and TryDequeue waits for reserved slots to be published.
+            // ConcurrentQueue.Enqueue reserves its slot with an interlocked operation.
+            // TryDequeue waits for reserved slots to be published.
             // That fence orders the reservation before this read. The shutdown exchange orders
             // closing admission before the final drain. If we read STARTED, the drain must see
             // our reservation unless the worker already dequeued it. If we read SHUTDOWN, the
@@ -456,10 +378,8 @@ namespace Akka.Actor
                 if (previousState == WORKER_STATE_INIT)
                     return;
 
-#if NET6_0_OR_GREATER
                 if (previousState == WORKER_STATE_STARTED)
                     _cts.Cancel();
-#endif
 
                 var stopped = _stopped.Task;
                 if (!stopped.Wait(_shutdownTimeout))
@@ -496,10 +416,8 @@ namespace Akka.Actor
             {
                 unprocessed?.Clear();
                 
-#if NET6_0_OR_GREATER
                 _timer?.Dispose();
                 _cts.Dispose();
-#endif
             }
         }
 
@@ -533,12 +451,10 @@ namespace Akka.Actor
                 return $"[{_receiver}.Tell({_message}, {_sender})]";
             }
 
-#if NET6_0_OR_GREATER
             public void Execute()
             {
                 Run();
             }
-#endif
         }
 
         private sealed class SchedulerRegistration
@@ -551,7 +467,7 @@ namespace Akka.Actor
             private IRunnable? _action;
 
             /*
-             * Linked list is only ever modified from the scheduler thread, so this
+             * The timer worker owns all linked list mutations, so this
              * implementation does not need to be synchronized or implement CAS semantics.
              */
             public SchedulerRegistration? Next;
