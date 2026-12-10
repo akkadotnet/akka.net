@@ -5,6 +5,9 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+using System.Collections.Generic;
+using System.Collections.Immutable;
 using Akka.Actor;
 using Akka.Cluster;
 using Xunit;
@@ -42,6 +45,31 @@ namespace Akka.DistributedData.Tests
             var vv4 = vv3.Increment(_node2);
             Assert.Equal(vv4.VersionAt(_node1), vv3.VersionAt(_node1));
             Assert.True(vv4.VersionAt(_node2) > vv3.VersionAt(_node2));
+        }
+
+        [Fact(DisplayName = "Equal version vectors ignore entry order and representation")]
+        public void Should_CompareAndHashEqually_When_VersionVectorRepresentationDiffers()
+        {
+            var otherIncarnation = new UniqueAddress(_node2.Address, _node1.Uid);
+            var versions = ImmutableDictionary<UniqueAddress, long>.Empty.Add(_node1, 10);
+            var single = VersionVector.Create(_node1, 10);
+            var multi = new MultiVersionVector(versions);
+            var left = new MultiVersionVector(versions.Add(otherIncarnation, 20));
+            var right = new MultiVersionVector(ImmutableDictionary<UniqueAddress, long>.Empty
+                .Add(otherIncarnation, 20).Add(_node1, 10));
+            var referenceVersions = ImmutableDictionary.Create<UniqueAddress, long>(ReferenceEqualityComparer.Instance)
+                .Add(_node1, 5).Add(new UniqueAddress(_node1.Address, _node1.Uid), 10);
+            var referenceVector = new MultiVersionVector(referenceVersions);
+
+            Assert.Multiple(
+                () => Assert.True(left.Equals(right)),
+                () => Assert.True(left.IsSame(right)),
+                () => Assert.Equal(VersionVector.Ordering.Same, left.Compare(right)),
+                () => Assert.Equal(single.GetHashCode(), multi.GetHashCode()),
+                () => Assert.Equal(1, referenceVector.Count),
+                () => Assert.Equal(VersionVector.Ordering.Same, referenceVector.Compare(single)),
+                () => Assert.Equal(single.GetHashCode(), referenceVector.GetHashCode()),
+                () => Assert.IsType<SingleVersionVector>(VersionVector.Create(referenceVersions)));
         }
 
         [Fact]
@@ -121,6 +149,19 @@ namespace Akka.DistributedData.Tests
             var vv5_2 = vv4_2.Increment(_node3);
             Assert.True(vv3_1.IsBefore(vv5_2));
             Assert.True(vv5_2.IsAfter(vv3_1));
+
+            // The lower port sorts first by address, but its higher UID puts it last in hash order.
+            var lowerPort = new UniqueAddress(_node1.Address, 3);
+            var single = VersionVector.Create(lowerPort, 10);
+            var multi = VersionVector.Create(ImmutableDictionary<UniqueAddress, long>.Empty
+                .Add(lowerPort, 10).Add(_node2, 20));
+
+            Assert.Multiple(
+                () => Assert.Equal(VersionVector.Ordering.Before, single.Compare(multi)),
+                () => Assert.Equal(VersionVector.Ordering.After, multi.Compare(single)),
+                () => Assert.True(single.IsBefore(multi)),
+                () => Assert.True(multi.IsAfter(single)),
+                () => Assert.False(single.IsConcurrent(multi)));
         }
         [Fact]
         public void VersionVector_must_pass_misc_comparison_test_6()
