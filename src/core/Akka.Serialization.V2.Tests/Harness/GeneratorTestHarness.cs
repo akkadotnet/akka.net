@@ -37,6 +37,7 @@ internal readonly record struct SourceFile(string Path, string Text);
 internal sealed record GeneratorRunResult(
     GeneratorDriver Driver,
     GeneratorDriverRunResult RunResult,
+    Compilation InputCompilation,
     Compilation OutputCompilation,
     ImmutableArray<Diagnostic> GeneratorDiagnostics,
     ImmutableArray<Diagnostic> CompileDiagnostics,
@@ -262,6 +263,7 @@ internal static class GeneratorTestHarness
         return new GeneratorRunResult(
             ranDriver,
             runResult,
+            compilation,
             outputCompilation,
             generatorDiagnostics,
             compileDiagnostics,

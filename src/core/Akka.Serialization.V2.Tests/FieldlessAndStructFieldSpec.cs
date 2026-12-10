@@ -81,8 +81,8 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
         _serializer.Deserialize(empty, "gap-settable-ping-v1").Should().NotBeSameAs(GapSettablePing.Instance);
     }
 
-    [Fact(DisplayName = "Fieldless fast path should match an unsealed type by exact type")]
-    public void Fieldless_fast_path_should_match_unsealed_types_by_exact_type()
+    [Fact(DisplayName = "Should_PreserveDerivedFields_When_BaseMessageIsFieldless")]
+    public void Should_preserve_derived_fields_when_base_message_is_fieldless()
     {
         var emptyMap = new byte[] { 0x80 };
         var buffer = new ArrayBufferWriter<byte>();
@@ -94,12 +94,11 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
         RoundTrip(child).Note.Should().Be("hello");
     }
 
-    [Fact(DisplayName = "Fieldless fast path should write an empty map for more types than the write check limit")]
-    public void Fieldless_fast_path_should_cover_types_past_the_write_check_limit()
+    [Fact(DisplayName = "Should_WriteAnEmptyMap_ForEveryFieldlessType")]
+    public void Should_write_an_empty_map_for_every_fieldless_type()
     {
         var emptyMap = new byte[] { 0x80 };
 
-        // Eleven fieldless types (one a struct, boxed here) are registered: the write check covers the first eight, the rest take the ordinary arm.
         foreach (IGapFixProtocol message in new IGapFixProtocol[]
                  {
                      new GapHeartbeat(), new GapHeartbeatRsp(), GapSharedPing.Instance, GapFieldPing.Instance,
@@ -343,7 +342,7 @@ public sealed class GapFieldPing : IGapFixProtocol
     }
 }
 
-/// <summary>The only [AkkaField] is a readonly field: not fieldless, so the shared Instance and the 0x80 fast path must not apply.</summary>
+/// <summary>The only [AkkaField] is a readonly field: not fieldless, so the shared Instance and the empty-map read shortcut must not apply.</summary>
 [AkkaSerializable(Manifest = "gap-field-only-v1")]
 public sealed class GapFieldOnlyMessage : IGapFixProtocol
 {

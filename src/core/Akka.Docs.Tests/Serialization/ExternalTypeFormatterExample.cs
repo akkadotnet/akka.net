@@ -195,10 +195,7 @@ namespace DocsExamples.SourceGenerated
     [AkkaSerializer<IBillingProtocol>("billing", 120301)]
     [AkkaSerializerIncludes<Money>(Manifest = "money-v1")]
     [AkkaSerializerFormatter<Money, MoneyFormatter>]
-    public sealed partial class BillingSerializer : AkkaSerializer
-    {
-        public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
-    }
+    public sealed partial class BillingSerializer : AkkaSerializer;
     // </Serializer>
 
     // Same keys 1 and 2 as MoneyFormatter. Key 3 is new and optional.
@@ -400,10 +397,7 @@ namespace DocsExamples.SourceGenerated
     [AkkaSerializer<IChargeProtocol>("charges", 120302)]
     [AkkaSerializerIncludes<Charge>(Manifest = "charge-v1")]
     [AkkaSerializerFormatter<Charge, ChargeFormatter>]
-    public sealed partial class ChargeSerializer : AkkaSerializer
-    {
-        public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
-    }
+    public sealed partial class ChargeSerializer : AkkaSerializer;
     // </HierarchyFormatter>
 
     public static class BillingSystem

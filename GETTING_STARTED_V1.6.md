@@ -204,6 +204,7 @@ NuGet wires it in automatically.
 ```csharp
 using System.Collections.Immutable;
 using Akka.Actor;
+using Akka.Actor.Setup;
 using Akka.Serialization;
 using Akka.Serialization.V2;
 
@@ -227,13 +228,10 @@ public sealed record SubmitOrder(
     [property: AkkaField(1)] Guid CustomerId,
     [property: AkkaField(2)] decimal Total) : IOrderProtocol;
 
-// A sealed partial class. The generator fills in CreateSerializerDetails(). Name and id are
-// always explicit - ids 1-100 are reserved for Akka's own built-in serializers.
+// The generator adds CreateSerializerDetails. Set both the name and ID explicitly.
+// IDs 1 through 100 are reserved for Akka's own built-in serializers.
 [AkkaSerializer<IOrderProtocol>("order-serializer", 120001)]
-public sealed partial class OrderSerializer : AkkaSerializer
-{
-    public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
-}
+public sealed partial class OrderSerializer : AkkaSerializer;
 ```
 
 To register several generated serializers, return their `SerializerDetails` in the same

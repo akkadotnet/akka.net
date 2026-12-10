@@ -289,8 +289,8 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
 
         var bytes = _serializer.ToBinary(stamp);
 
-        // The serializer also holds a real fieldless message, so the fast path is live next to the
-        // formatter-backed type that writes the same byte.
+        // Both a fieldless message and the formatter-backed type write an empty map.
+        // Their manifests distinguish them when reading.
         _serializer.FromBinary(new byte[] { 0x80 }, "runtime-heartbeat").Should().Be(new RuntimeHeartbeat());
         bytes.Should().Equal(new byte[] { 0x80 });
         _serializer.Deserialize(new ReadOnlySequence<byte>(bytes), "runtime-stamp").Should().Be(new RuntimeStamp("from-formatter"));

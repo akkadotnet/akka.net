@@ -463,6 +463,18 @@ public sealed partial class AkkaSerializerGenerator
             allMessages = allMessages.Where(message => allMessagesByType.ContainsKey(message.Key)).ToImmutableArray();
         }
 
+        ImmutableDictionary<TypeKey, MessageInfo>.Builder? withEmbeddedSchemas = null;
+        foreach (var message in allMessagesByType.Values)
+        {
+            foreach (var schema in EnumerateEmbeddedSchemas(message))
+            {
+                withEmbeddedSchemas ??= allMessagesByType.ToBuilder();
+                if (!withEmbeddedSchemas.ContainsKey(schema.Key))
+                    withEmbeddedSchemas.Add(schema.Key, schema);
+            }
+        }
+        allMessagesByType = withEmbeddedSchemas?.ToImmutable() ?? allMessagesByType;
+
         // Case schemas participate in ordinary field validation, resolution and emission.
         // Only their owning union is a top-level dispatch candidate.
         allMessagesByType = allMessagesByType.AddRange(allMessagesByType.Values
@@ -624,7 +636,7 @@ public sealed partial class AkkaSerializerGenerator
                 if (FindFormatter(field.Mapping, message.Formatters, formattersByTarget) != null)
                     return true;
 
-                if (IsCollectionKind(field.Mapping.Kind) && CollectionNeedsResolution(field.Mapping, message.Formatters, formattersByTarget))
+                if (CollectionNeedsResolution(field.Mapping, message.Formatters, formattersByTarget))
                     return true;
             }
 
@@ -669,7 +681,7 @@ public sealed partial class AkkaSerializerGenerator
                     var isProtocol = protocolTypeFullName.Length > 0 && string.Equals(closedSetKey, protocolTypeFullName, StringComparison.Ordinal);
                     resolvedFields.Add(closedSetKey.Length == 0 ? field : field.WithUnion(GetClosedSetMembers(closedSetKey), isDiscovered: !isProtocol));
                 }
-                else if (IsCollectionKind(field.Mapping.Kind) && CollectionNeedsResolution(field.Mapping, message.Formatters, formattersByTarget))
+                else if (CollectionNeedsResolution(field.Mapping, message.Formatters, formattersByTarget))
                 {
                     // A formatter serves a collection's element, dictionary key, and dictionary value
                     // exactly as it serves a field: the position changes where the formatter is called,
@@ -730,7 +742,7 @@ public sealed partial class AkkaSerializerGenerator
             if (child.Kind == FieldKind.Union && child.UnionMembers.IsEmpty)
                 return true;
 
-            if (IsCollectionKind(child.Kind) && CollectionNeedsResolution(child, messageFormatters, serializerFormatters))
+            if (CollectionNeedsResolution(child, messageFormatters, serializerFormatters))
                 return true;
         }
 
@@ -773,7 +785,7 @@ public sealed partial class AkkaSerializerGenerator
                 var isProtocol = protocolTypeFullName.Length > 0 && string.Equals(closedSetKey, protocolTypeFullName, StringComparison.Ordinal);
                 resolved.Add(closedSetKey.Length == 0 ? child : child.WithUnion(getClosedSetMembers(closedSetKey), isDiscovered: !isProtocol));
             }
-            else if (IsCollectionKind(child.Kind))
+            else if (!child.TypeArguments.IsEmpty)
             {
                 resolved.Add(ResolveCollectionPositions(child, messageFormatters, serializerFormatters, protocolTypeFullName, getClosedSetMembers));
             }
@@ -839,11 +851,11 @@ public sealed partial class AkkaSerializerGenerator
             w.BlankLine();
             GenerateRegistration(w, serializer);
             GenerateManifest(w, resolved.TopLevelMessages, serializer.CompilationAssemblyName);
-            GenerateSerialize(w, resolved.TopLevelMessages);
+            GenerateSerialize(w);
             // Inline writing is only on when the read hook is emitted too: a serializer without the hook would
             // write inline and then read through the slower raw-value copy.
             var emitsInlineHooks = serializer.CanGenerateUtf8Deserialize && Utf8Candidates(resolved.TopLevelMessages).Length > 0;
-            GenerateSerializeDirect(w, resolved.TopLevelMessages, serializer.CompilationAssemblyName, emitsInlineHooks);
+            GenerateSerializeMessagePack(w, resolved.TopLevelMessages, serializer.CompilationAssemblyName, emitsInlineHooks);
             GenerateDeserialize(w, resolved.TopLevelMessages);
             if (serializer.CanGenerateUtf8Deserialize)
             {
@@ -851,7 +863,7 @@ public sealed partial class AkkaSerializerGenerator
                 GenerateUtf8Deserialize(w, resolved.TopLevelMessages, inlineRead: true);
             }
             GenerateSizeHint(w, resolved.TopLevelMessages);
-            GenerateFieldlessHelpers(w, resolved.TopLevelMessages);
+            GenerateFieldlessReadHelper(w, resolved.TopLevelMessages);
 
             // The union plan was already resolved to (signature -> helper name) once, in
             // ResolveSerializer; this dictionary is just that view, rebuilt here for the per-field
@@ -874,7 +886,7 @@ public sealed partial class AkkaSerializerGenerator
     /// <summary>
     /// Reduces an ordered <see cref="MessageInfo"/> array to a <see cref="ClosedSet"/> of (type name,
     /// manifest, method name) triples -- everything <see cref="GenerateManifest"/>,
-    /// <see cref="GenerateSerializeDirect"/>, <see cref="GenerateDeserialize"/>, and
+    /// <see cref="GenerateSerializeMessagePack"/>, <see cref="GenerateDeserialize"/>, and
     /// <see cref="GenerateSizeHint"/> need for top-level dispatch, and nothing more (in particular,
     /// no <see cref="FieldInfo"/>, so the top-level set stays cheap to hold in the cached
     /// <see cref="ResolvedSerializer"/> model). Preserves <paramref name="messages"/>'s exact order --
@@ -886,7 +898,7 @@ public sealed partial class AkkaSerializerGenerator
         foreach (var message in messages)
         {
             // Fieldless: a concrete message with no [AkkaField] fields and a buildable read. Its wire
-            // form is always the single byte 0x80, which the dispatch methods short-circuit. A message
+            // form is always the single byte 0x80, which deserialization can short-circuit. A message
             // backed by a formatter also has no fields, but the formatter owns its bytes (which may be
             // anything, including 0x80), so it keeps the ordinary Write/Read path. Excluding it here also
             // excludes it from the shared-Instance rule and from the helper-emission condition, which both
@@ -901,7 +913,6 @@ public sealed partial class AkkaSerializerGenerator
                 message.Manifest,
                 GetMessageMethodName(message),
                 isFieldless,
-                message.IsSealed,
                 isFieldless ? message.ConstructionPlan.SharedInstanceName : string.Empty));
         }
 
@@ -922,7 +933,7 @@ public sealed partial class AkkaSerializerGenerator
                 if (field.Mapping.Kind == FieldKind.Formatted && field.Formatter is { } formatter && seen.Add((formatter.TargetTypeKey, formatter.FormatterTypeKey)))
                     used.Add(formatter);
 
-                if (IsCollectionKind(field.Mapping.Kind))
+                if (!field.Mapping.TypeArguments.IsEmpty)
                     CollectCollectionFormatters(field.Mapping, seen, used);
             }
         }
@@ -943,7 +954,7 @@ public sealed partial class AkkaSerializerGenerator
         {
             if (child.Kind == FieldKind.Formatted && child.Formatter is { } formatter && seen.Add((formatter.TargetTypeKey, formatter.FormatterTypeKey)))
                 used.Add(formatter);
-            else if (IsCollectionKind(child.Kind))
+            else if (!child.TypeArguments.IsEmpty)
                 CollectCollectionFormatters(child, seen, used);
         }
     }
@@ -973,7 +984,8 @@ public sealed partial class AkkaSerializerGenerator
     /// </summary>
     private static void GenerateRegistration(CodeWriter w, SerializerInfo serializer)
     {
-        w.Line("public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system)");
+        var partialModifier = serializer.DetailsDeclaration == SerializerDetailsDeclaration.Partial ? "partial " : string.Empty;
+        w.Line($"public static {partialModifier}global::Akka.Serialization.SerializerDetails {CreateSerializerDetailsMethodName}(global::Akka.Actor.ExtendedActorSystem system)");
         using (w.Block())
         {
             w.Raw("return global::Akka.Serialization.SerializerDetails.Create(").StringLiteral(serializer.Name).Line(",");
@@ -1045,54 +1057,11 @@ public sealed partial class AkkaSerializerGenerator
         w.BlankLine();
     }
 
-    // The most fieldless types the write fast path tests for before the ordinary dispatch.
-    private const int MaxFieldlessWriteChecks = 8;
-
-    private static void GenerateSerialize(CodeWriter w, ClosedSet messages)
+    private static void GenerateSerialize(CodeWriter w)
     {
         w.Line("public override int Serialize(object obj, IBufferWriter<byte> writer)");
         using (w.Block())
         {
-            // A fieldless message is the single byte 0x80 (an empty map). Test for it before any
-            // MessagePackWriter construction. An unsealed type matches by exact
-            // type so a subclass still reaches its own entry in the dispatch switch below.
-            //
-            // Why a short pre-check and not an arm of the SerializeMessagePack switch: that switch runs
-            // after the writer is built, so a fieldless arm there would still pay for the writer, which
-            // is most of what this path saves. Building the writer inside each arm instead puts one
-            // MessagePackWriter temporary per arm into this method's prolog, zeroed on every call (the
-            // same frame growth the read dispatch avoids). A C# type switch is a linear run of type tests
-            // either way, so the test itself costs the same as a chain. Every other message pays one
-            // type test per entry here, so the chain stops at MaxFieldlessWriteChecks types; any
-            // fieldless type beyond that is still correct, as it takes the ordinary Write arm (which
-            // emits the same 0x80) in the switch below.
-            var fieldless = messages.Members.Where(member => member.IsFieldless).Take(MaxFieldlessWriteChecks).ToArray();
-            if (fieldless.Length > 0)
-            {
-                w.Raw("if (");
-                for (var i = 0; i < fieldless.Length; i++)
-                {
-                    if (i > 0)
-                        w.Raw(" || ");
-                    if (fieldless[i].IsSealed)
-                    {
-                        w.Raw("obj is ").Type(TypeName.Global(fieldless[i].TypeFullName));
-                    }
-                    else
-                    {
-                        w.Raw("obj.GetType() == typeof(").Type(TypeName.Global(fieldless[i].TypeFullName)).Raw(")");
-                    }
-                }
-
-                w.Line(")");
-                using (w.Block())
-                {
-                    w.Line("return AkkaGeneratedWriteEmptyMap(writer);");
-                }
-
-                w.BlankLine();
-            }
-
             // Keep destination failures ahead of dispatch. The v4 writer stages its own bytes.
             w.Line("writer.GetSpan(1);");
             w.Line("var messagePackWriter = new global::MessagePack.MessagePackWriter();");
@@ -1112,7 +1081,7 @@ public sealed partial class AkkaSerializerGenerator
         w.BlankLine();
     }
 
-    private static void GenerateSerializeDirect(CodeWriter w, ClosedSet messages, string generatingAssemblyName, bool writesInlinePayload)
+    private static void GenerateSerializeMessagePack(CodeWriter w, ClosedSet messages, string generatingAssemblyName, bool writesInlinePayload)
     {
         if (writesInlinePayload)
         {
@@ -1252,28 +1221,12 @@ public sealed partial class AkkaSerializerGenerator
         }
     }
 
-    // The two helpers behind the fieldless fast path, emitted only for a serializer that has a fieldless
-    // message. They are NoInlining on purpose: the Span locals they need (GetSpan, FirstSpan) are
-    // byref-like, and a JIT that inlined them would put those locals back in the frame of Serialize and
-    // Deserialize, which the JIT zero-initializes on every call, fieldless message or not. Out of line,
-    // the hot methods hold only a call. The names carry the generator's "AkkaGenerated" prefix, which no
-    // message method (Write/Read/SizeOf plus a hash) can collide with.
-    private static void GenerateFieldlessHelpers(CodeWriter w, ClosedSet messages)
+    // Keep the byref-like span local out of the deserializer's frame.
+    private static void GenerateFieldlessReadHelper(CodeWriter w, ClosedSet messages)
     {
         if (!messages.Members.Any(member => member.IsFieldless))
             return;
 
-        w.Line("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
-        w.Line("private static int AkkaGeneratedWriteEmptyMap(IBufferWriter<byte> writer)");
-        using (w.Block())
-        {
-            w.Line("var span = writer.GetSpan(1);");
-            w.Line("span[0] = 0x80;");
-            w.Line("writer.Advance(1);");
-            w.Line("return 1;");
-        }
-
-        w.BlankLine();
         w.Line("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
         w.Line("private static bool AkkaGeneratedIsEmptyMapPayload(in ReadOnlySequence<byte> bytes)");
         using (w.Block())
@@ -1563,6 +1516,13 @@ public sealed partial class AkkaSerializerGenerator
             return;
         }
 
+        if (IsFixedShape(field.Mapping.Kind))
+        {
+            var mapping = field.Mapping.AsCollectionElement(field.TypeFullName, field.IsNullable);
+            EmitSizeFixedShape(w, unionHelpers, mapping, value, Local.GeneratorOwned("size"), alloc);
+            return;
+        }
+
         if (IsCollectionKind(field.Mapping.Kind))
         {
             var fieldSize = alloc.Next("size");
@@ -1618,6 +1578,17 @@ public sealed partial class AkkaSerializerGenerator
     {
         var inner = field.AsOptionInner();
         var innerValue = value.Member("Value");
+        if (IsFixedShape(inner.Mapping.Kind))
+        {
+            w.Raw("if (!").Value(value.Member("HasValue")).Line(")");
+            using (w.Indented())
+                w.Line("size += SizeOfNil();");
+            w.Line("else");
+            using (w.Block())
+                EmitSizeFixedShape(w, unionHelpers, inner.Mapping, innerValue, Local.GeneratorOwned("size"), alloc);
+            return;
+        }
+
         if (IsCollectionKind(inner.Mapping.Kind))
         {
             var fieldSize = alloc.Next("size");
@@ -2308,7 +2279,8 @@ public sealed partial class AkkaSerializerGenerator
     /// </summary>
     private static void EmitRejectNull(CodeWriter w, MessageInfo message, FieldInfo field, ValueExpr value)
     {
-        if (!field.RejectsNull || field.Mapping.Kind == FieldKind.Formatted || field.Formatter is not null)
+        if (!field.RejectsNull || field.Mapping.Kind is FieldKind.Formatted or FieldKind.FSharpOption or FieldKind.FSharpUnit
+            || field.Formatter is not null)
             return;
 
         w.Raw("if (").Value(value).Line(" is null)");
@@ -2341,7 +2313,7 @@ public sealed partial class AkkaSerializerGenerator
             return;
         }
 
-        if (IsNullableValueField(field))
+        if (IsNullableValueField(field) && !IsFixedShape(field.Mapping.Kind))
         {
             w.Raw("if (").Value(value).Line(" is null)");
             using (w.Indented())
@@ -2357,6 +2329,12 @@ public sealed partial class AkkaSerializerGenerator
 
     private static void GenerateWriteFieldValue(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, FieldInfo field, ValueExpr value, NameAlloc alloc)
     {
+        if (IsFixedShape(field.Mapping.Kind))
+        {
+            EmitWriteFixedShape(w, unionHelpers, field.Mapping.AsCollectionElement(field.TypeFullName, field.IsNullable), value, alloc);
+            return;
+        }
+
         if (IsCollectionKind(field.Mapping.Kind))
         {
             EmitWriteCollectionBody(w, unionHelpers, field.Mapping, value, alloc);
@@ -2508,7 +2486,7 @@ public sealed partial class AkkaSerializerGenerator
             return;
         }
 
-        if (IsNullableValueField(field))
+        if (IsNullableValueField(field) && !IsFixedShape(field.Mapping.Kind))
         {
             w.Line("if (reader.TryReadNil())");
             using (w.Indented())
@@ -2546,6 +2524,12 @@ public sealed partial class AkkaSerializerGenerator
 
     private static void GenerateReadFieldValue(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, FieldInfo field, Local target, NameAlloc alloc)
     {
+        if (IsFixedShape(field.Mapping.Kind))
+        {
+            EmitReadFixedShape(w, unionHelpers, field.Mapping.AsCollectionElement(field.TypeFullName, field.IsNullable), target, alloc);
+            return;
+        }
+
         if (IsCollectionKind(field.Mapping.Kind))
         {
             EmitReadCollectionBody(w, unionHelpers, field.Mapping, target, alloc);
@@ -2723,6 +2707,9 @@ public sealed partial class AkkaSerializerGenerator
         if (IsCollectionKind(mapping.Kind))
             return true;
 
+        if (IsFixedShape(mapping.Kind))
+            return !mapping.IsValueType;
+
         return mapping.Kind switch
         {
             FieldKind.String or FieldKind.ByteArray or FieldKind.ActorRef or FieldKind.EnvelopePayload => true,
@@ -2881,6 +2868,12 @@ public sealed partial class AkkaSerializerGenerator
 
     private static void EmitWriteElement(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, TypeMapping mapping, ValueExpr value, NameAlloc alloc)
     {
+        if (IsFixedShape(mapping.Kind))
+        {
+            EmitWriteFixedShape(w, unionHelpers, mapping, value, alloc);
+            return;
+        }
+
         if (IsCollectionKind(mapping.Kind))
         {
             // A nullable ImmutableArray<T>? element is a Nullable<ImmutableArray<T>>: peel the wrapper
@@ -3264,6 +3257,12 @@ public sealed partial class AkkaSerializerGenerator
             w.Raw("?");
         w.Raw(" ").Local(resultVar).Line(";");
 
+        if (IsFixedShape(mapping.Kind))
+        {
+            EmitReadFixedShape(w, unionHelpers, mapping, resultVar, alloc);
+            return;
+        }
+
         if (IsCollectionKind(mapping.Kind))
         {
             EmitReadCollectionBody(w, unionHelpers, mapping, resultVar, alloc);
@@ -3272,9 +3271,10 @@ public sealed partial class AkkaSerializerGenerator
 
         if (mapping.Kind == FieldKind.Object)
         {
+            var bridge = mapping.EmbeddedSchema != null && mapping.NeedsNullabilityBridge ? "!" : "";
             if (mapping.IsValueType && !mapping.IsNullable)
             {
-                w.Local(resultVar).Raw(" = Read").Identifier(GetObjectMethodName(mapping)).Line("(ref reader, in __source);");
+                w.Local(resultVar).Raw(" = Read").Identifier(GetObjectMethodName(mapping)).Raw("(ref reader, in __source)").Raw(bridge).Line(";");
                 return;
             }
 
@@ -3283,7 +3283,7 @@ public sealed partial class AkkaSerializerGenerator
                 w.Local(resultVar).Line(" = null;");
             w.Line("else");
             using (w.Indented())
-                w.Local(resultVar).Raw(" = Read").Identifier(GetObjectMethodName(mapping)).Line("(ref reader, in __source);");
+                w.Local(resultVar).Raw(" = Read").Identifier(GetObjectMethodName(mapping)).Raw("(ref reader, in __source)").Raw(bridge).Line(";");
             return;
         }
 
@@ -3462,6 +3462,12 @@ public sealed partial class AkkaSerializerGenerator
 
     private static void EmitSizeElement(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, TypeMapping mapping, ValueExpr value, Local sizeVar, NameAlloc alloc)
     {
+        if (IsFixedShape(mapping.Kind))
+        {
+            EmitSizeFixedShape(w, unionHelpers, mapping, value, sizeVar, alloc);
+            return;
+        }
+
         if (IsCollectionKind(mapping.Kind))
         {
             var innerSize = alloc.Next("size");
@@ -3675,6 +3681,9 @@ public sealed partial class AkkaSerializerGenerator
 
         if (IsCollectionKind(field.Mapping.Kind))
             return true;
+
+        if (IsFixedShape(field.Mapping.Kind))
+            return !field.Mapping.IsValueType;
 
         if (field.Mapping.Kind == FieldKind.Formatted)
             return field.Formatter is { IsTargetValueType: false };

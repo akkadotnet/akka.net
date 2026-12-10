@@ -22,7 +22,7 @@ namespace Akka.Serialization.V2.Generators;
 // whether any referenced assembly supplies its messages. Three of the four placement rules from
 // the decision page's table become diagnostics here (the fourth, "unsupported generated serializer
 // type", is a runtime exception-text improvement in AkkaSerializerGenerator.Emission.cs's
-// GenerateManifest/GenerateSerializeDirect, since it has no compile-time site to report at).
+// GenerateManifest/GenerateSerializeMessagePack, since it has no compile-time site to report at).
 public sealed partial class AkkaSerializerGenerator
 {
     /// <summary>

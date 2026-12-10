@@ -39,11 +39,6 @@ public sealed partial class OrdersFormatterSerializer
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        if (obj is global::FormatterBackedSample.Ping)
-        {
-            return AkkaGeneratedWriteEmptyMap(writer);
-        }
-
         writer.GetSpan(1);
         var messagePackWriter = new global::MessagePack.MessagePackWriter();
         try
@@ -230,15 +225,6 @@ public sealed partial class OrdersFormatterSerializer
             global::FormatterBackedSample.Money message => SizeOfMoney_0fbd9521fe820c27(message),
             _ => global::Akka.Serialization.SerializerV2.UnknownSize
         };
-    }
-
-    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private static int AkkaGeneratedWriteEmptyMap(IBufferWriter<byte> writer)
-    {
-        var span = writer.GetSpan(1);
-        span[0] = 0x80;
-        writer.Advance(1);
-        return 1;
     }
 
     [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
