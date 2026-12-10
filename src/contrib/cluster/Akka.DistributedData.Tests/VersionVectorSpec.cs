@@ -6,6 +6,7 @@
 //-----------------------------------------------------------------------
 
 #nullable enable
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using Akka.Actor;
 using Akka.Cluster;
@@ -56,12 +57,19 @@ namespace Akka.DistributedData.Tests
             var left = new MultiVersionVector(versions.Add(otherIncarnation, 20));
             var right = new MultiVersionVector(ImmutableDictionary<UniqueAddress, long>.Empty
                 .Add(otherIncarnation, 20).Add(_node1, 10));
+            var referenceVersions = ImmutableDictionary.Create<UniqueAddress, long>(ReferenceEqualityComparer.Instance)
+                .Add(_node1, 5).Add(new UniqueAddress(_node1.Address, _node1.Uid), 10);
+            var referenceVector = new MultiVersionVector(referenceVersions);
 
             Assert.Multiple(
                 () => Assert.True(left.Equals(right)),
                 () => Assert.True(left.IsSame(right)),
                 () => Assert.Equal(VersionVector.Ordering.Same, left.Compare(right)),
-                () => Assert.Equal(single.GetHashCode(), multi.GetHashCode()));
+                () => Assert.Equal(single.GetHashCode(), multi.GetHashCode()),
+                () => Assert.Equal(1, referenceVector.Count),
+                () => Assert.Equal(VersionVector.Ordering.Same, referenceVector.Compare(single)),
+                () => Assert.Equal(single.GetHashCode(), referenceVector.GetHashCode()),
+                () => Assert.IsType<SingleVersionVector>(VersionVector.Create(referenceVersions)));
         }
 
         [Fact]

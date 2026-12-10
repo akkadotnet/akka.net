@@ -170,26 +170,13 @@ namespace Akka.DistributedData
         {
             unchecked
             {
-                var comparer = EqualityComparer<T>.Default;
-                if (Elements is ImmutableHashSet<T> elements && ReferenceEquals(elements.KeyComparer, comparer))
+                var elements = Elements.ToImmutableHashSet();
+                var hashCode = elements.Count;
+                foreach (var element in elements)
                 {
-                    var hashCode = elements.Count;
-                    foreach (var element in elements)
-                        hashCode += element is null ? 0 : comparer.GetHashCode(element);
-
-                    return hashCode;
+                    hashCode += element?.GetHashCode() ?? 0;
                 }
-
-                // Other set comparers can retain elements that are equal under default equality.
-                var seen = new HashSet<T>(comparer);
-                var hash = 0;
-                foreach (var element in Elements)
-                {
-                    if (seen.Add(element))
-                        hash += element is null ? 0 : comparer.GetHashCode(element);
-                }
-
-                return hash + seen.Count;
+                return hashCode;
             }
         }
 
