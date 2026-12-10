@@ -76,7 +76,7 @@ namespace Akka.Tests.Actor
 
             // Notice here we forcedly start actor system again to monitor how it processes
             var expected = "log-config-on-start : on";
-            await eventFilter.Info(contains:expected).ExpectOneAsync(() => { system.Start(); return Task.CompletedTask; });
+            await eventFilter.Info(contains: expected).ExpectOneAsync(() => { system.Start(); return Task.CompletedTask; });
 
             await system.Terminate();
         }
@@ -175,11 +175,34 @@ namespace Akka.Tests.Actor
             {
                 await Assert.ThrowsAsync<TimeoutException>(
                     () => actorSystem.WhenTerminated.WaitAsync(TimeSpan.FromMilliseconds(10)));
-        }
+            }
             finally
-        {
+            {
                 await actorSystem.Terminate().WaitAsync(RemainingOrDefault);
             }
+        }
+
+        [Fact]
+        public async Task Run_termination_callbacks_in_order()
+        {
+            var system = ActorSystem.Create(Guid.NewGuid().ToString());
+            var registrationOrder = Enumerable.Range(1, 10).ToArray();
+            var concurrentRegistrations = Enumerable.Range(11, 4).ToArray();
+            var calls = new List<int>();
+            foreach (var id in registrationOrder)
+            {
+                system.RegisterOnTermination(() => calls.Add(id));
+            }
+
+            await Task.WhenAll(concurrentRegistrations.Select(id => Task.Run(() =>
+                system.RegisterOnTermination(() => calls.Add(id)))));
+
+            var terminated = system.WhenTerminated;
+            await system.Terminate().WaitAsync(RemainingOrDefault);
+            await terminated.WaitAsync(RemainingOrDefault);
+
+            Assert.Equal(concurrentRegistrations, calls.Take(concurrentRegistrations.Length).Order());
+            Assert.Equal(registrationOrder.Reverse(), calls.Skip(concurrentRegistrations.Length));
         }
 
         [Fact]
@@ -246,7 +269,7 @@ namespace Akka.Tests.Actor
             var actorSystem = ActorSystem.Create(Guid.NewGuid().ToString());
 
             await actorSystem.Terminate().AwaitWithTimeout(TimeSpan.FromSeconds(10));
-            
+
             var ex = Assert.Throws<InvalidOperationException>(() => actorSystem.RegisterOnTermination(() => { }));
             Assert.Equal("ActorSystem already terminated.", ex.Message);
         }
@@ -276,29 +299,32 @@ namespace Akka.Tests.Actor
         public async Task Reliable_deny_creation_of_actors_while_shutting_down()
         {
             var sys = ActorSystem.Create("DenyCreationWhileShuttingDown");
-            var actor = sys.ActorOf<Terminater>();
-            var actorStopped = actor.WatchAsync();
+            var actors = Enumerable.Range(0, 10).Select(_ => (ActorRefWithCell)sys.ActorOf<Terminater>()).ToArray();
+            var actorStopped = actors[0].WatchAsync();
             var callbackStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            using var release = new ManualResetEventSlim();
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var timeout = RemainingOrDefault;
             sys.RegisterOnTermination(() =>
             {
                 callbackStarted.SetResult();
-                Assert.True(release.Wait(timeout));
+                release.Task.GetAwaiter().GetResult();
             });
 
             var shutdown = sys.Terminate();
-                try
-                {
+            try
+            {
                 await callbackStarted.Task.WaitAsync(timeout);
                 Assert.True(await actorStopped.WaitAsync(timeout));
                 Assert.Throws<InvalidOperationException>(() => sys.ActorOf<Terminater>());
-                }
+            }
             finally
-                {
-                release.Set();
+            {
+                release.SetResult();
                 await shutdown.WaitAsync(timeout);
-                }
+            }
+
+            Assert.All(actors, actor => Assert.True(actor.IsTerminated || actor.Underlying is UnstartedCell,
+                $"Actor {actor.Path} was still live after shutdown."));
         }
 
         #region Extensions tests
@@ -557,7 +583,7 @@ namespace Akka.Tests.Actor
         {
             _instance = new DispatcherImpl(this);
         }
-        
+
         public override MessageDispatcher Dispatcher() => _instance;
 
         private class DispatcherImpl : MessageDispatcher
@@ -581,7 +607,7 @@ namespace Akka.Tests.Actor
 
             public override void Attach(ActorCell cell)
             {
-                if (cell.Props.Type == typeof (FastActor))
+                if (cell.Props.Type == typeof(FastActor))
                     _latch = cell.Props.Arguments[0] as TestLatch;
 
                 base.Attach(cell);
