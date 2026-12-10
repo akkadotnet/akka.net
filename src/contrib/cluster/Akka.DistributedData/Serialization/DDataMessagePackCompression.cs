@@ -101,7 +101,7 @@ internal static class DDataMessagePackCompression
     private static Stream Open(ReadOnlySequence<byte> bytes)
         => bytes.IsSingleSegment && MemoryMarshal.TryGetArray(bytes.First, out var segment)
             ? new MemoryStream(segment.Array!, segment.Offset, segment.Count, writable: false)
-            : new SequenceStream(bytes);
+            : new MemoryStream(bytes.ToArray());
 
     private static T DeserializeCompressed<T>(SerializerV2 codec, string manifest, Stream compressed, Func<object, T> materialize)
     {
@@ -168,38 +168,6 @@ internal static class DDataMessagePackCompression
             }
 
             WrittenCount = checked(WrittenCount + bytes.Length);
-        }
-    }
-
-    private sealed class SequenceStream(ReadOnlySequence<byte> bytes) : Stream
-    {
-        private ReadOnlySequence<byte> _remaining = bytes;
-
-        public override bool CanRead => true;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-        public override void Flush() { }
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-        public override int Read(byte[] buffer, int offset, int count) => ReadFromSequence(buffer.AsSpan(offset, count));
-
-#if !NETSTANDARD2_0
-        public override int Read(Span<byte> buffer) => ReadFromSequence(buffer);
-#endif
-
-        private int ReadFromSequence(Span<byte> destination)
-        {
-            var count = (int)Math.Min(destination.Length, _remaining.Length);
-            if (count == 0)
-                return 0;
-
-            var end = _remaining.GetPosition(count);
-            _remaining.Slice(0, end).CopyTo(destination);
-            _remaining = _remaining.Slice(end);
-            return count;
         }
     }
 }

@@ -21,7 +21,7 @@
 
 - [x] 3.1 Generate codecs for the Replicator protocol using the shared `UniqueAddress` and `VersionVector` encodings (G-5, design.md Decision 10) and the `TimeSpan` and collection support from #8715
 - [x] 3.2 Keep gzip on `Gossip`/`ORSet`/`ORMap` at wrapper level (maintainer decision, 2026-10-02: these objects can be large); `OtherMessage` -> an `object`-typed property (the serializer boundary); deterministic encoding, because nodes compare SHA-1 digests of `DataEnvelope` bytes
-- [x] 3.3 `ReplicatedData` CRDT mirrors + delta-op serializers; define the `GCounter` value encoding (legacy is platform-endian); generic CRDT types still resolve by name (G-7), gated on `AkkaFeatures.IsDynamicTypeLoadingSupported`
+- [x] 3.3 `ReplicatedData` CRDT mirrors and delta-op serializers. Define the `GCounter` value encoding (legacy is platform-endian). Generic CRDT types use fixed built-in tokens or generated serializer IDs and manifest tokens. V2 refuses nested maps.
 - [x] 3.4 Frame new LMDB writes with serializer metadata and retain the legacy reader (#8716).
 - [x] 3.5 Register read-only rows `akka-data-replication-v2` (52) and `akka-replicated-data-v2` (51), with golden V2 and legacy bytes and cross-read tests. Verify that a mixed LMDB database recovers before and after switching the active write binding.
 - [ ] 3.6 Switch-on readiness for DData (after 3.4 is verified): mixed-binding spec, full benchmark run, `## Breaking changes` in the PR body

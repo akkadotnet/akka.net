@@ -42,9 +42,6 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         ?? throw new SerializationException($"Unsupported CRDT dictionary value type [{type}].");
 
     private CrdtTypeWire? DescribeMapValueUncached(Type type)
-        => DescribeSimpleMapValue(type) ?? DescribeNestedMap(type);
-
-    private CrdtTypeWire? DescribeSimpleMapValue(Type type)
     {
         if (type == typeof(GCounter)) return new(CrdtTypeKind.GCounter);
         if (type == typeof(PNCounter)) return new(CrdtTypeKind.PNCounter);
@@ -98,7 +95,6 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             MapKind.Multi => valueType.Kind == CrdtTypeKind.ORSet,
             _ => valueType.Kind is CrdtTypeKind.ORSet or CrdtTypeKind.GSet or CrdtTypeKind.LWWRegister
                 or CrdtTypeKind.GCounter or CrdtTypeKind.PNCounter or CrdtTypeKind.Flag or CrdtTypeKind.VersionVector
-                or >= CrdtTypeKind.ORDictionary and <= CrdtTypeKind.ORMultiValueDictionary
         };
         if (!valid)
             throw new SerializationException($"Invalid CRDT value descriptor [{valueType.Kind}] for dictionary [{kind}].");
@@ -106,24 +102,21 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         if (buffer is null)
         {
             keyType = ResolveElementSerializer(keyType);
-            valueType = ResolveDescriptorSerializers(valueType);
+            if (valueType.Element is { Kind: CrdtTypeKind.Generated } element)
+                valueType = valueType with { Element = ResolveElementSerializer(element) };
         }
 
-        var nested = IsNestedMap(valueType.Kind)
-            ? VisitLeaf(valueType.Key!, new NestedMapKeyVisitor(this, valueType)).Factory
-            : null;
-        return VisitLeaf(keyType, new MapKeyVisitor(this, kind, message, keyType, valueType, buffer, nested));
+        return VisitLeaf(keyType, new MapKeyVisitor(this, kind, message, keyType, valueType, buffer));
     }
 
     private sealed class MapKeyVisitor(ReplicatedDataMessagePackSerializer codec, MapKind kind, object message,
-        CrdtTypeWire keyType, CrdtTypeWire valueType, ElementBuffer? buffer, INestedMapFactory? nested) : ITypeVisitor<object>
+        CrdtTypeWire keyType, CrdtTypeWire valueType, ElementBuffer? buffer) : ITypeVisitor<object>
     {
         public object Visit<TKey>() where TKey : notnull => kind switch
         {
             MapKind.Pn => codec.PnDictionary<TKey>(message, keyType, valueType, buffer),
             MapKind.Lww or MapKind.Multi =>
                 codec.VisitLeaf(valueType.Element!, new MapElementVisitor<TKey>(codec, kind, message, keyType, valueType, buffer)),
-            _ when nested is not null => nested.Apply<TKey>(codec, message, keyType, valueType, buffer),
             _ => codec.VisitDictionaryValue(valueType, new DictionaryValueVisitor<TKey>(codec, message, keyType, valueType, buffer))
         };
     }
@@ -291,8 +284,6 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         var manifest = Manifest(value);
         RequireMapValueManifest(type, manifest, allowDelta);
         var wire = ToWire(value, buffer);
-        if (IsNestedMap(type.Kind))
-            RequireNestedMapType(wire, type);
         return compressSet && wire is CrdtORSetWire set
             ? new CrdtElementWire.DeflatedSet(_codec, set, buffer.NestedSets)
             : new CrdtElementWire.NestedState(_codec, manifest, wire);
@@ -321,9 +312,6 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
 
     private IReplicatedData ReadMapValue(object wire, CrdtTypeWire type)
     {
-        if (IsNestedMap(type.Kind))
-            RequireNestedMapType(wire, type);
-
         switch (wire)
         {
             case CrdtGSetWire set: RequireType(set.Elements.Type, type.Element!); break;
@@ -354,10 +342,6 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             CrdtTypeKind.GSet => manifest == "B",
             CrdtTypeKind.LWWRegister => manifest == "E",
             CrdtTypeKind.ORSet => manifest == "C" || allowDelta && manifest is "Ca" or "Cr" or "Cf" or "Cg",
-            CrdtTypeKind.ORDictionary => manifest == "H" || allowDelta && manifest is "Ha" or "Hr" or "Hk" or "Hu" or "Hg",
-            CrdtTypeKind.LWWDictionary => manifest == "I" || allowDelta && manifest == "Ig",
-            CrdtTypeKind.PNCounterDictionary => manifest == "J" || allowDelta && manifest == "Jo",
-            CrdtTypeKind.ORMultiValueDictionary => manifest == "K" || allowDelta && manifest == "Ko",
             _ => false
         };
         if (!valid)

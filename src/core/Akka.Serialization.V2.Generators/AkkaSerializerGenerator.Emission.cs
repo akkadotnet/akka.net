@@ -1092,24 +1092,6 @@ public sealed partial class AkkaSerializerGenerator
             types.Add(baseType, "\0u" + Convert.ToBase64String(digest, 0, 12));
         }
 
-        w.Line("public override bool TryGetTypeManifest(global::System.Type type, out string manifest)");
-        using (w.Block())
-        {
-            foreach (var pair in types)
-            {
-                w.Raw("if (type == typeof(").Type(TypeName.Global(pair.Key)).Line("))");
-                using (w.Block())
-                {
-                    w.Raw("manifest = ").StringLiteral(pair.Value).Line(";");
-                    w.Line("return true;");
-                }
-            }
-
-            w.Line("manifest = string.Empty;");
-            w.Line("return false;");
-        }
-
-        w.BlankLine();
         w.Line("public override bool TryVisitType<TResult>(string manifest, global::Akka.Serialization.V2.ITypeVisitor<TResult> visitor, out TResult result)");
         using (w.Block())
         {
@@ -1118,12 +1100,8 @@ public sealed partial class AkkaSerializerGenerator
             {
                 foreach (var pair in types)
                 {
-                    w.Raw("case ").StringLiteral(pair.Value).Line(":");
-                    using (w.Indented())
-                    {
-                        w.Raw("result = visitor.Visit<").Type(TypeName.Global(pair.Key)).Line(">();");
-                        w.Line("return true;");
-                    }
+                    w.Raw("case ").StringLiteral(pair.Value).Raw(": result = visitor.Visit<")
+                        .Type(TypeName.Global(pair.Key)).Line(">(); return true;");
                 }
             }
 
@@ -1137,12 +1115,10 @@ public sealed partial class AkkaSerializerGenerator
         {
             foreach (var pair in types)
             {
-                w.Raw("if (matcher.Visit<").Type(TypeName.Global(pair.Key)).Line(">())");
-                using (w.Block())
-                {
-                    w.Raw("manifest = ").StringLiteral(pair.Value).Line(";");
-                    w.Line("return true;");
-                }
+                w.Raw("if (matcher.Visit<").Type(TypeName.Global(pair.Key)).Raw(">())");
+                using (w.InlineBraces())
+                    w.Raw("manifest = ").StringLiteral(pair.Value).Raw("; return true;");
+                w.NewLine();
             }
 
             w.Line("manifest = string.Empty;");

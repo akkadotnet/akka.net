@@ -135,9 +135,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer : SerializerV2
         => UsesGeneratedType(map.Key) || UsesGeneratedType(map.Value);
 
     private static bool UsesGeneratedType(CrdtTypeWire type)
-        => type.Kind == CrdtTypeKind.Generated
-            || type.Element is { } element && UsesGeneratedType(element)
-            || type.Key is { } key && UsesGeneratedType(key);
+        => type.Kind == CrdtTypeKind.Generated || type.Element?.Kind == CrdtTypeKind.Generated;
 
     private object ToWire(object obj, ElementBuffer buffer) => obj switch
     {

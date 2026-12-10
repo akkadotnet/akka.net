@@ -99,10 +99,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
 
     private static CrdtTypeWire? DescribeOwnedType(Type type, AkkaSerializer? serializer)
     {
-        if (serializer is null || !serializer.TryGetTypeManifest(type, out var manifest))
-            return null;
-
-        return serializer.TryVisitType(manifest, GeneratedElementTypeVisitor.Instance, out var visitedType) && visitedType == type
+        return serializer is not null && serializer.TryMatchTypeManifest(new ExactTypeMatcher(type), out var manifest)
             ? new(CrdtTypeKind.Generated, serializer.Identifier, manifest) { DeclaredType = type, Serializer = serializer }
             : null;
     }
@@ -125,19 +122,9 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
             return type;
 
         var serializer = ElementSerializer(type);
-        if (!serializer.TryVisitType(type.Manifest!, GeneratedElementTypeVisitor.Instance, out _))
+        if (!serializer.TryVisitType(type.Manifest!, GeneratedElementTypeValidator.Instance, out _))
             throw new SerializationException($"Unknown CRDT element manifest [{type.Manifest}] for serializer ID [{type.SerializerId}].");
         return type with { Serializer = serializer };
-    }
-
-    private CrdtTypeWire ResolveDescriptorSerializers(CrdtTypeWire type)
-    {
-        var resolved = ResolveElementSerializer(type);
-        var element = type.Element is { } child ? ResolveDescriptorSerializers(child) : null;
-        var key = type.Key is { } nestedKey ? ResolveElementSerializer(nestedKey) : null;
-        return ReferenceEquals(type.Element, element) && ReferenceEquals(type.Key, key)
-            ? resolved
-            : resolved with { Element = element, Key = key };
     }
 
     // Only these built-in types and the exact compile-time types in an installed
@@ -181,17 +168,23 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         }
     }
 
-    private sealed class GeneratedElementTypeVisitor : ITypeVisitor<Type>
+    private sealed class ExactTypeMatcher(Type type) : ITypeVisitor<bool>
     {
-        internal static readonly GeneratedElementTypeVisitor Instance = new();
+        public bool Visit<T>() where T : notnull
+            => typeof(T) == type && GeneratedElementTypeValidator.Instance.Visit<T>();
+    }
 
-        public Type Visit<T>() where T : notnull
+    private sealed class GeneratedElementTypeValidator : ITypeVisitor<bool>
+    {
+        internal static readonly GeneratedElementTypeValidator Instance = new();
+
+        public bool Visit<T>() where T : notnull
         {
             // The default value tests structs. Array covariance tests classes and interfaces.
             if (default(T) is IReplicatedData || Array.Empty<T>() is IReplicatedData[])
                 throw UnsupportedElementType(typeof(T));
 
-            return typeof(T);
+            return true;
         }
     }
 
@@ -215,7 +208,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
 
         var manifest = _valueManifests.GetOrAdd((serializer, runtimeType), static key =>
         {
-            if (key.Serializer.TryGetTypeManifest(key.Type, out var token) && token.Length > 0)
+            if (key.Serializer.TryMatchTypeManifest(new ExactTypeMatcher(key.Type), out var token) && token.Length > 0)
             {
                 if (token[0] != '\0')
                     return token;
@@ -357,12 +350,10 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         {
             var payload = _payload ??= new PooledPayloadWriter();
             var start = payload.WrittenCount;
-            int payloadStart;
             if (manifest is null)
             {
                 payload.GetSpan(1)[0] = MessagePackCode.MinFixArray | 1;
                 payload.Advance(1);
-                payloadStart = start + 1;
             }
             else
             {
@@ -370,15 +361,10 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
                 writer.WriteArrayHeader(2);
                 writer.Write(manifest);
                 writer.Flush();
-                payloadStart = payload.WrittenCount;
             }
 
-            var reported = serializer.Serialize(value, payload);
-            var end = payload.WrittenCount;
-            if (reported != end - payloadStart)
-                throw new SerializationException($"Serializer [{serializer.GetType()}] reported [{reported}] bytes but wrote [{end - payloadStart}] bytes.");
-
-            return new CrdtElementWire.Buffered(payload, start, end - start);
+            serializer.Serialize(value, payload);
+            return new CrdtElementWire.Buffered(payload, start, payload.WrittenCount - start);
         }
 
         private void Dispose(ulong version)

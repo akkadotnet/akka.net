@@ -53,23 +53,6 @@ public abstract class AkkaSerializer : SerializerV2
     {
     }
 
-    /// <summary>
-    /// Gets the type manifest for a type owned by this serializer, without an instance of that type.
-    /// </summary>
-    /// <remarks>
-    /// Generated serializers name top-level message types, their protocol interface, and supported
-    /// interface and abstract base types in that protocol. For a base type the type manifest is a
-    /// token for <see cref="TryVisitType{TResult}"/> and cannot be used to deserialize an instance.
-    /// </remarks>
-    /// <param name="type">The declared message type.</param>
-    /// <param name="manifest">The registered manifest if found, otherwise an empty string.</param>
-    /// <returns>Whether the serializer owns the exact message type.</returns>
-    public virtual bool TryGetTypeManifest(Type type, out string manifest)
-    {
-        manifest = string.Empty;
-        return false;
-    }
-
     /// <summary>Visits the exact type owned by this serializer for the given manifest.</summary>
     /// <typeparam name="TResult">The result of the visit.</typeparam>
     /// <param name="manifest">The registered type manifest.</param>
@@ -90,19 +73,6 @@ public abstract class AkkaSerializer : SerializerV2
     {
         manifest = string.Empty;
         return false;
-    }
-
-    internal void WriteInline(object value, ref MessagePackWriter writer)
-    {
-        EnterEnvelopePayload();
-        try
-        {
-            SerializeMessagePack(value, ref writer);
-        }
-        finally
-        {
-            ExitEnvelopePayload();
-        }
     }
 
     /// <summary>
@@ -146,16 +116,14 @@ public abstract class AkkaSerializer : SerializerV2
     }
 
     protected void WriteEnvelopePayload(ref MessagePackWriter writer, object? payload)
-        => WriteEnvelopePayload(ref writer, payload, payload is null ? null : system.Serialization.FindSerializerFor(payload));
-
-    internal static void WriteEnvelopePayload(ref MessagePackWriter writer, object? payload, Serializer? serializer)
     {
-        if (payload is null || serializer is null)
+        if (payload is null)
         {
             writer.WriteNil();
             return;
         }
 
+        var serializer = system.Serialization.FindSerializerFor(payload);
         var manifest = Serialization.ManifestFor(serializer, payload);
 
         if (serializer is AkkaSerializer { WritesInlinePayload: true } akkaSerializer)
@@ -164,7 +132,15 @@ public abstract class AkkaSerializer : SerializerV2
             // straight into this writer under key 4, with no staging buffer, copy or length header.
             WriteEnvelopeHeader(ref writer, serializer.Identifier, manifest);
             writer.Write(4);
-            akkaSerializer.WriteInline(payload, ref writer);
+            EnterEnvelopePayload();
+            try
+            {
+                akkaSerializer.SerializeMessagePack(payload, ref writer);
+            }
+            finally
+            {
+                ExitEnvelopePayload();
+            }
         }
         else if (serializer is SerializerV2 serializerV2)
         {
@@ -210,9 +186,7 @@ public abstract class AkkaSerializer : SerializerV2
         }
     }
 
-    protected object? ReadEnvelopePayload(ref MessagePackReader reader) => ReadEnvelopePayload(system, ref reader);
-
-    internal static object? ReadEnvelopePayload(ExtendedActorSystem system, ref MessagePackReader reader)
+    protected object? ReadEnvelopePayload(ref MessagePackReader reader)
     {
         if (reader.TryReadNil())
             return null;
