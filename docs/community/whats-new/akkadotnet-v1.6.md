@@ -16,8 +16,6 @@ Serialization V2 lets you declare a message's wire schema with attributes and ha
 You mark a message with `[AkkaSerializable]` and give each field an index with `[AkkaField(n)]`. Both attributes live in the core `Akka` assembly, so a project that only declares message contracts does not need to reference `Akka.Serialization.V2`. They keep the `Akka.Serialization.V2` namespace, and `Akka.Serialization.V2` forwards them, so code built against earlier betas still resolves them. You declare the serializer as a `sealed partial class` deriving from `AkkaSerializer`. `AkkaSerializer`, `[AkkaSerializer<T>]` and the generator come from the `Akka.Serialization.V2` package.
 
 ```csharp
-using Akka.Actor;
-using Akka.Serialization;
 using Akka.Serialization.V2;
 
 public interface IOrderProtocol
@@ -30,13 +28,10 @@ public sealed record SubmitOrder(
     [property: AkkaField(1)] Guid CustomerId) : IOrderProtocol;
 
 [AkkaSerializer<IOrderProtocol>("orders", 120001)]
-public sealed partial class OrderSerializer : AkkaSerializer
-{
-    public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
-}
+public sealed partial class OrderSerializer : AkkaSerializer;
 ```
 
-You register your own serializers with `CreateSerializerDetails`, either through `SerializationSetup` or Akka.Hosting's `WithCustomSerializer`. You can also register one through the classic `akka.actor.serializers` HOCON blocks. HOCON registration needs dynamic type loading, so AOT apps should use `CreateSerializerDetails`. See [Registering the Serializer](xref:source-generated-serialization#registering-the-serializer) and [HOCON Registration](xref:source-generated-serialization#hocon-registration).
+You register your own serializers with the generated `CreateSerializerDetails` factory, either through `SerializationSetup` or Akka.Hosting's `WithCustomSerializer`. You can also register one through the classic `akka.actor.serializers` HOCON blocks. HOCON registration needs dynamic type loading, so AOT apps should use `CreateSerializerDetails`. See [Registering the Serializer](xref:source-generated-serialization#registering-the-serializer) and [HOCON Registration](xref:source-generated-serialization#hocon-registration).
 
 Field indexes are the wire contract. Never renumber or reuse one. See [Field Indexes Are the Wire Contract](xref:source-generated-serialization#field-indexes-are-the-wire-contract).
 

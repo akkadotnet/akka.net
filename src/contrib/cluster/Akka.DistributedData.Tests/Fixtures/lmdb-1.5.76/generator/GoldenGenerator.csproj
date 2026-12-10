@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    <!-- The released DData assembly grants this assembly access to pruning state. -->
+    <AssemblyName>Akka.DistributedData.Tests</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Akka" Version="[1.5.76]" />
+    <PackageReference Include="Akka.Cluster" Version="[1.5.76]" />
+    <PackageReference Include="Akka.Cluster.Sharding" Version="[1.5.76]" />
+    <PackageReference Include="Akka.Cluster.Tools" Version="[1.5.76]" />
+    <PackageReference Include="Akka.DistributedData" Version="[1.5.76]" />
+    <PackageReference Include="Akka.DistributedData.LightningDB" Version="[1.5.76]" />
+    <Compile Include="..\Shared\*.cs" LinkBase="Shared" />
+  </ItemGroup>
+</Project>
