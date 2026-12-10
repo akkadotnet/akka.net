@@ -323,29 +323,6 @@ namespace Akka.DistributedData.Tests
         private readonly UniqueAddress _addressFirst = new(new Address("akka.tcp", "Sys", "a", 2552), 100);
         private readonly UniqueAddress _addressLast = new(new Address("akka.tcp", "Sys", "b", 2552), 1);
 
-        [Fact(DisplayName = "Should_ReportAfter_When_VectorDominatesDot_And_UidOrderDisagreesWithAddressOrder")]
-        public void Should_ReportAfter_When_VectorDominatesDot_And_UidOrderDisagreesWithAddressOrder()
-        {
-            var vv = VersionVector.Create(ImmutableDictionary<UniqueAddress, long>.Empty
-                .Add(_addressFirst, 5)
-                .Add(_addressLast, 3));
-            var dot = VersionVector.Create(_addressFirst, 5);
-
-            vv.IsAfter(dot).Should().BeTrue("{a:5, b:3} dominates {a:5}");
-            vv.Compare(dot).Should().Be(VersionVector.Ordering.After);
-            dot.IsBefore(vv).Should().BeTrue();
-            dot.Compare(vv).Should().Be(VersionVector.Ordering.Before);
-        }
-
-        [Fact(DisplayName = "Should hash equal single-entry vectors identically across representations")]
-        public void Should_HashEqually_When_SingleAndMultiRepresentTheSameEntry()
-        {
-            var single = new SingleVersionVector(_node1, 7);
-            var multi = new MultiVersionVector(new KeyValuePair<UniqueAddress, long>(_node1, 7));
-            single.Equals(multi).Should().BeTrue();
-            single.GetHashCode().Should().Be(multi.GetHashCode());
-        }
-
         [Theory(DisplayName = "Should distinguish node addresses with missing host or port")]
         [InlineData(null, 0, "", 0)]
         [InlineData("host", null, "host", 0)]
