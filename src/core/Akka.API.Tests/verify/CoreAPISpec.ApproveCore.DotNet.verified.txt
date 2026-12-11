@@ -2586,6 +2586,10 @@ namespace Akka.Delivery
             public Akka.Actor.IActorRef DeliverTo { get; }
         }
     }
+    public static class DeliverySerialization
+    {
+        public static void Register<T>(Akka.Actor.ActorSystem system) { }
+    }
     public static class DurableProducerQueue
     {
         public const string NoQualifier = "";

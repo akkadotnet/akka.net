@@ -14,6 +14,7 @@ using Akka.AOT.Shared;
 using Akka.Cluster.Metrics.Serialization;
 using Akka.Cluster.Tools.PublishSubscribe;
 using Akka.Configuration;
+using Akka.Delivery;
 using Akka.Event;
 using Akka.Serialization;
 
@@ -38,6 +39,9 @@ internal static class BuiltInCodecScenarios
             50,
             "830194A4616B6B61A76D657472696373A46E6F6465CD09F802820191A36370750291830194A4616B6B61A76D657472696373A46E6F6465CD09F8027B0491820100022A03C3"),
         new("Singleton handover", "A", 14, "", 54, "80"),
+        new("Reliable Delivery state", "h", 36,
+            "080410021A09080212017118BFC407226C0803120171180120C0C4072A320A077061796C6F616410111A2553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C69623001380142270A2553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C69622A270A2553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C6962", 76,
+            "8501040202039183010202A17103CE0001E23F049187010302A17103C304CE0001E2400583011102D92553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C696203C4077061796C6F616406C007D92553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C696205D92553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C6962"),
         new("Stream element", "A", 30,
             "081112300A0568656C6C6F10111A2553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C6962", 70,
             "8201110283011102D92553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C696203C40568656C6C6F"),
@@ -56,11 +60,12 @@ internal static class BuiltInCodecScenarios
             akka.actor.serialization-v2 = on
             akka.actor.serialization-bindings {
                 "Akka.Cluster.Tools.PublishSubscribe.IDistributedPubSubMessage, Akka.Cluster.Tools" = akka-pubsub
+                "Akka.Delivery.Internal.IDeliverySerializable, Akka" = reliable-delivery
             }
-            """, expectedV2: true, pinPubSub: true);
+            """, expectedV2: true, pinLegacy: true);
     }
 
-    private static async Task VerifyBindingsAsync(string name, string config, bool expectedV2, bool pinPubSub = false)
+    private static async Task VerifyBindingsAsync(string name, string config, bool expectedV2, bool pinLegacy = false)
     {
         var watchdog = new LogWatchdogFilter();
         var setup = ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(ConfigurationFactory.ParseString(config)),
@@ -69,9 +74,10 @@ internal static class BuiltInCodecScenarios
         try
         {
             Require(system.Settings.Config.GetBoolean("akka.actor.serialization-v2") == expectedV2, $"{name}: unexpected V2 switch.");
+            DeliverySerialization.Register<string>(system);
             foreach (var fixture in Fixtures)
             {
-                var expectedId = expectedV2 && !(pinPubSub && fixture.LegacyId == 9) ? fixture.V2Id : fixture.LegacyId;
+                var expectedId = expectedV2 && !(pinLegacy && fixture.LegacyId is 9 or 36) ? fixture.V2Id : fixture.LegacyId;
                 VerifyFixture(system, fixture, expectedId);
             }
 
@@ -97,6 +103,14 @@ internal static class BuiltInCodecScenarios
 
         foreach (var message in new[] { legacyMessage, v2Message })
         {
+            if (fixture.LegacyId == 36)
+            {
+                Require(message is DurableProducerQueue.State<string> state
+                        && state.CurrentSeqNr == 4 && state.HighestConfirmedSeqNr == 2
+                        && state.Unconfirmed.Count == 1 && state.Unconfirmed[0].Message.Message == "payload",
+                    "Reliable Delivery recovered unexpected producer-queue state.");
+            }
+
             var writer = serialization.FindSerializerFor(message);
             Require(writer.Identifier == expectedWriterId && Serialization.Serialization.ManifestFor(writer, message) == fixture.Manifest,
                 $"{fixture.Name}: expected writer {expectedWriterId}/{fixture.Manifest}, got {writer.Identifier}.");

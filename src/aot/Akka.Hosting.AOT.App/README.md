@@ -13,8 +13,8 @@ builds a boundary type reflectively again, the run fails with `MissingMethodExce
 `WatchdogLoggerProvider` fails the run on any Warning/Error logged anywhere in the host.
 
 The same binary checks both reader IDs and exact wire bytes for Cluster, Metrics gossip, PubSub,
-Singleton, and the stream-ref protocol. Local actor systems exercise defaults, the V2 opt-in, and an
-explicit legacy PubSub binding. The typed stream-ref scenario runs both materialized ends, and the
+Singleton, Reliable Delivery, and the stream-ref protocol. Local actor systems exercise defaults, the V2 opt-in, and an
+explicit legacy bindings for PubSub and Reliable Delivery. The typed stream-ref scenario runs both materialized ends, and the
 bare-ref fixtures reach the legacy dynamic-type-loading guard.
 
 The Artery TCP scenario starts two hosted cluster nodes on loopback with different write bindings.

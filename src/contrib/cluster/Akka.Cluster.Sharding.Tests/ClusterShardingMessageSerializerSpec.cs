@@ -5,6 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
 using System;
 using System.Collections.Immutable;
 using Akka.Actor;
@@ -219,6 +220,9 @@ namespace Akka.Cluster.Sharding.Tests
         [Fact]
         public void ClusterShardingMessageSerializer_must_serialize_ShardingEnvelope()
         {
+            DeliverySerialization.Register<string>(Sys);
+            DeliverySerialization.Register<TestJob>(Sys);
+
             var producer = Sys.ActorOf(BlackHoleActor.Props, "fakeProducer");
             CheckSerialization(new ShardingEnvelope("entity-1", 11));
             CheckSerialization(new ShardingEnvelope("entity-1", new ConsumerController.SequencedMessage<string>("p1", 11, "msg-1", true, false, producer)));

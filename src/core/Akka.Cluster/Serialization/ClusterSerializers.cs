@@ -20,7 +20,9 @@ namespace Akka.Cluster.Serialization
     internal sealed class ClusterSerializers : ModuleSerializers
     {
         public override ImmutableDictionary<string, string> Supersedes { get; } =
-            ImmutableDictionary<string, string>.Empty.Add("akka-cluster-v2", "akka-cluster");
+            ImmutableDictionary<string, string>.Empty
+                .Add("akka-cluster-v2", "akka-cluster")
+                .Add("reliable-delivery-v2", "reliable-delivery");
 
         public override ImmutableHashSet<SerializerDetails> Create(ExtendedActorSystem system) => ImmutableHashSet.Create(
             SerializerDetails.Create("akka-cluster", new ClusterMessageSerializer(system),
@@ -28,7 +30,9 @@ namespace Akka.Cluster.Serialization
             SerializerDetails.Create("akka-cluster-v2", new ClusterMessagePackSerializer(system),
                 ImmutableHashSet<System.Type>.Empty),
             SerializerDetails.Create("reliable-delivery", new ReliableDeliverySerializer(system),
-                ImmutableHashSet.Create(typeof(IDeliverySerializable)))
+                ImmutableHashSet.Create(typeof(IDeliverySerializable))),
+            SerializerDetails.Create("reliable-delivery-v2", new ReliableDeliveryMessagePackSerializer(system),
+                ImmutableHashSet<System.Type>.Empty)
         );
     }
 }
