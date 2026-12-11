@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Buffers;
+using global::MessagePack;
 
 namespace GoldenSample;
 
@@ -120,24 +121,15 @@ public sealed partial class GoldenSerializer
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        writer.GetSpan(1);
-        var messagePackWriter = new global::MessagePack.MessagePackWriter();
-        try
-        {
-            SerializeMessagePack(obj, ref messagePackWriter);
-            var written = checked((int)messagePackWriter.BytesWritten);
-            messagePackWriter.WriteTo(writer);
-            return written;
-        }
-        finally
-        {
-            messagePackWriter.Dispose();
-        }
+        var buffer = new global::SerializerFoundation.BufferWriterWriteBuffer(writer);
+        SerializeMessagePack(obj, ref buffer);
+        buffer.Flush();
+        return checked((int)buffer.BytesWritten);
     }
 
     protected override bool WritesInlinePayload => true;
 
-    protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    protected override void SerializeMessagePack(object obj, ref global::SerializerFoundation.BufferWriterWriteBuffer writer)
     {
         switch (obj)
         {
@@ -734,7 +726,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteBoxHolderMessage_23a7140c0dfece02(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.BoxHolderMessage message)
+    private void WriteBoxHolderMessage_23a7140c0dfece02(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.BoxHolderMessage message)
     {
         writer.WriteMapHeader(1);
         if (message.IntBox is null)
@@ -807,7 +799,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteNullableStructArgsMessage_76e02bc709defc8b(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.NullableStructArgsMessage message)
+    private void WriteNullableStructArgsMessage_76e02bc709defc8b(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.NullableStructArgsMessage message)
     {
         writer.WriteMapHeader(3);
         if (message.Items is null)
@@ -1040,7 +1032,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteNullableArgsMessage_99814298aa8a0726(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.NullableArgsMessage message)
+    private void WriteNullableArgsMessage_99814298aa8a0726(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.NullableArgsMessage message)
     {
         writer.WriteMapHeader(9);
         if (message.Evt is null)
@@ -1403,7 +1395,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteScalarMessage_0cff499cdb0b31ce(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.ScalarMessage message)
+    private void WriteScalarMessage_0cff499cdb0b31ce(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.ScalarMessage message)
     {
         writer.WriteMapHeader(19);
         if (message.Name is null)
@@ -2214,7 +2206,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteCollectionMessage_c8218f1253c00ea2(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.CollectionMessage message)
+    private void WriteCollectionMessage_c8218f1253c00ea2(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.CollectionMessage message)
     {
         writer.WriteMapHeader(28);
         if (message.Codes is null)
@@ -3507,7 +3499,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteUnionMessage_f4c965afe72b140e(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.UnionMessage message)
+    private void WriteUnionMessage_f4c965afe72b140e(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.UnionMessage message)
     {
         writer.WriteMapHeader(2);
         if (message.Event is null)
@@ -3578,7 +3570,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteEnvelopeMessage_c3a85f5c62ed7533(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.EnvelopeMessage message)
+    private void WriteEnvelopeMessage_c3a85f5c62ed7533(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.EnvelopeMessage message)
     {
         writer.WriteMapHeader(3);
         if (message.CorrelationId is null)
@@ -3664,7 +3656,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteEnvelopeListMessage_a37cb1020f361af1(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.EnvelopeListMessage message)
+    private void WriteEnvelopeListMessage_a37cb1020f361af1(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.EnvelopeListMessage message)
     {
         writer.WriteMapHeader(1);
         if (message.Items is null)
@@ -3748,7 +3740,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteHybridMessage_0dae6980678443e5(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.HybridMessage message)
+    private void WriteHybridMessage_0dae6980678443e5(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.HybridMessage message)
     {
         writer.WriteMapHeader(5);
         if (message.Id is null)
@@ -3869,7 +3861,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteNestedMessage_875b410232607e0c(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.NestedMessage message)
+    private void WriteNestedMessage_875b410232607e0c(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.NestedMessage message)
     {
         writer.WriteMapHeader(9);
         if (message.Primary is null)
@@ -4008,7 +4000,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WritePing_f8aeaaa9c761e1ea(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.Ping message)
+    private void WritePing_f8aeaaa9c761e1ea(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.Ping message)
     {
         writer.WriteMapHeader(0);
     }
@@ -4043,7 +4035,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteStructMessage_8cba7794b9d04c1d(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.StructMessage message)
+    private void WriteStructMessage_8cba7794b9d04c1d(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.StructMessage message)
     {
         writer.WriteMapHeader(2);
         writer.WriteInt32(1);
@@ -4099,7 +4091,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteEscapedManifestMessage_caca4f1f93f7e5f3(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.EscapedManifestMessage message)
+    private void WriteEscapedManifestMessage_caca4f1f93f7e5f3(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.EscapedManifestMessage message)
     {
         writer.WriteMapHeader(1);
         if (message.Text is null)
@@ -4146,7 +4138,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteWrapperInt_8f156262e28f43c2(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.Wrapper<int> message)
+    private void WriteWrapperInt_8f156262e28f43c2(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.Wrapper<int> message)
     {
         writer.WriteMapHeader(2);
         if (message.Id is null)
@@ -4200,7 +4192,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteBoxInt_aee40f5543cf1896(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.Box<int> message)
+    private void WriteBoxInt_aee40f5543cf1896(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.Box<int> message)
     {
         writer.WriteMapHeader(1);
         writer.WriteInt32(1);
@@ -4242,7 +4234,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteBoxString_4cfd8f2060e11b04(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.Box<string> message)
+    private void WriteBoxString_4cfd8f2060e11b04(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.Box<string> message)
     {
         writer.WriteMapHeader(1);
         writer.WriteInt32(1);
@@ -4280,7 +4272,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteGStructString_8278c6bcbc1eb8ee(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.GStruct<string> message)
+    private void WriteGStructString_8278c6bcbc1eb8ee(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.GStruct<string> message)
     {
         writer.WriteMapHeader(1);
         writer.WriteInt32(1);
@@ -4328,7 +4320,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteWrapperGeoPoint_7bf1bee1797e06ad(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint> message)
+    private void WriteWrapperGeoPoint_7bf1bee1797e06ad(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint> message)
     {
         writer.WriteMapHeader(2);
         if (message.Id is null)
@@ -4388,7 +4380,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteWrapperPairIntString_a9600d95fb2635e5(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>> message)
+    private void WriteWrapperPairIntString_a9600d95fb2635e5(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>> message)
     {
         writer.WriteMapHeader(2);
         if (message.Id is null)
@@ -4449,7 +4441,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WritePairIntString_49e45acef9fbb2c2(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.Pair<int, string> message)
+    private void WritePairIntString_49e45acef9fbb2c2(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.Pair<int, string> message)
     {
         writer.WriteMapHeader(2);
         writer.WriteInt32(1);
@@ -4503,7 +4495,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteEvtA_38d7d2f848eac00d(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.EvtA message)
+    private void WriteEvtA_38d7d2f848eac00d(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.EvtA message)
     {
         writer.WriteMapHeader(1);
         if (message.Id is null)
@@ -4549,7 +4541,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteReading_bc591f9c394af069(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.Reading message)
+    private void WriteReading_bc591f9c394af069(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.Reading message)
     {
         writer.WriteMapHeader(2);
         if (message.Sensor is null)
@@ -4602,7 +4594,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteGeoPoint_dc8a89e835da1091(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.GeoPoint message)
+    private void WriteGeoPoint_dc8a89e835da1091(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.GeoPoint message)
     {
         writer.WriteMapHeader(2);
         writer.WriteInt32(1);
@@ -4656,7 +4648,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteOrderPlaced_52bdf597a009434f(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.OrderPlaced message)
+    private void WriteOrderPlaced_52bdf597a009434f(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.OrderPlaced message)
     {
         writer.WriteMapHeader(1);
         if (message.OrderId is null)
@@ -4703,7 +4695,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteOrderCancelled_76715fe24db6852f(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.OrderCancelled message)
+    private void WriteOrderCancelled_76715fe24db6852f(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.OrderCancelled message)
     {
         writer.WriteMapHeader(2);
         if (message.OrderId is null)
@@ -4753,7 +4745,7 @@ public sealed partial class GoldenSerializer
         }
     }
 
-    private void WriteOrderExpired_229d90eb12e6b0fb(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.OrderExpired message)
+    private void WriteOrderExpired_229d90eb12e6b0fb(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.OrderExpired message)
     {
         writer.WriteMapHeader(1);
         writer.WriteInt32(1);
@@ -4785,7 +4777,7 @@ public sealed partial class GoldenSerializer
         return new global::GoldenSample.OrderExpired(ExpiredAtTicks: expiredAtTicks);
     }
 
-    private void WriteUnion_IEvtString(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.IEvt<string> value)
+    private void WriteUnion_IEvtString(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.IEvt<string> value)
     {
         var runtimeType = value.GetType();
         if (runtimeType == typeof(global::GoldenSample.EvtA))
@@ -4854,7 +4846,7 @@ public sealed partial class GoldenSerializer
         return global::Akka.Serialization.SerializerV2.UnknownSize;
     }
 
-    private void WriteUnion_IOrderEvent(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.IOrderEvent value)
+    private void WriteUnion_IOrderEvent(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.IOrderEvent value)
     {
         var runtimeType = value.GetType();
         if (runtimeType == typeof(global::GoldenSample.OrderPlaced))

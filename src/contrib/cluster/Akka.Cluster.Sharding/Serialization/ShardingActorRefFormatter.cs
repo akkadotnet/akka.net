@@ -4,6 +4,7 @@
 using Akka.Actor;
 using Akka.Serialization.V2;
 using MessagePack;
+using SerializerFoundation;
 using ActorSerialization = Akka.Serialization.Serialization;
 
 namespace Akka.Cluster.Sharding.Serialization;
@@ -14,7 +15,7 @@ namespace Akka.Cluster.Sharding.Serialization;
 /// </summary>
 internal sealed class ShardingActorRefFormatter(ExtendedActorSystem system) : IAkkaMessagePackFormatter<IActorRef>
 {
-    public void Write(ref MessagePackWriter writer, IActorRef value) =>
+    public void Write(ref BufferWriterWriteBuffer writer, IActorRef value) =>
         writer.WriteString(ActorSerialization.SerializedActorPath(value));
 
     public IActorRef Read(ref MessagePackReader reader) =>

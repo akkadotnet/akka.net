@@ -18,6 +18,7 @@ using Akka.Serialization.V2.Tests.Harness;
 using Akka.Util;
 using FluentAssertions;
 using MessagePack;
+using SerializerFoundation;
 using Microsoft.CodeAnalysis;
 using Xunit;
 using static Akka.Serialization.V2.Tests.Harness.DiagnosticSource;
@@ -337,7 +338,7 @@ public sealed class OptForeignFormatter : IAkkaMessagePackFormatter<OptForeign>
 {
     private const string Prefix = "foreign:";
 
-    public void Write(ref MessagePackWriter writer, OptForeign value) => writer.WriteString(Prefix + value.Value);
+    public void Write(ref BufferWriterWriteBuffer writer, OptForeign value) => writer.WriteString(Prefix + value.Value);
 
     public OptForeign Read(ref MessagePackReader reader) => new((reader.ReadString() ?? string.Empty).Substring(Prefix.Length));
 

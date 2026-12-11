@@ -9,6 +9,7 @@ using Akka.Cluster.Serialization;
 using Akka.Serialization;
 using Akka.Serialization.V2;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.DistributedData.Serialization;
 
@@ -17,7 +18,7 @@ namespace Akka.DistributedData.Serialization;
 /// </summary>
 internal sealed class VersionVectorFormatter : IAkkaMessagePackFormatter<VersionVector>
 {
-    public void Write(ref MessagePackWriter writer, VersionVector value)
+    public void Write(ref BufferWriterWriteBuffer writer, VersionVector value)
     {
         if (value is SingleVersionVector single)
         {

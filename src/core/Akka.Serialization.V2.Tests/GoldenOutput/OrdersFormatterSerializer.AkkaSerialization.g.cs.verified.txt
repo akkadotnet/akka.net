@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Buffers;
+using global::MessagePack;
 
 namespace FormatterBackedSample;
 
@@ -64,24 +65,15 @@ public sealed partial class OrdersFormatterSerializer
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        writer.GetSpan(1);
-        var messagePackWriter = new global::MessagePack.MessagePackWriter();
-        try
-        {
-            SerializeMessagePack(obj, ref messagePackWriter);
-            var written = checked((int)messagePackWriter.BytesWritten);
-            messagePackWriter.WriteTo(writer);
-            return written;
-        }
-        finally
-        {
-            messagePackWriter.Dispose();
-        }
+        var buffer = new global::SerializerFoundation.BufferWriterWriteBuffer(writer);
+        SerializeMessagePack(obj, ref buffer);
+        buffer.Flush();
+        return checked((int)buffer.BytesWritten);
     }
 
     protected override bool WritesInlinePayload => true;
 
-    protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    protected override void SerializeMessagePack(object obj, ref global::SerializerFoundation.BufferWriterWriteBuffer writer)
     {
         switch (obj)
         {
@@ -273,7 +265,7 @@ public sealed partial class OrdersFormatterSerializer
         }
     }
 
-    private void WriteOrder_de12dc78c35d9409(ref global::MessagePack.MessagePackWriter writer, global::FormatterBackedSample.Order message)
+    private void WriteOrder_de12dc78c35d9409(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::FormatterBackedSample.Order message)
     {
         writer.WriteMapHeader(1);
         if (message.Id is null)
@@ -319,7 +311,7 @@ public sealed partial class OrdersFormatterSerializer
         }
     }
 
-    private void WriteClash_3c2cca926a7ecc3e(ref global::MessagePack.MessagePackWriter writer, global::FormatterBackedSample.Clash message)
+    private void WriteClash_3c2cca926a7ecc3e(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::FormatterBackedSample.Clash message)
     {
         writer.WriteMapHeader(1);
         if (message.Id is null)
@@ -362,7 +354,7 @@ public sealed partial class OrdersFormatterSerializer
         }
     }
 
-    private void WritePing_257698afd827e71b(ref global::MessagePack.MessagePackWriter writer, global::FormatterBackedSample.Ping message)
+    private void WritePing_257698afd827e71b(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::FormatterBackedSample.Ping message)
     {
         writer.WriteMapHeader(0);
     }
@@ -388,7 +380,7 @@ public sealed partial class OrdersFormatterSerializer
     {
         return _akkaFormatter_FormatterBackedSample_Money.SizeOf(message);
     }
-    private void WriteMoney_0fbd9521fe820c27(ref global::MessagePack.MessagePackWriter writer, global::FormatterBackedSample.Money message)
+    private void WriteMoney_0fbd9521fe820c27(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::FormatterBackedSample.Money message)
     {
         _akkaFormatter_FormatterBackedSample_Money.Write(ref writer, message);
     }

@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Buffers;
+using global::MessagePack;
 
 namespace PrefixExpansionGolden.AssemblyB;
 
@@ -62,24 +63,15 @@ public sealed partial class CommsSerializer
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        writer.GetSpan(1);
-        var messagePackWriter = new global::MessagePack.MessagePackWriter();
-        try
-        {
-            SerializeMessagePack(obj, ref messagePackWriter);
-            var written = checked((int)messagePackWriter.BytesWritten);
-            messagePackWriter.WriteTo(writer);
-            return written;
-        }
-        finally
-        {
-            messagePackWriter.Dispose();
-        }
+        var buffer = new global::SerializerFoundation.BufferWriterWriteBuffer(writer);
+        SerializeMessagePack(obj, ref buffer);
+        buffer.Flush();
+        return checked((int)buffer.BytesWritten);
     }
 
     protected override bool WritesInlinePayload => true;
 
-    protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    protected override void SerializeMessagePack(object obj, ref global::SerializerFoundation.BufferWriterWriteBuffer writer)
     {
         switch (obj)
         {
@@ -208,7 +200,7 @@ public sealed partial class CommsSerializer
         }
     }
 
-    private void WriteOrderCancelled_f92c83bfc7963b08(ref global::MessagePack.MessagePackWriter writer, global::PrefixExpansionGolden.AssemblyB.OrderCancelled message)
+    private void WriteOrderCancelled_f92c83bfc7963b08(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::PrefixExpansionGolden.AssemblyB.OrderCancelled message)
     {
         writer.WriteMapHeader(1);
         if (message.OrderId is null)
@@ -258,7 +250,7 @@ public sealed partial class CommsSerializer
         }
     }
 
-    private void WriteEnvelopeOrderCancelled_d8dee4acb149c5d8(ref global::MessagePack.MessagePackWriter writer, global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyB.OrderCancelled> message)
+    private void WriteEnvelopeOrderCancelled_d8dee4acb149c5d8(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyB.OrderCancelled> message)
     {
         writer.WriteMapHeader(2);
         writer.WriteInt32(1);
@@ -324,7 +316,7 @@ public sealed partial class CommsSerializer
         }
     }
 
-    private void WriteEnvelopeOrderPlaced_ef3b3e33e2e67dab(ref global::MessagePack.MessagePackWriter writer, global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyA.OrderPlaced> message)
+    private void WriteEnvelopeOrderPlaced_ef3b3e33e2e67dab(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyA.OrderPlaced> message)
     {
         writer.WriteMapHeader(2);
         writer.WriteInt32(1);
@@ -386,7 +378,7 @@ public sealed partial class CommsSerializer
         }
     }
 
-    private void WriteOrderPlaced_3f74bbb2f9ee3eba(ref global::MessagePack.MessagePackWriter writer, global::PrefixExpansionGolden.AssemblyA.OrderPlaced message)
+    private void WriteOrderPlaced_3f74bbb2f9ee3eba(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::PrefixExpansionGolden.AssemblyA.OrderPlaced message)
     {
         writer.WriteMapHeader(1);
         if (message.OrderId is null)

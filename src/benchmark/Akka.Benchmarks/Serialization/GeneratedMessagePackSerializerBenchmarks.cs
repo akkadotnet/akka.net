@@ -22,6 +22,7 @@ using Akka.Serialization;
 using Akka.Serialization.V2;
 using BenchmarkDotNet.Attributes;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.Benchmarks.Serialization;
 
@@ -655,32 +656,27 @@ public sealed class CustomBenchmarkPayloadSerializer : SerializerWithStringManif
 
     private static byte[] SerializeSubmitOrder(CustomSubmitOrderPayload payload)
     {
-        var writer = new MessagePackWriter();
-        try
-        {
-            writer.WriteMapHeader(8);
-            writer.WriteInt32(0);
-            writer.WriteString(payload.OrderId);
-            writer.WriteInt32(1);
-            WriteGuid(ref writer, payload.CustomerId);
-            writer.WriteInt32(2);
-            writer.WriteInt64(payload.SequenceNr);
-            writer.WriteInt32(3);
-            writer.WriteBoolean(payload.Expedited);
-            writer.WriteInt32(4);
-            WriteDecimal(ref writer, payload.Total);
-            writer.WriteInt32(5);
-            WriteDateTimeOffset(ref writer, payload.CreatedAt);
-            writer.WriteInt32(6);
-            writer.WriteInt32((int)payload.Priority);
-            writer.WriteInt32(7);
-            writer.WriteString(Akka.Serialization.Serialization.SerializedActorPath(payload.ReplyTo));
-            return writer.ToArray();
-        }
-        finally
-        {
-            writer.Dispose();
-        }
+        using var buffer = new PooledPayloadWriter();
+        var writer = new BufferWriterWriteBuffer(buffer);
+        writer.WriteMapHeader(8);
+        writer.WriteInt32(0);
+        writer.WriteString(payload.OrderId);
+        writer.WriteInt32(1);
+        WriteGuid(ref writer, payload.CustomerId);
+        writer.WriteInt32(2);
+        writer.WriteInt64(payload.SequenceNr);
+        writer.WriteInt32(3);
+        writer.WriteBoolean(payload.Expedited);
+        writer.WriteInt32(4);
+        WriteDecimal(ref writer, payload.Total);
+        writer.WriteInt32(5);
+        WriteDateTimeOffset(ref writer, payload.CreatedAt);
+        writer.WriteInt32(6);
+        writer.WriteInt32((int)payload.Priority);
+        writer.WriteInt32(7);
+        writer.WriteString(Akka.Serialization.Serialization.SerializedActorPath(payload.ReplyTo));
+        writer.Flush();
+        return buffer.WrittenSpan.ToArray();
     }
 
     private CustomSubmitOrderPayload DeserializeSubmitOrder(byte[] bytes)
@@ -753,7 +749,7 @@ public sealed class CustomBenchmarkPayloadSerializer : SerializerWithStringManif
         return new Guid(span);
     }
 
-    private static void WriteGuid(ref MessagePackWriter writer, Guid value)
+    private static void WriteGuid(ref BufferWriterWriteBuffer writer, Guid value)
     {
         Span<byte> span = stackalloc byte[16];
         value.TryWriteBytes(span);
@@ -773,7 +769,7 @@ public sealed class CustomBenchmarkPayloadSerializer : SerializerWithStringManif
         return new decimal(new[] { lo, mid, hi, flags });
     }
 
-    private static void WriteDecimal(ref MessagePackWriter writer, decimal value)
+    private static void WriteDecimal(ref BufferWriterWriteBuffer writer, decimal value)
     {
         Span<int> bits = stackalloc int[4];
         decimal.GetBits(value, bits);
@@ -795,7 +791,7 @@ public sealed class CustomBenchmarkPayloadSerializer : SerializerWithStringManif
         return new DateTimeOffset(ticks, TimeSpan.FromMinutes(offsetMinutes));
     }
 
-    private static void WriteDateTimeOffset(ref MessagePackWriter writer, DateTimeOffset value)
+    private static void WriteDateTimeOffset(ref BufferWriterWriteBuffer writer, DateTimeOffset value)
     {
         writer.WriteArrayHeader(2);
         writer.WriteInt64(value.Ticks);

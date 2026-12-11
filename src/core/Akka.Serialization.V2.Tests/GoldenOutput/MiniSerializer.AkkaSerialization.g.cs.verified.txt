@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Buffers;
+using global::MessagePack;
 
 namespace GoldenSample;
 
@@ -51,24 +52,15 @@ internal sealed partial class MiniSerializer
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        writer.GetSpan(1);
-        var messagePackWriter = new global::MessagePack.MessagePackWriter();
-        try
-        {
-            SerializeMessagePack(obj, ref messagePackWriter);
-            var written = checked((int)messagePackWriter.BytesWritten);
-            messagePackWriter.WriteTo(writer);
-            return written;
-        }
-        finally
-        {
-            messagePackWriter.Dispose();
-        }
+        var buffer = new global::SerializerFoundation.BufferWriterWriteBuffer(writer);
+        SerializeMessagePack(obj, ref buffer);
+        buffer.Flush();
+        return checked((int)buffer.BytesWritten);
     }
 
     protected override bool WritesInlinePayload => true;
 
-    protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    protected override void SerializeMessagePack(object obj, ref global::SerializerFoundation.BufferWriterWriteBuffer writer)
     {
         switch (obj)
         {
@@ -158,7 +150,7 @@ internal sealed partial class MiniSerializer
         }
     }
 
-    private void WriteMiniMessage_3541da1b354a69dd(ref global::MessagePack.MessagePackWriter writer, global::GoldenSample.MiniMessage message)
+    private void WriteMiniMessage_3541da1b354a69dd(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::GoldenSample.MiniMessage message)
     {
         writer.WriteMapHeader(1);
         if (message.Text is null)

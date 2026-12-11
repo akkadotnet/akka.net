@@ -9,6 +9,7 @@ using Akka.Serialization;
 using Akka.Serialization.V2;
 using Akka.Util;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.Cluster.Serialization;
 
@@ -25,7 +26,7 @@ namespace Akka.Cluster.Serialization;
 /// </remarks>
 internal sealed class GossipFormatter : IAkkaMessagePackFormatter<Gossip>
 {
-    public void Write(ref MessagePackWriter writer, Gossip gossip)
+    public void Write(ref BufferWriterWriteBuffer writer, Gossip gossip)
     {
         var members = gossip.Members;
         var tombstones = gossip.Tombstones;
@@ -343,7 +344,7 @@ internal sealed class GossipFormatter : IAkkaMessagePackFormatter<Gossip>
         indexes.TryGetValue(address, out var index) ? index
             : throw new ArgumentException($"Unknown address [{address}] in cluster gossip");
 
-    private static void WriteIndexedLongs(ref MessagePackWriter writer, int key, ImmutableDictionary<UniqueAddress, long> values,
+    private static void WriteIndexedLongs(ref BufferWriterWriteBuffer writer, int key, ImmutableDictionary<UniqueAddress, long> values,
         Dictionary<UniqueAddress, int> addressIndexes)
     {
         var entries = new KeyValuePair<int, long>[values.Count];

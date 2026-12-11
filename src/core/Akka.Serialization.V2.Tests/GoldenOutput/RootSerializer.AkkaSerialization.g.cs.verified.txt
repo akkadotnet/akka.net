@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Buffers;
+using global::MessagePack;
 
 public sealed partial class RootSerializer
 {
@@ -49,24 +50,15 @@ public sealed partial class RootSerializer
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        writer.GetSpan(1);
-        var messagePackWriter = new global::MessagePack.MessagePackWriter();
-        try
-        {
-            SerializeMessagePack(obj, ref messagePackWriter);
-            var written = checked((int)messagePackWriter.BytesWritten);
-            messagePackWriter.WriteTo(writer);
-            return written;
-        }
-        finally
-        {
-            messagePackWriter.Dispose();
-        }
+        var buffer = new global::SerializerFoundation.BufferWriterWriteBuffer(writer);
+        SerializeMessagePack(obj, ref buffer);
+        buffer.Flush();
+        return checked((int)buffer.BytesWritten);
     }
 
     protected override bool WritesInlinePayload => true;
 
-    protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    protected override void SerializeMessagePack(object obj, ref global::SerializerFoundation.BufferWriterWriteBuffer writer)
     {
         switch (obj)
         {
@@ -156,7 +148,7 @@ public sealed partial class RootSerializer
         }
     }
 
-    private void WriteRootMessage_bb5579f28219a839(ref global::MessagePack.MessagePackWriter writer, global::RootMessage message)
+    private void WriteRootMessage_bb5579f28219a839(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::RootMessage message)
     {
         writer.WriteMapHeader(1);
         if (message.Value is null)

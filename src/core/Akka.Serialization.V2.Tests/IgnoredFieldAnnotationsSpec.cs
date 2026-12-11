@@ -125,13 +125,14 @@ public sealed class IgnoredFieldAnnotationsSpec
         var result = GeneratorTestHarness.Run("""
             using Akka.Serialization.V2;
             using MessagePack;
+            using SerializerFoundation;
             public interface IProtocol { }
             public sealed record Payload([property: AkkaField(0)] int Value);
             [AkkaSerializable(Manifest = "message")]
             public sealed record Message([property: AkkaField(0)] Payload Value) : IProtocol;
             public sealed class PayloadFormatter : IAkkaMessagePackFormatter<Payload>
             {
-                public void Write(ref MessagePackWriter writer, Payload value) => writer.WriteInt32(value.Value);
+                public void Write(ref BufferWriterWriteBuffer writer, Payload value) => writer.WriteInt32(value.Value);
                 public Payload Read(ref MessagePackReader reader) => new(reader.ReadInt32());
                 public int SizeOf(Payload value) => 5;
             }

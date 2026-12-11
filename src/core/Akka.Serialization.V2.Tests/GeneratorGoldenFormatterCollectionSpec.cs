@@ -35,6 +35,7 @@ public sealed class GeneratorGoldenFormatterCollectionSpec
         using Akka.Actor;
         using Akka.Serialization.V2;
         using MessagePack;
+        using SerializerFoundation;
 
         namespace FormatterGolden;
 
@@ -46,7 +47,7 @@ public sealed class GeneratorGoldenFormatterCollectionSpec
 
         public sealed class TagFormatter : IAkkaMessagePackFormatter<Tag>
         {
-            public void Write(ref MessagePackWriter writer, Tag value) => writer.WriteString(value.Value);
+            public void Write(ref BufferWriterWriteBuffer writer, Tag value) => writer.WriteString(value.Value);
             public Tag Read(ref MessagePackReader reader) => new Tag(reader.ReadString() ?? string.Empty);
             public int SizeOf(Tag value) => MessagePackSizes.SizeOfString(value.Value);
         }
@@ -59,14 +60,14 @@ public sealed class GeneratorGoldenFormatterCollectionSpec
             {
             }
 
-            public void Write(ref MessagePackWriter writer, Celsius value) => writer.WriteDouble(value.Degrees);
+            public void Write(ref BufferWriterWriteBuffer writer, Celsius value) => writer.WriteDouble(value.Degrees);
             public Celsius Read(ref MessagePackReader reader) => new Celsius(reader.ReadDouble());
             public int SizeOf(Celsius value) => 9;
         }
 
         public sealed class RefFormatter : IAkkaMessagePackFormatter<IActorRef>
         {
-            public void Write(ref MessagePackWriter writer, IActorRef value) => writer.WriteString(value.Path.ToString());
+            public void Write(ref BufferWriterWriteBuffer writer, IActorRef value) => writer.WriteString(value.Path.ToString());
             public IActorRef Read(ref MessagePackReader reader) => ActorRefs.Nobody;
             public int SizeOf(IActorRef value) => Akka.Serialization.SerializerV2.UnknownSize;
         }

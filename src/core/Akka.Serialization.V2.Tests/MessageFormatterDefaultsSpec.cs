@@ -15,6 +15,7 @@ using Akka.Actor;
 using Akka.Serialization.V2.Tests.Harness;
 using FluentAssertions;
 using MessagePack;
+using SerializerFoundation;
 using Microsoft.CodeAnalysis;
 using Xunit;
 
@@ -110,6 +111,7 @@ public sealed class MessageFormatterDefaultsSpec
         var source = $$"""
             using Akka.Serialization.V2;
             using MessagePack;
+            using SerializerFoundation;
 
             namespace ImportedFormatters;
 
@@ -121,7 +123,7 @@ public sealed class MessageFormatterDefaultsSpec
 
             {{formatterAccessibility ?? "public"}} sealed class ImportedFormatter : IAkkaMessagePackFormatter<Foreign>
             {
-                public void Write(ref MessagePackWriter writer, Foreign value) => writer.WriteInt32(value.Value);
+                public void Write(ref BufferWriterWriteBuffer writer, Foreign value) => writer.WriteInt32(value.Value);
                 public Foreign Read(ref MessagePackReader reader) => new(reader.ReadInt32());
                 public int SizeOf(Foreign value) => MessagePackSizes.SizeOfInt32(value.Value);
             }
@@ -137,12 +139,13 @@ public sealed class MessageFormatterDefaultsSpec
             using Akka.Serialization.V2;
             using ImportedFormatters;
             using MessagePack;
+            using SerializerFoundation;
 
             namespace ConsumerFormatters;
 
             public sealed class ConsumerFormatter : IAkkaMessagePackFormatter<Foreign>
             {
-                public void Write(ref MessagePackWriter writer, Foreign value) => writer.WriteInt32(value.Value);
+                public void Write(ref BufferWriterWriteBuffer writer, Foreign value) => writer.WriteInt32(value.Value);
                 public Foreign Read(ref MessagePackReader reader) => new(reader.ReadInt32());
                 public int SizeOf(Foreign value) => MessagePackSizes.SizeOfInt32(value.Value);
             }
@@ -184,21 +187,21 @@ internal readonly record struct FormatterValue<T>(int Value);
 
 internal sealed class MessageOffsetFormatter<T> : IAkkaMessagePackFormatter<FormatterValue<T>>
 {
-    public void Write(ref MessagePackWriter writer, FormatterValue<T> value) => writer.WriteInt32(value.Value + 10);
+    public void Write(ref BufferWriterWriteBuffer writer, FormatterValue<T> value) => writer.WriteInt32(value.Value + 10);
     public FormatterValue<T> Read(ref MessagePackReader reader) => new(reader.ReadInt32() - 10);
     public int SizeOf(FormatterValue<T> value) => MessagePackSizes.SizeOfInt32(value.Value + 10);
 }
 
 internal sealed class MessageTextFormatter<T> : IAkkaMessagePackFormatter<FormatterValue<T>>
 {
-    public void Write(ref MessagePackWriter writer, FormatterValue<T> value) => writer.WriteString(value.Value.ToString(CultureInfo.InvariantCulture));
+    public void Write(ref BufferWriterWriteBuffer writer, FormatterValue<T> value) => writer.WriteString(value.Value.ToString(CultureInfo.InvariantCulture));
     public FormatterValue<T> Read(ref MessagePackReader reader) => new(int.Parse(reader.ReadString()!, CultureInfo.InvariantCulture));
     public int SizeOf(FormatterValue<T> value) => MessagePackSizes.SizeOfString(value.Value.ToString(CultureInfo.InvariantCulture));
 }
 
 internal sealed class MessageOverrideFormatter : IAkkaMessagePackFormatter<FormatterValue<int>>
 {
-    public void Write(ref MessagePackWriter writer, FormatterValue<int> value) => writer.WriteInt32(value.Value + 100);
+    public void Write(ref BufferWriterWriteBuffer writer, FormatterValue<int> value) => writer.WriteInt32(value.Value + 100);
     public FormatterValue<int> Read(ref MessagePackReader reader) => new(reader.ReadInt32() - 100);
     public int SizeOf(FormatterValue<int> value) => MessagePackSizes.SizeOfInt32(value.Value + 100);
 }

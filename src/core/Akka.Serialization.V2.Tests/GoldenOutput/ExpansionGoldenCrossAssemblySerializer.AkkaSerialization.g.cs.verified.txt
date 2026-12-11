@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Buffers;
+using global::MessagePack;
 
 namespace ExpansionGoldenCrossAssembly.AssemblyB;
 
@@ -55,24 +56,15 @@ public sealed partial class ExpansionGoldenCrossAssemblySerializer
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        writer.GetSpan(1);
-        var messagePackWriter = new global::MessagePack.MessagePackWriter();
-        try
-        {
-            SerializeMessagePack(obj, ref messagePackWriter);
-            var written = checked((int)messagePackWriter.BytesWritten);
-            messagePackWriter.WriteTo(writer);
-            return written;
-        }
-        finally
-        {
-            messagePackWriter.Dispose();
-        }
+        var buffer = new global::SerializerFoundation.BufferWriterWriteBuffer(writer);
+        SerializeMessagePack(obj, ref buffer);
+        buffer.Flush();
+        return checked((int)buffer.BytesWritten);
     }
 
     protected override bool WritesInlinePayload => true;
 
-    protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    protected override void SerializeMessagePack(object obj, ref global::SerializerFoundation.BufferWriterWriteBuffer writer)
     {
         switch (obj)
         {
@@ -173,7 +165,7 @@ public sealed partial class ExpansionGoldenCrossAssemblySerializer
         }
     }
 
-    private void WritePing_fb0b5d4b5f2cc776(ref global::MessagePack.MessagePackWriter writer, global::ExpansionGoldenCrossAssembly.AssemblyB.Ping message)
+    private void WritePing_fb0b5d4b5f2cc776(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::ExpansionGoldenCrossAssembly.AssemblyB.Ping message)
     {
         writer.WriteMapHeader(1);
         writer.WriteInt32(1);
@@ -217,7 +209,7 @@ public sealed partial class ExpansionGoldenCrossAssemblySerializer
         }
     }
 
-    private void WriteAuditStamp_408ed35f688734b8(ref global::MessagePack.MessagePackWriter writer, global::ExpansionGoldenCrossAssembly.AssemblyA.AuditStamp message)
+    private void WriteAuditStamp_408ed35f688734b8(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::ExpansionGoldenCrossAssembly.AssemblyA.AuditStamp message)
     {
         writer.WriteMapHeader(1);
         if (message.ActorPath is null)

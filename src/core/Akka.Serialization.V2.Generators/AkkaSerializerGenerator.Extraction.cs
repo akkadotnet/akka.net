@@ -150,7 +150,7 @@ public sealed partial class AkkaSerializerGenerator
     private static ImmutableArray<TypeKey> ExtractOrdinalStringCollectionWriters(INamedTypeSymbol serializer, Compilation compilation)
     {
         var partialWriters = serializer.GetMembers(OrdinalStringCollectionWriter);
-        if (partialWriters.IsEmpty || compilation.GetTypeByMetadataName("MessagePack.MessagePackWriter") is not { } writerType)
+        if (partialWriters.IsEmpty || compilation.GetTypeByMetadataName("SerializerFoundation.BufferWriterWriteBuffer") is not { } writerType)
             return ImmutableArray<TypeKey>.Empty;
 
         return partialWriters.OfType<IMethodSymbol>()

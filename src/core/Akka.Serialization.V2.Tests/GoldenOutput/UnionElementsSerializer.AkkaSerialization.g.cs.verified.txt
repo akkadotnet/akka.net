@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Buffers;
+using global::MessagePack;
 
 namespace UnionElementsGolden;
 
@@ -51,24 +52,15 @@ public sealed partial class UnionElementsSerializer
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        writer.GetSpan(1);
-        var messagePackWriter = new global::MessagePack.MessagePackWriter();
-        try
-        {
-            SerializeMessagePack(obj, ref messagePackWriter);
-            var written = checked((int)messagePackWriter.BytesWritten);
-            messagePackWriter.WriteTo(writer);
-            return written;
-        }
-        finally
-        {
-            messagePackWriter.Dispose();
-        }
+        var buffer = new global::SerializerFoundation.BufferWriterWriteBuffer(writer);
+        SerializeMessagePack(obj, ref buffer);
+        buffer.Flush();
+        return checked((int)buffer.BytesWritten);
     }
 
     protected override bool WritesInlinePayload => true;
 
-    protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    protected override void SerializeMessagePack(object obj, ref global::SerializerFoundation.BufferWriterWriteBuffer writer)
     {
         switch (obj)
         {
@@ -249,7 +241,7 @@ public sealed partial class UnionElementsSerializer
         }
     }
 
-    private void WriteElements_52d99115c68db512(ref global::MessagePack.MessagePackWriter writer, global::UnionElementsGolden.Elements message)
+    private void WriteElements_52d99115c68db512(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::UnionElementsGolden.Elements message)
     {
         writer.WriteMapHeader(5);
         if (message.Shape is null)
@@ -498,7 +490,7 @@ public sealed partial class UnionElementsSerializer
         }
     }
 
-    private void WriteCircle_ff1992b7116825aa(ref global::MessagePack.MessagePackWriter writer, global::UnionElementsGolden.Circle message)
+    private void WriteCircle_ff1992b7116825aa(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::UnionElementsGolden.Circle message)
     {
         writer.WriteMapHeader(1);
         writer.WriteInt32(1);
@@ -539,7 +531,7 @@ public sealed partial class UnionElementsSerializer
         }
     }
 
-    private void WriteSquare_485f9192dfd60016(ref global::MessagePack.MessagePackWriter writer, global::UnionElementsGolden.Square message)
+    private void WriteSquare_485f9192dfd60016(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::UnionElementsGolden.Square message)
     {
         writer.WriteMapHeader(1);
         writer.WriteInt32(1);
@@ -583,7 +575,7 @@ public sealed partial class UnionElementsSerializer
         }
     }
 
-    private void WriteDog_58f58c4c56a59ae6(ref global::MessagePack.MessagePackWriter writer, global::UnionElementsGolden.Dog message)
+    private void WriteDog_58f58c4c56a59ae6(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::UnionElementsGolden.Dog message)
     {
         writer.WriteMapHeader(1);
         if (message.Name is null)
@@ -627,7 +619,7 @@ public sealed partial class UnionElementsSerializer
         }
     }
 
-    private void WriteCat_2daf3395dbbbaa58(ref global::MessagePack.MessagePackWriter writer, global::UnionElementsGolden.Cat message)
+    private void WriteCat_2daf3395dbbbaa58(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::UnionElementsGolden.Cat message)
     {
         writer.WriteMapHeader(1);
         writer.WriteInt32(1);
@@ -659,7 +651,7 @@ public sealed partial class UnionElementsSerializer
         return new global::UnionElementsGolden.Cat(Lives: lives);
     }
 
-    private void WriteUnion_Animal(ref global::MessagePack.MessagePackWriter writer, global::UnionElementsGolden.Animal value)
+    private void WriteUnion_Animal(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::UnionElementsGolden.Animal value)
     {
         var runtimeType = value.GetType();
         if (runtimeType == typeof(global::UnionElementsGolden.Dog))
@@ -749,7 +741,7 @@ public sealed partial class UnionElementsSerializer
         return global::Akka.Serialization.SerializerV2.UnknownSize;
     }
 
-    private void WriteUnion_IShape(ref global::MessagePack.MessagePackWriter writer, global::UnionElementsGolden.IShape value)
+    private void WriteUnion_IShape(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::UnionElementsGolden.IShape value)
     {
         var runtimeType = value.GetType();
         if (runtimeType == typeof(global::UnionElementsGolden.Circle))

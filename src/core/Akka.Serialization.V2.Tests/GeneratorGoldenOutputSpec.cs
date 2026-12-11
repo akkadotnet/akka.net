@@ -63,6 +63,7 @@ public sealed class GeneratorGoldenOutputSpec
         using Akka.Actor;
         using Akka.Serialization.V2;
         using MessagePack;
+        using SerializerFoundation;
 
         namespace GoldenSample;
 
@@ -77,7 +78,7 @@ public sealed class GeneratorGoldenOutputSpec
 
         public sealed class ForeignFormatter : IAkkaMessagePackFormatter<Foreign>
         {
-            public void Write(ref MessagePackWriter writer, Foreign value) => writer.WriteString(value.Value);
+            public void Write(ref BufferWriterWriteBuffer writer, Foreign value) => writer.WriteString(value.Value);
             public Foreign Read(ref MessagePackReader reader) => new Foreign(reader.ReadString() ?? string.Empty);
             public int SizeOf(Foreign value) => Akka.Serialization.SerializerV2.UnknownSize;
         }
@@ -90,7 +91,7 @@ public sealed class GeneratorGoldenOutputSpec
             {
             }
 
-            public void Write(ref MessagePackWriter writer, Temperature value) => writer.WriteDouble(value.Celsius);
+            public void Write(ref BufferWriterWriteBuffer writer, Temperature value) => writer.WriteDouble(value.Celsius);
             public Temperature Read(ref MessagePackReader reader) => new Temperature(reader.ReadDouble());
             public int SizeOf(Temperature value) => 9;
         }
@@ -479,7 +480,7 @@ public sealed class GeneratorGoldenOutputSpec
 
     private static GeneratorDriverRunResult RunGenerator(out Compilation outputCompilation)
     {
-        var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp12);
+        var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp13);
         var compilation = CreateCompilation(
             CSharpSyntaxTree.ParseText(GoldenSource, parseOptions, path: "GoldenSample.cs"),
             CSharpSyntaxTree.ParseText(GlobalNamespaceSource, parseOptions, path: "GlobalSample.cs"),
@@ -542,7 +543,8 @@ public sealed class GeneratorGoldenOutputSpec
             typeof(ActorSystem).Assembly,
             typeof(AkkaSerializerAttribute<>).Assembly,
             typeof(SerializerV2).Assembly,
-            typeof(global::MessagePack.MessagePackWriter).Assembly,
+            typeof(global::MessagePack.MessagePackReader).Assembly,
+            typeof(global::SerializerFoundation.BufferWriterWriteBuffer).Assembly,
             typeof(ImmutableHashSet<>).Assembly,
             Assembly.GetExecutingAssembly()
         };

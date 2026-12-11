@@ -108,6 +108,7 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
             using Akka.Actor;
             using Akka.Serialization.V2;
             using MessagePack;
+            using SerializerFoundation;
 
             namespace DiagnosticSample;
 
@@ -119,7 +120,7 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
 
             public abstract class AbstractFormatter : IAkkaMessagePackFormatter<Foreign>
             {
-                public abstract void Write(ref MessagePackWriter writer, Foreign value);
+                public abstract void Write(ref BufferWriterWriteBuffer writer, Foreign value);
                 public abstract Foreign Read(ref MessagePackReader reader);
                 public abstract int SizeOf(Foreign value);
             }
@@ -151,6 +152,7 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
             using Akka.Actor;
             using Akka.Serialization.V2;
             using MessagePack;
+            using SerializerFoundation;
 
             namespace DiagnosticSample;
 
@@ -162,14 +164,14 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
 
             public sealed class FirstFormatter : IAkkaMessagePackFormatter<Foreign>
             {
-                public void Write(ref MessagePackWriter writer, Foreign value) => writer.WriteString(value.Value);
+                public void Write(ref BufferWriterWriteBuffer writer, Foreign value) => writer.WriteString(value.Value);
                 public Foreign Read(ref MessagePackReader reader) => new Foreign(reader.ReadString() ?? string.Empty);
                 public int SizeOf(Foreign value) => Akka.Serialization.SerializerV2.UnknownSize;
             }
 
             public sealed class SecondFormatter : IAkkaMessagePackFormatter<Foreign>
             {
-                public void Write(ref MessagePackWriter writer, Foreign value) => writer.WriteString(value.Value);
+                public void Write(ref BufferWriterWriteBuffer writer, Foreign value) => writer.WriteString(value.Value);
                 public Foreign Read(ref MessagePackReader reader) => new Foreign(reader.ReadString() ?? string.Empty);
                 public int SizeOf(Foreign value) => Akka.Serialization.SerializerV2.UnknownSize;
             }
@@ -199,6 +201,7 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
             using Akka.Actor;
             using Akka.Serialization.V2;
             using MessagePack;
+            using SerializerFoundation;
 
             namespace DiagnosticSample;
 
@@ -214,7 +217,7 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
                 {
                 }
 
-                public void Write(ref MessagePackWriter writer, Foreign value) => writer.WriteString(value.Value);
+                public void Write(ref BufferWriterWriteBuffer writer, Foreign value) => writer.WriteString(value.Value);
                 public Foreign Read(ref MessagePackReader reader) => new Foreign(reader.ReadString() ?? string.Empty);
                 public int SizeOf(Foreign value) => Akka.Serialization.SerializerV2.UnknownSize;
             }
@@ -243,6 +246,7 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
             using Akka.Actor;
             using Akka.Serialization.V2;
             using MessagePack;
+            using SerializerFoundation;
 
             namespace DiagnosticSample;
 
@@ -254,7 +258,7 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
 
             public sealed class ForeignFormatter : IAkkaMessagePackFormatter<Foreign>
             {
-                public void Write(ref MessagePackWriter writer, Foreign value) => writer.WriteString(value.Value);
+                public void Write(ref BufferWriterWriteBuffer writer, Foreign value) => writer.WriteString(value.Value);
                 public Foreign Read(ref MessagePackReader reader) => new Foreign(reader.ReadString() ?? string.Empty);
                 public int SizeOf(Foreign value) => Akka.Serialization.SerializerV2.UnknownSize;
             }
@@ -286,6 +290,7 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
             using Akka.Actor;
             using Akka.Serialization.V2;
             using MessagePack;
+            using SerializerFoundation;
 
             namespace DiagnosticSample;
 
@@ -295,7 +300,7 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
 
             public sealed class UnsupportedFormatter : IAkkaMessagePackFormatter<{{target}}>
             {
-                public void Write(ref MessagePackWriter writer, {{target}} value) => writer.WriteNil();
+                public void Write(ref BufferWriterWriteBuffer writer, {{target}} value) => writer.WriteNil();
                 public {{target}} Read(ref MessagePackReader reader) => default;
                 public int SizeOf({{target}} value) => 1;
             }
@@ -325,6 +330,7 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
             using Akka.Actor;
             using Akka.Serialization.V2;
             using MessagePack;
+            using SerializerFoundation;
 
             namespace DiagnosticSample;
 
@@ -345,7 +351,7 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
 
                 private sealed class ListFormatter<T> : IAkkaMessagePackFormatter<List<T>>
                 {
-                    public void Write(ref MessagePackWriter writer, List<T> value) => writer.WriteInt32(value.Count);
+                    public void Write(ref BufferWriterWriteBuffer writer, List<T> value) => writer.WriteInt32(value.Count);
                     public List<T> Read(ref MessagePackReader reader) => new List<T>(reader.ReadInt32());
                     public int SizeOf(List<T> value) => Akka.Serialization.SerializerV2.UnknownSize;
                 }
@@ -373,6 +379,7 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
             using Akka.Actor;
             using Akka.Serialization.V2;
             using MessagePack;
+            using SerializerFoundation;
 
             namespace DiagnosticSample;
 
@@ -390,7 +397,7 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
 
             public sealed class ResultFormatter : IAkkaMessagePackFormatter<Result>
             {
-                public void Write(ref MessagePackWriter writer, Result value) => writer.WriteNil();
+                public void Write(ref BufferWriterWriteBuffer writer, Result value) => writer.WriteNil();
                 public Result Read(ref MessagePackReader reader) { if (!reader.TryReadNil()) throw new MessagePackSerializationException("Expected nil."); return new Result(); }
                 public int SizeOf(Result value) => Akka.Serialization.SerializerV2.UnknownSize;
             }

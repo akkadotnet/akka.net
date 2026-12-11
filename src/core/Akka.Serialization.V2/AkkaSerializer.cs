@@ -12,6 +12,7 @@ using System.Globalization;
 using System.Runtime.Serialization;
 using Akka.Actor;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.Serialization.V2;
 
@@ -88,7 +89,7 @@ public abstract class AkkaSerializer : SerializerV2
     /// into <paramref name="writer"/>. Overridden by the source generator, together with
     /// <see cref="WritesInlinePayload"/>; lets an enclosing envelope write a nested payload inline in its own writer.
     /// </summary>
-    protected virtual void SerializeMessagePack(object obj, ref MessagePackWriter writer)
+    protected virtual void SerializeMessagePack(object obj, ref BufferWriterWriteBuffer writer)
         => throw new NotSupportedException($"Serializer [{GetType()}] does not write inline payloads.");
 
     /// <summary>
@@ -167,12 +168,12 @@ public abstract class AkkaSerializer : SerializerV2
         return string.IsNullOrEmpty(path) ? ActorRefs.NoSender : system.Provider.ResolveActorRef(path);
     }
 
-    protected static void WriteActorRef(ref MessagePackWriter writer, IActorRef? actorRef)
+    protected static void WriteActorRef(ref BufferWriterWriteBuffer writer, IActorRef? actorRef)
     {
         writer.WriteString(Serialization.SerializedActorPath(actorRef));
     }
 
-    protected void WriteEnvelopePayload(ref MessagePackWriter writer, object? payload)
+    protected void WriteEnvelopePayload(ref BufferWriterWriteBuffer writer, object? payload)
     {
         if (payload is null)
         {
@@ -230,7 +231,7 @@ public abstract class AkkaSerializer : SerializerV2
         }
     }
 
-    private static void WriteEnvelopeHeader(ref MessagePackWriter writer, int serializerId, string manifest)
+    private static void WriteEnvelopeHeader(ref BufferWriterWriteBuffer writer, int serializerId, string manifest)
     {
         var hasManifest = !string.IsNullOrEmpty(manifest);
         writer.WriteMapHeader(hasManifest ? 3 : 2);
@@ -482,7 +483,7 @@ public abstract class AkkaSerializer : SerializerV2
         return new DateTime(ticks, kind);
     }
 
-    protected static void WriteDateTime(ref MessagePackWriter writer, DateTime value)
+    protected static void WriteDateTime(ref BufferWriterWriteBuffer writer, DateTime value)
     {
         writer.WriteArrayHeader(2);
         writer.WriteInt64(value.Ticks);
@@ -500,7 +501,7 @@ public abstract class AkkaSerializer : SerializerV2
         return new DateTimeOffset(ticks, TimeSpan.FromMinutes(offsetMinutes));
     }
 
-    protected static void WriteDateTimeOffset(ref MessagePackWriter writer, DateTimeOffset value)
+    protected static void WriteDateTimeOffset(ref BufferWriterWriteBuffer writer, DateTimeOffset value)
     {
         writer.WriteArrayHeader(2);
         writer.WriteInt64(value.Ticks);
@@ -520,7 +521,7 @@ public abstract class AkkaSerializer : SerializerV2
         return new decimal(new[] { lo, mid, hi, flags });
     }
 
-    protected static void WriteDecimal(ref MessagePackWriter writer, decimal value)
+    protected static void WriteDecimal(ref BufferWriterWriteBuffer writer, decimal value)
     {
         Span<int> bits = stackalloc int[4];
         decimal.GetBits(value, bits);
@@ -542,7 +543,7 @@ public abstract class AkkaSerializer : SerializerV2
         return new Guid(span);
     }
 
-    protected static void WriteGuid(ref MessagePackWriter writer, Guid value)
+    protected static void WriteGuid(ref BufferWriterWriteBuffer writer, Guid value)
     {
         Span<byte> span = stackalloc byte[16];
         value.TryWriteBytes(span);
@@ -552,7 +553,7 @@ public abstract class AkkaSerializer : SerializerV2
     // ---------------------------------------------------------------------------------------------
     // Small-scalar readers (short, sbyte, byte, ushort, uint, ulong, float, char).
     //
-    // Writers need no helper: the generator calls the typed MessagePackWriter methods, which pick
+    // Writers need no helper: the generator calls the typed MessagePack write buffer extensions, which pick
     // the smallest MessagePack integer encoding for the value, exactly as it does for int and long.
     // Readers DO need one: the wire carries "an integer" with no width, so a value written by a wider
     // peer (or a corrupt/hostile frame) can exceed the target type. Every reader below range-checks

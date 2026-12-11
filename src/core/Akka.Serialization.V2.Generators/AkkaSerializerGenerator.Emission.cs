@@ -820,6 +820,7 @@ public sealed partial class AkkaSerializerGenerator
             w.Line("#pragma warning disable CS8619, CS8620");
         w.Line("using System;");
         w.Line("using System.Buffers;");
+        w.Line("using global::MessagePack;");
         w.BlankLine();
 
         if (!string.IsNullOrEmpty(serializer.Namespace))
@@ -1134,20 +1135,10 @@ public sealed partial class AkkaSerializerGenerator
         w.Line("public override int Serialize(object obj, IBufferWriter<byte> writer)");
         using (w.Block())
         {
-            // Keep destination failures ahead of dispatch. The v4 writer stages its own bytes.
-            w.Line("writer.GetSpan(1);");
-            w.Line("var messagePackWriter = new global::MessagePack.MessagePackWriter();");
-            w.Line("try");
-            using (w.Block())
-            {
-                w.Line("SerializeMessagePack(obj, ref messagePackWriter);");
-                w.Line("var written = checked((int)messagePackWriter.BytesWritten);");
-                w.Line("messagePackWriter.WriteTo(writer);");
-                w.Line("return written;");
-            }
-            w.Line("finally");
-            using (w.Block())
-                w.Line("messagePackWriter.Dispose();");
+            w.Line("var buffer = new global::SerializerFoundation.BufferWriterWriteBuffer(writer);");
+            w.Line("SerializeMessagePack(obj, ref buffer);");
+            w.Line("buffer.Flush();");
+            w.Line("return checked((int)buffer.BytesWritten);");
         }
 
         w.BlankLine();
@@ -1161,7 +1152,7 @@ public sealed partial class AkkaSerializerGenerator
             w.BlankLine();
         }
 
-        w.Line("protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)");
+        w.Line("protected override void SerializeMessagePack(object obj, ref global::SerializerFoundation.BufferWriterWriteBuffer writer)");
         using (w.Block())
         {
             w.Line("switch (obj)");
@@ -1839,7 +1830,7 @@ public sealed partial class AkkaSerializerGenerator
             w.Raw("private partial void ").Identifier(OrdinalStringCollectionWriter);
         else
             w.Raw("private void Write").Identifier(GetMessageMethodName(message));
-        w.Raw("(ref global::MessagePack.MessagePackWriter writer, ").Type(TypeName.Global(message.FullyQualifiedName)).Line(" message)");
+        w.Raw("(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, ").Type(TypeName.Global(message.FullyQualifiedName)).Line(" message)");
         using (w.Block())
         {
             if (message.BackingFormatter is { } writeFormatter)
@@ -2175,7 +2166,7 @@ public sealed partial class AkkaSerializerGenerator
     private static void GenerateUnionWrite(CodeWriter w, UnionHelperPlan helper)
     {
         w.Raw("private void Write").Identifier(helper.HelperName)
-            .Raw("(ref global::MessagePack.MessagePackWriter writer, ").Type(TypeName.Global(helper.FieldTypeFullName)).Line(" value)");
+            .Raw("(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, ").Type(TypeName.Global(helper.FieldTypeFullName)).Line(" value)");
         using (w.Block())
         {
             var dispatchValue = "value";
@@ -3045,7 +3036,7 @@ public sealed partial class AkkaSerializerGenerator
 
         // Mirrors the field-level FieldKind.EnvelopePayload case in GenerateWriteFieldValue: no
         // explicit null check is needed here (unlike FieldKind.Object above) because
-        // WriteEnvelopePayload(ref MessagePackWriter, object?) already writes nil for a null payload
+        // WriteEnvelopePayload(ref BufferWriterWriteBuffer, object?) already writes nil for a null payload
         // itself -- true regardless of whether this element's declared type is nullable.
         if (mapping.Kind == FieldKind.EnvelopePayload)
         {

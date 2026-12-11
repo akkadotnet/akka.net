@@ -13,6 +13,7 @@ using Akka.Actor.Setup;
 using Akka.Serialization;
 using Akka.Serialization.V2;
 using MessagePack;
+using SerializerFoundation;
 
 // <ExternalType>
 namespace ThirdParty.Billing
@@ -88,7 +89,7 @@ namespace DocsExamples.SourceGenerated
     // current culture, and it keeps the decimal's scale. Generated serializers write decimals this way.
     internal static class DecimalCodec
     {
-        public static void Write(ref MessagePackWriter writer, decimal value)
+        public static void Write(ref BufferWriterWriteBuffer writer, decimal value)
         {
             writer.WriteArrayHeader(4);
             foreach (var part in decimal.GetBits(value))
@@ -113,7 +114,7 @@ namespace DocsExamples.SourceGenerated
         private const int AmountKey = 1;
         private const int CurrencyKey = 2;
 
-        public void Write(ref MessagePackWriter writer, Money value)
+        public void Write(ref BufferWriterWriteBuffer writer, Money value)
         {
             Check(value);
 
@@ -205,7 +206,7 @@ namespace DocsExamples.SourceGenerated
         private const int CurrencyKey = 2;
         private const int MemoKey = 3;
 
-        public void Write(ref MessagePackWriter writer, MoneyWithMemo value)
+        public void Write(ref BufferWriterWriteBuffer writer, MoneyWithMemo value)
         {
             Check(value);
             writer.WriteMapHeader(value.Memo is null ? 2 : 3);
@@ -311,7 +312,7 @@ namespace DocsExamples.SourceGenerated
             throw new SerializationException($"ChargeFormatter cannot write [{type}].");
         }
 
-        public void Write(ref MessagePackWriter writer, Charge value)
+        public void Write(ref BufferWriterWriteBuffer writer, Charge value)
         {
             var tag = TagOf(value);
 

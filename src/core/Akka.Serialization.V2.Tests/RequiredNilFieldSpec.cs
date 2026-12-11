@@ -15,6 +15,7 @@ using Akka.Actor;
 using Akka.Serialization.V2.Tests.Harness;
 using FluentAssertions;
 using MessagePack;
+using SerializerFoundation;
 using Xunit;
 
 namespace Akka.Serialization.V2.Tests;
@@ -157,6 +158,7 @@ public sealed class RequiredNilFieldSpec : IAsyncLifetime
             using Akka.Actor;
             using Akka.Serialization.V2;
             using MessagePack;
+            using SerializerFoundation;
 
             namespace RequiredNil;
 
@@ -176,7 +178,7 @@ public sealed class RequiredNilFieldSpec : IAsyncLifetime
 
             public sealed class OpaqueFormatter : IAkkaMessagePackFormatter<Opaque>
             {
-                public void Write(ref MessagePackWriter writer, Opaque value) => writer.WriteInt32(value.V);
+                public void Write(ref BufferWriterWriteBuffer writer, Opaque value) => writer.WriteInt32(value.V);
 
                 public Opaque Read(ref MessagePackReader reader) => reader.TryReadNil() ? null! : new Opaque { V = reader.ReadInt32() };
 
@@ -185,7 +187,7 @@ public sealed class RequiredNilFieldSpec : IAsyncLifetime
 
             public sealed class ForeignFormatter : IAkkaMessagePackFormatter<Foreign>
             {
-                public void Write(ref MessagePackWriter writer, Foreign value)
+                public void Write(ref BufferWriterWriteBuffer writer, Foreign value)
                 {
                     if (value.V == 0)
                         writer.WriteNil();

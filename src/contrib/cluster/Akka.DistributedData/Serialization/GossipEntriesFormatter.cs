@@ -14,6 +14,7 @@ using Akka.DistributedData.Internal;
 using Akka.Serialization;
 using Akka.Serialization.V2;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.DistributedData.Serialization;
 
@@ -33,7 +34,7 @@ internal sealed class GossipEntriesFormatter(ExtendedActorSystem system) : IAkka
     private static readonly ImmutableDictionary<UniqueAddress, IPruningState> NoPruning =
         ImmutableDictionary<UniqueAddress, IPruningState>.Empty;
 
-    public void Write(ref MessagePackWriter writer, GossipEntries value)
+    public void Write(ref BufferWriterWriteBuffer writer, GossipEntries value)
     {
         using var lease = ReplicatedDataMessagePackSerializer.ElementBuffer.Rent();
         var elements = lease.Buffer;

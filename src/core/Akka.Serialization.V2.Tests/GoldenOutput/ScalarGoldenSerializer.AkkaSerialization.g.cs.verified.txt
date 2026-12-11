@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Buffers;
+using global::MessagePack;
 
 namespace ScalarGolden;
 
@@ -57,24 +58,15 @@ public sealed partial class ScalarGoldenSerializer
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        writer.GetSpan(1);
-        var messagePackWriter = new global::MessagePack.MessagePackWriter();
-        try
-        {
-            SerializeMessagePack(obj, ref messagePackWriter);
-            var written = checked((int)messagePackWriter.BytesWritten);
-            messagePackWriter.WriteTo(writer);
-            return written;
-        }
-        finally
-        {
-            messagePackWriter.Dispose();
-        }
+        var buffer = new global::SerializerFoundation.BufferWriterWriteBuffer(writer);
+        SerializeMessagePack(obj, ref buffer);
+        buffer.Flush();
+        return checked((int)buffer.BytesWritten);
     }
 
     protected override bool WritesInlinePayload => true;
 
-    protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    protected override void SerializeMessagePack(object obj, ref global::SerializerFoundation.BufferWriterWriteBuffer writer)
     {
         switch (obj)
         {
@@ -205,7 +197,7 @@ public sealed partial class ScalarGoldenSerializer
         }
     }
 
-    private void WriteRequired_16ad6097acd319fa(ref global::MessagePack.MessagePackWriter writer, global::ScalarGolden.Required message)
+    private void WriteRequired_16ad6097acd319fa(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::ScalarGolden.Required message)
     {
         writer.WriteMapHeader(9);
         writer.WriteInt32(1);
@@ -335,7 +327,7 @@ public sealed partial class ScalarGoldenSerializer
         }
     }
 
-    private void WriteOptional_6961f19ed33b9c1d(ref global::MessagePack.MessagePackWriter writer, global::ScalarGolden.Optional message)
+    private void WriteOptional_6961f19ed33b9c1d(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::ScalarGolden.Optional message)
     {
         writer.WriteMapHeader(9);
         writer.WriteInt32(1);
@@ -540,7 +532,7 @@ public sealed partial class ScalarGoldenSerializer
         }
     }
 
-    private void WritePositions_070ce42b774b53ba(ref global::MessagePack.MessagePackWriter writer, global::ScalarGolden.Positions message)
+    private void WritePositions_070ce42b774b53ba(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::ScalarGolden.Positions message)
     {
         writer.WriteMapHeader(4);
         if (message.Spans is null)

@@ -8,6 +8,7 @@
 #nullable enable
 using System.Buffers;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.Serialization.V2;
 
@@ -54,7 +55,7 @@ public interface IAkkaMessagePackFormatter<T>
     /// </remarks>
     /// <param name="writer">The MessagePack writer cursor.</param>
     /// <param name="value">The value to write. Never null/absent for non-nullable fields.</param>
-    void Write(ref MessagePackWriter writer, T value);
+    void Write(ref BufferWriterWriteBuffer writer, T value);
 
     /// <summary>
     /// Reads a <typeparamref name="T"/> value previously written by <see cref="Write"/>.

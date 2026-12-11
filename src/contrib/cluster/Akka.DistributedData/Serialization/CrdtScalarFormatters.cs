@@ -10,12 +10,13 @@ using Akka.Serialization;
 using Akka.DistributedData.Internal;
 using Akka.Serialization.V2;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.DistributedData.Serialization;
 
 internal sealed class GCounterFormatter : IAkkaMessagePackFormatter<GCounter>
 {
-    public void Write(ref MessagePackWriter writer, GCounter value)
+    public void Write(ref BufferWriterWriteBuffer writer, GCounter value)
     {
         if (value.State.IsEmpty)
         {
@@ -80,7 +81,7 @@ internal sealed class GCounterFormatter : IAkkaMessagePackFormatter<GCounter>
 
 internal sealed class DeletedDataFormatter : IAkkaMessagePackFormatter<DeletedData>
 {
-    public void Write(ref MessagePackWriter writer, DeletedData value) => writer.WriteMapHeader(0);
+    public void Write(ref BufferWriterWriteBuffer writer, DeletedData value) => writer.WriteMapHeader(0);
 
     public DeletedData Read(ref MessagePackReader reader)
     {
@@ -97,7 +98,7 @@ internal sealed class DeletedDataFormatter : IAkkaMessagePackFormatter<DeletedDa
 
 internal sealed class FlagFormatter : IAkkaMessagePackFormatter<Flag>
 {
-    public void Write(ref MessagePackWriter writer, Flag value) => writer.WriteBoolean(value.Enabled);
+    public void Write(ref BufferWriterWriteBuffer writer, Flag value) => writer.WriteBoolean(value.Enabled);
     public Flag Read(ref MessagePackReader reader) => reader.ReadBoolean() ? Flag.True : Flag.False;
     public int SizeOf(Flag value) => 1;
 }
@@ -106,7 +107,7 @@ internal sealed class PNCounterFormatter : IAkkaMessagePackFormatter<PNCounter>
 {
     private static readonly GCounterFormatter Counters = new();
 
-    public void Write(ref MessagePackWriter writer, PNCounter value)
+    public void Write(ref BufferWriterWriteBuffer writer, PNCounter value)
     {
         writer.WriteArrayHeader(2);
         Counters.Write(ref writer, value.Increments);

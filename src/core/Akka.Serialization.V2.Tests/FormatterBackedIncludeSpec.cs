@@ -17,6 +17,7 @@ using Akka.Serialization.V2.Tests.Harness;
 using FluentAssertions;
 using Microsoft.CodeAnalysis;
 using MessagePack;
+using SerializerFoundation;
 using Xunit;
 
 namespace Akka.Serialization.V2.Tests;
@@ -36,6 +37,7 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
         using Akka.Actor;
         using Akka.Serialization.V2;
         using MessagePack;
+        using SerializerFoundation;
 
         namespace FormatterBackedSample;
 
@@ -47,7 +49,7 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
 
         public sealed class MoneyFormatter : IAkkaMessagePackFormatter<Money>
         {
-            public void Write(ref MessagePackWriter writer, Money value)
+            public void Write(ref BufferWriterWriteBuffer writer, Money value)
             {
                 writer.WriteArrayHeader(2);
                 writer.WriteString(value.Currency);
@@ -132,6 +134,7 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
             using Akka.Actor;
             using Akka.Serialization.V2;
             using MessagePack;
+            using SerializerFoundation;
 
             namespace TargetKindSample;
 
@@ -141,7 +144,7 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
 
             public sealed class TargetFormatter : IAkkaMessagePackFormatter<Target>
             {
-                public void Write(ref MessagePackWriter writer, Target value) => writer.WriteInt32(1);
+                public void Write(ref BufferWriterWriteBuffer writer, Target value) => writer.WriteInt32(1);
 
                 public Target Read(ref MessagePackReader reader)
                 {
@@ -242,23 +245,16 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
     {
         var money = new RuntimeMoney("EUR", 1250);
         var expected = new ArrayBufferWriter<byte>();
-        var expectedWriter = new MessagePackWriter();
-        try
-        {
-            new RuntimeMoneyFormatter().Write(ref expectedWriter, money);
-            expectedWriter.WriteTo(expected);
+        var expectedWriter = new BufferWriterWriteBuffer(expected);
+        new RuntimeMoneyFormatter().Write(ref expectedWriter, money);
+        expectedWriter.Flush();
 
-            var buffer = new ArrayBufferWriter<byte>();
-            var written = _serializer.Serialize(money, buffer);
+        var buffer = new ArrayBufferWriter<byte>();
+        var written = _serializer.Serialize(money, buffer);
 
-            written.Should().Be(buffer.WrittenCount);
-            buffer.WrittenSpan.ToArray().Should().Equal(expected.WrittenSpan.ToArray(), "no map header wraps a formatter-backed message");
-            _serializer.SizeHint(money).Should().Be(buffer.WrittenCount);
-        }
-        finally
-        {
-            expectedWriter.Dispose();
-        }
+        written.Should().Be(buffer.WrittenCount);
+        buffer.WrittenSpan.ToArray().Should().Equal(expected.WrittenSpan.ToArray(), "no map header wraps a formatter-backed message");
+        _serializer.SizeHint(money).Should().Be(buffer.WrittenCount);
     }
 
     [Fact(DisplayName = "Should_RoundTrip_When_DeserializingWithStringAndUtf8Manifest")]
@@ -317,7 +313,7 @@ public sealed record RuntimeMoney(string Currency, long Cents);
 
 public sealed class RuntimeMoneyFormatter : IAkkaMessagePackFormatter<RuntimeMoney>
 {
-    public void Write(ref MessagePackWriter writer, RuntimeMoney value)
+    public void Write(ref BufferWriterWriteBuffer writer, RuntimeMoney value)
     {
         writer.WriteArrayHeader(2);
         writer.WriteString(value.Currency);
@@ -348,7 +344,7 @@ public sealed record RuntimeStamp(string Name)
 
 public sealed class RuntimeStampFormatter : IAkkaMessagePackFormatter<RuntimeStamp>
 {
-    public void Write(ref MessagePackWriter writer, RuntimeStamp value) => writer.WriteMapHeader(0);
+    public void Write(ref BufferWriterWriteBuffer writer, RuntimeStamp value) => writer.WriteMapHeader(0);
 
     public RuntimeStamp Read(ref MessagePackReader reader)
     {

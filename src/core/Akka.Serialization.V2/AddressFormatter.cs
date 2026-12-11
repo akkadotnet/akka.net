@@ -9,6 +9,7 @@
 using System.Runtime.Serialization;
 using Akka.Actor;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.Serialization.V2;
 
@@ -26,7 +27,7 @@ namespace Akka.Serialization.V2;
 public sealed class AddressFormatter : IAkkaMessagePackFormatter<Address>
 {
     /// <inheritdoc />
-    public void Write(ref MessagePackWriter writer, Address value)
+    public void Write(ref BufferWriterWriteBuffer writer, Address value)
     {
         writer.WriteArrayHeader(4);
         writer.WriteString(value.Protocol);
