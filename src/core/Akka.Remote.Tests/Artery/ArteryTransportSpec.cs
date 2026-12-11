@@ -9,6 +9,8 @@
 
 using System;
 using System.Buffers;
+using System.Net;
+using System.Net.Sockets;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Configuration;
@@ -115,6 +117,93 @@ namespace Akka.Remote.Tests.Artery
             finally
             {
                 await system.Terminate().AwaitWithTimeout(10.Seconds());
+            }
+        }
+
+        [Fact(DisplayName = "Should_RoundTripTheAdvertisedAddress_When_TheCanonicalHostIsAnIpv6Literal")]
+        public async Task Should_RoundTripTheAdvertisedAddress_When_TheCanonicalHostIsAnIpv6Literal()
+        {
+            Assert.SkipUnless(Socket.OSSupportsIPv6, "IPv6 is unavailable on this system.");
+            try
+            {
+                using var probe = new Socket(AddressFamily.InterNetworkV6, SocketType.Stream, ProtocolType.Tcp);
+                probe.Bind(new IPEndPoint(IPAddress.IPv6Loopback, 0));
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressNotAvailable)
+            {
+                Assert.Skip("The IPv6 loopback address is unavailable.");
+            }
+
+            var config = ConfigurationFactory.ParseString("""
+                akka.remote.artery.canonical.hostname = "::1"
+                """).WithFallback(ArteryConfig());
+            using var system = ActorSystem.Create("ArteryIpv6", config);
+            try
+            {
+                var address = RARP.For(system).Provider.DefaultAddress;
+                Assert.Equal(address, Address.Parse(address.ToString()));
+            }
+            finally
+            {
+                await system.Terminate().AwaitWithTimeout(10.Seconds());
+            }
+        }
+
+        [Fact(DisplayName = "Should_ExchangeMessagesAtTheAdvertisedAddress_When_ArteryBindsToAnEphemeralPort")]
+        public async Task Should_ExchangeMessagesAtTheAdvertisedAddress_When_ArteryBindsToAnEphemeralPort()
+        {
+            var serverConfig = ConfigurationFactory.ParseString("""
+                akka.remote.artery.bind.hostname = "0.0.0.0"
+                akka.remote.artery.bind.port = 0
+                """).WithFallback(ArteryConfig());
+            using var server = ActorSystem.Create("ArteryBindServer", serverConfig);
+            using var client = ActorSystem.Create("ArteryBindClient", ArteryConfig());
+            try
+            {
+                var provider = RARP.For(server).Provider;
+                var transport = Assert.IsType<ArteryRemoting>(provider.Transport);
+                var endpoint = Assert.IsType<IPEndPoint>(transport.BoundEndpoint);
+                endpoint.Address.Should().Be(IPAddress.Any);
+                endpoint.Port.Should().BeGreaterThan(0);
+
+                var address = provider.DefaultAddress;
+                address.Host.Should().Be("127.0.0.1");
+                address.Port.Should().Be(endpoint.Port);
+
+                server.ActorOf(Props.Create(() => new Echo()), "echo");
+                var probe = CreateTestProbe(client);
+                client.ActorSelection($"{address}/user/echo").Tell("ping", probe.Ref);
+                await probe.ExpectMsgAsync("ping", TimeSpan.FromSeconds(10));
+            }
+            finally
+            {
+                await Task.WhenAll(server.Terminate(), client.Terminate()).AwaitWithTimeout(10.Seconds());
+            }
+        }
+
+        [Fact(DisplayName = "Should_KeepTheCanonicalPort_When_ArteryBindsToADifferentPort")]
+        public async Task Should_KeepTheCanonicalPort_When_ArteryBindsToADifferentPort()
+        {
+            using var local = ActorSystem.Create("ArteryLocalListener", ArteryConfig());
+            var advertisedPort = BoundPort(local);
+            var config = ConfigurationFactory.ParseString($"""
+                akka.remote.artery.canonical.hostname = "public-host.invalid"
+                akka.remote.artery.canonical.port = {advertisedPort}
+                akka.remote.artery.bind.hostname = "127.0.0.1"
+                akka.remote.artery.bind.port = 0
+                """).WithFallback(ArteryConfig());
+
+            // The local listener already owns the advertised port on this interface.
+            using var system = ActorSystem.Create("ArteryMappedPort", config);
+            try
+            {
+                var address = RARP.For(system).Provider.DefaultAddress;
+                address.Host.Should().Be("public-host.invalid");
+                address.Port.Should().Be(advertisedPort);
+            }
+            finally
+            {
+                await Task.WhenAll(system.Terminate(), local.Terminate()).AwaitWithTimeout(10.Seconds());
             }
         }
 
