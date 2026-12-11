@@ -84,20 +84,24 @@ namespace Akka.Cluster.Tools.Tests.PublishSubscribe
         }
 
 #nullable enable
-        [Fact(DisplayName = "GetTopics returns only topic names with a group subscription and a registered actor")]
-        public async Task Should_return_only_topic_names_When_group_and_actor_registrations_exist()
+        [Theory(DisplayName = "GetTopics returns only decoded topic names with a group subscription and a registered actor")]
+        [InlineData("orders")]
+        [InlineData("orders/eu")]
+        [InlineData("order book")]
+        [InlineData("kunde:ä")]
+        public async Task Should_return_only_decoded_topic_names_When_group_and_actor_registrations_exist(string topic)
         {
             var mediator = DistributedPubSub.Get(Sys).Mediator;
             var client = CreateTestProbe();
             var timeout = TimeSpan.FromSeconds(3);
 
-            client.Send(mediator, new Subscribe("orders", client.Ref, "workers"));
+            client.Send(mediator, new Subscribe(topic, client.Ref, "workers"));
             await client.ExpectMsgAsync<SubscribeAck>(timeout);
             client.Send(mediator, new Put(client.Ref));
             client.Send(mediator, GetTopics.Instance);
 
             var reply = await client.ExpectMsgAsync<CurrentTopics>(timeout);
-            Assert.Equal("orders", Assert.Single(reply.Topics));
+            Assert.Equal(topic, Assert.Single(reply.Topics));
         }
 #nullable restore
     }
