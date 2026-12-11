@@ -149,5 +149,36 @@ namespace Akka.Tests.IO
             clientMsgs.Sum(x => x.Data.Length).Should().Be(data.Length * 3);
         }
 
+        [Fact(DisplayName = nameof(Should_BindRequestedLocalPort_When_ConnectSpecifiesLocalAddress))]
+        public async Task Should_BindRequestedLocalPort_When_ConnectSpecifiesLocalAddress()
+        {
+            var server = CreateTestProbe();
+            var (_, remoteAddress) = await BindUdpAsync(server.Ref);
+
+            // port 0 lets the OS pick a free port; binding the remote address instead fails because the server holds it
+            var (connection, actualAddress) = await ConnectUdpAsync(new IPEndPoint(IPAddress.Loopback, 0), remoteAddress, TestActor);
+            Assert.NotEqual(remoteAddress, actualAddress);
+            connection.Tell(UdpConnected.Send.Create(new byte[] { 42 }));
+            var received = await server.ExpectMsgAsync<Udp.Received>(TimeSpan.FromSeconds(3));
+            Assert.Equal(actualAddress, received.Sender);
+        }
+
+        [Fact(DisplayName = nameof(Should_AcknowledgeDatagram_When_SentByAnotherActor))]
+        public async Task Should_AcknowledgeDatagram_When_SentByAnotherActor()
+        {
+            var server = CreateTestProbe();
+            var (_, remoteAddress) = await BindUdpAsync(server.Ref);
+            var connector = CreateTestProbe();
+            connector.Send(UdpConnected.Instance.Apply(Sys).Manager,
+                new UdpConnected.Connect(connector.Ref, remoteAddress));
+            await connector.ExpectMsgAsync<UdpConnected.Connected>(TimeSpan.FromSeconds(3));
+
+            const string ack = "sent";
+            var sender = CreateTestProbe();
+            sender.Send(connector.LastSender, new UdpConnected.Send(new byte[] { 42 }, ack));
+            await server.ExpectMsgAsync<Udp.Received>(TimeSpan.FromSeconds(3));
+            await sender.ExpectMsgAsync(ack, TimeSpan.FromSeconds(3));
+        }
+
     }
 }
