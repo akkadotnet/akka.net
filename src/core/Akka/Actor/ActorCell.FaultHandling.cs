@@ -212,6 +212,8 @@ namespace Akka.Actor
                     SetFailed(_self);
                     if (System.Settings.DebugLifecycle)
                         Publish(new Debug(_self.Path.ToString(), ActorType, "Stopping"));
+                    if (TerminationTrace.Enabled && IsTracedSystemPath())
+                        TerminationTrace.Write($"[{_self.Path}] stopping; waiting on {ChildrenContainer.Children.Count} child(ren): {string.Join(", ", ChildrenContainer.Children.Select(c => c.Path.Name))}");
                 }
             }
             else
@@ -274,6 +276,8 @@ namespace Akka.Actor
         }
 
 
+        private bool IsTracedSystemPath() => _self.Path.ToStringWithoutAddress().StartsWith("/system", StringComparison.Ordinal);
+
         private void FinishTerminate()
         {
             // The following order is crucial for things to work properly. Only change this if you're very confident and lucky.
@@ -283,9 +287,13 @@ namespace Akka.Actor
             var a = Actor;
             try
             {
+                if (TerminationTrace.Enabled && IsTracedSystemPath())
+                    TerminationTrace.Write($"[{_self.Path}] FinishTerminate ({ActorType?.Name}) PostStop entry");
                 if (a != null)
                 {
                     a.AroundPostStop();
+                    if (TerminationTrace.Enabled && IsTracedSystemPath())
+                        TerminationTrace.Write($"[{_self.Path}] PostStop exit");
 
                     // run actor pre-incarnation plugin pipeline
                     var pipeline = SystemImpl.ActorPipelineResolver.ResolvePipeline(a.GetType());
