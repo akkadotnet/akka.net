@@ -2,8 +2,8 @@
 message-type: ClusterShardingStats
 manifest: CS
 serializer-id: 53
-byte-count: 47
+byte-count: 48
 
-0000  81 01 81 94 a8 61 6b 6b  61 2e 74 63 70 a4 77 69  |.....akka.tcp.wi|
-0010  72 65 a9 31 32 37 2e 30  2e 30 2e 31 cd 09 f8 82  |re.127.0.0.1....|
-0020  01 81 a2 73 31 11 02 91  a6 66 61 69 6c 65 64     |...s1....failed|
+0000  81 01 93 a8 61 6b 6b 61  2e 74 63 70 a4 77 69 72  |....akka.tcp.wir|
+0010  65 81 92 a9 31 32 37 2e  30 2e 30 2e 31 cd 09 f8  |e...127.0.0.1...|
+0020  82 01 81 a2 73 31 11 02  91 a6 66 61 69 6c 65 64  |....s1....failed|

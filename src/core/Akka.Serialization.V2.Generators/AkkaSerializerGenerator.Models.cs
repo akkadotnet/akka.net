@@ -392,7 +392,8 @@ public sealed partial class AkkaSerializerGenerator
             ImmutableArray<PrefixExpansionSpec> prefixExpansions = default,
             ImmutableArray<ExplicitTargetManifest> explicitManifestsByTarget = default,
             bool canGenerateUtf8Deserialize = false,
-            SerializerDetailsDeclaration detailsDeclaration = SerializerDetailsDeclaration.Absent)
+            SerializerDetailsDeclaration detailsDeclaration = SerializerDetailsDeclaration.Absent,
+            ImmutableArray<TypeKey> ordinalStringCollectionWriters = default)
         {
             Namespace = ns;
             ClassName = className;
@@ -412,6 +413,9 @@ public sealed partial class AkkaSerializerGenerator
             CompilationAssemblyName = compilationAssemblyName;
             CanGenerateUtf8Deserialize = canGenerateUtf8Deserialize;
             DetailsDeclaration = detailsDeclaration;
+            OrdinalStringCollectionWriters = ordinalStringCollectionWriters.IsDefault
+                ? ImmutableArray<TypeKey>.Empty
+                : ordinalStringCollectionWriters;
             PrefixExpansions = prefixExpansions.IsDefault ? ImmutableArray<PrefixExpansionSpec>.Empty : prefixExpansions;
             ExplicitManifestsByTarget = explicitManifestsByTarget.IsDefault ? ImmutableArray<ExplicitTargetManifest>.Empty : explicitManifestsByTarget;
         }
@@ -495,6 +499,9 @@ public sealed partial class AkkaSerializerGenerator
 
         public SerializerDetailsDeclaration DetailsDeclaration { get; }
 
+        /// <summary>Message types with a partial writer for ordinal ordering of string maps and sets.</summary>
+        public ImmutableArray<TypeKey> OrdinalStringCollectionWriters { get; }
+
         /// <summary>
         /// The light, symbol-free specs for this serializer's own <c>ManifestPrefix</c> registrations
         /// that could not be resolved to a fixed error at extraction time (see <see cref="PrefixExpansionSpec"/>'s
@@ -559,7 +566,8 @@ public sealed partial class AkkaSerializerGenerator
                 PrefixExpansions,
                 ExplicitManifestsByTarget,
                 CanGenerateUtf8Deserialize,
-                DetailsDeclaration);
+                DetailsDeclaration,
+                OrdinalStringCollectionWriters);
         }
 
         public bool Equals(SerializerInfo? other)
@@ -584,6 +592,7 @@ public sealed partial class AkkaSerializerGenerator
                 && DerivesFromAkkaSerializerBase == other.DerivesFromAkkaSerializerBase
                 && CanGenerateUtf8Deserialize == other.CanGenerateUtf8Deserialize
                 && DetailsDeclaration == other.DetailsDeclaration
+                && ValueEquality.SequenceEquals(OrdinalStringCollectionWriters, other.OrdinalStringCollectionWriters)
                 && string.Equals(CompilationAssemblyName, other.CompilationAssemblyName, StringComparison.Ordinal)
                 && ValueEquality.SequenceEquals(Formatters, other.Formatters)
                 && ValueEquality.SequenceEquals(ClosedGenericRegistrations, other.ClosedGenericRegistrations)
@@ -611,6 +620,7 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, DerivesFromAkkaSerializerBase);
             hash = ValueEquality.Combine(hash, CanGenerateUtf8Deserialize);
             hash = ValueEquality.Combine(hash, (int)DetailsDeclaration);
+            hash = ValueEquality.Combine(hash, OrdinalStringCollectionWriters);
             hash = ValueEquality.Combine(hash, CompilationAssemblyName);
             hash = ValueEquality.Combine(hash, Formatters);
             hash = ValueEquality.Combine(hash, ClosedGenericRegistrations);
@@ -1992,7 +2002,8 @@ public sealed partial class AkkaSerializerGenerator
     {
         None,
         Parameterless,
-        System
+        System,
+        Serializer
     }
 
     internal enum FieldKind

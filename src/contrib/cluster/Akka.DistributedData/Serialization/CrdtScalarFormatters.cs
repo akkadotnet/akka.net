@@ -6,6 +6,7 @@ using System.Linq;
 using System.Runtime.Serialization;
 using Akka.Cluster;
 using Akka.Cluster.Serialization;
+using Akka.Serialization;
 using Akka.DistributedData.Internal;
 using Akka.Serialization.V2;
 using MessagePack;
@@ -14,42 +15,40 @@ namespace Akka.DistributedData.Serialization;
 
 internal sealed class GCounterFormatter : IAkkaMessagePackFormatter<GCounter>
 {
-    private static readonly UniqueAddressFormatter Nodes = new();
-
     public void Write(ref MessagePackWriter writer, GCounter value)
     {
+        if (value.State.IsEmpty)
+        {
+            ScopedAddress.WriteMapHeader(ref writer, 0, null);
+            return;
+        }
+
         if (value.State.Count == 1)
         {
             var entry = value.State.Single();
-            writer.WriteMapHeader(1);
-            Nodes.Write(ref writer, entry.Key);
+            var singleScope = ScopedAddress.WriteMapHeader(ref writer, 1, entry.Key.Address);
+            singleScope.WriteUniqueAddress(ref writer, entry.Key);
             writer.Write(entry.Value);
             return;
         }
 
-        if (value.State.IsEmpty)
-        {
-            writer.WriteMapHeader(0);
-            return;
-        }
-
         var entries = value.State.ToArray();
-        Array.Sort(entries, static (left, right) => UniqueAddressOrder.Compare(left.Key, right.Key));
-        writer.WriteMapHeader(entries.Length);
+        Array.Sort(entries, static (left, right) => ScopedAddress.Compare(left.Key, right.Key));
+        var entryScope = ScopedAddress.WriteMapHeader(ref writer, entries.Length, entries[0].Key.Address);
         foreach (var entry in entries)
         {
-            Nodes.Write(ref writer, entry.Key);
+            entryScope.WriteUniqueAddress(ref writer, entry.Key);
             writer.Write(entry.Value);
         }
     }
 
     public GCounter Read(ref MessagePackReader reader)
     {
-        var count = reader.ReadMapHeader();
+        var scope = ScopedAddress.ReadMapHeader(ref reader, out var count);
         var entries = ImmutableDictionary.CreateBuilder<UniqueAddress, ulong>();
         for (var index = 0; index < count; index++)
         {
-            var node = Nodes.Read(ref reader);
+            var node = scope.ReadUniqueAddress(ref reader);
             if (entries.ContainsKey(node))
                 throw new SerializationException("Duplicate node in GCounter.");
             entries.Add(node, reader.ReadUInt64());
@@ -59,9 +58,22 @@ internal sealed class GCounterFormatter : IAkkaMessagePackFormatter<GCounter>
 
     public int SizeOf(GCounter value)
     {
-        var size = MessagePackSizes.SizeOfMapHeader(value.State.Count);
-        foreach (var entry in value.State)
-            size = checked(size + Nodes.SizeOf(entry.Key) + MessagePackSizes.SizeOfUInt64(entry.Value));
+        if (value.State.IsEmpty)
+            return MessagePackSizes.SizeOfArrayHeader(0);
+
+        using var entries = value.State.GetEnumerator();
+        entries.MoveNext();
+        var first = entries.Current.Key.Address;
+        var scope = new ScopedAddress(first.Protocol, first.System);
+        var size = scope.SizeOfMapHeader(value.State.Count);
+        do
+        {
+            var entry = entries.Current;
+            // Mixed scopes choose their default from the sorted entries at write time.
+            if (!scope.Contains(entry.Key.Address))
+                return SerializerV2.UnknownSize;
+            size = checked(size + ScopedAddress.SizeOfUniqueAddressInScope(entry.Key) + MessagePackSizes.SizeOfUInt64(entry.Value));
+        } while (entries.MoveNext());
         return size;
     }
 }
@@ -108,5 +120,12 @@ internal sealed class PNCounterFormatter : IAkkaMessagePackFormatter<PNCounter>
         return new PNCounter(Counters.Read(ref reader), Counters.Read(ref reader));
     }
 
-    public int SizeOf(PNCounter value) => checked(1 + Counters.SizeOf(value.Increments) + Counters.SizeOf(value.Decrements));
+    public int SizeOf(PNCounter value)
+    {
+        var increments = Counters.SizeOf(value.Increments);
+        var decrements = Counters.SizeOf(value.Decrements);
+        return increments == SerializerV2.UnknownSize || decrements == SerializerV2.UnknownSize
+            ? SerializerV2.UnknownSize
+            : checked(1 + increments + decrements);
+    }
 }

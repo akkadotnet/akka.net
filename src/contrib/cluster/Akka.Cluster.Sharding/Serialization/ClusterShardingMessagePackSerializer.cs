@@ -1,6 +1,7 @@
 // Copyright (C) 2013-2026 .NET Foundation <https://github.com/akkadotnet/akka.net>
 
 #nullable enable
+using System.Collections.Immutable;
 using Akka.Actor;
 using Akka.Cluster.Serialization;
 using Akka.Serialization;
@@ -22,6 +23,8 @@ internal interface IShardingWireMessage
 /// </summary>
 [AkkaSerializer<IShardingWireMessage>("akka-sharding-v2", SerializerId)]
 [AkkaSerializerFormatter<Address, ClusterAddressFormatter>]
+[AkkaSerializerFormatter<IImmutableSet<Address>, ScopedAddressSetFormatter>]
+[AkkaSerializerFormatter<IImmutableDictionary<Address, ShardRegionStats>, ClusterShardingMessagePackSerializer.ShardRegionStatsMapFormatter>]
 [AkkaSerializerFormatter<IActorRef, ShardingActorRefFormatter>]
 internal sealed partial class ClusterShardingMessagePackSerializer : AkkaSerializer
 {

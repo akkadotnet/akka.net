@@ -144,7 +144,7 @@ public sealed partial class AkkaSerializerGenerator
     private static readonly DiagnosticDescriptor FormatterConstructorNotUsable = new(
         "AKKASG010",
         "Formatter constructor not usable",
-        "Formatter '{0}' on {1} must have a public parameterless constructor or a public constructor taking ExtendedActorSystem",
+        "Formatter '{0}' on {1} must have a public parameterless constructor or a public constructor taking ExtendedActorSystem or, for a serializer-scoped registration, the declaring serializer type",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);

@@ -143,7 +143,25 @@ public sealed partial class AkkaSerializerGenerator
             prefixExpansions: prefixExpansions,
             explicitManifestsByTarget: explicitManifestsByTarget,
             canGenerateUtf8Deserialize: CanGenerateUtf8Deserialize(symbol, compilation),
-            detailsDeclaration: GetSerializerDetailsDeclaration(symbol, knownTypes, serializerKey, locationEntries));
+            detailsDeclaration: GetSerializerDetailsDeclaration(symbol, knownTypes, serializerKey, locationEntries),
+            ordinalStringCollectionWriters: ExtractOrdinalStringCollectionWriters(symbol, compilation));
+    }
+
+    private static ImmutableArray<TypeKey> ExtractOrdinalStringCollectionWriters(INamedTypeSymbol serializer, Compilation compilation)
+    {
+        var partialWriters = serializer.GetMembers(OrdinalStringCollectionWriter);
+        if (partialWriters.IsEmpty || compilation.GetTypeByMetadataName("MessagePack.MessagePackWriter") is not { } writerType)
+            return ImmutableArray<TypeKey>.Empty;
+
+        return partialWriters.OfType<IMethodSymbol>()
+            .Where(method => method.IsPartialDefinition && method.PartialImplementationPart is null &&
+                method.ReturnsVoid && !method.IsStatic && method.Arity == 0 &&
+                method.DeclaredAccessibility == Accessibility.Private && method.Parameters.Length == 2 &&
+                method.Parameters[0].RefKind == RefKind.Ref &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, writerType) &&
+                method.Parameters[1].RefKind == RefKind.None)
+            .Select(static method => TypeKey.FromSymbol(method.Parameters[1].Type))
+            .ToImmutableArray();
     }
 
     private static SerializerDetailsDeclaration GetSerializerDetailsDeclaration(
@@ -688,7 +706,9 @@ public sealed partial class AkkaSerializerGenerator
                 target.IsValueType,
                 TypeKey.FromFormatterSymbol(formatter),
                 formatterNamedType?.IsAbstract ?? false,
-                formatterNamedType != null ? GetFormatterCtorKind(formatterNamedType, extendedActorSystemType) : FormatterCtorKind.None,
+                formatterNamedType != null
+                    ? GetFormatterCtorKind(formatterNamedType, extendedActorSystemType, isMessageDefault ? null : symbol)
+                    : FormatterCtorKind.None,
                 IsFormatterTarget(target),
                 IsFormatterTypeNameable(formatter, compilation, within) && IsFormatterTypeNameable(target, compilation, within),
                 isMessageDefault));
@@ -806,7 +826,8 @@ public sealed partial class AkkaSerializerGenerator
             && named.TypeArguments.All(argument => IsFormatterTypeNameable(argument, compilation, within));
     }
 
-    private static FormatterCtorKind GetFormatterCtorKind(INamedTypeSymbol formatterType, INamedTypeSymbol? extendedActorSystemType)
+    private static FormatterCtorKind GetFormatterCtorKind(INamedTypeSymbol formatterType, INamedTypeSymbol? extendedActorSystemType,
+        INamedTypeSymbol? serializerType = null)
     {
         var hasParameterlessCtor = false;
         var hasSystemCtor = false;
@@ -817,6 +838,9 @@ public sealed partial class AkkaSerializerGenerator
 
             if (ctor.Parameters.Length == 0)
                 hasParameterlessCtor = true;
+            else if (ctor.Parameters.Length == 1 && serializerType != null &&
+                     SymbolEqualityComparer.Default.Equals(ctor.Parameters[0].Type, serializerType))
+                return FormatterCtorKind.Serializer;
             else if (ctor.Parameters.Length == 1 && extendedActorSystemType != null &&
                      SymbolEqualityComparer.Default.Equals(ctor.Parameters[0].Type, extendedActorSystemType))
                 hasSystemCtor = true;
