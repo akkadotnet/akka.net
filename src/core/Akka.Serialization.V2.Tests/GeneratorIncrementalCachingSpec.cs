@@ -56,7 +56,7 @@ public sealed class GeneratorIncrementalCachingSpec
 
         public sealed class ForeignFormatter : IAkkaMessagePackFormatter<Foreign>
         {
-            public void Write(ref MessagePackWriter writer, Foreign value) => writer.Write(value.Value);
+            public void Write(ref MessagePackWriter writer, Foreign value) => writer.WriteString(value.Value);
             public Foreign Read(ref MessagePackReader reader) => new Foreign(reader.ReadString() ?? string.Empty);
             public int SizeOf(Foreign value) => Akka.Serialization.SerializerV2.UnknownSize;
         }

@@ -854,12 +854,11 @@ public sealed partial class AkkaSerializerGenerator
             GenerateRegistration(w, serializer);
             GenerateManifest(w, resolved.TopLevelMessages, serializer.CompilationAssemblyName);
             GenerateTypeDispatch(w, resolved);
-            GenerateSerialize(w, usedFormatters.IsEmpty && !resolved.ReachableMessages
-                .Any(message => message.Fields.Any(field => ContainsEnvelopePayload(field.Mapping))), resolved.TopLevelMessages);
+            GenerateSerialize(w);
             // Inline writing is only on when the read hook is emitted too: a serializer without the hook would
-            // write inline and then read through the slower skip-and-slice fallback.
+            // write inline and then read through the slower raw-value copy.
             var emitsInlineHooks = serializer.CanGenerateUtf8Deserialize && Utf8Candidates(resolved.TopLevelMessages).Length > 0;
-            GenerateSerializeDirect(w, resolved.TopLevelMessages, serializer.CompilationAssemblyName, emitsInlineHooks);
+            GenerateSerializeMessagePack(w, resolved.TopLevelMessages, serializer.CompilationAssemblyName, emitsInlineHooks);
             GenerateDeserialize(w, resolved.TopLevelMessages);
             if (serializer.CanGenerateUtf8Deserialize)
             {
@@ -867,8 +866,7 @@ public sealed partial class AkkaSerializerGenerator
                 GenerateUtf8Deserialize(w, resolved.TopLevelMessages, inlineRead: true);
             }
             GenerateSizeHint(w, resolved.TopLevelMessages);
-            GenerateCountingBufferWriter(w);
-            GenerateFieldlessHelpers(w, resolved.TopLevelMessages);
+            GenerateFieldlessReadHelper(w, resolved.TopLevelMessages);
 
             // The union plan was already resolved to (signature -> helper name) once, in
             // ResolveSerializer; this dictionary is just that view, rebuilt here for the per-field
@@ -893,7 +891,7 @@ public sealed partial class AkkaSerializerGenerator
     /// <summary>
     /// Reduces an ordered <see cref="MessageInfo"/> array to a <see cref="ClosedSet"/> of (type name,
     /// manifest, method name) triples -- everything <see cref="GenerateManifest"/>,
-    /// <see cref="GenerateSerializeDirect"/>, <see cref="GenerateDeserialize"/>, and
+    /// <see cref="GenerateSerializeMessagePack"/>, <see cref="GenerateDeserialize"/>, and
     /// <see cref="GenerateSizeHint"/> need for top-level dispatch, and nothing more (in particular,
     /// no <see cref="FieldInfo"/>, so the top-level set stays cheap to hold in the cached
     /// <see cref="ResolvedSerializer"/> model). Preserves <paramref name="messages"/>'s exact order --
@@ -905,7 +903,7 @@ public sealed partial class AkkaSerializerGenerator
         foreach (var message in messages)
         {
             // Fieldless: a concrete message with no [AkkaField] fields and a buildable read. Its wire
-            // form is always the single byte 0x80, which the dispatch methods short-circuit. A message
+            // form is always the single byte 0x80, which deserialization can short-circuit. A message
             // backed by a formatter also has no fields, but the formatter owns its bytes (which may be
             // anything, including 0x80), so it keeps the ordinary Write/Read path. Excluding it here also
             // excludes it from the shared-Instance rule and from the helper-emission condition, which both
@@ -920,7 +918,6 @@ public sealed partial class AkkaSerializerGenerator
                 message.Manifest,
                 GetMessageMethodName(message),
                 isFieldless,
-                message.IsSealed,
                 isFieldless ? message.ConstructionPlan.SharedInstanceName : string.Empty));
         }
 
@@ -1132,98 +1129,31 @@ public sealed partial class AkkaSerializerGenerator
         w.BlankLine();
     }
 
-    private static bool ContainsEnvelopePayload(TypeMapping mapping)
-        => mapping.Kind == FieldKind.EnvelopePayload || mapping.TypeArguments.Any(ContainsEnvelopePayload);
-
-    // The most fieldless types the write fast path tests for before the ordinary dispatch.
-    private const int MaxFieldlessWriteChecks = 8;
-
-    private static void GenerateSerialize(CodeWriter w, bool useWriterCounts, ClosedSet messages)
+    private static void GenerateSerialize(CodeWriter w)
     {
         w.Line("public override int Serialize(object obj, IBufferWriter<byte> writer)");
         using (w.Block())
         {
-            // A fieldless message is the single byte 0x80 (an empty map). Test for it before any
-            // writer-type check or MessagePackWriter construction. An unsealed type matches by exact
-            // type so a subclass still reaches its own entry in the dispatch switch below.
-            //
-            // Why a short pre-check and not an arm of the SerializeMessagePack switch: that switch runs
-            // after the writer is built, so a fieldless arm there would still pay for the writer, which
-            // is most of what this path saves. Building the writer inside each arm instead puts one
-            // MessagePackWriter temporary per arm into this method's prolog, zeroed on every call (the
-            // same frame growth the read dispatch avoids). A C# type switch is a linear run of type tests
-            // either way, so the test itself costs the same as a chain. Every other message pays one
-            // type test per entry here, so the chain stops at MaxFieldlessWriteChecks types; any
-            // fieldless type beyond that is still correct, as it takes the ordinary Write arm (which
-            // emits the same 0x80) in the switch below.
-            var fieldless = messages.Members.Where(member => member.IsFieldless).Take(MaxFieldlessWriteChecks).ToArray();
-            if (fieldless.Length > 0)
+            // Keep destination failures ahead of dispatch. The v4 writer stages its own bytes.
+            w.Line("writer.GetSpan(1);");
+            w.Line("var messagePackWriter = new global::MessagePack.MessagePackWriter();");
+            w.Line("try");
+            using (w.Block())
             {
-                w.Raw("if (");
-                for (var i = 0; i < fieldless.Length; i++)
-                {
-                    if (i > 0)
-                        w.Raw(" || ");
-                    if (fieldless[i].IsSealed)
-                    {
-                        w.Raw("obj is ").Type(TypeName.Global(fieldless[i].TypeFullName));
-                    }
-                    else
-                    {
-                        w.Raw("obj.GetType() == typeof(").Type(TypeName.Global(fieldless[i].TypeFullName)).Raw(")");
-                    }
-                }
-
-                w.Line(")");
-                using (w.Block())
-                {
-                    w.Line("return AkkaGeneratedWriteEmptyMap(writer);");
-                }
-
-                w.BlankLine();
+                w.Line("SerializeMessagePack(obj, ref messagePackWriter);");
+                w.Line("var written = checked((int)messagePackWriter.BytesWritten);");
+                w.Line("messagePackWriter.WriteTo(writer);");
+                w.Line("return written;");
             }
-
-            // Formatter and envelope callbacks can commit via another alias after Flush;
-            // preserve the original per-wrapper accounting for those serializers.
-            if (useWriterCounts)
-            {
-                // These sealed writers already count successful advances. Read the starting count
-                // after MessagePack acquires its initial buffer, preserving writer-failure ordering.
-                w.Line("if (writer is global::Akka.Serialization.PooledPayloadWriter pooledWriter)");
-                using (w.Block())
-                {
-                    w.Line("var pooledMessagePackWriter = new global::MessagePack.MessagePackWriter(pooledWriter);");
-                    w.Line("var initialCount = pooledWriter.WrittenCount;");
-                    w.Line("SerializeMessagePack(obj, ref pooledMessagePackWriter);");
-                    w.Line("pooledMessagePackWriter.Flush();");
-                    w.Line("return checked(pooledWriter.WrittenCount - initialCount);");
-                }
-
-                w.BlankLine();
-                w.Line("if (writer is global::System.Buffers.ArrayBufferWriter<byte> arrayWriter)");
-                using (w.Block())
-                {
-                    w.Line("var arrayMessagePackWriter = new global::MessagePack.MessagePackWriter(arrayWriter);");
-                    w.Line("var initialCount = arrayWriter.WrittenCount;");
-                    w.Line("SerializeMessagePack(obj, ref arrayMessagePackWriter);");
-                    w.Line("arrayMessagePackWriter.Flush();");
-                    w.Line("return checked(arrayWriter.WrittenCount - initialCount);");
-                }
-
-                w.BlankLine();
-            }
-
-            w.Line("var countingWriter = new AkkaGeneratedCountingBufferWriter(writer);");
-            w.Line("var messagePackWriter = new global::MessagePack.MessagePackWriter(countingWriter);");
-            w.Line("SerializeMessagePack(obj, ref messagePackWriter);");
-            w.Line("messagePackWriter.Flush();");
-            w.Line("return checked((int)countingWriter.BytesWritten);");
+            w.Line("finally");
+            using (w.Block())
+                w.Line("messagePackWriter.Dispose();");
         }
 
         w.BlankLine();
     }
 
-    private static void GenerateSerializeDirect(CodeWriter w, ClosedSet messages, string generatingAssemblyName, bool writesInlinePayload)
+    private static void GenerateSerializeMessagePack(CodeWriter w, ClosedSet messages, string generatingAssemblyName, bool writesInlinePayload)
     {
         if (writesInlinePayload)
         {
@@ -1265,14 +1195,16 @@ public sealed partial class AkkaSerializerGenerator
             }
             else
             {
-                w.Line("var reader = new global::MessagePack.MessagePackReader(bytes);");
-                w.Line("return manifest switch");
-                using (w.ExpressionBlock())
+                GenerateWithReader(w, () =>
                 {
-                    foreach (var message in messages.Members)
-                        w.StringLiteral(message.Manifest).Raw(" => Read").Identifier(message.MethodName).Line("(ref reader),");
-                    w.Line("_ => throw new global::System.Runtime.Serialization.SerializationException($\"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].\")");
-                }
+                    w.Line("return manifest switch");
+                    using (w.ExpressionBlock())
+                    {
+                        foreach (var message in messages.Members)
+                            w.StringLiteral(message.Manifest).Raw(" => Read").Identifier(message.MethodName).Line("(ref reader, in bytes),");
+                        w.Line("_ => throw new global::System.Runtime.Serialization.SerializationException($\"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].\")");
+                    }
+                });
             }
         }
 
@@ -1318,19 +1250,32 @@ public sealed partial class AkkaSerializerGenerator
     // Builds the reader once and calls the read method for the arm number set by the dispatch above.
     private static void GenerateSelectorReads(CodeWriter w, ClosedSet messages)
     {
-        w.Line("var reader = new global::MessagePack.MessagePackReader(bytes);");
-        w.Line("switch (arm)");
-        using (var sw = w.Switch())
+        GenerateWithReader(w, () =>
         {
-            for (var i = 0; i < messages.Members.Length; i++)
+            w.Line("switch (arm)");
+            using (var sw = w.Switch())
             {
-                using (sw.CaseNumber(i))
-                    w.Raw("return Read").Identifier(messages.Members[i].MethodName).Line("(ref reader);");
-            }
+                for (var i = 0; i < messages.Members.Length; i++)
+                {
+                    using (sw.CaseNumber(i))
+                        w.Raw("return Read").Identifier(messages.Members[i].MethodName).Line("(ref reader, in bytes);");
+                }
 
-            using (sw.Default())
-                w.Line("throw new global::System.InvalidOperationException();");
-        }
+                using (sw.Default())
+                    w.Line("throw new global::System.InvalidOperationException();");
+            }
+        });
+    }
+
+    private static void GenerateWithReader(CodeWriter w, Action read)
+    {
+        w.Line("var reader = new global::MessagePack.MessagePackReader(bytes);");
+        w.Line("try");
+        using (w.Block())
+            read();
+        w.Line("finally");
+        using (w.Block())
+            w.Line("reader.Dispose();");
     }
 
     // A fieldless arm returns its value without a reader when the payload is exactly [0x80].
@@ -1348,28 +1293,12 @@ public sealed partial class AkkaSerializerGenerator
         }
     }
 
-    // The two helpers behind the fieldless fast path, emitted only for a serializer that has a fieldless
-    // message. They are NoInlining on purpose: the Span locals they need (GetSpan, FirstSpan) are
-    // byref-like, and a JIT that inlined them would put those locals back in the frame of Serialize and
-    // Deserialize, which the JIT zero-initializes on every call, fieldless message or not. Out of line,
-    // the hot methods hold only a call. The names carry the generator's "AkkaGenerated" prefix, which no
-    // message method (Write/Read/SizeOf plus a hash) can collide with.
-    private static void GenerateFieldlessHelpers(CodeWriter w, ClosedSet messages)
+    // Keep the byref-like span local out of the deserializer's frame.
+    private static void GenerateFieldlessReadHelper(CodeWriter w, ClosedSet messages)
     {
         if (!messages.Members.Any(member => member.IsFieldless))
             return;
 
-        w.Line("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
-        w.Line("private static int AkkaGeneratedWriteEmptyMap(IBufferWriter<byte> writer)");
-        using (w.Block())
-        {
-            w.Line("var span = writer.GetSpan(1);");
-            w.Line("span[0] = 0x80;");
-            w.Line("writer.Advance(1);");
-            w.Line("return 1;");
-        }
-
-        w.BlankLine();
         w.Line("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
         w.Line("private static bool AkkaGeneratedIsEmptyMapPayload(in ReadOnlySequence<byte> bytes)");
         using (w.Block())
@@ -1426,7 +1355,7 @@ public sealed partial class AkkaSerializerGenerator
 
         var hasFieldless = !inlineRead && candidates.Any(candidate => candidate.Message.IsFieldless);
         w.Line(inlineRead
-            ? "protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)"
+            ? "protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest, in ReadOnlySequence<byte> __source)"
             : "public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)");
         using (w.Block())
         {
@@ -1440,40 +1369,27 @@ public sealed partial class AkkaSerializerGenerator
                     // payload of [0x80]); the reader is built once afterwards.
                     w.Line("int arm;");
                 }
-                else if (!inlineRead)
-                {
-                    // One reader for every match. A reader per match gives the JIT a separate large struct to zero
-                    // in the prologue for each one it inlines, on every call.
-                    w.Line("var reader = new global::MessagePack.MessagePackReader(bytes);");
-                }
-
-                w.Line("switch (manifestBytes.Length)");
-                using (var lengths = w.Switch())
-                {
-                    foreach (var group in candidates.GroupBy(candidate => candidate.Bytes.Length).OrderBy(group => group.Key))
-                    {
-                        using (lengths.CaseNumber(group.Key))
-                        {
-                            GenerateUtf8Match(w, group.ToArray(), hasFieldless ? messages : null);
-                            w.Line("break;");
-                        }
-                    }
-                }
+                if (hasFieldless || inlineRead)
+                    GenerateUtf8LengthSwitch(w, candidates, "__source", hasFieldless ? messages : null);
+                else
+                    GenerateWithReader(w, () => GenerateUtf8LengthSwitch(w, candidates, "bytes", null));
 
                 if (hasFieldless)
                 {
                     w.Line("goto AkkaNoMatch;");
                     w.Line("AkkaMatched:");
-                    w.Line("var reader = new global::MessagePack.MessagePackReader(bytes);");
-                    w.Line("switch (arm)");
-                    using (var arms = w.Switch())
+                    GenerateWithReader(w, () =>
                     {
-                        foreach (var candidate in candidates)
+                        w.Line("switch (arm)");
+                        using (var arms = w.Switch())
                         {
-                            using (arms.CaseNumber(messages.Members.IndexOf(candidate.Message)))
-                                w.Raw("return Read").Identifier(candidate.Message.MethodName).Line("(ref reader);");
+                            foreach (var candidate in candidates)
+                            {
+                                using (arms.CaseNumber(messages.Members.IndexOf(candidate.Message)))
+                                    w.Raw("return Read").Identifier(candidate.Message.MethodName).Line("(ref reader, in bytes);");
+                            }
                         }
-                    }
+                    });
                 }
             }
 
@@ -1481,10 +1397,26 @@ public sealed partial class AkkaSerializerGenerator
             if (hasFieldless)
                 w.Line("AkkaNoMatch:");
             w.Line(inlineRead
-                ? "return base.DeserializeMessagePack(ref reader, manifest);"
+                ? "return DeserializeMessagePackValue(ref reader, manifest, in __source);"
                 : "return base.Deserialize(bytes, manifest);");
         }
         w.BlankLine();
+    }
+
+    private static void GenerateUtf8LengthSwitch(CodeWriter w, Utf8Candidate[] candidates, string source, ClosedSet? fieldlessMessages)
+    {
+        w.Line("switch (manifestBytes.Length)");
+        using (var lengths = w.Switch())
+        {
+            foreach (var group in candidates.GroupBy(candidate => candidate.Bytes.Length).OrderBy(group => group.Key))
+            {
+                using (lengths.CaseNumber(group.Key))
+                {
+                    GenerateUtf8Match(w, group.ToArray(), source, fieldlessMessages);
+                    w.Line("break;");
+                }
+            }
+        }
     }
 
     // Candidates all have the same length. Two or more are first split on the byte position that has
@@ -1492,7 +1424,7 @@ public sealed partial class AkkaSerializerGenerator
     // strings of equal length differ somewhere, so every split makes the groups smaller.
     // A non-null selectorMessages is the serializer's message set when it has fieldless messages: a match
     // then sets the arm number and jumps to the one place that builds the reader.
-    private static void GenerateUtf8Match(CodeWriter w, Utf8Candidate[] candidates, ClosedSet? selectorMessages = null)
+    private static void GenerateUtf8Match(CodeWriter w, Utf8Candidate[] candidates, string source, ClosedSet? selectorMessages)
     {
         if (candidates.Length == 1)
         {
@@ -1512,7 +1444,7 @@ public sealed partial class AkkaSerializerGenerator
             else
             {
                 using (w.Indented())
-                    w.Raw("return Read").Identifier(candidates[0].Message.MethodName).Line("(ref reader);");
+                    w.Raw("return Read").Identifier(candidates[0].Message.MethodName).Raw("(ref reader, in ").Raw(source).Line(");");
             }
 
             return;
@@ -1528,7 +1460,7 @@ public sealed partial class AkkaSerializerGenerator
             {
                 using (values.CaseNumber(group.Key))
                 {
-                    GenerateUtf8Match(w, group.ToArray(), selectorMessages);
+                    GenerateUtf8Match(w, group.ToArray(), source, selectorMessages);
                     w.Line("break;");
                 }
             }
@@ -1575,42 +1507,6 @@ public sealed partial class AkkaSerializerGenerator
                     w.Type(TypeName.Global(message.TypeFullName)).Raw(" message => SizeOf").Identifier(message.MethodName).Line("(message),");
                 w.Line("_ => global::Akka.Serialization.SerializerV2.UnknownSize");
             }
-        }
-
-        w.BlankLine();
-    }
-
-    private static void GenerateCountingBufferWriter(CodeWriter w)
-    {
-        w.Line("private sealed class AkkaGeneratedCountingBufferWriter : global::System.Buffers.IBufferWriter<byte>");
-        using (w.Block())
-        {
-            w.Line("private readonly global::System.Buffers.IBufferWriter<byte> _inner;");
-            w.BlankLine();
-            w.Line("public AkkaGeneratedCountingBufferWriter(global::System.Buffers.IBufferWriter<byte> inner)");
-            using (w.Block())
-                w.Line("_inner = inner;");
-            w.BlankLine();
-            w.Raw("public long BytesWritten");
-            using (w.InlineBraces())
-                w.Raw("get; private set;");
-            w.NewLine();
-            w.BlankLine();
-            w.Line("public void Advance(int count)");
-            using (w.Block())
-            {
-                w.Line("_inner.Advance(count);");
-                w.Line("BytesWritten += count;");
-            }
-
-            w.BlankLine();
-            w.Line("public global::System.Memory<byte> GetMemory(int sizeHint = 0)");
-            using (w.Block())
-                w.Line("return _inner.GetMemory(sizeHint);");
-            w.BlankLine();
-            w.Line("public global::System.Span<byte> GetSpan(int sizeHint = 0)");
-            using (w.Block())
-                w.Line("return _inner.GetSpan(sizeHint);");
         }
 
         w.BlankLine();
@@ -1974,17 +1870,17 @@ public sealed partial class AkkaSerializerGenerator
     private static void GenerateReadMessage(CodeWriter w, MessageInfo message, ImmutableDictionary<string, string> unionHelpers)
     {
         w.Raw("private ").Type(TypeName.Global(message.FSharpCase?.UnionType ?? message.FullyQualifiedName)).Raw(" Read").Identifier(GetMessageMethodName(message))
-            .Line("(ref global::MessagePack.MessagePackReader reader)");
+            .Line("(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)");
         using (w.Block())
         {
             if (message.BackingFormatter is { } readFormatter)
             {
-                w.Raw("return ").Identifier(GetFormatterFieldName(readFormatter)).Line(".Read(ref reader);");
+                w.Raw("return ReadFormatted(ref reader, in __source, ").Identifier(GetFormatterFieldName(readFormatter)).Line(");");
                 return;
             }
             if (message.IsTopLevelUnion)
             {
-                w.Raw("return Read").Identifier(unionHelpers[BuildUnionSignature(message.Fields[0])]).Line("(ref reader);");
+                w.Raw("return Read").Identifier(unionHelpers[BuildUnionSignature(message.Fields[0])]).Line("(ref reader, in __source);");
                 return;
             }
             // Generator-owned locals are prefixed "__" so they cannot collide with a per-field local
@@ -2304,9 +2200,9 @@ public sealed partial class AkkaSerializerGenerator
                 using (w.Block())
                 {
                     w.Line("writer.WriteMapHeader(2);");
-                    w.Line("writer.Write(1);");
-                    w.Raw("writer.Write(").StringLiteral(member.Manifest).Line(");");
-                    w.Line("writer.Write(2);");
+                    w.Line("writer.WriteInt32(1);");
+                    w.Raw("writer.WriteString(").StringLiteral(member.Manifest).Line(");");
+                    w.Line("writer.WriteInt32(2);");
                     w.Raw("Write").Identifier(member.MethodName).Raw("(ref writer, (").Type(TypeName.Global(member.TypeFullName)).Raw(")").Raw(dispatchValue).Line(");");
                     w.Line("return;");
                 }
@@ -2326,7 +2222,7 @@ public sealed partial class AkkaSerializerGenerator
     private static void GenerateUnionRead(CodeWriter w, UnionHelperPlan helper)
     {
         w.Raw("private ").Type(TypeName.Global(helper.FieldTypeFullName)).Raw(" Read").Identifier(helper.HelperName)
-            .Line("(ref global::MessagePack.MessagePackReader reader)");
+            .Line("(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)");
         using (w.Block())
         {
             if (helper.IsCSharpUnion)
@@ -2367,9 +2263,9 @@ public sealed partial class AkkaSerializerGenerator
                                 using (manifestSwitch.CaseStringLiteral(member.Manifest))
                                 {
                                     if (helper.IsCSharpUnion)
-                                        w.Raw("result = new ").Type(TypeName.Global(helper.FieldTypeFullName)).Raw("(Read").Identifier(member.MethodName).Line("(ref reader));");
+                                        w.Raw("result = new ").Type(TypeName.Global(helper.FieldTypeFullName)).Raw("(Read").Identifier(member.MethodName).Line("(ref reader, in __source));");
                                     else
-                                        w.Raw("result = Read").Identifier(member.MethodName).Line("(ref reader);");
+                                        w.Raw("result = Read").Identifier(member.MethodName).Line("(ref reader, in __source);");
                                     w.Line("break;");
                                 }
                             }
@@ -2484,7 +2380,7 @@ public sealed partial class AkkaSerializerGenerator
         var value = ValueExpr.GeneratorOwned("message").Member(field.Name);
         EmitRejectNull(w, message, field, value);
 
-        w.Raw("writer.Write(").Number(field.Index).Line(");");
+        w.Raw("writer.WriteInt32(").Number(field.Index).Line(");");
         if (field.IsOption)
         {
             // None writes nil; Some(v) writes v exactly as a non-nullable field of the inner type.
@@ -2529,7 +2425,6 @@ public sealed partial class AkkaSerializerGenerator
         switch (field.Mapping.Kind)
         {
             case FieldKind.String:
-            case FieldKind.ByteArray:
             case FieldKind.Int32:
             case FieldKind.Int64:
             case FieldKind.Boolean:
@@ -2541,13 +2436,19 @@ public sealed partial class AkkaSerializerGenerator
             case FieldKind.UInt16:
             case FieldKind.UInt32:
             case FieldKind.UInt64:
-                w.Raw("writer.Write(").Value(value).Line(");");
+                w.Raw("writer.Write").Raw(field.Mapping.Kind.ToString()).Raw("(").Value(value).Line(");");
+                break;
+            case FieldKind.ByteArray:
+                if (field.RejectsNull)
+                    w.Raw("writer.WriteBinary(").Value(value).Line(");");
+                else
+                    EmitWriteNullableBinary(w, value);
                 break;
             case FieldKind.Char:
-                w.Raw("writer.Write((ushort)").Value(value).Line(");");
+                w.Raw("writer.WriteUInt16((ushort)").Value(value).Line(");");
                 break;
             case FieldKind.TimeSpan:
-                w.Raw("writer.Write(").Value(value).Line(".Ticks);");
+                w.Raw("writer.WriteInt64(").Value(value).Line(".Ticks);");
                 break;
             case FieldKind.Decimal:
                 w.Raw("WriteDecimal(ref writer, ").Value(value).Line(");");
@@ -2568,7 +2469,7 @@ public sealed partial class AkkaSerializerGenerator
                 w.Raw("WriteEnvelopePayload(ref writer, ").Value(value).Line(");");
                 break;
             case FieldKind.Enum:
-                w.Raw("writer.Write((int)").Value(value).Line(");");
+                w.Raw("writer.WriteInt32((int)").Value(value).Line(");");
                 break;
             case FieldKind.Object:
                 // Mirrors FieldKind.Formatted below: when the nested type is a value type, a
@@ -2722,8 +2623,7 @@ public sealed partial class AkkaSerializerGenerator
                 w.Local(target).Line(" = reader.ReadString();");
                 break;
             case FieldKind.ByteArray:
-                w.Raw("var ").Local(target.WithSuffix("Bytes")).Line(" = reader.ReadBytes();");
-                w.Local(target).Raw(" = ").Local(target.WithSuffix("Bytes")).Line("?.ToArray();");
+                w.Local(target).Line(" = reader.TryReadNil() ? null : reader.ReadBinary();");
                 break;
             case FieldKind.Int32:
                 w.Local(target).Line(" = reader.ReadInt32();");
@@ -2780,19 +2680,19 @@ public sealed partial class AkkaSerializerGenerator
                 w.Local(target).Line(" = ReadActorRef(ref reader);");
                 break;
             case FieldKind.EnvelopePayload:
-                w.Local(target).Raw(" = ReadEnvelopePayload<").Type(TypeName.Global(field.TypeFullName)).Line(">(ref reader);");
+                w.Local(target).Raw(" = ReadEnvelopePayload<").Type(TypeName.Global(field.TypeFullName)).Line(">(ref reader, in __source);");
                 break;
             case FieldKind.Enum:
                 w.Local(target).Raw(" = (").Type(TypeName.Global(field.Mapping.TypeFullName)).Line(")reader.ReadInt32();");
                 break;
             case FieldKind.Object:
-                w.Local(target).Raw(" = Read").Identifier(GetObjectMethodName(field.Mapping)).Raw("(ref reader)").Raw(field.Mapping.NeedsNullabilityBridge ? "!" : "").Line(";");
+                w.Local(target).Raw(" = Read").Identifier(GetObjectMethodName(field.Mapping)).Raw("(ref reader, in __source)").Raw(field.Mapping.NeedsNullabilityBridge ? "!" : "").Line(";");
                 break;
             case FieldKind.Formatted:
-                w.Local(target).Raw(" = ").Identifier(GetFormatterFieldName(field.Formatter!)).Line(".Read(ref reader);");
+                w.Local(target).Raw(" = ReadFormatted(ref reader, in __source, ").Identifier(GetFormatterFieldName(field.Formatter!)).Line(");");
                 break;
             case FieldKind.Union:
-                w.Local(target).Raw(" = Read").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(ref reader)").Raw(field.Mapping.NeedsNullabilityBridge ? "!" : "").Line(";");
+                w.Local(target).Raw(" = Read").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(ref reader, in __source)").Raw(field.Mapping.NeedsNullabilityBridge ? "!" : "").Line(";");
                 break;
         }
     }
@@ -3191,12 +3091,22 @@ public sealed partial class AkkaSerializerGenerator
         EmitScalarWrite(w, mapping, value);
     }
 
+    private static void EmitWriteNullableBinary(CodeWriter w, ValueExpr value)
+    {
+        // Converting a null array to ReadOnlySpan<byte> would encode it as an empty binary value.
+        w.Raw("if (").Value(value).Line(" is null)");
+        using (w.Indented())
+            w.Line("writer.WriteNil();");
+        w.Line("else");
+        using (w.Indented())
+            w.Raw("writer.WriteBinary(").Value(value).Line(");");
+    }
+
     private static void EmitScalarWrite(CodeWriter w, TypeMapping mapping, ValueExpr value)
     {
         switch (mapping.Kind)
         {
             case FieldKind.String:
-            case FieldKind.ByteArray:
             case FieldKind.Int32:
             case FieldKind.Int64:
             case FieldKind.Boolean:
@@ -3208,13 +3118,16 @@ public sealed partial class AkkaSerializerGenerator
             case FieldKind.UInt16:
             case FieldKind.UInt32:
             case FieldKind.UInt64:
-                w.Raw("writer.Write(").Value(value).Line(");");
+                w.Raw("writer.Write").Raw(mapping.Kind.ToString()).Raw("(").Value(value).Line(");");
+                break;
+            case FieldKind.ByteArray:
+                EmitWriteNullableBinary(w, value);
                 break;
             case FieldKind.Char:
-                w.Raw("writer.Write((ushort)").Value(value).Line(");");
+                w.Raw("writer.WriteUInt16((ushort)").Value(value).Line(");");
                 break;
             case FieldKind.TimeSpan:
-                w.Raw("writer.Write(").Value(value).Line(".Ticks);");
+                w.Raw("writer.WriteInt64(").Value(value).Line(".Ticks);");
                 break;
             case FieldKind.Decimal:
                 w.Raw("WriteDecimal(ref writer, ").Value(value).Line(");");
@@ -3232,7 +3145,7 @@ public sealed partial class AkkaSerializerGenerator
                 w.Raw("WriteActorRef(ref writer, ").Value(value).Line(");");
                 break;
             case FieldKind.Enum:
-                w.Raw("writer.Write((int)").Value(value).Line(");");
+                w.Raw("writer.WriteInt32((int)").Value(value).Line(");");
                 break;
         }
     }
@@ -3470,7 +3383,7 @@ public sealed partial class AkkaSerializerGenerator
             var bridge = mapping.EmbeddedSchema != null && mapping.NeedsNullabilityBridge ? "!" : "";
             if (mapping.IsValueType && !mapping.IsNullable)
             {
-                w.Local(resultVar).Raw(" = Read").Identifier(GetObjectMethodName(mapping)).Raw("(ref reader)").Raw(bridge).Line(";");
+                w.Local(resultVar).Raw(" = Read").Identifier(GetObjectMethodName(mapping)).Raw("(ref reader, in __source)").Raw(bridge).Line(";");
                 return;
             }
 
@@ -3479,7 +3392,7 @@ public sealed partial class AkkaSerializerGenerator
                 w.Local(resultVar).Line(" = null;");
             w.Line("else");
             using (w.Indented())
-                w.Local(resultVar).Raw(" = Read").Identifier(GetObjectMethodName(mapping)).Raw("(ref reader)").Raw(bridge).Line(";");
+                w.Local(resultVar).Raw(" = Read").Identifier(GetObjectMethodName(mapping)).Raw("(ref reader, in __source)").Raw(bridge).Line(";");
             return;
         }
 
@@ -3488,7 +3401,7 @@ public sealed partial class AkkaSerializerGenerator
             var helperName = unionHelpers[BuildUnionSignature(mapping)];
             if (mapping.IsCSharpUnion && !mapping.IsNullable)
             {
-                w.Local(resultVar).Raw(" = Read").Identifier(helperName).Line("(ref reader);");
+                w.Local(resultVar).Raw(" = Read").Identifier(helperName).Line("(ref reader, in __source);");
                 return;
             }
 
@@ -3497,7 +3410,7 @@ public sealed partial class AkkaSerializerGenerator
                 w.Local(resultVar).Line(" = null;");
             w.Line("else");
             using (w.Indented())
-                w.Local(resultVar).Raw(" = Read").Identifier(helperName).Line("(ref reader);");
+                w.Local(resultVar).Raw(" = Read").Identifier(helperName).Line("(ref reader, in __source);");
             return;
         }
 
@@ -3510,7 +3423,7 @@ public sealed partial class AkkaSerializerGenerator
                 w.Local(resultVar).Line(" = null;");
             w.Line("else");
             using (w.Indented())
-                w.Local(resultVar).Raw(" = ReadEnvelopePayload<").Type(TypeName.Global(mapping.DeclaredTypeName)).Line(">(ref reader);");
+                w.Local(resultVar).Raw(" = ReadEnvelopePayload<").Type(TypeName.Global(mapping.DeclaredTypeName)).Line(">(ref reader, in __source);");
             return;
         }
 
@@ -3520,7 +3433,7 @@ public sealed partial class AkkaSerializerGenerator
         {
             if (mapping.IsValueType && !mapping.IsNullable)
             {
-                w.Local(resultVar).Raw(" = ").Identifier(GetFormatterFieldName(mapping.Formatter!)).Line(".Read(ref reader);");
+                w.Local(resultVar).Raw(" = ReadFormatted(ref reader, in __source, ").Identifier(GetFormatterFieldName(mapping.Formatter!)).Line(");");
                 return;
             }
 
@@ -3529,7 +3442,7 @@ public sealed partial class AkkaSerializerGenerator
                 w.Local(resultVar).Line(" = null;");
             w.Line("else");
             using (w.Indented())
-                w.Local(resultVar).Raw(" = ").Identifier(GetFormatterFieldName(mapping.Formatter!)).Line(".Read(ref reader);");
+                w.Local(resultVar).Raw(" = ReadFormatted(ref reader, in __source, ").Identifier(GetFormatterFieldName(mapping.Formatter!)).Line(");");
             return;
         }
 
@@ -3562,7 +3475,7 @@ public sealed partial class AkkaSerializerGenerator
                 w.Raw("reader.ReadString()");
                 break;
             case FieldKind.ByteArray:
-                w.Raw("reader.ReadBytes()?.ToArray()");
+                w.Raw("reader.TryReadNil() ? null : reader.ReadBinary()");
                 break;
             case FieldKind.Int32:
                 w.Raw("reader.ReadInt32()");

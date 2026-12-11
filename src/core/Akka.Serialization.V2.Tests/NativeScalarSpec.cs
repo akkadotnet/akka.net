@@ -316,16 +316,16 @@ public sealed class NativeScalarSpec : IAsyncLifetime
         switch (value)
         {
             case long signed:
-                writer.Write(signed);
+                writer.WriteInt64(signed);
                 break;
             case ulong unsigned:
-                writer.Write(unsigned);
+                writer.WriteUInt64(unsigned);
                 break;
             case double floating:
-                writer.Write(floating);
+                writer.WriteDouble(floating);
                 break;
             default:
-                writer.Write((string)value);
+                writer.WriteString((string)value);
                 break;
         }
     }
@@ -336,41 +336,48 @@ public sealed class NativeScalarSpec : IAsyncLifetime
     {
         var spec = Specs.Single(candidate => candidate.TypeName == typeName);
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
-        string manifest;
-        writer.WriteMapHeader(1);
-        switch (position)
+        var writer = new MessagePackWriter();
+        try
         {
-            case "field":
-                manifest = spec.FieldManifest;
-                writer.Write(1);
-                WriteWire(ref writer, wireValue);
-                break;
-            case "nullable":
-                manifest = "nullable-scalars-v1";
-                writer.Write(spec.NullableIndex);
-                WriteWire(ref writer, wireValue);
-                break;
-            case "element":
-                manifest = "scalar-collections-v1";
-                writer.Write(spec.ElementIndex);
-                writer.WriteArrayHeader(1);
-                WriteWire(ref writer, wireValue);
-                break;
-            default:
-                manifest = "scalar-collections-v1";
-                writer.Write(spec.MapValueIndex);
-                writer.WriteMapHeader(1);
-                WriteWire(ref writer, spec.MapKey!);
-                WriteWire(ref writer, wireValue);
-                break;
+            string manifest;
+            writer.WriteMapHeader(1);
+            switch (position)
+            {
+                case "field":
+                    manifest = spec.FieldManifest;
+                    writer.WriteInt32(1);
+                    WriteWire(ref writer, wireValue);
+                    break;
+                case "nullable":
+                    manifest = "nullable-scalars-v1";
+                    writer.WriteInt32(spec.NullableIndex);
+                    WriteWire(ref writer, wireValue);
+                    break;
+                case "element":
+                    manifest = "scalar-collections-v1";
+                    writer.WriteInt32(spec.ElementIndex);
+                    writer.WriteArrayHeader(1);
+                    WriteWire(ref writer, wireValue);
+                    break;
+                default:
+                    manifest = "scalar-collections-v1";
+                    writer.WriteInt32(spec.MapValueIndex);
+                    writer.WriteMapHeader(1);
+                    WriteWire(ref writer, spec.MapKey!);
+                    WriteWire(ref writer, wireValue);
+                    break;
+            }
+
+            writer.WriteTo(buffer);
+
+            Action read = () => _serializer.FromBinary(buffer.WrittenMemory.ToArray(), manifest);
+
+            read.Should().Throw<MessagePackSerializationException>($"{typeName} at {position}").WithMessage($"*[{typeName}]*");
         }
-
-        writer.Flush();
-
-        Action read = () => _serializer.FromBinary(buffer.WrittenMemory.ToArray(), manifest);
-
-        read.Should().Throw<MessagePackSerializationException>($"{typeName} at {position}").WithMessage($"*[{typeName}]*");
+        finally
+        {
+            writer.Dispose();
+        }
     }
 
     [Theory(DisplayName = "Should_ReadTheValue_When_WireIntegerWasWrittenWithAWiderOrNarrowerWidth")]
@@ -383,11 +390,11 @@ public sealed class NativeScalarSpec : IAsyncLifetime
         // A peer may legally write the same integer with any width (for example a fixed int64): reading
         // is by value, not by encoding.
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(1);
-        writer.Write(1);
-        writer.WriteInt64((long)value);
-        writer.Flush();
+        writer.WriteInt32(1);
+        writer.WriteForcedInt64((long)value);
+        writer.WriteTo(buffer);
 
         var recovered = (ScalarOnlyInt16)_serializer.FromBinary(buffer.WrittenMemory.ToArray(), "int16-v1");
 
@@ -398,11 +405,11 @@ public sealed class NativeScalarSpec : IAsyncLifetime
     public void Should_ReadFloat32_When_WireHoldsAFloat64ThatFits()
     {
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(1);
-        writer.Write(1);
-        writer.Write(1.5d);
-        writer.Flush();
+        writer.WriteInt32(1);
+        writer.WriteDouble(1.5d);
+        writer.WriteTo(buffer);
 
         var recovered = (ScalarOnlySingle)_serializer.FromBinary(buffer.WrittenMemory.ToArray(), "single-v1");
 

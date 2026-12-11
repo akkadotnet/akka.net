@@ -47,50 +47,64 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         var timestamp = new DateTime(2026, 6, 3, 4, 45, 0, DateTimeKind.Utc);
         var timestampOffset = new DateTimeOffset(2026, 6, 3, 4, 45, 0, TimeSpan.FromHours(2));
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        var writer = new MessagePackWriter();
+        try
+        {
 
-        writer.WriteMapHeader(9);
-        writer.Write(1);
-        writer.Write("alpha");
-        writer.Write(2);
-        writer.Write(42);
-        writer.Write(3);
-        writer.Write(9000000000L);
-        writer.Write(4);
-        writer.Write(true);
-        writer.Write(5);
-        writer.Write(12.5d);
-        writer.Write(6);
-        WriteDecimal(ref writer, 123.456m);
-        writer.Write(7);
-        WriteGuid(ref writer, id);
-        writer.Write(8);
-        WriteDateTime(ref writer, timestamp);
-        writer.Write(9);
-        WriteDateTimeOffset(ref writer, timestampOffset);
-        writer.Flush();
+            writer.WriteMapHeader(9);
+            writer.WriteInt32(1);
+            writer.WriteString("alpha");
+            writer.WriteInt32(2);
+            writer.WriteInt32(42);
+            writer.WriteInt32(3);
+            writer.WriteInt64(9000000000L);
+            writer.WriteInt32(4);
+            writer.WriteBoolean(true);
+            writer.WriteInt32(5);
+            writer.WriteDouble(12.5d);
+            writer.WriteInt32(6);
+            WriteDecimal(ref writer, 123.456m);
+            writer.WriteInt32(7);
+            WriteGuid(ref writer, id);
+            writer.WriteInt32(8);
+            WriteDateTime(ref writer, timestamp);
+            writer.WriteInt32(9);
+            WriteDateTimeOffset(ref writer, timestampOffset);
+            writer.WriteTo(buffer);
 
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(buffer.WrittenMemory));
-        reader.ReadMapHeader().Should().Be(9);
-        reader.ReadInt32().Should().Be(1);
-        reader.ReadString().Should().Be("alpha");
-        reader.ReadInt32().Should().Be(2);
-        reader.ReadInt32().Should().Be(42);
-        reader.ReadInt32().Should().Be(3);
-        reader.ReadInt64().Should().Be(9000000000L);
-        reader.ReadInt32().Should().Be(4);
-        reader.ReadBoolean().Should().BeTrue();
-        reader.ReadInt32().Should().Be(5);
-        reader.ReadDouble().Should().Be(12.5d);
-        reader.ReadInt32().Should().Be(6);
-        ReadDecimal(ref reader).Should().Be(123.456m);
-        reader.ReadInt32().Should().Be(7);
-        ReadGuid(ref reader).Should().Be(id);
-        reader.ReadInt32().Should().Be(8);
-        ReadDateTime(ref reader).Should().Be(timestamp);
-        reader.ReadInt32().Should().Be(9);
-        ReadDateTimeOffset(ref reader).Should().Be(timestampOffset);
-        reader.Consumed.Should().Be(buffer.WrittenCount);
+            var reader = new MessagePackReader(new ReadOnlySequence<byte>(buffer.WrittenMemory));
+            try
+            {
+                reader.ReadMapHeader().Should().Be(9);
+                reader.ReadInt32().Should().Be(1);
+                reader.ReadString().Should().Be("alpha");
+                reader.ReadInt32().Should().Be(2);
+                reader.ReadInt32().Should().Be(42);
+                reader.ReadInt32().Should().Be(3);
+                reader.ReadInt64().Should().Be(9000000000L);
+                reader.ReadInt32().Should().Be(4);
+                reader.ReadBoolean().Should().BeTrue();
+                reader.ReadInt32().Should().Be(5);
+                reader.ReadDouble().Should().Be(12.5d);
+                reader.ReadInt32().Should().Be(6);
+                ReadDecimal(ref reader).Should().Be(123.456m);
+                reader.ReadInt32().Should().Be(7);
+                ReadGuid(ref reader).Should().Be(id);
+                reader.ReadInt32().Should().Be(8);
+                ReadDateTime(ref reader).Should().Be(timestamp);
+                reader.ReadInt32().Should().Be(9);
+                ReadDateTimeOffset(ref reader).Should().Be(timestampOffset);
+                reader.BytesConsumed.Should().Be(buffer.WrittenCount);
+            }
+            finally
+            {
+                reader.Dispose();
+            }
+        }
+        finally
+        {
+            writer.Dispose();
+        }
     }
 
     [Fact(DisplayName = "Generated serializer should round-trip supported built-in field types")]
@@ -117,7 +131,7 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
     {
         var message = new SparseFieldMessage(17, "alpha");
         var bytes = _serializer.ToBinary(message);
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
+        using var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
 
         reader.ReadMapHeader().Should().Be(2);
         reader.ReadInt32().Should().Be(2);
@@ -137,15 +151,15 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
     public void Generated_serializer_should_skip_unknown_field_ids()
     {
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(3);
-        writer.Write(99);
-        writer.Write("ignored");
-        writer.Write(1);
-        writer.Write("order-1");
-        writer.Write(2);
-        writer.Write(42);
-        writer.Flush();
+        writer.WriteInt32(99);
+        writer.WriteString("ignored");
+        writer.WriteInt32(1);
+        writer.WriteString("order-1");
+        writer.WriteInt32(2);
+        writer.WriteInt32(42);
+        writer.WriteTo(buffer);
 
         var deserialized = _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), RequiredMessage.ManifestName);
 
@@ -156,21 +170,21 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
     public void Generated_serializer_should_skip_unknown_nested_field_values()
     {
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(3);
-        writer.Write(99);
+        writer.WriteInt32(99);
         writer.WriteMapHeader(2);
-        writer.Write(1);
-        writer.Write("ignored");
-        writer.Write(2);
+        writer.WriteInt32(1);
+        writer.WriteString("ignored");
+        writer.WriteInt32(2);
         writer.WriteArrayHeader(2);
-        writer.Write("also-ignored");
-        writer.Write(17);
-        writer.Write(1);
-        writer.Write("order-1");
-        writer.Write(2);
-        writer.Write(42);
-        writer.Flush();
+        writer.WriteString("also-ignored");
+        writer.WriteInt32(17);
+        writer.WriteInt32(1);
+        writer.WriteString("order-1");
+        writer.WriteInt32(2);
+        writer.WriteInt32(42);
+        writer.WriteTo(buffer);
 
         var deserialized = _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), RequiredMessage.ManifestName);
 
@@ -199,7 +213,7 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
     {
         var message = new OptionalMessage("optional-1", null, null, null, null, null, null);
         var bytes = _serializer.ToBinary(message);
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
+        using var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
 
         reader.ReadMapHeader().Should().Be(7);
         reader.ReadInt32().Should().Be(1);
@@ -210,18 +224,18 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
             reader.TryReadNil().Should().BeTrue();
         }
 
-        reader.Consumed.Should().Be(bytes.Length);
+        reader.BytesConsumed.Should().Be(bytes.Length);
     }
 
     [Fact(DisplayName = "Generated serializer should allow missing nullable fields")]
     public void Generated_serializer_should_allow_missing_nullable_fields()
     {
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(1);
-        writer.Write(1);
-        writer.Write("optional-1");
-        writer.Flush();
+        writer.WriteInt32(1);
+        writer.WriteString("optional-1");
+        writer.WriteTo(buffer);
 
         var deserialized = _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), OptionalMessage.ManifestName);
 
@@ -239,11 +253,11 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
     public void Generated_serializer_should_reject_missing_non_nullable_required_fields()
     {
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(1);
-        writer.Write(2);
-        writer.Write(42);
-        writer.Flush();
+        writer.WriteInt32(2);
+        writer.WriteInt32(42);
+        writer.WriteTo(buffer);
 
         Action deserialize = () => _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), RequiredMessage.ManifestName);
 
@@ -269,8 +283,8 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         var bytes = WriteMap((ref MessagePackWriter w) =>
         {
             w.WriteMapHeader(1);
-            w.Write(1);
-            w.Write("order-1");
+            w.WriteInt32(1);
+            w.WriteString("order-1");
         });
 
         var deserialized = _serializer.Deserialize(new ReadOnlySequence<byte>(bytes), DefaultedMessage.ManifestName)
@@ -298,11 +312,11 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         var present = WriteMap((ref MessagePackWriter w) =>
         {
             w.WriteMapHeader(3);
-            w.Write(1);
-            w.Write("order-2");
-            w.Write(2);
-            w.Write(9);
-            w.Write(10);
+            w.WriteInt32(1);
+            w.WriteString("order-2");
+            w.WriteInt32(2);
+            w.WriteInt32(9);
+            w.WriteInt32(10);
             w.WriteNil();
         });
         var overridden = (DefaultedMessage)_serializer.Deserialize(new ReadOnlySequence<byte>(present), DefaultedMessage.ManifestName);
@@ -312,9 +326,9 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         var nilLabel = WriteMap((ref MessagePackWriter w) =>
         {
             w.WriteMapHeader(2);
-            w.Write(1);
-            w.Write("order-3");
-            w.Write(16);
+            w.WriteInt32(1);
+            w.WriteString("order-3");
+            w.WriteInt32(16);
             w.WriteNil();
         });
         var nilLabelMessage = (DefaultedMessage)_serializer.Deserialize(new ReadOnlySequence<byte>(nilLabel), DefaultedMessage.ManifestName);
@@ -324,8 +338,8 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         var noName = WriteMap((ref MessagePackWriter w) =>
         {
             w.WriteMapHeader(1);
-            w.Write(2);
-            w.Write(5);
+            w.WriteInt32(2);
+            w.WriteInt32(5);
         });
         Action missingName = () => _serializer.Deserialize(new ReadOnlySequence<byte>(noName), DefaultedMessage.ManifestName);
         missingName.Should().Throw<SerializationException>().WithMessage("*Missing required field [Name] with index [1]*");
@@ -666,7 +680,7 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
     {
         var message = new ShipmentMessage("order-1", new ShippingAddress("1 Main St", "Seattle"));
         var bytes = _serializer.ToBinary(message);
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
+        using var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
 
         reader.ReadMapHeader().Should().Be(2);
         reader.ReadInt32().Should().Be(1);
@@ -677,7 +691,7 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         reader.ReadString().Should().Be("1 Main St");
         reader.ReadInt32().Should().Be(2);
         reader.ReadString().Should().Be("Seattle");
-        reader.Consumed.Should().Be(bytes.Length);
+        reader.BytesConsumed.Should().Be(bytes.Length);
     }
 
     [Fact(DisplayName = "Generated serializer should round-trip multi-level nested value objects")]
@@ -703,7 +717,7 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
                     "Seattle",
                     new CountryInfo("US"))));
         var bytes = _serializer.ToBinary(message);
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
+        using var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
 
         reader.ReadMapHeader().Should().Be(2);
         reader.ReadInt32().Should().Be(1);
@@ -718,7 +732,7 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         reader.ReadMapHeader().Should().Be(1);
         reader.ReadInt32().Should().Be(1);
         reader.ReadString().Should().Be("US");
-        reader.Consumed.Should().Be(bytes.Length);
+        reader.BytesConsumed.Should().Be(bytes.Length);
     }
 
     [Fact(DisplayName = "Generated serializer should not swap same-typed fields whose [AkkaField] index order differs from constructor parameter order")]
@@ -829,33 +843,31 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
 
     private static byte[] Map(params (int Key, object? Value)[] entries)
     {
-        var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(entries.Length);
         foreach (var (key, value) in entries)
         {
-            writer.Write(key);
+            writer.WriteInt32(key);
             switch (value)
             {
                 case null:
                     writer.WriteNil();
                     break;
                 case string text:
-                    writer.Write(text);
+                    writer.WriteString(text);
                     break;
                 default:
-                    writer.Write((int)value);
+                    writer.WriteInt32((int)value);
                     break;
             }
         }
 
-        writer.Flush();
-        return buffer.WrittenSpan.ToArray();
+        return writer.ToArray();
     }
 
     private static int[] MapKeys(byte[] bytes)
     {
-        var reader = new MessagePackReader(bytes);
+        using var reader = new MessagePackReader((ReadOnlyMemory<byte>)bytes);
         var keys = new int[reader.ReadMapHeader()];
         for (var i = 0; i < keys.Length; i++)
         {
@@ -880,8 +892,8 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
     private static void WriteDateTime(ref MessagePackWriter writer, DateTime value)
     {
         writer.WriteArrayHeader(2);
-        writer.Write(value.Ticks);
-        writer.Write((int)value.Kind);
+        writer.WriteInt64(value.Ticks);
+        writer.WriteInt32((int)value.Kind);
     }
 
     private static DateTimeOffset ReadDateTimeOffset(ref MessagePackReader reader)
@@ -897,8 +909,8 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
     private static void WriteDateTimeOffset(ref MessagePackWriter writer, DateTimeOffset value)
     {
         writer.WriteArrayHeader(2);
-        writer.Write(value.Ticks);
-        writer.Write((int)value.Offset.TotalMinutes);
+        writer.WriteInt64(value.Ticks);
+        writer.WriteInt32((int)value.Offset.TotalMinutes);
     }
 
     private static decimal ReadDecimal(ref MessagePackReader reader)
@@ -918,39 +930,44 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         Span<int> bits = stackalloc int[4];
         decimal.GetBits(value, bits);
         writer.WriteArrayHeader(4);
-        writer.Write(bits[0]);
-        writer.Write(bits[1]);
-        writer.Write(bits[2]);
-        writer.Write(bits[3]);
+        writer.WriteInt32(bits[0]);
+        writer.WriteInt32(bits[1]);
+        writer.WriteInt32(bits[2]);
+        writer.WriteInt32(bits[3]);
     }
 
     private static Guid ReadGuid(ref MessagePackReader reader)
     {
-        var bytes = reader.ReadBytes();
+        var bytes = reader.TryReadNil() ? null : reader.ReadBinary();
         bytes.Should().NotBeNull();
-        bytes!.Value.Length.Should().Be(16);
+        bytes!.Length.Should().Be(16);
 
         Span<byte> span = stackalloc byte[16];
-        bytes.Value.CopyTo(span);
+        bytes.AsSpan().CopyTo(span);
         return new Guid(span);
     }
 
     private static void WriteGuid(ref MessagePackWriter writer, Guid value)
     {
-        writer.WriteBinHeader(16);
-        value.TryWriteBytes(writer.GetSpan(16));
-        writer.Advance(16);
+        Span<byte> span = stackalloc byte[16];
+        value.TryWriteBytes(span);
+        writer.WriteBinary(span);
     }
 
     private delegate void MapWriter(ref MessagePackWriter writer);
 
     private static byte[] WriteMap(MapWriter write)
     {
-        var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
-        write(ref writer);
-        writer.Flush();
-        return buffer.WrittenSpan.ToArray();
+        var writer = new MessagePackWriter();
+        try
+        {
+            write(ref writer);
+            return writer.ToArray();
+        }
+        finally
+        {
+            writer.Dispose();
+        }
     }
 
     private TMessage RoundTrip<TMessage>(TMessage message)
@@ -983,7 +1000,7 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
 
     private static void AssertOpaqueEnvelopeBytes(byte[] envelopeBytes, byte[] expectedInnerBytes)
     {
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(envelopeBytes));
+        using var reader = new MessagePackReader(new ReadOnlySequence<byte>(envelopeBytes));
         reader.ReadMapHeader().Should().Be(2);
         reader.ReadInt32().Should().Be(1);
         reader.ReadString().Should().Be("envelope-1");
@@ -994,10 +1011,10 @@ public sealed class GeneratedMessagePackSerializerSpec : IAsyncLifetime
         reader.ReadInt32().Should().Be(2);
         reader.ReadString().Should().Be(CustomProtobufPayloadSerializer.ManifestName);
         reader.ReadInt32().Should().Be(3);
-        var writtenInnerBytes = reader.ReadBytes();
+        var writtenInnerBytes = reader.TryReadNil() ? null : reader.ReadBinary();
         writtenInnerBytes.Should().NotBeNull();
-        writtenInnerBytes!.Value.ToArray().Should().Equal(expectedInnerBytes);
-        reader.Consumed.Should().Be(envelopeBytes.Length);
+        writtenInnerBytes!.Should().Equal(expectedInnerBytes);
+        reader.BytesConsumed.Should().Be(envelopeBytes.Length);
     }
 }
 

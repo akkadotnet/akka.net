@@ -714,7 +714,7 @@ namespace RemotePingPong
                 Description = "Real-payload serializer arm: \"v2\" (Akka.Serialization.V2 source-generated " +
                               "MessagePack), \"protobuf\" (hand-written Google.Protobuf, string manifest), or " +
                               "\"msgpack\" (hand-written SerializerWithStringManifest over an attribute-based " +
-                              "[MessagePackObject]/[Key(n)] POCO, MessagePack's Standard resolver, no compression). " +
+                              "[MessagePackObject]/[Key(n)] POCO, MessagePack's default resolver, no compression). " +
                               "Required for real and sharding payloads. Sharding supports v2 and protobuf."
             };
             serializerOption.Validators.Add(result =>

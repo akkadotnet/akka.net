@@ -143,24 +143,31 @@ public sealed class ClusterShardingMessagePackSerializerSpec : V2PortSpec
 
         // Mixed-length IDs exercise the scoped map's ordinal shard ID order.
         var singleRegion = new ClusterShardingStats(ImmutableDictionary<Address, ShardRegionStats>.Empty.Add(ShardingWireCases.Owner, first));
-        var reader = new MessagePackReader(serializer.ToBinary(singleRegion));
-        reader.ReadMapHeader().Should().Be(1);
-        reader.ReadInt32().Should().Be(1);
-        var scope = ScopedAddress.ReadMapHeader(ref reader, out var count);
-        count.Should().Be(1);
-        scope.ReadAddress(ref reader).Should().Be(ShardingWireCases.Owner);
-        reader.ReadMapHeader().Should().Be(2);
-        reader.ReadInt32().Should().Be(1);
-        reader.ReadMapHeader().Should().Be(2);
-        reader.ReadString().Should().Be("s1-long");
-        reader.ReadInt32().Should().Be(0);
-        reader.ReadString().Should().Be("s2");
-        reader.ReadInt32().Should().Be(int.MaxValue);
-        reader.ReadInt32().Should().Be(2);
-        reader.ReadArrayHeader().Should().Be(2);
-        reader.ReadString().Should().Be("f1-long");
-        reader.ReadString().Should().Be("f2");
-        reader.End.Should().BeTrue();
+        var reader = new MessagePackReader((ReadOnlyMemory<byte>)serializer.ToBinary(singleRegion));
+        try
+        {
+            reader.ReadMapHeader().Should().Be(1);
+            reader.ReadInt32().Should().Be(1);
+            var scope = ScopedAddress.ReadMapHeader(ref reader, out var count);
+            count.Should().Be(1);
+            scope.ReadAddress(ref reader).Should().Be(ShardingWireCases.Owner);
+            reader.ReadMapHeader().Should().Be(2);
+            reader.ReadInt32().Should().Be(1);
+            reader.ReadMapHeader().Should().Be(2);
+            reader.ReadString().Should().Be("s1-long");
+            reader.ReadInt32().Should().Be(0);
+            reader.ReadString().Should().Be("s2");
+            reader.ReadInt32().Should().Be(int.MaxValue);
+            reader.ReadInt32().Should().Be(2);
+            reader.ReadArrayHeader().Should().Be(2);
+            reader.ReadString().Should().Be("f1-long");
+            reader.ReadString().Should().Be("f2");
+            reader.End.Should().BeTrue();
+        }
+        finally
+        {
+            reader.Dispose();
+        }
     }
 
     [Fact(DisplayName = "Should_UseAmbientTransportAddress_When_ActorReferencesAreSerialized")]

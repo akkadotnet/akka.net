@@ -50,8 +50,8 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
             public void Write(ref MessagePackWriter writer, Money value)
             {
                 writer.WriteArrayHeader(2);
-                writer.Write(value.Currency);
-                writer.Write(value.Cents);
+                writer.WriteString(value.Currency);
+                writer.WriteInt64(value.Cents);
             }
 
             public Money Read(ref MessagePackReader reader)
@@ -141,7 +141,7 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
 
             public sealed class TargetFormatter : IAkkaMessagePackFormatter<Target>
             {
-                public void Write(ref MessagePackWriter writer, Target value) => writer.Write(1);
+                public void Write(ref MessagePackWriter writer, Target value) => writer.WriteInt32(1);
 
                 public Target Read(ref MessagePackReader reader)
                 {
@@ -242,16 +242,23 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
     {
         var money = new RuntimeMoney("EUR", 1250);
         var expected = new ArrayBufferWriter<byte>();
-        var expectedWriter = new MessagePackWriter(expected);
-        new RuntimeMoneyFormatter().Write(ref expectedWriter, money);
-        expectedWriter.Flush();
+        var expectedWriter = new MessagePackWriter();
+        try
+        {
+            new RuntimeMoneyFormatter().Write(ref expectedWriter, money);
+            expectedWriter.WriteTo(expected);
 
-        var buffer = new ArrayBufferWriter<byte>();
-        var written = _serializer.Serialize(money, buffer);
+            var buffer = new ArrayBufferWriter<byte>();
+            var written = _serializer.Serialize(money, buffer);
 
-        written.Should().Be(buffer.WrittenCount);
-        buffer.WrittenSpan.ToArray().Should().Equal(expected.WrittenSpan.ToArray(), "no map header wraps a formatter-backed message");
-        _serializer.SizeHint(money).Should().Be(buffer.WrittenCount);
+            written.Should().Be(buffer.WrittenCount);
+            buffer.WrittenSpan.ToArray().Should().Equal(expected.WrittenSpan.ToArray(), "no map header wraps a formatter-backed message");
+            _serializer.SizeHint(money).Should().Be(buffer.WrittenCount);
+        }
+        finally
+        {
+            expectedWriter.Dispose();
+        }
     }
 
     [Fact(DisplayName = "Should_RoundTrip_When_DeserializingWithStringAndUtf8Manifest")]
@@ -282,8 +289,8 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
 
         var bytes = _serializer.ToBinary(stamp);
 
-        // The serializer also holds a real fieldless message, so the fast path is live next to the
-        // formatter-backed type that writes the same byte.
+        // Both a fieldless message and the formatter-backed type write an empty map.
+        // Their manifests distinguish them when reading.
         _serializer.FromBinary(new byte[] { 0x80 }, "runtime-heartbeat").Should().Be(new RuntimeHeartbeat());
         bytes.Should().Equal(new byte[] { 0x80 });
         _serializer.Deserialize(new ReadOnlySequence<byte>(bytes), "runtime-stamp").Should().Be(new RuntimeStamp("from-formatter"));
@@ -313,8 +320,8 @@ public sealed class RuntimeMoneyFormatter : IAkkaMessagePackFormatter<RuntimeMon
     public void Write(ref MessagePackWriter writer, RuntimeMoney value)
     {
         writer.WriteArrayHeader(2);
-        writer.Write(value.Currency);
-        writer.Write(value.Cents);
+        writer.WriteString(value.Currency);
+        writer.WriteInt64(value.Cents);
     }
 
     public RuntimeMoney Read(ref MessagePackReader reader)

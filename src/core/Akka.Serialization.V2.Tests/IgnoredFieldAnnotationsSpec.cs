@@ -131,7 +131,7 @@ public sealed class IgnoredFieldAnnotationsSpec
             public sealed record Message([property: AkkaField(0)] Payload Value) : IProtocol;
             public sealed class PayloadFormatter : IAkkaMessagePackFormatter<Payload>
             {
-                public void Write(ref MessagePackWriter writer, Payload value) => writer.Write(value.Value);
+                public void Write(ref MessagePackWriter writer, Payload value) => writer.WriteInt32(value.Value);
                 public Payload Read(ref MessagePackReader reader) => new(reader.ReadInt32());
                 public int SizeOf(Payload value) => 5;
             }

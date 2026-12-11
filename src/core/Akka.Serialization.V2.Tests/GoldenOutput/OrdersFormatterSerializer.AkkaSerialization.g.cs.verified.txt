@@ -64,16 +64,19 @@ public sealed partial class OrdersFormatterSerializer
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        if (obj is global::FormatterBackedSample.Ping)
+        writer.GetSpan(1);
+        var messagePackWriter = new global::MessagePack.MessagePackWriter();
+        try
         {
-            return AkkaGeneratedWriteEmptyMap(writer);
+            SerializeMessagePack(obj, ref messagePackWriter);
+            var written = checked((int)messagePackWriter.BytesWritten);
+            messagePackWriter.WriteTo(writer);
+            return written;
         }
-
-        var countingWriter = new AkkaGeneratedCountingBufferWriter(writer);
-        var messagePackWriter = new global::MessagePack.MessagePackWriter(countingWriter);
-        SerializeMessagePack(obj, ref messagePackWriter);
-        messagePackWriter.Flush();
-        return checked((int)countingWriter.BytesWritten);
+        finally
+        {
+            messagePackWriter.Dispose();
+        }
     }
 
     protected override bool WritesInlinePayload => true;
@@ -122,18 +125,25 @@ public sealed partial class OrdersFormatterSerializer
                 throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].");
         }
         var reader = new global::MessagePack.MessagePackReader(bytes);
-        switch (arm)
+        try
         {
-            case 0:
-                return ReadOrder_de12dc78c35d9409(ref reader);
-            case 1:
-                return ReadClash_3c2cca926a7ecc3e(ref reader);
-            case 2:
-                return ReadPing_257698afd827e71b(ref reader);
-            case 3:
-                return ReadMoney_0fbd9521fe820c27(ref reader);
-            default:
-                throw new global::System.InvalidOperationException();
+            switch (arm)
+            {
+                case 0:
+                    return ReadOrder_de12dc78c35d9409(ref reader, in bytes);
+                case 1:
+                    return ReadClash_3c2cca926a7ecc3e(ref reader, in bytes);
+                case 2:
+                    return ReadPing_257698afd827e71b(ref reader, in bytes);
+                case 3:
+                    return ReadMoney_0fbd9521fe820c27(ref reader, in bytes);
+                default:
+                    throw new global::System.InvalidOperationException();
+            }
+        }
+        finally
+        {
+            reader.Dispose();
         }
     }
 
@@ -179,23 +189,30 @@ public sealed partial class OrdersFormatterSerializer
             goto AkkaNoMatch;
             AkkaMatched:
             var reader = new global::MessagePack.MessagePackReader(bytes);
-            switch (arm)
+            try
             {
-                case 0:
-                    return ReadOrder_de12dc78c35d9409(ref reader);
-                case 1:
-                    return ReadClash_3c2cca926a7ecc3e(ref reader);
-                case 2:
-                    return ReadPing_257698afd827e71b(ref reader);
-                case 3:
-                    return ReadMoney_0fbd9521fe820c27(ref reader);
+                switch (arm)
+                {
+                    case 0:
+                        return ReadOrder_de12dc78c35d9409(ref reader, in bytes);
+                    case 1:
+                        return ReadClash_3c2cca926a7ecc3e(ref reader, in bytes);
+                    case 2:
+                        return ReadPing_257698afd827e71b(ref reader, in bytes);
+                    case 3:
+                        return ReadMoney_0fbd9521fe820c27(ref reader, in bytes);
+                }
+            }
+            finally
+            {
+                reader.Dispose();
             }
         }
         AkkaNoMatch:
         return base.Deserialize(bytes, manifest);
     }
 
-    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest, in ReadOnlySequence<byte> __source)
     {
         if (manifest.IsSingleSegment)
         {
@@ -204,23 +221,23 @@ public sealed partial class OrdersFormatterSerializer
             {
                 case 5:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "money"u8))
-                        return ReadMoney_0fbd9521fe820c27(ref reader);
+                        return ReadMoney_0fbd9521fe820c27(ref reader, in __source);
                     break;
                 case 7:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "ping-v1"u8))
-                        return ReadPing_257698afd827e71b(ref reader);
+                        return ReadPing_257698afd827e71b(ref reader, in __source);
                     break;
                 case 8:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "order-v1"u8))
-                        return ReadOrder_de12dc78c35d9409(ref reader);
+                        return ReadOrder_de12dc78c35d9409(ref reader, in __source);
                     break;
                 case 11:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "money-clash"u8))
-                        return ReadClash_3c2cca926a7ecc3e(ref reader);
+                        return ReadClash_3c2cca926a7ecc3e(ref reader, in __source);
                     break;
             }
         }
-        return base.DeserializeMessagePack(ref reader, manifest);
+        return DeserializeMessagePackValue(ref reader, manifest, in __source);
     }
 
     public override int SizeHint(object obj)
@@ -233,43 +250,6 @@ public sealed partial class OrdersFormatterSerializer
             global::FormatterBackedSample.Money message => SizeOfMoney_0fbd9521fe820c27(message),
             _ => global::Akka.Serialization.SerializerV2.UnknownSize
         };
-    }
-
-    private sealed class AkkaGeneratedCountingBufferWriter : global::System.Buffers.IBufferWriter<byte>
-    {
-        private readonly global::System.Buffers.IBufferWriter<byte> _inner;
-
-        public AkkaGeneratedCountingBufferWriter(global::System.Buffers.IBufferWriter<byte> inner)
-        {
-            _inner = inner;
-        }
-
-        public long BytesWritten { get; private set; }
-
-        public void Advance(int count)
-        {
-            _inner.Advance(count);
-            BytesWritten += count;
-        }
-
-        public global::System.Memory<byte> GetMemory(int sizeHint = 0)
-        {
-            return _inner.GetMemory(sizeHint);
-        }
-
-        public global::System.Span<byte> GetSpan(int sizeHint = 0)
-        {
-            return _inner.GetSpan(sizeHint);
-        }
-    }
-
-    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private static int AkkaGeneratedWriteEmptyMap(IBufferWriter<byte> writer)
-    {
-        var span = writer.GetSpan(1);
-        span[0] = 0x80;
-        writer.Advance(1);
-        return 1;
     }
 
     [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -298,11 +278,11 @@ public sealed partial class OrdersFormatterSerializer
         writer.WriteMapHeader(1);
         if (message.Id is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::FormatterBackedSample.Order] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(1);
-        writer.Write(message.Id);
+        writer.WriteInt32(1);
+        writer.WriteString(message.Id);
     }
 
-    private global::FormatterBackedSample.Order ReadOrder_de12dc78c35d9409(ref global::MessagePack.MessagePackReader reader)
+    private global::FormatterBackedSample.Order ReadOrder_de12dc78c35d9409(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? id = null;
@@ -344,11 +324,11 @@ public sealed partial class OrdersFormatterSerializer
         writer.WriteMapHeader(1);
         if (message.Id is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [Id] on [global::FormatterBackedSample.Clash] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(1);
-        writer.Write(message.Id);
+        writer.WriteInt32(1);
+        writer.WriteString(message.Id);
     }
 
-    private global::FormatterBackedSample.Clash ReadClash_3c2cca926a7ecc3e(ref global::MessagePack.MessagePackReader reader)
+    private global::FormatterBackedSample.Clash ReadClash_3c2cca926a7ecc3e(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? id = null;
@@ -387,7 +367,7 @@ public sealed partial class OrdersFormatterSerializer
         writer.WriteMapHeader(0);
     }
 
-    private global::FormatterBackedSample.Ping ReadPing_257698afd827e71b(ref global::MessagePack.MessagePackReader reader)
+    private global::FormatterBackedSample.Ping ReadPing_257698afd827e71b(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         for (var __entryIndex = 0; __entryIndex < __fieldCount; __entryIndex++)
@@ -412,8 +392,8 @@ public sealed partial class OrdersFormatterSerializer
     {
         _akkaFormatter_FormatterBackedSample_Money.Write(ref writer, message);
     }
-    private global::FormatterBackedSample.Money ReadMoney_0fbd9521fe820c27(ref global::MessagePack.MessagePackReader reader)
+    private global::FormatterBackedSample.Money ReadMoney_0fbd9521fe820c27(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
-        return _akkaFormatter_FormatterBackedSample_Money.Read(ref reader);
+        return ReadFormatted(ref reader, in __source, _akkaFormatter_FormatterBackedSample_Money);
     }
 }

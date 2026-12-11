@@ -138,8 +138,8 @@ internal sealed class CrdtORSetFormatter : IAkkaMessagePackFormatter<CrdtORSetWi
         if (vector is SingleVersionVector single)
         {
             if (!dense)
-                writer.Write(nodes[single.Node]);
-            writer.Write(single.Version);
+                writer.WriteInt32(nodes[single.Node]);
+            writer.WriteInt64(single.Version);
             return;
         }
 
@@ -158,8 +158,8 @@ internal sealed class CrdtORSetFormatter : IAkkaMessagePackFormatter<CrdtORSetWi
         foreach (var entry in entries)
         {
             if (!dense)
-                writer.Write(entry.Key);
-            writer.Write(entry.Value);
+                writer.WriteInt32(entry.Key);
+            writer.WriteInt64(entry.Value);
         }
     }
 
@@ -196,7 +196,7 @@ internal sealed class CrdtORSetFormatter : IAkkaMessagePackFormatter<CrdtORSetWi
 
     internal static void RequireAvailable(ref MessagePackReader reader, int count, int minimumBytes)
     {
-        if (count > (reader.Sequence.Length - reader.Consumed) / minimumBytes)
+        if (count > reader.BytesRemaining / minimumBytes)
             throw new SerializationException("A CRDT collection exceeds the remaining payload.");
     }
 }
@@ -217,7 +217,7 @@ internal sealed class CrdtORSetGroupFormatter : IAkkaMessagePackFormatter<CrdtOR
                 throw new SerializationException("ORSet delta descriptor does not match its group.");
 
             writer.WriteArrayHeader(4);
-            writer.Write(operation.Operation);
+            writer.WriteInt32(operation.Operation);
             CrdtORSetFormatter.WriteState(ref writer, operation.State, nodes);
         }
     }

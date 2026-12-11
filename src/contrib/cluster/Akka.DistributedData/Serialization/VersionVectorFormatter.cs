@@ -23,7 +23,7 @@ internal sealed class VersionVectorFormatter : IAkkaMessagePackFormatter<Version
         {
             var singleScope = ScopedAddress.WriteMapHeader(ref writer, 1, single.Node.Address);
             singleScope.WriteUniqueAddress(ref writer, single.Node);
-            writer.Write(single.Version);
+            writer.WriteInt64(single.Version);
             return;
         }
 
@@ -43,7 +43,7 @@ internal sealed class VersionVectorFormatter : IAkkaMessagePackFormatter<Version
         foreach (var entry in entries)
         {
             scope.WriteUniqueAddress(ref writer, entry.Key);
-            writer.Write(entry.Value);
+            writer.WriteInt64(entry.Value);
         }
     }
 

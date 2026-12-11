@@ -31,7 +31,7 @@ internal sealed class ScopedAddressesFormatter : IAkkaMessagePackFormatter<Scope
     {
         var scope = ScopedAddress.ReadArrayHeader(ref reader, out var count);
         // Each entry requires at least a tuple header and two values.
-        if (count > (reader.Sequence.Length - reader.Consumed) / 3)
+        if (count > reader.BytesRemaining / 3)
             throw new SerializationException("A scoped address collection exceeds the remaining payload.");
 
         var entries = new Address[count];
@@ -158,7 +158,7 @@ internal sealed class ScopedAddressLongMapFormatter : ScopedAddressMapFormatter<
             {
                 var entry = entries.Current;
                 scope.WriteAddress(ref writer, entry.Key);
-                writer.Write(entry.Value);
+                writer.WriteInt64(entry.Value);
             } while (entries.MoveNext());
         }
         finally
@@ -167,7 +167,7 @@ internal sealed class ScopedAddressLongMapFormatter : ScopedAddressMapFormatter<
         }
     }
 
-    protected override void WriteValue(ref MessagePackWriter writer, long value) => writer.Write(value);
+    protected override void WriteValue(ref MessagePackWriter writer, long value) => writer.WriteInt64(value);
 
     protected override long ReadValue(ref MessagePackReader reader) => reader.ReadInt64();
 }

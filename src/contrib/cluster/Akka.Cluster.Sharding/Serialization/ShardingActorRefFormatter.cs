@@ -15,7 +15,7 @@ namespace Akka.Cluster.Sharding.Serialization;
 internal sealed class ShardingActorRefFormatter(ExtendedActorSystem system) : IAkkaMessagePackFormatter<IActorRef>
 {
     public void Write(ref MessagePackWriter writer, IActorRef value) =>
-        writer.Write(ActorSerialization.SerializedActorPath(value));
+        writer.WriteString(ActorSerialization.SerializedActorPath(value));
 
     public IActorRef Read(ref MessagePackReader reader) =>
         system.Provider.ResolveActorRef(reader.ReadString() ?? string.Empty);

@@ -20,16 +20,16 @@ internal sealed class CrdtTypeFormatter : IAkkaMessagePackFormatter<CrdtTypeWire
     {
         if (value.Kind != CrdtTypeKind.Generated && value.Element is null)
         {
-            writer.Write((int)value.Kind);
+            writer.WriteInt32((int)value.Kind);
             return;
         }
 
         writer.WriteArrayHeader(value.Kind == CrdtTypeKind.Generated ? 3 : 2);
-        writer.Write((int)value.Kind);
+        writer.WriteInt32((int)value.Kind);
         if (value.Kind == CrdtTypeKind.Generated)
         {
-            writer.Write(value.SerializerId);
-            writer.Write(value.Manifest);
+            writer.WriteInt32(value.SerializerId);
+            writer.WriteString(value.Manifest);
         }
         else if (value.Element is { } element)
         {

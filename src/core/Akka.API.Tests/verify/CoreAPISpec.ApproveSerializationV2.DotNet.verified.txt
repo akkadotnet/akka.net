@@ -27,10 +27,11 @@ namespace Akka.Serialization.V2
     {
         protected AkkaSerializer(Akka.Actor.ExtendedActorSystem system) { }
         protected virtual bool WritesInlinePayload { get; }
-        protected virtual object DeserializeMessagePack(ref MessagePack.MessagePackReader reader, System.Buffers.ReadOnlySequence<byte> manifest) { }
+        protected virtual object DeserializeMessagePack(ref MessagePack.MessagePackReader reader, System.Buffers.ReadOnlySequence<byte> manifest, in System.Buffers.ReadOnlySequence<byte> source) { }
+        protected object DeserializeMessagePackValue(ref MessagePack.MessagePackReader reader, System.Buffers.ReadOnlySequence<byte> manifest, in System.Buffers.ReadOnlySequence<byte> source) { }
         protected Akka.Actor.IActorRef? ReadActorRef(ref MessagePack.MessagePackReader reader) { }
-        protected object? ReadEnvelopePayload(ref MessagePack.MessagePackReader reader) { }
-        protected TPayload ReadEnvelopePayload<TPayload>(ref MessagePack.MessagePackReader reader) { }
+        protected object? ReadEnvelopePayload(ref MessagePack.MessagePackReader reader, in System.Buffers.ReadOnlySequence<byte> source) { }
+        protected TPayload ReadEnvelopePayload<TPayload>(ref MessagePack.MessagePackReader reader, in System.Buffers.ReadOnlySequence<byte> source) { }
         protected virtual void SerializeMessagePack(object obj, ref MessagePack.MessagePackWriter writer) { }
         protected int SizeOfEnvelopePayload(object? payload) { }
         public virtual bool TryMatchTypeManifest(Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest) { }
@@ -41,6 +42,7 @@ namespace Akka.Serialization.V2
         protected static System.DateTime ReadDateTime(ref MessagePack.MessagePackReader reader) { }
         protected static System.DateTimeOffset ReadDateTimeOffset(ref MessagePack.MessagePackReader reader) { }
         protected static decimal ReadDecimal(ref MessagePack.MessagePackReader reader) { }
+        protected static T ReadFormatted<T>(ref MessagePack.MessagePackReader reader, in System.Buffers.ReadOnlySequence<byte> source, Akka.Serialization.V2.IAkkaMessagePackFormatter<T> formatter) { }
         protected static System.Guid ReadGuid(ref MessagePack.MessagePackReader reader) { }
         protected static short ReadInt16(ref MessagePack.MessagePackReader reader) { }
         protected static sbyte ReadSByte(ref MessagePack.MessagePackReader reader) { }
@@ -96,6 +98,7 @@ namespace Akka.Serialization.V2
     public interface IAkkaMessagePackFormatter<T>
     {
         T Read(ref MessagePack.MessagePackReader reader);
+        T Read(ref MessagePack.MessagePackReader reader, in System.Buffers.ReadOnlySequence<byte> source);
         int SizeOf(T value);
         void Write(ref MessagePack.MessagePackWriter writer, T value);
     }

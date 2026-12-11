@@ -247,7 +247,7 @@ public sealed class LmdbLegacySerializationSpec
         }
         else
         {
-            var reader = new MessagePackReader(payload);
+            using var reader = new MessagePackReader(payload);
             Assert.Equal(2, reader.ReadMapHeader());
             Assert.Equal(1, reader.ReadInt32()); // Envelope data.
             Assert.Equal(3, reader.ReadMapHeader());
@@ -256,10 +256,10 @@ public sealed class LmdbLegacySerializationSpec
             Assert.Equal(2, reader.ReadInt32()); // Payload manifest.
             Assert.Equal("E", reader.ReadString());
             Assert.Equal(3, reader.ReadInt32()); // Payload bytes.
-            register = reader.ReadBytes()!.Value.ToArray();
+            register = reader.ReadBinary();
         }
 
-        var registerReader = new MessagePackReader(register);
+        using var registerReader = new MessagePackReader(register);
         Assert.Equal(4, registerReader.ReadMapHeader());
         Assert.Equal(1, registerReader.ReadInt32()); // Register element descriptor.
         Assert.Equal(3, registerReader.ReadArrayHeader());

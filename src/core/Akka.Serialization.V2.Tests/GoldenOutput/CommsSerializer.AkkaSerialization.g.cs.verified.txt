@@ -62,29 +62,19 @@ public sealed partial class CommsSerializer
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        if (writer is global::Akka.Serialization.PooledPayloadWriter pooledWriter)
+        writer.GetSpan(1);
+        var messagePackWriter = new global::MessagePack.MessagePackWriter();
+        try
         {
-            var pooledMessagePackWriter = new global::MessagePack.MessagePackWriter(pooledWriter);
-            var initialCount = pooledWriter.WrittenCount;
-            SerializeMessagePack(obj, ref pooledMessagePackWriter);
-            pooledMessagePackWriter.Flush();
-            return checked(pooledWriter.WrittenCount - initialCount);
+            SerializeMessagePack(obj, ref messagePackWriter);
+            var written = checked((int)messagePackWriter.BytesWritten);
+            messagePackWriter.WriteTo(writer);
+            return written;
         }
-
-        if (writer is global::System.Buffers.ArrayBufferWriter<byte> arrayWriter)
+        finally
         {
-            var arrayMessagePackWriter = new global::MessagePack.MessagePackWriter(arrayWriter);
-            var initialCount = arrayWriter.WrittenCount;
-            SerializeMessagePack(obj, ref arrayMessagePackWriter);
-            arrayMessagePackWriter.Flush();
-            return checked(arrayWriter.WrittenCount - initialCount);
+            messagePackWriter.Dispose();
         }
-
-        var countingWriter = new AkkaGeneratedCountingBufferWriter(writer);
-        var messagePackWriter = new global::MessagePack.MessagePackWriter(countingWriter);
-        SerializeMessagePack(obj, ref messagePackWriter);
-        messagePackWriter.Flush();
-        return checked((int)countingWriter.BytesWritten);
     }
 
     protected override bool WritesInlinePayload => true;
@@ -113,14 +103,21 @@ public sealed partial class CommsSerializer
     public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
     {
         var reader = new global::MessagePack.MessagePackReader(bytes);
-        return manifest switch
+        try
         {
-            "cancelled-v1" => ReadOrderCancelled_f92c83bfc7963b08(ref reader),
-            "env/cancelled-v1" => ReadEnvelopeOrderCancelled_d8dee4acb149c5d8(ref reader),
-            "env/placed-v1" => ReadEnvelopeOrderPlaced_ef3b3e33e2e67dab(ref reader),
-            "placed-v1" => ReadOrderPlaced_3f74bbb2f9ee3eba(ref reader),
-            _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
-        };
+            return manifest switch
+            {
+                "cancelled-v1" => ReadOrderCancelled_f92c83bfc7963b08(ref reader, in bytes),
+                "env/cancelled-v1" => ReadEnvelopeOrderCancelled_d8dee4acb149c5d8(ref reader, in bytes),
+                "env/placed-v1" => ReadEnvelopeOrderPlaced_ef3b3e33e2e67dab(ref reader, in bytes),
+                "placed-v1" => ReadOrderPlaced_3f74bbb2f9ee3eba(ref reader, in bytes),
+                _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
+            };
+        }
+        finally
+        {
+            reader.Dispose();
+        }
     }
 
     public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
@@ -129,30 +126,37 @@ public sealed partial class CommsSerializer
         {
             var manifestBytes = manifest.FirstSpan;
             var reader = new global::MessagePack.MessagePackReader(bytes);
-            switch (manifestBytes.Length)
+            try
             {
-                case 9:
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "placed-v1"u8))
-                        return ReadOrderPlaced_3f74bbb2f9ee3eba(ref reader);
-                    break;
-                case 12:
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "cancelled-v1"u8))
-                        return ReadOrderCancelled_f92c83bfc7963b08(ref reader);
-                    break;
-                case 13:
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env/placed-v1"u8))
-                        return ReadEnvelopeOrderPlaced_ef3b3e33e2e67dab(ref reader);
-                    break;
-                case 16:
-                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env/cancelled-v1"u8))
-                        return ReadEnvelopeOrderCancelled_d8dee4acb149c5d8(ref reader);
-                    break;
+                switch (manifestBytes.Length)
+                {
+                    case 9:
+                        if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "placed-v1"u8))
+                            return ReadOrderPlaced_3f74bbb2f9ee3eba(ref reader, in bytes);
+                        break;
+                    case 12:
+                        if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "cancelled-v1"u8))
+                            return ReadOrderCancelled_f92c83bfc7963b08(ref reader, in bytes);
+                        break;
+                    case 13:
+                        if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env/placed-v1"u8))
+                            return ReadEnvelopeOrderPlaced_ef3b3e33e2e67dab(ref reader, in bytes);
+                        break;
+                    case 16:
+                        if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env/cancelled-v1"u8))
+                            return ReadEnvelopeOrderCancelled_d8dee4acb149c5d8(ref reader, in bytes);
+                        break;
+                }
+            }
+            finally
+            {
+                reader.Dispose();
             }
         }
         return base.Deserialize(bytes, manifest);
     }
 
-    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest, in ReadOnlySequence<byte> __source)
     {
         if (manifest.IsSingleSegment)
         {
@@ -161,23 +165,23 @@ public sealed partial class CommsSerializer
             {
                 case 9:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "placed-v1"u8))
-                        return ReadOrderPlaced_3f74bbb2f9ee3eba(ref reader);
+                        return ReadOrderPlaced_3f74bbb2f9ee3eba(ref reader, in __source);
                     break;
                 case 12:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "cancelled-v1"u8))
-                        return ReadOrderCancelled_f92c83bfc7963b08(ref reader);
+                        return ReadOrderCancelled_f92c83bfc7963b08(ref reader, in __source);
                     break;
                 case 13:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env/placed-v1"u8))
-                        return ReadEnvelopeOrderPlaced_ef3b3e33e2e67dab(ref reader);
+                        return ReadEnvelopeOrderPlaced_ef3b3e33e2e67dab(ref reader, in __source);
                     break;
                 case 16:
                     if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env/cancelled-v1"u8))
-                        return ReadEnvelopeOrderCancelled_d8dee4acb149c5d8(ref reader);
+                        return ReadEnvelopeOrderCancelled_d8dee4acb149c5d8(ref reader, in __source);
                     break;
             }
         }
-        return base.DeserializeMessagePack(ref reader, manifest);
+        return DeserializeMessagePackValue(ref reader, manifest, in __source);
     }
 
     public override int SizeHint(object obj)
@@ -190,34 +194,6 @@ public sealed partial class CommsSerializer
             global::PrefixExpansionGolden.AssemblyA.OrderPlaced message => SizeOfOrderPlaced_3f74bbb2f9ee3eba(message),
             _ => global::Akka.Serialization.SerializerV2.UnknownSize
         };
-    }
-
-    private sealed class AkkaGeneratedCountingBufferWriter : global::System.Buffers.IBufferWriter<byte>
-    {
-        private readonly global::System.Buffers.IBufferWriter<byte> _inner;
-
-        public AkkaGeneratedCountingBufferWriter(global::System.Buffers.IBufferWriter<byte> inner)
-        {
-            _inner = inner;
-        }
-
-        public long BytesWritten { get; private set; }
-
-        public void Advance(int count)
-        {
-            _inner.Advance(count);
-            BytesWritten += count;
-        }
-
-        public global::System.Memory<byte> GetMemory(int sizeHint = 0)
-        {
-            return _inner.GetMemory(sizeHint);
-        }
-
-        public global::System.Span<byte> GetSpan(int sizeHint = 0)
-        {
-            return _inner.GetSpan(sizeHint);
-        }
     }
 
     private int SizeOfOrderCancelled_f92c83bfc7963b08(global::PrefixExpansionGolden.AssemblyB.OrderCancelled message)
@@ -237,11 +213,11 @@ public sealed partial class CommsSerializer
         writer.WriteMapHeader(1);
         if (message.OrderId is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::PrefixExpansionGolden.AssemblyB.OrderCancelled] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(1);
-        writer.Write(message.OrderId);
+        writer.WriteInt32(1);
+        writer.WriteString(message.OrderId);
     }
 
-    private global::PrefixExpansionGolden.AssemblyB.OrderCancelled ReadOrderCancelled_f92c83bfc7963b08(ref global::MessagePack.MessagePackReader reader)
+    private global::PrefixExpansionGolden.AssemblyB.OrderCancelled ReadOrderCancelled_f92c83bfc7963b08(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? orderId = null;
@@ -285,18 +261,18 @@ public sealed partial class CommsSerializer
     private void WriteEnvelopeOrderCancelled_d8dee4acb149c5d8(ref global::MessagePack.MessagePackWriter writer, global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyB.OrderCancelled> message)
     {
         writer.WriteMapHeader(2);
-        writer.Write(1);
+        writer.WriteInt32(1);
         if (message.Message is null)
             writer.WriteNil();
         else
             WriteOrderCancelled_f92c83bfc7963b08(ref writer, message.Message);
         if (message.TraceId is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [TraceId] on [global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyB.OrderCancelled>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(2);
-        writer.Write(message.TraceId);
+        writer.WriteInt32(2);
+        writer.WriteString(message.TraceId);
     }
 
-    private global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyB.OrderCancelled> ReadEnvelopeOrderCancelled_d8dee4acb149c5d8(ref global::MessagePack.MessagePackReader reader)
+    private global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyB.OrderCancelled> ReadEnvelopeOrderCancelled_d8dee4acb149c5d8(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         global::PrefixExpansionGolden.AssemblyB.OrderCancelled? message = null;
@@ -312,7 +288,7 @@ public sealed partial class CommsSerializer
                     if (reader.TryReadNil())
                         message = null;
                     else
-                        message = ReadOrderCancelled_f92c83bfc7963b08(ref reader);
+                        message = ReadOrderCancelled_f92c83bfc7963b08(ref reader, in __source);
                     __hasMessage = true;
                     break;
                 case 2:
@@ -351,18 +327,18 @@ public sealed partial class CommsSerializer
     private void WriteEnvelopeOrderPlaced_ef3b3e33e2e67dab(ref global::MessagePack.MessagePackWriter writer, global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyA.OrderPlaced> message)
     {
         writer.WriteMapHeader(2);
-        writer.Write(1);
+        writer.WriteInt32(1);
         if (message.Message is null)
             writer.WriteNil();
         else
             WriteOrderPlaced_3f74bbb2f9ee3eba(ref writer, message.Message);
         if (message.TraceId is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [TraceId] on [global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyA.OrderPlaced>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(2);
-        writer.Write(message.TraceId);
+        writer.WriteInt32(2);
+        writer.WriteString(message.TraceId);
     }
 
-    private global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyA.OrderPlaced> ReadEnvelopeOrderPlaced_ef3b3e33e2e67dab(ref global::MessagePack.MessagePackReader reader)
+    private global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyA.OrderPlaced> ReadEnvelopeOrderPlaced_ef3b3e33e2e67dab(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         global::PrefixExpansionGolden.AssemblyA.OrderPlaced? message = null;
@@ -378,7 +354,7 @@ public sealed partial class CommsSerializer
                     if (reader.TryReadNil())
                         message = null;
                     else
-                        message = ReadOrderPlaced_3f74bbb2f9ee3eba(ref reader);
+                        message = ReadOrderPlaced_3f74bbb2f9ee3eba(ref reader, in __source);
                     __hasMessage = true;
                     break;
                 case 2:
@@ -415,11 +391,11 @@ public sealed partial class CommsSerializer
         writer.WriteMapHeader(1);
         if (message.OrderId is null)
             throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::PrefixExpansionGolden.AssemblyA.OrderPlaced] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
-        writer.Write(1);
-        writer.Write(message.OrderId);
+        writer.WriteInt32(1);
+        writer.WriteString(message.OrderId);
     }
 
-    private global::PrefixExpansionGolden.AssemblyA.OrderPlaced ReadOrderPlaced_3f74bbb2f9ee3eba(ref global::MessagePack.MessagePackReader reader)
+    private global::PrefixExpansionGolden.AssemblyA.OrderPlaced ReadOrderPlaced_3f74bbb2f9ee3eba(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? orderId = null;

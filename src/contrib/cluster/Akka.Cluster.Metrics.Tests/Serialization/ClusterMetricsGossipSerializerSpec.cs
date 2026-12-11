@@ -68,19 +68,31 @@ namespace Akka.Cluster.Metrics.Tests
 
         private static byte[] Bytes(Emit emit)
         {
-            var buffer = new System.Buffers.ArrayBufferWriter<byte>();
-            var writer = new MessagePackWriter(buffer);
-            emit(ref writer);
-            writer.Flush();
-            return buffer.WrittenSpan.ToArray();
+            var writer = new MessagePackWriter();
+            try
+            {
+                emit(ref writer);
+                return writer.ToArray();
+            }
+            finally
+            {
+                writer.Dispose();
+            }
         }
 
         private byte[] GossipBytes(MetricsGossip gossip) => Bytes((ref MessagePackWriter w) => _formatter.Write(ref w, gossip));
 
         private MetricsGossip ReadGossip(byte[] bytes)
         {
-            var reader = new MessagePackReader(bytes);
-            return _formatter.Read(ref reader);
+            var reader = new MessagePackReader((ReadOnlyMemory<byte>)bytes);
+            try
+            {
+                return _formatter.Read(ref reader);
+            }
+            finally
+            {
+                reader.Dispose();
+            }
         }
 
         // Hand-built wire pieces for the malformed and unknown-key cases (the layout is in the formatter's remarks).
@@ -89,12 +101,12 @@ namespace Akka.Cluster.Metrics.Tests
         private static void PutGossip(ref MessagePackWriter w, string[] names, params Emit[] nodes)
         {
             w.WriteMapHeader(2);
-            w.Write(1);
+            w.WriteInt32(1);
             w.WriteArrayHeader(names.Length);
             foreach (var name in names)
-                w.Write(name);
+                w.WriteString(name);
 
-            w.Write(2);
+            w.WriteInt32(2);
             w.WriteArrayHeader(nodes.Length);
             foreach (var node in nodes)
                 node(ref w);
@@ -103,21 +115,21 @@ namespace Akka.Cluster.Metrics.Tests
         private static Emit PutNode(Emit[] metrics, double? alpha = null, bool timestamp = true, string host = "h") => (ref MessagePackWriter w) =>
         {
             w.WriteMapHeader(2 + (timestamp ? 1 : 0) + (alpha.HasValue ? 1 : 0));
-            w.Write(1);
+            w.WriteInt32(1);
             new AddressFormatter().Write(ref w, new Address("a", "s", host, 1));
             if (timestamp)
             {
-                w.Write(2);
-                w.Write(1L);
+                w.WriteInt32(2);
+                w.WriteInt64(1L);
             }
 
             if (alpha.HasValue)
             {
-                w.Write(3);
-                w.Write(alpha.Value);
+                w.WriteInt32(3);
+                w.WriteDouble(alpha.Value);
             }
 
-            w.Write(4);
+            w.WriteInt32(4);
             w.WriteArrayHeader(metrics.Length);
             foreach (var metric in metrics)
                 metric(ref w);
@@ -126,28 +138,28 @@ namespace Akka.Cluster.Metrics.Tests
         private static Emit PutMetric(int index, Emit? value, double? average = null, double? alpha = null) => (ref MessagePackWriter w) =>
         {
             w.WriteMapHeader(1 + (value is null ? 0 : 1) + (average.HasValue ? 1 : 0) + (alpha.HasValue ? 1 : 0));
-            w.Write(1);
-            w.Write(index);
+            w.WriteInt32(1);
+            w.WriteInt32(index);
             if (value is not null)
             {
-                w.Write(2);
+                w.WriteInt32(2);
                 value(ref w);
             }
 
             if (average.HasValue)
             {
-                w.Write(3);
-                w.Write(average.Value);
+                w.WriteInt32(3);
+                w.WriteDouble(average.Value);
             }
 
             if (alpha.HasValue)
             {
-                w.Write(4);
-                w.Write(alpha.Value);
+                w.WriteInt32(4);
+                w.WriteDouble(alpha.Value);
             }
         };
 
-        private static void One(ref MessagePackWriter w) => w.Write(1);
+        private static void One(ref MessagePackWriter w) => w.WriteInt32(1);
 
         [Fact(DisplayName = "Should_WriteTheDocumentedBytes_When_GossipHasEveryShape")]
         public void Should_WriteTheDocumentedBytes_When_GossipHasEveryShape()
@@ -272,6 +284,7 @@ namespace Akka.Cluster.Metrics.Tests
         [InlineData("negative-int")]
         [InlineData("string-value")]
         [InlineData("uint32-above-int")]
+        [InlineData("uint64-above-int")]
         [InlineData("alpha-above-one")]
         [InlineData("average-without-alpha")]
         [InlineData("override-above-one")]
@@ -284,15 +297,15 @@ namespace Akka.Cluster.Metrics.Tests
                 "nodes-before-table" => Bytes((ref MessagePackWriter w) =>
                 {
                     w.WriteMapHeader(2);
-                    w.Write(2);
+                    w.WriteInt32(2);
                     w.WriteArrayHeader(0);
-                    w.Write(1);
+                    w.WriteInt32(1);
                     w.WriteArrayHeader(0);
                 }),
                 "nodes-missing" => Bytes((ref MessagePackWriter w) =>
                 {
                     w.WriteMapHeader(1);
-                    w.Write(1);
+                    w.WriteInt32(1);
                     w.WriteArrayHeader(0);
                 }),
                 "index-equals-count" => Bytes((ref MessagePackWriter w) => PutGossip(ref w, cpu, PutNode(new[] { PutMetric(1, One) }))),
@@ -303,26 +316,28 @@ namespace Akka.Cluster.Metrics.Tests
                 "duplicate-name" => Bytes((ref MessagePackWriter w) =>
                     PutGossip(ref w, new[] { "cpu", "cpu" }, PutNode(new[] { PutMetric(0, One), PutMetric(1, One) }))),
                 "negative-int" => Bytes((ref MessagePackWriter w) =>
-                    PutGossip(ref w, cpu, PutNode(new[] { PutMetric(0, (ref MessagePackWriter v) => v.Write(-1)) }))),
+                    PutGossip(ref w, cpu, PutNode(new[] { PutMetric(0, (ref MessagePackWriter v) => v.WriteInt32(-1)) }))),
                 "string-value" => Bytes((ref MessagePackWriter w) =>
-                    PutGossip(ref w, cpu, PutNode(new[] { PutMetric(0, (ref MessagePackWriter v) => v.Write("five")) }))),
+                    PutGossip(ref w, cpu, PutNode(new[] { PutMetric(0, (ref MessagePackWriter v) => v.WriteString("five")) }))),
                 "uint32-above-int" => Bytes((ref MessagePackWriter w) =>
-                    PutGossip(ref w, cpu, PutNode(new[] { PutMetric(0, (ref MessagePackWriter v) => v.WriteUInt32(4_000_000_000u)) }))),
+                    PutGossip(ref w, cpu, PutNode(new[] { PutMetric(0, (ref MessagePackWriter v) => v.WriteForcedUInt32(4_000_000_000u)) }))),
+                "uint64-above-int" => Bytes((ref MessagePackWriter w) =>
+                    PutGossip(ref w, cpu, PutNode(new[] { PutMetric(0, (ref MessagePackWriter v) => v.WriteForcedUInt64(ulong.MaxValue)) }))),
                 "alpha-above-one" => Bytes((ref MessagePackWriter w) => PutGossip(ref w, cpu, PutNode(new[] { PutMetric(0, One, 1.0) }, alpha: 2.0))),
                 "average-without-alpha" => Bytes((ref MessagePackWriter w) => PutGossip(ref w, cpu, PutNode(new[] { PutMetric(0, One, 1.0) }))),
                 "override-above-one" => Bytes((ref MessagePackWriter w) => PutGossip(ref w, cpu, PutNode(new[] { PutMetric(0, One, 1.0, 2.0) }, alpha: 0.5))),
                 "alpha-after-metrics" => Bytes((ref MessagePackWriter w) => PutGossip(ref w, cpu, (ref MessagePackWriter n) =>
                 {
                     n.WriteMapHeader(4);
-                    n.Write(1);
+                    n.WriteInt32(1);
                     new AddressFormatter().Write(ref n, new Address("a", "s", "h", 1));
-                    n.Write(2);
-                    n.Write(1L);
-                    n.Write(4);
+                    n.WriteInt32(2);
+                    n.WriteInt64(1L);
+                    n.WriteInt32(4);
                     n.WriteArrayHeader(1);
                     PutMetric(0, One, 1.0)(ref n);
-                    n.Write(3);
-                    n.Write(0.5);
+                    n.WriteInt32(3);
+                    n.WriteDouble(0.5);
                 })),
                 _ => throw new ArgumentException(defect)
             };
@@ -336,45 +351,45 @@ namespace Akka.Cluster.Metrics.Tests
             var bytes = Bytes((ref MessagePackWriter w) =>
             {
                 w.WriteMapHeader(4);
-                w.Write(40); // before the table
+                w.WriteInt32(40); // before the table
                 w.WriteMapHeader(1);
-                w.Write("k");
+                w.WriteString("k");
                 w.WriteArrayHeader(2);
-                w.Write(1);
-                w.Write(2);
-                w.Write(1);
+                w.WriteInt32(1);
+                w.WriteInt32(2);
+                w.WriteInt32(1);
                 w.WriteArrayHeader(2);
-                w.Write("cpu");
-                w.Write("procs");
-                w.Write(2);
+                w.WriteString("cpu");
+                w.WriteString("procs");
+                w.WriteInt32(2);
                 w.WriteArrayHeader(1);
                 w.WriteMapHeader(5);
-                w.Write(1);
+                w.WriteInt32(1);
                 PutAddress(ref w);
-                w.Write(77); // in the node
-                w.Write("ignored");
-                w.Write(2);
-                w.Write(1234L);
-                w.Write(3);
-                w.Write(0.1);
-                w.Write(4);
+                w.WriteInt32(77); // in the node
+                w.WriteString("ignored");
+                w.WriteInt32(2);
+                w.WriteInt64(1234L);
+                w.WriteInt32(3);
+                w.WriteDouble(0.1);
+                w.WriteInt32(4);
                 w.WriteArrayHeader(2);
                 w.WriteMapHeader(4);
-                w.Write(1);
-                w.Write(0);
-                w.Write(88); // in a metric
+                w.WriteInt32(1);
+                w.WriteInt32(0);
+                w.WriteInt32(88); // in a metric
                 w.WriteNil();
-                w.Write(2);
-                w.Write(0.5);
-                w.Write(3);
-                w.Write(0.25);
+                w.WriteInt32(2);
+                w.WriteDouble(0.5);
+                w.WriteInt32(3);
+                w.WriteDouble(0.25);
                 w.WriteMapHeader(2);
-                w.Write(1);
-                w.Write(1);
-                w.Write(2);
-                w.Write(16);
-                w.Write(41); // after the nodes
-                w.Write(true);
+                w.WriteInt32(1);
+                w.WriteInt32(1);
+                w.WriteInt32(2);
+                w.WriteInt32(16);
+                w.WriteInt32(41); // after the nodes
+                w.WriteBoolean(true);
             });
 
             var node = ReadGossip(bytes).Nodes.Single();

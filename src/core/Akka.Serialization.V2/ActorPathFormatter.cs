@@ -74,7 +74,7 @@ public sealed class ActorPathFormatter : IAkkaMessagePackFormatter<ActorPath>
     /// <inheritdoc />
     public void Write(ref MessagePackWriter writer, ActorPath value)
     {
-        writer.Write(GetSerializationFormat(value));
+        writer.WriteString(GetSerializationFormat(value));
     }
 
     /// <inheritdoc />

@@ -22,6 +22,6 @@ internal sealed partial class ClusterShardingMessagePackSerializer
             serializer.WriteWithOrdinalStringCollections(ref writer, value);
 
         protected override ShardRegionStats ReadValue(ref MessagePackReader reader) =>
-            (ShardRegionStats)serializer.DeserializeMessagePack(ref reader, StatsManifest);
+            (ShardRegionStats)serializer.DeserializeMessagePack(ref reader, StatsManifest, default);
     }
 }

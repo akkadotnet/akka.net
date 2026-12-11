@@ -63,9 +63,9 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
         RoundTrip(heartbeatRsp).Should().Be(heartbeatRsp);
 
         var bytes = _serializer.ToBinary(heartbeat);
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
+        using var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
         reader.ReadMapHeader().Should().Be(0);
-        reader.Consumed.Should().Be(bytes.Length);
+        reader.BytesConsumed.Should().Be(bytes.Length);
         bytes.Should().HaveCount(1, because: "an empty MessagePack map header is a single byte (0x80)");
         _serializer.Serialize(heartbeat, new ArrayBufferWriter<byte>()).Should().Be(1);
 
@@ -81,8 +81,8 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
         _serializer.Deserialize(empty, "gap-settable-ping-v1").Should().NotBeSameAs(GapSettablePing.Instance);
     }
 
-    [Fact(DisplayName = "Fieldless fast path should match an unsealed type by exact type")]
-    public void Fieldless_fast_path_should_match_unsealed_types_by_exact_type()
+    [Fact(DisplayName = "Should_PreserveDerivedFields_When_BaseMessageIsFieldless")]
+    public void Should_preserve_derived_fields_when_base_message_is_fieldless()
     {
         var emptyMap = new byte[] { 0x80 };
         var buffer = new ArrayBufferWriter<byte>();
@@ -94,12 +94,11 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
         RoundTrip(child).Note.Should().Be("hello");
     }
 
-    [Fact(DisplayName = "Fieldless fast path should write an empty map for more types than the write check limit")]
-    public void Fieldless_fast_path_should_cover_types_past_the_write_check_limit()
+    [Fact(DisplayName = "Should_WriteAnEmptyMap_ForEveryFieldlessType")]
+    public void Should_write_an_empty_map_for_every_fieldless_type()
     {
         var emptyMap = new byte[] { 0x80 };
 
-        // Eleven fieldless types (one a struct, boxed here) are registered: the write check covers the first eight, the rest take the ordinary arm.
         foreach (IGapFixProtocol message in new IGapFixProtocol[]
                  {
                      new GapHeartbeat(), new GapHeartbeatRsp(), GapSharedPing.Instance, GapFieldPing.Instance,
@@ -128,15 +127,15 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
         // A future sender version adds fields to what is, on this reader, still a fieldless
         // message. The skip-loop read must tolerate them rather than choke on a non-zero map header.
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(2);
-        writer.Write(1);
-        writer.Write("future-field-value");
-        writer.Write(99);
+        writer.WriteInt32(1);
+        writer.WriteString("future-field-value");
+        writer.WriteInt32(99);
         writer.WriteArrayHeader(2);
-        writer.Write("nested");
-        writer.Write(7);
-        writer.Flush();
+        writer.WriteString("nested");
+        writer.WriteInt32(7);
+        writer.WriteTo(buffer);
 
         var deserialized = _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), GapHeartbeat.ManifestName);
 
@@ -191,7 +190,7 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
         var message = new GapHandshakeMessage(from);
 
         var bytes = _serializer.ToBinary(message);
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
+        using var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
 
         reader.ReadMapHeader().Should().Be(1);
         reader.ReadInt32().Should().Be(1);
@@ -207,7 +206,7 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
         reader.ReadInt32().Should().Be(2552);
         reader.ReadInt32().Should().Be(2);
         reader.ReadInt64().Should().Be(17L);
-        reader.Consumed.Should().Be(bytes.Length);
+        reader.BytesConsumed.Should().Be(bytes.Length);
     }
 
     [Fact(DisplayName = "Required [AkkaSerializable] struct nested field should report exact size hints")]
@@ -233,12 +232,12 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
     {
         var message = new GapOptionalHandshakeMessage(null);
         var bytes = _serializer.ToBinary(message);
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
+        using var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
 
         reader.ReadMapHeader().Should().Be(1);
         reader.ReadInt32().Should().Be(1);
         reader.TryReadNil().Should().BeTrue();
-        reader.Consumed.Should().Be(bytes.Length);
+        reader.BytesConsumed.Should().Be(bytes.Length);
 
         _serializer.SizeHint(message).Should().Be(bytes.Length);
 
@@ -250,9 +249,9 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
     public void Optional_struct_nested_field_should_allow_missing_field_on_read()
     {
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(0);
-        writer.Flush();
+        writer.WriteTo(buffer);
 
         var deserialized = _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), GapOptionalHandshakeMessage.ManifestName);
 
@@ -343,7 +342,7 @@ public sealed class GapFieldPing : IGapFixProtocol
     }
 }
 
-/// <summary>The only [AkkaField] is a readonly field: not fieldless, so the shared Instance and the 0x80 fast path must not apply.</summary>
+/// <summary>The only [AkkaField] is a readonly field: not fieldless, so the shared Instance and the empty-map read shortcut must not apply.</summary>
 [AkkaSerializable(Manifest = "gap-field-only-v1")]
 public sealed class GapFieldOnlyMessage : IGapFixProtocol
 {

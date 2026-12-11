@@ -28,7 +28,7 @@ internal sealed class GCounterFormatter : IAkkaMessagePackFormatter<GCounter>
             var entry = value.State.Single();
             var singleScope = ScopedAddress.WriteMapHeader(ref writer, 1, entry.Key.Address);
             singleScope.WriteUniqueAddress(ref writer, entry.Key);
-            writer.Write(entry.Value);
+            writer.WriteUInt64(entry.Value);
             return;
         }
 
@@ -38,7 +38,7 @@ internal sealed class GCounterFormatter : IAkkaMessagePackFormatter<GCounter>
         foreach (var entry in entries)
         {
             entryScope.WriteUniqueAddress(ref writer, entry.Key);
-            writer.Write(entry.Value);
+            writer.WriteUInt64(entry.Value);
         }
     }
 
@@ -97,7 +97,7 @@ internal sealed class DeletedDataFormatter : IAkkaMessagePackFormatter<DeletedDa
 
 internal sealed class FlagFormatter : IAkkaMessagePackFormatter<Flag>
 {
-    public void Write(ref MessagePackWriter writer, Flag value) => writer.Write(value.Enabled);
+    public void Write(ref MessagePackWriter writer, Flag value) => writer.WriteBoolean(value.Enabled);
     public Flag Read(ref MessagePackReader reader) => reader.ReadBoolean() ? Flag.True : Flag.False;
     public int SizeOf(Flag value) => 1;
 }

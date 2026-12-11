@@ -134,17 +134,17 @@ public sealed class RequiredNilFieldSpec : IAsyncLifetime
     private static ReadOnlySequence<byte> Bytes(bool includeNil)
     {
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(includeNil ? 2 : 1);
         if (includeNil)
         {
-            writer.Write(1);
+            writer.WriteInt32(1);
             writer.WriteNil();
         }
 
-        writer.Write(2);
-        writer.Write(7);
-        writer.Flush();
+        writer.WriteInt32(2);
+        writer.WriteInt32(7);
+        writer.WriteTo(buffer);
         return new ReadOnlySequence<byte>(buffer.WrittenMemory);
     }
 
@@ -176,7 +176,7 @@ public sealed class RequiredNilFieldSpec : IAsyncLifetime
 
             public sealed class OpaqueFormatter : IAkkaMessagePackFormatter<Opaque>
             {
-                public void Write(ref MessagePackWriter writer, Opaque value) => writer.Write(value.V);
+                public void Write(ref MessagePackWriter writer, Opaque value) => writer.WriteInt32(value.V);
 
                 public Opaque Read(ref MessagePackReader reader) => reader.TryReadNil() ? null! : new Opaque { V = reader.ReadInt32() };
 
@@ -190,7 +190,7 @@ public sealed class RequiredNilFieldSpec : IAsyncLifetime
                     if (value.V == 0)
                         writer.WriteNil();
                     else
-                        writer.Write(value.V);
+                        writer.WriteInt32(value.V);
                 }
 
                 public Foreign Read(ref MessagePackReader reader) => new Foreign { V = reader.TryReadNil() ? 0 : reader.ReadInt32() };

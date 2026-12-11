@@ -92,7 +92,7 @@ namespace DocsExamples.SourceGenerated
         {
             writer.WriteArrayHeader(4);
             foreach (var part in decimal.GetBits(value))
-                writer.Write(part);
+                writer.WriteInt32(part);
         }
 
         public static decimal Read(ref MessagePackReader reader)
@@ -120,11 +120,11 @@ namespace DocsExamples.SourceGenerated
             // One top-level value: a map with integer keys.
             writer.WriteMapHeader(2);
 
-            writer.Write(AmountKey);
+            writer.WriteInt32(AmountKey);
             DecimalCodec.Write(ref writer, value.Amount);
 
-            writer.Write(CurrencyKey);
-            writer.Write(value.Currency);
+            writer.WriteInt32(CurrencyKey);
+            writer.WriteString(value.Currency);
         }
 
         public Money Read(ref MessagePackReader reader)
@@ -210,17 +210,17 @@ namespace DocsExamples.SourceGenerated
             Check(value);
             writer.WriteMapHeader(value.Memo is null ? 2 : 3);
 
-            writer.Write(AmountKey);
+            writer.WriteInt32(AmountKey);
             DecimalCodec.Write(ref writer, value.Amount);
 
-            writer.Write(CurrencyKey);
-            writer.Write(value.Currency);
+            writer.WriteInt32(CurrencyKey);
+            writer.WriteString(value.Currency);
 
             // <MemoWrite>
             if (value.Memo is not null)
             {
-                writer.Write(MemoKey);
-                writer.Write(value.Memo);
+                writer.WriteInt32(MemoKey);
+                writer.WriteString(value.Memo);
             }
             // </MemoWrite>
         }
@@ -316,17 +316,17 @@ namespace DocsExamples.SourceGenerated
             var tag = TagOf(value);
 
             writer.WriteMapHeader(tag == RecurringChargeTag ? 4 : 3);
-            writer.Write(TagKey);
-            writer.Write(tag);
-            writer.Write(IdKey);
-            writer.Write(value.Id);
-            writer.Write(AmountKey);
+            writer.WriteInt32(TagKey);
+            writer.WriteInt32(tag);
+            writer.WriteInt32(IdKey);
+            writer.WriteString(value.Id);
+            writer.WriteInt32(AmountKey);
             DecimalCodec.Write(ref writer, value.Amount);
 
             if (tag == RecurringChargeTag)
             {
-                writer.Write(PeriodKey);
-                writer.Write(((RecurringCharge)value).PeriodDays);
+                writer.WriteInt32(PeriodKey);
+                writer.WriteInt32(((RecurringCharge)value).PeriodDays);
             }
         }
 

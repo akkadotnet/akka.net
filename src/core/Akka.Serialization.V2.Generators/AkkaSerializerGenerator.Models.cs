@@ -2277,13 +2277,12 @@ public sealed partial class AkkaSerializerGenerator
     /// </summary>
     internal sealed class ClosedSetMember : IEquatable<ClosedSetMember>
     {
-        public ClosedSetMember(TypeKey key, string manifest, string methodName, bool isFieldless = false, bool isSealed = false, string sharedInstanceName = "", int? fSharpTag = null, bool isFSharpUnion = false)
+        public ClosedSetMember(TypeKey key, string manifest, string methodName, bool isFieldless = false, string sharedInstanceName = "", int? fSharpTag = null, bool isFSharpUnion = false)
         {
             Key = key;
             Manifest = manifest;
             MethodName = methodName;
             IsFieldless = isFieldless;
-            IsSealed = isSealed;
             SharedInstanceName = sharedInstanceName;
             FSharpTag = fSharpTag;
             IsFSharpUnion = isFSharpUnion;
@@ -2295,9 +2294,6 @@ public sealed partial class AkkaSerializerGenerator
         /// dispatch members; union members keep the default.
         /// </summary>
         public bool IsFieldless { get; }
-
-        /// <summary>Whether the message type is sealed or a value type, so an exact-type test and an <c>is</c> test agree.</summary>
-        public bool IsSealed { get; }
 
         /// <summary>Static <c>Instance</c> member the read returns instead of constructing; empty when none. See <see cref="ConstructionPlan.SharedInstanceName"/>.</summary>
         public string SharedInstanceName { get; }
@@ -2325,7 +2321,6 @@ public sealed partial class AkkaSerializerGenerator
                 && string.Equals(Manifest, other.Manifest, StringComparison.Ordinal)
                 && string.Equals(MethodName, other.MethodName, StringComparison.Ordinal)
                 && IsFieldless == other.IsFieldless
-                && IsSealed == other.IsSealed
                 && FSharpTag == other.FSharpTag
                 && IsFSharpUnion == other.IsFSharpUnion
                 && string.Equals(SharedInstanceName, other.SharedInstanceName, StringComparison.Ordinal);
@@ -2340,7 +2335,6 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, Manifest);
             hash = ValueEquality.Combine(hash, MethodName);
             hash = ValueEquality.Combine(hash, IsFieldless);
-            hash = ValueEquality.Combine(hash, IsSealed);
             hash = ValueEquality.Combine(hash, FSharpTag.GetHashCode());
             hash = ValueEquality.Combine(hash, IsFSharpUnion);
             hash = ValueEquality.Combine(hash, SharedInstanceName);

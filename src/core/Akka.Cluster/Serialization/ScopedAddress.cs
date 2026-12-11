@@ -71,8 +71,8 @@ internal readonly record struct ScopedAddress(string Protocol, string System)
 
     private void WriteScope(ref MessagePackWriter writer)
     {
-        writer.Write(Protocol);
-        writer.Write(System);
+        writer.WriteString(Protocol);
+        writer.WriteString(System);
     }
 
     internal bool Contains(Address address) => Protocol == address.Protocol && System == address.System;
@@ -86,19 +86,19 @@ internal readonly record struct ScopedAddress(string Protocol, string System)
     {
         var scoped = Contains(address);
         writer.WriteArrayHeader((uid.HasValue ? 3 : 2) + (scoped ? 0 : 1));
-        writer.Write(address.Host);
+        writer.WriteString(address.Host);
         if (address.Port is { } port)
-            writer.Write(port);
+            writer.WriteInt32(port);
         else
             writer.WriteNil();
         if (uid is { } value)
-            writer.Write(value);
+            writer.WriteInt64(value);
 
         if (!scoped)
         {
             writer.WriteArrayHeader(2);
-            writer.Write(address.Protocol);
-            writer.Write(address.System);
+            writer.WriteString(address.Protocol);
+            writer.WriteString(address.System);
         }
     }
 
@@ -146,7 +146,7 @@ internal readonly record struct ScopedAddress(string Protocol, string System)
     {
         var scope = ReadArrayHeader(ref reader, out var count);
         // Each entry requires at least a tuple header and three values.
-        if (count > (reader.Sequence.Length - reader.Consumed) / 4)
+        if (count > reader.BytesRemaining / 4)
             throw new SerializationException("A scoped unique address collection exceeds the remaining payload.");
 
         var addresses = new UniqueAddress[count];

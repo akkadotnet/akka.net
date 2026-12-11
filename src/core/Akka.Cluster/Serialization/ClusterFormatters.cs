@@ -18,7 +18,7 @@ namespace Akka.Cluster.Serialization;
 /// </summary>
 internal sealed class AppVersionFormatter : IAkkaMessagePackFormatter<AppVersion>
 {
-    public void Write(ref MessagePackWriter writer, AppVersion value) => writer.Write(value.Version);
+    public void Write(ref MessagePackWriter writer, AppVersion value) => writer.WriteString(value.Version);
 
     public AppVersion Read(ref MessagePackReader reader) => Parse(reader.ReadString());
 
@@ -74,8 +74,8 @@ internal sealed class VectorClockFormatter : IAkkaMessagePackFormatter<VectorClo
         writer.WriteMapHeader(entries.Length);
         foreach (var entry in entries)
         {
-            writer.Write(entry.Key);
-            writer.Write(entry.Value);
+            writer.WriteString(entry.Key);
+            writer.WriteInt64(entry.Value);
         }
     }
 
@@ -124,10 +124,10 @@ internal sealed class UniqueAddressFormatter : IAkkaMessagePackFormatter<UniqueA
     public void Write(ref MessagePackWriter writer, UniqueAddress value)
     {
         writer.WriteMapHeader(2);
-        writer.Write(1);
+        writer.WriteInt32(1);
         Addresses.Write(ref writer, value.Address);
-        writer.Write(2);
-        writer.Write(value.Uid);
+        writer.WriteInt32(2);
+        writer.WriteInt64(value.Uid);
     }
 
     public UniqueAddress Read(ref MessagePackReader reader)
@@ -176,7 +176,7 @@ internal sealed class SortedRolesFormatter : IAkkaMessagePackFormatter<SortedRol
         Array.Sort(roles, StringComparer.Ordinal);
         writer.WriteArrayHeader(roles.Length);
         foreach (var role in roles)
-            writer.Write(role);
+            writer.WriteString(role);
     }
 
     public SortedRoles Read(ref MessagePackReader reader)
@@ -207,11 +207,13 @@ internal sealed class ClusterRouterPoolFormatter : IAkkaMessagePackFormatter<Clu
 
     public ClusterRouterPoolFormatter(ExtendedActorSystem system) => _legacy = new ClusterMessageSerializer(system);
 
-    public void Write(ref MessagePackWriter writer, ClusterRouterPool value) => writer.Write(_legacy.ToBinary(value));
+    public void Write(ref MessagePackWriter writer, ClusterRouterPool value) => writer.WriteBinary(_legacy.ToBinary(value));
 
     public ClusterRouterPool Read(ref MessagePackReader reader)
     {
-        var bytes = System.Buffers.BuffersExtensions.ToArray(reader.ReadBytes() ?? throw new System.Runtime.Serialization.SerializationException("Missing router pool bytes."));
+        if (reader.TryReadNil())
+            throw new System.Runtime.Serialization.SerializationException("Missing router pool bytes.");
+        var bytes = reader.ReadBinary();
         try
         {
             return (ClusterRouterPool)_legacy.FromBinary(bytes, ClusterMessageSerializer.ClusterRouterPoolManifest);

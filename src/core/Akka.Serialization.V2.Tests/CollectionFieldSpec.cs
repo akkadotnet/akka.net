@@ -577,17 +577,17 @@ public sealed class CollectionFieldSpec : IAsyncLifetime
     public void Should_skip_unknown_collection_field()
     {
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(2);
-        writer.Write(99);
+        writer.WriteInt32(99);
         writer.WriteArrayHeader(2);
-        writer.Write(7);
-        writer.Write(8);
-        writer.Write(1);
+        writer.WriteInt32(7);
+        writer.WriteInt32(8);
+        writer.WriteInt32(1);
         writer.WriteArrayHeader(2);
-        writer.Write(10);
-        writer.Write(20);
-        writer.Flush();
+        writer.WriteInt32(10);
+        writer.WriteInt32(20);
+        writer.WriteTo(buffer);
 
         var deserialized = _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), "coll-int-array-v1");
         deserialized.Should().BeOfType<IntArrayMessage>().Subject.Values.Should().Equal(10, 20);

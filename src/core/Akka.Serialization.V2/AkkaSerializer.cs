@@ -92,17 +92,74 @@ public abstract class AkkaSerializer : SerializerV2
         => throw new NotSupportedException($"Serializer [{GetType()}] does not write inline payloads.");
 
     /// <summary>
-    /// Reads one message, written by <see cref="SerializeMessagePack"/>, from <paramref name="reader"/>, leaving
-    /// the reader just past it. <paramref name="manifest"/> is a borrowed UTF-8 manifest that must not be retained.
-    /// Overridden by the source generator so an envelope can parse an inline payload once, in place. The base
-    /// implementation is the fallback: it skips over the value to find its extent and deserializes that slice.
+    /// Reads one inline message and leaves the reader just past it. The backing sequence and UTF-8
+    /// manifest are borrowed for this call only. Generated serializers can parse the value in place.
+    /// The base implementation captures the raw value and deserializes its bytes.
     /// </summary>
-    protected virtual object DeserializeMessagePack(ref MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    protected virtual object DeserializeMessagePack(ref MessagePackReader reader, ReadOnlySequence<byte> manifest,
+        in ReadOnlySequence<byte> source)
+        => Deserialize(new ReadOnlySequence<byte>(reader.ReadRaw()), manifest);
+
+    /// <summary>
+    /// Reads an inline value through the sequence deserializer when generated manifest dispatch cannot match it.
+    /// </summary>
+    protected object DeserializeMessagePackValue(ref MessagePackReader reader, ReadOnlySequence<byte> manifest,
+        in ReadOnlySequence<byte> source)
+        => Deserialize(ReadMessagePackValue(ref reader, in source), manifest);
+
+    // MessagePackReader has no cursor clone or borrowing API. Skip validates and advances through one
+    // value; the offsets are relative to the original sequence, including when reading inline.
+    private static ReadOnlySequence<byte> ReadMessagePackValue(ref MessagePackReader reader,
+        in ReadOnlySequence<byte> source)
     {
-        var start = reader.Position;
+        if (source.IsEmpty)
+            return new ReadOnlySequence<byte>(reader.ReadRaw());
+
+        var start = reader.BytesConsumed;
         reader.Skip();
-        return Deserialize(reader.Sequence.Slice(start, reader.Position), manifest);
+        return source.Slice(start, reader.BytesConsumed - start);
     }
+
+    private static ReadOnlySequence<byte> ReadEnvelopeBytes(ref MessagePackReader reader,
+        in ReadOnlySequence<byte> source, bool binary)
+    {
+        if (source.IsEmpty)
+            return new ReadOnlySequence<byte>(binary ? reader.ReadBinary() : reader.ReadRaw(reader.ReadStringHeader()));
+
+        var type = reader.NextMessagePackType;
+        if (type != MessagePackType.String && (!binary || type != MessagePackType.Binary))
+            throw new MessagePackSerializationException($"Expected an envelope {(binary ? "binary" : "string")} value, got {type}.");
+
+        // ReadBinHeader also accepts the old-spec string encoding. Skip consumes the entire token
+        // without materializing its bytes; the primitives recover the exact header width.
+        var token = ReadMessagePackValue(ref reader, in source);
+        var header = token.FirstSpan;
+        var status = ReadEnvelopeHeader(header, type, out var headerSize);
+        if (status == DecodeResult.InsufficientBuffer && !token.IsSingleSegment)
+        {
+            Span<byte> scratch = stackalloc byte[5]; // Largest str/bin header.
+            var prefix = scratch[..(int)Math.Min(scratch.Length, token.Length)];
+            token.Slice(0, prefix.Length).CopyTo(prefix);
+            status = ReadEnvelopeHeader(prefix, type, out headerSize);
+        }
+
+        if (status != DecodeResult.Success)
+            throw new MessagePackSerializationException("Invalid envelope payload header.");
+
+        return token.Slice(headerSize);
+    }
+
+    private static DecodeResult ReadEnvelopeHeader(ReadOnlySpan<byte> header, MessagePackType type, out int headerSize)
+        => type == MessagePackType.Binary
+            ? MessagePackPrimitives.TryReadBinHeader(header, out _, out headerSize)
+            : MessagePackPrimitives.TryReadStringHeader(header, out _, out headerSize);
+
+    /// <summary>
+    /// Invokes a formatter with the sequence backing its reader, borrowed for the duration of the call.
+    /// </summary>
+    protected static T ReadFormatted<T>(ref MessagePackReader reader, in ReadOnlySequence<byte> source,
+        IAkkaMessagePackFormatter<T> formatter)
+        => formatter.Read(ref reader, in source);
 
     protected IActorRef? ReadActorRef(ref MessagePackReader reader)
     {
@@ -112,7 +169,7 @@ public abstract class AkkaSerializer : SerializerV2
 
     protected static void WriteActorRef(ref MessagePackWriter writer, IActorRef? actorRef)
     {
-        writer.Write(Serialization.SerializedActorPath(actorRef));
+        writer.WriteString(Serialization.SerializedActorPath(actorRef));
     }
 
     protected void WriteEnvelopePayload(ref MessagePackWriter writer, object? payload)
@@ -131,7 +188,7 @@ public abstract class AkkaSerializer : SerializerV2
             // Inline form: the payload is itself one self-delimiting MessagePack value, so it is written
             // straight into this writer under key 4, with no staging buffer, copy or length header.
             WriteEnvelopeHeader(ref writer, serializer.Identifier, manifest);
-            writer.Write(4);
+            writer.WriteInt32(4);
             EnterEnvelopePayload();
             try
             {
@@ -161,15 +218,15 @@ public abstract class AkkaSerializer : SerializerV2
                     $"Serializer [{serializer.GetType()}] reported [{bytesWritten}] bytes but wrote [{buffer.WrittenCount}] bytes.");
 
             WriteEnvelopeHeader(ref writer, serializer.Identifier, manifest);
-            writer.Write(3);
-            WriteBytes(ref writer, buffer.WrittenSpan);
+            writer.WriteInt32(3);
+            writer.WriteBinary(buffer.WrittenSpan);
         }
         else
         {
             var bytes = serializer.ToBinary(payload);
             WriteEnvelopeHeader(ref writer, serializer.Identifier, manifest);
-            writer.Write(3);
-            WriteBytes(ref writer, bytes);
+            writer.WriteInt32(3);
+            writer.WriteBinary(bytes);
         }
     }
 
@@ -177,23 +234,27 @@ public abstract class AkkaSerializer : SerializerV2
     {
         var hasManifest = !string.IsNullOrEmpty(manifest);
         writer.WriteMapHeader(hasManifest ? 3 : 2);
-        writer.Write(1);
-        writer.Write(serializerId);
+        writer.WriteInt32(1);
+        writer.WriteInt32(serializerId);
         if (hasManifest)
         {
-            writer.Write(2);
-            writer.Write(manifest);
+            writer.WriteInt32(2);
+            writer.WriteString(manifest);
         }
     }
 
-    protected object? ReadEnvelopePayload(ref MessagePackReader reader)
+    /// <summary>
+    /// Reads an envelope using the sequence backing the reader. Its manifest and payload slices
+    /// are consumed synchronously and must not outlive this call.
+    /// </summary>
+    protected object? ReadEnvelopePayload(ref MessagePackReader reader, in ReadOnlySequence<byte> source)
     {
         if (reader.TryReadNil())
             return null;
 
         var fieldCount = reader.ReadMapHeader();
         int? serializerId = null;
-        // An absent key 2 means an empty manifest. Any manifest bytes are borrowed from the frame.
+        // An absent key 2 means an empty manifest.
         var manifest = default(ReadOnlySequence<byte>);
         ReadOnlySequence<byte>? bytes = null;
         object? inlineValue = null;
@@ -208,10 +269,12 @@ public abstract class AkkaSerializer : SerializerV2
                     serializerId = reader.ReadInt32();
                     break;
                 case 2:
-                    manifest = reader.ReadStringSequence() ?? default;
+                    manifest = reader.TryReadNil()
+                        ? default
+                        : ReadEnvelopeBytes(ref reader, in source, binary: false);
                     break;
                 case 3:
-                    bytes = reader.ReadBytes();
+                    bytes = reader.TryReadNil() ? null : ReadEnvelopeBytes(ref reader, in source, binary: true);
                     break;
                 case 4:
                     // Inline payload: one MessagePack value. The writer emits keys 1 and 2 first, so the
@@ -225,7 +288,7 @@ public abstract class AkkaSerializer : SerializerV2
                         {
                             if (oldInfo == null)
                                 Serialization.CurrentTransportInformation = system.Provider.SerializationInformation;
-                            inlineValue = inlineSerializer.DeserializeMessagePack(ref reader, manifest);
+                            inlineValue = inlineSerializer.DeserializeMessagePack(ref reader, manifest, in source);
                             hasInlineValue = true;
                             break;
                         }
@@ -236,11 +299,8 @@ public abstract class AkkaSerializer : SerializerV2
                         }
                     }
 
-                    // Otherwise skip over it to find its extent and hand the slice over as the bin form
-                    // hands over its bytes.
-                    var start = reader.Position;
-                    reader.Skip();
-                    bytes = reader.Sequence.Slice(start, reader.Position);
+                    // Capture the value verbatim when the serializer cannot read it in place.
+                    bytes = ReadMessagePackValue(ref reader, in source);
                     break;
                 default:
                     reader.Skip();
@@ -398,21 +458,17 @@ public abstract class AkkaSerializer : SerializerV2
         }
     }
 
-    protected TPayload ReadEnvelopePayload<TPayload>(ref MessagePackReader reader)
+    /// <summary>
+    /// Reads an envelope payload of the requested type using the reader's borrowed source sequence.
+    /// </summary>
+    protected TPayload ReadEnvelopePayload<TPayload>(ref MessagePackReader reader, in ReadOnlySequence<byte> source)
     {
-        var payload = ReadEnvelopePayload(ref reader);
+        var payload = ReadEnvelopePayload(ref reader, in source);
         if (payload is TPayload typed)
             return typed;
 
         throw new SerializationException(
             $"Envelope payload [{payload?.GetType().FullName ?? "<null>"}] is not assignable to [{typeof(TPayload).FullName}].");
-    }
-
-    private static void WriteBytes(ref MessagePackWriter writer, ReadOnlySpan<byte> bytes)
-    {
-        writer.WriteBinHeader(bytes.Length);
-        bytes.CopyTo(writer.GetSpan(bytes.Length));
-        writer.Advance(bytes.Length);
     }
 
     protected static DateTime ReadDateTime(ref MessagePackReader reader)
@@ -429,8 +485,8 @@ public abstract class AkkaSerializer : SerializerV2
     protected static void WriteDateTime(ref MessagePackWriter writer, DateTime value)
     {
         writer.WriteArrayHeader(2);
-        writer.Write(value.Ticks);
-        writer.Write((int)value.Kind);
+        writer.WriteInt64(value.Ticks);
+        writer.WriteInt32((int)value.Kind);
     }
 
     protected static DateTimeOffset ReadDateTimeOffset(ref MessagePackReader reader)
@@ -447,8 +503,8 @@ public abstract class AkkaSerializer : SerializerV2
     protected static void WriteDateTimeOffset(ref MessagePackWriter writer, DateTimeOffset value)
     {
         writer.WriteArrayHeader(2);
-        writer.Write(value.Ticks);
-        writer.Write((int)value.Offset.TotalMinutes);
+        writer.WriteInt64(value.Ticks);
+        writer.WriteInt32((int)value.Offset.TotalMinutes);
     }
 
     protected static decimal ReadDecimal(ref MessagePackReader reader)
@@ -469,34 +525,34 @@ public abstract class AkkaSerializer : SerializerV2
         Span<int> bits = stackalloc int[4];
         decimal.GetBits(value, bits);
         writer.WriteArrayHeader(4);
-        writer.Write(bits[0]);
-        writer.Write(bits[1]);
-        writer.Write(bits[2]);
-        writer.Write(bits[3]);
+        writer.WriteInt32(bits[0]);
+        writer.WriteInt32(bits[1]);
+        writer.WriteInt32(bits[2]);
+        writer.WriteInt32(bits[3]);
     }
 
     protected static Guid ReadGuid(ref MessagePackReader reader)
     {
-        var bytes = reader.ReadBytes();
-        if (bytes == null || bytes.Value.Length != 16)
-            throw new MessagePackSerializationException($"Expected 16 bytes for Guid, got {bytes?.Length ?? 0}.");
+        var length = reader.TryReadNil() ? 0 : reader.ReadBinHeader();
+        if (length != 16)
+            throw new MessagePackSerializationException($"Expected 16 bytes for Guid, got {length}.");
 
         Span<byte> span = stackalloc byte[16];
-        bytes.Value.CopyTo(span);
+        reader.ReadRaw(span);
         return new Guid(span);
     }
 
     protected static void WriteGuid(ref MessagePackWriter writer, Guid value)
     {
-        writer.WriteBinHeader(16);
-        value.TryWriteBytes(writer.GetSpan(16));
-        writer.Advance(16);
+        Span<byte> span = stackalloc byte[16];
+        value.TryWriteBytes(span);
+        writer.WriteBinary(span);
     }
 
     // ---------------------------------------------------------------------------------------------
     // Small-scalar readers (short, sbyte, byte, ushort, uint, ulong, float, char).
     //
-    // Writers need no helper: the generator calls MessagePackWriter.Write(...) directly, which picks
+    // Writers need no helper: the generator calls the typed MessagePackWriter methods, which pick
     // the smallest MessagePack integer encoding for the value, exactly as it does for int and long.
     // Readers DO need one: the wire carries "an integer" with no width, so a value written by a wider
     // peer (or a corrupt/hostile frame) can exceed the target type. Every reader below range-checks

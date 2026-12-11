@@ -44,7 +44,7 @@ internal sealed partial class ReplicatedDataMessagePackCodec : AkkaSerializer
     internal void WriteInlineDocument(ref MessagePackWriter writer, object value) => SerializeMessagePack(value, ref writer);
 
     internal void WriteGossipPayload(ref MessagePackWriter writer, IReplicatedData value) => WriteEnvelopePayload(ref writer, value);
-    internal object? ReadGossipPayload(ref MessagePackReader reader) => ReadEnvelopePayload(ref reader);
+    internal object? ReadGossipPayload(ref MessagePackReader reader) => ReadEnvelopePayload(ref reader, default);
 
     internal static void WriteScalarDecimal(ref MessagePackWriter writer, decimal value) => WriteDecimal(ref writer, value);
     internal static decimal ReadScalarDecimal(ref MessagePackReader reader) => ReadDecimal(ref reader);
