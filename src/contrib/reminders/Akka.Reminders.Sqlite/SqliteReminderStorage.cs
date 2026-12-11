@@ -625,7 +625,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT *
-            FROM "{_settings.TableName}"
+            FROM {SqliteDialect.QuoteIdentifier(_settings.TableName)}
             WHERE shard_region_name = @ShardRegionName
               AND entity_id = @EntityId
               AND reminder_key = @ReminderKey
@@ -652,7 +652,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
         await connection.OpenAsync(cancellationToken);
 
         await using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT MIN(ack_deadline_utc) FROM \"{_settings.TableName}\" WHERE completion_status = 'AwaitingAck' AND is_completed = 0;";
+        command.CommandText = $"SELECT MIN(ack_deadline_utc) FROM {SqliteDialect.QuoteIdentifier(_settings.TableName)} WHERE completion_status = 'AwaitingAck' AND is_completed = 0;";
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
 
         var result = await command.ExecuteScalarAsync(cancellationToken);
@@ -703,7 +703,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
         command.CommandText = $"""
             SELECT when_utc, attempt_count, last_failure_reason, completion_status,
                    delivery_deadline_utc, delivered_at_utc, ack_deadline_utc, completed_at_utc
-            FROM "{_settings.TableName}"
+            FROM {SqliteDialect.QuoteIdentifier(_settings.TableName)}
             WHERE shard_region_name = @ShardRegionName
               AND entity_id = @EntityId
               AND reminder_key = @ReminderKey
@@ -882,7 +882,8 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
             }
             await using var transaction = ((Microsoft.Data.Sqlite.SqliteConnection)connection).BeginTransaction(deferred: !_settings.AutoInitialize);
             command.Transaction = transaction;
-            command.CommandText = $"PRAGMA table_info(\"{_settings.TableName}\");";
+            var tableName = SqliteDialect.QuoteIdentifier(_settings.TableName);
+            command.CommandText = $"PRAGMA table_info({tableName});";
             var hasRetryPolicyColumn = false;
             await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
             {
@@ -891,7 +892,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
             }
             if (!hasRetryPolicyColumn && _settings.AutoInitialize)
             {
-                command.CommandText = $"ALTER TABLE \"{_settings.TableName}\" ADD COLUMN retry_policy INTEGER NOT NULL DEFAULT 0;";
+                command.CommandText = $"ALTER TABLE {tableName} ADD COLUMN retry_policy INTEGER NOT NULL DEFAULT 0;";
                 await command.ExecuteNonQueryAsync(cancellationToken);
                 hasRetryPolicyColumn = true;
             }

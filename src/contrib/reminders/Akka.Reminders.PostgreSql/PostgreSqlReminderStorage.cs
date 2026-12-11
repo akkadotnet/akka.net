@@ -585,7 +585,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT *
-            FROM "{_settings.SchemaName}"."{_settings.TableName}"
+            FROM {PostgreSqlDialect.QualifyTableName(_settings.SchemaName, _settings.TableName)}
             WHERE shard_region_name = @ShardRegionName
               AND entity_id = @EntityId
               AND reminder_key = @ReminderKey
@@ -610,7 +610,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT MIN(ack_deadline_utc) FROM \"" + _settings.SchemaName + "\".\"" + _settings.TableName + "\" WHERE completion_status = 'AwaitingAck' AND is_completed = FALSE;";
+        command.CommandText = $"SELECT MIN(ack_deadline_utc) FROM {PostgreSqlDialect.QualifyTableName(_settings.SchemaName, _settings.TableName)} WHERE completion_status = 'AwaitingAck' AND is_completed = FALSE;";
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         var result = await command.ExecuteScalarAsync(cancellationToken);
 
@@ -658,7 +658,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         command.CommandText = $"""
             SELECT when_utc, attempt_count, last_failure_reason, completion_status,
                    delivery_deadline_utc, delivered_at_utc, ack_deadline_utc, completed_at_utc
-            FROM "{_settings.SchemaName}"."{_settings.TableName}"
+            FROM {PostgreSqlDialect.QualifyTableName(_settings.SchemaName, _settings.TableName)}
             WHERE shard_region_name = @ShardRegionName
               AND entity_id = @EntityId
               AND reminder_key = @ReminderKey
