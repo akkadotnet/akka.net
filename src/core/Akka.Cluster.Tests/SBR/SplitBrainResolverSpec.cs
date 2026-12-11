@@ -92,6 +92,11 @@ namespace Akka.Cluster.Tests.SBR
                 DownAllWhenUnstable = downAllWhenUnstable;
                 Tick = tick;
                 DownSelfWhenQuarantinedByMember = downSelfWhenQuarantinedByMember;
+
+                // The base constructor starts the tick timer before Tick is assigned, so it used the
+                // default interval. Restart it with the interval this test asked for.
+                if (tick != TimeSpan.Zero)
+                    Timers.StartPeriodicTimer(SplitBrainResolverBase.Tick.Instance, SplitBrainResolverBase.Tick.Instance, tick);
             }
 
             public override bool DownSelfWhenQuarantinedByMember { get; }
