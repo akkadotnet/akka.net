@@ -96,7 +96,7 @@ When the fault layer fails, it prints settings and commands. To keep the case ac
 - **Occurrence**: one due time of a reminder. Its **deadline** is `due + MaxDeliveryWindow`, or the next due time if that is sooner. No window and no interval: no deadline.
 - **Awake**: the scheduler is keeping up. It is awake except during a `Lag`.
 - **Trouble**: a storage call the test made fail or run slow, or a shard region the test took down. A slow call is over when it returns. A failed call or a missing region is over `RecoveryTime` later. A stall or a slow call during that wait starts the wait again when it ends.
-- **RecoveryTime** = `AckTimeout + MaxRetryBackoff + 2 × StorageTimeout`. This is the test's observation allowance for an ack timeout, retry backoff, and a recovery tick. Later faults or stalls extend it. It is not a production wall-clock delivery guarantee (docs: Storage read failure and automatic recovery).
+- **RecoveryTime** = `AckTimeout + max(AckTimeoutRedeliveryDelay, MaxRetryBackoff) + 2 × StorageTimeout`. This is the test's observation allowance for an ack timeout, retry delay, and a recovery tick. Later faults or stalls extend it. It is not a production wall-clock delivery guarantee (docs: Storage read failure and automatic recovery).
 
 ## Commands and checks
 
@@ -139,12 +139,12 @@ Checked after every operation (`Liveness.cs`).
 | Rule | Statement | Source | Code |
 |---|---|---|---|
 | DeliveredOnTime | Every occurrence is delivered at the first moment the scheduler is awake at or after its due time (up to `MaxSlippage` early), unless its deadline has passed by then. | docs: Scheduler tick; Scheduler lag longer than the repeat interval; Meaning of a scheduling error; Storage read failure and automatic recovery | `Liveness.DeliveredOnTime`, `ReminderModel.Require` |
-| RetriedOnTime | A delivery that gets no ack within `AckTimeout` is sent again after the backoff, and a nacked one at the time the nack reply gave, while attempts and the deadline allow. | docs: Ack lost or recipient crashes before acking; Negative acknowledgement handler | `Liveness.RetriedOnTime`, `ReminderModel.PhaseOf` |
+| RetriedOnTime | A delivery that gets no ack within `AckTimeout` is sent again after the first-attempt delay or configured backoff, and a nacked one at the time the nack reply gave, while attempts and the deadline allow. | docs: Ack lost or recipient crashes before acking; Negative acknowledgement handler | `Liveness.RetriedOnTime`, `ReminderModel.PhaseOf` |
 
 How trouble loosens them:
 
 - **DeliveredOnTime**: an occurrence that was due during trouble is owed when the trouble is over, not before. It is not owed at all if by then its deadline has passed, the reminder was cancelled, its shard region was down, or `MaxDeliveryAttempts` sends were committed but reported failure (each one counts as an attempt; ruling).
-- **RetriedOnTime**: a retry due during trouble is owed when the recovery observation window ends, extended by later overlapping trouble. A slow storage call can prevent the scheduler from noticing an elapsed ack timeout, so timeout backoff starts after that blocking call returns. A nack's already-promised retry time gets no additional backoff. Landed-but-failed commits may have consumed unobserved attempts: the oracle allows the largest capped backoff consistent with those faults, while healthy backoff remains exact. A prior read failure never permanently disables this check. Expired occurrences or exhausted attempts are still excused; a missing region may consume an unobservable attempt budget.
+- **RetriedOnTime** requires a retry due during trouble by the end of the recovery observation window, extended by later overlapping trouble. A slow storage call can prevent the scheduler from noticing an elapsed ack timeout, so the delay starts after that blocking call returns. A nack's already-promised retry time gets no additional backoff. A commit that landed but reported failure may have consumed an unobserved attempt. The model uses the longest timeout retry delay possible for the observed and potentially consumed attempts. With healthy storage, the timing is exact. A prior read failure never permanently disables this check. Expiry, attempt exhaustion, and missing-region allowances still apply.
 
 ### Safety rules: what must never happen
 
@@ -161,7 +161,7 @@ Checked after every operation, trouble or not (`SafetyRules.cs`). Each check is 
 | NothingAfterCancel | After a cancel is answered, or a new schedule call for the same key succeeds, the old reminder delivers nothing. | README: Cancel Reminder | `SafetyRules.NothingAfterCancel` |
 | LatestOnly | A recurring reminder never delivers an older occurrence after a newer one. | docs: Latest-only recurring reminders | `SafetyRules.LatestOnly` |
 | LateAckIsNotFound | Once a newer occurrence is delivered, an ack for an older one does not succeed. | docs: Late ack for superseded recurring occurrence | `SafetyRules.LateAckIsNotFound` |
-| NoRepeatWithoutCause | An occurrence is delivered again only `AckTimeout` after the attempt before, or after a nack and then at most `MaxSlippage` before the retry time the nack reply gave. | docs: Ack lost or recipient crashes before acking; Current mitigation | `SafetyRules.NoRepeatWithoutCause` |
+| NoRepeatWithoutCause | An occurrence is delivered again no earlier than the previous attempt's ack deadline plus the earliest possible retry delay, less up to `MaxSlippage` but never before the ack deadline, or at most `MaxSlippage` before the retry time a nack reply gave. | docs: Ack lost or recipient crashes before acking; Current mitigation | `SafetyRules.NoRepeatWithoutCause` |
 | ListShowsNothingCancelled | `ListReminders` never shows a reminder that was cancelled or replaced. | README: List Reminders | `SafetyRules.ListShowsNothingCancelled` |
 
 One tolerance: when a slow commit ends at the moment of a delivery, the delivery counts from when that commit began (`History.CommittedAt`). `NotAfterDeadline` and `NoRepeatWithoutCause` use it.

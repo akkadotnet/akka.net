@@ -56,6 +56,26 @@ public sealed class RuleSpecs
     public void RuleReportsItsViolation(string rule, History history) =>
         Assert.NotEmpty(SafetyRules.All.Single(r => r.Name == rule).Broken(history, Settings));
 
+    [Theory(DisplayName = "Should_EnforceTheEarliestTimeoutRetry_When_DeliveriesRepeat")]
+    [InlineData(3000, false, 32, 46, true)]
+    [InlineData(3000, false, 32, 47, false)]
+    [InlineData(100, false, null, 30.5, true)]
+    [InlineData(100, true, null, 30.5, false)]
+    [InlineData(100, true, null, 29.9, true)]
+    public void TimeoutRedeliveryRespectsEarliestRetry(int backoffBaseMs, bool ambiguousSend, int? secondAttemptAt, double retryAt, bool tooEarly)
+    {
+        var events = new List<(double, Event)> { (0, OneOff()) };
+        if (ambiguousSend)
+            events.Add((0, new Trouble(T(30), null, StorageCall.Commit, FaultKind.AppliedThenFail)));
+        events.Add((20, Sent(0)));
+        if (secondAttemptAt is { } second)
+            events.Add((second, Sent(0)));
+        events.Add((retryAt, Sent(0)));
+
+        var rule = SafetyRules.All.Single(r => r.Name == "NoRepeatWithoutCause");
+        Assert.Equal(tooEarly, rule.Broken(HistoryOf(events.ToArray()), Settings with { BackoffBaseMs = backoffBaseMs }).Any());
+    }
+
     [Fact(DisplayName = "Should_ReportNothing_When_TheHistoryIsClean")]
     public void CleanHistoryBreaksNoRule()
     {
@@ -141,7 +161,8 @@ public sealed class RuleSpecs
     [InlineData(StorageCall.Status)]
     public void RetryLivenessReturnsAfterReadTrouble(StorageCall call)
     {
-        var model = new ReminderModel(Settings);
+        var settings = Settings with { BackoffBaseMs = 3000 };
+        var model = new ReminderModel(settings);
         model.Schedule(new Reminder(1, 0, 0, T(0), null, null));
         model.Delivered(1, T(0), T(0));
         var history = HistoryOf((0, OneOff()), (0, Sent(0)),
@@ -149,14 +170,15 @@ public sealed class RuleSpecs
         var rule = Liveness.All.Single(r => r.Name == "RetriedOnTime");
 
         model.RunTo(T(29));
-        Assert.Empty(rule.Broken(model, history, Settings));
+        Assert.Empty(rule.Broken(model, history, settings));
         model.RunTo(T(30));
-        Assert.Single(rule.Broken(model, history, Settings)); // healing must not permanently excuse a missing retry
+        Assert.Single(rule.Broken(model, history, settings)); // healing must not permanently excuse a missing retry
 
         model.Delivered(1, T(0), T(30));
-        Assert.Empty(rule.Broken(model, history, Settings));
-        model.RunTo(T(42)); // second retry: ack timeout 10 s, redelivery delay 2 s
-        Assert.Single(rule.Broken(model, history, Settings));
+        model.RunTo(T(45));
+        Assert.Empty(rule.Broken(model, history, settings));
+        model.RunTo(T(46)); // second retry: ack timeout 10 s, backoff 6 s
+        Assert.Single(rule.Broken(model, history, settings));
     }
 
     [Fact(DisplayName = "Should_ExtendTheRetryRecoveryWindow_When_AnotherReadFails")]
@@ -373,7 +395,7 @@ public sealed class RuleSpecs
     [Fact(DisplayName = "Should_ResolveOccurrenceAckAmbiguity_When_AnotherDeliveryIsObserved")]
     public void UncertainAckAfterNackErrorRestoresRetryChecksAfterAnotherDelivery()
     {
-        var app = new ReminderApp(Settings with { MaxAttempts = 10 });
+        var app = new ReminderApp(Settings with { MaxAttempts = 10, BackoffBaseMs = 3000 });
         app.Journal.Add(OneOff());
         app.Journal.Add(Sent(0));
         app.Journal.Add(new Done());
@@ -391,7 +413,9 @@ public sealed class RuleSpecs
         app.Journal.Add(Sent(0)).At = T(33);
         app.Journal.Add(new Done()).At = T(33);
         model.Observe(app.Journal.Read()); // the observed delivery resolves that occurrence's acceptance ambiguity
-        app.Journal.Add(new Done()).At = T(45); // ack timeout and the fixed delay have elapsed
+        app.Journal.Add(new Done()).At = T(48);
+        model.Observe(app.Journal.Read());
+        app.Journal.Add(new Done()).At = T(49); // 33 s + 10 s ack timeout + 6 s Backoff(1)
         Assert.Contains("RetriedOnTime", Assert.Throws<ModelViolation>(() => model.Observe(app.Journal.Read())).Message);
     }
 
@@ -428,12 +452,12 @@ public sealed class RuleSpecs
             Assert.Contains("RetriedOnTime", Assert.Throws<ModelViolation>(() => model.Observe(app.Journal.Read())).Message);
     }
 
-    [Theory(DisplayName = "Should_KeepTheTimeoutDelayFixed_When_AttemptsWereUnobserved")]
-    [InlineData(0)]
-    [InlineData(2)]
-    public void TimeoutDelayIsIndependentOfUnsentAttempts(int hiddenAttempts)
+    [Theory(DisplayName = "Should_BoundTimeoutBackoff_When_AttemptsMayHaveGoneUnobserved")]
+    [InlineData(0, 106)]
+    [InlineData(2, 110)]
+    public void TimeoutBackoffCountsUnobservedAttempts(int hiddenAttempts, int retryBy)
     {
-        var settings = Settings with { AckTimeoutMs = 30000, BackoffBaseMs = 1000, MaxBackoffMs = 10000, MaxAttempts = 10 };
+        var settings = Settings with { AckTimeoutMs = 30000, BackoffBaseMs = 3000, MaxBackoffMs = 10000, MaxAttempts = 10 };
         var model = new ReminderModel(settings);
         model.Schedule(new Reminder(1, 0, 0, T(0), null, null));
         model.Delivered(1, T(0), T(0));
@@ -445,9 +469,9 @@ public sealed class RuleSpecs
         var history = HistoryOf(events.ToArray());
         var rule = Liveness.All.Single(r => r.Name == "RetriedOnTime");
 
-        model.RunTo(T(101));
+        model.RunTo(T(retryBy - 1));
         Assert.Empty(rule.Broken(model, history, settings));
-        model.RunTo(T(102));
+        model.RunTo(T(retryBy));
         Assert.Single(rule.Broken(model, history, settings));
     }
 
