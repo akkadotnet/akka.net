@@ -551,7 +551,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT TOP (1) *
-            FROM [{_settings.SchemaName}].[{_settings.TableName}]
+            FROM {SqlServerDialect.QualifyTableName(_settings.SchemaName, _settings.TableName)}
             WHERE ShardRegionName = @ShardRegionName
               AND EntityId = @EntityId
               AND ReminderKey = @ReminderKey
@@ -575,7 +575,11 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         await using var connection = await CreateConnectionAsync(cancellationToken);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT MIN(AckDeadlineUtc) FROM [{_settings.SchemaName}].[{_settings.TableName}] WHERE CompletionStatus = 'AwaitingAck' AND IsCompleted = 0;";
+        command.CommandText = $"""
+            SELECT MIN(AckDeadlineUtc)
+            FROM {SqlServerDialect.QualifyTableName(_settings.SchemaName, _settings.TableName)}
+            WHERE CompletionStatus = 'AwaitingAck' AND IsCompleted = 0;
+            """;
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         var result = await command.ExecuteScalarAsync(cancellationToken);
 
@@ -623,7 +627,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         command.CommandText = $"""
             SELECT TOP (1) WhenUtc, AttemptCount, LastFailureReason, CompletionStatus,
                    DeliveryDeadlineUtc, DeliveredAtUtc, AckDeadlineUtc, CompletedAtUtc
-            FROM [{_settings.SchemaName}].[{_settings.TableName}]
+            FROM {SqlServerDialect.QualifyTableName(_settings.SchemaName, _settings.TableName)}
             WHERE ShardRegionName = @ShardRegionName
               AND EntityId = @EntityId
               AND ReminderKey = @ReminderKey
@@ -805,7 +809,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
                 await command.ExecuteNonQueryAsync(cancellationToken);
             }
             command.CommandText = "SELECT COL_LENGTH(@TableName, 'RetryPolicy');";
-            _dialect.AddParameter(command, "@TableName", $"[{_settings.SchemaName}].[{_settings.TableName}]");
+            _dialect.AddParameter(command, "@TableName", SqlServerDialect.QualifyTableName(_settings.SchemaName, _settings.TableName));
             var columnLength = await command.ExecuteScalarAsync(cancellationToken);
             _hasRetryPolicyColumn = columnLength is not null and not DBNull;
             if (!_hasRetryPolicyColumn)

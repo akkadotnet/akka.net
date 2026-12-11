@@ -10,14 +10,15 @@
 -- For existing tables, use the retry-policy upgrade procedure:
 -- https://github.com/akkadotnet/akka.net/blob/dev/src/contrib/reminders/docs/migrations/retry-policy/README.md
 
--- Variables (modify as needed)
-DECLARE @SchemaName NVARCHAR(255) = 'reminders';
-DECLARE @TableName NVARCHAR(255) = 'scheduled_reminders';
+-- Variables (double any embedded single quote in these string literals)
+DECLARE @SchemaName NVARCHAR(255) = N'reminders';
+DECLARE @TableName NVARCHAR(255) = N'scheduled_reminders';
+DECLARE @QuotedSchemaName NVARCHAR(258) = QUOTENAME(@SchemaName);
 
 -- Create schema if it doesn't exist
 IF NOT EXISTS (SELECT * FROM sys.schemas WHERE name = @SchemaName)
 BEGIN
-    EXEC('CREATE SCHEMA [' + @SchemaName + ']')
+    EXEC(N'CREATE SCHEMA ' + @QuotedSchemaName)
     PRINT 'Created schema: ' + @SchemaName
 END
 ELSE
@@ -26,7 +27,7 @@ BEGIN
 END
 
 -- Create table if it doesn't exist
-DECLARE @FullTableName NVARCHAR(500) = '[' + @SchemaName + '].[' + @TableName + ']';
+DECLARE @FullTableName NVARCHAR(517) = @QuotedSchemaName + N'.' + QUOTENAME(@TableName);
 
 IF NOT EXISTS (
     SELECT * FROM sys.tables t
@@ -56,7 +57,7 @@ BEGIN
         DeliveredAtUtc DATETIME2 NULL,
         AckDeadlineUtc DATETIME2 NULL,
 
-        CONSTRAINT PK_' + @TableName + ' PRIMARY KEY (ShardRegionName, EntityId, ReminderKey, DueTimeUtc)
+        CONSTRAINT ' + QUOTENAME(N'PK_' + @TableName) + ' PRIMARY KEY (ShardRegionName, EntityId, ReminderKey, DueTimeUtc)
     );';
 
     EXEC(@CreateTableSql);
@@ -64,7 +65,7 @@ BEGIN
 
     DECLARE @IndexName1 NVARCHAR(500) = 'IX_' + @TableName + '_DueReminders';
     DECLARE @CreateIndex1Sql NVARCHAR(MAX) = '
-    CREATE INDEX ' + @IndexName1 + '
+    CREATE INDEX ' + QUOTENAME(@IndexName1) + '
     ON ' + @FullTableName + ' (WhenUtc, ShardRegionName, EntityId)
     WHERE IsCompleted = 0 AND CompletionStatus = ''Pending'';';
 
@@ -73,7 +74,7 @@ BEGIN
 
     DECLARE @IndexName2 NVARCHAR(500) = 'IX_' + @TableName + '_Cleanup';
     DECLARE @CreateIndex2Sql NVARCHAR(MAX) = '
-    CREATE INDEX ' + @IndexName2 + '
+    CREATE INDEX ' + QUOTENAME(@IndexName2) + '
     ON ' + @FullTableName + ' (CompletedAtUtc)
     WHERE IsCompleted = 1;';
 
@@ -82,7 +83,7 @@ BEGIN
 
     DECLARE @IndexName3 NVARCHAR(500) = 'IX_' + @TableName + '_AwaitingAck';
     DECLARE @CreateIndex3Sql NVARCHAR(MAX) = '
-    CREATE INDEX ' + @IndexName3 + '
+    CREATE INDEX ' + QUOTENAME(@IndexName3) + '
     ON ' + @FullTableName + ' (AckDeadlineUtc)
     WHERE CompletionStatus = ''AwaitingAck'' AND IsCompleted = 0;';
 

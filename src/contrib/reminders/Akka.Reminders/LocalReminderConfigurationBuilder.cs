@@ -132,14 +132,26 @@ public sealed class LocalReminderConfigurationBuilder
     }
 
     /// <summary>
-    /// Configures the reminder settings using a configuration action.
+    /// Invokes an action with the current reminder settings.
     /// </summary>
-    /// <param name="configure">An action that modifies the reminder settings.</param>
+    /// <param name="configure">Action to invoke with the settings.</param>
     /// <returns>This builder instance for method chaining.</returns>
+    [Obsolete("Obsolete since v1.6.0. ReminderSettings is immutable; use WithSettings(Func<ReminderSettings, ReminderSettings>) instead.")]
     public LocalReminderConfigurationBuilder WithSettings(Action<ReminderSettings> configure)
     {
         configure(_settings);
         return this;
+    }
+
+    /// <summary>
+    /// Replaces the reminder settings with the result of transforming the current settings.
+    /// </summary>
+    /// <param name="configure">A function that receives the current settings and returns the settings to use.</param>
+    /// <returns>This builder for method chaining.</returns>
+    public LocalReminderConfigurationBuilder WithSettings(Func<ReminderSettings, ReminderSettings> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        return WithSettings(configure(_settings));
     }
 
     internal Func<ActorSystem, IReminderStorage> GetStorageFactory()
