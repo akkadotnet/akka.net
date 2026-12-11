@@ -5,162 +5,141 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading;
+using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Routing;
 using Akka.TestKit;
-using Akka.Util.Internal;
-using Xunit;
-using FluentAssertions;
 using FluentAssertions.Extensions;
-using System.Threading.Tasks;
+using Xunit;
 
 namespace Akka.Tests.Routing
 {
     public class TailChoppingSpec : AkkaSpec
     {
-        class TailChopTestActor : ReceiveActor
+        public TailChoppingSpec(ITestOutputHelper output) : base(output)
         {
-            private readonly TimeSpan _sleepTime;
-            private int _times;
+        }
 
-            public TailChopTestActor(TimeSpan sleepTime)
+        [Fact]
+        public async Task Tail_chopping_group_router_must_deliver_a_broadcast_message_using_tell()
+        {
+            var first = CreateTestProbe();
+            var second = CreateTestProbe();
+            var router = CreateGroup(first, second, 1.Seconds());
+
+            router.Tell(new Broadcast(1));
+
+            await first.ExpectMsgAsync(1);
+            await second.ExpectMsgAsync(1);
+        }
+
+        [Fact]
+        public async Task Tail_chopping_router_must_try_one_other_routee_after_inactivity()
+        {
+            var scheduler = new TestScheduler(Sys.Settings.Config, Sys.Log);
+            var attempts = CreateTestProbe();
+            var sender = CreateTestProbe();
+            var interval = 100.Milliseconds();
+            var quietPeriod = 50.Milliseconds();
+
+            TestProbe CreateRoutee()
             {
-                _sleepTime = sleepTime;
-
-                ReceiveAsync<string>( async command =>
+                var routee = CreateTestProbe();
+                routee.SetAutoPilot(new DelegateAutoPilot((_, _) =>
                 {
-                    switch (command)
-                    {
-                        case "stop":
-                            Context.Stop(Self);
-                            break;
-                        case "times":
-                            Sender.Tell(_times);
-                            break;
-                        default:
-                            _times++;
-                            await Task.Delay(_sleepTime);
-                            Sender.Tell("ack");
-                            break;
-                    }
-                });
+                    attempts.Ref.Tell(routee);
+                    return AutoPilot.KeepRunning;
+                }));
+                return routee;
             }
-        }
 
-        private class BroadcastTarget : ReceiveActor
-        {
-            private readonly AtomicCounter _counter;
-            private readonly TestLatch _doneLatch;
+            var first = CreateRoutee();
+            var second = CreateRoutee();
+            var router = new Router(new TailChopping(scheduler, 5.Seconds(), interval),
+                Routee.FromActorRef(first.Ref), Routee.FromActorRef(second.Ref));
 
-            public BroadcastTarget(TestLatch doneLatch, AtomicCounter counter)
-            {
-                _doneLatch = doneLatch;
-                _counter = counter;
+            router.Route("request", sender.Ref);
+            scheduler.Advance(TimeSpan.Zero);
+            var initial = await attempts.ExpectMsgAsync<TestProbe>();
+            await initial.ExpectMsgAsync("request");
+            scheduler.Advance(interval - TimeSpan.FromTicks(1));
+            await attempts.ExpectNoMsgAsync(quietPeriod);
 
-                Receive<string>(s => s == "end", _ => _doneLatch.CountDown());
-                Receive<int>(msg => _counter.AddAndGet(msg));
-            }
-        }
+            scheduler.Advance(TimeSpan.FromTicks(1));
+            var hedged = await attempts.ExpectMsgAsync<TestProbe>();
+            Assert.NotSame(initial, hedged);
+            await hedged.ExpectMsgAsync("request");
+            hedged.Reply("ack");
 
-        public Func<Func<IActorRef, int>, bool> OneOfShouldEqual(int what, IEnumerable<IActorRef> actors)
-        {
-            return func =>
-            {
-                var results = actors.Select(func);
-                return results.Any(x => x == what);
-            };
-        }
-
-        public Func<Func<IActorRef, int>, bool> AllShouldEqual(int what, IEnumerable<IActorRef> actors)
-        {
-            return func =>
-            {
-                var results = actors.Select(func);
-                return results.All(x => x == what);
-            };
+            await sender.ExpectMsgAsync("ack");
+            await attempts.ExpectNoMsgAsync(quietPeriod);
         }
 
         [Fact]
-        public void Tail_chopping_group_router_must_deliver_a_broadcast_message_using_tell()
+        public async Task Tail_chopping_group_router_must_use_the_fast_routees_reply()
         {
-            var doneLatch = new TestLatch(2);
+            var slow = CreateTestProbe();
+            var fast = CreateTestProbe();
+            var sender = CreateTestProbe();
+            var router = CreateGroup(slow, fast, 5.Seconds());
 
-            var counter1 = new AtomicCounter(0);
-            var actor1 = Sys.ActorOf(Props.Create(() => new BroadcastTarget(doneLatch, counter1)));
+            sender.Send(router, "request");
+            await slow.ExpectMsgAsync("request");
+            await fast.ExpectMsgAsync("request");
+            fast.Reply("fast");
 
-            var counter2 = new AtomicCounter(0);
-            var actor2 = Sys.ActorOf(Props.Create(() => new BroadcastTarget(doneLatch, counter2)));
-
-            var paths = new List<string> { actor1.Path.ToString(), actor2.Path.ToString() };
-            var routedActor = Sys.ActorOf(new TailChoppingGroup(paths, TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(100)).Props());
-
-            routedActor.Tell(new Broadcast(1));
-            routedActor.Tell(new Broadcast("end"));
-
-            doneLatch.Ready(TestKitSettings.DefaultTimeout);
-
-            counter1.Current.Should().Be(1);
-            counter2.Current.Should().Be(1);
+            await sender.ExpectMsgAsync("fast");
+            slow.Reply("slow");
+            await sender.ExpectNoMsgAsync(50.Milliseconds());
         }
 
-        [Fact]
-        public async Task Tail_chopping_group_router_must_return_response_from_second_actor_after_inactivity_from_first_one()
-        {
-            var actor1 = Sys.ActorOf(Props.Create(() => new TailChopTestActor(1.Milliseconds())), "Actor1");
-            var actor2 = Sys.ActorOf(Props.Create(() => new TailChopTestActor(1.Milliseconds())), "Actor2");
-
-            var probe = CreateTestProbe();
-            var paths = new List<string> { actor1.Path.ToString(), actor2.Path.ToString() };
-            var routedActor = Sys.ActorOf(new TailChoppingGroup(paths, TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(50)).Props());
-
-            probe.Send(routedActor, "");
-            await probe.ExpectMsgAsync("ack");
-
-            var actorList = new List<IActorRef> { actor1, actor2 };
-            OneOfShouldEqual(1, actorList)(x => (int)x.Ask("times").Result).Should().BeTrue();
-
-            routedActor.Tell(new Broadcast("stop"));
-        }
-
-        //[Fact(Skip = "Skip until fix from https://github.com/akkadotnet/akka.net/pull/3790 merged")]
         [Fact]
         public async Task Tail_chopping_group_router_must_throw_exception_if_no_result_will_arrive_within_the_given_time()
         {
-            var actor1 = Sys.ActorOf(Props.Create(() => new TailChopTestActor(1500.Milliseconds())), "Actor3");
-            var actor2 = Sys.ActorOf(Props.Create(() => new TailChopTestActor(1500.Milliseconds())), "Actor4");
+            var first = CreateTestProbe();
+            var second = CreateTestProbe();
+            var sender = CreateTestProbe();
+            var router = CreateGroup(first, second, 300.Milliseconds());
 
-            var probe = CreateTestProbe();
-            var paths = new List<string> { actor1.Path.ToString(), actor2.Path.ToString() };
-            var routedActor = Sys.ActorOf(new TailChoppingGroup(paths, TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(50)).Props());
+            sender.Send(router, "request");
+            await first.ExpectMsgAsync("request");
+            await second.ExpectMsgAsync("request");
 
-            probe.Send(routedActor, "");
-            var failure = await probe.ExpectMsgAsync<Status.Failure>();
-            failure.Cause.Should().BeOfType<AskTimeoutException>();
-
-            var actorList = new List<IActorRef> { actor1, actor2 };
-            AllShouldEqual(1, actorList)(x => (int) x.Ask("times").Result).Should().BeTrue(); ;
-
-            routedActor.Tell(new Broadcast("stop"));
+            var failure = await sender.ExpectMsgAsync<Status.Failure>();
+            Assert.IsType<AskTimeoutException>(failure.Cause);
+            await first.ExpectNoMsgAsync(50.Milliseconds());
+            await second.ExpectNoMsgAsync(50.Milliseconds());
         }
 
-        [Fact]
-        public async Task Tail_chopping_group_router_must_reply_ASAP()
+        private IActorRef CreateGroup(TestProbe first, TestProbe second, TimeSpan within) =>
+            Sys.ActorOf(new TailChoppingGroup(
+                new[] { first.Ref.Path.ToString(), second.Ref.Path.ToString() }, within, 50.Milliseconds()).Props());
+
+        private sealed class CompletedRoutee(string reply) : Routee
         {
-            var actor1 = Sys.ActorOf(Props.Create(() => new TailChopTestActor(1000.Milliseconds())), "Actor5");
-            var actor2 = Sys.ActorOf(Props.Create(() => new TailChopTestActor(4000.Milliseconds())), "Actor6");
+            public override Task<object> Ask(object message, TimeSpan? timeout) => Task.FromResult<object>(reply);
+        }
 
+        [Fact(DisplayName = "Should_UseTheSendSnapshot_When_RouterRouteesChangeBeforeTheFirstAttempt")]
+        public async Task Should_UseTheSendSnapshot_When_RouterRouteesChangeBeforeTheFirstAttempt()
+        {
+            var scheduler = new TestScheduler(Sys.Settings.Config, Sys.Log);
             var probe = CreateTestProbe();
-            var paths = new List<string> { actor1.Path.ToString(), actor2.Path.ToString() };
-            var routedActor = Sys.ActorOf(new TailChoppingGroup(paths, TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(100)).Props());
+            var original = new CompletedRoutee("original");
+            var routees = new Routee[] { original, original };
+            var router = new Router(new TailChopping(scheduler, 5.Seconds(), 1.Seconds()), routees);
 
-            probe.Send(routedActor, "");
-            await probe.ExpectMsgAsync("ack", 2.Seconds());
+            router.Route("request", probe.Ref);
+            // Change the shared array after selection but before the scheduled attempt reads it.
+            var changed = new CompletedRoutee("changed");
+            for (var i = 0; i < routees.Length; i++)
+                routees[i] = changed;
+            scheduler.Advance(TimeSpan.Zero);
 
-            routedActor.Tell(new Broadcast("stop"));
+            await probe.ExpectMsgAsync("original", 3.Seconds());
         }
     }
 }

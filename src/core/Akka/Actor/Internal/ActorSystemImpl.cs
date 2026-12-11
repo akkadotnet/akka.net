@@ -647,56 +647,70 @@ namespace Akka.Actor.Internal
         }
     }
 
+#nullable enable
     /// <summary>
-    /// This class represents a callback used to run a task when the actor system is terminating.
+    /// Runs callbacks registered for actor system termination.
     /// </summary>
-    internal class TerminationCallbacks
+    internal sealed class TerminationCallbacks
     {
-        private Task _terminationTask;
-        private readonly AtomicReference<Task> _atomicRef;
+        private readonly TaskCompletionSource<Done> _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private TaskCompletionSource<Done>? _head;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="TerminationCallbacks" /> class.
         /// </summary>
-        /// <param name="upStreamTerminated">The task to run when the actor system is terminating</param>
-        public TerminationCallbacks(Task upStreamTerminated)
+        /// <param name="upstreamTerminated">The task that completes when the actor system has terminated</param>
+        public TerminationCallbacks(Task upstreamTerminated)
         {
-            _atomicRef = new AtomicReference<Task>(new Task(() => { }));
+            _head = _done;
 
-            upStreamTerminated.ContinueWith(_ =>
-            {
-                _terminationTask = _atomicRef.GetAndSet(null);
-                _terminationTask.Start();
-            });
+            _ = upstreamTerminated.ContinueWith(_ => Interlocked.Exchange(ref _head, null)?.SetResult(Done.Instance),
+                TaskScheduler.Default);
         }
 
         /// <summary>
-        /// Adds a continuation to the current task being performed.
+        /// Registers a callback to run once the actor system has terminated. Callbacks run sequentially,
+        /// most recently registered first.
         /// </summary>
-        /// <param name="code">The method to run as part of the continuation</param>
+        /// <param name="code">The callback to run</param>
         /// <exception cref="InvalidOperationException">This exception is thrown if the actor system has been terminated.</exception>
         public void Add(Action code)
         {
-            var previous = _atomicRef.Value;
-
-            if (_atomicRef.Value == null)
-                throw new InvalidOperationException("ActorSystem already terminated.");
-
-            var t = new Task(code);
-
-            if (_atomicRef.CompareAndSet(previous, t))
+            var promise = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
+            while (true)
             {
-                t.ContinueWith(_ => previous.Start());
-                return;
-            }
+                var previous = Volatile.Read(ref _head);
+                if (previous == null)
+                    throw new InvalidOperationException("ActorSystem already terminated.");
 
-            Add(code);
+                if (Interlocked.CompareExchange(ref _head, promise, previous) == previous)
+                {
+                    promise.Task.ContinueWith(_ =>
+                    {
+                        try
+                        {
+                            code();
+                        }
+                        catch (Exception ex)
+                        {
+                            // The logging system has already shut down.
+                            StandardOutWriter.WriteLine($"Termination callback failed: {ex}");
+                        }
+                        finally
+                        {
+                            previous.SetResult(Done.Instance);
+                        }
+                    }, TaskScheduler.Default);
+                    return;
+                }
+            }
         }
 
         /// <summary>
-        /// The task that is currently being performed
+        /// A task that completes once the actor system has terminated and every registered callback has run.
         /// </summary>
-        public Task TerminationTask { get { return _atomicRef.Value ?? _terminationTask; } }
+        public Task TerminationTask => _done.Task;
     }
+#nullable restore
 }
 
