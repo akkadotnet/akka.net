@@ -171,6 +171,12 @@ namespace Akka.Tests.Actor.Scheduler
             {
                 sys.Scheduler.ScheduleTellOnce(TimeSpan.Zero, receiver, "set", ActorRefs.NoSender);
             });
+
+            var unusedScheduler = new HashedWheelTimerScheduler(sys.Settings.Config, sys.Log);
+            unusedScheduler.Dispose();
+            var lateSchedule = Task.Run(() => ((IActionScheduler)unusedScheduler).ScheduleOnce(TimeSpan.Zero, () => { }));
+            Assert.True(await Assert.ThrowsAsync<SchedulerException>(() => lateSchedule)
+                .AwaitWithTimeout(TimeSpan.FromSeconds(5)));
         }
     }
 }
