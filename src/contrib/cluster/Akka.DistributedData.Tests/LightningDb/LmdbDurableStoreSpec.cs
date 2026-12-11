@@ -105,7 +105,9 @@ namespace Akka.DistributedData.Tests.LightningDb
                 if (flushOnShutdown)
                 {
                     // Leave the virtual timer pending so only PostStop can flush this write.
-                    await kit.ShutdownAsync(ReplyTimeout, verifySystemShutdown: true);
+                    probe.Watch(store);
+                    kit.Sys.Stop(store);
+                    await probe.ExpectTerminatedAsync(store, ReplyTimeout);
                 }
                 else if (writeBehind)
                 {
