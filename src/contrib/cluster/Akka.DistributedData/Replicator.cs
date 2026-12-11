@@ -285,31 +285,36 @@ namespace Akka.DistributedData
         private readonly Serializer _serializer;
         private readonly long _maxPruningDisseminationNanos;
 
+        // The member sets below are keyed by UniqueAddress, not Address, so the replicator can tell
+        // two incarnations of the same host:port apart. Convert to Address only where messages are
+        // sent, since replicas are reached through ActorSelection by address. NodesForReadWrite
+        // de-duplicates addresses so one host:port never counts twice toward a quorum.
+
         /// <summary>
         /// Cluster nodes, doesn't contain selfAddress.
         /// </summary>
-        private ImmutableSortedSet<Address> _nodes = ImmutableSortedSet<Address>.Empty;
+        private ImmutableSortedSet<UniqueAddress> _nodes = ImmutableSortedSet<UniqueAddress>.Empty;
 
         // cluster members sorted by age, oldest first,, doesn't contain selfAddress, doesn't contain joining and weaklyUp
         // only used when prefer-oldest is enabled
         private ImmutableSortedSet<Member> _membersByAge = ImmutableSortedSet<Member>.Empty.WithComparer(Member.AgeOrdering);
 
-        private ImmutableSortedSet<Address> AllNodes => _nodes.Union(_weaklyUpNodes);
+        private ImmutableSortedSet<UniqueAddress> AllNodes => _nodes.Union(_weaklyUpNodes);
 
         /// <summary>
         /// Cluster weaklyUp nodes, doesn't contain joining and not selfAddress
         /// </summary>
-        private ImmutableSortedSet<Address> _weaklyUpNodes = ImmutableSortedSet<Address>.Empty;
+        private ImmutableSortedSet<UniqueAddress> _weaklyUpNodes = ImmutableSortedSet<UniqueAddress>.Empty;
 
         /// <summary>
         /// cluster joining nodes, doesn't contain selfAddress
         /// </summary>
-        private ImmutableSortedSet<Address> _joiningNodes = ImmutableSortedSet<Address>.Empty;
+        private ImmutableSortedSet<UniqueAddress> _joiningNodes = ImmutableSortedSet<UniqueAddress>.Empty;
 
         /// <summary>
         /// cluster exiting nodes, doesn't contain selfAddress
         /// </summary>
-        private ImmutableSortedSet<Address> _exitingNodes = ImmutableSortedSet<Address>.Empty;
+        private ImmutableSortedSet<UniqueAddress> _exitingNodes = ImmutableSortedSet<UniqueAddress>.Empty;
 
         private ImmutableDictionary<UniqueAddress, long> _removedNodes = ImmutableDictionary<UniqueAddress, long>.Empty;
 
@@ -317,7 +322,7 @@ namespace Akka.DistributedData
         /// All nodes sorted with the leader first
         /// </summary>
         private ImmutableSortedSet<Member> _leader = ImmutableSortedSet<Member>.Empty.WithComparer(Member.LeaderStatusOrdering);
-        private bool IsLeader => !_leader.IsEmpty && _leader.First().Address == _selfAddress;
+        private bool IsLeader => !_leader.IsEmpty && _leader.First().UniqueAddress == _selfUniqueAddress;
 
         // A Replicator subscribes to cluster events with InitialStateAsEvents, and that replay
         // reports each current member at its CURRENT status. A Replicator that starts after a
@@ -328,16 +333,26 @@ namespace Akka.DistributedData
         // there via ReceiveOtherMemberEvent. Both sets are pruned in ReceiveMemberRemoved, so a
         // removed node stops being trusted. Reusing sets that are already maintained avoids
         // introducing new membership state purely to answer this question.
-        private bool IsKnownNode(Address node) => _nodes.Contains(node) || _weaklyUpNodes.Contains(node) ||
-                                                  _joiningNodes.Contains(node) || _exitingNodes.Contains(node) ||
-                                                  _leader.Any(x => x.Address == node) || _selfAddress == node;
+        //
+        // The check compares UniqueAddress, so a restarted process at the same host:port is not
+        // trusted until its own UID shows up in a member event.
+        private bool IsKnownNode(UniqueAddress node) => _nodes.Contains(node) || _weaklyUpNodes.Contains(node) ||
+                                                        _joiningNodes.Contains(node) || _exitingNodes.Contains(node) ||
+                                                        _leader.Any(x => x.UniqueAddress.Equals(node)) || _selfUniqueAddress.Equals(node);
 
         /// <summary>
         /// For pruning timeouts are based on clock that is only increased when all nodes are reachable.
+        /// Both values are in nanoseconds; <see cref="_previousClockTime"/> is read from <see cref="MonotonicClock"/>
+        /// (the counterpart of JVM's System.nanoTime), so the clock can't jump with the wall clock.
         /// </summary>
         private long _previousClockTime;
         private long _allReachableClockTime = 0;
-        private ImmutableHashSet<Address> _unreachable = ImmutableHashSet<Address>.Empty;
+        private ImmutableHashSet<UniqueAddress> _unreachable = ImmutableHashSet<UniqueAddress>.Empty;
+
+        /// <summary>
+        /// <see cref="_unreachable"/> as addresses, for the read/write aggregators.
+        /// </summary>
+        private IImmutableSet<Address> UnreachableAddresses => _unreachable.Select(n => n.Address).ToImmutableHashSet();
 
         /// <summary>
         /// The actual data.
@@ -396,7 +411,7 @@ namespace Akka.DistributedData
             _serializer = Context.System.Serialization.FindSerializerForType(typeof(DataEnvelope));
             _maxPruningDisseminationNanos = _settings.MaxPruningDissemination.Ticks * 100;
 
-            _previousClockTime = DateTime.UtcNow.Ticks * 100;
+            _previousClockTime = MonotonicClock.GetNanos();
 
             _hasDurableKeys = settings.DurableKeys.Count > 0;
             var durableKeysBuilder = ImmutableHashSet.CreateBuilder<string>();
@@ -440,16 +455,16 @@ namespace Akka.DistributedData
             if (excludeExiting && !_exitingNodes.IsEmpty)
             {
                 if (_settings.PreferOldest)
-                    return _membersByAge.Where(i => !_exitingNodes.Contains(i.Address)).Select(i => i.Address).ToImmutableList();
+                    return _membersByAge.Where(i => !_exitingNodes.Contains(i.UniqueAddress)).Select(i => i.Address).Distinct().ToImmutableList();
                 else
-                    return _nodes.Except(_exitingNodes).ToImmutableList();
+                    return _nodes.Except(_exitingNodes).Select(n => n.Address).Distinct().ToImmutableList();
             }
             else
             {
                 if (_settings.PreferOldest)
-                    return _membersByAge.Select(i => i.Address).ToImmutableList();
+                    return _membersByAge.Select(i => i.Address).Distinct().ToImmutableList();
                 else
-                    return _nodes.ToImmutableList();
+                    return _nodes.Select(n => n.Address).Distinct().ToImmutableList();
             }
         }
 
@@ -567,15 +582,15 @@ namespace Akka.DistributedData
                         switch (msg)
                         {
                             case Status s:
-                                ReceiveStatus(s.Digests, s.Chunk, s.TotalChunks); return true;
+                                ReceiveStatus(s.Digests, s.Chunk, s.TotalChunks, s.FromSystemUid); return true;
                             case Gossip g:
-                                ReceiveGossip(g.UpdatedData, g.SendBack); return true;
+                                ReceiveGossip(g.UpdatedData, g.SendBack, g.FromSystemUid); return true;
                         }
                     }
                     return true;
 
                 case ISendingSystemUid msg:
-                    if (msg.FromNode != null && !IsKnownNode(msg.FromNode.Address))
+                    if (msg.FromNode != null && !IsKnownNode(msg.FromNode))
                     {
                         // When restarting a node with same host:port it is possible that a Replicator on another node
                         // is sending messages to the restarted node even if it hasn't joined the same cluster.
@@ -639,7 +654,7 @@ namespace Akka.DistributedData
             {
                 var excludeExiting = consistency is ReadMajorityPlus or ReadAll;
 
-                Context.ActorOf(ReadAggregator.Props(key, consistency, req, NodesForReadWrite(excludeExiting), _unreachable, !_settings.PreferOldest, localValue, Sender)
+                Context.ActorOf(ReadAggregator.Props(key, consistency, req, NodesForReadWrite(excludeExiting), UnreachableAddresses, !_settings.PreferOldest, localValue, Sender, _selfUniqueAddress)
                     .WithDispatcher(Context.Props.Dispatcher));
             }
         }
@@ -757,7 +772,7 @@ namespace Akka.DistributedData
                     var excludeExiting = consistency is WriteMajorityPlus or WriteAll;
 
                     var writeAggregator = Context.ActorOf(WriteAggregator
-                        .Props(key, writeEnvelope, writeDelta, consistency, request, NodesForReadWrite(excludeExiting), _unreachable, shuffle, Sender, durable)
+                        .Props(key, writeEnvelope, writeDelta, consistency, request, NodesForReadWrite(excludeExiting), UnreachableAddresses, shuffle, Sender, durable)
                         .WithDispatcher(Context.Props.Dispatcher));
 
                     if (durable)
@@ -883,7 +898,7 @@ namespace Akka.DistributedData
                     var excludeExiting = consistency is WriteMajorityPlus or WriteAll;
 
                     var writeAggregator = Context.ActorOf(WriteAggregator
-                        .Props(key, DeletedEnvelope, null, consistency, request, NodesForReadWrite(excludeExiting), _unreachable, !_settings.PreferOldest, Sender, durable)
+                        .Props(key, DeletedEnvelope, null, consistency, request, NodesForReadWrite(excludeExiting), UnreachableAddresses, !_settings.PreferOldest, Sender, durable)
                         .WithDispatcher(Context.Props.Dispatcher));
 
                     if (durable)
@@ -1106,13 +1121,17 @@ namespace Akka.DistributedData
             }
         }
 
-        private void GossipTo(Address address)
+        private void GossipTo(UniqueAddress node)
         {
-            var to = Replica(address);
+            var to = Replica(node.Address);
+            // Address the gossip to this incarnation of the node: a process restarted on the same
+            // host:port that has not joined the cluster yet discards it (see IDestinationSystemUid).
+            long? toSystemUid = node.Uid;
             if (_dataEntries.Count <= _settings.MaxDeltaElements)
             {
                 var status = new Internal.Status(_dataEntries
-                    .ToImmutableDictionary(x => x.Key, y => GetDigest(y.Key)), chunk: 0, totalChunks: 1);
+                    .ToImmutableDictionary(x => x.Key, y => GetDigest(y.Key)), chunk: 0, totalChunks: 1,
+                    toSystemUid, SelfFromSystemUid);
                 to.Tell(status);
             }
             else
@@ -1132,20 +1151,26 @@ namespace Akka.DistributedData
                     var chunk = (int)(_statusCount % totChunks);
                     var entries = _dataEntries.Where(x => Math.Abs(MurmurHash.StringHash(x.Key) % totChunks) == chunk)
                         .ToImmutableDictionary(x => x.Key, y => GetDigest(y.Key));
-                    var status = new Internal.Status(entries, chunk, totChunks);
+                    var status = new Internal.Status(entries, chunk, totChunks, toSystemUid, SelfFromSystemUid);
                     to.Tell(status);
                 }
             }
         }
 
-        private Address SelectRandomNode(IReadOnlyList<Address> addresses)
+        private static UniqueAddress SelectRandomNode(IReadOnlyList<UniqueAddress> nodes)
         {
-            if (addresses.Count > 0)
+            if (nodes.Count > 0)
             {
-                return addresses[ThreadLocalRandom.Current.Next(addresses.Count)];
+                return nodes[ThreadLocalRandom.Current.Next(nodes.Count)];
             }
             return null;
         }
+
+        /// <summary>
+        /// Sent as <c>FromSystemUid</c> in <see cref="Internal.Status"/> and <see cref="Gossip"/>, so the receiver can
+        /// address its replies to this incarnation.
+        /// </summary>
+        private long? SelfFromSystemUid => _selfUniqueAddress.Uid;
 
         private ActorSelection Replica(Address address) => Context.ActorSelection(Self.Path.ToStringWithAddress(address));
 
@@ -1155,7 +1180,7 @@ namespace Akka.DistributedData
             return d != NotFoundDigest && d != otherDigest;
         }
 
-        private void ReceiveStatus(IImmutableDictionary<string, ByteString> otherDigests, int chunk, int totChunks)
+        private void ReceiveStatus(IImmutableDictionary<string, ByteString> otherDigests, int chunk, int totChunks, long? fromSystemUid)
         {
             if (_log.IsDebugEnabled && _settings.VerboseDebugLogging)
                 _log.Debug("Received gossip status from [{0}], chunk {1}/{2} containing [{3}]", Sender.Path.Address, chunk + 1, totChunks, string.Join(", ", otherDigests.Keys));
@@ -1187,7 +1212,8 @@ namespace Akka.DistributedData
                 if (_log.IsDebugEnabled && _settings.VerboseDebugLogging)
                     _log.Debug("Sending gossip to [{0}]: {1}", Sender.Path.Address, string.Join(", ", keys));
 
-                var g = new Gossip(keys.ToImmutableDictionary(x => x, _ => GetData(_)), !otherDifferentKeys.IsEmpty);
+                var g = new Gossip(keys.ToImmutableDictionary(x => x, _ => GetData(_)), !otherDifferentKeys.IsEmpty,
+                    fromSystemUid, SelfFromSystemUid);
                 Sender.Tell(g);
             }
 
@@ -1197,12 +1223,13 @@ namespace Akka.DistributedData
                 if (Context.System.Log.IsDebugEnabled)
                     Context.System.Log.Debug("Sending gossip status to {0}, requesting missing {1}", Sender.Path.Address, string.Join(", ", myMissingKeys));
 
-                var status = new Internal.Status(myMissingKeys.ToImmutableDictionary(x => x, _ => NotFoundDigest), chunk, totChunks);
+                var status = new Internal.Status(myMissingKeys.ToImmutableDictionary(x => x, _ => NotFoundDigest), chunk, totChunks,
+                    fromSystemUid, SelfFromSystemUid);
                 Sender.Tell(status);
             }
         }
 
-        private void ReceiveGossip(IImmutableDictionary<string, DataEnvelope> updatedData, bool sendBack)
+        private void ReceiveGossip(IImmutableDictionary<string, DataEnvelope> updatedData, bool sendBack, long? fromSystemUid)
         {
             if (_log.IsDebugEnabled && _settings.VerboseDebugLogging)
                 _log.Debug("Received gossip from [{0}], containing [{1}]", Sender.Path.Address, string.Join(", ", updatedData.Keys));
@@ -1222,7 +1249,8 @@ namespace Akka.DistributedData
                 }
             }
 
-            if (sendBack && replyData.Count != 0) Sender.Tell(new Gossip(replyData.ToImmutable(), sendBack: false));
+            if (sendBack && replyData.Count != 0)
+                Sender.Tell(new Gossip(replyData.ToImmutable(), sendBack: false, fromSystemUid, SelfFromSystemUid));
         }
 
         private void ReceiveSubscribe(IKey key, IActorRef subscriber)
@@ -1301,15 +1329,15 @@ namespace Akka.DistributedData
         private void ReceiveMemberJoining(Member m)
         {
             if (MatchingRole(m) && m.Address != _selfAddress)
-                _joiningNodes = _joiningNodes.Add(m.Address);
+                _joiningNodes = _joiningNodes.Add(m.UniqueAddress);
         }
 
         private void ReceiveMemberWeaklyUp(Member m)
         {
             if (MatchingRole(m) && m.Address != _selfAddress)
             {
-                _weaklyUpNodes = _weaklyUpNodes.Add(m.Address);
-                _joiningNodes = _joiningNodes.Remove(m.Address);
+                _weaklyUpNodes = _weaklyUpNodes.Add(m.UniqueAddress);
+                _joiningNodes = _joiningNodes.Remove(m.UniqueAddress);
             }
         }
 
@@ -1320,9 +1348,9 @@ namespace Akka.DistributedData
                 _leader = _leader.Add(m);
                 if (m.Address != _selfAddress)
                 {
-                    _nodes = _nodes.Add(m.Address);
-                    _weaklyUpNodes = _weaklyUpNodes.Remove(m.Address);
-                    _joiningNodes = _joiningNodes.Remove(m.Address);
+                    _nodes = _nodes.Add(m.UniqueAddress);
+                    _weaklyUpNodes = _weaklyUpNodes.Remove(m.UniqueAddress);
+                    _joiningNodes = _joiningNodes.Remove(m.UniqueAddress);
                     if (_settings.PreferOldest)
                         _membersByAge = _membersByAge.Add(m);
                 }
@@ -1332,26 +1360,30 @@ namespace Akka.DistributedData
         private void ReceiveMemberExiting(Member m)
         {
             if (MatchingRole(m) && m.Address != _selfAddress)
-                _exitingNodes = _exitingNodes.Add(m.Address);
+                _exitingNodes = _exitingNodes.Add(m.UniqueAddress);
         }
 
         private void ReceiveMemberRemoved(Member m)
         {
-            if (m.Address == _selfAddress) Context.Stop(Self);
+            if (m.UniqueAddress.Equals(_selfUniqueAddress)) Context.Stop(Self);
             else if (MatchingRole(m))
             {
                 _log.Debug("Adding removed node [{0}] from MemberRemoved", m.UniqueAddress);
 
+                // Remove by UniqueAddress only, so removing an old incarnation never touches a
+                // newer one at the same address.
+                var node = m.UniqueAddress;
+
                 // filter, it's possible that the ordering is changed since it based on MemberStatus
-                _leader = _leader.Where(x => x.Address != m.Address).ToImmutableSortedSet(Member.LeaderStatusOrdering);
+                _leader = _leader.Where(x => !x.UniqueAddress.Equals(node)).ToImmutableSortedSet(Member.LeaderStatusOrdering);
 
-                _nodes = _nodes.Remove(m.Address);
-                _weaklyUpNodes = _weaklyUpNodes.Remove(m.Address);
-                _joiningNodes = _joiningNodes.Remove(m.Address);
-                _exitingNodes = _exitingNodes.Remove(m.Address);
+                _nodes = _nodes.Remove(node);
+                _weaklyUpNodes = _weaklyUpNodes.Remove(node);
+                _joiningNodes = _joiningNodes.Remove(node);
+                _exitingNodes = _exitingNodes.Remove(node);
 
-                _removedNodes = _removedNodes.SetItem(m.UniqueAddress, _allReachableClockTime);
-                _unreachable = _unreachable.Remove(m.Address);
+                _removedNodes = _removedNodes.SetItem(node, _allReachableClockTime);
+                _unreachable = _unreachable.Remove(node);
                 if (_settings.PreferOldest)
                     _membersByAge = _membersByAge.Remove(m);
                 _deltaPropagationSelector.CleanupRemovedNode(m.Address);
@@ -1360,12 +1392,12 @@ namespace Akka.DistributedData
 
         private void ReceiveUnreachable(Member m)
         {
-            if (MatchingRole(m)) _unreachable = _unreachable.Add(m.Address);
+            if (MatchingRole(m)) _unreachable = _unreachable.Add(m.UniqueAddress);
         }
 
         private void ReceiveReachable(Member m)
         {
-            if (MatchingRole(m)) _unreachable = _unreachable.Remove(m.Address);
+            if (MatchingRole(m)) _unreachable = _unreachable.Remove(m.UniqueAddress);
         }
 
         private void ReceiveOtherMemberEvent(Member m)
@@ -1381,7 +1413,9 @@ namespace Akka.DistributedData
 
         private void ReceiveClockTick()
         {
-            var now = DateTime.UtcNow.Ticks * TimeSpan.TicksPerMillisecond / 100; // we need ticks per nanosec.
+            // Same monotonic nanosecond source as the constructor, so even the first tick adds only the
+            // time that really elapsed; nodes removed before it are recorded at clock time 0.
+            var now = MonotonicClock.GetNanos();
             if (_unreachable.Count == 0)
                 _allReachableClockTime += (now - _previousClockTime);
             _previousClockTime = now;
@@ -1405,13 +1439,15 @@ namespace Akka.DistributedData
 
         private void CollectRemovedNodes()
         {
-            var knownNodes = AllNodes.Union(_removedNodes.Keys.Select(x => x.Address));
+            // Compare by UniqueAddress: data written by an older incarnation counts as removed even
+            // when a newer incarnation now lives at the same address.
+            var knownNodes = AllNodes.Union(_removedNodes.Keys);
             var newRemovedNodes = new HashSet<UniqueAddress>();
             foreach (var pair in _dataEntries)
             {
                 if (pair.Value.envelope.Data is IRemovedNodePruning removedNodePruning)
                 {
-                    newRemovedNodes.UnionWith(removedNodePruning.ModifiedByNodes.Where(n => !(n == _selfUniqueAddress || knownNodes.Contains(n.Address))));
+                    newRemovedNodes.UnionWith(removedNodePruning.ModifiedByNodes.Where(n => !(n == _selfUniqueAddress || knownNodes.Contains(n))));
                 }
             }
 
@@ -1481,7 +1517,7 @@ namespace Akka.DistributedData
                 {
                     foreach (var entry2 in envelope.Pruning)
                     {
-                        if (entry2.Value is PruningInitialized init && init.Owner == _selfUniqueAddress && (AllNodes.IsEmpty || AllNodes.IsSubsetOf(init.Seen)))
+                        if (entry2.Value is PruningInitialized init && init.Owner == _selfUniqueAddress && (AllNodes.IsEmpty || AllNodes.All(n => init.Seen.Contains(n.Address))))
                         {
                             var removed = entry2.Key;
                             var isDurable = IsDurable(key);
@@ -1551,7 +1587,10 @@ namespace Akka.DistributedData
             {
                 get
                 {
-                    var allNodes = _replicator.AllNodes.Except(_replicator._unreachable).ToImmutableArray();
+                    var allNodes = _replicator.AllNodes
+                        .Where(n => !_replicator._unreachable.Contains(n))
+                        .Select(n => n.Address)
+                        .ToImmutableArray();
                     return allNodes;
                 }
             }

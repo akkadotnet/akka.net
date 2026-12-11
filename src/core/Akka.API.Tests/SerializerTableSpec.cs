@@ -46,8 +46,9 @@ namespace Akka.API.Tests
         private const string SwitchName = "Akka.DynamicTypeLoading";
 
         /// <param name="Supersedes">The legacy alias this V2 row takes over when the Serialization V2 switch is on; null otherwise.</param>
+        /// <param name="KeptOnLegacy">The module's types that stay on their legacy row when the switch is on; rendered into the approved snapshot.</param>
         private sealed record TableRow(string Module, string Alias, Type Serializer, int Id, IReadOnlyCollection<Type> BoundTypes,
-            string Supersedes = null);
+            string Supersedes = null, IReadOnlyCollection<Type> KeptOnLegacy = null);
 
         private static string TypeName(Type type) => $"{type.FullName}, {type.Assembly.GetName().Name}";
 
@@ -66,7 +67,7 @@ namespace Akka.API.Tests
                     // a serializer that read its id from HOCON would throw here, since the system has none of the module rows
                     foreach (var details in module.Create((ExtendedActorSystem)system))
                         rows.Add(new TableRow(assembly, details.Alias, details.Serializer.GetType(), details.Serializer.Identifier,
-                            details.UseFor.ToList(), module.Supersedes.TryGetValue(details.Alias, out var legacy) ? legacy : null));
+                            details.UseFor.ToList(), module.Supersedes.TryGetValue(details.Alias, out var legacy) ? legacy : null, module.KeptOnLegacy.ToList()));
                 }
 
                 return rows;
@@ -113,6 +114,15 @@ namespace Akka.API.Tests
                     foreach (var name in row.BoundTypes.Select(TypeName).OrderBy(n => n, StringComparer.Ordinal))
                         text.Append("    ").Append(name).Append('\n');
                 }
+
+                // a module-wide declaration, so a change to it shows up as an approval diff
+                var kept = module.First().KeptOnLegacy;
+                if (kept is { Count: > 0 })
+                {
+                    text.Append("  kept on legacy when the switch is on\n");
+                    foreach (var name in kept.Select(TypeName).OrderBy(n => n, StringComparer.Ordinal))
+                        text.Append("    ").Append(name).Append('\n');
+                }
             }
 
             return text.ToString();
@@ -122,6 +132,32 @@ namespace Akka.API.Tests
         public async Task ApproveModuleSerializerTables()
         {
             await Verifier.Verify(Render(await BuildModuleRowsAsync()));
+        }
+
+        /// <summary>The (module, type name) pairs the approved snapshot lists as kept on legacy.</summary>
+        private static HashSet<(string Module, string Type)> ApprovedKeptOnLegacy([CallerFilePath] string sourceFile = "")
+        {
+            var path = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(sourceFile)!, "verify",
+                "SerializerTableSpec.ApproveModuleSerializerTables.DotNet.verified.txt");
+            var kept = new HashSet<(string, string)>();
+            string module = null;
+            var inKept = false;
+            foreach (var line in System.IO.File.ReadAllLines(path))
+            {
+                if (line.StartsWith("module ", StringComparison.Ordinal))
+                {
+                    module = line.Substring("module ".Length).Trim();
+                    inKept = false;
+                }
+                else if (line.StartsWith("  kept on legacy", StringComparison.Ordinal))
+                    inKept = true;
+                else if (line.StartsWith("  ", StringComparison.Ordinal) && !line.StartsWith("   ", StringComparison.Ordinal))
+                    inKept = false;
+                else if (inKept)
+                    kept.Add((module, line.Trim()));
+            }
+
+            return kept;
         }
 
         [Fact(DisplayName = "Should_have_unique_aliases_When_combining_every_module_and_core")]
@@ -247,6 +283,8 @@ namespace Akka.API.Tests
         public async Task Should_resolve_every_table_entry_When_the_serialization_v2_switch_is_on(bool dynamicTypeLoading)
         {
             var rows = await BuildModuleRowsAsync();
+            // what stays on legacy comes from the approved snapshot, not from the module under test
+            var keptNames = ApprovedKeptOnLegacy();
             var supersededBy = rows.Where(r => r.Supersedes is not null).ToDictionary(r => (r.Module, r.Supersedes));
 
             var system = ActorSystem.Create("serializer-table-v2-switch", "akka.actor.serialization-v2 = on");
@@ -264,9 +302,12 @@ namespace Akka.API.Tests
 
                         var expected = supersededBy.TryGetValue((row.Module, row.Alias), out var v2) ? v2.Serializer : row.Serializer;
                         foreach (var type in row.BoundTypes)
-                            Assert.True(expected == serialization.FindSerializerForType(type).GetType(),
+                        {
+                            var want = keptNames.Contains((row.Module, TypeName(type))) ? row.Serializer : expected;
+                            Assert.True(want == serialization.FindSerializerForType(type).GetType(),
                                 $"{type.FullName} ({row.Module}) resolved to {serialization.FindSerializerForType(type).GetType().FullName}, " +
-                                $"not {expected.FullName}");
+                                $"not {want.FullName}");
+                        }
                     }
                 }
                 finally

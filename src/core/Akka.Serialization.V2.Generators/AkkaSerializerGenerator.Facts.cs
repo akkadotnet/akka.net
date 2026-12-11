@@ -89,14 +89,19 @@ public sealed partial class AkkaSerializerGenerator
 
         void CollectFrom(MessageInfo message)
         {
-            foreach (var field in message.Fields)
+            foreach (var field in EnumerateSchemaFields(message))
             {
-                // A union field whose static type is not a named type has a default key with a null
-                // MetadataName; there is no hierarchy to walk for it.
-                if (field.Mapping.Kind != FieldKind.Union || !field.UnionMembers.IsEmpty || string.IsNullOrEmpty(field.Mapping.Key.MetadataName))
-                    continue;
+                // A union (a field's own type, or a collection element or dictionary value) whose
+                // static type is not a named type has a default key with a null MetadataName; there
+                // is no hierarchy to walk for it. A position a message formatter default claims is
+                // written by that formatter, so it has no hierarchy to walk either.
+                foreach (var site in EnumerateUnformattedUnionSites(field, message.Formatters))
+                {
+                    if (!site.Members.IsEmpty || string.IsNullOrEmpty(site.Key.MetadataName))
+                        continue;
 
-                discovered.Add(field.Mapping.Key);
+                    discovered.Add(site.Key);
+                }
             }
         }
 
@@ -152,9 +157,9 @@ public sealed partial class AkkaSerializerGenerator
 
         void CollectFrom(MessageInfo message)
         {
-            foreach (var field in message.Fields)
+            foreach (var field in EnumerateSchemaFields(message))
             {
-                foreach (var nested in EnumerateNestedValueMappings(field.Mapping))
+                foreach (var nested in EnumerateNestedValueMappings(field.Mapping, message.Formatters))
                 {
                     if (unsealed.Contains(nested.Key))
                         used.Add(nested.Key);
@@ -191,14 +196,55 @@ public sealed partial class AkkaSerializerGenerator
     /// depth. Each one is written as that class's own fields, so a subclass value in any of these
     /// positions would lose its own fields (AKKASG052).
     /// </summary>
-    internal static IEnumerable<TypeMapping> EnumerateNestedValueMappings(TypeMapping mapping)
+    internal static IEnumerable<TypeMapping> EnumerateNestedValueMappings(TypeMapping mapping, ImmutableArray<FormatterInfo> messageFormatters = default)
     {
+        if (FindFormatter(mapping, messageFormatters) != null)
+            yield break;
+
         if (mapping.Kind == FieldKind.Object && !mapping.IsValueType)
             yield return mapping;
 
         foreach (var argument in mapping.TypeArguments)
         {
-            foreach (var nested in EnumerateNestedValueMappings(argument))
+            foreach (var nested in EnumerateNestedValueMappings(argument, messageFormatters))
+                yield return nested;
+        }
+    }
+
+    /// <summary>
+    /// <see cref="FieldInfo.EnumerateUnionSites"/>, minus every position a formatter claims (a message
+    /// formatter default, or a serializer registration when <paramref name="serializerFormatters"/> is
+    /// given): the formatter writes that position, so it is not a union.
+    /// </summary>
+    private static IEnumerable<UnionSite> EnumerateUnformattedUnionSites(
+        FieldInfo field, ImmutableArray<FormatterInfo> messageFormatters, Dictionary<TypeKey, FormatterInfo>? serializerFormatters = null)
+    {
+        if (messageFormatters.IsDefaultOrEmpty && (serializerFormatters == null || serializerFormatters.Count == 0))
+            return field.EnumerateUnionSites();
+
+        if (FindFormatter(field.Mapping, messageFormatters, serializerFormatters) != null)
+            return Enumerable.Empty<UnionSite>();
+
+        return field.Mapping.Kind == FieldKind.Union
+            ? field.EnumerateUnionSites()
+            : EnumerateUnformattedElementUnionSites(field.Mapping, messageFormatters, serializerFormatters);
+    }
+
+    private static IEnumerable<UnionSite> EnumerateUnformattedElementUnionSites(
+        TypeMapping mapping, ImmutableArray<FormatterInfo> messageFormatters, Dictionary<TypeKey, FormatterInfo>? serializerFormatters)
+    {
+        foreach (var argument in mapping.TypeArguments)
+        {
+            if (FindFormatter(argument, messageFormatters, serializerFormatters) != null)
+                continue;
+
+            if (argument.Kind == FieldKind.Union)
+            {
+                yield return new UnionSite(argument.Key, argument.UnionTypeFullName, argument.UnionMembers, argument.IsDiscoveredUnion, argument.IsCSharpUnion);
+                continue;
+            }
+
+            foreach (var nested in EnumerateUnformattedElementUnionSites(argument, messageFormatters, serializerFormatters))
                 yield return nested;
         }
     }
@@ -300,16 +346,19 @@ public sealed partial class AkkaSerializerGenerator
 
         void CollectFrom(MessageInfo message)
         {
-            foreach (var field in message.Fields)
+            foreach (var field in EnumerateSchemaFields(message))
             {
-                if (field.Mapping.Kind != FieldKind.Union || !field.UnionMembers.IsEmpty)
-                    continue;
+                foreach (var site in field.EnumerateUnionSites())
+                {
+                    if (!site.Members.IsEmpty)
+                        continue;
 
-                var key = field.Mapping.Key;
-                if (string.IsNullOrEmpty(key.MetadataName) || !seen.Add(key))
-                    continue;
+                    var key = site.Key;
+                    if (string.IsNullOrEmpty(key.MetadataName) || !seen.Add(key))
+                        continue;
 
-                builder.Add(key);
+                    builder.Add(key);
+                }
             }
         }
 
@@ -699,10 +748,20 @@ public sealed partial class AkkaSerializerGenerator
                 }
             }
 
-            if (candidate.TypeKind is not (TypeKind.Class or TypeKind.Struct) || candidate.IsAbstract || candidate.IsGenericType)
+            if (candidate.TypeKind is not (TypeKind.Class or TypeKind.Struct) || candidate.IsGenericType)
                 continue;
 
             var isMarked = knownTypes.SerializableAttribute != null && HasSerializableAttribute(candidate, knownTypes);
+            if (candidate.IsAbstract && !(isMarked && IsFSharpUnion(candidate)))
+                continue;
+
+            // Public F# case classes inherit the protocol from the marked union. The union owns
+            // their dispatch and wire identity, so they do not need their own attribute.
+            if (!isMarked && candidate.BaseType is { } unionBase
+                && SymbolEqualityComparer.Default.Equals(candidate.ContainingType, unionBase)
+                && HasSerializableAttribute(unionBase, knownTypes) && IsFSharpUnion(unionBase))
+                continue;
+
             var protocols = GetProtocolNames(candidate);
             if (!isMarked && protocols.IsEmpty)
                 continue;
@@ -725,15 +784,51 @@ public sealed partial class AkkaSerializerGenerator
             return ImmutableArray<TypeKey>.Empty;
 
         ImmutableArray<TypeKey>.Builder? keys = null;
-        foreach (var property in type.GetMembers().OfType<IPropertySymbol>())
+        void CollectKey(UnionSite site)
         {
-            if (property.Type is not INamedTypeSymbol fieldType
-                || !property.GetAttributes().Any(attr => SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.FieldAttribute))
-                || !IsInferredUnionBase(fieldType, MapType(fieldType, knownTypes), knownTypes))
-                continue;
+            if (!site.Members.IsEmpty || string.IsNullOrEmpty(site.Key.MetadataName))
+                return;
 
             keys ??= ImmutableArray.CreateBuilder<TypeKey>();
-            keys.Add(TypeKey.FromSymbol(fieldType));
+            keys.Add(site.Key);
+        }
+
+        if (IsFSharpUnion(type))
+        {
+            var union = ExtractFSharpUnion(type, TypeKey.FromSymbol(type), string.Empty, knownTypes, string.Empty,
+                ImmutableArray<FormatterInfo>.Empty);
+            foreach (var field in EnumerateSchemaFields(union))
+                foreach (var site in field.EnumerateUnionSites())
+                    CollectKey(site);
+            return keys?.ToImmutable() ?? ImmutableArray<TypeKey>.Empty;
+        }
+
+        foreach (var property in GetFieldCandidateMembers(type, knownTypes))
+        {
+            if (GetFieldAttribute(property, knownTypes, out _) == null)
+                continue;
+
+            // An Option<T> field is a union (or a collection of unions) of the option's inner type.
+            var memberType = GetMemberType(property);
+            var propertyType = TryGetOptionInnerType(memberType, knownTypes) ?? memberType;
+            var mapping = MapType(propertyType, knownTypes);
+            if (propertyType is INamedTypeSymbol fieldType && IsInferredUnionBase(fieldType, mapping, knownTypes))
+            {
+                keys ??= ImmutableArray.CreateBuilder<TypeKey>();
+                keys.Add(TypeKey.FromSymbol(fieldType));
+                continue;
+            }
+
+            // A union that is a collection element or dictionary value needs its closed set collected
+            // just like a property-typed one.
+            foreach (var site in FieldInfo.EnumerateElementUnionSites(mapping))
+                CollectKey(site);
+
+            foreach (var schema in EnumerateEmbeddedSchemas(mapping))
+                foreach (var unionCase in schema.FSharpCases)
+                    foreach (var field in unionCase.Fields)
+                        foreach (var site in field.EnumerateUnionSites())
+                            CollectKey(site);
         }
 
         return keys?.ToImmutable() ?? ImmutableArray<TypeKey>.Empty;
@@ -928,13 +1023,16 @@ public sealed partial class AkkaSerializerGenerator
 
     /// <summary>
     /// The sorted (ordinal) names of every assembly <paramref name="compilation"/> references that
-    /// itself references Akka.Serialization.V2 -- Decision 19's pre-filter (see
-    /// <see cref="CompilationFacts.ReferencedAssembliesUsingV2"/>). An assembly that does not
-    /// reference V2 cannot declare an <c>[AkkaSerializable]</c> type (the attribute lives in V2), so
-    /// this narrows the candidate set the Decision 19/21 walks need to visit down to only the
-    /// assemblies that could possibly matter. Reads each referenced assembly's OWN metadata
-    /// AssemblyRef table (<see cref="IModuleSymbol.ReferencedAssemblies"/>), never its member types,
-    /// so this stays cheap even for a large reference closure.
+    /// itself references <c>Akka.Serialization.V2</c> or <c>Akka</c> -- Decision 19's pre-filter (see
+    /// <see cref="CompilationFacts.ReferencedAssembliesUsingV2"/>; the name predates the attributes
+    /// moving). <c>[AkkaSerializable]</c> and <c>[AkkaField]</c> live in <c>Akka</c> (forwarded from
+    /// <c>Akka.Serialization.V2</c>), while <c>[AkkaSerializer&lt;T&gt;]</c> lives in V2, so an assembly
+    /// that references neither cannot declare any of them. This narrows the candidate set the Decision
+    /// 19/21 walks need to visit. Reads each referenced assembly's OWN metadata AssemblyRef table
+    /// (<see cref="IModuleSymbol.ReferencedAssemblies"/>), never its member types, so the filter itself
+    /// stays cheap even for a large reference closure. Referencing <c>Akka</c> is a weak signal, so the
+    /// real cost is the per-assembly type walk a qualifying assembly then gets -- paid once per
+    /// <see cref="MetadataReference"/> (see <see cref="ReferencedAssemblyFactsCache"/>), not per edit.
     /// </summary>
     private static ImmutableArray<string> ComputeReferencedAssembliesUsingV2(Compilation compilation, CancellationToken cancellationToken)
     {
@@ -943,7 +1041,7 @@ public sealed partial class AkkaSerializerGenerator
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (ReferencesAkkaSerializationV2(assembly))
+            if (ReferencesAttributeAssembly(assembly))
                 names.Add(assembly.Name);
         }
 
@@ -953,13 +1051,16 @@ public sealed partial class AkkaSerializerGenerator
 
     private const string AkkaSerializationV2AssemblyName = "Akka.Serialization.V2";
 
-    private static bool ReferencesAkkaSerializationV2(IAssemblySymbol assembly)
+    private const string AkkaCoreAssemblyName = "Akka";
+
+    private static bool ReferencesAttributeAssembly(IAssemblySymbol assembly)
     {
         foreach (var module in assembly.Modules)
         {
             foreach (var identity in module.ReferencedAssemblies)
             {
-                if (string.Equals(identity.Name, AkkaSerializationV2AssemblyName, StringComparison.Ordinal))
+                if (string.Equals(identity.Name, AkkaSerializationV2AssemblyName, StringComparison.Ordinal)
+                    || string.Equals(identity.Name, AkkaCoreAssemblyName, StringComparison.Ordinal))
                     return true;
             }
         }

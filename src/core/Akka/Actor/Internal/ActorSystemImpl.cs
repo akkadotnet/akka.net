@@ -51,6 +51,8 @@ namespace Akka.Actor.Internal
         private IScheduler _scheduler;
         private ActorProducerPipelineResolver _actorProducerPipelineResolver;
         private TerminationCallbacks _terminationCallbacks;
+        private bool _use64BitActorUids;
+        private long _actorUidCounter;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="ActorSystemImpl"/> class.
@@ -83,12 +85,12 @@ namespace Akka.Actor.Internal
             ActorSystemSetup setup,
             Option<Props>? guardianProps = null)
         {
-            if(!Regex.Match(name, "^[a-zA-Z0-9][a-zA-Z0-9-]*$").Success)
+            if (!Regex.Match(name, "^[a-zA-Z0-9][a-zA-Z0-9-]*$").Success)
                 throw new ArgumentException(
                     $"Invalid ActorSystem name [{name}], must contain only word characters (i.e. [a-zA-Z0-9] plus non-leading '-')", nameof(name));
 
             // Not checking for empty Config here, default values will be substituted in Settings class constructor (called in ConfigureSettings)
-            if(config is null)
+            if (config is null)
                 throw new ArgumentNullException(nameof(config), $"Cannot create {typeof(ActorSystemImpl)}: Configuration must not be null.");
 
             _name = name;
@@ -236,7 +238,7 @@ namespace Akka.Actor.Internal
                 }
                 catch (Exception)
                 {
-                    try { StopScheduler();}
+                    try { StopScheduler(); }
                     catch
                     {
                         // ignored
@@ -252,7 +254,7 @@ namespace Akka.Actor.Internal
             var showSerializerWarning = Settings.Config.HasPath(configPath) && !Settings.Config.GetBoolean(configPath, false);
 
             if (showSerializerWarning &&
-                Serialization.FindSerializerForType(typeof (object)) is NewtonSoftJsonSerializer)
+                Serialization.FindSerializerForType(typeof(object)) is NewtonSoftJsonSerializer)
             {
                 Log.Warning($"NewtonSoftJsonSerializer has been detected as a default serializer. " +
                             $"It will be obsoleted in Akka.NET starting from version 1.5 in the favor of Hyperion " +
@@ -264,9 +266,9 @@ namespace Akka.Actor.Internal
         /// <inheritdoc/>
         public override IActorRef ActorOf(Props props, string name = null)
         {
-            if(GuardianProps.IsEmpty)
+            if (GuardianProps.IsEmpty)
                 return _provider.Guardian.Cell.AttachChild(props, false, name);
-            throw new InvalidOperationException($"cannot create top-level actor { (string.IsNullOrEmpty(name) ? "" : $"[{name} ]")}from the outside on ActorSystem with custom user guardian");
+            throw new InvalidOperationException($"cannot create top-level actor {(string.IsNullOrEmpty(name) ? "" : $"[{name} ]")}from the outside on ActorSystem with custom user guardian");
         }
 
         /// <inheritdoc/>
@@ -386,7 +388,7 @@ namespace Akka.Actor.Internal
             // Setup ids go first; one also named in HOCON registers once, since RegisterExtension keys by type
             var extensions = new List<IExtensionId>(_settings.Setup.Get<ExtensionsSetup>()
                 .Select(s => s.ExtensionIds).GetOrElse(Array.Empty<IExtensionId>()));
-            foreach(var extensionFqn in _settings.Config.GetStringList("akka.extensions", new string[] { }))
+            foreach (var extensionFqn in _settings.Config.GetStringList("akka.extensions", new string[] { }))
             {
                 try
                 {
@@ -396,7 +398,7 @@ namespace Akka.Actor.Internal
                         continue;
                     }
                 }
-                catch(Exception ex)
+                catch (Exception ex)
                 {
                     _log.Error(ex, "While trying to load extension [{0}], skipping...", extensionFqn);
                     continue;
@@ -416,7 +418,7 @@ namespace Akka.Actor.Internal
                         "akka.extensions", extensionFqn, "an IExtensionId registered through ExtensionsSetup"));
 
                 var extensionType = ResolveExtensionType(extensionFqn);
-                if(extensionType == null || !typeof(IExtensionId).IsAssignableFrom(extensionType) || extensionType.IsAbstract || !extensionType.IsClass)
+                if (extensionType == null || !typeof(IExtensionId).IsAssignableFrom(extensionType) || extensionType.IsAbstract || !extensionType.IsClass)
                 {
                     _log.Error("[{0}] is not an 'ExtensionId', skipping...", extensionFqn);
                     continue;
@@ -427,7 +429,7 @@ namespace Akka.Actor.Internal
                     var extension = (IExtensionId)Activator.CreateInstance(extensionType);
                     extensions.Add(extension);
                 }
-                catch(Exception ex)
+                catch (Exception ex)
                 {
                     _log.Error(ex, "While trying to load extension [{0}], skipping...", extensionFqn);
                 }
@@ -442,7 +444,7 @@ namespace Akka.Actor.Internal
 
         private void ConfigureExtensions(IEnumerable<IExtensionId> extensionIdProviders)
         {
-            foreach(var extensionId in extensionIdProviders)
+            foreach (var extensionId in extensionIdProviders)
             {
                 RegisterExtension(extensionId);
             }
@@ -538,7 +540,31 @@ namespace Akka.Actor.Internal
         {
             // TODO: on this line, in scala, the config is validated with `Dispatchers.InternalDispatcherId` path removed.
             _settings = new Settings(this, config, setup);
+
+            // Artery is new in v1.6, so every Artery peer can parse wide UIDs; classic remoting
+            // and local-only systems keep the legacy random 31-bit UIDs. Decided once, here.
+            _use64BitActorUids = _settings.Config.GetBoolean("akka.remote.artery.enabled", false);
+            if (_use64BitActorUids)
+            {
+                // random start in [1, 2^62) so a restarted system does not repeat its predecessor's UIDs;
+                // incrementing from there can never overflow into negative values in practice
+                Span<byte> bytes = stackalloc byte[8];
+                System.Security.Cryptography.RandomNumberGenerator.Fill(bytes);
+                var start = BitConverter.ToInt64(bytes) & ((1L << 62) - 1);
+                _actorUidCounter = start == 0 ? 1 : start;
+            }
         }
+
+        /// <summary>
+        /// True when Artery remoting is enabled (<c>akka.remote.artery.enabled</c>), read once at startup.
+        /// </summary>
+        internal bool Use64BitActorUids => _use64BitActorUids;
+
+        /// <summary>
+        /// Next per-system actor UID: positive, non-zero and unique within this system.
+        /// Only valid when <see cref="Use64BitActorUids"/> is true.
+        /// </summary>
+        internal long NextActorUid() => Interlocked.Increment(ref _actorUidCounter);
 
         private void ConfigureEventStream()
         {
@@ -551,8 +577,9 @@ namespace Akka.Actor.Internal
             _serialization = new Serialization.Serialization(this);
         }
 
-        void ISupportSerializationConfigReload.ReloadSerialization() {
-            if(_serialization != null)
+        void ISupportSerializationConfigReload.ReloadSerialization()
+        {
+            if (_serialization != null)
                 ConfigureSerialization();
         }
 
@@ -723,7 +750,7 @@ namespace Akka.Actor.Internal
         /// </returns>
         public override Task Terminate()
         {
-            if(Settings.CoordinatedShutdownRunByActorSystemTerminate)
+            if (Settings.CoordinatedShutdownRunByActorSystemTerminate)
             {
                 return CoordinatedShutdown.Get(this)
                     .Run(CoordinatedShutdown.ActorSystemTerminateReason.Instance);
@@ -778,9 +805,9 @@ namespace Akka.Actor.Internal
                 {
                     const string space = " ";
                     var cell = wc.Underlying;
-                    sb.Append(string.IsNullOrEmpty(indent) ? "-> " : indent.Remove(indent.Length-1) + "L-> ")
+                    sb.Append(string.IsNullOrEmpty(indent) ? "-> " : indent.Remove(indent.Length - 1) + "L-> ")
                         .Append($"{node.Path.Name} {Logging.SimpleName(node)} ");
-                    
+
                     if (cell is ActorCell real)
                     {
                         var realActor = real.Actor;
@@ -842,55 +869,69 @@ namespace Akka.Actor.Internal
         }
     }
 
+#nullable enable
     /// <summary>
-    /// This class represents a callback used to run a task when the actor system is terminating.
+    /// Runs callbacks registered for actor system termination.
     /// </summary>
-    internal class TerminationCallbacks
+    internal sealed class TerminationCallbacks
     {
-        private Task _terminationTask;
-        private readonly AtomicReference<Task> _atomicRef;
+        private readonly TaskCompletionSource _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private TaskCompletionSource? _head;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="TerminationCallbacks" /> class.
         /// </summary>
-        /// <param name="upStreamTerminated">The task to run when the actor system is terminating</param>
-        public TerminationCallbacks(Task upStreamTerminated)
+        /// <param name="upstreamTerminated">The task that completes when the actor system has terminated</param>
+        public TerminationCallbacks(Task upstreamTerminated)
         {
-            _atomicRef = new AtomicReference<Task>(new Task(() => { }));
+            _head = _done;
 
-            upStreamTerminated.ContinueWith(_ =>
-            {
-                _terminationTask = _atomicRef.GetAndSet(null);
-                _terminationTask.Start();
-            });
+            _ = upstreamTerminated.ContinueWith(_ => Interlocked.Exchange(ref _head, null)?.SetResult(),
+                TaskScheduler.Default);
         }
 
         /// <summary>
-        /// Adds a continuation to the current task being performed.
+        /// Registers a callback to run once the actor system has terminated. Callbacks run sequentially,
+        /// most recently registered first.
         /// </summary>
-        /// <param name="code">The method to run as part of the continuation</param>
+        /// <param name="code">The callback to run</param>
         /// <exception cref="InvalidOperationException">This exception is thrown if the actor system has been terminated.</exception>
         public void Add(Action code)
         {
-            var previous = _atomicRef.Value;
-
-            if (_atomicRef.Value == null)
-                throw new InvalidOperationException("ActorSystem already terminated.");
-
-            var t = new Task(code);
-
-            if (_atomicRef.CompareAndSet(previous, t))
+            var promise = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            while (true)
             {
-                t.ContinueWith(_ => previous.Start());
-                return;
-            }
+                var previous = Volatile.Read(ref _head);
+                if (previous == null)
+                    throw new InvalidOperationException("ActorSystem already terminated.");
 
-            Add(code);
+                if (Interlocked.CompareExchange(ref _head, promise, previous) == previous)
+                {
+                    promise.Task.ContinueWith(_ =>
+                    {
+                        try
+                        {
+                            code();
+                        }
+                        catch (Exception ex)
+                        {
+                            // The logging system has already shut down.
+                            StandardOutWriter.WriteLine($"Termination callback failed: {ex}");
+                        }
+                        finally
+                        {
+                            previous.SetResult();
+                        }
+                    }, TaskScheduler.Default);
+                    return;
+                }
+            }
         }
 
         /// <summary>
-        /// The task that is currently being performed
+        /// A task that completes once the actor system has terminated and every registered callback has run.
         /// </summary>
-        public Task TerminationTask { get { return _atomicRef.Value ?? _terminationTask; } }
+        public Task TerminationTask => _done.Task;
     }
+#nullable restore
 }

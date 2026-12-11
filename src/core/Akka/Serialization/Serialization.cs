@@ -6,6 +6,7 @@
 //-----------------------------------------------------------------------
 
 using System;
+using System.Text;
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -968,14 +969,19 @@ namespace Akka.Serialization
         private void LogSerializationV2(ExtendedActorSystem system, List<LoadedModule> takeoverModules)
         {
             var takeovers = (takeoverModules ?? Enumerable.Empty<LoadedModule>())
-                .SelectMany(m => m.Takeovers)
-                .OrderBy(t => t.Legacy.Alias, StringComparer.Ordinal)
-                .Select(t =>
+                .SelectMany(m => m.Takeovers.Select(t => (Module: m, Takeover: t)))
+                .OrderBy(x => x.Takeover.Legacy.Alias, StringComparer.Ordinal)
+                .Select(x =>
                 {
-                    var moved = t.Legacy.UseFor.Count(type =>
+                    var t = x.Takeover;
+                    // types the module keeps on the legacy row never take part in the takeover
+                    var candidates = t.Legacy.UseFor.Except(x.Module.KeptOnLegacy).ToList();
+                    var moved = candidates.Count(type =>
                         _serializerMap.TryGetValue(type, out var now) && ReferenceEquals(now, t.V2.SerializerV2));
-                    var kept = t.Legacy.UseFor.Count - moved;
-                    return $"[{t.Legacy.Alias}] -> [{t.V2.Alias}] ({moved} of {t.Legacy.UseFor.Count} bindings" +
+                    var kept = candidates.Count - moved;
+                    var stay = t.Legacy.UseFor.Count - candidates.Count;
+                    return $"[{t.Legacy.Alias}] -> [{t.V2.Alias}] ({moved} of {candidates.Count} bindings" +
+                           (stay > 0 ? $", {stay} stay on legacy" : "") +
                            (kept > 0 ? $", {kept} kept by user configuration)" : ")");
                 })
                 .ToList();
@@ -1119,6 +1125,31 @@ namespace Akka.Serialization
             }
         }
 
+        internal SerializerV2 TryGetSerializerById(int serializerId)
+            => _serializersById.TryGetValue(serializerId, out var serializer) ? serializer : null;
+
+        /// <summary>
+        /// Deserializes sequence-backed bytes using a borrowed UTF-8 manifest, which must not be retained by the serializer.
+        /// </summary>
+        public object Deserialize(ReadOnlySequence<byte> bytes, int serializerId, ReadOnlySequence<byte> manifest)
+        {
+            if (!_serializersById.TryGetValue(serializerId, out var serializer))
+                return Deserialize(bytes, serializerId, Encoding.UTF8.GetString(in manifest));
+
+            var oldInfo = CurrentTransportInformation;
+            try
+            {
+                if (oldInfo == null)
+                    CurrentTransportInformation = SerializationInfo;
+
+                return serializer.Deserialize(bytes, manifest);
+            }
+            finally
+            {
+                CurrentTransportInformation = oldInfo;
+            }
+        }
+
         /// <summary>
         /// Returns the Serializer configured for the given object, returns the NullSerializer if it's null.
         /// </summary>
@@ -1229,6 +1260,7 @@ namespace Akka.Serialization
         /// <returns>Absolute path to the serialized actor.</returns>
         public static string SerializedActorPath(IActorRef actorRef)
         {
+            // Keep in sync with TryGetSerializedActorPathUtf8Length, which mirrors these branches.
             if (Equals(actorRef, ActorRefs.NoSender))
                 return string.Empty;
 
@@ -1275,6 +1307,82 @@ namespace Akka.Serialization
                 return res;
             }
         }
+
+        /// <summary>
+        /// INTERNAL API. The UTF-8 byte count of <see cref="SerializedActorPath"/> for <paramref name="actorRef"/>,
+        /// computed without building the string. Returns <c>false</c> for the branches that can't be counted
+        /// exactly without allocating, so the caller must fall back to <see cref="SerializedActorPath"/>.
+        /// </summary>
+        /// <remarks>
+        /// This must stay in sync with <see cref="SerializedActorPath"/>, branch for branch.
+        /// </remarks>
+        internal static bool TryGetSerializedActorPathUtf8Length(IActorRef actorRef, out int byteCount)
+        {
+            byteCount = 0;
+
+            // NoSender is null
+            if (Equals(actorRef, ActorRefs.NoSender))
+                return true;
+
+            var path = actorRef.Path;
+            ExtendedActorSystem originalSystem = null;
+            if (actorRef is ActorRefWithCell actorRefWithCell)
+            {
+                originalSystem = actorRefWithCell.Underlying.System.AsInstanceOf<ExtendedActorSystem>();
+            }
+
+            var info = CurrentTransportInformation;
+            if (info == null)
+            {
+                if (originalSystem == null)
+                {
+                    // ToSerializationFormat: the path's own address
+                    byteCount = SerializedActorPathUtf8Length(path, path.Address);
+                    return true;
+                }
+
+                Address defaultAddress;
+                try
+                {
+                    defaultAddress = originalSystem.Provider.DefaultAddress;
+                }
+                catch
+                {
+                    byteCount = SerializedActorPathUtf8Length(path, path.Address);
+                    return true;
+                }
+
+                byteCount = SerializedActorPathUtf8Length(path, defaultAddress);
+                return true;
+            }
+
+            if (originalSystem == null || originalSystem == info.System)
+            {
+                byteCount = SerializedActorPathUtf8Length(path, info.Address);
+                return true;
+            }
+
+            // a ref from a different system resolves its external address through the provider; not counted here
+            return false;
+        }
+
+        // Must match ActorPath.ToSerializationFormatWithAddress.
+        private static int SerializedActorPathUtf8Length(ActorPath path, Address address)
+        {
+            // IgnoreActorRef is formatted with ToString() and no uid
+            if (IgnoreActorRef.IsIgnoreRefPath(path))
+                return IgnoreActorRef.PathUtf8Length;
+
+            var prefixAddress = path.Address is { Host: not null, Port: not null } ? path.Address : address;
+            return prefixAddress.ToStringUtf8Length + path.ElementsWithUidUtf8Length;
+        }
+
+        /// <summary>
+        /// Returns the "serializer is missing" hint for <paramref name="serializerId"/>, or an empty string when a
+        /// serializer is registered for that id (in which case a deserialization failure came from the serializer itself).
+        /// </summary>
+        internal string GetMissingSerializerHint(int serializerId)
+            => _serializersById.ContainsKey(serializerId) ? string.Empty : Serializer.GetErrorForSerializerId(serializerId);
 
         internal Serializer GetSerializerById(int serializerId)
         {

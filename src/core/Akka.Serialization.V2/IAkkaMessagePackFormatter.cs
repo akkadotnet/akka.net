@@ -58,6 +58,11 @@ public interface IAkkaMessagePackFormatter<T>
     /// <summary>
     /// Reads a <typeparamref name="T"/> value previously written by <see cref="Write"/>.
     /// </summary>
+    /// <remarks>
+    /// Read MUST consume exactly ONE top-level MessagePack value, the one <see cref="Write"/> wrote. An inline
+    /// envelope payload has no length prefix, so a formatter that reads less or more leaves the enclosing
+    /// reader in the wrong place.
+    /// </remarks>
     /// <param name="reader">The MessagePack reader cursor.</param>
     T Read(ref MessagePackReader reader);
 

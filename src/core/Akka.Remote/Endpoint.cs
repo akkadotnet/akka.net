@@ -255,12 +255,14 @@ namespace Akka.Remote
         /// <param name="remoteAddress">The remote system address.</param>
         /// <param name="cause">The exception that caused the invalid association, if any.</param>
         /// <param name="disassociateInfo">The disassociation reason to report, if one is specified.</param>
-        public InvalidAssociation(string message, Address localAddress, Address remoteAddress, Exception cause = null, DisassociateInfo? disassociateInfo = null)
+        /// <param name="remoteUid">The UID of the remote system, when known from the handshake.</param>
+        public InvalidAssociation(string message, Address localAddress, Address remoteAddress, Exception cause = null, DisassociateInfo? disassociateInfo = null, long? remoteUid = null)
             : base(message, cause)
         {
             RemoteAddress = remoteAddress;
             LocalAddress = localAddress;
             DisassociationInfo = disassociateInfo;
+            RemoteUid = remoteUid;
         }
 
         /// <summary>
@@ -277,6 +279,11 @@ namespace Akka.Remote
         /// Gets the optional reason used to disassociate the connection.
         /// </summary>
         public DisassociateInfo? DisassociationInfo { get; private set; }
+
+        /// <summary>
+        /// The UID of the remote system, when known from the handshake.
+        /// </summary>
+        public long? RemoteUid { get; private set; }
     }
 
     /// <summary>
@@ -1881,7 +1888,7 @@ namespace Akka.Remote
               sm.SerializerId,
               sm.MessageManifest.IsEmpty ? "" : sm.MessageManifest.ToStringUtf8(),
               error.Message,
-              Serializer.GetErrorForSerializerId(sm.SerializerId));
+              Context.System.Serialization.GetMissingSerializerHint(sm.SerializerId));
         }
 
         private void NotReading()
@@ -1947,7 +1954,7 @@ namespace Akka.Remote
             {
                 case DisassociateInfo.Quarantined:
                     throw new InvalidAssociation("The remote system has quarantined this system. No further associations " +
-                                                   "to the remote system are possible until this system is restarted.", LocalAddress, RemoteAddress, disassociateInfo: DisassociateInfo.Quarantined);
+                                                   "to the remote system are possible until this system is restarted.", LocalAddress, RemoteAddress, disassociateInfo: DisassociateInfo.Quarantined, remoteUid: _uid);
                 case DisassociateInfo.Shutdown:
                     throw new ShutDownAssociation($"The remote system terminated the association because it is shutting down. Shut down address: {RemoteAddress}", LocalAddress, RemoteAddress);
                 case DisassociateInfo.Unknown:

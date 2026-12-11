@@ -1050,6 +1050,95 @@ namespace Akka.Streams.Tests.Dsl
             }, Materializer);
         }
 
+        [Theory(DisplayName = "Should fail current and late PartitionHub consumers when partitioning fails")]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Should_FailPartitionHubConsumers_When_PartitioningFails(bool unknownConsumerId)
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var failure = new TestException("partitioner failed");
+                var partition = PartitionHub.StatefulSink<int>(() => (info, element) =>
+                {
+                    if (element == 1)
+                        return info.ConsumerByIndex(0);
+
+                    return unknownConsumerId ? long.MaxValue : throw failure;
+                }, startAfterNrOfConsumers: 1, bufferSize: 8);
+
+                var (upstream, hub) = this.SourceProbe<int>().ToMaterialized(partition, Keep.Both).Run(Materializer);
+                var consumer = hub.RunWith(this.SinkProbe<int>(), Materializer);
+                await consumer.RequestAsync(2);
+                await upstream.SendNextAsync(1);
+                await consumer.ExpectNextAsync(1, 3.Seconds());
+
+                await upstream.SendNextAsync(2);
+                await upstream.ExpectCancellationAsync();
+                var cause = await consumer.ExpectErrorAsync();
+                if (unknownConsumerId)
+                    cause.Should().BeOfType<ArgumentException>();
+                else
+                    cause.Should().BeSameAs(failure);
+
+                var late = hub.RunWith(this.SinkProbe<int>(), Materializer);
+                await late.RequestAsync(1);
+                (await late.ExpectErrorAsync()).Should().BeSameAs(cause);
+            }, Materializer);
+        }
+
+        [Theory(DisplayName = "Should fail current and late consumers when the hub materializer shuts down")]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Should_FailHubConsumers_When_HubMaterializerShutsDown(bool partitionHub)
+        {
+            using var hubMaterializer = ActorMaterializer.Create(Sys, ActorMaterializerSettings.Create(Sys));
+            var sink = partitionHub ? PartitionHub.Sink<int>((_, _) => 0, 1, 8) : BroadcastHub.Sink<int>(8);
+            // The repeating source stays open and is fused with the hub.
+            var hub = Source.Repeat(1).RunWith(sink, hubMaterializer);
+            var consumer = hub.RunWith(this.SinkProbe<int>(), Materializer);
+
+            await consumer.RequestAsync(1);
+            await consumer.ExpectNextAsync(1, 3.Seconds());
+            hubMaterializer.Shutdown();
+
+            var cause = await consumer.ExpectErrorAsync();
+            cause.Should().BeOfType<AbruptStageTerminationException>();
+            var late = hub.RunWith(this.SinkProbe<int>(), Materializer);
+            await late.RequestAsync(1);
+            (await late.ExpectErrorAsync()).Should().BeSameAs(cause);
+        }
+
+        [Fact(DisplayName = "Should complete late PartitionHub consumers while an earlier consumer is still attached")]
+        public async Task Should_CompleteLatePartitionHubConsumer_When_EarlierConsumerIsStillAttached()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var (upstream, hub) = this.SourceProbe<int>()
+                    .ToMaterialized(PartitionHub.Sink<int>((_, element) => element - 1, 2, 8), Keep.Both)
+                    .Run(Materializer);
+
+                var first = hub.RunWith(this.SinkProbe<int>(), Materializer);
+                var second = hub.RunWith(this.SinkProbe<int>(), Materializer);
+                await first.RequestAsync(1);
+                await second.RequestAsync(2);
+                await upstream.SendNextAsync(1);
+                await upstream.SendNextAsync(2);
+                await first.ExpectNextAsync(1, 3.Seconds());
+                await second.ExpectNextAsync(2, 3.Seconds());
+
+                await upstream.SendCompleteAsync();
+                // The second consumer confirms the hub saw completion. The first still holds a completion marker.
+                await second.ExpectCompleteAsync();
+
+                var late = hub.RunWith(this.SinkProbe<int>(), Materializer);
+                await late.RequestAsync(1);
+                await late.ExpectCompleteAsync();
+
+                await first.RequestAsync(1);
+                await first.ExpectCompleteAsync();
+            }, Materializer);
+        }
+
         private static Sink<int, Task<OrderedCount>> OrderedCountSink()
             => Sink.Aggregate<int, OrderedCount>(new OrderedCount(), (count, element) =>
             {

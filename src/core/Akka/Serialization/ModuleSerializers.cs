@@ -12,6 +12,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using Akka.Actor;
 
@@ -29,6 +30,13 @@ namespace Akka.Serialization
         public abstract ImmutableHashSet<SerializerDetails> Create(ExtendedActorSystem system);
 
         /// <summary>
+        /// Additional exact serializer types whose configured names resolve to an existing table alias.
+        /// A native replacement can preserve a public legacy class without changing its inheritance or
+        /// requiring dynamic type loading for copied configuration. This does not match subclasses.
+        /// </summary>
+        public virtual ImmutableDictionary<Type, string> SerializerTypeAliases => ImmutableDictionary<Type, string>.Empty;
+
+        /// <summary>
         /// The legacy row each of this module's V2 rows supersedes, as V2 alias to legacy alias - for example
         /// <c>["reliable-delivery-v2"] = "reliable-delivery"</c>. Both rows must come from <see cref="Create"/>, and the
         /// V2 row ships read-only (empty <see cref="SerializerDetails.UseFor"/>). When the Serialization V2 switch
@@ -36,6 +44,13 @@ namespace Akka.Serialization
         /// legacy row's default bindings; when it is off, nothing moves. Both ids stay registered either way.
         /// </summary>
         public virtual ImmutableDictionary<string, string> Supersedes => ImmutableDictionary<string, string>.Empty;
+
+        /// <summary>
+        /// Types bound by a superseded legacy row that stay bound to it when the Serialization V2 switch is on, because
+        /// the V2 row cannot write them. Every other type of a superseded row moves to its V2 row. Ignored when the
+        /// switch is off, and for types no superseded row binds.
+        /// </summary>
+        public virtual ImmutableHashSet<Type> KeptOnLegacy => ImmutableHashSet<Type>.Empty;
     }
 
     /// <summary>
@@ -50,15 +65,22 @@ namespace Akka.Serialization
         private readonly Dictionary<string, SerializerDetails> _supersededBy = new(StringComparer.Ordinal);
         private readonly Dictionary<string, SerializerDetails> _supersedes = new(StringComparer.Ordinal);
 
+        private readonly ImmutableHashSet<Type> _keptOnLegacy;
+
+        /// <summary>Types of a superseded row that stay on the legacy row when the V2 switch is on.</summary>
+        internal ImmutableHashSet<Type> KeptOnLegacy => _keptOnLegacy;
+
         /// <summary>Every row <see cref="ModuleSerializers.Create"/> returned, for registering the module's defaults.</summary>
         internal ImmutableHashSet<SerializerDetails> Details { get; }
 
         /// <summary>Each V2 row with the legacy row it supersedes, as <see cref="ModuleSerializers.Supersedes"/> declared them.</summary>
         internal List<(SerializerDetails V2, SerializerDetails Legacy)> Takeovers { get; } = new();
 
-        private LoadedModule(ImmutableHashSet<SerializerDetails> details, ImmutableDictionary<string, string> supersedes, string moduleName)
+        private LoadedModule(ImmutableHashSet<SerializerDetails> details, ImmutableDictionary<string, string> supersedes,
+            ImmutableDictionary<Type, string> serializerTypeAliases, ImmutableHashSet<Type> keptOnLegacy, string moduleName)
         {
             Details = details;
+            _keptOnLegacy = keptOnLegacy;
             foreach (var entry in details)
             {
                 var serializerType = entry.Serializer.GetType();
@@ -67,8 +89,42 @@ namespace Akka.Serialization
                     _boundTypes[KeyOf(type)] = (type, type.Assembly.GetName().Name, IsAkka(type));
             }
 
+            foreach (var typeAlias in serializerTypeAliases)
+            {
+                if (!typeof(Serializer).IsAssignableFrom(typeAlias.Key))
+                    throw new InvalidOperationException(
+                        $"Module [{moduleName}] declares a serializer type alias for [{typeAlias.Key}], which is not a Serializer.");
+
+                SerializerDetails? target = null;
+                foreach (var entry in details)
+                {
+                    if (!string.Equals(entry.Alias, typeAlias.Value, StringComparison.Ordinal))
+                        continue;
+                    if (target is not null)
+                        throw new InvalidOperationException(
+                            $"Module [{moduleName}] maps serializer type [{typeAlias.Key}] to ambiguous alias [{typeAlias.Value}].");
+                    target = entry;
+                }
+                if (target is null)
+                    throw new InvalidOperationException(
+                        $"Module [{moduleName}] maps serializer type [{typeAlias.Key}] to missing alias [{typeAlias.Value}].");
+
+                var key = KeyOf(typeAlias.Key);
+                var assembly = typeAlias.Key.Assembly.GetName().Name;
+                if (_serializers.TryGetValue(key, out var existing) &&
+                    (!ReferenceEquals(existing.Details, target) || !string.Equals(existing.Assembly, assembly, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException(
+                        $"Module [{moduleName}] maps serializer type [{typeAlias.Key}] more than once with conflicting targets or assemblies.");
+                _serializers[key] = (target, assembly, IsAkka(typeAlias.Key));
+            }
+
             if (supersedes.IsEmpty)
+            {
+                if (!keptOnLegacy.IsEmpty)
+                    throw new InvalidOperationException(
+                        $"Module [{moduleName}] keeps types on a legacy row, but declares no superseded row.");
                 return;
+            }
 
             var byAlias = new Dictionary<string, SerializerDetails>(StringComparer.Ordinal);
             foreach (var entry in details)
@@ -92,20 +148,38 @@ namespace Akka.Serialization
                 _supersededBy[kv.Value] = v2;
                 Takeovers.Add((v2, legacy));
             }
+
+            if (keptOnLegacy.IsEmpty)
+                return;
+
+            // a kept type must be one a superseded row binds, and must not overlap a type that moves: the V2 row would
+            // resolve either of them for it, whichever the serializer map finds first
+            var superseded = Takeovers.SelectMany(t => t.Legacy.UseFor).ToImmutableHashSet();
+            var moved = superseded.Except(keptOnLegacy);
+            foreach (var kept in keptOnLegacy)
+            {
+                if (!superseded.Contains(kept))
+                    throw new InvalidOperationException(
+                        $"Module [{moduleName}] keeps [{kept}] on a legacy row, but no superseded row binds it.");
+                var overlap = moved.FirstOrDefault(m => kept.IsAssignableFrom(m) || m.IsAssignableFrom(kept));
+                if (overlap is not null)
+                    throw new InvalidOperationException(
+                        $"Module [{moduleName}] keeps [{kept}] on a legacy row, but it overlaps [{overlap}], which moves to the V2 row.");
+            }
         }
 
         /// <summary>
         /// The types <paramref name="row"/> binds as a module default. With <paramref name="serializationV2"/> off, that is
-        /// its own <see cref="SerializerDetails.UseFor"/>. With it on, a superseded legacy row binds nothing, and the V2
-        /// row that supersedes it binds the legacy row's types.
+        /// its own <see cref="SerializerDetails.UseFor"/>. With it on, a superseded legacy row binds only the types the module
+        /// keeps on it (<see cref="ModuleSerializers.KeptOnLegacy"/>), and the V2 row that supersedes it binds the rest.
         /// </summary>
         internal ImmutableHashSet<Type> DefaultBindings(SerializerDetails row, bool serializationV2)
         {
             if (!serializationV2)
                 return row.UseFor;
             if (_supersededBy.ContainsKey(row.Alias))
-                return ImmutableHashSet<Type>.Empty;
-            return _supersedes.TryGetValue(row.Alias, out var legacy) ? row.UseFor.Union(legacy.UseFor) : row.UseFor;
+                return row.UseFor.Intersect(_keptOnLegacy);
+            return _supersedes.TryGetValue(row.Alias, out var legacy) ? row.UseFor.Union(legacy.UseFor.Except(_keptOnLegacy)) : row.UseFor;
         }
 
         /// <summary>
@@ -118,7 +192,8 @@ namespace Akka.Serialization
             try
             {
                 skewError = null;
-                return new LoadedModule(module.Create(system), module.Supersedes, module.GetType().FullName ?? module.GetType().Name);
+                return new LoadedModule(module.Create(system), module.Supersedes, module.SerializerTypeAliases,
+                    module.KeptOnLegacy, module.GetType().FullName ?? module.GetType().Name);
             }
             catch (Exception e) when (ModuleSerializerTable.IsVersionSkew(e))
             {

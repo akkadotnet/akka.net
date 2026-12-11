@@ -59,7 +59,9 @@ public sealed partial class ExpansionGoldenCrossAssemblySerializer
         return checked((int)countingWriter.BytesWritten);
     }
 
-    private void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    protected override bool WritesInlinePayload => true;
+
+    protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
     {
         switch (obj)
         {
@@ -83,6 +85,47 @@ public sealed partial class ExpansionGoldenCrossAssemblySerializer
             "audit-v1" => ReadAuditStamp_408ed35f688734b8(ref reader),
             _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
         };
+    }
+
+    public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            var reader = new global::MessagePack.MessagePackReader(bytes);
+            switch (manifestBytes.Length)
+            {
+                case 7:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "ping-v1"u8))
+                        return ReadPing_fb0b5d4b5f2cc776(ref reader);
+                    break;
+                case 8:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "audit-v1"u8))
+                        return ReadAuditStamp_408ed35f688734b8(ref reader);
+                    break;
+            }
+        }
+        return base.Deserialize(bytes, manifest);
+    }
+
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            switch (manifestBytes.Length)
+            {
+                case 7:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "ping-v1"u8))
+                        return ReadPing_fb0b5d4b5f2cc776(ref reader);
+                    break;
+                case 8:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "audit-v1"u8))
+                        return ReadAuditStamp_408ed35f688734b8(ref reader);
+                    break;
+            }
+        }
+        return base.DeserializeMessagePack(ref reader, manifest);
     }
 
     public override int SizeHint(object obj)
@@ -127,8 +170,7 @@ public sealed partial class ExpansionGoldenCrossAssemblySerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
-            size += SizeOfInt32(1);
+            var size = 2;
             size += SizeOfInt32(message.Value);
             return size;
         }
@@ -170,8 +212,9 @@ public sealed partial class ExpansionGoldenCrossAssemblySerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
-            size += SizeOfInt32(1);
+            var size = 2;
+            if (message.ActorPath is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [ActorPath] on [global::ExpansionGoldenCrossAssembly.AssemblyA.AuditStamp] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfString(message.ActorPath);
             return size;
         }
@@ -180,6 +223,8 @@ public sealed partial class ExpansionGoldenCrossAssemblySerializer
     private void WriteAuditStamp_408ed35f688734b8(ref global::MessagePack.MessagePackWriter writer, global::ExpansionGoldenCrossAssembly.AssemblyA.AuditStamp message)
     {
         writer.WriteMapHeader(1);
+        if (message.ActorPath is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [ActorPath] on [global::ExpansionGoldenCrossAssembly.AssemblyA.AuditStamp] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.ActorPath);
     }
@@ -204,7 +249,7 @@ public sealed partial class ExpansionGoldenCrossAssemblySerializer
             }
         }
 
-        if (!__hasActorPath || actorPath is null)
+        if (!__hasActorPath)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [ActorPath] with index [1] while deserializing [global::ExpansionGoldenCrossAssembly.AssemblyA.AuditStamp].");
         return new global::ExpansionGoldenCrossAssembly.AssemblyA.AuditStamp(ActorPath: actorPath!);
     }

@@ -140,10 +140,13 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
         diagnostics.Should().Contain(diagnostic => diagnostic.Id == "AKKASG008" && diagnostic.Severity == DiagnosticSeverity.Error);
     }
 
-    [Fact(DisplayName = "Generator should report AKKASG009 when a serializer registers multiple formatters for the same target type")]
-    public void Generator_should_report_AKKASG009_when_formatters_duplicate_target_type()
+    [Theory(DisplayName = "Should_ReportAKKASG009_When_OneScopeDeclaresMultipleFormattersForAnExactTarget")]
+    [InlineData("AkkaSerializerFormatter")]
+    [InlineData("AkkaMessageFormatter")]
+    public void Should_ReportAKKASG009_When_OneScopeDeclaresMultipleFormattersForAnExactTarget(string attribute)
     {
-        const string source = """
+        var registrations = $"[{attribute}<Foreign, FirstFormatter>] [{attribute}<Foreign, SecondFormatter>]";
+        var source = $$"""
             #nullable enable
             using Akka.Actor;
             using Akka.Serialization.V2;
@@ -172,20 +175,20 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
             }
 
             [AkkaSerializer<IProtocol>("sample", 120603)]
-            [AkkaSerializerFormatter<Foreign, FirstFormatter>]
-            [AkkaSerializerFormatter<Foreign, SecondFormatter>]
+            {{(attribute == "AkkaSerializerFormatter" ? registrations : string.Empty)}}
             public sealed partial class SampleSerializer : AkkaSerializer
             {
                 public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
             }
 
             [AkkaSerializable(Manifest = "outer-v1")]
+            {{(attribute == "AkkaMessageFormatter" ? registrations : string.Empty)}}
             public sealed record Outer([property: AkkaField(1)] Foreign Value) : IProtocol;
             """;
 
         var diagnostics = RunGenerator(source);
 
-        diagnostics.Should().Contain(diagnostic => diagnostic.Id == "AKKASG009" && diagnostic.Severity == DiagnosticSeverity.Error);
+        diagnostics.Should().ContainSingle(diagnostic => diagnostic.Id == "AKKASG009" && diagnostic.Severity == DiagnosticSeverity.Error);
     }
 
     [Fact(DisplayName = "Generator should report AKKASG010 when a registered formatter has no usable constructor")]
@@ -273,10 +276,12 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
         diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "Generator should report AKKASG011 when a formatter target type is an array")]
-    public void Generator_should_report_AKKASG011_when_formatter_target_type_is_an_array()
+    [Theory(DisplayName = "Should_ReportAKKASG011_When_FormatterTargetsArrayOrNullable")]
+    [InlineData("int[]")]
+    [InlineData("System.Nullable<int>")]
+    public void Should_ReportAKKASG011_When_FormatterTargetsArrayOrNullable(string target)
     {
-        const string source = """
+        var source = $$"""
             #nullable enable
             using Akka.Actor;
             using Akka.Serialization.V2;
@@ -288,15 +293,15 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
             {
             }
 
-            public sealed class IntArrayFormatter : IAkkaMessagePackFormatter<int[]>
+            public sealed class UnsupportedFormatter : IAkkaMessagePackFormatter<{{target}}>
             {
-                public void Write(ref MessagePackWriter writer, int[] value) => writer.Write(value.Length);
-                public int[] Read(ref MessagePackReader reader) => new int[reader.ReadInt32()];
-                public int SizeOf(int[] value) => Akka.Serialization.SerializerV2.UnknownSize;
+                public void Write(ref MessagePackWriter writer, {{target}} value) => writer.WriteNil();
+                public {{target}} Read(ref MessagePackReader reader) => default;
+                public int SizeOf({{target}} value) => 1;
             }
 
             [AkkaSerializer<IProtocol>("sample", 120606)]
-            [AkkaSerializerFormatter<int[], IntArrayFormatter>]
+            [AkkaSerializerFormatter<{{target}}, UnsupportedFormatter>]
             public sealed partial class SampleSerializer : AkkaSerializer
             {
                 public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
@@ -311,8 +316,8 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
         diagnostics.Should().Contain(diagnostic => diagnostic.Id == "AKKASG011" && diagnostic.Severity == DiagnosticSeverity.Error);
     }
 
-    [Fact(DisplayName = "Generator should report AKKASG011 when a formatter target type is a closed generic")]
-    public void Generator_should_report_AKKASG011_when_formatter_target_type_is_a_closed_generic()
+    [Fact(DisplayName = "Should_CompileGeneratedCode_When_AFormatterTargetsAClosedCollection")]
+    public void Should_CompileGeneratedCode_When_AFormatterTargetsAClosedCollection()
     {
         const string source = """
             #nullable enable
@@ -323,31 +328,41 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
 
             namespace DiagnosticSample;
 
-            public interface IProtocol
-            {
-            }
+            public interface IProtocol;
 
-            public sealed class IntListFormatter : IAkkaMessagePackFormatter<List<int>>
+            public sealed class @event;
+            public sealed class Holder<T>
             {
-                public void Write(ref MessagePackWriter writer, List<int> value) => writer.Write(value.Count);
-                public List<int> Read(ref MessagePackReader reader) => new List<int>(reader.ReadInt32());
-                public int SizeOf(List<int> value) => Akka.Serialization.SerializerV2.UnknownSize;
+                public sealed class Item;
             }
 
             [AkkaSerializer<IProtocol>("sample", 120607)]
-            [AkkaSerializerFormatter<List<int>, IntListFormatter>]
+            [AkkaSerializerFormatter<List<Holder<@event>.Item>, SampleSerializer.ListFormatter<Holder<@event>.Item>>]
+            [AkkaSerializerFormatter<List<Holder<int>.Item>, SampleSerializer.ListFormatter<Holder<int>.Item>>]
             public sealed partial class SampleSerializer : AkkaSerializer
             {
                 public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
+
+                private sealed class ListFormatter<T> : IAkkaMessagePackFormatter<List<T>>
+                {
+                    public void Write(ref MessagePackWriter writer, List<T> value) => writer.Write(value.Count);
+                    public List<T> Read(ref MessagePackReader reader) => new List<T>(reader.ReadInt32());
+                    public int SizeOf(List<T> value) => Akka.Serialization.SerializerV2.UnknownSize;
+                }
             }
 
             [AkkaSerializable(Manifest = "outer-v1")]
-            public sealed record Outer([property: AkkaField(1)] string Value) : IProtocol;
+            public sealed record Outer(
+                [property: AkkaField(1)] List<Holder<@event>.Item> Value,
+                [property: AkkaField(2)] List<Holder<int>.Item> Other) : IProtocol;
             """;
 
-        var diagnostics = RunGenerator(source);
+        var result = GeneratorTestHarness.Run(source);
 
-        diagnostics.Should().Contain(diagnostic => diagnostic.Id == "AKKASG011" && diagnostic.Severity == DiagnosticSeverity.Error);
+        result.AllDiagnostics.Should().NotContain(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        result.GeneratedSources.Values.Should().ContainSingle().Subject.Should()
+            .Contain("new global::DiagnosticSample.SampleSerializer.ListFormatter<global::DiagnosticSample.Holder<global::DiagnosticSample.@event>.Item>()")
+            .And.Contain("new global::DiagnosticSample.SampleSerializer.ListFormatter<global::DiagnosticSample.Holder<int>.Item>()");
     }
 
     [Fact(DisplayName = "Generator should report AKKASG003 when a generic field type shares its name with a non-generic formatter target")]
@@ -1210,10 +1225,118 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
             diagnostic.GetMessage(null).Contains("NoMatchingCtorMessage", StringComparison.Ordinal));
     }
 
-    [Fact(DisplayName = "Generator should report AKKASG026 when a property not covered by the constructor has no accessible setter")]
-    public void Generator_should_report_AKKASG026_when_leftover_property_is_unsettable()
+    // CONSTRUCTOR and MEMBER are replaced per scenario.
+    private const string FieldlessSourceTemplate = """
+        #nullable enable
+        using Akka.Actor;
+        using Akka.Serialization.V2;
+
+        namespace DiagnosticSample;
+
+        public interface IProtocol
+        {
+        }
+
+        [AkkaSerializer<IProtocol>("sample", 121101)]
+        public sealed partial class SampleSerializer : AkkaSerializer
+        {
+            public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
+        }
+
+        [AkkaSerializable(Manifest = "ping-v1", AllowEmpty = true)]
+        public sealed class Ping : IProtocol
+        {
+            CONSTRUCTOR
+
+            MEMBER
+        }
+        """;
+
+    [Theory(DisplayName = "Generator should still report AKKASG026 when the Instance member cannot be shared")]
+    [InlineData("")]
+    [InlineData("public static object Instance { get; } = new object();")]
+    [InlineData("public Ping Instance { get; } = null!;")]
+    [InlineData("private static Ping Instance { get; } = new();")]
+    [InlineData("public static Ping? Instance { get; } = new();")]
+    [InlineData("public static Ping Instance { private get; set; } = new();")]
+    [InlineData("public static Ping Instance { get; set; } = new();")]
+    [InlineData("public static Ping Instance = new();")]
+    public void Generator_should_still_report_AKKASG026_when_instance_member_is_unusable(string member)
     {
-        const string source = """
+        var diagnostics = RunGenerator(FieldlessSourceTemplate.Replace("CONSTRUCTOR", "private Ping() { }").Replace("MEMBER", member));
+
+        diagnostics.Should().Contain(diagnostic => diagnostic.Id == "AKKASG026", member);
+    }
+
+    [Fact(DisplayName = "Generator should not use an Instance declared on an abstract type")]
+    public void Generator_should_not_use_an_instance_on_an_abstract_type()
+    {
+        var generated = GeneratorTestHarness.Run(FieldlessSourceTemplate
+            .Replace("public sealed class Ping", "public abstract class Ping")
+            .Replace("CONSTRUCTOR", string.Empty)
+            .Replace("MEMBER", "public static Ping Instance { get; } = new Concrete(); private sealed class Concrete : Ping { }"));
+
+        string.Concat(generated.GeneratedSources.Values).Contains("Ping.Instance", StringComparison.Ordinal).Should().BeFalse();
+    }
+
+    private const string ReferencedLibrary = """
+        #nullable enable
+        using Akka.Serialization.V2;
+
+        namespace ExternalLibrary;
+
+        public interface IExternalProtocol
+        {
+        }
+
+        [AkkaSerializable(Manifest = "external-ping-v1", AllowEmpty = true)]
+        public sealed class ExternalPing : IExternalProtocol
+        {
+            private ExternalPing()
+            {
+            }
+
+            MEMBER
+        }
+        """;
+
+    private const string ReferencingSerializer = """
+        #nullable enable
+        using Akka.Actor;
+        using Akka.Serialization.V2;
+        using ExternalLibrary;
+
+        namespace DiagnosticSample;
+
+        [AkkaSerializer<IExternalProtocol>("external", 121102)]
+        [AkkaSerializerIncludes<ExternalPing>]
+        public sealed partial class ExternalSerializer : AkkaSerializer
+        {
+            public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
+        }
+        """;
+
+    [Theory(DisplayName = "Generator should use an Instance on a type from a referenced assembly only when it is accessible and cannot be replaced")]
+    [InlineData("public static ExternalPing Instance { get; } = new();", true, "ExternalLibraryPublic")]
+    [InlineData("internal static ExternalPing Instance { get; } = new();", false, "ExternalLibraryInternal")]
+    [InlineData("public static ExternalPing Instance { get; set; } = new();", false, "ExternalLibrarySettable")]
+    public void Generator_should_use_an_instance_on_a_referenced_assembly_type_only_when_usable(string member, bool expectUsed, string libraryName)
+    {
+        var library = GeneratorTestHarness.CompileToReference(ReferencedLibrary.Replace("MEMBER", member), libraryName);
+
+        var generated = GeneratorTestHarness.Run(ReferencingSerializer, library);
+
+        string.Concat(generated.GeneratedSources.Values).Contains("ExternalPing.Instance", StringComparison.Ordinal).Should().Be(expectUsed);
+        generated.AllDiagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Should().Be(!expectUsed);
+    }
+
+    [Theory(DisplayName = "Generator should report AKKASG026 when a member not covered by the constructor cannot be assigned")]
+    [InlineData("[AkkaField(2)] public string B { get; } = string.Empty;", "")]
+    [InlineData("[AkkaField(2)] public readonly string B = string.Empty;", "")]
+    [InlineData("", "[AkkaField(2)] public string B { get; } = string.Empty;")]
+    public void Generator_should_report_AKKASG026_when_leftover_property_is_unsettable(string declaration, string baseDeclaration)
+    {
+        var source = $$"""
             #nullable enable
             using Akka.Actor;
             using Akka.Serialization.V2;
@@ -1230,8 +1353,13 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
                 public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
             }
 
+            public class UnsettableBase
+            {
+                {{baseDeclaration}}
+            }
+
             [AkkaSerializable(Manifest = "unsettable-v1")]
-            public sealed class UnsettableLeftoverMessage : IProtocol
+            public sealed class UnsettableLeftoverMessage : UnsettableBase, IProtocol
             {
                 public UnsettableLeftoverMessage(string a)
                 {
@@ -1240,13 +1368,13 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
 
                 [AkkaField(1)] public string A { get; }
 
-                [AkkaField(2)] public string B { get; } = string.Empty;
+                {{declaration}}
             }
             """;
 
         var diagnostics = RunGenerator(source);
 
-        // "a" maps to "A" (unique case-insensitive match); "B" is left over with no setter at all.
+        // "a" maps to "A" (unique case-insensitive match); "B" is left over and cannot be assigned.
         diagnostics.Should().Contain(diagnostic =>
             diagnostic.Id == "AKKASG026" &&
             diagnostic.Severity == DiagnosticSeverity.Error &&
@@ -2322,7 +2450,7 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
         diagnostics.Should().Contain(diagnostic =>
             diagnostic.Id == "AKKASG003" &&
             diagnostic.Severity == DiagnosticSeverity.Error &&
-            diagnostic.GetMessage(null).Contains("A property typed as an interface or abstract class is a union of its [AkkaSerializable] implementations, which does not apply to framework types, collection elements, or type parameters; type the property as object for an envelope payload.", StringComparison.Ordinal));
+            diagnostic.GetMessage(null).Contains("A property typed as an interface or abstract class is a union of its [AkkaSerializable] implementations, which does not apply to framework types, dictionary keys, or type parameters; type the property as object for an envelope payload.", StringComparison.Ordinal));
     }
 
     [Fact(DisplayName = "Generator should not append the cross-assembly hint to AKKASG007 when the nested type is declared in this same compilation")]

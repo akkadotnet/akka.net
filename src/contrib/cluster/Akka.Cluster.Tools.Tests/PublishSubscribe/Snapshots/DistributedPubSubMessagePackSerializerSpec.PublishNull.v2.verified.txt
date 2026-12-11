@@ -1,0 +1,7 @@
+﻿case: PublishNull
+message-type: Publish
+manifest: E
+serializer-id: 49
+byte-count: 13
+
+0000  83 01 a6 6f 72 64 65 72  73 03 c0 04 c2           |...orders....|

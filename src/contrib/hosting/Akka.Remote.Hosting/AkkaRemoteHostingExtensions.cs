@@ -4,15 +4,44 @@
 //  </copyright>
 // -----------------------------------------------------------------------
 
+#nullable enable
 using System;
+using System.Linq;
 using System.Text;
 using Akka.Actor;
 using Akka.Hosting;
+using Akka.Remote.Serialization;
+using Google.Protobuf.Reflection;
 
 namespace Akka.Remote.Hosting
 {
     public static class AkkaRemoteHostingExtensions
     {
+        /// <summary>
+        /// Registers generated Protobuf message types for deserialization without dynamic type loading.
+        /// Repeated calls add to the same registration.
+        /// </summary>
+        /// <param name="builder">The actor system configuration builder.</param>
+        /// <param name="messageDescriptors">Descriptors for each Protobuf message type this system receives.</param>
+        /// <returns>The same configuration builder.</returns>
+        public static AkkaConfigurationBuilder WithProtobufSerializer(
+            this AkkaConfigurationBuilder builder, params MessageDescriptor[] messageDescriptors)
+        {
+            ArgumentNullException.ThrowIfNull(messageDescriptors);
+            var existing = builder.Setups.OfType<ProtobufSerializerSetup>().FirstOrDefault();
+            var updated = ProtobufSerializerSetup.Create(existing is null
+                ? messageDescriptors
+                : [.. existing.MessageDescriptors, .. messageDescriptors]);
+
+            builder.AddSetup(updated);
+
+            // Once the builder has started, AddSetup leaves registrations as they were.
+            if (existing is not null && builder.Setups.Contains(updated))
+                builder.Setups.Remove(existing);
+
+            return builder;
+        }
+
         /// <summary>
         /// Adds Akka.Remote support to this <see cref="ActorSystem"/>.
         /// </summary>
