@@ -286,8 +286,8 @@ namespace Akka.IO
             {
                 _handler = reg.Handler;
                 if (_traceLogging) Log.Debug("[{0}] registered as connection handler", reg.Handler);
-                Context.WatchWith(_handler, HandlerDied.Instance);
                 Context.Unwatch(_commander);
+                Context.WatchWith(_handler, HandlerDied.Instance);
                 _state = _state with { KeepOpenOnPeerClosed = reg.KeepOpenOnPeerClosed, ReadingSuspended = _pullMode, WritingSuspended = false };
                 // set a default close event - if someone hard-kills us we log an aborted
                 _closeInformation = CloseInformation.Single(_handler, Aborted.Instance);
