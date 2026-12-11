@@ -93,7 +93,9 @@ namespace Akka.DistributedData.Tests.Serialization
             CheckSerialization(WriteAck.Instance);
             CheckSerialization(WriteNack.Instance);
             CheckSerialization(DeltaNack.Instance);
-            CheckSerialization(new Read("A", _address1));
+            // Read.Equals ignores FromNode, which the receiving replicator checks against its members
+            CheckSerialization(new Read("A", _address1)).FromNode.Should().Be(_address1);
+            CheckSerialization(new Read("A")).FromNode.Should().BeNull();
             CheckSerialization(new ReadResult(new DataEnvelope(data1)));
             CheckSerialization(new ReadResult(null));
 

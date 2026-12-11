@@ -176,9 +176,9 @@ public sealed partial class AkkaSerializerGenerator
     /// a nested type <c>A.Outer+Inner</c> and an unrelated namespace-qualified type <c>A.Outer.Inner</c>
     /// both render as <c>"A.Outer.Inner"</c> -- no longer collide as a dictionary key: their
     /// <see cref="MetadataName"/>s differ ("A.Outer+Inner" vs "A.Outer.Inner"). <see cref="TypeArguments"/>
-    /// carries the same key, recursively, for each of a generic construction's own type arguments, so
-    /// <c>Wrapper&lt;int&gt;</c> and <c>Wrapper&lt;string&gt;</c> never collide even though they share
-    /// one <see cref="MetadataName"/>.
+    /// carries the same key, recursively, for the type arguments of the construction and its
+    /// containing types, so <c>Wrapper&lt;int&gt;.Inner</c> and <c>Wrapper&lt;string&gt;.Inner</c>
+    /// never collide even though they share one <see cref="MetadataName"/>.
     /// <see cref="DisplayName"/> is carried verbatim -- the EXACT string the generator has always
     /// rendered for this type -- so emitted text and diagnostics do not move, but it plays NO part in
     /// <see cref="Equals(TypeKey)"/>/<see cref="GetHashCode"/>: two keys with the same metadata
@@ -200,7 +200,7 @@ public sealed partial class AkkaSerializerGenerator
         /// <summary>The CLR metadata name (arity suffix included), containing types joined by '+', containing namespace joined by '.'.</summary>
         public string MetadataName { get; }
 
-        /// <summary>Value-equal child keys for a generic construction's own type arguments; empty for a non-generic type.</summary>
+        /// <summary>Value-equal child keys for the construction's type arguments, outermost containing type first.</summary>
         public ImmutableArray<TypeKey> TypeArguments { get; }
 
         /// <summary>The exact fully-qualified display string the generator has always rendered for this type. Carried verbatim; never compared.</summary>
@@ -273,6 +273,8 @@ public sealed partial class AkkaSerializerGenerator
 
         private static readonly SymbolDisplayFormat FormatterSimpleTypeDisplayFormat =
             SymbolDisplayFormat.FullyQualifiedFormat.RemoveMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.UseSpecialTypes);
+        private static readonly SymbolDisplayFormat FormatterGenericTypeDisplayFormat =
+            SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.ExpandValueTuple);
 
         // Formatter matching also needs assembly identity and constructed containing-type arguments.
         public static TypeKey FromFormatterSymbol(ITypeSymbol type, bool includeDisplayName = true, TypeKey schemaKey = default)
@@ -280,7 +282,7 @@ public sealed partial class AkkaSerializerGenerator
             var displayName = includeDisplayName
                 ? type.ToDisplayString(type is INamedTypeSymbol { IsGenericType: false }
                     ? FormatterSimpleTypeDisplayFormat
-                    : SymbolDisplayFormat.FullyQualifiedFormat)
+                    : FormatterGenericTypeDisplayFormat)
                 : string.Empty;
 
             if (type is INamedTypeSymbol named)
@@ -318,11 +320,22 @@ public sealed partial class AkkaSerializerGenerator
 
         private static ImmutableArray<TypeKey> BuildTypeArguments(INamedTypeSymbol symbol, bool includeDisplayName)
         {
-            var builder = ImmutableArray.CreateBuilder<TypeKey>(symbol.TypeArguments.Length);
-            foreach (var argument in symbol.TypeArguments)
-                builder.Add(FromSymbol(argument, includeDisplayName));
+            var argumentCount = symbol.TypeArguments.Length;
+            for (var containing = symbol.ContainingType; containing is { IsGenericType: true }; containing = containing.ContainingType)
+                argumentCount += containing.TypeArguments.Length;
 
-            return builder.MoveToImmutable();
+            var arguments = ImmutableArray.CreateBuilder<TypeKey>(argumentCount);
+            AddTypeArguments(symbol, includeDisplayName, arguments);
+            return arguments.MoveToImmutable();
+        }
+
+        private static void AddTypeArguments(INamedTypeSymbol symbol, bool includeDisplayName, ImmutableArray<TypeKey>.Builder arguments)
+        {
+            if (symbol.ContainingType is { IsGenericType: true } containing)
+                AddTypeArguments(containing, includeDisplayName, arguments);
+
+            foreach (var argument in symbol.TypeArguments)
+                arguments.Add(FromSymbol(argument, includeDisplayName));
         }
 
         private static string BuildMetadataName(INamedTypeSymbol symbol)
@@ -350,6 +363,13 @@ public sealed partial class AkkaSerializerGenerator
         }
     }
 
+    internal enum SerializerDetailsDeclaration
+    {
+        Absent,
+        Partial,
+        Invalid
+    }
+
     internal sealed class SerializerInfo : IEquatable<SerializerInfo>
     {
         public SerializerInfo(
@@ -371,7 +391,8 @@ public sealed partial class AkkaSerializerGenerator
             string compilationAssemblyName = "",
             ImmutableArray<PrefixExpansionSpec> prefixExpansions = default,
             ImmutableArray<ExplicitTargetManifest> explicitManifestsByTarget = default,
-            bool canGenerateUtf8Deserialize = false)
+            bool canGenerateUtf8Deserialize = false,
+            SerializerDetailsDeclaration detailsDeclaration = SerializerDetailsDeclaration.Absent)
         {
             Namespace = ns;
             ClassName = className;
@@ -390,6 +411,7 @@ public sealed partial class AkkaSerializerGenerator
             DerivesFromAkkaSerializerBase = derivesFromAkkaSerializerBase;
             CompilationAssemblyName = compilationAssemblyName;
             CanGenerateUtf8Deserialize = canGenerateUtf8Deserialize;
+            DetailsDeclaration = detailsDeclaration;
             PrefixExpansions = prefixExpansions.IsDefault ? ImmutableArray<PrefixExpansionSpec>.Empty : prefixExpansions;
             ExplicitManifestsByTarget = explicitManifestsByTarget.IsDefault ? ImmutableArray<ExplicitTargetManifest>.Empty : explicitManifestsByTarget;
         }
@@ -471,6 +493,8 @@ public sealed partial class AkkaSerializerGenerator
         /// <summary>Explicitly sealed input with no user-provided borrowed-manifest dispatch.</summary>
         public bool CanGenerateUtf8Deserialize { get; }
 
+        public SerializerDetailsDeclaration DetailsDeclaration { get; }
+
         /// <summary>
         /// The light, symbol-free specs for this serializer's own <c>ManifestPrefix</c> registrations
         /// that could not be resolved to a fixed error at extraction time (see <see cref="PrefixExpansionSpec"/>'s
@@ -534,7 +558,8 @@ public sealed partial class AkkaSerializerGenerator
                 CompilationAssemblyName,
                 PrefixExpansions,
                 ExplicitManifestsByTarget,
-                CanGenerateUtf8Deserialize);
+                CanGenerateUtf8Deserialize,
+                DetailsDeclaration);
         }
 
         public bool Equals(SerializerInfo? other)
@@ -558,6 +583,7 @@ public sealed partial class AkkaSerializerGenerator
                 && IsGeneric == other.IsGeneric
                 && DerivesFromAkkaSerializerBase == other.DerivesFromAkkaSerializerBase
                 && CanGenerateUtf8Deserialize == other.CanGenerateUtf8Deserialize
+                && DetailsDeclaration == other.DetailsDeclaration
                 && string.Equals(CompilationAssemblyName, other.CompilationAssemblyName, StringComparison.Ordinal)
                 && ValueEquality.SequenceEquals(Formatters, other.Formatters)
                 && ValueEquality.SequenceEquals(ClosedGenericRegistrations, other.ClosedGenericRegistrations)
@@ -584,6 +610,7 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, IsGeneric);
             hash = ValueEquality.Combine(hash, DerivesFromAkkaSerializerBase);
             hash = ValueEquality.Combine(hash, CanGenerateUtf8Deserialize);
+            hash = ValueEquality.Combine(hash, (int)DetailsDeclaration);
             hash = ValueEquality.Combine(hash, CompilationAssemblyName);
             hash = ValueEquality.Combine(hash, Formatters);
             hash = ValueEquality.Combine(hash, ClosedGenericRegistrations);
@@ -593,6 +620,8 @@ public sealed partial class AkkaSerializerGenerator
             return hash;
         }
     }
+
+    internal sealed record FSharpCaseInfo(int Tag, string UnionType, string Factory, bool IsProperty);
 
     internal sealed class MessageInfo : IEquatable<MessageInfo>
     {
@@ -614,7 +643,9 @@ public sealed partial class AkkaSerializerGenerator
             ImmutableArray<string> baseTypeNames = default,
             string inaccessibleReason = "",
             FormatterInfo? backingFormatter = null,
-            ImmutableArray<FormatterInfo> formatters = default)
+            ImmutableArray<FormatterInfo> formatters = default,
+            ImmutableArray<MessageInfo> fSharpCases = default,
+            FSharpCaseInfo? fSharpCase = null)
         {
             Formatters = formatters.IsDefault ? ImmutableArray<FormatterInfo>.Empty : formatters;
             SimpleName = simpleName;
@@ -634,6 +665,8 @@ public sealed partial class AkkaSerializerGenerator
             BaseTypeNames = baseTypeNames.IsDefault ? ImmutableArray<string>.Empty : baseTypeNames;
             InaccessibleReason = inaccessibleReason;
             BackingFormatter = backingFormatter;
+            FSharpCases = fSharpCases.IsDefault ? ImmutableArray<MessageInfo>.Empty : fSharpCases;
+            FSharpCase = fSharpCase;
         }
 
         public string SimpleName { get; }
@@ -650,7 +683,11 @@ public sealed partial class AkkaSerializerGenerator
 
         // A synthetic unnamed field lets the existing reachability and union validation pipeline
         // process the union's cases. It is emitted directly, without a message-field map.
-        public bool IsTopLevelUnion => Fields.Length == 1 && Fields[0].Name.Length == 0 && Fields[0].IsCSharpUnion;
+        public bool IsTopLevelUnion => !FSharpCases.IsEmpty
+            || (Fields.Length == 1 && Fields[0].Name.Length == 0 && Fields[0].IsCSharpUnion);
+
+        public ImmutableArray<MessageInfo> FSharpCases { get; }
+        public FSharpCaseInfo? FSharpCase { get; }
 
         /// <summary>
         /// Fully-qualified display names of every implemented interface (see
@@ -749,7 +786,7 @@ public sealed partial class AkkaSerializerGenerator
         /// </summary>
         public MessageInfo WithFields(ImmutableArray<FieldInfo> fields)
         {
-            return new MessageInfo(SimpleName, Key, Manifest, fields, Protocols, AllowEmpty, InvalidFields, ConstructionPlan, IsGenericDefinition, DefinitionFullName, IsSealed, IsAbstract, IsValueType, ForeignAssemblyName, BaseTypeNames, InaccessibleReason, BackingFormatter, Formatters);
+            return new MessageInfo(SimpleName, Key, Manifest, fields, Protocols, AllowEmpty, InvalidFields, ConstructionPlan, IsGenericDefinition, DefinitionFullName, IsSealed, IsAbstract, IsValueType, ForeignAssemblyName, BaseTypeNames, InaccessibleReason, BackingFormatter, Formatters, FSharpCases, FSharpCase);
         }
 
         public bool Equals(MessageInfo? other)
@@ -777,7 +814,9 @@ public sealed partial class AkkaSerializerGenerator
                 && ValueEquality.SequenceEquals(InvalidFields, other.InvalidFields)
                 && ValueEquality.SequenceEquals(BaseTypeNames, other.BaseTypeNames)
                 && Equals(BackingFormatter, other.BackingFormatter)
-                && ValueEquality.SequenceEquals(Formatters, other.Formatters);
+                && ValueEquality.SequenceEquals(Formatters, other.Formatters)
+                && ValueEquality.SequenceEquals(FSharpCases, other.FSharpCases)
+                && Equals(FSharpCase, other.FSharpCase);
         }
 
         public override bool Equals(object? obj) => Equals(obj as MessageInfo);
@@ -803,6 +842,8 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, BaseTypeNames);
             hash = ValueEquality.Combine(hash, BackingFormatter?.GetHashCode() ?? 0);
             hash = ValueEquality.Combine(hash, Formatters);
+            hash = ValueEquality.Combine(hash, FSharpCases);
+            hash = ValueEquality.Combine(hash, FSharpCase?.GetHashCode() ?? 0);
             return hash;
         }
     }
@@ -1651,9 +1692,11 @@ public sealed partial class AkkaSerializerGenerator
             ImmutableArray<UnionMemberInfo> unionMembers = default,
             bool isDiscoveredUnion = false,
             string annotatedTypeName = "",
-            TypeKey formatterTarget = default)
+            TypeKey formatterTarget = default,
+            MessageInfo? embeddedSchema = null)
         {
             FormatterTarget = formatterTarget;
+            EmbeddedSchema = embeddedSchema;
             Kind = kind;
             Key = key;
             IsValueType = isValueType;
@@ -1671,6 +1714,9 @@ public sealed partial class AkkaSerializerGenerator
         }
 
         public FieldKind Kind { get; }
+
+        /// <summary>A built-in union schema extracted directly from the field's closed type.</summary>
+        public MessageInfo? EmbeddedSchema { get; }
 
         /// <summary>
         /// This mapping's type key, for a kind that names a type (Object, Formatted, Enum,
@@ -1794,14 +1840,14 @@ public sealed partial class AkkaSerializerGenerator
         public TypeKey FormatterTarget { get; }
 
         public TypeMapping WithFormatterTarget(TypeKey key, TypeKey formatterTarget)
-            => new(Kind, key, IsValueType, DeclaredTypeName, IsNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, UnionMembers, IsDiscoveredUnion, AnnotatedTypeName, formatterTarget);
+            => new(Kind, key, IsValueType, DeclaredTypeName, IsNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, UnionMembers, IsDiscoveredUnion, AnnotatedTypeName, formatterTarget, EmbeddedSchema);
 
         public TypeMapping AsCollectionElement(string declaredTypeName, bool isNullable, string annotatedTypeName = "")
-            => new(Kind, Key, IsValueType, declaredTypeName, isNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, UnionMembers, IsDiscoveredUnion, annotatedTypeName, FormatterTarget);
+            => new(Kind, Key, IsValueType, declaredTypeName, isNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, UnionMembers, IsDiscoveredUnion, annotatedTypeName, FormatterTarget, EmbeddedSchema);
 
         /// <summary>Sets <see cref="AnnotatedTypeName"/>, keeping everything else.</summary>
         public TypeMapping WithAnnotatedTypeName(string annotatedTypeName)
-            => new(Kind, Key, IsValueType, DeclaredTypeName, IsNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, UnionMembers, IsDiscoveredUnion, annotatedTypeName, FormatterTarget);
+            => new(Kind, Key, IsValueType, DeclaredTypeName, IsNullable, TypeArguments, EnumUnderlyingTypeName, ForeignAssemblyName, SuggestsEnvelopeOrUnion, IsGenericConstruction, Formatter, UnionMembers, IsDiscoveredUnion, annotatedTypeName, FormatterTarget, EmbeddedSchema);
 
         /// <summary>Replaces the child mappings of a collection kind, keeping everything else.</summary>
         public TypeMapping WithTypeArguments(ImmutableArray<TypeMapping> typeArguments)
@@ -1830,6 +1876,7 @@ public sealed partial class AkkaSerializerGenerator
                 && IsDiscoveredUnion == other.IsDiscoveredUnion
                 && ValueEquality.SequenceEquals(UnionMembers, other.UnionMembers)
                 && FormatterTarget.Equals(other.FormatterTarget)
+                && Equals(EmbeddedSchema, other.EmbeddedSchema)
                 && ValueEquality.SequenceEquals(TypeArguments, other.TypeArguments);
         }
 
@@ -1852,6 +1899,8 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, IsDiscoveredUnion);
             hash = ValueEquality.Combine(hash, UnionMembers);
             hash = ValueEquality.Combine(hash, FormatterTarget.GetHashCode());
+            if (EmbeddedSchema != null)
+                hash = ValueEquality.Combine(hash, EmbeddedSchema.GetHashCode());
             hash = ValueEquality.Combine(hash, TypeArguments);
             return hash;
         }
@@ -1979,7 +2028,13 @@ public sealed partial class AkkaSerializerGenerator
         TimeSpan,
         IImmutableList,
         IImmutableSet,
-        IImmutableDictionary
+        IImmutableDictionary,
+        FSharpList,
+        FSharpSet,
+        FSharpMap,
+        FSharpOption,
+        FSharpUnit,
+        Tuple
     }
 
     /// <summary>
@@ -2202,7 +2257,7 @@ public sealed partial class AkkaSerializerGenerator
     /// </summary>
     internal sealed class ClosedSetMember : IEquatable<ClosedSetMember>
     {
-        public ClosedSetMember(TypeKey key, string manifest, string methodName, bool isFieldless = false, bool isSealed = false, string sharedInstanceName = "")
+        public ClosedSetMember(TypeKey key, string manifest, string methodName, bool isFieldless = false, bool isSealed = false, string sharedInstanceName = "", int? fSharpTag = null, bool isFSharpUnion = false)
         {
             Key = key;
             Manifest = manifest;
@@ -2210,6 +2265,8 @@ public sealed partial class AkkaSerializerGenerator
             IsFieldless = isFieldless;
             IsSealed = isSealed;
             SharedInstanceName = sharedInstanceName;
+            FSharpTag = fSharpTag;
+            IsFSharpUnion = isFSharpUnion;
         }
 
         /// <summary>
@@ -2224,6 +2281,9 @@ public sealed partial class AkkaSerializerGenerator
 
         /// <summary>Static <c>Instance</c> member the read returns instead of constructing; empty when none. See <see cref="ConstructionPlan.SharedInstanceName"/>.</summary>
         public string SharedInstanceName { get; }
+
+        public int? FSharpTag { get; }
+        public bool IsFSharpUnion { get; }
 
         public TypeKey Key { get; }
 
@@ -2246,6 +2306,8 @@ public sealed partial class AkkaSerializerGenerator
                 && string.Equals(MethodName, other.MethodName, StringComparison.Ordinal)
                 && IsFieldless == other.IsFieldless
                 && IsSealed == other.IsSealed
+                && FSharpTag == other.FSharpTag
+                && IsFSharpUnion == other.IsFSharpUnion
                 && string.Equals(SharedInstanceName, other.SharedInstanceName, StringComparison.Ordinal);
         }
 
@@ -2259,6 +2321,8 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, MethodName);
             hash = ValueEquality.Combine(hash, IsFieldless);
             hash = ValueEquality.Combine(hash, IsSealed);
+            hash = ValueEquality.Combine(hash, FSharpTag.GetHashCode());
+            hash = ValueEquality.Combine(hash, IsFSharpUnion);
             hash = ValueEquality.Combine(hash, SharedInstanceName);
             return hash;
         }
@@ -2316,20 +2380,23 @@ public sealed partial class AkkaSerializerGenerator
     /// </summary>
     internal sealed class UnionHelperPlan : IEquatable<UnionHelperPlan>
     {
-        public UnionHelperPlan(string signature, string helperName, string fieldTypeFullName, ClosedSet members, bool isCSharpUnion = false)
+        public UnionHelperPlan(string signature, string helperName, string fieldTypeFullName, ClosedSet members, bool isValueType = false)
         {
             Signature = signature;
             HelperName = helperName;
             FieldTypeFullName = fieldTypeFullName;
             Members = members;
-            IsCSharpUnion = isCSharpUnion;
+            IsValueType = isValueType;
+            UsesFSharpTags = members.Members.Any(member => member.FSharpTag.HasValue);
         }
 
         /// <summary>
         /// True when <see cref="FieldTypeFullName"/> is a C# 15 union struct: the helpers dispatch on
         /// its <c>Value</c>, construct it from the case on read, and map <c>default</c> to nil.
         /// </summary>
-        public bool IsCSharpUnion { get; }
+        public bool IsCSharpUnion => IsValueType && !UsesFSharpTags;
+        public bool IsValueType { get; }
+        public bool UsesFSharpTags { get; }
 
         /// <summary>The union's dedup identity: static type plus ordered member set. See <see cref="BuildUnionSignature"/>.</summary>
         public string Signature { get; }
@@ -2349,7 +2416,7 @@ public sealed partial class AkkaSerializerGenerator
             return string.Equals(Signature, other.Signature, StringComparison.Ordinal)
                 && string.Equals(HelperName, other.HelperName, StringComparison.Ordinal)
                 && string.Equals(FieldTypeFullName, other.FieldTypeFullName, StringComparison.Ordinal)
-                && IsCSharpUnion == other.IsCSharpUnion
+                && IsValueType == other.IsValueType
                 && Members.Equals(other.Members);
         }
 
@@ -2361,7 +2428,7 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, Signature);
             hash = ValueEquality.Combine(hash, HelperName);
             hash = ValueEquality.Combine(hash, FieldTypeFullName);
-            hash = ValueEquality.Combine(hash, IsCSharpUnion);
+            hash = ValueEquality.Combine(hash, IsValueType);
             hash = ValueEquality.Combine(hash, Members.GetHashCode());
             return hash;
         }

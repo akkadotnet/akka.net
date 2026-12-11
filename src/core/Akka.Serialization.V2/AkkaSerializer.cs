@@ -108,11 +108,7 @@ public abstract class AkkaSerializer : SerializerV2
         {
             // Inline form: the payload is itself one self-delimiting MessagePack value, so it is written
             // straight into this writer under key 4, with no staging buffer, copy or length header.
-            writer.WriteMapHeader(3);
-            writer.Write(1);
-            writer.Write(serializer.Identifier);
-            writer.Write(2);
-            writer.Write(manifest);
+            WriteEnvelopeHeader(ref writer, serializer.Identifier, manifest);
             writer.Write(4);
             EnterEnvelopePayload();
             try
@@ -142,24 +138,29 @@ public abstract class AkkaSerializer : SerializerV2
                 throw new SerializationException(
                     $"Serializer [{serializer.GetType()}] reported [{bytesWritten}] bytes but wrote [{buffer.WrittenCount}] bytes.");
 
-            writer.WriteMapHeader(3);
-            writer.Write(1);
-            writer.Write(serializer.Identifier);
-            writer.Write(2);
-            writer.Write(manifest);
+            WriteEnvelopeHeader(ref writer, serializer.Identifier, manifest);
             writer.Write(3);
             WriteBytes(ref writer, buffer.WrittenSpan);
         }
         else
         {
             var bytes = serializer.ToBinary(payload);
-            writer.WriteMapHeader(3);
-            writer.Write(1);
-            writer.Write(serializer.Identifier);
-            writer.Write(2);
-            writer.Write(manifest);
+            WriteEnvelopeHeader(ref writer, serializer.Identifier, manifest);
             writer.Write(3);
             WriteBytes(ref writer, bytes);
+        }
+    }
+
+    private static void WriteEnvelopeHeader(ref MessagePackWriter writer, int serializerId, string manifest)
+    {
+        var hasManifest = !string.IsNullOrEmpty(manifest);
+        writer.WriteMapHeader(hasManifest ? 3 : 2);
+        writer.Write(1);
+        writer.Write(serializerId);
+        if (hasManifest)
+        {
+            writer.Write(2);
+            writer.Write(manifest);
         }
     }
 
@@ -170,7 +171,7 @@ public abstract class AkkaSerializer : SerializerV2
 
         var fieldCount = reader.ReadMapHeader();
         int? serializerId = null;
-        // Borrowed from the frame: the manifest bytes must not be retained past the Deserialize call.
+        // An absent key 2 means an empty manifest. Any manifest bytes are borrowed from the frame.
         var manifest = default(ReadOnlySequence<byte>);
         ReadOnlySequence<byte>? bytes = null;
         object? inlineValue = null;
@@ -267,8 +268,10 @@ public abstract class AkkaSerializer : SerializerV2
             return SerializerV2.UnknownSize;
 
         var manifest = Serialization.ManifestFor(serializer, payload);
-        // 4 = the three-entry map header plus the one-byte keys (1, 2 and 3 or 4)
-        var header = checked(4 + SizeOfInt32(serializer.Identifier) + SizeOfString(manifest));
+        // The map header and required keys (1 and 3 or 4) each take one byte.
+        var header = 3 + SizeOfInt32(serializer.Identifier);
+        if (!string.IsNullOrEmpty(manifest))
+            header = checked(header + 1 + SizeOfString(manifest));
         // A generated payload is written inline (key 4), with no bin header.
         return serializer is AkkaSerializer { WritesInlinePayload: true }
             ? checked(header + payloadSize)

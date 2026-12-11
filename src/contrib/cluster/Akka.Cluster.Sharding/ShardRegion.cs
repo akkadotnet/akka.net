@@ -14,8 +14,10 @@ using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Annotations;
 using Akka.Cluster.Sharding.Internal;
+using Akka.Cluster.Sharding.Serialization;
 using Akka.Event;
 using Akka.Pattern;
+using Akka.Serialization.V2;
 using Akka.Util;
 using Akka.Util.Internal;
 
@@ -107,11 +109,13 @@ namespace Akka.Cluster.Sharding
         /// the message *must* be handled by the shard id messageExtractor.
         /// </summary>
         [Serializable]
-        public sealed class StartEntity : IClusterShardingSerializable, IEquatable<StartEntity>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.StartEntityManifest)]
+        public sealed class StartEntity : IClusterShardingSerializable, IEquatable<StartEntity>, IShardingWireMessage
         {
             /// <summary>
             /// An identifier of an entity to be started. Unique in scope of a given shard.
             /// </summary>
+            [AkkaField(1)]
             public readonly EntityId EntityId;
 
             /// <summary>
@@ -155,18 +159,21 @@ namespace Akka.Cluster.Sharding
         /// to start(it does not guarantee the entity successfully started)
         /// </summary>
         [Serializable]
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.StartEntityAckManifest)]
         internal sealed class StartEntityAck : IClusterShardingSerializable, IDeadLetterSuppression,
-            IEquatable<StartEntityAck>
+            IEquatable<StartEntityAck>, IShardingWireMessage
         {
             /// <summary>
             /// An identifier of a newly started entity. Unique in scope of a given shard.
             /// </summary>
-            public readonly EntityId EntityId;
+            [AkkaField(1)]
+            internal readonly EntityId EntityId;
 
             /// <summary>
             /// An identifier of a shard, on which an entity identified by <see cref="EntityId"/> is hosted.
             /// </summary>
-            public readonly ShardId ShardId;
+            [AkkaField(2)]
+            internal readonly ShardId ShardId;
 
             /// <summary>
             /// Creates a new instance of a <see cref="StartEntityAck"/> class, used to confirm that

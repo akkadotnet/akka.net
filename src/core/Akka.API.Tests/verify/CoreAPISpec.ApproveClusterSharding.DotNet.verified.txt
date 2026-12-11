@@ -89,36 +89,43 @@ namespace Akka.Cluster.Sharding
         public static Akka.Cluster.Sharding.ClusterShardingSettings Create(Akka.Actor.ActorSystem system) { }
         public static Akka.Cluster.Sharding.ClusterShardingSettings Create(Akka.Configuration.Config config, Akka.Configuration.Config singletonConfig) { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="CS")]
     [System.Serializable]
     public sealed class ClusterShardingStats : Akka.Cluster.Sharding.IClusterShardingSerializable, System.IEquatable<Akka.Cluster.Sharding.ClusterShardingStats>
     {
+        [Akka.Serialization.V2.AkkaField(1)]
         public readonly System.Collections.Immutable.IImmutableDictionary<Akka.Actor.Address, Akka.Cluster.Sharding.ShardRegionStats> Regions;
         public ClusterShardingStats(System.Collections.Immutable.IImmutableDictionary<Akka.Actor.Address, Akka.Cluster.Sharding.ShardRegionStats> regions) { }
-        public bool Equals(Akka.Cluster.Sharding.ClusterShardingStats other) { }
-        public override bool Equals(object obj) { }
+        public bool Equals(Akka.Cluster.Sharding.ClusterShardingStats? other) { }
+        public override bool Equals(object? obj) { }
         public override int GetHashCode() { }
         public override string ToString() { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="DH")]
     [System.Serializable]
     public sealed class CurrentRegions : Akka.Cluster.Sharding.IClusterShardingSerializable, System.IEquatable<Akka.Cluster.Sharding.CurrentRegions>
     {
+        [Akka.Serialization.V2.AkkaField(1)]
         public readonly System.Collections.Immutable.IImmutableSet<Akka.Actor.Address> Regions;
         public CurrentRegions(System.Collections.Immutable.IImmutableSet<Akka.Actor.Address> regions) { }
-        public bool Equals(Akka.Cluster.Sharding.CurrentRegions other) { }
-        public override bool Equals(object obj) { }
+        public bool Equals(Akka.Cluster.Sharding.CurrentRegions? other) { }
+        public override bool Equals(object? obj) { }
         public override int GetHashCode() { }
         public override string ToString() { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="FE")]
     [System.Serializable]
     public sealed class CurrentShardRegionState : Akka.Cluster.Sharding.IClusterShardingSerializable, System.IEquatable<Akka.Cluster.Sharding.CurrentShardRegionState>
     {
+        [Akka.Serialization.V2.AkkaField(2)]
         public readonly System.Collections.Immutable.IImmutableSet<string> Failed;
+        [Akka.Serialization.V2.AkkaField(1)]
         public readonly System.Collections.Immutable.IImmutableSet<Akka.Cluster.Sharding.ShardState> Shards;
         [System.Obsolete("Use constructor with `failed` argument. Obsolete since 1.5.0-alpha1")]
         public CurrentShardRegionState(System.Collections.Immutable.IImmutableSet<Akka.Cluster.Sharding.ShardState> shards) { }
         public CurrentShardRegionState(System.Collections.Immutable.IImmutableSet<Akka.Cluster.Sharding.ShardState> shards, System.Collections.Immutable.IImmutableSet<string> failed) { }
-        public bool Equals(Akka.Cluster.Sharding.CurrentShardRegionState other) { }
-        public override bool Equals(object obj) { }
+        public bool Equals(Akka.Cluster.Sharding.CurrentShardRegionState? other) { }
+        public override bool Equals(object? obj) { }
         public override int GetHashCode() { }
         public override string ToString() { }
     }
@@ -138,16 +145,19 @@ namespace Akka.Cluster.Sharding
     public delegate Akka.Util.Option<System.ValueTuple<string, object>> ExtractEntityId(object message);
     [System.Obsolete("Use HashCodeMessageExtractor or IMessageExtractor instead.")]
     public delegate string ExtractShardId(object message);
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="GS")]
     [System.Serializable]
     public sealed class GetClusterShardingStats : Akka.Cluster.Sharding.IClusterShardingSerializable, Akka.Cluster.Sharding.IShardRegionQuery, System.IEquatable<Akka.Cluster.Sharding.GetClusterShardingStats>
     {
+        [Akka.Serialization.V2.AkkaField(1)]
         public readonly System.TimeSpan Timeout;
         public GetClusterShardingStats(System.TimeSpan timeout) { }
-        public bool Equals(Akka.Cluster.Sharding.GetClusterShardingStats other) { }
-        public override bool Equals(object obj) { }
+        public bool Equals(Akka.Cluster.Sharding.GetClusterShardingStats? other) { }
+        public override bool Equals(object? obj) { }
         public override int GetHashCode() { }
         public override string ToString() { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(AllowEmpty=true, Manifest="DG")]
     [System.Serializable]
     public sealed class GetCurrentRegions : Akka.Cluster.Sharding.IClusterShardingSerializable, Akka.Cluster.Sharding.IShardRegionQuery
     {
@@ -160,12 +170,14 @@ namespace Akka.Cluster.Sharding
         public string EntityId { get; }
         public System.TimeSpan Timeout { get; }
     }
+    [Akka.Serialization.V2.AkkaSerializable(AllowEmpty=true, Manifest="FC")]
     [System.Serializable]
     public sealed class GetShardRegionState : Akka.Cluster.Sharding.IClusterShardingSerializable, Akka.Cluster.Sharding.IShardRegionQuery
     {
         public static readonly Akka.Cluster.Sharding.GetShardRegionState Instance;
         public override string ToString() { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(AllowEmpty=true, Manifest="DC")]
     [System.Serializable]
     public sealed class GetShardRegionStats : Akka.Cluster.Sharding.IClusterShardingSerializable, Akka.Cluster.Sharding.IShardRegionQuery
     {
@@ -250,9 +262,11 @@ namespace Akka.Cluster.Sharding
         protected override void PostStop() { }
         protected override void PreStart() { }
         protected override bool Receive(object message) { }
+        [Akka.Serialization.V2.AkkaSerializable(Manifest="EA")]
         [System.Serializable]
         public sealed class StartEntity : Akka.Cluster.Sharding.IClusterShardingSerializable, System.IEquatable<Akka.Cluster.Sharding.ShardRegion.StartEntity>
         {
+            [Akka.Serialization.V2.AkkaField(1)]
             public readonly string EntityId;
             public StartEntity(string entityId) { }
             public bool Equals(Akka.Cluster.Sharding.ShardRegion.StartEntity? other) { }
@@ -261,27 +275,33 @@ namespace Akka.Cluster.Sharding
             public override string ToString() { }
         }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="DD")]
     [System.Serializable]
     public sealed class ShardRegionStats : Akka.Cluster.Sharding.IClusterShardingSerializable, System.IEquatable<Akka.Cluster.Sharding.ShardRegionStats>
     {
+        [Akka.Serialization.V2.AkkaField(2)]
         public readonly System.Collections.Immutable.IImmutableSet<string> Failed;
+        [Akka.Serialization.V2.AkkaField(1)]
         public readonly System.Collections.Immutable.IImmutableDictionary<string, int> Stats;
         [System.Obsolete("Use constructor with `failed` argument. Obsolete since 1.5.0-alpha1")]
         public ShardRegionStats(System.Collections.Immutable.IImmutableDictionary<string, int> stats) { }
         public ShardRegionStats(System.Collections.Immutable.IImmutableDictionary<string, int> stats, System.Collections.Immutable.IImmutableSet<string> failed) { }
-        public bool Equals(Akka.Cluster.Sharding.ShardRegionStats other) { }
-        public override bool Equals(object obj) { }
+        public bool Equals(Akka.Cluster.Sharding.ShardRegionStats? other) { }
+        public override bool Equals(object? obj) { }
         public override int GetHashCode() { }
         public override string ToString() { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="FD")]
     [System.Serializable]
     public sealed class ShardState : Akka.Cluster.Sharding.IClusterShardingSerializable, System.IEquatable<Akka.Cluster.Sharding.ShardState>
     {
+        [Akka.Serialization.V2.AkkaField(2)]
         public readonly System.Collections.Immutable.IImmutableSet<string> EntityIds;
+        [Akka.Serialization.V2.AkkaField(1)]
         public readonly string ShardId;
         public ShardState(string shardId, System.Collections.Immutable.IImmutableSet<string> entityIds) { }
-        public bool Equals(Akka.Cluster.Sharding.ShardState other) { }
-        public override bool Equals(object obj) { }
+        public bool Equals(Akka.Cluster.Sharding.ShardState? other) { }
+        public override bool Equals(object? obj) { }
         public override int GetHashCode() { }
         public override string ToString() { }
     }
@@ -326,9 +346,11 @@ namespace Akka.Cluster.Sharding
         public static Akka.Cluster.Sharding.ShardedDaemonProcessSettings Create(Akka.Actor.ActorSystem system) { }
         public static Akka.Cluster.Sharding.ShardedDaemonProcessSettings FromConfig(Akka.Configuration.Config config) { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="a")]
     public sealed class ShardingEnvelope : Akka.Actor.IWrappedMessage, Akka.Cluster.Sharding.IClusterShardingSerializable, System.IEquatable<Akka.Cluster.Sharding.ShardingEnvelope>
     {
         public ShardingEnvelope(string entityId, object message) { }
+        [Akka.Serialization.V2.AkkaField(1)]
         public string EntityId { get; }
         public object Message { get; }
         public bool Equals(Akka.Cluster.Sharding.ShardingEnvelope? other) { }

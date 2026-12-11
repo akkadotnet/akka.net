@@ -116,8 +116,7 @@ public sealed partial class AkkaSerializerGenerator
     {
         var diagnostics = ImmutableArray.CreateBuilder<DiagnosticSpec>();
 
-        // Every diagnostic in this method is serializer-level: reported at the serializer's own
-        // [AkkaSerializer<TProtocol>] attribute, per the location rule in AkkaSerializerGenerator.Locations.cs.
+        // Report serializer-level diagnostics at the [AkkaSerializer<TProtocol>] attribute.
         var serializerAt = new LocationKey(serializer.Key, string.Empty);
 
         if (string.IsNullOrWhiteSpace(serializer.Name))
@@ -215,10 +214,7 @@ public sealed partial class AkkaSerializerGenerator
 
     /// <summary>
     /// Fires AKKASG032 for each way the [AkkaSerializer] class declaration itself is unusable as
-    /// a codegen target: not partial, not derived from the AkkaSerializer base class, or generic.
-    /// Today each of these produces a wall of raw CS errors (CS0260/CS0759/CS0115/CS0264) pointing
-    /// at the GENERATED file instead of the user's declaration; this replaces that with one direct
-    /// diagnostic per violated rule, still on the user's class.
+    /// a codegen target, including an invalid explicit factory declaration.
     /// </summary>
     private static bool ValidateSerializerShape(SerializerInfo serializer, ImmutableArray<DiagnosticSpec>.Builder diagnostics)
     {
@@ -243,6 +239,14 @@ public sealed partial class AkkaSerializerGenerator
         {
             diagnostics.Add(new DiagnosticSpec(DiagnosticKey.InvalidSerializerShape, at, serializer.ClassName,
                 "cannot be a generic type: the generator emits one concrete, closed partial class per [AkkaSerializer] declaration"));
+            isValid = false;
+        }
+
+        if (serializer.DetailsDeclaration == SerializerDetailsDeclaration.Invalid)
+        {
+            diagnostics.Add(new DiagnosticSpec(DiagnosticKey.InvalidSerializerShape,
+                new LocationKey(serializer.Key, CreateSerializerDetailsMethodName), serializer.ClassName,
+                "must omit CreateSerializerDetails or declare it as 'public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);'"));
             isValid = false;
         }
 
@@ -1018,7 +1022,7 @@ public sealed partial class AkkaSerializerGenerator
         if (!isKey && mapping.Kind == FieldKind.Object && mapping.Key.Equals(key))
             return true;
 
-        var isDictionary = mapping.TypeArguments.Length == 2;
+        var isDictionary = IsMapLikeKind(mapping.Kind);
         for (var i = 0; i < mapping.TypeArguments.Length; i++)
         {
             if (AppearsOutsideDictionaryKey(mapping.TypeArguments[i], key, isDictionary && i == 0))

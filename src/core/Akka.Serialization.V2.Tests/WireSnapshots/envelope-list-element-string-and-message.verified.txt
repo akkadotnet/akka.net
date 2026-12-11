@@ -2,9 +2,8 @@
 message-type: ObjectListMessage
 manifest: object-list-v1
 serializer-id: 120101
-byte-count: 50
+byte-count: 48
 
-0000  81 01 92 83 01 01 02 a0  03 c4 06 22 6e 6f 74 65  |..........."note|
-0010  22 83 01 ce 00 01 d5 25  02 ab 72 65 71 75 69 72  |"......%..requir|
-0020  65 64 2d 76 31 04 82 01  a7 6f 72 64 65 72 2d 31  |ed-v1....order-1|
-0030  02 2a                                             |.*|
+0000  81 01 92 82 01 01 03 c4  06 22 6e 6f 74 65 22 83  |........."note".|
+0010  01 ce 00 01 d5 25 02 ab  72 65 71 75 69 72 65 64  |.....%..required|
+0020  2d 76 31 04 82 01 a7 6f  72 64 65 72 2d 31 02 2a  |-v1....order-1.*|
