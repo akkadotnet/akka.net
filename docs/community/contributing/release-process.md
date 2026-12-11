@@ -38,7 +38,7 @@ If you want to see the [full set of changes made in Akka.NET v1.4.30, click here
 | 1 | 173 | 28 | Ismael Hamed |
 ```
 
-And we want to release a new 1.4.31 revision of Akka.NET, we'd append this to the _top_ of the `RELEASE_NOTES.md` file:
+And we want to release a new 1.4.31 revision of Akka.NET, we'd replace the contents of the `RELEASE_NOTES.md` file with this. The file holds only the most recent release; earlier notes stay on the [GitHub releases page](https://github.com/akkadotnet/akka.net/releases) and in git history:
 
 ```yml
 #### 1.4.31 December 20 2021 ####
