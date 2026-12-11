@@ -21,12 +21,12 @@ namespace Akka.Hosting.AOT.App;
 /// provider here therefore sees Akka's own WARNING/ERROR output *and* anything the host or
 /// Microsoft.Extensions.* logs directly.
 /// </remarks>
-internal sealed class WatchdogLoggerProvider(string marker) : ILoggerProvider
+internal sealed class WatchdogLoggerProvider(string marker, string? expectedWarning = null) : ILoggerProvider
 {
     private readonly ConcurrentQueue<string> _problems = new();
     private readonly TaskCompletionSource _markerSeen = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public ILogger CreateLogger(string categoryName) => new WatchdogLogger(categoryName, _problems, _markerSeen, marker);
+    public ILogger CreateLogger(string categoryName) => new WatchdogLogger(categoryName, _problems, _markerSeen, marker, expectedWarning);
 
     public void Dispose()
     {
@@ -57,7 +57,7 @@ internal sealed class WatchdogLoggerProvider(string marker) : ILoggerProvider
             $"{_problems.Count} warning(s)/error(s) logged during {phase}:{Environment.NewLine}  {problems}");
     }
 
-    private sealed class WatchdogLogger(string categoryName, ConcurrentQueue<string> problems, TaskCompletionSource markerSeen, string marker) : ILogger
+    private sealed class WatchdogLogger(string categoryName, ConcurrentQueue<string> problems, TaskCompletionSource markerSeen, string marker, string? expectedWarning) : ILogger
     {
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
@@ -79,7 +79,9 @@ internal sealed class WatchdogLoggerProvider(string marker) : ILoggerProvider
                 return;
             }
 
-            problems.Enqueue($"[{logLevel}][{categoryName}] {message}" + (exception is null ? "" : $" ({exception.GetType().Name}: {exception.Message})"));
+            if (logLevel != LogLevel.Warning || exception is not null || expectedWarning is null
+                || !message.Contains(expectedWarning, StringComparison.Ordinal))
+                problems.Enqueue($"[{logLevel}][{categoryName}] {message}" + (exception is null ? "" : $" ({exception.GetType().Name}: {exception.Message})"));
 
             // the run should still show what it is failing on
             Console.WriteLine($"[canary-hosting] {logLevel}: [{categoryName}] {message}");

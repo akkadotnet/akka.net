@@ -94,7 +94,7 @@ namespace Akka.Cluster
 
             var downingProviderClassName = clusterConfig.GetString("downing-provider-class", null);
             if (!string.IsNullOrEmpty(downingProviderClassName))
-                DowningProviderType = Type.GetType(downingProviderClassName, true);
+                DowningProviderType = DowningProvider.ResolveType(downingProviderClassName);
 #pragma warning disable CS0618
             else if (AutoDownUnreachableAfter.HasValue)
 #pragma warning restore CS0618

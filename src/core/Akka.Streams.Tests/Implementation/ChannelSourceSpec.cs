@@ -12,10 +12,13 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
+using System.Threading.Tasks.Sources;
 using Akka.Streams.Dsl;
 using Akka.Streams.TestKit;
 using FluentAssertions;
 using Xunit;
+
+#nullable enable
 
 namespace Akka.Streams.Tests.Implementation
 {
@@ -139,6 +142,83 @@ namespace Akka.Streams.Tests.Implementation
 
                 // Verify all items were processed
                 processed.Count.Should().Be(5, $"iteration {iteration} failed");
+            }
+        }
+
+        [Theory(DisplayName = "Should keep reading when a competing channel reader wins the race")]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Should_KeepReading_When_CompetingReaderWinsRace(bool synchronousWait)
+        {
+            var channel = Channel.CreateUnbounded<int>();
+            var reader = new CompetingReader(channel, synchronousWait);
+            var (done, probe) = ChannelSource.FromReader<int>(reader)
+                .WatchTermination(Keep.Right)
+                .ToMaterialized(this.SinkProbe<int>(), Keep.Both)
+                .Run(_materializer);
+
+            await probe.RequestAsync(1);
+            if (!synchronousWait)
+            {
+                await reader.WaitRegistered.WaitAsync(TimeSpan.FromSeconds(3));
+                reader.SignalAndConsumeItem();
+            }
+
+            var completed = await Task.WhenAny(reader.Retry, done).WaitAsync(TimeSpan.FromSeconds(3));
+            completed.Should().BeSameAs(reader.Retry, "losing a read race should not complete the source");
+
+            await channel.Writer.WriteAsync(2);
+            await probe.ExpectNextAsync(2, TimeSpan.FromSeconds(3));
+            channel.Writer.Complete();
+            await probe.ExpectCompleteAsync();
+        }
+
+        private sealed class CompetingReader(Channel<int> channel, bool synchronousWait)
+            : ChannelReader<int>, IValueTaskSource<bool>
+        {
+            private readonly TaskCompletionSource _waitRegistered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            private readonly TaskCompletionSource _retry = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            private ManualResetValueTaskSourceCore<bool> _availability = new() { RunContinuationsAsynchronously = true };
+            private bool _firstWait = true;
+
+            public Task WaitRegistered => _waitRegistered.Task;
+            public Task Retry => _retry.Task;
+            public override Task Completion => channel.Reader.Completion;
+
+            public override bool TryRead(out int item) => channel.Reader.TryRead(out item);
+
+            public override ValueTask<bool> WaitToReadAsync(CancellationToken cancellationToken = default)
+            {
+                if (!_firstWait)
+                {
+                    _retry.TrySetResult();
+                    return channel.Reader.WaitToReadAsync(cancellationToken);
+                }
+
+                _firstWait = false;
+                if (!synchronousWait)
+                    return new ValueTask<bool>(this, _availability.Version);
+
+                SignalAndConsumeItem();
+                return new ValueTask<bool>(true);
+            }
+
+            public void SignalAndConsumeItem()
+            {
+                channel.Writer.TryWrite(1);
+                channel.Reader.TryRead(out _);
+                _availability.SetResult(true);
+            }
+
+            bool IValueTaskSource<bool>.GetResult(short token) => _availability.GetResult(token);
+
+            ValueTaskSourceStatus IValueTaskSource<bool>.GetStatus(short token) => _availability.GetStatus(token);
+
+            void IValueTaskSource<bool>.OnCompleted(Action<object?> continuation, object? state, short token,
+                ValueTaskSourceOnCompletedFlags flags)
+            {
+                _availability.OnCompleted(continuation, state, token, flags);
+                _waitRegistered.SetResult();
             }
         }
     }
