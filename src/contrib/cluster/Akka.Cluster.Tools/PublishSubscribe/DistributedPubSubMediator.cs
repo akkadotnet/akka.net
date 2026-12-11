@@ -14,7 +14,6 @@ using Akka.Actor;
 using Akka.Cluster.Tools.PublishSubscribe.Internal;
 using Akka.Event;
 using Akka.Pattern;
-using Akka.Remote;
 using Akka.Routing;
 using Akka.Util;
 using Status = Akka.Cluster.Tools.PublishSubscribe.Internal.Status;
@@ -104,6 +103,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         private const string GossipTimerKey = "GossipTimer";
         private const string PruneTimerKey = "PruneTimer";
         private const string PruneBufferTimerKey = "PruneBufferTimer";
+        private const string PruneBufferDeadlineTimerKey = "PruneBufferDeadlineTimer";
         
         /// <summary>
         /// Creates a new <see cref="Props"/> instance to create this actor
@@ -125,6 +125,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         private long _deltaCount;
         private readonly ILoggingAdapter _log;
         private readonly Dictionary<Address, Bucket> _registry = new();
+        private readonly Dictionary<IActorRef, bool> _localTopicHasSubscribers = new();
 
         private readonly string _topicPrefix;
         private readonly PubSubCache _cache;
@@ -132,6 +133,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         private readonly int _maxBufferPerTopic;
         private readonly TimeSpan _bufferedMessageTimeoutCheckInterval;
         private readonly Dictionary<string, List<BufferedMessage>> _bufferedMessages = new();
+        private DateTimeOffset _scheduledBufferDeadline;
         private readonly List<string> _newlyAddedKeys = new();
         
         public ITimerScheduler Timers { get; set; }
@@ -220,15 +222,8 @@ namespace Akka.Cluster.Tools.PublishSubscribe
                 else
                     PublishMessage(key, publish);
             });
-            Receive<PublishWithAck>(publish =>
-            {
-                var encodedTopic = _cache.EncodeName(publish.Topic);
-                var key = _cache.MakeKey(Self.Path, encodedTopic);
-                if (publish.SendOneMessageToEachGroup)
-                    PublishToEachGroup(key, publish);
-                else
-                    PublishMessage(key, publish);
-            });
+            Receive<PublishWithAck>(publish => PublishWithDeadline(publish));
+            Receive<BufferedMessage>(buffered => PublishWithDeadline(buffered.Message, buffered.Deadline));
             Receive<Put>(put =>
             {
                 if (put.Ref.Path.Address.HasGlobalScope)
@@ -247,6 +242,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
                     return;
                 
                 Context.Unwatch(valueHolder.Ref);
+                _localTopicHasSubscribers.Remove(valueHolder.Ref);
                 PutToRegistry(remove.Path, null);
             });
             Receive<Subscribe>(subscribe =>
@@ -284,13 +280,30 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             });
             Receive<Subscribed>(subscribed =>
             {
+                var becameActive = IsEmptyLocalTopic(Sender);
+                if (becameActive)
+                    _localTopicHasSubscribers[Sender] = true;
+
                 subscribed.Subscriber.Tell(subscribed.Ack);
+
+                if (becameActive)
+                {
+                    // A topic or group can gain subscribers again without adding a registry key.
+                    var topicKey = _cache.MakeKey(Self.Path, _cache.EncodeName(subscribed.Ack.Subscribe.Topic));
+                    if (_bufferedMessages.ContainsKey(topicKey))
+                        _newlyAddedKeys.Add(topicKey);
+                }
 
                 if (_newlyAddedKeys.Count <= 0) 
                     return;
                 
                 Self.Tell(new NewBucketKeysAdded(_newlyAddedKeys.ToArray()));
                 _newlyAddedKeys.Clear();
+            });
+            Receive<LastSubscriberRemoved>(_ =>
+            {
+                if (_localTopicHasSubscribers.ContainsKey(Sender))
+                    _localTopicHasSubscribers[Sender] = false;
             });
             Receive<Unsubscribe>(unsubscribe =>
             {
@@ -374,7 +387,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
                     
                     foreach (var bufferedMessage in buffer)
                     {
-                        Self.Tell(bufferedMessage.Message, bufferedMessage.Sender);
+                        Self.Tell(bufferedMessage, bufferedMessage.Sender);
                     }
 
                     _bufferedMessages.Remove(key);
@@ -382,18 +395,30 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             });
             Receive<PruneBufferTick>(_ =>
             {
+                var now = Context.System.Scheduler.Now;
+                var nextDeadline = DateTimeOffset.MaxValue;
                 foreach (var buffer in _bufferedMessages.Values)
                 {
-                    var removed = buffer.Where(bufferedMessage => bufferedMessage.Deadline.IsOverdue).ToArray();
+                    var removed = buffer.Where(bufferedMessage => bufferedMessage.Deadline <= now).ToArray();
                     foreach (var removedMsg in removed)
                     {
                         buffer.Remove(removedMsg);
                         IgnoreOrSendToDeadLetters(removedMsg.Message, removedMsg.Sender);
                     }
+
+                    foreach (var bufferedMessage in buffer)
+                    {
+                        if (bufferedMessage.Deadline < nextDeadline)
+                            nextDeadline = bufferedMessage.Deadline;
+                    }
                 }
+
+                if (nextDeadline < DateTimeOffset.MaxValue)
+                    ScheduleBufferDeadline(nextDeadline);
             });
             Receive<Terminated>(terminated =>
             {
+                _localTopicHasSubscribers.Remove(terminated.ActorRef);
                 var key = Internal.Utils.MakeKey(terminated.ActorRef);
 
                 if (_registry.TryGetValue(_cluster.SelfAddress, out var bucket))
@@ -480,12 +505,8 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             });
         }
 
-        private void BufferMessageOrDeadLetter(PublishWithAck message, IActorRef sender)
+        private void BufferMessageOrDeadLetter(string key, PublishWithAck message, IActorRef sender, DateTimeOffset? deadline)
         {
-            var topic = message.Topic;
-            var encodedTopic = _cache.EncodeName(topic);
-            var key = _cache.MakeKey(Self.Path, encodedTopic);
-            
             if (!_bufferedMessages.TryGetValue(key, out var buffer))
             {
                 buffer = [];
@@ -494,7 +515,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             
             if(buffer.Count >= _maxBufferPerTopic)
             {
-                _log.Warning("PublishWithAck buffer overflowed for topic [{0}]. New message inserted: {1}", topic, message);
+                _log.Warning("PublishWithAck buffer overflowed for topic [{0}]. New message inserted: {1}", message.Topic, message);
                 while (buffer.Count >= _maxBufferPerTopic)
                 {
                     var removed = buffer[0];
@@ -503,7 +524,21 @@ namespace Akka.Cluster.Tools.PublishSubscribe
                 }
             }
             
-            buffer.Add(new BufferedMessage(message, new Deadline(DateTime.UtcNow + message.Timeout), sender));
+            var expiresAt = deadline ?? Context.System.Scheduler.Now + message.Timeout;
+            buffer.Add(new BufferedMessage(message, expiresAt, sender));
+            ScheduleBufferDeadline(expiresAt);
+        }
+
+        private void ScheduleBufferDeadline(DateTimeOffset deadline)
+        {
+            // Wake at the earliest deadline even when it falls between periodic checks.
+            if (deadline >= _scheduledBufferDeadline && Timers.IsTimerActive(PruneBufferDeadlineTimerKey))
+                return;
+
+            _scheduledBufferDeadline = deadline;
+            var delay = deadline - Context.System.Scheduler.Now;
+            Timers.StartSingleTimer(PruneBufferDeadlineTimerKey, PruneBufferTick.Instance,
+                delay > TimeSpan.Zero ? delay : TimeSpan.Zero, Self);
         }
         
         private bool OtherHasNewerVersions(IImmutableDictionary<Address, long> versions)
@@ -574,9 +609,15 @@ namespace Akka.Cluster.Tools.PublishSubscribe
 
         private void HandleRegisterTopic(IActorRef actorRef)
         {
+            _localTopicHasSubscribers.TryAdd(actorRef, false);
             PutToRegistry(Internal.Utils.MakeKey(actorRef), actorRef);
             Context.Watch(actorRef);
         }
+
+#nullable enable
+        private bool IsEmptyLocalTopic(IActorRef? actorRef)
+            => actorRef is not null && _localTopicHasSubscribers.TryGetValue(actorRef, out var hasSubscribers) && !hasSubscribers;
+#nullable restore
 
         private void PutToRegistry(string key, IActorRef value)
         {
@@ -617,12 +658,27 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             }
         }
 
-        private void PublishMessage(string path, IWrappedMessage publish, bool allButSelf = false)
+        private void PublishWithDeadline(PublishWithAck publish, DateTimeOffset? deadline = null)
+        {
+            if (deadline is { } expiresAt && expiresAt <= Context.System.Scheduler.Now)
+            {
+                IgnoreOrSendToDeadLetters(publish, Sender);
+                return;
+            }
+
+            var key = _cache.MakeKey(Self.Path, _cache.EncodeName(publish.Topic));
+            if (publish.SendOneMessageToEachGroup)
+                PublishToEachGroup(key, publish, deadline);
+            else
+                PublishMessage(key, publish, deadline: deadline);
+        }
+
+        private void PublishMessage(string path, IWrappedMessage publish, bool allButSelf = false, DateTimeOffset? deadline = null)
         {
             var counter = 0;
             foreach (var r in Refs())
             {
-                if (r == null) continue;
+                if (r == null || (publish is PublishWithAck && IsEmptyLocalTopic(r))) continue;
                 r.Forward(publish.Message);
                 counter++;
             }
@@ -630,7 +686,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             if (counter == 0)
             {
                 if(publish is PublishWithAck needAck)
-                    BufferMessageOrDeadLetter(needAck, Sender);
+                    BufferMessageOrDeadLetter(path, needAck, Sender, deadline);
                 else
                     IgnoreOrSendToDeadLetters(publish, Sender);
             }
@@ -652,18 +708,18 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             }
         }
 
-        private void PublishToEachGroup(string path, IWrappedMessage publish)
+        private void PublishToEachGroup(string path, IWrappedMessage publish, DateTimeOffset? deadline = null)
         {
             var prefix = path + "/";
             var lastKey = path + "0";   // '0' is the next char of '/'
 
-            var groups = ExtractGroups(prefix, lastKey).GroupBy(kv => kv.Key).ToList();
+            var groups = ExtractGroups(prefix, lastKey, publish is PublishWithAck).GroupBy(kv => kv.Key).ToList();
             var wrappedMessage = new SendToOneSubscriber(publish.Message);
 
             if (groups.Count == 0)
             {
                 if(publish is PublishWithAck needAck)
-                    BufferMessageOrDeadLetter(needAck, Sender);
+                    BufferMessageOrDeadLetter(path, needAck, Sender, deadline);
                 else
                     IgnoreOrSendToDeadLetters(publish, Sender);
             }
@@ -681,13 +737,17 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             }
         }
 
-        private IEnumerable<KeyValuePair<string, Routee>> ExtractGroups(string prefix, string lastKey)
+        private IEnumerable<KeyValuePair<string, Routee>> ExtractGroups(string prefix, string lastKey, bool requireSubscribers)
         {
             foreach (var (_, bucket) in _registry)
             {
-                //TODO: optimize into tree-aware key range [prefix, lastKey]
-                foreach (var (key, value) in bucket.Content.Where(kv => kv.Key.CompareTo(prefix) != -1 && kv.Key.CompareTo(lastKey) != 1))
+                //TODO: optimize into tree-aware key range [prefix, lastKey)
+                foreach (var (key, value) in bucket.Content.Where(kv =>
+                             string.CompareOrdinal(kv.Key, prefix) >= 0 && string.CompareOrdinal(kv.Key, lastKey) < 0))
                 {
+                    if (requireSubscribers && IsEmptyLocalTopic(value.Ref))
+                        continue;
+
                     yield return new KeyValuePair<string, Routee>(key, value.Routee);
                 }
             }
@@ -758,7 +818,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
                 foreach (var bufferedMessage in list)
                 {
                     bufferedMessage.Sender.Tell(new PublishFailed(
-                        (PublishWithAck)bufferedMessage.Message, 
+                        bufferedMessage.Message,
                         PublishFailReason.MediatorShuttingDown));
                 }
             }

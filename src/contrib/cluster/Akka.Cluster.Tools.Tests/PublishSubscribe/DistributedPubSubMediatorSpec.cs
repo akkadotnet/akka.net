@@ -99,6 +99,31 @@ namespace Akka.Cluster.Tools.Tests.PublishSubscribe
             var reply = await client.ExpectMsgAsync<CurrentTopics>(timeout);
             Assert.Equal("orders", Assert.Single(reply.Topics));
         }
+
+        [Theory(DisplayName = "Group publishing delivers only to the exact topic")]
+        [InlineData("ORDERS")]
+        [InlineData("Orders")]
+        [InlineData("orders0")]
+        public async Task Should_IsolateTopics_When_PublishingToEachGroup(string otherTopic)
+        {
+            var mediator = DistributedPubSub.Get(Sys).Mediator;
+            var subscriber = CreateTestProbe();
+            var otherSubscriber = CreateTestProbe();
+            var timeout = TimeSpan.FromSeconds(3);
+
+            mediator.Tell(new Subscribe("orders", subscriber.Ref, "group"));
+            await ExpectMsgAsync<SubscribeAck>(timeout);
+            mediator.Tell(new Subscribe(otherTopic, otherSubscriber.Ref, "group"));
+            await ExpectMsgAsync<SubscribeAck>(timeout);
+            // A direct subscription makes delivery to the upper-bound topic actor observable.
+            mediator.Tell(new Subscribe(otherTopic, otherSubscriber.Ref));
+            await ExpectMsgAsync<SubscribeAck>(timeout);
+
+            mediator.Tell(new Publish("orders", "message", sendOneMessageToEachGroup: true));
+
+            await subscriber.ExpectMsgAsync("message", timeout);
+            await otherSubscriber.ExpectNoMsgAsync(TimeSpan.FromSeconds(1));
+        }
 #nullable restore
     }
 
