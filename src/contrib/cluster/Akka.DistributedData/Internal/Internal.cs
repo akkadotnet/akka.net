@@ -432,7 +432,8 @@ namespace Akka.DistributedData.Internal
         /// <param name="owner">TBD</param>
         /// <returns>TBD</returns>
         internal DataEnvelope InitRemovedNodePruning(UniqueAddress removed, UniqueAddress owner) =>
-            new(Data, Pruning.SetItem(removed, new PruningInitialized(owner, ImmutableHashSet<Address>.Empty)));
+            new(Data, Pruning.SetItem(removed, new PruningInitialized(owner, ImmutableHashSet<Address>.Empty)),
+                CleanedDeltaVersions(removed));
 
         /// <summary>
         /// TBD
@@ -548,7 +549,7 @@ namespace Akka.DistributedData.Internal
                 return new KeyValuePair<UniqueAddress, IPruningState>(kvp.Key, newPruningState);
             }).ToImmutableDictionary();
 
-            return changed ? new DataEnvelope(Data, newRemovedNodePruning) : this;
+            return changed ? WithPruning(newRemovedNodePruning) : this;
         }
 
         /// <summary>
