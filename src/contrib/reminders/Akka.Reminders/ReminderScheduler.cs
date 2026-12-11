@@ -66,7 +66,7 @@ public sealed record ReminderSettings
     /// <summary>
     /// Base delay for exponential backoff when retrying failed reminders.
     /// Actual delay = min(RetryBackoffBase * (2 ^ attemptCount), MaxRetryBackoff)
-    /// Applies to both infrastructure failures (shard region not found) and ack timeouts.
+    /// Applies to negative acknowledgements and missing shard regions.
     /// </summary>
     public TimeSpan RetryBackoffBase { get; init; } = TimeSpan.FromSeconds(60);
 
@@ -85,6 +85,11 @@ public sealed record ReminderSettings
     public static readonly TimeSpan DefaultAckTimeout = TimeSpan.FromSeconds(10);
 
     public TimeSpan AckTimeout { get; init; } = DefaultAckTimeout;
+
+    /// <summary>
+    /// Fixed delay before retrying a delivery after an acknowledgement timeout. Defaults to two seconds.
+    /// </summary>
+    public TimeSpan AckTimeoutRedeliveryDelay { get; init; } = TimeSpan.FromSeconds(2);
 
     /// <summary>
     /// Maximum number of acknowledgements to flush in a single storage batch.
@@ -106,6 +111,9 @@ public sealed record ReminderSettings
         if (AckFlushBatchSize < 1)
             throw new ArgumentOutOfRangeException(nameof(AckFlushBatchSize),
                 "AckFlushBatchSize must be greater than or equal to 1.");
+        if (AckTimeoutRedeliveryDelay <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(AckTimeoutRedeliveryDelay),
+                "AckTimeoutRedeliveryDelay must be greater than zero.");
         if (DefaultMaxDeliveryWindow is { } defaultWindow && defaultWindow <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(DefaultMaxDeliveryWindow),
                 "DefaultMaxDeliveryWindow must be greater than zero, or null to leave reminders without a delivery deadline.");
@@ -414,7 +422,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
         DateTimeOffset? nextAttemptAtUtc = null;
         int attemptCount;
 
-        if (TryCreateRetryReminder(reminder, now, nack.Reason, out var retryReminder, out var terminalStatus))
+        if (TryCreateRetryReminder(reminder, now, RetryBackoff(reminder), nack.Reason, out var retryReminder, out var terminalStatus))
         {
             pendingUpserts.Add(retryReminder);
             responseCode = ReminderNackResponseCode.RetryScheduled;
@@ -924,7 +932,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             }
             // Fired by a deadline-driven one-shot timer (not periodic). Scans storage
             // for AwaitingAck rows whose ack deadline has elapsed, and either retries
-            // them (back to Pending with backoff) or marks them terminal (Failed/Expired).
+            // them after a fixed delay or marks them terminal (Failed/Expired).
             // Flushes buffered acks first so we don't retry an occurrence that was
             // actually acked but not yet flushed.
             case CheckAckTimeouts:
@@ -1066,10 +1074,10 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     /// <see cref="ReminderEnvelope"/>. This tells the recipient how long the
     /// current delivery attempt is relevant:
     ///
-    /// - If another retry is possible (attempts remain and backoff fits within
+    /// - If another retry is possible (attempts remain and the redelivery delay fits within
     ///   the occurrence deadline), the deadline is the ack timeout for this attempt
     ///   (<paramref name="ackDeadline"/>), because a new delivery will replace this one.
-    /// - If this is the final attempt (max attempts reached, or the next backoff
+    /// - If this is the final attempt (max attempts reached, or the next timeout retry
     ///   would exceed the occurrence deadline), the deadline is the occurrence-level
     ///   <see cref="ScheduledReminder.DeliveryDeadlineUtc"/>, or
     ///   <see cref="ReminderDeadline.Infinite"/> if none exists.
@@ -1084,12 +1092,11 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
 
         if (hasMoreAttempts)
         {
-            // Check whether the next backoff would land before the occurrence deadline.
+            // Check whether the next timeout retry would land before the occurrence deadline.
             // If the occurrence has no deadline, there's always room for another attempt.
             if (reminder.DeliveryDeadlineUtc.HasValue)
             {
-                var nextBackoff = RetryBackoff(reminder);
-                var nextRetryAt = ackDeadline.Add(nextBackoff);
+                var nextRetryAt = ackDeadline.Add(Settings.AckTimeoutRedeliveryDelay);
 
                 if (nextRetryAt >= reminder.DeliveryDeadlineUtc.Value)
                 {
@@ -1240,13 +1247,13 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     /// the reminder has exhausted its retry budget (MaxDeliveryAttempts) or its
     /// delivery deadline has passed — in those cases, the caller should mark it terminal.
     ///
-    /// The retry uses exponential backoff: when_utc is pushed forward by
-    /// RetryBackoffBase * 2^AttemptCount (capped by MaxRetryBackoff). The DueTimeUtc
-    /// (occurrence identity) stays fixed so the ack still matches the original occurrence.
+    /// The retry delay sets when_utc. The DueTimeUtc (occurrence identity)
+    /// stays fixed so the ack still matches the original occurrence.
     /// </summary>
     private bool TryCreateRetryReminder(
         ScheduledReminder reminder,
         DateTimeOffset now,
+        TimeSpan delay,
         string failureReason,
         out ScheduledReminder retryReminder,
         out ReminderCompletionStatus terminalStatus)
@@ -1268,10 +1275,9 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             return false;
         }
 
-        var backoff = RetryBackoff(reminder);
-        var retryAt = now.Add(backoff);
+        var retryAt = now.Add(delay);
 
-        // Backoff would land after the deadline — expire instead of scheduling a doomed retry.
+        // The retry would land after the deadline.
         if (reminder.DeliveryDeadlineUtc.HasValue && retryAt >= reminder.DeliveryDeadlineUtc.Value)
         {
             terminalStatus = ReminderCompletionStatus.Expired;
@@ -1350,7 +1356,8 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             foreach (var reminder in timedOut)
             {
                 const string failureReason = "Ack timeout";
-                if (TryCreateRetryReminder(reminder, now, failureReason, out var retryReminder, out var terminalStatus))
+                if (TryCreateRetryReminder(reminder, now, Settings.AckTimeoutRedeliveryDelay, failureReason,
+                        out var retryReminder, out var terminalStatus))
                 {
                     AddUpsert(occurrencesToUpsert, retryReminder);
                     batchRetried += 1;
@@ -1555,6 +1562,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                         if (TryCreateRetryReminder(
                                 reminder,
                                 completedAt,
+                                RetryBackoff(reminder),
                                 failureReason,
                                 out var retryReminder,
                                 out var terminalStatus))

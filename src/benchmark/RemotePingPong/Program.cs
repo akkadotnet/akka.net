@@ -19,6 +19,7 @@ using System.Runtime;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
+using Akka.Cluster.Sharding;
 using Akka.Configuration;
 using Akka.Event;
 using Akka.Serialization;
@@ -354,10 +355,6 @@ namespace RemotePingPong
                 config = outboundLanesConfig.WithFallback(config);
             }
 
-            // Only set when "--payload real" was given - a --payload-less (or "--payload toy")
-            // invocation never touches akka.actor.serializers/serialization-bindings, so the toy
-            // default's config (and therefore its NewtonsoftJson-fallback wire behavior) stays
-            // byte-for-byte identical to pre-real-payload behavior.
             var realPayloadConfig = RealPayloadSerializationConfig();
             if (realPayloadConfig != null)
                 config = realPayloadConfig.WithFallback(config);
@@ -366,8 +363,7 @@ namespace RemotePingPong
         }
 
         /// <summary>
-        /// Builds the akka.actor.serializers/serialization-bindings HOCON for whichever real-payload
-        /// arm "--serializer" selected, or null when "--payload" is "toy" (the default). Applied to
+        /// Selects the serializer for the real and Sharding payloads. Applied to
         /// EVERY ActorSystem this invocation creates - both loopback systems in "run" mode, and each
         /// side of split "server"/"client" mode - since CreateActorSystemConfig() is the single choke
         /// point all three subcommands funnel through. Split mode still relies on the operator passing
@@ -377,6 +373,9 @@ namespace RemotePingPong
         /// </summary>
         private static Config? RealPayloadSerializationConfig()
         {
+            if (_payloadMode == "sharding")
+                return ConfigurationFactory.ParseString($"akka.actor.serialization-v2 = {(_serializerArm == "v2" ? "on" : "off")}")
+                    .WithFallback(ClusterSharding.DefaultConfig());
             if (_payloadMode != "real")
                 return null;
 
@@ -425,6 +424,8 @@ namespace RemotePingPong
         /// </summary>
         private static object ResolvePayloadInstance()
         {
+            if (_payloadMode == "sharding")
+                return new ShardingEnvelope("order-173", "order-created:quantity=3:sku=WIDGET-42");
             if (_payloadMode != "real")
                 return "hit";
 
@@ -444,7 +445,7 @@ namespace RemotePingPong
         }
 
         /// <summary>
-        /// Proof of correct wiring for a "--payload real" run (see the harness's S.3/4 requirements):
+        /// Proof of correct wiring for a real or Sharding payload run:
         /// resolves the serializer Akka actually picked for the canonical payload via
         /// <see cref="Akka.Serialization.Serialization.FindSerializerFor"/>, logs its id/type (so a
         /// silent NewtonsoftJson fallback - e.g. from a serialization-bindings typo - is impossible to
@@ -457,7 +458,7 @@ namespace RemotePingPong
         /// </summary>
         private static void EnsureRealPayloadWiring(ActorSystem system)
         {
-            if (_payloadMode != "real" || _realPayloadWiringVerified)
+            if (_payloadMode == "toy" || _realPayloadWiringVerified)
                 return;
 
             _realPayloadWiringVerified = true;
@@ -465,7 +466,7 @@ namespace RemotePingPong
             var extendedSystem = (ExtendedActorSystem)system;
             var canonical = _payloadInstance;
 
-            var expectedType = _serializerArm switch
+            var expectedType = _payloadMode == "sharding" ? null : _serializerArm switch
             {
                 "v2" => typeof(RealPayload.V2.RealBenchmarkSerializer),
                 "protobuf" => typeof(RealPayload.Protobuf.RealBenchmarkProtobufSerializer),
@@ -480,7 +481,13 @@ namespace RemotePingPong
             Console.WriteLine("  --serializer arm:                  {0}", _serializerArm);
             Console.WriteLine("  Resolved serializer:               {0} (Id={1})", serializer.GetType().FullName, serializer.Identifier);
 
-            if (serializer.GetType() != expectedType)
+            if (expectedType is null)
+            {
+                var expectedId = _serializerArm == "v2" ? 53 : 13;
+                if (serializer.Identifier != expectedId)
+                    throw new InvalidOperationException($"Expected Sharding serializer id {expectedId}, resolved {serializer.Identifier}.");
+            }
+            else if (serializer.GetType() != expectedType)
             {
                 throw new InvalidOperationException(
                     $"Real-payload wiring check FAILED: expected serializer [{expectedType.FullName}] for " +
@@ -691,14 +698,15 @@ namespace RemotePingPong
                               "bare \"hit\" string, serialized by the default NewtonsoftJson fallback, byte-for-byte " +
                               "unchanged. \"real\" sends a realistic message (int/long/double/bool primitives, a " +
                               "string, a nested complex type, and a collection) built from one canonical source and " +
-                              "serialized by the arm --serializer selects; requires --serializer.",
+                              "serialized by the arm --serializer selects. \"sharding\" sends a production ShardingEnvelope. " +
+                              "Both modes require --serializer.",
                 DefaultValueFactory = _ => "toy"
             };
             payloadOption.Validators.Add(result =>
             {
                 var value = result.GetValueOrDefault<string>();
-                if (value != "toy" && value != "real")
-                    result.AddError($"--payload must be \"toy\" or \"real\" (got \"{value}\").");
+                if (value is not ("toy" or "real" or "sharding"))
+                    result.AddError($"--payload must be toy, real, or sharding (got {value}).");
             });
 
             var serializerOption = new Option<string?>("--serializer")
@@ -707,8 +715,7 @@ namespace RemotePingPong
                               "MessagePack), \"protobuf\" (hand-written Google.Protobuf, string manifest), or " +
                               "\"msgpack\" (hand-written SerializerWithStringManifest over an attribute-based " +
                               "[MessagePackObject]/[Key(n)] POCO, MessagePack's Standard resolver, no compression). " +
-                              "Required when --payload real is given; rejected otherwise (--payload toy has no " +
-                              "custom serializer to select)."
+                              "Required for real and sharding payloads. Sharding supports v2 and protobuf."
             };
             serializerOption.Validators.Add(result =>
             {
@@ -750,9 +757,10 @@ namespace RemotePingPong
                     var serializer = result.GetValue(serializerOption);
                     if (payload == "real" && serializer is null)
                         result.AddError("--serializer <v2|protobuf|msgpack> is required when --payload real is specified.");
-                    else if (payload != "real" && serializer is not null)
-                        result.AddError("--serializer is only meaningful with --payload real (omit --serializer, " +
-                                         "or add --payload real).");
+                    else if (payload == "sharding" && serializer is not ("v2" or "protobuf"))
+                        result.AddError("--payload sharding requires --serializer v2 or protobuf.");
+                    else if (payload == "toy" && serializer is not null)
+                        result.AddError("--serializer is only meaningful with --payload real or sharding.");
                 });
             }
 
@@ -1128,12 +1136,10 @@ namespace RemotePingPong
         }
 
         /// <summary>
-        /// S.4 bytes-on-wire reporting for "--payload real" runs: the exact serialized payload size
+        /// Bytes-on-wire reporting for real and Sharding payload runs: the exact serialized payload size
         /// (measured once by EnsureRealPayloadWiring's round-trip check, before any actor is created)
         /// alongside the msgs/sec table, since msgs/sec alone conflates CPU cost with frame size and
-        /// the two arms produce very different frame sizes. Only ever called when _payloadMode is
-        /// "real" (see the two call sites in PrintSysInfo/PrintServerInfo), so a "toy" run's output is
-        /// completely unaffected - not even an extra blank line.
+        /// the serializer arms may produce different frame sizes.
         /// </summary>
         /// <remarks>
         /// This reports the exact serialized MESSAGE payload only (what the chosen serializer's
@@ -1153,10 +1159,13 @@ namespace RemotePingPong
         /// </remarks>
         private static void PrintRealPayloadInfo()
         {
-            Console.WriteLine("Payload:                           real (--serializer {0})", _serializerArm);
-            Console.WriteLine("Serialized payload size:           {0} bytes (canonical message, {1} readings) " +
-                               "[message bytes only - see PrintRealPayloadInfo's remarks for wire-frame overhead]",
-                _realPayloadWireBytes, RealPayload.RealPayloadFactory.ReadingCount);
+            Console.WriteLine("Payload:                           {0} (--serializer {1})", _payloadMode, _serializerArm);
+            if (_payloadMode == "sharding")
+                Console.WriteLine("Serialized payload size:           {0} bytes [message bytes only]", _realPayloadWireBytes);
+            else
+                Console.WriteLine("Serialized payload size:           {0} bytes (canonical message, {1} readings) " +
+                                   "[message bytes only - see PrintRealPayloadInfo's remarks for wire-frame overhead]",
+                    _realPayloadWireBytes, RealPayload.RealPayloadFactory.ReadingCount);
         }
 
         const long repeat = 100000L;

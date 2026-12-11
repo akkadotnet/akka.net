@@ -130,7 +130,7 @@ CheckAckTimeouts fires:
   -> Scan storage for AwaitingAck rows whose ack deadline has elapsed
   -> For each timed-out occurrence:
       -> If retry is possible (within MaxDeliveryAttempts and deadline):
-          schedule retry with exponential backoff
+          schedule retry at the current time plus AckTimeoutRedeliveryDelay
       -> Otherwise: mark Failed or Expired
   -> Commit mutations via CommitReminderMutationsAsync
   -> Refresh ack-timeout schedule from storage
@@ -153,8 +153,8 @@ ReminderNack received:
   -> Return the durable result to the caller
 ```
 
-The negative acknowledgement uses the same attempt count, deadline, and backoff policy as an ack timeout.
-It does not create a second retry budget.
+A negative acknowledgement shares the attempt count and deadline with ack timeouts. It uses
+exponential backoff.
 
 ### Occurrence status query
 
@@ -198,7 +198,7 @@ Delivery-state writes now happen **before** user messages are sent.
 
 - The occurrence remains `AwaitingAck`.
 - Once `AckTimeout` elapses, the deadline-driven `CheckAckTimeouts` timer fires.
-- The scheduler retries with exponential backoff (`RetryBackoffBase`, capped by `MaxRetryBackoff`).
+- The scheduler retries after `AckTimeoutRedeliveryDelay` and increments the attempt count.
 - Retries stop when the occurrence would exceed its deadline or `MaxDeliveryAttempts`.
 
 ### Ack buffer flush fails
@@ -221,6 +221,7 @@ Delivery-state writes now happen **before** user messages are sent.
 
 - Awaiting-ack state is stored in the database, not only in memory.
 - On startup, the scheduler loads the next ack deadline from storage as part of `InitResult` and schedules the timeout check before processing any messages.
+- A deadline that passed during downtime uses the same fixed delay, measured from when the scheduler handles the timeout.
 - Late acks remain safe because they are matched by `DueTimeUtc`.
 
 ### Storage read failure and automatic recovery

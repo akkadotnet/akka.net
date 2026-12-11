@@ -102,6 +102,23 @@ public sealed class GeneratedClosedGenericExpansionSpec : IAsyncLifetime
         RoundTrip(pairWithCancelled).Should().Be(pairWithCancelled);
     }
 
+    [Fact(DisplayName = "Should_RoundTripDistinctDispatch_When_ClosedNestedTypesDifferByContainingArguments")]
+    public void Should_RoundTripDistinctDispatch_When_ClosedNestedTypesDifferByContainingArguments()
+    {
+        var number = new ExpansionEnvelope<int>.Details.Nested<string>(3, "three");
+        var flag = new ExpansionEnvelope<bool>.Details.Nested<string>(true, "enabled");
+
+        _serializer.Manifest(number).Should().Be("nested-int-v1");
+        _serializer.Manifest(flag).Should().Be("nested-bool-v1");
+        RoundTrip(number).Should().Be(number);
+        RoundTrip(flag).Should().Be(flag);
+
+        var pair = new ExpansionPair<ExpansionAcceptCassette, ExpansionEnvelope<int>.Details.Nested<string>>(
+            new ExpansionAcceptCassette(2), number);
+        _serializer.Manifest(pair).Should().Be("nested-pair/accept-cassette-v1/nested-int-v1");
+        RoundTrip(pair).Should().Be(pair);
+    }
+
     [Fact(DisplayName = "An include should adopt a non-generic, non-protocol type under the type's own Manifest")]
     public void Registration_should_adopt_a_non_generic_non_protocol_type()
     {
@@ -179,7 +196,16 @@ public sealed record ExpansionOrderCancelled([property: AkkaField(1)] string Ord
 [AkkaSerializable]
 public sealed record ExpansionEnvelope<T>(
     [property: AkkaField(1)] T Message,
-    [property: AkkaField(2)] string TraceId);
+    [property: AkkaField(2)] string TraceId)
+{
+    public static class Details
+    {
+        [AkkaSerializable]
+        public sealed record Nested<TDetail>(
+            [property: AkkaField(1)] T Value,
+            [property: AkkaField(2)] TDetail Detail);
+    }
+}
 
 [AkkaSerializable]
 public sealed record ExpansionPair<TFirst, TSecond>(
@@ -197,6 +223,9 @@ public sealed record ExpansionCurveball([property: AkkaField(1)] string Note);
 [AkkaSerializerIncludes<ExpansionEnvelope<IExpansionProtocol>>(ManifestPrefix = "env", Manifest = "env-any")]
 [AkkaSerializerIncludes<ExpansionEnvelope<ExpansionAcceptCassette>>(Manifest = "env-cassette-v1")]
 [AkkaSerializerIncludes<ExpansionPair<IExpansionProtocol, ExpansionEnvelope<ExpansionAcceptCassette>>>(ManifestPrefix = "pair")]
+[AkkaSerializerIncludes<ExpansionEnvelope<int>.Details.Nested<string>>(Manifest = "nested-int-v1")]
+[AkkaSerializerIncludes<ExpansionEnvelope<bool>.Details.Nested<string>>(Manifest = "nested-bool-v1")]
+[AkkaSerializerIncludes<ExpansionPair<IExpansionProtocol, ExpansionEnvelope<int>.Details.Nested<string>>>(ManifestPrefix = "nested-pair")]
 [AkkaSerializerIncludes<ExpansionAuditStamp>]
 public sealed partial class ExpansionSerializer : AkkaSerializer
 {

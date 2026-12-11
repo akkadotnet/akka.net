@@ -63,7 +63,8 @@ public partial class ReminderSchedulerTimingSpecs
             }, ReplyTimeout, TimeSpan.FromMilliseconds(20), cancellationToken: Ct);
             var pending = Assert.Single((await client.ListRemindersAsync(Ct)).Reminders);
             Assert.Equal(ReminderRetryPolicy.UntilAcknowledged, pending.RetryPolicy);
-            Assert.Equal(TimeSpan.FromSeconds(attempt == 0 ? 1 : 2), pending.When - VirtualTime.Now);
+            var delay = failure == "timeout" ? settings.AckTimeoutRedeliveryDelay : TimeSpan.FromSeconds(attempt == 0 ? 1 : 2);
+            Assert.Equal(delay, pending.When - VirtualTime.Now);
             nextAt = pending.When;
 
             if (attempt == 1)
