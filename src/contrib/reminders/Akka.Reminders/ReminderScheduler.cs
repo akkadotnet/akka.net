@@ -250,8 +250,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     /// <summary>
     /// Sent by the cluster singleton manager, in place of a <see cref="PoisonPill"/>, when the scheduler
     /// must stop for a handover or shutdown. The scheduler writes the acknowledgements it has buffered,
-    /// then stops. A <see cref="PoisonPill"/> could overtake the queued <see cref="FlushBufferedAcks"/>
-    /// and drop them, so the next scheduler would redeliver reminders that were already acknowledged.
+    /// then stops.
     /// </summary>
     internal sealed class StopScheduler : INoSerializationVerificationNeeded
     {
@@ -508,7 +507,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     /// buffered senders — the occurrence stays AwaitingAck and will be retried
     /// after the ack timeout fires.
     /// </summary>
-    private async Task FlushBufferedAcksAsync()
+    private async Task FlushBufferedAcksAsync(bool refreshAckTimeoutSchedule = true)
     {
         var shouldRefreshAckTimeoutSchedule = false;
 
@@ -572,7 +571,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             }
         }
 
-        if (shouldRefreshAckTimeoutSchedule)
+        if (refreshAckTimeoutSchedule && shouldRefreshAckTimeoutSchedule)
             await RefreshAckTimeoutScheduleFromStorageAsync();
     }
 
@@ -947,7 +946,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                 if (_bufferedAcknowledgements.Count == 0)
                     break;
 
-                RunTask(FlushBufferedAcksAsync);
+                RunTask(() => FlushBufferedAcksAsync());
                 break;
             }
             // Messages that arrive after this one, including acks, are dropped when the scheduler
@@ -958,9 +957,8 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                 {
                     try
                     {
-                        if (_bufferedAcknowledgements.Count > 0)
-                            _log.Info("Writing [{0}] buffered acknowledgement(s) before stopping", _bufferedAcknowledgements.Count);
-                        await FlushBufferedAcksIfAnyAsync();
+                        // No timer refresh: this actor is about to stop
+                        await FlushBufferedAcksAsync(refreshAckTimeoutSchedule: false);
                     }
                     catch (Exception ex)
                     {

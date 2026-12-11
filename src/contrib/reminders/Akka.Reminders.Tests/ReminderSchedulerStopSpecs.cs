@@ -16,8 +16,7 @@ public sealed class ReminderSchedulerStopSpecs : Akka.Hosting.TestKit.TestKit
 
     private static readonly ReminderSettings Settings = new()
     {
-        MaxSlippage = TimeSpan.FromMilliseconds(200),
-        StorageTimeout = TimeSpan.FromSeconds(10)
+        MaxSlippage = TimeSpan.FromMilliseconds(200)
     };
 
     public ReminderSchedulerStopSpecs(ITestOutputHelper output) : base(output: output)
@@ -48,7 +47,7 @@ public sealed class ReminderSchedulerStopSpecs : Akka.Hosting.TestKit.TestKit
         var envelope = await region.ExpectMsgAsync<ReminderEnvelope<string>>(Timeout, cancellationToken: TestContext.Current.CancellationToken);
         await AwaitAssertAsync(async () =>
         {
-            var status = await storage.GetReminderOccurrenceStatusAsync(entity, key, envelope.DueTimeUtc);
+            var status = await storage.GetReminderOccurrenceStatusAsync(entity, key, envelope.DueTimeUtc, TestContext.Current.CancellationToken);
             status!.CompletionStatus.Should().Be(ReminderCompletionStatus.AwaitingAck);
         }, Timeout, cancellationToken: TestContext.Current.CancellationToken);
 

@@ -119,7 +119,7 @@ FlushBufferedAcks:
 
 Buffered acks are also flushed at the start of each `FetchReminders` tick and each `CheckAckTimeouts` tick, ensuring pending acks are committed before new work begins.
 
-On a singleton handover or shutdown, the singleton manager sends the scheduler an internal stop message instead of a `PoisonPill`. The scheduler flushes its buffered acks, then stops. A `PoisonPill` could overtake the queued flush, so the acks would be lost and the next scheduler would redeliver those occurrences. Messages that arrive after the stop message, including acks, are dropped; their occurrences stay `AwaitingAck` and the next scheduler retries them after the ack timeout. A scheduler still loading its initial state has nothing buffered and stops at once.
+On a singleton handover or shutdown, the singleton manager sends the scheduler an internal stop message instead of a `PoisonPill`. The scheduler flushes its buffered acks, then stops. Messages that arrive after the stop message, including acks, are dropped; their occurrences stay `AwaitingAck` and the next scheduler retries them after the ack timeout. A scheduler still loading its initial state has nothing buffered and stops at once.
 
 ### Ack-timeout checker
 
