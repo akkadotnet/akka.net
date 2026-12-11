@@ -69,7 +69,7 @@ internal static class BuiltInCodecScenarios
     {
         var watchdog = new LogWatchdogFilter();
         var setup = ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(ConfigurationFactory.ParseString(config)),
-            new LogFilterSetup([watchdog]));
+            new LogFilterSetup([watchdog]), CrdtTypeWitnessScenarios.SerializerSetup);
         var system = ActorSystem.Create("codecs-" + name, setup);
         try
         {
@@ -82,6 +82,8 @@ internal static class BuiltInCodecScenarios
             }
 
             VerifyBareStreamRefGuard(system);
+            if (expectedV2)
+                CrdtTypeWitnessScenarios.Verify(system);
         }
         finally
         {

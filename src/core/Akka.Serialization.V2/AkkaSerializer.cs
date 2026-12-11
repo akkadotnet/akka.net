@@ -53,6 +53,28 @@ public abstract class AkkaSerializer : SerializerV2
     {
     }
 
+    /// <summary>Visits the exact type owned by this serializer for the given manifest.</summary>
+    /// <typeparam name="TResult">The result of the visit.</typeparam>
+    /// <param name="manifest">The registered type manifest.</param>
+    /// <param name="visitor">The operation to apply to the compiled message type.</param>
+    /// <param name="result">The outcome of the visit if the manifest is found, otherwise the default value.</param>
+    /// <returns>Whether the serializer recognized the manifest and called the visitor.</returns>
+    public virtual bool TryVisitType<TResult>(string manifest, ITypeVisitor<TResult> visitor, out TResult result)
+    {
+        result = default!;
+        return false;
+    }
+
+    /// <summary>Finds the first owned type accepted by a compiled type matcher.</summary>
+    /// <param name="matcher">A visitor that returns true for the desired type.</param>
+    /// <param name="manifest">The type manifest if found, otherwise an empty string.</param>
+    /// <returns>Whether the matcher accepted a type.</returns>
+    public virtual bool TryMatchTypeManifest(ITypeVisitor<bool> matcher, out string manifest)
+    {
+        manifest = string.Empty;
+        return false;
+    }
+
     /// <summary>
     /// Whether this serializer can write a message as exactly one MessagePack value via
     /// <see cref="SerializeMessagePack"/>. Only source-generated serializers return true. An enclosing

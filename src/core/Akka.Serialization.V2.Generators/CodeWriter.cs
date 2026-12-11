@@ -143,7 +143,7 @@ internal sealed class CodeWriter
         return this;
     }
 
-    /// <summary>Appends a quoted C# string literal, escaping backslashes and quotes in <paramref name="value"/>.</summary>
+    /// <summary>Appends a quoted C# string literal, escaping backslashes, quotes and NUL in <paramref name="value"/>.</summary>
     public CodeWriter StringLiteral(string value)
     {
         AppendUnchecked("\"");
@@ -234,10 +234,10 @@ internal sealed class CodeWriter
         return EscapeIfKeyword(name);
     }
 
-    /// <summary>Escapes backslashes and double quotes for embedding in an emitted C# string literal.</summary>
+    /// <summary>Escapes backslashes, double quotes and NUL for embedding in an emitted C# string literal.</summary>
     internal static string Escape(string value)
     {
-        return value.Replace("\\", "\\\\").Replace("\"", "\\\"");
+        return value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\0", "\\0");
     }
 
     // ---------------------------------------------------------------------------------------

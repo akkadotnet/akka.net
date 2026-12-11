@@ -59,6 +59,7 @@
       <Build Solution="*|x86" Project="false" />
     </Project>
     <Project Path="src/contrib/cluster/Akka.DistributedData.LightningDB/Akka.DistributedData.LightningDB.csproj" />
+    <Project Path="src/contrib/cluster/Akka.DistributedData.TestMessages/Akka.DistributedData.TestMessages.csproj" />
     <Project Path="src/contrib/cluster/Akka.DistributedData.Tests.MultiNode/Akka.DistributedData.Tests.MultiNode.csproj">
       <Build Solution="*|x64" Project="false" />
       <Build Solution="*|x86" Project="false" />

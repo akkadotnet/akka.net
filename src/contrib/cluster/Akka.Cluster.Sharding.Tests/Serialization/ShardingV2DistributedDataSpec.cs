@@ -9,6 +9,7 @@ using Akka.Configuration;
 using Akka.DistributedData;
 using Akka.TestKit;
 using Akka.TestKit.TestActors;
+using MessagePack;
 using Xunit;
 
 namespace Akka.Cluster.Sharding.Tests;
@@ -61,17 +62,36 @@ public sealed class ShardingV2DistributedDataSpec : AkkaSpec
             await AwaitAssertAsync(async () =>
             {
                 replica.Tell(Dsl.Get(key, Dsl.ReadLocal), observed.Ref);
-                var state = (await observed.ExpectMsgAsync<GetSuccess>(TimeSpan.FromSeconds(2))).Get(key).Value;
+                var register = (await observed.ExpectMsgAsync<GetSuccess>(TimeSpan.FromSeconds(2),
+                    cancellationToken: cancellation.Token)).Get(key);
+                var state = register.Value;
                 Assert.Equal(2, state.Regions.Count);
                 Assert.Contains(shardId!, state.Shards.Keys);
-                Assert.Equal(53, ((ExtendedActorSystem)other).Serialization.FindSerializerFor(state).Identifier);
+                var serialization = ((ExtendedActorSystem)other).Serialization;
+                Assert.Equal(53, serialization.FindSerializerFor(state).Identifier);
+                var writer = serialization.FindSerializerFor(register);
+                Assert.Equal(51, writer.Identifier);
+                Assert.Equal("E", writer.Manifest(register));
+                AssertCoordinatorStateDescriptor(writer.ToBinary(register));
             }, Timeout);
             Assert.Equal(53, Sys.Serialization.FindSerializerForType(typeof(ShardCoordinator.CoordinatorState)).Identifier);
+            Assert.Equal(51, Sys.Serialization.FindSerializerForType(typeof(LWWRegister<ShardCoordinator.CoordinatorState>)).Identifier);
         }
         finally
         {
             await other.Terminate().WaitAsync(Timeout);
         }
+    }
+
+    private static void AssertCoordinatorStateDescriptor(byte[] bytes)
+    {
+        var reader = new MessagePackReader(bytes);
+        Assert.Equal(4, reader.ReadMapHeader());
+        Assert.Equal(1, reader.ReadInt32()); // Register element descriptor.
+        Assert.Equal(3, reader.ReadArrayHeader());
+        Assert.Equal(4, reader.ReadInt32()); // Generated type.
+        Assert.Equal(53, reader.ReadInt32());
+        Assert.Equal("AA", reader.ReadString());
     }
 
     private static HashCodeMessageExtractor Extractor() => HashCodeMessageExtractor.Create(10, _ => null);

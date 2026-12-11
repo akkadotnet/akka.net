@@ -13,9 +13,11 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Runtime.Serialization;
 using System.Security.Cryptography;
 using Akka.Cluster;
 using Akka.DistributedData.Durable;
+using Akka.DistributedData.Serialization;
 using Akka.Event;
 using Google.Protobuf;
 using Gossip = Akka.DistributedData.Internal.Gossip;
@@ -358,6 +360,7 @@ namespace Akka.DistributedData
         /// The actual data.
         /// </summary>
         private ImmutableDictionary<string, (DataEnvelope envelope, Digest digest)> _dataEntries = ImmutableDictionary<string, (DataEnvelope, Digest)>.Empty;
+        private readonly HashSet<string> _loggedSerializationFailures = new(StringComparer.Ordinal);
 
         /// <summary>
         /// Keys that have changed, Changed event published to subscribers on FlushChanges
@@ -511,7 +514,7 @@ namespace Akka.DistributedData
                     {
                         var envelope = entry.Value.DataEnvelope;
                         var newEnvelope = Write(entry.Key, envelope);
-                        if (!ReferenceEquals(newEnvelope, envelope))
+                        if (newEnvelope != null && !ReferenceEquals(newEnvelope, envelope))
                         {
                             _durableStore.Tell(new Store(entry.Key, new DurableDataEnvelope(newEnvelope), null));
                         }
@@ -720,6 +723,12 @@ namespace Akka.DistributedData
 
                 _log.Debug("Received Update for key {0}", key);
 
+                if (!TryPrepareV2Data(key.Id, envelope, delta, out var digest, out var serializationError))
+                {
+                    Sender.Tell(new ModifyFailure(key, serializationError.Message, serializationError, request));
+                    return;
+                }
+
                 // handle the delta
                 if (delta != null)
                 {
@@ -728,7 +737,7 @@ namespace Akka.DistributedData
 
                 // note that it's important to do deltaPropagationSelector.update before setData,
                 // so that the latest delta version is used
-                var newEnvelope = SetData(key.Id, envelope);
+                var newEnvelope = SetData(key.Id, envelope, digest);
 
                 var durable = IsDurable(key.Id);
                 if (IsLocalUpdate(consistency))
@@ -838,7 +847,7 @@ namespace Akka.DistributedData
                     {
                         // DataEnvelope will mergeDelta when needed
                         var merged = envelope.Merge(writeEnvelope).AddSeen(_selfAddress);
-                        return SetData(key, merged);
+                        return AcceptWrite(key, merged);
                     }
                     catch (ArgumentException e)
                     {
@@ -850,7 +859,39 @@ namespace Akka.DistributedData
                     if (writeEnvelope.Data is IReplicatedDelta withDelta)
                         writeEnvelope = writeEnvelope.WithData(withDelta.Zero.MergeDelta(withDelta));
 
-                    return SetData(key, writeEnvelope.AddSeen(_selfAddress));
+                    return AcceptWrite(key, writeEnvelope.AddSeen(_selfAddress));
+            }
+        }
+
+        private DataEnvelope AcceptWrite(string key, DataEnvelope envelope)
+            => TryPrepareV2Data(key, envelope, null, out var digest, out _)
+                ? SetData(key, envelope, digest)
+                : null;
+
+        private bool TryPrepareV2Data(string key, DataEnvelope envelope, IReplicatedData delta, out Digest digest,
+            out SerializationException error)
+        {
+            digest = null;
+            error = null;
+            if (_serializer is not ReplicatorMessagePackSerializer || envelope.Data is not IReplicatedDataSerialization)
+                return true;
+
+            try
+            {
+                if (Context.System.Serialization.FindSerializerFor(envelope.Data) is ReplicatedDataMessagePackSerializer serializer
+                    && serializer.RequiresGeneratedPayloadValidation(envelope.Data))
+                {
+                    digest = Digest(envelope);
+                    if (delta != null && !Equals(delta, DeltaPropagation.NoDeltaPlaceholder))
+                        _serializer.ToBinary(envelope.WithData(delta));
+                }
+                return true;
+            }
+            catch (SerializationException cause)
+            {
+                LogSerializationFailure(key, cause);
+                error = cause;
+                return false;
             }
         }
 
@@ -913,7 +954,7 @@ namespace Akka.DistributedData
             }
         }
 
-        private DataEnvelope SetData(string key, DataEnvelope envelope)
+        private DataEnvelope SetData(string key, DataEnvelope envelope, Digest preparedDigest = null)
         {
             var deltaVersions = envelope.DeltaVersions;
             var currentVersion = _deltaPropagationSelector.CurrentVersion(key);
@@ -925,14 +966,14 @@ namespace Akka.DistributedData
             if (_subscribers.ContainsKey(key) && !_changed.Contains(key))
             {
                 var oldDigest = GetDigest(key);
-                var dig = Digest(newEnvelope);
+                var dig = preparedDigest ?? DigestForGossip(key, newEnvelope);
                 if (!Equals(dig, oldDigest))
                     _changed = _changed.Add(key);
 
                 digest = dig;
             }
             else if (newEnvelope.Data is DeletedData) digest = DeletedDigest;
-            else digest = LazyDigest;
+            else digest = preparedDigest ?? LazyDigest;
 
             _dataEntries = _dataEntries.SetItem(key, (newEnvelope, digest));
             if (newEnvelope.Data is DeletedData)
@@ -950,7 +991,7 @@ namespace Akka.DistributedData
             {
                 if (value.digest == LazyDigest)
                 {
-                    var digest = Digest(value.envelope);
+                    var digest = DigestForGossip(key, value.envelope);
                     _dataEntries = _dataEntries.SetItem(key, (value.envelope, digest));
                     return digest;
                 }
@@ -959,6 +1000,26 @@ namespace Akka.DistributedData
             }
 
             return NotFoundDigest;
+        }
+
+        private Digest DigestForGossip(string key, DataEnvelope envelope)
+        {
+            try
+            {
+                return Digest(envelope);
+            }
+            catch (SerializationException cause) when (_serializer is ReplicatorMessagePackSerializer)
+            {
+                LogSerializationFailure(key, cause);
+                _deltaPropagationSelector.Delete(key);
+                return null;
+            }
+        }
+
+        private void LogSerializationFailure(string key, SerializationException cause)
+        {
+            if (_loggedSerializationFailures.Add(key))
+                _log.Error(cause, "Dropping unserializable DistributedData for key [{0}]: {1}", key, cause.Message);
         }
 
         private Digest Digest(DataEnvelope envelope)
@@ -1129,8 +1190,7 @@ namespace Akka.DistributedData
             long? toSystemUid = node.Uid;
             if (_dataEntries.Count <= _settings.MaxDeltaElements)
             {
-                var status = new Internal.Status(_dataEntries
-                    .ToImmutableDictionary(x => x.Key, y => GetDigest(y.Key)), chunk: 0, totalChunks: 1,
+                var status = new Internal.Status(GossipDigests(_dataEntries.Keys), chunk: 0, totalChunks: 1,
                     toSystemUid, SelfFromSystemUid);
                 to.Tell(status);
             }
@@ -1149,12 +1209,22 @@ namespace Akka.DistributedData
                         _statusTotChunks = totChunks;
                     }
                     var chunk = (int)(_statusCount % totChunks);
-                    var entries = _dataEntries.Where(x => Math.Abs(MurmurHash.StringHash(x.Key) % totChunks) == chunk)
-                        .ToImmutableDictionary(x => x.Key, y => GetDigest(y.Key));
+                    var entries = GossipDigests(_dataEntries.Keys.Where(key => Math.Abs(MurmurHash.StringHash(key) % totChunks) == chunk));
                     var status = new Internal.Status(entries, chunk, totChunks, toSystemUid, SelfFromSystemUid);
                     to.Tell(status);
                 }
             }
+        }
+
+        private ImmutableDictionary<string, Digest> GossipDigests(IEnumerable<string> keys)
+        {
+            var digests = ImmutableDictionary.CreateBuilder<string, Digest>();
+            foreach (var key in keys)
+            {
+                if (GetDigest(key) is { } digest)
+                    digests.Add(key, digest);
+            }
+            return digests.ToImmutable();
         }
 
         private static UniqueAddress SelectRandomNode(IReadOnlyList<UniqueAddress> nodes)
@@ -1177,7 +1247,7 @@ namespace Akka.DistributedData
         private bool IsOtherDifferent(string key, Digest otherDigest)
         {
             var d = GetDigest(key);
-            return d != NotFoundDigest && d != otherDigest;
+            return d != null && d != NotFoundDigest && d != otherDigest;
         }
 
         private void ReceiveStatus(IImmutableDictionary<string, ByteString> otherDigests, int chunk, int totChunks, long? fromSystemUid)
@@ -1200,7 +1270,7 @@ namespace Akka.DistributedData
                     : _dataEntries.Keys.Where(x => Math.Abs(MurmurHash.StringHash(x) % totChunks) == chunk))
                 .ToImmutableHashSet();
 
-            var otherMissingKeys = myKeys.Except(otherKeys);
+            var otherMissingKeys = myKeys.Except(otherKeys).Where(key => GetDigest(key) != null);
 
             var keys = otherDifferentKeys
                 .Union(otherMissingKeys)
@@ -1244,7 +1314,7 @@ namespace Akka.DistributedData
                 if (sendBack)
                 {
                     var data = GetData(key);
-                    if (data != null && (hadData || data.Pruning.Count != 0))
+                    if (data != null && (hadData || data.Pruning.Count != 0) && GetDigest(key) != null)
                         replyData[key] = data;
                 }
             }
@@ -1523,7 +1593,8 @@ namespace Akka.DistributedData
                             var isDurable = IsDurable(key);
                             var newEnvelope = envelope.Prune(removed, isDurable ? durablePrunningPerformed : prunningPerformed);
                             _log.Debug("Perform pruning of [{0}] from [{1}] to [{2}]", key, removed, _selfUniqueAddress);
-                            SetData(key, newEnvelope);
+                            if (AcceptWrite(key, newEnvelope) == null)
+                                continue;
                             if (!newEnvelope.Data.Equals(data) && isDurable)
                             {
                                 _durableStore.Tell(new Store(key, new DurableDataEnvelope(newEnvelope), null));

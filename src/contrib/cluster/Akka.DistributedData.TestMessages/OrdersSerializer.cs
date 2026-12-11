@@ -1,0 +1,50 @@
+// -----------------------------------------------------------------------
+// Copyright (C) 2013-2026 .NET Foundation <https://github.com/akkadotnet/akka.net>
+// -----------------------------------------------------------------------
+
+#nullable enable
+using Akka.Serialization.V2;
+
+namespace Akka.DistributedData.TestMessages;
+
+public interface IOrdersProtocol;
+
+public interface IOrderEvent : IOrdersProtocol;
+
+public abstract record SharedOrderEvent;
+
+public abstract record OrderEvent : SharedOrderEvent, IOrderEvent;
+
+[AkkaSerializable(Manifest = "order-v1")]
+public sealed record Order(
+    [property: AkkaField(1)] int Id,
+    [property: AkkaField(2)] string Sku = "",
+    [property: AkkaField(3)] long Quantity = 0) : OrderEvent;
+
+[AkkaSerializable(Manifest = "receipt-v1")]
+public readonly record struct Receipt([property: AkkaField(1)] int Id) : IOrdersProtocol;
+
+[AkkaSerializable(Manifest = "order-count-v1")]
+public readonly record struct OrderCount([property: AkkaField(1)] int Count) : IOrdersProtocol, IReplicatedData<OrderCount>
+{
+    public OrderCount Merge(OrderCount other) => new(System.Math.Max(Count, other.Count));
+
+    IReplicatedData IReplicatedData.Merge(IReplicatedData other) => Merge((OrderCount)other);
+}
+
+[AkkaSerializer<IOrdersProtocol>("orders", Id)]
+public sealed partial class OrdersSerializer : AkkaSerializer
+{
+    public const int Id = 781;
+}
+
+public interface IAlternateOrders;
+
+[AkkaSerializable(Manifest = "alternate-order-v1")]
+public sealed record AlternateOrder([property: AkkaField(1)] int Id) : SharedOrderEvent, IAlternateOrders;
+
+[AkkaSerializer<IAlternateOrders>("alternate-orders", Id)]
+public sealed partial class AlternateOrdersSerializer : AkkaSerializer
+{
+    public const int Id = 782;
+}

@@ -39,6 +39,25 @@ public sealed partial class FormatterPositionsSerializer
         };
     }
 
+    public override bool TryVisitType<TResult>(string manifest, global::Akka.Serialization.V2.ITypeVisitor<TResult> visitor, out TResult result)
+    {
+        switch (manifest)
+        {
+            case "positions-v1": result = visitor.Visit<global::FormatterGolden.Positions>(); return true;
+            case "\0p": result = visitor.Visit<global::FormatterGolden.IProtocol>(); return true;
+        }
+        result = default!;
+        return false;
+    }
+
+    public override bool TryMatchTypeManifest(global::Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest)
+    {
+        if (matcher.Visit<global::FormatterGolden.Positions>()) { manifest = "positions-v1"; return true; }
+        if (matcher.Visit<global::FormatterGolden.IProtocol>()) { manifest = "\0p"; return true; }
+        manifest = string.Empty;
+        return false;
+    }
+
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
         var countingWriter = new AkkaGeneratedCountingBufferWriter(writer);

@@ -367,7 +367,7 @@ public sealed partial class AkkaSerializerGenerator
                 if (isFormatterBacked)
                 {
                     var targetTypeKey = TypeKey.FromSymbol(target!);
-                    schemasBuilder.Add(CreateFormatterBackedMessage(target!, targetTypeKey, manifest, backingFormatter!, knownTypes));
+                    schemasBuilder.Add(CreateFormatterBackedMessage(target!, targetTypeKey, manifest, backingFormatter!, knownTypes, compilation));
                     registrationsBuilder.Add(new ClosedGenericRegistrationInfo(targetTypeKey, manifest, allowEmpty: true, manifestPrefix: manifestPrefix, misplacedManifest: misplacedManifest));
                 }
                 else if (!isValidTarget)
@@ -444,7 +444,7 @@ public sealed partial class AkkaSerializerGenerator
     /// delegate Write/Read/SizeOf to it.
     /// </summary>
     private static MessageInfo CreateFormatterBackedMessage(
-        INamedTypeSymbol target, TypeKey key, string manifest, FormatterInfo formatter, KnownTypes knownTypes)
+        INamedTypeSymbol target, TypeKey key, string manifest, FormatterInfo formatter, KnownTypes knownTypes, Compilation compilation)
     {
         return new MessageInfo(
             target.Name,
@@ -463,7 +463,8 @@ public sealed partial class AkkaSerializerGenerator
             foreignAssemblyName: GetForeignAssemblyName(target, knownTypes),
             baseTypeNames: GetBaseTypeNames(target),
             inaccessibleReason: DescribeInaccessibleDeclaration(target),
-            backingFormatter: formatter);
+            backingFormatter: formatter,
+            witnessBaseTypes: GetWitnessBaseTypes(target, compilation));
     }
 
     private static string? ReadStringNamedArgument(AttributeData attribute, string name)
@@ -1371,7 +1372,8 @@ public sealed partial class AkkaSerializerGenerator
                 GetProtocolNames(symbol), allowEmpty: true, invalidFields: ImmutableArray<InvalidFieldInfo>.Empty,
                 constructionPlan: ConstructionPlan.Empty, definitionFullName: definitionFullName,
                 isSealed: true, isValueType: true, foreignAssemblyName: GetForeignAssemblyName(symbol, knownTypes),
-                inaccessibleReason: DescribeInaccessibleDeclaration(symbol), formatters: formatters);
+                inaccessibleReason: DescribeInaccessibleDeclaration(symbol), formatters: formatters,
+                witnessBaseTypes: GetWitnessBaseTypes(symbol, compilation));
         }
 
         var fields = new List<FieldInfo>();
@@ -1450,7 +1452,30 @@ public sealed partial class AkkaSerializerGenerator
             isValueType: symbol.IsValueType,
             foreignAssemblyName: GetForeignAssemblyName(symbol, knownTypes),
             baseTypeNames: GetBaseTypeNames(symbol),
-            inaccessibleReason: DescribeInaccessibleDeclaration(symbol), formatters: formatters);
+            inaccessibleReason: DescribeInaccessibleDeclaration(symbol), formatters: formatters,
+            witnessBaseTypes: GetWitnessBaseTypes(symbol, compilation));
+    }
+
+    private static ImmutableArray<string> GetWitnessBaseTypes(INamedTypeSymbol symbol, Compilation compilation)
+        => GetLocalHierarchyTypes(symbol, compilation)
+            .Select(type => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
+            .ToImmutableArray();
+
+    private static IEnumerable<INamedTypeSymbol> GetLocalHierarchyTypes(INamedTypeSymbol symbol, Compilation compilation)
+    {
+        // Local interfaces and abstract bases describe the message hierarchy. Inherited framework
+        // types such as IEquatable<T> and System.ValueType are outside that hierarchy.
+        foreach (var implemented in symbol.AllInterfaces)
+            if (IsLocal(implemented))
+                yield return implemented;
+
+        for (var baseType = symbol.BaseType; baseType != null; baseType = baseType.BaseType)
+            if (baseType.IsAbstract && IsLocal(baseType))
+                yield return baseType;
+
+        bool IsLocal(INamedTypeSymbol type)
+            => SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, symbol.ContainingAssembly)
+                && compilation.IsSymbolAccessibleWithin(type, compilation.Assembly);
     }
 
     private static FieldInfo ExtractField(ISymbol member, int index, KnownTypes knownTypes)

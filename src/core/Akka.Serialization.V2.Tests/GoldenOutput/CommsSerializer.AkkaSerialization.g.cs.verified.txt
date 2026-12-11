@@ -35,6 +35,31 @@ public sealed partial class CommsSerializer
         };
     }
 
+    public override bool TryVisitType<TResult>(string manifest, global::Akka.Serialization.V2.ITypeVisitor<TResult> visitor, out TResult result)
+    {
+        switch (manifest)
+        {
+            case "cancelled-v1": result = visitor.Visit<global::PrefixExpansionGolden.AssemblyB.OrderCancelled>(); return true;
+            case "env/cancelled-v1": result = visitor.Visit<global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyB.OrderCancelled>>(); return true;
+            case "env/placed-v1": result = visitor.Visit<global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyA.OrderPlaced>>(); return true;
+            case "placed-v1": result = visitor.Visit<global::PrefixExpansionGolden.AssemblyA.OrderPlaced>(); return true;
+            case "\0p": result = visitor.Visit<global::PrefixExpansionGolden.AssemblyA.ICommsMessage>(); return true;
+        }
+        result = default!;
+        return false;
+    }
+
+    public override bool TryMatchTypeManifest(global::Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest)
+    {
+        if (matcher.Visit<global::PrefixExpansionGolden.AssemblyB.OrderCancelled>()) { manifest = "cancelled-v1"; return true; }
+        if (matcher.Visit<global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyB.OrderCancelled>>()) { manifest = "env/cancelled-v1"; return true; }
+        if (matcher.Visit<global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyA.OrderPlaced>>()) { manifest = "env/placed-v1"; return true; }
+        if (matcher.Visit<global::PrefixExpansionGolden.AssemblyA.OrderPlaced>()) { manifest = "placed-v1"; return true; }
+        if (matcher.Visit<global::PrefixExpansionGolden.AssemblyA.ICommsMessage>()) { manifest = "\0p"; return true; }
+        manifest = string.Empty;
+        return false;
+    }
+
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
         if (writer is global::Akka.Serialization.PooledPayloadWriter pooledWriter)
