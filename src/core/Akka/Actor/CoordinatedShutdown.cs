@@ -12,6 +12,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Akka.Actor.Internal;
 using Akka.Configuration;
 using Akka.Event;
 using Akka.Util;
@@ -429,6 +430,8 @@ namespace Akka.Actor
         {
             if (_runStarted.CompareAndSet(null, reason))
             {
+                if (TerminationTrace.Enabled)
+                    TerminationTrace.Write($"[{System.Name}] CoordinatedShutdown run start (reason={reason})");
                 Log.Info("CoordinatedShutdown invoked due to [Reason:{Reason}]. Exiting with [ExitCode:{ExitCode}].", reason.GetType(), reason.ExitCode);
 
                 var debugEnabled = Log.IsDebugEnabled;
@@ -550,6 +553,8 @@ namespace Akka.Actor
                     : Task.Run(() => Loop(runningPhases));
                 done.ContinueWith(tr =>
                 {
+                    if (TerminationTrace.Enabled)
+                        TerminationTrace.Write($"[{System.Name}] CoordinatedShutdown run end ({tr.Status})");
                     if (!tr.IsFaulted && !tr.IsCanceled)
                         _runPromise.SetResult(tr.Result);
                     else

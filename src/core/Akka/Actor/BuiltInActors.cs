@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using Akka.Actor.Internal;
 using Akka.Dispatch;
 using Akka.Dispatch.SysMsg;
 using Akka.Event;
@@ -41,8 +42,12 @@ namespace Akka.Actor
         /// <returns>Always <c>true</c>; unknown messages are published as dead letters.</returns>
         protected override bool Receive(object message)
         {
-            if (message is Terminated)
+            if (message is Terminated terminated)
+            {
+                if (TerminationTrace.Enabled)
+                    TerminationTrace.Write($"[{Self.Path}] GuardianActor observed {terminated.ActorRef.Path} stop; stopping self");
                 Context.Stop(Self);
+            }
             else if (message is StopChild child)
                 Context.Stop(child.Child);
             else
@@ -92,6 +97,8 @@ namespace Akka.Actor
                 var terminatedActor = terminated.ActorRef;
                 if (_userGuardian.Equals(terminatedActor))
                 {
+                    if (TerminationTrace.Enabled)
+                        TerminationTrace.Write($"[{Self.Path}] SystemGuardianActor observed user guardian stop; notifying {_terminationHooks.Count} termination hook(s)");
                     // time for the systemGuardian to stop, but first notify all the
                     // termination hooks, they will reply with TerminationHookDone
                     // and when all are done the systemGuardian is stopped
@@ -153,6 +160,8 @@ namespace Akka.Actor
         private void StopWhenAllTerminationHooksDone(IActorRef terminatedActor)
         {
             _terminationHooks.Remove(terminatedActor);
+            if (TerminationTrace.Enabled)
+                TerminationTrace.Write($"[{Self.Path}] SystemGuardianActor observed termination hook {terminatedActor.Path} finish; {_terminationHooks.Count} remaining");
             StopWhenAllTerminationHooksDone();
         }
 
@@ -161,7 +170,11 @@ namespace Akka.Actor
             if (_terminationHooks.Count == 0)
             {
                 var actorSystem = Context.System;
+                if (TerminationTrace.Enabled)
+                    TerminationTrace.Write($"[{Self.Path}] SystemGuardianActor.StopDefaultLoggers entry");
                 actorSystem.EventStream.StopDefaultLoggers(actorSystem);
+                if (TerminationTrace.Enabled)
+                    TerminationTrace.Write($"[{Self.Path}] SystemGuardianActor.StopDefaultLoggers exit; stopping self");
                 Context.Stop(Self);
             }
         }

@@ -751,6 +751,8 @@ namespace Akka.Remote
                 {
                     if (message is TerminationHook)
                     {
+                        if (TerminationTrace.Enabled)
+                            TerminationTrace.Write($"[{Self.Path}] RemotingTerminator received TerminationHook");
                         _log.Info("Shutting down remote daemon.");
                         internals.RemoteDaemon.Tell(TerminationHook.Instance);
                         Become(WaitDaemonShutdown(internals));
@@ -767,9 +769,16 @@ namespace Akka.Remote
                 {
                     if (message is TerminationHookDone)
                     {
+                        if (TerminationTrace.Enabled)
+                            TerminationTrace.Write($"[{Self.Path}] RemotingTerminator observed remote daemon stop; starting transport shutdown");
                         _log.Info("Remote daemon shut down; proceeding with flushing remote transports.");
                         internals.Transport.Shutdown()
-                            .ContinueWith(_ => TransportShutdown.Instance,
+                            .ContinueWith(shutdown =>
+                                {
+                                    if (TerminationTrace.Enabled)
+                                        TerminationTrace.Write($"[{_systemGuardian.Path}] RemotingTerminator transport shutdown completed ({shutdown.Status})");
+                                    return TransportShutdown.Instance;
+                                },
                                 TaskContinuationOptions.ExecuteSynchronously)
                             .PipeTo(Self);
                         Become(WaitTransportShutdown());
@@ -784,6 +793,8 @@ namespace Akka.Remote
                 return (object message) =>
                 {
                     _log.Info("Remoting shut down.");
+                    if (TerminationTrace.Enabled)
+                        TerminationTrace.Write($"[{Self.Path}] RemotingTerminator sending TerminationHookDone; stopping self");
                     _systemGuardian.Tell(TerminationHookDone.Instance);
                     Context.Stop(Self);
                     return true;

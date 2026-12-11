@@ -463,36 +463,31 @@ jobs:
         # smallest count StressSpecConfig.BuildConfig can still fit (see its doc comment).
         MNTR_STRESSSPEC_NODECOUNT: "7"
 
-  # Independent, parallel, NON-BLOCKING Artery MNTR stage. Runs the exact same
-  # incrementally-scoped multi-node suite as "net_mntr_windows" above, but
-  # re-points the transport at Artery via AKKA_MNTR_TRANSPORT=artery, which
-  # MultiNodeConfig.Config layers in as a low-priority fallback config tier
-  # (see src/core/Akka.Remote.TestKit/MultiNodeSpec.cs). Purpose: track
-  # Artery's own MNTR green-rate as a ship-confidence metric, independent of
-  # classic DotNetty, without gating PR validation on it.
-  #
-  # Non-blocking: continueOnError: true is set at the job level (in
-  # azure-pipeline.mntr-template.yaml), not just on the test step. The job
-  # still runs and reports its own pass/fail per PR (visible in the Checks
-  # list), but it can never fail PR validation as a whole.
-  #
-  # Failure injection runs for real in this lane: AKKA_MNTR_TRANSPORT=artery
-  # also enables akka.remote.artery.advanced.test-mode (see
-  # src/core/Akka.Remote.TestKit/MultiNodeSpec.cs), which supports
-  # TestConductor Blackhole/PassThrough. Rate throttles are not supported by
-  # test-mode, so throttle-using specs (e.g. TestConductorSpec) stay pinned to
-  # classic remoting and fail fast on the RequireTestConductorTransport()
-  # check in src/core/Akka.Remote.TestKit/Conductor.cs. Treat everything else
-  # failing in this lane as a real Artery finding. If this lane ever needs a
-  # different test-project set than the classic job, the clean lever is a
-  # dedicated incrementalist config file (.incrementalist/mutliNodeOnly.json
-  # is the sanctioned mechanism for dictating which test projects run in CI).
+  # DEBUG ONLY: repeat the node rejoin spec with termination tracing on Windows Artery.
   - template: azure-pipeline.mntr-template.yaml
     parameters:
       name: "net_mntr_windows_artery"
       displayName: ".NET Multi-Node Tests (Windows, Artery)"
       vmImage: "windows-latest"
-      command: "dotnet incrementalist run --config .incrementalist/mutliNodeOnly.json --branch $(IncrementalistBaseBranch) -- test -c Release --no-build --framework net10.0 --logger:trx --results-directory TestResults/multinode"
+      usePowerShell: true
+      command: |
+        $PSNativeCommandUseErrorActionPreference = $false
+        $passed = 0
+        $failed = 0
+        for ($i = 1; $i -le 30; $i++) {
+          Write-Host "UnreachableNodeJoinsAgainSpec run $i of 30"
+          dotnet test src/core/Akka.Cluster.Tests.MultiNode -c Release --no-build --framework net10.0 --filter "FullyQualifiedName~UnreachableNodeJoinsAgainSpec" --logger:"trx;LogFileName=run-$i.trx" --logger:"console;verbosity=detailed" --results-directory TestResults/multinode
+          if ($LASTEXITCODE -eq 0) {
+            $passed++
+          } else {
+            $failed++
+          }
+        }
+        Write-Host "UnreachableNodeJoinsAgainSpec tally - PASS $passed, FAIL $failed"
+        if ($failed -gt 0) {
+          exit 1
+        }
+        exit 0
       outputDirectory: "TestResults"
       artifactName: "net_mntr_windows_artery-$(Build.BuildId)"
       mntrFailuresDir: 'TestResults\\multinode'
@@ -500,13 +495,13 @@ jobs:
       continueOnError: true
       env:
         AKKA_MNTR_TRANSPORT: artery
+        AKKA_DEBUG_TERMINATION: "1"
+        AKKA_MNTR_DUMP_DIRECTORY: "$(Build.SourcesDirectory)/TestResults/multinode"
         # 2-vCPU hosted agents can't comfortably run StressSpec's 10-node default; 7 is the
         # smallest count StressSpecConfig.BuildConfig can still fit (see its doc comment).
         MNTR_STRESSSPEC_NODECOUNT: "7"
 
-  # Fourth lane, completing the classic/Artery x Windows/Linux MNTR matrix
-  # (only classic Windows is blocking). Same rationale and known/accepted
-  # noise as the Windows Artery lane above.
+  # Linux Artery with Serialization V2 runs the incrementally scoped multi-node suite.
   - template: azure-pipeline.mntr-template.yaml
     parameters:
       name: "net_mntr_linux_artery"

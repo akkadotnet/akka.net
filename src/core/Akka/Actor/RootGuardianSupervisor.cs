@@ -7,6 +7,7 @@
 
 using System;
 using System.Threading.Tasks;
+using Akka.Actor.Internal;
 using Akka.Dispatch.SysMsg;
 using Akka.Event;
 using Akka.Util;
@@ -82,6 +83,8 @@ namespace Akka.Actor
             var deathWatchNotification = systemMessage as DeathWatchNotification;
             if (deathWatchNotification != null)
             {
+                if (TerminationTrace.Enabled)
+                    TerminationTrace.Write($"[{Path}] RootGuardianSupervisor observed root guardian stop");
                 Stop();
                 return;
             }
@@ -100,6 +103,8 @@ namespace Akka.Actor
             var causeOfTermination = CauseOfTermination;
             var status = causeOfTermination == null ? (Status)new Status.Success(null) : new Status.Failure(causeOfTermination);
             _terminationPromise.SetResult(status);
+            if (TerminationTrace.Enabled)
+                TerminationTrace.Write($"[{Path}] RootGuardianSupervisor completed provider TerminationTask");
         }
 
         /// <summary>

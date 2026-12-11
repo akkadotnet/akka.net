@@ -5,9 +5,14 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,6 +23,9 @@ using Akka.MultiNode.TestAdapter;
 using Akka.Remote.TestKit;
 using Akka.Remote.Transport;
 using Akka.Util.Internal;
+using Microsoft.Diagnostics.NETCore.Client;
+using Microsoft.Diagnostics.Runtime;
+using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 using Xunit;
 
 namespace Akka.Cluster.Tests.MultiNode
@@ -232,20 +240,44 @@ namespace Akka.Cluster.Tests.MultiNode
 
             await RunOnAsync(async () =>
             {
-                var victimAddress = Sys.AsInstanceOf<ExtendedActorSystem>().Provider.DefaultAddress;
+                var provider = Sys.AsInstanceOf<ExtendedActorSystem>().Provider;
+                var victimAddress = provider.DefaultAddress;
+                var providerTermination = provider.TerminationTask;
+                var whenTerminated = Sys.WhenTerminated;
 
-                // The fresh system below rebinds this exact host:port, so the old system has to
-                // release it first. Assert the wait instead of discarding it, otherwise a failed
-                // termination surfaces later as a confusing bind error on the fresh system.
+                // Finish terminating the old system before attempting the same-address bind.
                 var terminationTimeout = TimeSpan.FromSeconds(10);
+                var waitStarted = Stopwatch.GetTimestamp();
                 try
                 {
-                    await Sys.WhenTerminated.WaitAsync(terminationTimeout);
+                    await whenTerminated.WaitAsync(terminationTimeout);
                 }
                 catch (TimeoutException)
                 {
-                    Assert.Fail($"Failed to stop [{Sys.Name}] within [{terminationTimeout}]. " +
-                                $"The fresh system cannot rebind [{victimAddress}] until the old one releases it.");
+                    var failure = $"Timed out awaiting WhenTerminated for [{victimAddress}] after [{terminationTimeout}]. " +
+                                  $"Task states at failure: provider [{providerTermination.Status}], " +
+                                  $"WhenTerminated [{whenTerminated.Status}]. The fresh system has yet to start.";
+                    Console.Error.WriteLine($"[{DateTime.UtcNow:O}] {failure}");
+                    PrintThreadPoolStats();
+                    PrintManagedStacks();
+                    WriteProcessDump(_victim.Value.Name);
+
+                    var observationWindow = TimeSpan.FromSeconds(20);
+                    try
+                    {
+                        await whenTerminated.WaitAsync(observationWindow);
+                        Console.Error.WriteLine($"[{DateTime.UtcNow:O}] WhenTerminated observed complete after {Stopwatch.GetElapsedTime(waitStarted)} since the original wait began.");
+                    }
+                    catch (TimeoutException)
+                    {
+                        Console.Error.WriteLine($"[{DateTime.UtcNow:O}] WhenTerminated did not complete within {observationWindow} after dump collection.");
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.Error.WriteLine($"[{DateTime.UtcNow:O}] WhenTerminated ended with an exception after dump collection: {ex}");
+                    }
+                    Console.Error.WriteLine($"Final task states: provider [{providerTermination.Status}], WhenTerminated [{whenTerminated.Status}].");
+                    Assert.Fail(failure);
                 }
 
                 // create new ActorSystem with same host:port
@@ -350,6 +382,86 @@ namespace Akka.Cluster.Tests.MultiNode
                 }, _master.Value);
                 await EndBarrierAsync();
             }, AllBut(_victim.Value).ToArray());
+        }
+
+        private static void PrintThreadPoolStats()
+        {
+            ThreadPool.GetMinThreads(out var minWorker, out var minIo);
+            ThreadPool.GetMaxThreads(out var maxWorker, out var maxIo);
+            ThreadPool.GetAvailableThreads(out var availableWorker, out var availableIo);
+            Console.Error.WriteLine($"ThreadPool: ThreadCount={ThreadPool.ThreadCount}, PendingWorkItemCount={ThreadPool.PendingWorkItemCount}, CompletedWorkItemCount={ThreadPool.CompletedWorkItemCount}");
+            Console.Error.WriteLine($"ThreadPool: min(worker={minWorker}, io={minIo}), max(worker={maxWorker}, io={maxIo}), available(worker={availableWorker}, io={availableIo})");
+        }
+
+        private static void PrintManagedStacks()
+        {
+            const int maxFrames = 60;
+            const ClrThreadState poolThread = ClrThreadState.TS_TPWorkerThread | ClrThreadState.TS_CompletionPortThread;
+            try
+            {
+                Console.Error.WriteLine($"[{DateTime.UtcNow:O}] ClrMD snapshot of pid {Environment.ProcessId} (up to {maxFrames} frames per thread)");
+                using var target = DataTarget.CreateSnapshotAndAttach(Environment.ProcessId);
+                var managedThreadIds = new HashSet<uint>();
+                foreach (var clr in target.ClrVersions)
+                {
+                    using var runtime = clr.CreateRuntime();
+                    foreach (var thread in runtime.Threads.Where(t => t.IsAlive))
+                    {
+                        managedThreadIds.Add(thread.OSThreadId);
+                        var isPoolThread = (thread.State & poolThread) != 0;
+                        Console.Error.WriteLine($"ClrMD thread os={thread.OSThreadId} managed={thread.ManagedThreadId} IsThreadPoolThread={isPoolThread} state={thread.State}");
+                        try
+                        {
+                            foreach (var frame in thread.EnumerateStackTrace(false, maxFrames))
+                                Console.Error.WriteLine($"  {frame.Kind}: {frame}");
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.Error.WriteLine($"  ClrMD stack walk failed: {ex.Message}");
+                        }
+                    }
+                }
+
+                if (target.DataReader is IThreadReader threadReader)
+                {
+                    foreach (var threadId in threadReader.EnumerateOSThreadIds().Where(id => !managedThreadIds.Contains(id)))
+                        Console.Error.WriteLine($"ClrMD thread os={threadId} managed=none IsThreadPoolThread=False (no managed stack)");
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"ClrMD snapshot failed: {ex}");
+            }
+        }
+
+        private static void WriteProcessDump(string role)
+        {
+            try
+            {
+                var resultsDirectory = Environment.GetEnvironmentVariable("AKKA_MNTR_DUMP_DIRECTORY");
+                if (string.IsNullOrWhiteSpace(resultsDirectory))
+                {
+                    DirectoryInfo? repo = new DirectoryInfo(AppContext.BaseDirectory);
+                    while (repo is not null && !File.Exists(Path.Combine(repo.FullName, "Akka.slnx")))
+                        repo = repo.Parent;
+
+                    if (repo is null)
+                        throw new DirectoryNotFoundException("Set AKKA_MNTR_DUMP_DIRECTORY when running outside the Akka.NET checkout.");
+                    resultsDirectory = Path.Combine(repo.FullName, "TestResults", "multinode");
+                }
+
+                var timestamp = DateTime.UtcNow.ToString("yyyyMMdd'T'HHmmssfffffff'Z'", CultureInfo.InvariantCulture);
+                var directory = Path.GetFullPath(resultsDirectory);
+                var path = Path.Combine(directory, $"unreachable-joins-again-{role}-{timestamp}.dmp");
+                Console.Error.WriteLine($"Writing full process dump to {path}");
+                Directory.CreateDirectory(directory);
+                new DiagnosticsClient(Environment.ProcessId).WriteDump(DumpType.Full, path);
+                Console.Error.WriteLine($"Wrote full process dump to {path} ({new FileInfo(path).Length} bytes)");
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"Full process dump failed: {ex}");
+            }
         }
     }
 }

@@ -557,6 +557,8 @@ namespace Akka.Remote.Artery
         /// <inheritdoc/>
         public override async Task Shutdown()
         {
+            if (TerminationTrace.Enabled)
+                TerminationTrace.Write($"[{_defaultAddress}] ArteryRemoting.Shutdown entry");
             // Set the guard FIRST (mirrors Pekko's hasBeenShutdown.compareAndSet at the top of
             // shutdown()): from here on MaterializeOutboundStream refuses to start new streams, so a
             // late system message racing termination can no longer trigger a materialization.
@@ -681,6 +683,8 @@ namespace Akka.Remote.Artery
             // residual race around Run().
             _materializer?.Shutdown();
             _log.Info("Artery TCP remoting shut down");
+            if (TerminationTrace.Enabled)
+                TerminationTrace.Write($"[{_defaultAddress}] ArteryRemoting.Shutdown exit");
         }
 
         /// <summary>

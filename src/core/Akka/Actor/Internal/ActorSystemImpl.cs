@@ -322,8 +322,17 @@ namespace Akka.Actor.Internal
 
         private void StopScheduler()
         {
-            var sched = Scheduler as IDisposable;
-            sched?.Dispose();
+            if (TerminationTrace.Enabled)
+                TerminationTrace.Write($"[{Name}] ActorSystemImpl.StopScheduler entry");
+            try
+            {
+                (Scheduler as IDisposable)?.Dispose();
+            }
+            finally
+            {
+                if (TerminationTrace.Enabled)
+                    TerminationTrace.Write($"[{Name}] ActorSystemImpl.StopScheduler exit");
+            }
         }
 
 #nullable enable
@@ -712,7 +721,7 @@ namespace Akka.Actor.Internal
 
         private void ConfigureTerminationCallbacks()
         {
-            _terminationCallbacks = new TerminationCallbacks(Provider.TerminationTask);
+            _terminationCallbacks = new TerminationCallbacks(Provider.TerminationTask, Name);
         }
 
         /// <summary>
@@ -750,6 +759,8 @@ namespace Akka.Actor.Internal
         /// </returns>
         public override Task Terminate()
         {
+            if (TerminationTrace.Enabled)
+                TerminationTrace.Write($"[{Name}] ActorSystemImpl.Terminate entry");
             if (Settings.CoordinatedShutdownRunByActorSystemTerminate)
             {
                 return CoordinatedShutdown.Get(this)
@@ -877,17 +888,25 @@ namespace Akka.Actor.Internal
     {
         private readonly TaskCompletionSource _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private TaskCompletionSource? _head;
+        private readonly string _systemName;
+        private int _callbackIndex;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="TerminationCallbacks" /> class.
         /// </summary>
         /// <param name="upstreamTerminated">The task that completes when the actor system has terminated</param>
-        public TerminationCallbacks(Task upstreamTerminated)
+        /// <param name="systemName">The actor system name for termination tracing</param>
+        public TerminationCallbacks(Task upstreamTerminated, string systemName)
         {
             _head = _done;
+            _systemName = systemName;
 
-            _ = upstreamTerminated.ContinueWith(_ => Interlocked.Exchange(ref _head, null)?.SetResult(),
-                TaskScheduler.Default);
+            _ = upstreamTerminated.ContinueWith(terminated =>
+            {
+                if (TerminationTrace.Enabled)
+                    TerminationTrace.Write($"[{_systemName}] Observed provider TerminationTask completion ({terminated.Status})");
+                Complete(Interlocked.Exchange(ref _head, null));
+            }, TaskScheduler.Default);
         }
 
         /// <summary>
@@ -909,6 +928,12 @@ namespace Akka.Actor.Internal
                 {
                     promise.Task.ContinueWith(_ =>
                     {
+                        var callbackIndex = 0;
+                        if (TerminationTrace.Enabled)
+                        {
+                            callbackIndex = ++_callbackIndex;
+                            TerminationTrace.Write($"[{_systemName}] Termination callback {callbackIndex} entry");
+                        }
                         try
                         {
                             code();
@@ -920,12 +945,21 @@ namespace Akka.Actor.Internal
                         }
                         finally
                         {
-                            previous.SetResult();
+                            if (TerminationTrace.Enabled)
+                                TerminationTrace.Write($"[{_systemName}] Termination callback {callbackIndex} exit");
+                            Complete(previous);
                         }
                     }, TaskScheduler.Default);
                     return;
                 }
             }
+        }
+
+        private void Complete(TaskCompletionSource? promise)
+        {
+            promise?.SetResult();
+            if (TerminationTrace.Enabled && ReferenceEquals(promise, _done))
+                TerminationTrace.Write($"[{_systemName}] WhenTerminated completed");
         }
 
         /// <summary>

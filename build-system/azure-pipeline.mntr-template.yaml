@@ -5,6 +5,7 @@ parameters:
   dependsOn: 'WindowsBuild'
   artifactName: 'akkaBuild'
   command: ''
+  usePowerShell: false
   outputDirectory: ''
   timeoutInMinutes: 120
   # Job-level continueOnError: when true, a failure in this job is reported (the job
@@ -58,9 +59,14 @@ jobs:
         displayName: "Compile"
         continueOnError: false
 
-      - script: ${{ parameters.command }}
-        continueOnError: true
-        env: ${{ parameters.env }}
+      - ${{ if parameters.usePowerShell }}:
+        - pwsh: ${{ parameters.command }}
+          continueOnError: true
+          env: ${{ parameters.env }}
+      - ${{ else }}:
+        - script: ${{ parameters.command }}
+          continueOnError: true
+          env: ${{ parameters.env }}
 
       - task: PublishTestResults@2
         inputs:

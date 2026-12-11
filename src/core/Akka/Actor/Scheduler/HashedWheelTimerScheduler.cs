@@ -10,6 +10,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Akka.Actor.Internal;
 using Akka.Actor.Scheduler;
 using Akka.Configuration;
 using Akka.Dispatch;
@@ -348,6 +349,8 @@ namespace Akka.Actor
 
         private void CompleteShutdown()
         {
+            if (TerminationTrace.Enabled)
+                TerminationTrace.Write("HashedWheelTimerScheduler worker collecting outstanding work");
             var unprocessed = new HashSet<SchedulerRegistration>(_rescheduleRegistrations);
             _rescheduleRegistrations.Clear();
             foreach (var bucket in _wheel)
@@ -359,6 +362,8 @@ namespace Akka.Actor
                     unprocessed.Add(registration);
             }
 
+            if (TerminationTrace.Enabled)
+                TerminationTrace.Write($"HashedWheelTimerScheduler worker collected {unprocessed.Count} item(s)");
             _stopped.TrySetResult(unprocessed);
         }
 
@@ -368,6 +373,8 @@ namespace Akka.Actor
         /// </summary>
         public void Dispose()
         {
+            if (TerminationTrace.Enabled)
+                TerminationTrace.Write("HashedWheelTimerScheduler.Dispose entry");
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
                 return;
 
@@ -382,7 +389,12 @@ namespace Akka.Actor
                     _cts.Cancel();
 
                 var stopped = _stopped.Task;
-                if (!stopped.Wait(_shutdownTimeout))
+                if (TerminationTrace.Enabled)
+                    TerminationTrace.Write($"HashedWheelTimerScheduler worker wait start (timeout={_shutdownTimeout})");
+                var workerStopped = stopped.Wait(_shutdownTimeout);
+                if (TerminationTrace.Enabled)
+                    TerminationTrace.Write($"HashedWheelTimerScheduler worker wait end (timedOut={!workerStopped})");
+                if (!workerStopped)
                 {
                     Log.Warning("Failed to shutdown scheduler within {0}", _shutdownTimeout);
                     return;
@@ -390,6 +402,8 @@ namespace Akka.Actor
 
                 // Execute all outstanding work items
                 unprocessed = stopped.GetAwaiter().GetResult();
+                if (TerminationTrace.Enabled)
+                    TerminationTrace.Write($"HashedWheelTimerScheduler outstanding-work drain start (items={unprocessed.Count})");
                 foreach (var task in unprocessed)
                 {
                     try
@@ -411,6 +425,8 @@ namespace Akka.Actor
                         task.Reset();
                     }
                 }
+                if (TerminationTrace.Enabled)
+                    TerminationTrace.Write($"HashedWheelTimerScheduler outstanding-work drain end (items={unprocessed.Count})");
             }
             finally
             {
@@ -418,6 +434,8 @@ namespace Akka.Actor
                 
                 _timer?.Dispose();
                 _cts.Dispose();
+                if (TerminationTrace.Enabled)
+                    TerminationTrace.Write("HashedWheelTimerScheduler.Dispose exit");
             }
         }
 
