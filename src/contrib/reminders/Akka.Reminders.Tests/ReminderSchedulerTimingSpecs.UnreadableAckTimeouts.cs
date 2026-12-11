@@ -37,7 +37,7 @@ public partial class ReminderSchedulerTimingSpecs
         await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(connectionString))
         {
             await connection.OpenAsync(Ct);
-            var command = connection.CreateCommand();
+            await using var command = connection.CreateCommand();
             command.CommandText = $"UPDATE scheduled_reminders SET serializer_id = 987654 WHERE reminder_key = '{poison.Name}'";
             Assert.Equal(1, await command.ExecuteNonQueryAsync(Ct));
         }

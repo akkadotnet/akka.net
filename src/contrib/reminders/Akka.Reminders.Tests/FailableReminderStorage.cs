@@ -13,6 +13,7 @@ internal sealed class FailableReminderStorage : IConditionalReminderMutationStor
     private int _commitMutationAttempts;
     private int _fetches;
     private int _occurrenceStatusReads;
+    private int _timedOutAckReads;
 
     public int CommitMutationAttempts => Volatile.Read(ref _commitMutationAttempts);
 
@@ -21,8 +22,6 @@ internal sealed class FailableReminderStorage : IConditionalReminderMutationStor
     public int Fetches => Volatile.Read(ref _fetches);
 
     public int OccurrenceStatusReads => Volatile.Read(ref _occurrenceStatusReads);
-
-    private int _timedOutAckReads;
 
     public int TimedOutAckReads => Volatile.Read(ref _timedOutAckReads);
 

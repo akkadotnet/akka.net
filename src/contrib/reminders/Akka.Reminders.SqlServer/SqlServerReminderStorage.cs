@@ -530,10 +530,8 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         UnreadablePayloadException? firstSkipped = null;
         var seen = new HashSet<(ReminderEntity, ReminderKey, DateTimeOffset)>();
 
-        // A row whose payload cannot be read is skipped and stays AwaitingAck, so fixing the type mapping
-        // recovers it, and ExpireRemindersAsync still ends it at its delivery deadline. One such row must
-        // not stop every other timed-out delivery from being retried, so the page is widened past skipped
-        // rows until it holds maxCount readable rows or no more rows have timed out.
+        // Skip rows whose payload can't be read and leave them AwaitingAck; widen the page past them,
+        // as GetNextRemindersAsync does, so they can't block the other timed-out deliveries.
         for (var limit = maxCount.Value; ; limit = (int)Math.Min(int.MaxValue, Math.Max(limit * 2L, (long)maxCount.Value + skipped)))
         {
             var skippedBefore = skipped;

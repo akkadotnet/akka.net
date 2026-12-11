@@ -126,8 +126,7 @@ public abstract partial class ReminderStorageSpecBase
         var now = WholeSecondNow();
         var entity = CreateTestEntity("ack-poison", "e1");
         var poison1 = new ScheduledReminder(entity, new ReminderKey("poison-1"), now.AddSeconds(-30), "payload");
-        var poison2 = new ScheduledReminder(entity, new ReminderKey("poison-2"), now.AddSeconds(-30), "payload",
-            DeliveryDeadlineUtc: now.AddMinutes(5), OccurrenceDueTimeUtc: now.AddSeconds(-30));
+        var poison2 = new ScheduledReminder(entity, new ReminderKey("poison-2"), now.AddSeconds(-30), "payload");
         var healthy = new ScheduledReminder(entity, new ReminderKey("healthy"), now.AddSeconds(-30), "healthy");
         foreach (var reminder in new[] { poison1, poison2, healthy })
             await Storage!.ScheduleReminderAsync(reminder, ct);
