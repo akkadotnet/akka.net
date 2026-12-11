@@ -5,6 +5,8 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
 using System.Collections.Immutable;
 using System.Globalization;
@@ -73,10 +75,10 @@ namespace Akka.Cluster.SBR
     {
         // would be better as constructor parameter, but don't want to break Cinnamon instrumentation
         private readonly SplitBrainResolverSettings _settings;
-        private ILoggingAdapter _log;
+        private ILoggingAdapter? _log;
 
 
-        private ReachabilityChangedStats _reachabilityChangedStats = new(DateTime.UtcNow, DateTime.UtcNow, 0);
+        private ReachabilityChangedStats _reachabilityChangedStats = new(default, default, 0);
 
         private IReleaseLeaseCondition _releaseLeaseCondition = ReleaseLeaseCondition.NoLease.Instance;
         private bool _selfMemberAdded;
@@ -93,7 +95,7 @@ namespace Akka.Cluster.SBR
             // ReSharper disable once VirtualMemberCallInConstructor
             Timers.StartPeriodicTimer(Tick.Instance, Tick.Instance, TickInterval);
 
-            ResetStableDeadline();
+            _stableDeadline = NewStableDeadline();
         }
 
         private TimeSpan ReleaseLeaseAfter => (Strategy is LeaseMajority lm) ? lm.ReleaseAfter : throw new InvalidOperationException($"Unexpected use of releaseLeaseAfter for strategy [{Strategy?.GetType().Name}]");
@@ -116,11 +118,13 @@ namespace Akka.Cluster.SBR
 
         public bool IsResponsible => Leader && _selfMemberAdded;
 
-        public ITimerScheduler Timers { get; set; }
+        public ITimerScheduler Timers { get; set; } = null!;
 
-        public IStash Stash { get; set; }
+        public IStash Stash { get; set; } = null!;
 
         public abstract void Down(UniqueAddress node, IDecision decision);
+
+        protected virtual DateTime UtcNow => DateTime.UtcNow;
 
         //  private def internalDispatcher: ExecutionContext =
         //    context.system.asInstanceOf[ExtendedActorSystem].dispatchers.internalDispatcher
@@ -128,7 +132,7 @@ namespace Akka.Cluster.SBR
         // overridden in tests
         protected virtual Deadline NewStableDeadline()
         {
-            return Deadline.Now + StableAfter;
+            return new Deadline(UtcNow + StableAfter);
         }
 
         public void ResetStableDeadline()
@@ -138,7 +142,7 @@ namespace Akka.Cluster.SBR
 
         private void ResetReachabilityChangedStats()
         {
-            var now = DateTime.UtcNow;
+            var now = UtcNow;
             _reachabilityChangedStats = new ReachabilityChangedStats(now, now, 0);
         }
 
@@ -165,7 +169,7 @@ namespace Akka.Cluster.SBR
 
             string EarliestTimeOfDecision()
             {
-                return (DateTime.UtcNow + StableAfter).ToString(CultureInfo.InvariantCulture);
+                return (UtcNow + StableAfter).ToString(CultureInfo.InvariantCulture);
             }
 
             if (resetStable)
@@ -340,7 +344,7 @@ namespace Akka.Cluster.SBR
             // aggressively as possible if time is out
             if (_reachabilityChangedStats.ChangeCount > 0)
             {
-                var now = DateTime.UtcNow;
+                var now = UtcNow;
                 var durationSinceLatestChange = now - _reachabilityChangedStats.LatestChangeTimestamp;
                 var durationSinceFirstChange = now - _reachabilityChangedStats.FirstChangeTimestamp;
 
@@ -350,7 +354,7 @@ namespace Akka.Cluster.SBR
                     Log.Warning(
                         //ClusterLogMarker.sbrInstability,
                         "SBR detected instability and will down all nodes: {0}",
-                        _reachabilityChangedStats);
+                        _reachabilityChangedStats.DescribeAt(now));
                     ActOnDecision(DownAll.Instance);
                 }
                 else if (!downAllWhenUnstableEnabled && durationSinceLatestChange > StableAfter + StableAfter)
@@ -362,7 +366,7 @@ namespace Akka.Cluster.SBR
                 }
             }
 
-            if (IsResponsible && !Strategy.Unreachable.IsEmpty && _stableDeadline.IsOverdue)
+            if (IsResponsible && !Strategy.Unreachable.IsEmpty && UtcNow > _stableDeadline.When)
                 switch (Strategy.Decide())
                 {
                     case IAcquireLeaseDecision decision:
@@ -570,8 +574,8 @@ namespace Akka.Cluster.SBR
                     Strategy.AddUnreachable(m);
                     UpdateReachabilityChangedStats();
                     ResetReachabilityChangedStatsIfAllUnreachableDowned();
-                    if (!_reachabilityChangedStats.IsEmpty)
-                        Log.Debug("SBR noticed {0}", _reachabilityChangedStats);
+                    if (!_reachabilityChangedStats.IsEmpty && Log.IsDebugEnabled)
+                        Log.Debug("SBR noticed {0}", _reachabilityChangedStats.DescribeAt(UtcNow));
                 });
             }
         }
@@ -586,8 +590,8 @@ namespace Akka.Cluster.SBR
                     Strategy.AddReachable(m);
                     UpdateReachabilityChangedStats();
                     ResetReachabilityChangedStatsIfAllUnreachableDowned();
-                    if (!_reachabilityChangedStats.IsEmpty)
-                        Log.Debug("SBR noticed {0}", _reachabilityChangedStats);
+                    if (!_reachabilityChangedStats.IsEmpty && Log.IsDebugEnabled)
+                        Log.Debug("SBR noticed {0}", _reachabilityChangedStats.DescribeAt(UtcNow));
                 });
             }
         }
@@ -599,7 +603,7 @@ namespace Akka.Cluster.SBR
 
         private void UpdateReachabilityChangedStats()
         {
-            var now = DateTime.UtcNow;
+            var now = UtcNow;
             if (_reachabilityChangedStats.ChangeCount == 0)
                 _reachabilityChangedStats = new ReachabilityChangedStats(now, now, 1);
             else
@@ -771,11 +775,10 @@ namespace Akka.Cluster.SBR
 
             public bool IsEmpty => ChangeCount == 0;
 
-            public override string ToString()
+            public string DescribeAt(DateTime now)
             {
                 if (IsEmpty) return "reachability unchanged";
 
-                var now = DateTime.UtcNow;
                 return
                     $"reachability changed {ChangeCount} times since {(now - FirstChangeTimestamp).TotalMilliseconds} ms ago, " +
                     $"latest change was {(now - LatestChangeTimestamp).TotalMilliseconds} ms ago";
