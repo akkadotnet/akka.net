@@ -450,66 +450,79 @@ namespace Akka.Remote.Artery
                 : _tcp.BindTls(_settings.CanonicalHostname, _settings.CanonicalPort,
                     _tlsSettings.ServerSettings, options: _arterySocketOptions, halfClose: true);
 
-            var (bindingTask, _) = inboundConnections
-                .ToMaterialized(Sink.ForEach<Tcp.IncomingConnection>(HandleIncomingConnection), Keep.Both)
+            var inboundReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var beforeInboundContextInitialized = arteryTransportSetup.Select(s => s.BeforeInboundContextInitialized).GetOrElse(null);
+            var firstConnectionReached = beforeInboundContextInitialized is null
+                ? null
+                : new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            async Task<Tcp.IncomingConnection> WaitForInboundReady(Tcp.IncomingConnection connection)
+            {
+                await inboundReady.Task.ConfigureAwait(false);
+                return connection;
+            }
+
+            // The TCP source can accept connections as soon as it binds. Hold them until startup
+            // publishes the inbound context and local address used to build their flows.
+            var (bindingTask, acceptCompletion) = inboundConnections
+                .SelectAsync(1, connection =>
+                {
+                    var readyConnection = WaitForInboundReady(connection);
+                    // Signal only when the connection is actually parked at the gate, so the startup
+                    // test cannot be released by this stage if the gate is ever removed.
+                    if (firstConnectionReached is not null && !readyConnection.IsCompleted)
+                        firstConnectionReached.TrySetResult();
+                    return readyConnection;
+                })
+                .ToMaterialized(Sink.ForEach<Tcp.IncomingConnection>(connection =>
+                    HandleIncomingConnection(connection, firstConnectionReached)), Keep.Both)
                 .Run(_materializer);
+            _ = acceptCompletion.ContinueWith(t => _log.Error(t.Exception!.GetBaseException(), "Artery TCP accept stream failed."),
+                TaskContinuationOptions.OnlyOnFaulted);
 
-            // RemoteTransport.Start() is a synchronous override (the base contract classic Remoting.cs
-            // shares) that must not return until DefaultAddress is known -- canonical.port = 0 needs
-            // the BOUND ephemeral port, which is only available once the bind Task completes. Classic
-            // remoting blocks the exact same way on its own startup promise (Remoting.cs Start(),
-            // `addressPromise.Task.Wait(...)`); mirrored here rather than invented. This is the one
-            // place in this file where a blocking wait is unavoidable given the synchronous contract.
-            if (!bindingTask.Wait(Provider.RemoteSettings.StartupTimeout))
-                throw new RemoteTransportException(
-                    $"Artery TCP remoting failed to bind to [{_settings.CanonicalHostname}:{_settings.CanonicalPort}] " +
-                    $"within {Provider.RemoteSettings.StartupTimeout}.");
+            try
+            {
+                // Start is synchronous and must return with DefaultAddress set. For canonical.port = 0,
+                // the port is only available once the bind task completes.
+                if (!bindingTask.Wait(Provider.RemoteSettings.StartupTimeout))
+                    throw new RemoteTransportException(
+                        $"Artery TCP remoting failed to bind to [{_settings.CanonicalHostname}:{_settings.CanonicalPort}] " +
+                        $"within {Provider.RemoteSettings.StartupTimeout}.");
 
-            _binding = bindingTask.GetAwaiter().GetResult();
+                _binding = bindingTask.GetAwaiter().GetResult();
 
-            // Scheduled only once the bind worked, so a failed bind leaves nothing to cancel; Shutdown cancels it.
-            if (_tlsSettings?.CertificateSource is { NeedsPolling: true })
-                _certificateSourcePoll = System.Scheduler.Advanced.ScheduleRepeatedlyCancelable(
-                    TlsCertificateRotation.PollInterval, TlsCertificateRotation.PollInterval, PollCertificateSource);
+                // Scheduled only once the bind worked; Shutdown cancels it.
+                if (_tlsSettings?.CertificateSource is { NeedsPolling: true })
+                    _certificateSourcePoll = System.Scheduler.Advanced.ScheduleRepeatedlyCancelable(
+                        TlsCertificateRotation.PollInterval, TlsCertificateRotation.PollInterval, PollCertificateSource);
 
-            var boundPort = ((IPEndPoint)_binding.Value.LocalAddress).Port;
-            var address = new Address("akka", System.Name, _settings.CanonicalHostname, boundPort);
+                var boundEndpoint = (IPEndPoint)_binding.Value.LocalAddress;
+                beforeInboundContextInitialized?.Invoke(boundEndpoint, firstConnectionReached!.Task)
+                    .GetAwaiter().GetResult();
 
-            // Publish these two BEFORE anything else that runs once the bound port is known (P5):
-            // HandleIncomingConnection wires _inboundContext! into every inbound stage
-            // (InboundHandshakeStage, InboundQuarantineCheckStage, SystemMessageAckerStage) the
-            // moment an accepted connection is dispatched to it, and the underlying
-            // ConnectionSourceStage already asked the TCP manager to ResumeAccepting as part of the
-            // SAME "Bound" message turn that completed bindingTask above -- so a peer that is
-            // already dialing this (possibly pinned) port can have a connection accepted and
-            // dispatched on a DIFFERENT thread concurrently with this one resuming past the blocking
-            // wait. Nothing can fully close that window without changing the underlying TCP stage,
-            // but assigning these two fields as the very first thing this thread does once it knows
-            // the port -- ahead of _defaultAddress/_addresses, SubscribeControl and the startup log
-            // line below -- shrinks it to the smallest span reachable from here. Uid comes from
-            // AddressUidExtension (this system's own uid, unrelated to the bind); the port comes
-            // from bindingTask, the promise the bind itself completes.
-            _localUniqueAddress = new UniqueAddress(address, AddressUidExtension.Uid(System));
-            _inboundContext = new AssociationRegistryInboundContext(_registry, _localUniqueAddress, SendControlToAddress);
+                var address = new Address("akka", System.Name, _settings.CanonicalHostname, boundEndpoint.Port);
+                _localUniqueAddress = new UniqueAddress(address, AddressUidExtension.Uid(System));
+                _inboundContext = new AssociationRegistryInboundContext(_registry, _localUniqueAddress, SendControlToAddress);
+                _defaultAddress = address;
+                _addresses = new HashSet<Address> { address };
+                _onBoundPortKnown?.Invoke(_inboundContext is not null);
 
-            _defaultAddress = address;
-            _addresses = new HashSet<Address> { address };
+                // Self-subscribe to handle ArteryHeartbeat and ArteryQuarantined before processing traffic.
+                SubscribeControl(this);
+                inboundReady.SetResult();
 
-            // Fire the P5 regression-guard hook only AFTER _defaultAddress/_addresses are
-            // published, not right after _inboundContext above. The hook's argument is
-            // `_inboundContext is not null`, read at this fixed point in the method -- so it
-            // actually proves the ordering the comment above requires (inbound context
-            // published before anything else that runs once the bound port is known), instead
-            // of trivially reporting the field it inspects one statement after that same field
-            // was assigned. If these four assignments are ever reordered so _inboundContext
-            // stops being set first, this reads null here and reports false.
-            _onBoundPortKnown?.Invoke(_inboundContext is not null);
-
-            // Self-subscribe to handle ArteryHeartbeat (reply) and ArteryQuarantined (publish
-            // ThisActorSystemQuarantinedEvent) -- see IControlMessageSubscriber.ControlMessageReceived.
-            SubscribeControl(this);
-
-            _log.Info("Artery TCP remoting started; listening on [{0}]", address);
+                _log.Info("Artery TCP remoting started; listening on [{0}]", address);
+            }
+            catch
+            {
+                inboundReady.TrySetCanceled();
+                _certificateSourcePoll?.Cancel();
+                // A timed-out bind can still succeed after Start has thrown.
+                _ = bindingTask.ContinueWith(static task => task.GetAwaiter().GetResult().Unbind(),
+                    CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default).Unwrap();
+                throw;
+            }
         }
 
         /// <summary>
@@ -654,9 +667,8 @@ namespace Akka.Remote.Artery
                 }
             }
 
-            // Tear every remaining stream down via the shared kill switch first (every inbound and
-            // outbound graph is woven through it) -- the graceful path, mirroring Pekko's
-            // transportKillSwitch abort.
+            // Shut down the inbound and outbound connection streams first. The listener stays
+            // active until explicit unbind so it can dispatch any remaining accepted connections.
             _killSwitch.Shutdown();
 
             // Unbind: stops the TcpListener, which stops its still-open accepted-connection
@@ -994,8 +1006,11 @@ namespace Akka.Remote.Artery
             }
         }
 
-        private void HandleIncomingConnection(Tcp.IncomingConnection connection)
+        private void HandleIncomingConnection(Tcp.IncomingConnection connection, TaskCompletionSource? firstConnectionReached)
         {
+            var inboundContext = _inboundContext!;
+            // The startup test can release Start here, so capture the context before signaling.
+            firstConnectionReached?.TrySetResult();
             _log.Debug("Accepted inbound Artery TCP connection from [{0}]", connection.RemoteAddress);
 
             // Ordinary, Control, AND (task 10.2) Large connections all feed this SAME inbound
@@ -1020,7 +1035,7 @@ namespace Akka.Remote.Artery
             // and everything on every Control/Large connection, still flows through them unchanged.
             var processingStage = new ArteryInboundProcessingStage(
                 _settings.MaximumFrameSize, _settings.MaximumLargeFrameSize, () => System.Serialization, System.Scheduler,
-                _settings.InboundLanes, _settings.InboundLaneBufferSize, _inboundContext!, DispatchOrdinaryMessage,
+                _settings.InboundLanes, _settings.InboundLaneBufferSize, inboundContext, DispatchOrdinaryMessage,
                 _onInboundLanesInitialized, _testState);
 
             var decoded = Flow.Create<ReadOnlySequence<byte>>()
@@ -1042,7 +1057,7 @@ namespace Akka.Remote.Artery
             // from this stage, and the quarantine check from InboundQuarantineCheckStage. The
             // quarantine check calls the shared ShouldNotifyOrigin method.
             if (_testState is { } inboundTestState)
-                decoded = decoded.Via(Flow.FromGraph(new InboundTestStage(_inboundContext!, inboundTestState)));
+                decoded = decoded.Via(Flow.FromGraph(new InboundTestStage(inboundContext, inboundTestState)));
 
             // InboundQuarantineCheckStage discards traffic from a uid that this system has
             // quarantined, and sends the origin a new quarantine notice. Its remarks give the full
@@ -1057,9 +1072,9 @@ namespace Akka.Remote.Artery
             // The inline path's remote-sender cache: one per connection, used only by this sink.
             var inlineSenders = new ArteryRemoteSenderCache();
             var inboundSink = decoded
-                .Via(Flow.FromGraph(new InboundHandshakeStage(_inboundContext!, System.Scheduler)))
-                .Via(Flow.FromGraph(new InboundQuarantineCheckStage(_inboundContext!)))
-                .Via(Flow.FromGraph(new SystemMessageAckerStage(_inboundContext!)))
+                .Via(Flow.FromGraph(new InboundHandshakeStage(inboundContext, System.Scheduler)))
+                .Via(Flow.FromGraph(new InboundQuarantineCheckStage(inboundContext)))
+                .Via(Flow.FromGraph(new SystemMessageAckerStage(inboundContext)))
                 .To(Sink.ForEach<IInboundEnvelope>(env => DispatchInbound(env, inlineSenders)));
 
             // Every accepted (inbound) connection is read-only: Artery uses SEPARATE per-direction
