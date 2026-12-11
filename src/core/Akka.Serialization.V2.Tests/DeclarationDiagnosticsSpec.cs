@@ -16,6 +16,16 @@ public sealed class DeclarationDiagnosticsSpec
     [InlineData("[AkkaSerializable] public sealed record Message<T>(T Value);", "AKKASG004")]
     [InlineData("[AkkaSerializable] public sealed class Message { [AkkaField(0)] public static int Value => 1; }", "AKKASG028")]
     [InlineData("public class Outer { [AkkaSerializable(AllowEmpty = true)] private sealed record Message; }", "AKKASG045")]
+    [InlineData("[AkkaSerializable] public sealed class Message { [AkkaField(0)] public int A; [AkkaField(0)] public int B { get; set; } }", "AKKASG005")]
+    [InlineData("[AkkaSerializable] public sealed class Message<T> { [AkkaField(0)] public T A; [AkkaField(0)] public T B; }", "AKKASG005")]
+    [InlineData("[AkkaSerializable] public sealed class Message { [AkkaField(0)] public static int Value; }", "AKKASG028")]
+    [InlineData("[AkkaSerializable] public sealed class Message { [AkkaField(0)] private int _value; }", "AKKASG028")]
+    [InlineData("[AkkaSerializable] public sealed class Message { [field: AkkaField(0)] internal int Value { get; set; } }", "AKKASG028")]
+    [InlineData("public abstract class Base { [AkkaField(0)] public int A { get; set; } } [AkkaSerializable] public sealed class Message : Base { [AkkaField(0)] public int B { get; set; } }", "AKKASG005")]
+    [InlineData("public abstract class Base { [AkkaField(0)] protected int Secret; } [AkkaSerializable] public sealed class Message : Base { [AkkaField(1)] public int Visible; }", "AKKASG028")]
+    [InlineData("public abstract class Base { [AkkaField(0)] public abstract int Value { get; } } [AkkaSerializable] public sealed class Message : Base { [AkkaField(0)] public override int Value => 1; }", "AKKASG055")]
+    [InlineData("public class Base { [AkkaField(0)] public int Value { get; set; } } [AkkaSerializable] public sealed class Message : Base { [AkkaField(1)] public new int Value { get; set; } }", "AKKASG055")]
+    [InlineData("public class Base { [AkkaField(0)] public int Value { get; set; } } [AkkaSerializable] public sealed class Message<T> : Base { [AkkaField(1)] public new int Value { get; set; } }", "AKKASG055")]
     public void Should_ReportDeclarationError_When_NoSerializerExists(string declaration, string id)
     {
         var result = GeneratorTestHarness.Run("using Akka.Serialization.V2;\n" + declaration);
@@ -66,8 +76,8 @@ public sealed class DeclarationDiagnosticsSpec
             [AkkaSerializable]
             public sealed record Message<T>([property: AkkaField(0)] T A, [property: AkkaField(0)] T B) : IProtocol;
             [AkkaSerializer<IProtocol>("sample", 120902)]
-            [AkkaSerializable<Message<int>>(Manifest = "int")]
-            [AkkaSerializable<Message<string>>(Manifest = "string")]
+            [AkkaSerializerIncludes<Message<int>>(Manifest = "int")]
+            [AkkaSerializerIncludes<Message<string>>(Manifest = "string")]
             public sealed partial class SampleSerializer : AkkaSerializer { }
             """);
         result.GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG005");

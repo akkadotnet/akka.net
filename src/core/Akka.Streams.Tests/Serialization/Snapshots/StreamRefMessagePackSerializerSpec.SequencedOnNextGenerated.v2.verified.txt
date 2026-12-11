@@ -1,0 +1,8 @@
+﻿case: SequencedOnNextGenerated
+message-type: SequencedOnNext
+manifest: A
+serializer-id: 70
+byte-count: 20
+
+0000  82 01 00 02 83 01 cd 47  86 02 a5 6f 72 64 65 72  |.......G...order|
+0010  04 81 01 07                                       |....|

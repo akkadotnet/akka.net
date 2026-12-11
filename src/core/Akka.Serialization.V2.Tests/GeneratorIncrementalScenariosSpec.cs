@@ -698,7 +698,7 @@ public sealed class GeneratorIncrementalScenariosSpec
             [property: AkkaField(2)] string TraceId);
 
         [AkkaSerializer<IGammaProtocol>("scenario-gamma", 170101)]
-        [AkkaSerializable<Envelope<IGammaProtocol>>(ManifestPrefix = "gamma")]
+        [AkkaSerializerIncludes<Envelope<IGammaProtocol>>(ManifestPrefix = "gamma")]
         public sealed partial class GammaSerializer : AkkaSerializer
         {
             public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
@@ -815,6 +815,83 @@ public sealed class GeneratorIncrementalScenariosSpec
 
         var gammaSource = result.After.GeneratedSources["GammaSerializer.AkkaSerialization.g.cs"];
         gammaSource.Should().Contain("GammaThree").And.Contain("gamma/gamma-three-v1");
+    }
+
+    [Fact(DisplayName = "Scenario (l): changing a field from string? to Option<string> re-emits the serializer that owns it")]
+    public void Scenario_l_nullable_field_becomes_option()
+    {
+        // Both spellings map to the same inner type and are nullable, so only the field model's
+        // option type name tells them apart. If its equality ignored that name, the cached model
+        // would be reused and the old code would stay.
+        var before = FixtureSource.Replace("[property: AkkaField(1)] string Name)", "[property: AkkaField(1)] string? Name)");
+        var after = FixtureSource.Replace("[property: AkkaField(1)] string Name)", "[property: AkkaField(1)] Akka.Util.Option<string> Name)");
+
+        var result = GeneratorTestHarness.RunIncremental(before, after);
+
+        ChangedHintNames(result).Should().BeEquivalentTo(new[] { "AlphaSerializer.AkkaSerialization.g.cs" });
+    }
+
+    private const string InheritedDerivedSource = """
+        #nullable enable
+        using Akka.Serialization.V2;
+
+        namespace ScenarioInherited;
+
+        public interface IInheritedProtocol
+        {
+        }
+
+        [AkkaSerializable(Manifest = "derived-v1")]
+        public sealed class Derived : BaseOne, IInheritedProtocol
+        {
+            [AkkaField(9)] public int Own { get; set; }
+        }
+
+        [AkkaSerializer<IInheritedProtocol>("scenario-inherited", 170005)]
+        public sealed partial class InheritedSerializer : AkkaSerializer
+        {
+            public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
+        }
+        """;
+
+    private static string InheritedBaseSource(string members) => $$"""
+        #nullable enable
+        using Akka.Serialization.V2;
+
+        namespace ScenarioInherited;
+
+        public abstract class BaseOne
+        {
+        {{members}}
+        }
+        """;
+
+    [Fact(DisplayName = "Scenario (m): editing a base class in another file or assembly re-emits the derived serializer")]
+    public void Scenario_m_base_class_edited_in_another_tree_or_assembly()
+    {
+        const string before = "    [AkkaField(1)] public int A { get; set; }";
+        var withNewField = before + "\n    [AkkaField(2)] public string? B { get; set; }";
+        var withNewIndex = before.Replace("AkkaField(1)", "AkkaField(5)");
+
+        foreach (var after in new[] { withNewField, withNewIndex })
+        {
+            var inSource = GeneratorTestHarness.RunIncremental(
+                new[] { new SourceFile("Derived.cs", InheritedDerivedSource), new SourceFile("Base.cs", InheritedBaseSource(before)) },
+                new[] { new SourceFile("Derived.cs", InheritedDerivedSource), new SourceFile("Base.cs", InheritedBaseSource(after)) });
+
+            ChangedHintNames(inSource).Should().BeEquivalentTo(new[] { "InheritedSerializer.AkkaSerialization.g.cs" });
+
+            // The same edit when the base arrives as a compiled reference that is rebuilt.
+            var referencedBefore = GeneratorTestHarness.CompileToReference(InheritedBaseSource(before), "ScenarioInheritedBase");
+            var referencedAfter = GeneratorTestHarness.CompileToReference(InheritedBaseSource(after), "ScenarioInheritedBase");
+            var inMetadata = GeneratorTestHarness.RunIncremental(
+                new[] { new SourceFile("Derived.cs", InheritedDerivedSource) },
+                new[] { new SourceFile("Derived.cs", InheritedDerivedSource) },
+                beforeExtraReferences: new[] { referencedBefore },
+                afterExtraReferences: new[] { referencedAfter });
+
+            ChangedHintNames(inMetadata).Should().BeEquivalentTo(new[] { "InheritedSerializer.AkkaSerialization.g.cs" });
+        }
     }
 
     private static void AssertReasons(IncrementalGeneratorRunResult result, string trackingName, params IncrementalStepRunReason[] expected)

@@ -22,4 +22,8 @@
       </PackageReference>
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="../Akka.Cluster.Tools.Tests/PublishSubscribe/PubSubWireCases.cs" Link="PublishSubscribe/PubSubWireCases.cs" />
+  </ItemGroup>
+
 </Project>

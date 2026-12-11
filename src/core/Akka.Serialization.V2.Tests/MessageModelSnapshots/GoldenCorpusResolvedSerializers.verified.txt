@@ -2,6 +2,9 @@
 Protocol: global::GoldenSample.IProtocol
 IsEmittable: True
 TopLevelMessages (closed set, declaration order):
+  global::GoldenSample.BoxHolderMessage (manifest=box-holder-v1, method=BoxHolderMessage_23a7140c0dfece02)
+  global::GoldenSample.NullableStructArgsMessage (manifest=nullable-struct-args-v1, method=NullableStructArgsMessage_76e02bc709defc8b)
+  global::GoldenSample.NullableArgsMessage (manifest=nullable-args-v1, method=NullableArgsMessage_99814298aa8a0726)
   global::GoldenSample.ScalarMessage (manifest=scalars-v1, method=ScalarMessage_0cff499cdb0b31ce)
   global::GoldenSample.CollectionMessage (manifest=collections-v1, method=CollectionMessage_c8218f1253c00ea2)
   global::GoldenSample.UnionMessage (manifest=union-v1, method=UnionMessage_f4c965afe72b140e)
@@ -13,10 +16,16 @@ TopLevelMessages (closed set, declaration order):
   global::GoldenSample.StructMessage (manifest=struct-msg-v1, method=StructMessage_8cba7794b9d04c1d)
   global::GoldenSample.EscapedManifestMessage (manifest=esc-"quote"-\-v1, method=EscapedManifestMessage_caca4f1f93f7e5f3)
   global::GoldenSample.Wrapper<int> (manifest=wrapper-int-v1, method=WrapperInt_8f156262e28f43c2)
+  global::GoldenSample.Box<int> (manifest=box-int-v1, method=BoxInt_aee40f5543cf1896)
+  global::GoldenSample.Box<string> (manifest=box-string-v1, method=BoxString_4cfd8f2060e11b04)
+  global::GoldenSample.GStruct<string> (manifest=gstruct-string-v1, method=GStructString_8278c6bcbc1eb8ee)
   global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint> (manifest=wrapper-geo-v1, method=WrapperGeoPoint_7bf1bee1797e06ad)
   global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>> (manifest=wrapper-pair-v1, method=WrapperPairIntString_a9600d95fb2635e5)
   global::GoldenSample.Pair<int, string> (manifest=pair-int-string-v1, method=PairIntString_49e45acef9fbb2c2)
-ReachableMessages (19, reachability-walk order):
+ReachableMessages (26, reachability-walk order):
+  global::GoldenSample.BoxHolderMessage
+  global::GoldenSample.NullableStructArgsMessage
+  global::GoldenSample.NullableArgsMessage
   global::GoldenSample.ScalarMessage
   global::GoldenSample.CollectionMessage
   global::GoldenSample.UnionMessage
@@ -28,22 +37,33 @@ ReachableMessages (19, reachability-walk order):
   global::GoldenSample.StructMessage
   global::GoldenSample.EscapedManifestMessage
   global::GoldenSample.Wrapper<int>
+  global::GoldenSample.Box<int>
+  global::GoldenSample.Box<string>
+  global::GoldenSample.GStruct<string>
   global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint>
   global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>>
   global::GoldenSample.Pair<int, string>
+  global::GoldenSample.EvtA
   global::GoldenSample.Reading
   global::GoldenSample.GeoPoint
   global::GoldenSample.OrderPlaced
   global::GoldenSample.OrderCancelled
   global::GoldenSample.OrderExpired
 ResolvedMessagesByType keys (sorted):
+  global::GoldenSample.Box<int>
+  global::GoldenSample.Box<string>
+  global::GoldenSample.BoxHolderMessage
   global::GoldenSample.CollectionMessage
   global::GoldenSample.EnvelopeListMessage
   global::GoldenSample.EnvelopeMessage
   global::GoldenSample.EscapedManifestMessage
+  global::GoldenSample.EvtA
+  global::GoldenSample.GStruct<string>
   global::GoldenSample.GeoPoint
   global::GoldenSample.HybridMessage
   global::GoldenSample.NestedMessage
+  global::GoldenSample.NullableArgsMessage
+  global::GoldenSample.NullableStructArgsMessage
   global::GoldenSample.OrderCancelled
   global::GoldenSample.OrderExpired
   global::GoldenSample.OrderPlaced
@@ -58,6 +78,9 @@ ResolvedMessagesByType keys (sorted):
   global::GoldenSample.Wrapper<int>
 ResolvedClosedGenericRegistrations:
   global::GoldenSample.Wrapper<int> -> global::GoldenSample.Wrapper<int>
+  global::GoldenSample.Box<int> -> global::GoldenSample.Box<int>
+  global::GoldenSample.Box<string> -> global::GoldenSample.Box<string>
+  global::GoldenSample.GStruct<string> -> global::GoldenSample.GStruct<string>
   global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint> -> global::GoldenSample.Wrapper<global::GoldenSample.GeoPoint>
   global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>> -> global::GoldenSample.Wrapper<global::GoldenSample.Pair<int, string>>
   global::GoldenSample.Pair<int, string> -> global::GoldenSample.Pair<int, string>
@@ -65,9 +88,9 @@ UsedFormatters:
   global::GoldenSample.Foreign -> global::GoldenSample.ForeignFormatter (ctorKind=Parameterless)
   global::GoldenSample.Temperature -> global::GoldenSample.TemperatureFormatter (ctorKind=System)
 UnionPlan:
-  Union_IOrderEvent (fieldType=global::GoldenSample.IOrderEvent, signature=global::GoldenSample.IOrderEvent|global::GoldenSample.OrderPlaced):
-    global::GoldenSample.OrderPlaced (manifest=order-placed-v1, method=OrderPlaced_52bdf597a009434f)
-  Union_IOrderEvent_2 (fieldType=global::GoldenSample.IOrderEvent, signature=global::GoldenSample.IOrderEvent|global::GoldenSample.OrderPlaced|global::GoldenSample.OrderCancelled|global::GoldenSample.OrderExpired):
+  Union_IEvtString (fieldType=global::GoldenSample.IEvt<string>, signature=global::GoldenSample.IEvt<string>|global::GoldenSample.EvtA):
+    global::GoldenSample.EvtA (manifest=evt-a-v1, method=EvtA_38d7d2f848eac00d)
+  Union_IOrderEvent (fieldType=global::GoldenSample.IOrderEvent, signature=global::GoldenSample.IOrderEvent|global::GoldenSample.OrderPlaced|global::GoldenSample.OrderCancelled|global::GoldenSample.OrderExpired):
     global::GoldenSample.OrderPlaced (manifest=order-placed-v1, method=OrderPlaced_52bdf597a009434f)
     global::GoldenSample.OrderCancelled (manifest=order-cancelled-v1, method=OrderCancelled_76715fe24db6852f)
     global::GoldenSample.OrderExpired (manifest=order-expired-v1, method=OrderExpired_229d90eb12e6b0fb)

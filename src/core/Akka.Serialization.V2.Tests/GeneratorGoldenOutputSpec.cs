@@ -26,8 +26,8 @@ namespace Akka.Serialization.V2.Tests;
 /// <summary>
 /// Golden-output gate for the generator's EMISSION layer: drives the generator over a corpus that
 /// exercises every emission path (scalars, all ten collection shapes, immutable collections,
-/// nullable variants, nested messages, closed generic registrations, type-level and field-level
-/// unions, envelope payloads, formatters with both constructor kinds, hybrid
+/// nullable variants, nested messages, closed generic registrations, interface unions, envelope
+/// payloads, formatters with both constructor kinds, hybrid
 /// constructor+initializer reconstruction, keyword-named/adversarial properties, fieldless
 /// messages, struct messages, manifest escaping, internal accessibility, and a global-namespace
 /// serializer) and asserts the FULL generated text of every hint name is byte-identical to a
@@ -95,9 +95,9 @@ public sealed class GeneratorGoldenOutputSpec
             public int SizeOf(Temperature value) => 9;
         }
 
-        // ---- type-level union with class and struct members ----
+        // ---- interface union with class and struct members (no attribute: every
+        // [AkkaSerializable] implementor is a member) ----
 
-        [AkkaUnion(typeof(OrderPlaced), typeof(OrderCancelled), typeof(OrderExpired))]
         public interface IOrderEvent
         {
         }
@@ -136,6 +136,44 @@ public sealed class GeneratorGoldenOutputSpec
         public sealed record Pair<TA, TB>(
             [property: AkkaField(1)] TA First,
             [property: AkkaField(2)] TB Second);
+
+        // ---- generic union interface and generic message with an unconstrained T? member ----
+
+        public interface IEvt<T>
+        {
+        }
+
+        [AkkaSerializable(Manifest = "evt-a-v1")]
+        public sealed record EvtA([property: AkkaField(1)] string Id) : IEvt<string>;
+
+        [AkkaSerializable]
+        public sealed record Box<T>([property: AkkaField(1)] T? One);
+
+        [AkkaSerializable(Manifest = "box-holder-v1")]
+        public sealed record BoxHolderMessage(
+            [property: AkkaField(1)] Box<int> IntBox) : IProtocol;
+
+        // Nullable reference type arguments reach shared helpers named by the unannotated type.
+        [AkkaSerializable]
+        public readonly record struct GStruct<T>([property: AkkaField(1)] T One);
+
+        [AkkaSerializable(Manifest = "nullable-struct-args-v1")]
+        public sealed record NullableStructArgsMessage(
+            [property: AkkaField(1)] List<GStruct<string?>?> Items,
+            [property: AkkaField(2)] Akka.Util.Option<GStruct<string?>> Maybe,
+            [property: AkkaField(3)] GStruct<string?> Direct) : IProtocol;
+
+        [AkkaSerializable(Manifest = "nullable-args-v1")]
+        public sealed record NullableArgsMessage(
+            [property: AkkaField(1)] IEvt<string?> Evt,
+            [property: AkkaField(2)] List<IEvt<string?>?> Evts,
+            [property: AkkaField(3)] Dictionary<string, IEvt<string?>> EvtMap,
+            [property: AkkaField(4)] Box<string?> StringBox,
+            [property: AkkaField(5)] IEvt<string?>? MaybeEvt,
+            [property: AkkaField(6)] List<List<IEvt<string?>>> NestedEvts,
+            [property: AkkaField(7)] Box<string?>? MaybeStringBox,
+            [property: AkkaField(8)] Dictionary<string, Box<string?>?> BoxMap,
+            [property: AkkaField(9)] Box<string?>[] BoxArray) : IProtocol;
 
         public enum Color
         {
@@ -198,16 +236,21 @@ public sealed class GeneratorGoldenOutputSpec
             [property: AkkaField(18)] List<int?> SparseCodes,
             [property: AkkaField(19)] List<string?> SparseNames,
             [property: AkkaField(20)] int[][] Jagged,
-            [property: AkkaField(21)] List<Color> Palette) : IProtocol;
+            [property: AkkaField(21)] List<Color> Palette,
+            [property: AkkaField(22)] List<string?>? NullableSparseNames,
+            [property: AkkaField(23)] ImmutableArray<string?> SparseNameArray,
+            [property: AkkaField(24)] Dictionary<string, string?>? SparseNameMap,
+            [property: AkkaField(25)] Akka.Util.Option<List<string?>> OptionalSparseNames,
+            [property: AkkaField(26)] List<Reading?>? NullableSparseReadings,
+            [property: AkkaField(27)] List<ImmutableArray<int>?> NullableArrayElements,
+            [property: AkkaField(28)] List<ImmutableArray<string?>?>? NullableAnnotatedArrayElements) : IProtocol;
 
-        // ---- type-level union field (required and nullable) plus a field-level override that
-        // forces a second helper for the same folded static type (numeric-suffix path) ----
+        // ---- union field (required and nullable) ----
 
         [AkkaSerializable(Manifest = "union-v1")]
         public sealed record UnionMessage(
             [property: AkkaField(1)] IOrderEvent Event,
-            [property: AkkaField(2)] IOrderEvent? MaybeEvent,
-            [property: AkkaField(3), AkkaUnion(typeof(OrderPlaced))] IOrderEvent Narrowed) : IProtocol;
+            [property: AkkaField(2)] IOrderEvent? MaybeEvent) : IProtocol;
 
         // ---- envelope payload (required and nullable) ----
 
@@ -288,14 +331,17 @@ public sealed class GeneratorGoldenOutputSpec
         [AkkaSerializer<IProtocol>("golden-sample", 150101)]
         [AkkaSerializerFormatter<Foreign, ForeignFormatter>]
         [AkkaSerializerFormatter<Temperature, TemperatureFormatter>]
-        [AkkaSerializable<Wrapper<int>>(Manifest = "wrapper-int-v1")]
-        [AkkaSerializable<Wrapper<GeoPoint>>(Manifest = "wrapper-geo-v1")]
-        [AkkaSerializable<Wrapper<Pair<int, string>>>(Manifest = "wrapper-pair-v1")]
+        [AkkaSerializerIncludes<Wrapper<int>>(Manifest = "wrapper-int-v1")]
+        [AkkaSerializerIncludes<Box<int>>(Manifest = "box-int-v1")]
+        [AkkaSerializerIncludes<Box<string>>(Manifest = "box-string-v1")]
+        [AkkaSerializerIncludes<GStruct<string>>(Manifest = "gstruct-string-v1")]
+        [AkkaSerializerIncludes<Wrapper<GeoPoint>>(Manifest = "wrapper-geo-v1")]
+        [AkkaSerializerIncludes<Wrapper<Pair<int, string>>>(Manifest = "wrapper-pair-v1")]
         // Decision 18: a registration is now unconditionally a top-level message too (the adoption
         // rule), not merely "reachable if some field needs it" -- so, unlike before Decision 18,
         // this needs its own Manifest even though Pair<int, string> is also reachable as a nested
         // field of Wrapper<Pair<int, string>> above.
-        [AkkaSerializable<Pair<int, string>>(Manifest = "pair-int-string-v1")]
+        [AkkaSerializerIncludes<Pair<int, string>>(Manifest = "pair-int-string-v1")]
         public sealed partial class GoldenSerializer : AkkaSerializer
         {
             public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
@@ -340,11 +386,33 @@ public sealed class GeneratorGoldenOutputSpec
         }
         """;
 
+    private const string NonGenericNestingSource = """
+        #nullable enable
+        using Akka.Serialization.V2;
+
+        namespace GoldenNesting;
+
+        public interface IProtocol;
+
+        public static class Outer
+        {
+            [AkkaSerializable(Manifest = "inner-v1")]
+            public sealed record Inner([property: AkkaField(1)] int Value) : IProtocol;
+        }
+
+        [AkkaSerializer<IProtocol>("golden-nesting", 150104)]
+        public sealed partial class NestingSerializer : AkkaSerializer
+        {
+            public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
+        }
+        """;
+
     private static readonly string[] ExpectedHintNames =
     {
         "GoldenSerializer.AkkaSerialization.g.cs",
         "MiniSerializer.AkkaSerialization.g.cs",
-        "RootSerializer.AkkaSerialization.g.cs"
+        "RootSerializer.AkkaSerialization.g.cs",
+        "NestingSerializer.AkkaSerialization.g.cs"
     };
 
     [Fact(DisplayName = "Generator output should be byte-identical to the golden baselines")]
@@ -400,10 +468,13 @@ public sealed class GeneratorGoldenOutputSpec
         runResult.Diagnostics.Should().BeEmpty("the golden corpus is designed to be diagnostics-clean");
         runResult.GeneratedTrees.Should().HaveCount(ExpectedHintNames.Length);
 
-        var errors = outputCompilation.GetDiagnostics()
-            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+        // Warnings count too: a nullability mismatch in generated code (CS8619/CS8620) is only a warning here
+        // but breaks a user's build under warnings-as-errors.
+        var problems = outputCompilation.GetDiagnostics()
+            .Where(diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning && diagnostic.Id != "CS1701")
+            .Select(diagnostic => diagnostic.ToString())
             .ToImmutableArray();
-        errors.Should().BeEmpty("the corpus plus the generated serializers must form a valid compilation");
+        problems.Should().BeEmpty("the corpus plus the generated serializers must form a clean compilation");
     }
 
     private static GeneratorDriverRunResult RunGenerator(out Compilation outputCompilation)
@@ -411,7 +482,8 @@ public sealed class GeneratorGoldenOutputSpec
         var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp12);
         var compilation = CreateCompilation(
             CSharpSyntaxTree.ParseText(GoldenSource, parseOptions, path: "GoldenSample.cs"),
-            CSharpSyntaxTree.ParseText(GlobalNamespaceSource, parseOptions, path: "GlobalSample.cs"));
+            CSharpSyntaxTree.ParseText(GlobalNamespaceSource, parseOptions, path: "GlobalSample.cs"),
+            CSharpSyntaxTree.ParseText(NonGenericNestingSource, parseOptions, path: "NonGenericNesting.cs"));
 
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             new[] { new AkkaSerializerGenerator().AsSourceGenerator() },

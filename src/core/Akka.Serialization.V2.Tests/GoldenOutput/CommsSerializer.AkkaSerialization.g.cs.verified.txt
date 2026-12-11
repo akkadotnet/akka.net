@@ -62,7 +62,9 @@ public sealed partial class CommsSerializer
         return checked((int)countingWriter.BytesWritten);
     }
 
-    private void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    protected override bool WritesInlinePayload => true;
+
+    protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
     {
         switch (obj)
         {
@@ -94,6 +96,63 @@ public sealed partial class CommsSerializer
             "placed-v1" => ReadOrderPlaced_3f74bbb2f9ee3eba(ref reader),
             _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
         };
+    }
+
+    public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            var reader = new global::MessagePack.MessagePackReader(bytes);
+            switch (manifestBytes.Length)
+            {
+                case 9:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "placed-v1"u8))
+                        return ReadOrderPlaced_3f74bbb2f9ee3eba(ref reader);
+                    break;
+                case 12:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "cancelled-v1"u8))
+                        return ReadOrderCancelled_f92c83bfc7963b08(ref reader);
+                    break;
+                case 13:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env/placed-v1"u8))
+                        return ReadEnvelopeOrderPlaced_ef3b3e33e2e67dab(ref reader);
+                    break;
+                case 16:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env/cancelled-v1"u8))
+                        return ReadEnvelopeOrderCancelled_d8dee4acb149c5d8(ref reader);
+                    break;
+            }
+        }
+        return base.Deserialize(bytes, manifest);
+    }
+
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            switch (manifestBytes.Length)
+            {
+                case 9:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "placed-v1"u8))
+                        return ReadOrderPlaced_3f74bbb2f9ee3eba(ref reader);
+                    break;
+                case 12:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "cancelled-v1"u8))
+                        return ReadOrderCancelled_f92c83bfc7963b08(ref reader);
+                    break;
+                case 13:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env/placed-v1"u8))
+                        return ReadEnvelopeOrderPlaced_ef3b3e33e2e67dab(ref reader);
+                    break;
+                case 16:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "env/cancelled-v1"u8))
+                        return ReadEnvelopeOrderCancelled_d8dee4acb149c5d8(ref reader);
+                    break;
+            }
+        }
+        return base.DeserializeMessagePack(ref reader, manifest);
     }
 
     public override int SizeHint(object obj)
@@ -140,8 +199,9 @@ public sealed partial class CommsSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
-            size += SizeOfInt32(1);
+            var size = 2;
+            if (message.OrderId is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::PrefixExpansionGolden.AssemblyB.OrderCancelled] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfString(message.OrderId);
             return size;
         }
@@ -150,6 +210,8 @@ public sealed partial class CommsSerializer
     private void WriteOrderCancelled_f92c83bfc7963b08(ref global::MessagePack.MessagePackWriter writer, global::PrefixExpansionGolden.AssemblyB.OrderCancelled message)
     {
         writer.WriteMapHeader(1);
+        if (message.OrderId is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::PrefixExpansionGolden.AssemblyB.OrderCancelled] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.OrderId);
     }
@@ -174,7 +236,7 @@ public sealed partial class CommsSerializer
             }
         }
 
-        if (!__hasOrderId || orderId is null)
+        if (!__hasOrderId)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [OrderId] with index [1] while deserializing [global::PrefixExpansionGolden.AssemblyB.OrderCancelled].");
         return new global::PrefixExpansionGolden.AssemblyB.OrderCancelled(OrderId: orderId!);
     }
@@ -183,13 +245,13 @@ public sealed partial class CommsSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
-            size += SizeOfInt32(1);
-            var messageSize = SizeOfOrderCancelled_f92c83bfc7963b08(message.Message);
+            var size = 3;
+            var messageSize = message.Message is null ? SizeOfNil() : SizeOfOrderCancelled_f92c83bfc7963b08(message.Message);
             if (messageSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += messageSize;
-            size += SizeOfInt32(2);
+            if (message.TraceId is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [TraceId] on [global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyB.OrderCancelled>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfString(message.TraceId);
             return size;
         }
@@ -199,7 +261,12 @@ public sealed partial class CommsSerializer
     {
         writer.WriteMapHeader(2);
         writer.Write(1);
-        WriteOrderCancelled_f92c83bfc7963b08(ref writer, message.Message);
+        if (message.Message is null)
+            writer.WriteNil();
+        else
+            WriteOrderCancelled_f92c83bfc7963b08(ref writer, message.Message);
+        if (message.TraceId is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [TraceId] on [global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyB.OrderCancelled>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(2);
         writer.Write(message.TraceId);
     }
@@ -217,7 +284,10 @@ public sealed partial class CommsSerializer
             switch (__fieldId)
             {
                 case 1:
-                    message = ReadOrderCancelled_f92c83bfc7963b08(ref reader);
+                    if (reader.TryReadNil())
+                        message = null;
+                    else
+                        message = ReadOrderCancelled_f92c83bfc7963b08(ref reader);
                     __hasMessage = true;
                     break;
                 case 2:
@@ -230,9 +300,9 @@ public sealed partial class CommsSerializer
             }
         }
 
-        if (!__hasMessage || message is null)
+        if (!__hasMessage)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Message] with index [1] while deserializing [global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyB.OrderCancelled>].");
-        if (!__hasTraceId || traceId is null)
+        if (!__hasTraceId)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [TraceId] with index [2] while deserializing [global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyB.OrderCancelled>].");
         return new global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyB.OrderCancelled>(Message: message!, TraceId: traceId!);
     }
@@ -241,13 +311,13 @@ public sealed partial class CommsSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(2);
-            size += SizeOfInt32(1);
-            var messageSize = SizeOfOrderPlaced_3f74bbb2f9ee3eba(message.Message);
+            var size = 3;
+            var messageSize = message.Message is null ? SizeOfNil() : SizeOfOrderPlaced_3f74bbb2f9ee3eba(message.Message);
             if (messageSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
             size += messageSize;
-            size += SizeOfInt32(2);
+            if (message.TraceId is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [TraceId] on [global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyA.OrderPlaced>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfString(message.TraceId);
             return size;
         }
@@ -257,7 +327,12 @@ public sealed partial class CommsSerializer
     {
         writer.WriteMapHeader(2);
         writer.Write(1);
-        WriteOrderPlaced_3f74bbb2f9ee3eba(ref writer, message.Message);
+        if (message.Message is null)
+            writer.WriteNil();
+        else
+            WriteOrderPlaced_3f74bbb2f9ee3eba(ref writer, message.Message);
+        if (message.TraceId is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [TraceId] on [global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyA.OrderPlaced>] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(2);
         writer.Write(message.TraceId);
     }
@@ -275,7 +350,10 @@ public sealed partial class CommsSerializer
             switch (__fieldId)
             {
                 case 1:
-                    message = ReadOrderPlaced_3f74bbb2f9ee3eba(ref reader);
+                    if (reader.TryReadNil())
+                        message = null;
+                    else
+                        message = ReadOrderPlaced_3f74bbb2f9ee3eba(ref reader);
                     __hasMessage = true;
                     break;
                 case 2:
@@ -288,9 +366,9 @@ public sealed partial class CommsSerializer
             }
         }
 
-        if (!__hasMessage || message is null)
+        if (!__hasMessage)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Message] with index [1] while deserializing [global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyA.OrderPlaced>].");
-        if (!__hasTraceId || traceId is null)
+        if (!__hasTraceId)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [TraceId] with index [2] while deserializing [global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyA.OrderPlaced>].");
         return new global::PrefixExpansionGolden.AssemblyB.Envelope<global::PrefixExpansionGolden.AssemblyA.OrderPlaced>(Message: message!, TraceId: traceId!);
     }
@@ -299,8 +377,9 @@ public sealed partial class CommsSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
-            size += SizeOfInt32(1);
+            var size = 2;
+            if (message.OrderId is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::PrefixExpansionGolden.AssemblyA.OrderPlaced] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfString(message.OrderId);
             return size;
         }
@@ -309,6 +388,8 @@ public sealed partial class CommsSerializer
     private void WriteOrderPlaced_3f74bbb2f9ee3eba(ref global::MessagePack.MessagePackWriter writer, global::PrefixExpansionGolden.AssemblyA.OrderPlaced message)
     {
         writer.WriteMapHeader(1);
+        if (message.OrderId is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [OrderId] on [global::PrefixExpansionGolden.AssemblyA.OrderPlaced] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.OrderId);
     }
@@ -333,7 +414,7 @@ public sealed partial class CommsSerializer
             }
         }
 
-        if (!__hasOrderId || orderId is null)
+        if (!__hasOrderId)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [OrderId] with index [1] while deserializing [global::PrefixExpansionGolden.AssemblyA.OrderPlaced].");
         return new global::PrefixExpansionGolden.AssemblyA.OrderPlaced(OrderId: orderId!);
     }

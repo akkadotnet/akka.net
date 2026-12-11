@@ -57,7 +57,9 @@ public sealed partial class EnvelopeSerializer
         return checked((int)countingWriter.BytesWritten);
     }
 
-    private void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    protected override bool WritesInlinePayload => true;
+
+    protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
     {
         switch (obj)
         {
@@ -77,6 +79,39 @@ public sealed partial class EnvelopeSerializer
             "envelope-v1" => ReadEnvelope_7bca714b00b3d3cd(ref reader),
             _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
         };
+    }
+
+    public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            var reader = new global::MessagePack.MessagePackReader(bytes);
+            switch (manifestBytes.Length)
+            {
+                case 11:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "envelope-v1"u8))
+                        return ReadEnvelope_7bca714b00b3d3cd(ref reader);
+                    break;
+            }
+        }
+        return base.Deserialize(bytes, manifest);
+    }
+
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            switch (manifestBytes.Length)
+            {
+                case 11:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "envelope-v1"u8))
+                        return ReadEnvelope_7bca714b00b3d3cd(ref reader);
+                    break;
+            }
+        }
+        return base.DeserializeMessagePack(ref reader, manifest);
     }
 
     public override int SizeHint(object obj)
@@ -120,8 +155,9 @@ public sealed partial class EnvelopeSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
-            size += SizeOfInt32(1);
+            var size = 2;
+            if (message.Destination is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Destination] on [global::MarkedUnionGolden.AssemblyB.Envelope] is null but is not declared nullable. Declare it MarkedUnionGolden.AssemblyA.IDestination? if null is a valid value (for example, if older data can contain null here).");
             var destinationSize = SizeOfUnion_IDestination(message.Destination);
             if (destinationSize < 0)
                 return global::Akka.Serialization.SerializerV2.UnknownSize;
@@ -133,6 +169,8 @@ public sealed partial class EnvelopeSerializer
     private void WriteEnvelope_7bca714b00b3d3cd(ref global::MessagePack.MessagePackWriter writer, global::MarkedUnionGolden.AssemblyB.Envelope message)
     {
         writer.WriteMapHeader(1);
+        if (message.Destination is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Destination] on [global::MarkedUnionGolden.AssemblyB.Envelope] is null but is not declared nullable. Declare it MarkedUnionGolden.AssemblyA.IDestination? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         WriteUnion_IDestination(ref writer, message.Destination);
     }
@@ -148,7 +186,10 @@ public sealed partial class EnvelopeSerializer
             switch (__fieldId)
             {
                 case 1:
-                    destination = ReadUnion_IDestination(ref reader);
+                    if (reader.TryReadNil())
+                        destination = null;
+                    else
+                        destination = ReadUnion_IDestination(ref reader);
                     __hasDestination = true;
                     break;
                 default:
@@ -157,7 +198,7 @@ public sealed partial class EnvelopeSerializer
             }
         }
 
-        if (!__hasDestination || destination is null)
+        if (!__hasDestination)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Destination] with index [1] while deserializing [global::MarkedUnionGolden.AssemblyB.Envelope].");
         return new global::MarkedUnionGolden.AssemblyB.Envelope(Destination: destination!);
     }
@@ -166,8 +207,9 @@ public sealed partial class EnvelopeSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
-            size += SizeOfInt32(1);
+            var size = 2;
+            if (message.Cluster is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Cluster] on [global::MarkedUnionGolden.AssemblyB.TechDestination] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfString(message.Cluster);
             return size;
         }
@@ -176,6 +218,8 @@ public sealed partial class EnvelopeSerializer
     private void WriteTechDestination_20ca26b7928e3c94(ref global::MessagePack.MessagePackWriter writer, global::MarkedUnionGolden.AssemblyB.TechDestination message)
     {
         writer.WriteMapHeader(1);
+        if (message.Cluster is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Cluster] on [global::MarkedUnionGolden.AssemblyB.TechDestination] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.Cluster);
     }
@@ -200,7 +244,7 @@ public sealed partial class EnvelopeSerializer
             }
         }
 
-        if (!__hasCluster || cluster is null)
+        if (!__hasCluster)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Cluster] with index [1] while deserializing [global::MarkedUnionGolden.AssemblyB.TechDestination].");
         return new global::MarkedUnionGolden.AssemblyB.TechDestination(Cluster: cluster!);
     }
@@ -209,8 +253,9 @@ public sealed partial class EnvelopeSerializer
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
-            size += SizeOfInt32(1);
+            var size = 2;
+            if (message.Host is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Host] on [global::MarkedUnionGolden.AssemblyA.CommsDestination] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfString(message.Host);
             return size;
         }
@@ -219,6 +264,8 @@ public sealed partial class EnvelopeSerializer
     private void WriteCommsDestination_62f69448f3711ba6(ref global::MessagePack.MessagePackWriter writer, global::MarkedUnionGolden.AssemblyA.CommsDestination message)
     {
         writer.WriteMapHeader(1);
+        if (message.Host is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Host] on [global::MarkedUnionGolden.AssemblyA.CommsDestination] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
         writer.Write(1);
         writer.Write(message.Host);
     }
@@ -243,7 +290,7 @@ public sealed partial class EnvelopeSerializer
             }
         }
 
-        if (!__hasHost || host is null)
+        if (!__hasHost)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Host] with index [1] while deserializing [global::MarkedUnionGolden.AssemblyA.CommsDestination].");
         return new global::MarkedUnionGolden.AssemblyA.CommsDestination(Host: host!);
     }

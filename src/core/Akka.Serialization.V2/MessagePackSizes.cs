@@ -138,7 +138,8 @@ public static class MessagePackSizes
     /// <param name="value">The value whose encoded size is being computed.</param>
     public static int SizeOfDateTime(DateTime value)
     {
-        return checked(SizeOfArrayHeader(2) + SizeOfInt64(value.Ticks) + SizeOfInt32((int)value.Kind));
+        // 1 byte for the fixarray header of two elements
+        return checked(1 + SizeOfInt64(value.Ticks) + SizeOfInt32((int)value.Kind));
     }
 
     /// <summary>
@@ -148,7 +149,9 @@ public static class MessagePackSizes
     /// <param name="value">The value whose encoded size is being computed.</param>
     public static int SizeOfDateTimeOffset(DateTimeOffset value)
     {
-        return checked(SizeOfArrayHeader(2) + SizeOfInt64(value.Ticks) + SizeOfInt32((int)value.Offset.TotalMinutes));
+        // 1 byte for the fixarray header of two elements. An offset is always a whole number of minutes, so
+        // integer division equals the (int)TotalMinutes the writer emits, without the floating point round trip.
+        return checked(1 + SizeOfInt64(value.Ticks) + SizeOfInt32((int)(value.Offset.Ticks / TimeSpan.TicksPerMinute)));
     }
 
     /// <summary>
@@ -161,7 +164,7 @@ public static class MessagePackSizes
         Span<int> bits = stackalloc int[4];
         decimal.GetBits(value, bits);
         return checked(
-            SizeOfArrayHeader(4) +
+            1 + // fixarray header of four elements
             SizeOfInt32(bits[0]) +
             SizeOfInt32(bits[1]) +
             SizeOfInt32(bits[2]) +
@@ -175,7 +178,12 @@ public static class MessagePackSizes
     /// <param name="actorRef">The actor reference; <see cref="ActorRefs.NoSender"/> and null encode as an empty string.</param>
     public static int SizeOfActorRef(IActorRef? actorRef)
     {
-        return SizeOfString(Serialization.SerializedActorPath(actorRef));
+        // Mirrors SizeOfString(Serialization.SerializedActorPath(actorRef)) without building the path string;
+        // branches that can't be counted exactly fall back to building it.
+        if (Serialization.TryGetSerializedActorPathUtf8Length(actorRef!, out var byteCount))
+            return checked(SizeOfStringHeader(byteCount) + byteCount);
+
+        return SizeOfString(Serialization.SerializedActorPath(actorRef!));
     }
 
     /// <summary>

@@ -5,6 +5,8 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
 using System.Buffers;
 using System.Linq;
@@ -155,28 +157,32 @@ namespace Akka.Remote.Tests.Artery
             frame.ToArray().Should().Equal(body);
         }
 
-        [Fact(DisplayName = "ArteryFrameParser should parse multiple frames delivered in a single chunk")]
+        [Fact(DisplayName = "ArteryFrameParser should retain contiguous frames and resume at a split prefix")]
         public void ArteryFrameParser_should_parse_multiple_frames_in_one_chunk()
         {
             var parser = new ArteryFrameParser(1024);
-            var body1 = Bytes("first frame");
-            var body2 = Bytes("second frame, a bit longer");
-            var body3 = Bytes("");
+            var firstBody = Bytes("first frame");
+            var secondBody = Bytes("second frame, a bit longer");
+            var nextBody = Bytes("split prefix body");
+            var nextFrame = Encode(nextBody);
+            var chunk = new byte[] { 255 }.Concat(Encode(firstBody)).Concat(Encode(secondBody))
+                .Concat(Encode(Array.Empty<byte>())).Concat(nextFrame.Take(2)).ToArray();
+            parser.Append(chunk.AsMemory(1));
 
-            var combined = Encode(body1).Concat(Encode(body2)).Concat(Encode(body3)).ToArray();
-            parser.Append(combined);
-
-            parser.TryReadFrame(out var frame1).Should().BeTrue();
-            frame1.ToArray().Should().Equal(body1);
-
-            parser.TryReadFrame(out var frame2).Should().BeTrue();
-            frame2.ToArray().Should().Equal(body2);
-
-            parser.TryReadFrame(out var frame3).Should().BeTrue();
-            frame3.ToArray().Should().Equal(body3);
-            frame3.Length.Should().Be(0);
+            parser.TryReadFrame(out var first).Should().BeTrue();
+            ReadOnlyMemory<byte> expectedSlice = chunk.AsMemory(1 + ArteryFrameParser.LengthFieldSize, firstBody.Length);
+            first.First.Equals(expectedSlice).Should().BeTrue("the contiguous frame should retain the original array slice");
+            parser.TryReadFrame(out var second).Should().BeTrue();
+            second.ToArray().Should().Equal(secondBody);
+            parser.TryReadFrame(out var empty).Should().BeTrue();
+            empty.IsEmpty.Should().BeTrue();
 
             parser.TryReadFrame(out _).Should().BeFalse();
+            parser.Append(nextFrame.AsMemory(2));
+            parser.TryReadFrame(out var next).Should().BeTrue();
+            next.ToArray().Should().Equal(nextBody);
+            parser.TryReadFrame(out _).Should().BeFalse();
+            first.ToArray().Should().Equal(firstBody);
         }
 
         [Fact(DisplayName = "ArteryFrameParser should parse a frame spanning three or more appended chunks")]

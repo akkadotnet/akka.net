@@ -33,9 +33,9 @@ public sealed class CrossAssemblyGoldenOutputSpec
     private const string RegenEnvVar = "AKKA_GOLDEN_REGEN";
     private const string HintName = "CrossAssemblyGoldenSerializer.AkkaSerialization.g.cs";
 
-    // Assembly A: a nested field type (Money), a type-level union with two members (Placed,
-    // Cancelled), and a generic definition (Wrapper<T>) -- Decision 16's three referenced-assembly
-    // uses. The generator never runs over this compilation; A only supplies types (see
+    // Assembly A: a nested field type (Money), an interface whose two [AkkaSerializable]
+    // implementors (Cancelled, Placed) make up a union, and a generic definition (Wrapper<T>) --
+    // Decision 16's three referenced-assembly uses. The generator never runs over this compilation; A only supplies types (see
     // GeneratorTestHarness.CompileToReference).
     private const string AssemblySourceTemplate = """
         #nullable enable
@@ -46,16 +46,18 @@ public sealed class CrossAssemblyGoldenOutputSpec
         [AkkaSerializable]
         public sealed record Money([property: AkkaField(1)] long Cents);
 
-        [AkkaUnion(typeof(Placed), typeof(Cancelled))]
         public interface IOrderEvent
         {{
         }}
 
-        [AkkaSerializable(Manifest = "placed-v1")]
-        public sealed record Placed([property: AkkaField(1)] string OrderId) : IOrderEvent;
-
+        // Declared in metadata-name order on purpose: a discovered union lists local members in
+        // declaration order and referenced-assembly members sorted by metadata name, so this keeps
+        // the local and cross-assembly runs comparable byte for byte.
         [AkkaSerializable(Manifest = "cancelled-v1")]
         public sealed record Cancelled([property: AkkaField(1)] string OrderId) : IOrderEvent;
+
+        [AkkaSerializable(Manifest = "placed-v1")]
+        public sealed record Placed([property: AkkaField(1)] string OrderId) : IOrderEvent;
 
         [AkkaSerializable]
         public sealed record Wrapper<T>([property: AkkaField(1)] string Id, [property: AkkaField(2)] T Payload);
@@ -90,7 +92,7 @@ public sealed class CrossAssemblyGoldenOutputSpec
         public sealed record Holder([property: AkkaField(1)] Wrapper<int> Count) : IComms;
 
         [AkkaSerializer<IComms>("cross-assembly-golden", 190001)]
-        [AkkaSerializable<Wrapper<int>>(Manifest = "wrapper-int-v1")]
+        [AkkaSerializerIncludes<Wrapper<int>>(Manifest = "wrapper-int-v1")]
         public sealed partial class CrossAssemblyGoldenSerializer : AkkaSerializer
         {{
             public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
@@ -159,6 +161,59 @@ public sealed class CrossAssemblyGoldenOutputSpec
 
         crossAssemblyResult.GeneratedSources[HintName].Should().Be(localResult.GeneratedSources[HintName],
             "a metadata-derived schema must generate byte-identical code to the same declaration made locally");
+    }
+
+    [Fact(DisplayName = "Should generate identical output when members are fields or properties")]
+    public void Should_MatchPropertyOutput_When_MembersAreFields()
+    {
+        static string Declare(bool fields)
+        {
+            string Member(int index, string type, string name, bool settable)
+                => fields ? $"[AkkaField({index})] {(settable ? "public" : "public readonly")} {type} {name};"
+                    : $"[AkkaField({index})] public {type} {name} {(settable ? "{ get; set; }" : "{ get; }")}";
+
+            return $$"""
+                #nullable enable
+                using Akka.Serialization.V2;
+                namespace TwinShapes;
+                public interface IProtocol { }
+                [AkkaSerializable] public sealed class Inner { public Inner(string v) { V = v; } {{Member(1, "string", "V", false)}} }
+                [AkkaSerializable] public readonly struct Pt { public Pt(int x) { X = x; } {{Member(1, "int", "X", false)}} }
+                [AkkaSerializable] public sealed class Wrapper<T> { public Wrapper(T value) { Value = value; } {{Member(1, "T", "Value", false)}} }
+                [AkkaSerializable(Manifest = "twin-v1")]
+                public sealed class Twin : IProtocol
+                {
+                    public Twin(string name, int? count, Inner inner, Pt pt, object? state, Wrapper<int> wrapped, string? note)
+                    { Name = name; Count = count; Inner = inner; Pt = pt; State = state; Wrapped = wrapped; Note = note; }
+                    {{Member(1, "string", "Name", false)}}
+                    {{Member(2, "int?", "Count", false)}}
+                    {{Member(3, "Inner", "Inner", false)}}
+                    {{Member(4, "Pt", "Pt", false)}}
+                    {{Member(5, "object?", "State", false)}}
+                    {{Member(6, "Wrapper<int>", "Wrapped", false)}}
+                    {{Member(7, "string?", "Note", false)}}
+                    {{Member(8, "long", "Mutable", true)}}
+                    {{(fields ? "[AkkaField(9)] internal string Tag = \"\";" : "[AkkaField(9)] internal string Tag { get; set; } = \"\";")}}
+                }
+                [AkkaSerializer<IProtocol>("twin", 190002)]
+                [AkkaSerializerIncludes<Wrapper<int>>(Manifest = "wrapper-int-v1")]
+                public sealed partial class TwinSerializer : AkkaSerializer
+                { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
+                """;
+        }
+
+        var fieldResult = GeneratorTestHarness.Run(Declare(fields: true));
+        var propertyResult = GeneratorTestHarness.Run(Declare(fields: false));
+
+        foreach (var result in new[] { fieldResult, propertyResult })
+        {
+            result.GeneratorDiagnostics.Should().BeEmpty();
+            result.CompileDiagnostics.Where(d => d.Severity >= DiagnosticSeverity.Warning && d.Id != "CS1701")
+                .Select(d => d.ToString()).Should().BeEmpty();
+        }
+
+        fieldResult.GeneratedSources["TwinSerializer.AkkaSerialization.g.cs"].Should().Be(
+            propertyResult.GeneratedSources["TwinSerializer.AkkaSerialization.g.cs"]);
     }
 
     private static string GetGoldenDirectory([CallerFilePath] string sourceFilePath = "")

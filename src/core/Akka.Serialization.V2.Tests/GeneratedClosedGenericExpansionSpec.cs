@@ -18,11 +18,11 @@ namespace Akka.Serialization.V2.Tests;
 /// <summary>
 /// Specs for Decision 18 (openspec/changes/messagepack-sourcegen-validation/design.md, "Closed-Set
 /// Expansion And Adoption On The Serializer"): a registration whose type argument has a closed set
-/// (the serializer's own protocol interface, or a type-level <c>[AkkaUnion]</c>) expands to one
+/// (the serializer's own protocol interface, or any other interface or abstract base) expands to one
 /// closed construction per member, with a manifest derived by a fixed formula; a registration on
 /// the serializer adopts any <c>[AkkaSerializable]</c> type, generic or not, whether or not it
 /// implements the protocol; and a field typed as the protocol interface is a union over the
-/// protocol set with no <c>[AkkaUnion]</c> needed. <see cref="ExpansionSerializer"/> mirrors the
+/// protocol set. <see cref="ExpansionSerializer"/> mirrors the
 /// customer shape from the design record: <see cref="ExpansionEnvelope{T}"/> plays the role of the
 /// customer's own generic envelope, registered once over the protocol interface.
 /// </summary>
@@ -66,7 +66,7 @@ public sealed class GeneratedClosedGenericExpansionSpec : IAsyncLifetime
         RoundTrip(cassetteEnvelope).Should().Be(cassetteEnvelope);
     }
 
-    [Fact(DisplayName = "The literal construction's protocol-interface field should be encoded as a union over the protocol set, with no [AkkaUnion] attribute")]
+    [Fact(DisplayName = "The literal construction's protocol-interface field should be encoded as a union over the protocol set")]
     public void Literal_construction_field_should_be_an_implicit_protocol_union()
     {
         object cassetteBody = new ExpansionAcceptCassette(9);
@@ -102,14 +102,32 @@ public sealed class GeneratedClosedGenericExpansionSpec : IAsyncLifetime
         RoundTrip(pairWithCancelled).Should().Be(pairWithCancelled);
     }
 
-    [Fact(DisplayName = "A registration should adopt a non-generic, non-protocol type, and its own Manifest should override the type's own attribute")]
+    [Fact(DisplayName = "Should_RoundTripDistinctDispatch_When_ClosedNestedTypesDifferByContainingArguments")]
+    public void Should_RoundTripDistinctDispatch_When_ClosedNestedTypesDifferByContainingArguments()
+    {
+        var number = new ExpansionEnvelope<int>.Details.Nested<string>(3, "three");
+        var flag = new ExpansionEnvelope<bool>.Details.Nested<string>(true, "enabled");
+
+        _serializer.Manifest(number).Should().Be("nested-int-v1");
+        _serializer.Manifest(flag).Should().Be("nested-bool-v1");
+        RoundTrip(number).Should().Be(number);
+        RoundTrip(flag).Should().Be(flag);
+
+        var pair = new ExpansionPair<ExpansionAcceptCassette, ExpansionEnvelope<int>.Details.Nested<string>>(
+            new ExpansionAcceptCassette(2), number);
+        _serializer.Manifest(pair).Should().Be("nested-pair/accept-cassette-v1/nested-int-v1");
+        RoundTrip(pair).Should().Be(pair);
+    }
+
+    [Fact(DisplayName = "An include should adopt a non-generic, non-protocol type under the type's own Manifest")]
     public void Registration_should_adopt_a_non_generic_non_protocol_type()
     {
         var auditStamp = new ExpansionAuditStamp("/user/some-actor");
 
-        // ExpansionAuditStamp implements no protocol at all; its own [AkkaSerializable] attribute
-        // declares Manifest = "audit-v1", but the registration's own Manifest overrides it.
-        _serializer.Manifest(auditStamp).Should().Be("audit-override-v1");
+        // ExpansionAuditStamp implements no protocol at all. [AkkaSerializerIncludes<ExpansionAuditStamp>]
+        // adds it to the serializer, and its manifest comes from its own [AkkaSerializable], the
+        // only place a non-generic type declares one.
+        _serializer.Manifest(auditStamp).Should().Be("audit-v1");
 
         var bytes = _serializer.ToBinary(auditStamp);
         var result = _serializer.FromBinary(bytes, _serializer.Manifest(auditStamp));
@@ -178,7 +196,16 @@ public sealed record ExpansionOrderCancelled([property: AkkaField(1)] string Ord
 [AkkaSerializable]
 public sealed record ExpansionEnvelope<T>(
     [property: AkkaField(1)] T Message,
-    [property: AkkaField(2)] string TraceId);
+    [property: AkkaField(2)] string TraceId)
+{
+    public static class Details
+    {
+        [AkkaSerializable]
+        public sealed record Nested<TDetail>(
+            [property: AkkaField(1)] T Value,
+            [property: AkkaField(2)] TDetail Detail);
+    }
+}
 
 [AkkaSerializable]
 public sealed record ExpansionPair<TFirst, TSecond>(
@@ -193,10 +220,13 @@ public sealed record ExpansionAuditStamp([property: AkkaField(1)] string ActorPa
 public sealed record ExpansionCurveball([property: AkkaField(1)] string Note);
 
 [AkkaSerializer<IExpansionProtocol>("closed-generic-expansion-test", 140301)]
-[AkkaSerializable<ExpansionEnvelope<IExpansionProtocol>>(ManifestPrefix = "env", Manifest = "env-any")]
-[AkkaSerializable<ExpansionEnvelope<ExpansionAcceptCassette>>(Manifest = "env-cassette-v1")]
-[AkkaSerializable<ExpansionPair<IExpansionProtocol, ExpansionEnvelope<ExpansionAcceptCassette>>>(ManifestPrefix = "pair")]
-[AkkaSerializable<ExpansionAuditStamp>(Manifest = "audit-override-v1")]
+[AkkaSerializerIncludes<ExpansionEnvelope<IExpansionProtocol>>(ManifestPrefix = "env", Manifest = "env-any")]
+[AkkaSerializerIncludes<ExpansionEnvelope<ExpansionAcceptCassette>>(Manifest = "env-cassette-v1")]
+[AkkaSerializerIncludes<ExpansionPair<IExpansionProtocol, ExpansionEnvelope<ExpansionAcceptCassette>>>(ManifestPrefix = "pair")]
+[AkkaSerializerIncludes<ExpansionEnvelope<int>.Details.Nested<string>>(Manifest = "nested-int-v1")]
+[AkkaSerializerIncludes<ExpansionEnvelope<bool>.Details.Nested<string>>(Manifest = "nested-bool-v1")]
+[AkkaSerializerIncludes<ExpansionPair<IExpansionProtocol, ExpansionEnvelope<int>.Details.Nested<string>>>(ManifestPrefix = "nested-pair")]
+[AkkaSerializerIncludes<ExpansionAuditStamp>]
 public sealed partial class ExpansionSerializer : AkkaSerializer
 {
     public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);

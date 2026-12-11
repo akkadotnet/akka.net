@@ -41,6 +41,14 @@ public sealed class CrossAssemblyBaselineSpec
 
             [AkkaSerializable]
             public sealed record Money([property: AkkaField(1)] long Cents);
+
+            [AkkaSerializable]
+            public sealed class Stamp
+            {
+                public Stamp(string issuer, int serial) { Issuer = issuer; Serial = serial; }
+                [AkkaField(1)] public readonly string Issuer;
+                [AkkaField(2)] public readonly int Serial;
+            }
             """;
 
         const string sourceB = """
@@ -54,7 +62,7 @@ public sealed class CrossAssemblyBaselineSpec
             public interface IShop { }
 
             [AkkaSerializable(Manifest = "pay-v1")]
-            public sealed record Pay([property: AkkaField(1)] Money Amount) : IShop;
+            public sealed record Pay([property: AkkaField(1)] Money Amount, [property: AkkaField(2)] Stamp Stamp) : IShop;
 
             [AkkaSerializer<IShop>("shop", 130001)]
             public sealed partial class ShopSerializer : AkkaSerializer
@@ -96,9 +104,11 @@ public sealed class CrossAssemblyBaselineSpec
         all.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         all.Should().NotContain(d => d.Id == "AKKASG007" || d.Id == "AKKASG023" || d.Id == "AKKASG039");
         generatedSource.Should().Contain("WriteMoney").And.Contain("ReadMoney");
+        // A's readonly [AkkaField] fields are read from metadata like properties.
+        generatedSource.Should().Contain("ReadStamp").And.Contain("Issuer").And.Contain("Serial");
     }
 
-    [Fact(DisplayName = "Cross-assembly baseline: union members declared and [AkkaSerializable] in a referenced assembly fail AKKASG015 (not found), even though the type-level [AkkaUnion] declaration on the interface IS discovered")]
+    [Fact(DisplayName = "Cross-assembly baseline: an interface field whose [AkkaSerializable] implementors live in a referenced assembly discovers and serializes them")]
     public void Union_members_from_referenced_assembly()
     {
         const string sourceA = """
@@ -107,7 +117,6 @@ public sealed class CrossAssemblyBaselineSpec
 
             namespace CrossAssemblyBaseline.Case2.AssemblyA;
 
-            [AkkaUnion(typeof(Placed), typeof(Cancelled))]
             public interface IOrderEvent { }
 
             [AkkaSerializable(Manifest = "placed-v1")]
@@ -140,9 +149,8 @@ public sealed class CrossAssemblyBaselineSpec
         var all = generatorDiagnostics.AddRange(compileDiagnostics);
 
         // Why this case now compiles clean (Decision 16).
-        // The generator reads [AkkaUnion] off the IOrderEvent symbol. This already worked across
-        // assemblies before this decision: the field maps to FieldKind.Union, not Unsupported, so
-        // AKKASG003 never fires. What used to fail is the SAME lookup case 1 hit: each member
+        // The field is typed as the interface IOrderEvent, so it maps to FieldKind.Union, not
+        // Unsupported, and AKKASG003 never fires. What used to fail is the SAME lookup case 1 hit: each member
         // (Placed, Cancelled) is checked against messagesByType, which held only types declared
         // here. Both live in A, so both used to fail as AKKASG015, even though both already carry
         // [AkkaSerializable] and a manifest there.
@@ -188,7 +196,7 @@ public sealed class CrossAssemblyBaselineSpec
             public sealed record Holder([property: AkkaField(1)] Wrapper<int> Count) : IWrap;
 
             [AkkaSerializer<IWrap>("wrap", 130003)]
-            [AkkaSerializable<Wrapper<int>>(Manifest = "wrap-int-v1")]
+            [AkkaSerializerIncludes<Wrapper<int>>(Manifest = "wrap-int-v1")]
             public sealed partial class WrapSerializer : AkkaSerializer
             { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
             """;
@@ -199,7 +207,7 @@ public sealed class CrossAssemblyBaselineSpec
         var registeredAll = registeredGeneratorDiagnostics.AddRange(registeredCompileDiagnostics);
 
         // Why registering the closed construction works.
-        // [AkkaSerializable<Wrapper<int>>] reads the Wrapper<T> definition off the type symbol,
+        // [AkkaSerializerIncludes<Wrapper<int>>] reads the Wrapper<T> definition off the type symbol,
         // not off syntax. The registration step adds Wrapper<int> to messagesByType itself.
         // This avoids the gap that cases 1 and 2 hit. No errors. The generator emits the write
         // and read helpers.
@@ -207,7 +215,7 @@ public sealed class CrossAssemblyBaselineSpec
         generatedSource.Should().Contain("WriteWrapperInt");
         generatedSource.Should().Contain("ReadWrapperInt");
 
-        // Same setup as above, but with no [AkkaSerializable<Wrapper<int>>] registration.
+        // Same setup as above, but with no [AkkaSerializerIncludes<Wrapper<int>>] registration.
         const string sourceBUnregistered = """
             #nullable enable
             using Akka.Actor;
@@ -275,7 +283,7 @@ public sealed class CrossAssemblyBaselineSpec
             public sealed record AcceptCassette([property: AkkaField(1)] int Layer) : IComms;
 
             [AkkaSerializer<IComms>("comms", 130005)]
-            [AkkaSerializable<Envelope<AcceptCassette>>(Manifest = "env-dmac")]
+            [AkkaSerializerIncludes<Envelope<AcceptCassette>>(Manifest = "env-dmac")]
             public sealed partial class CommsSerializer : AkkaSerializer
             { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
             """;
@@ -323,7 +331,7 @@ public sealed class CrossAssemblyBaselineSpec
             public sealed record Holder([property: AkkaField(1)] Envelope<object> Inner) : IComms;
 
             [AkkaSerializer<IComms>("comms", 130006)]
-            [AkkaSerializable<Envelope<object>>(Manifest = "env-any")]
+            [AkkaSerializerIncludes<Envelope<object>>(Manifest = "env-any")]
             public sealed partial class CommsSerializer : AkkaSerializer
             { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
             """;
@@ -398,8 +406,32 @@ public sealed class CrossAssemblyBaselineSpec
     // this decision, so there is no "before" behavior to pin.
     // ------------------------------------------------------------------------------------------
 
-    [Fact(DisplayName = "AKKASG039: a nested field type whose own [AkkaField] property has an internal-only getter (no InternalsVisibleTo) fails AKKASG039 naming that property, not just the type")]
-    public void Nested_field_type_with_inaccessible_property()
+    [Theory(DisplayName = "AKKASG039: a nested field type whose own [AkkaField] member is internal-only (no InternalsVisibleTo) fails AKKASG039 naming that member, not just the type")]
+    [InlineData("""
+        public sealed class Money
+        {
+            [AkkaField(1)]
+            public long Cents { get; init; }
+
+            [AkkaField(2)]
+            public string Secret { internal get; init; } = string.Empty;
+        }
+        """, "accessible getter")]
+    // Roslyn imports every instance field of a struct whatever its accessibility, so only the
+    // accessibility check can reject this one.
+    [InlineData("""
+        public readonly struct Money
+        {
+            public Money(long cents, string secret) { Cents = cents; Secret = secret; }
+
+            [AkkaField(1)]
+            public readonly long Cents;
+
+            [AkkaField(2)]
+            internal readonly string Secret;
+        }
+        """, "not accessible")]
+    public void Nested_field_type_with_inaccessible_property(string money, string reason)
     {
         // Money itself is public (B's own source must be able to name it at all), and so is the
         // Secret PROPERTY -- but its getter specifically is internal to A. Roslyn's metadata importer
@@ -412,21 +444,14 @@ public sealed class CrossAssemblyBaselineSpec
         // accessibility, not just its getter's, is too low is invisible to symbol.GetMembers()
         // entirely and cannot be diagnosed this way at all -- see ComputeMetadataSchemas's own
         // comment on that Roslyn-level limit.)
-        const string sourceA = """
+        var sourceA = $$"""
             #nullable enable
             using Akka.Serialization.V2;
 
             namespace CrossAssemblyBaseline.Case7.AssemblyA;
 
             [AkkaSerializable]
-            public sealed class Money
-            {
-                [AkkaField(1)]
-                public long Cents { get; init; }
-
-                [AkkaField(2)]
-                public string Secret { internal get; init; } = string.Empty;
-            }
+            {{money}}
             """;
 
         const string sourceB = """
@@ -459,27 +484,60 @@ public sealed class CrossAssemblyBaselineSpec
             d.GetMessage(null).Contains("Money", StringComparison.Ordinal) &&
             d.GetMessage(null).Contains("CrossAssemblyBaseline.Case7.A", StringComparison.Ordinal) &&
             d.GetMessage(null).Contains("Secret", StringComparison.Ordinal) &&
-            d.GetMessage(null).Contains("accessible getter", StringComparison.Ordinal) &&
+            d.GetMessage(null).Contains(reason, StringComparison.Ordinal) &&
             d.GetMessage(null).Contains("ShopSerializer", StringComparison.Ordinal));
         generatedSource.Should().BeEmpty("AKKASG039 is an error, so the pipeline skips AddSource for ShopSerializer");
     }
 
-    [Fact(DisplayName = "AKKASG039: a union member that is itself internal to the referenced assembly (declared via an [AkkaUnion] usage written IN that assembly) fails AKKASG039")]
-    public void Union_member_type_not_accessible()
+    [Theory(DisplayName = "Cross-assembly baseline: a protected internal [AkkaField] member on a base class in a referenced assembly is serialized only with InternalsVisibleTo, else AKKASG028")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Inherited_protected_internal_member_needs_InternalsVisibleTo(bool visible)
     {
-        // [AkkaUnion(typeof(Placed), typeof(Cancelled))] is written IN assembly A, on IOrderEvent,
-        // so the C# compiler only ever needs Cancelled to be accessible FROM A -- an internal type
-        // is always accessible from its own assembly. B never names Cancelled directly; it only
-        // names the public interface IOrderEvent. That is exactly the shape that lets a directly
-        // inaccessible TYPE (not one level down, unlike the nested-field case above) reach this
-        // generator at all: B's own source never had a chance to reject it at compile time.
+        // Roslyn does not import a plain internal member without InternalsVisibleTo at all, so use a
+        // protected internal one: always imported, but reachable from generated code only with InternalsVisibleTo.
+        var sourceA = $$"""
+            using Akka.Serialization.V2;
+            {{(visible ? "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"AkkaSerializationGeneratorHarness\")]" : "")}}
+            namespace InternalCross.AssemblyA;
+            public abstract class InternalBase { [AkkaField(1)] protected internal int Hidden { get; set; } }
+            """;
+        const string sourceB = """
+            #nullable enable
+            using Akka.Serialization.V2;
+            using InternalCross.AssemblyA;
+            namespace InternalCross.AssemblyB;
+            public interface IProto { }
+            [AkkaSerializable(Manifest = "internal")] public sealed class Derived : InternalBase, IProto { [AkkaField(2)] public int B { get; set; } }
+            [AkkaSerializer<IProto>("internal", 130213)]
+            public sealed partial class InternalSerializer : AkkaSerializer
+            { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
+            """;
+
+        var (generatorDiagnostics, compileDiagnostics, generatedSource) = RunGeneratorAgainstB(
+            sourceB, CompileAssemblyAToReference(sourceA, "InternalCross.A"), "InternalCross.B");
+
+        generatorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.Id).Should().Equal(visible ? Array.Empty<string>() : new[] { "AKKASG028" });
+        if (visible)
+            compileDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        generatedSource.Contains("Hidden", StringComparison.Ordinal).Should().Be(visible);
+    }
+
+    [Fact(DisplayName = "Cross-assembly baseline: an internal implementor in a referenced assembly is not discovered, and the public one still is")]
+    public void Internal_implementor_in_referenced_assembly_is_not_discovered()
+    {
+        // The referenced-assembly walk reads A's PUBLIC type table only: an internal type can never
+        // be named by B's generated code, so it can never be a union member there. Discovery picks
+        // up the public Placed and silently leaves the internal Cancelled out -- a Cancelled value
+        // reaching this field fails at write time, the same as any type the build cannot see.
+        // AKKASG048 cannot catch it either: that check covers implementors declared in THIS
+        // compilation only.
         const string sourceA = """
             #nullable enable
             using Akka.Serialization.V2;
 
             namespace CrossAssemblyBaseline.Case8.AssemblyA;
 
-            [AkkaUnion(typeof(Placed), typeof(Cancelled))]
             public interface IOrderEvent { }
 
             [AkkaSerializable(Manifest = "placed-v1")]
@@ -511,44 +569,24 @@ public sealed class CrossAssemblyBaselineSpec
         var (generatorDiagnostics, compileDiagnostics, generatedSource) = RunGeneratorAgainstB(sourceB, assemblyA, "CrossAssemblyBaseline.Case8.B");
         var all = generatorDiagnostics.AddRange(compileDiagnostics);
 
-        // Placed resolves fine (public, accessible) -- only Cancelled fails.
-        all.Should().NotContain(d => d.Id == "AKKASG015" && d.GetMessage(null).Contains("Placed", StringComparison.Ordinal));
-        all.Should().Contain(d =>
-            d.Id == "AKKASG039" &&
-            d.Severity == DiagnosticSeverity.Error &&
-            d.GetMessage(null).Contains("Cancelled", StringComparison.Ordinal) &&
-            d.GetMessage(null).Contains("Event", StringComparison.Ordinal) &&
-            d.GetMessage(null).Contains("CrossAssemblyBaseline.Case8.A", StringComparison.Ordinal) &&
-            d.GetMessage(null).Contains("internal", StringComparison.Ordinal) &&
-            d.GetMessage(null).Contains("OrdersSerializer", StringComparison.Ordinal));
-        generatedSource.Should().BeEmpty("AKKASG039 is an error, so the pipeline skips AddSource for OrdersSerializer");
+        all.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        generatedSource.Should().Contain("WritePlaced").And.NotContain("Cancelled");
     }
 
-    [Fact(DisplayName = "AKKASG039: an accessibility problem one level down (a nested field's OWN union member is internal) is attributed to the actual broken type, and still reports at the LOCAL top-level reference site")]
-    public void Nested_field_failure_one_level_down()
+    [Fact(DisplayName = "Cross-assembly baseline: a nested referenced-assembly type whose interface field has only an internal implementor fails AKKASG019")]
+    public void Nested_union_with_only_internal_implementor_reports_AKKASG019()
     {
-        // Money is fully public and would resolve fine on its own. Its own field, Location, is typed
-        // as the PUBLIC interface IAddressKind -- Money never directly appears inaccessible. But
-        // IAddressKind's only declared union member, SecretAddress, is internal to A. Building
-        // Money's schema succeeds (Location itself is fully readable), but completing the union it
-        // carries requires resolving SecretAddress's own schema, and THAT fails. Decision 16: the
-        // failure "can sit one level down ... it does not stop at the property in B that referenced
-        // it" -- the message must name SecretAddress, not just Money, while the diagnostic still
-        // reports at Pay's own Amount property in B (the only local site there is).
-        //
-        // This is also the only way a directly-inaccessible NESTED type can reach this generator at
-        // all in practice: a nested OBJECT field's own type must be exactly as accessible as the
-        // field itself (C# CS0051/CS0053), so an object-typed field can never point at a strictly
-        // less accessible nested type. A union field has no such constraint -- [AkkaUnion] is
-        // written IN A, on IAddressKind, so SecretAddress only ever needs to be accessible from A's
-        // own code, which internal always is.
+        // Money is public and nested in Pay. Its own field, Location, is typed as the public
+        // interface IAddressKind, whose only implementor, SecretAddress, is internal to A. The
+        // referenced-assembly walk sees only A's public types, so Money's union has no members at
+        // all and fails AKKASG019, which stops emission for ShopSerializer. The diagnostic belongs
+        // to Money's field in A's metadata, so it carries no source location in B.
         const string sourceA = """
             #nullable enable
             using Akka.Serialization.V2;
 
             namespace CrossAssemblyBaseline.Case9.AssemblyA;
 
-            [AkkaUnion(typeof(SecretAddress))]
             public interface IAddressKind { }
 
             [AkkaSerializable(Manifest = "secret-address-v1")]
@@ -581,17 +619,11 @@ public sealed class CrossAssemblyBaselineSpec
         var all = generatorDiagnostics.AddRange(compileDiagnostics);
 
         all.Should().Contain(d =>
-            d.Id == "AKKASG039" &&
+            d.Id == "AKKASG019" &&
             d.Severity == DiagnosticSeverity.Error &&
-            // Reports at Pay.Amount -- the LOCAL site that named Money -- even though Money itself
-            // is accessible; there is no local site on SecretAddress to point at instead.
-            d.GetMessage(null).Contains("Amount", StringComparison.Ordinal) &&
-            d.GetMessage(null).Contains("Money", StringComparison.Ordinal) &&
-            // The failing type named in the message is SecretAddress, one level below Money.
-            d.GetMessage(null).Contains("SecretAddress", StringComparison.Ordinal) &&
-            d.GetMessage(null).Contains("internal", StringComparison.Ordinal) &&
-            d.GetMessage(null).Contains("ShopSerializer", StringComparison.Ordinal));
-        generatedSource.Should().BeEmpty("AKKASG039 is an error, so the pipeline skips AddSource for ShopSerializer");
+            d.GetMessage(null).Contains("Location", StringComparison.Ordinal) &&
+            d.GetMessage(null).Contains("IAddressKind", StringComparison.Ordinal));
+        generatedSource.Should().BeEmpty("AKKASG019 is an error, so the pipeline skips AddSource for ShopSerializer");
     }
 
     // Delegates to the shared harness (Harness/GeneratorTestHarness.cs), which builds the base

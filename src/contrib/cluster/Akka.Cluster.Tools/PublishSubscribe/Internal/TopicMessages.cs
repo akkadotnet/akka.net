@@ -11,9 +11,11 @@ using System.Collections.Immutable;
 using System.Linq;
 using Akka.Actor;
 using Akka.Annotations;
+using Akka.Cluster.Tools.PublishSubscribe.Serialization;
 using Akka.Event;
 using Akka.Remote;
 using Akka.Routing;
+using Akka.Serialization.V2;
 
 namespace Akka.Cluster.Tools.PublishSubscribe.Internal
 {
@@ -61,21 +63,25 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// Versioned set of publish-subscribe registrations owned by one cluster member.
     /// </summary>
     [Serializable]
-    internal class Bucket : IEquatable<Bucket>
+    [AkkaSerializable]
+    internal sealed class Bucket : IEquatable<Bucket>
     {
         /// <summary>
         /// Address of the member that owns this registry bucket.
         /// </summary>
+        [AkkaField(1)]
         public Address Owner { get; }
 
         /// <summary>
         /// Version of the owner's registry represented by this bucket.
         /// </summary>
+        [AkkaField(2)]
         public long Version { get; }
 
         /// <summary>
         /// Registered actor paths and their versioned actor references for this owner.
         /// </summary>
+        [AkkaField(3)]
         public IImmutableDictionary<string, ValueHolder> Content { get; }
 
         /// <summary>
@@ -133,16 +139,19 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// Versioned registration of an actor reference in an owner's registry bucket.
     /// </summary>
     [Serializable]
+    [AkkaSerializable]
     internal sealed class ValueHolder : IEquatable<ValueHolder>
     {
         /// <summary>
         /// Version assigned to this registration.
         /// </summary>
+        [AkkaField(1)]
         public long Version { get; }
 
         /// <summary>
-        /// Actor reference registered at the corresponding path.
+        /// Actor reference registered at the corresponding path, or <see langword="null"/> for a removed registration.
         /// </summary>
+        [AkkaField(2)]
         public IActorRef Ref { get; }
 
         [NonSerialized]
@@ -195,7 +204,8 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// Version summary exchanged between mediators to determine which registry buckets need synchronization.
     /// </summary>
     [Serializable]
-    internal sealed class Status : IDistributedPubSubMessage, IDeadLetterSuppression
+    [AkkaSerializable(Manifest = DistributedPubSubMessageSerializer.StatusManifest)]
+    internal sealed class Status : IDistributedPubSubMessage, IDeadLetterSuppression, IDistributedPubSubWireMessage
     {
         /// <summary>
         /// Creates a status message with owner versions and its request/reply flag.
@@ -211,11 +221,13 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
         /// <summary>
         /// Latest registry version observed for each owner; a null value is treated as an empty map.
         /// </summary>
+        [AkkaField(1)]
         public IImmutableDictionary<Address, long> Versions { get; }
 
         /// <summary>
         /// Indicates whether this status replies to a status request.
         /// </summary>
+        [AkkaField(2)]
         public bool IsReplyToStatus { get; }
 
         /// <inheritdoc/>
@@ -254,11 +266,13 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// Registry bucket updates replicated between distributed publish-subscribe mediators.
     /// </summary>
     [Serializable]
-    internal sealed class Delta : IDistributedPubSubMessage, IEquatable<Delta>, IDeadLetterSuppression
+    [AkkaSerializable(Manifest = DistributedPubSubMessageSerializer.DeltaManifest)]
+    internal sealed class Delta : IDistributedPubSubMessage, IEquatable<Delta>, IDeadLetterSuppression, IDistributedPubSubWireMessage
     {
         /// <summary>
         /// Buckets carrying the registry updates in this delta.
         /// </summary>
+        [AkkaField(1)]
         public IImmutableList<Bucket> Buckets { get; }
 
         /// <summary>
@@ -418,11 +432,13 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// Wraps a publication so a group actor routes it to one of its subscribers.
     /// </summary>
     [Serializable]
-    internal sealed class SendToOneSubscriber
+    [AkkaSerializable(Manifest = DistributedPubSubMessageSerializer.SendToOneSubscriberManifest)]
+    internal sealed class SendToOneSubscriber : IDistributedPubSubWireMessage
     {
         /// <summary>
         /// Message forwarded to the selected group subscriber.
         /// </summary>
+        [AkkaField(1)]
         public object Message { get; }
 
         /// <summary>

@@ -2290,6 +2290,7 @@ namespace Akka.Streams.Dsl
         public Akka.Streams.Dsl.StreamRefSettings Copy(int? bufferCapacity = default, System.TimeSpan? demandRedeliveryInterval = default, System.TimeSpan? subscriptionTimeout = default, System.TimeSpan? finalTerminationSignalDeadline = default) { }
         public Akka.Streams.Dsl.StreamRefSettings WithBufferCapacity(int value) { }
         public Akka.Streams.Dsl.StreamRefSettings WithDemandRedeliveryInterval(System.TimeSpan value) { }
+        public Akka.Streams.Dsl.StreamRefSettings WithFinalTerminationSignalDeadline(System.TimeSpan value) { }
         public Akka.Streams.Dsl.StreamRefSettings WithSubscriptionTimeout(System.TimeSpan value) { }
         public static Akka.Streams.Dsl.StreamRefSettings Create(Akka.Configuration.Config config) { }
     }
@@ -2445,8 +2446,12 @@ namespace Akka.Streams.Dsl
         public TcpExt(Akka.Actor.ExtendedActorSystem system) { }
         public Akka.Streams.Dsl.Source<Akka.Streams.Dsl.Tcp.IncomingConnection, System.Threading.Tasks.Task<Akka.Streams.Dsl.Tcp.ServerBinding>> Bind(string host, int port, int backlog = 100, System.Collections.Immutable.IImmutableList<Akka.IO.Inet.SocketOption> options = null, bool halfClose = false, System.TimeSpan? idleTimeout = default) { }
         public System.Threading.Tasks.Task<Akka.Streams.Dsl.Tcp.ServerBinding> BindAndHandle(Akka.Streams.Dsl.Flow<System.Buffers.ReadOnlySequence<byte>, System.Buffers.ReadOnlySequence<byte>, Akka.NotUsed> handler, Akka.Streams.IMaterializer materializer, string host, int port, int backlog = 100, System.Collections.Immutable.IImmutableList<Akka.IO.Inet.SocketOption> options = null, bool halfClose = false, System.TimeSpan? idleTimeout = default) { }
+        public System.Threading.Tasks.Task<Akka.Streams.Dsl.Tcp.ServerBinding> BindAndHandleTls(Akka.Streams.Dsl.Flow<System.Buffers.ReadOnlySequence<byte>, System.Buffers.ReadOnlySequence<byte>, Akka.NotUsed> handler, Akka.Streams.IMaterializer materializer, string host, int port, Akka.IO.TlsServerSettings tlsSettings, int backlog = 100, System.Collections.Immutable.IImmutableList<Akka.IO.Inet.SocketOption>? options = null, bool halfClose = false, System.TimeSpan? idleTimeout = default) { }
+        public Akka.Streams.Dsl.Source<Akka.Streams.Dsl.Tcp.IncomingConnection, System.Threading.Tasks.Task<Akka.Streams.Dsl.Tcp.ServerBinding>> BindTls(string host, int port, Akka.IO.TlsServerSettings tlsSettings, int backlog = 100, System.Collections.Immutable.IImmutableList<Akka.IO.Inet.SocketOption>? options = null, bool halfClose = false, System.TimeSpan? idleTimeout = default) { }
         public Akka.Streams.Dsl.Flow<System.Buffers.ReadOnlySequence<byte>, System.Buffers.ReadOnlySequence<byte>, System.Threading.Tasks.Task<Akka.Streams.Dsl.Tcp.OutgoingConnection>> OutgoingConnection(string host, int port) { }
         public Akka.Streams.Dsl.Flow<System.Buffers.ReadOnlySequence<byte>, System.Buffers.ReadOnlySequence<byte>, System.Threading.Tasks.Task<Akka.Streams.Dsl.Tcp.OutgoingConnection>> OutgoingConnection(System.Net.EndPoint remoteAddress, System.Net.EndPoint localAddress = null, System.Collections.Immutable.IImmutableList<Akka.IO.Inet.SocketOption> options = null, bool halfClose = true, System.TimeSpan? connectionTimeout = default, System.TimeSpan? idleTimeout = default) { }
+        public Akka.Streams.Dsl.Flow<System.Buffers.ReadOnlySequence<byte>, System.Buffers.ReadOnlySequence<byte>, System.Threading.Tasks.Task<Akka.Streams.Dsl.Tcp.OutgoingConnection>> OutgoingConnectionTls(string host, int port, Akka.IO.TlsClientSettings tlsSettings) { }
+        public Akka.Streams.Dsl.Flow<System.Buffers.ReadOnlySequence<byte>, System.Buffers.ReadOnlySequence<byte>, System.Threading.Tasks.Task<Akka.Streams.Dsl.Tcp.OutgoingConnection>> OutgoingConnectionTls(System.Net.EndPoint remoteAddress, Akka.IO.TlsClientSettings tlsSettings, System.Net.EndPoint? localAddress = null, System.Collections.Immutable.IImmutableList<Akka.IO.Inet.SocketOption>? options = null, bool halfClose = true, System.TimeSpan? connectionTimeout = default, System.TimeSpan? idleTimeout = default) { }
     }
     public sealed class TcpIdleTimeoutException : System.TimeoutException
     {
@@ -4801,6 +4806,20 @@ namespace Akka.Streams.Implementation.Stages
 }
 namespace Akka.Streams.Serialization
 {
+    public sealed class SinkRefFormatter<T> : Akka.Serialization.V2.IAkkaMessagePackFormatter<Akka.Streams.ISinkRef<T>>
+    {
+        public SinkRefFormatter(Akka.Actor.ExtendedActorSystem system) { }
+        public Akka.Streams.ISinkRef<T> Read(ref MessagePack.MessagePackReader reader) { }
+        public int SizeOf(Akka.Streams.ISinkRef<T> value) { }
+        public void Write(ref MessagePack.MessagePackWriter writer, Akka.Streams.ISinkRef<T> value) { }
+    }
+    public sealed class SourceRefFormatter<T> : Akka.Serialization.V2.IAkkaMessagePackFormatter<Akka.Streams.ISourceRef<T>>
+    {
+        public SourceRefFormatter(Akka.Actor.ExtendedActorSystem system) { }
+        public Akka.Streams.ISourceRef<T> Read(ref MessagePack.MessagePackReader reader) { }
+        public int SizeOf(Akka.Streams.ISourceRef<T> value) { }
+        public void Write(ref MessagePack.MessagePackWriter writer, Akka.Streams.ISourceRef<T> value) { }
+    }
     public sealed class StreamRefSerializer : Akka.Serialization.SerializerWithStringManifest
     {
         public StreamRefSerializer(Akka.Actor.ExtendedActorSystem system) { }
