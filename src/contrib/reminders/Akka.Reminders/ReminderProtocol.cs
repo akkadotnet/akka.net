@@ -189,7 +189,8 @@ public enum ReminderScheduleResponseCode
     /// The entity type was not found.
     /// </summary>
     /// <remarks>
-    /// Means the ShardRegion for the entity type was not found and thus this is likely a configuration error.
+    /// Means the scheduler's node neither hosts the ShardRegion for the entity type nor has a proxy for it,
+    /// so this is likely a configuration error.
     /// </remarks>
     ShardRegionNotFound = 1,
 
