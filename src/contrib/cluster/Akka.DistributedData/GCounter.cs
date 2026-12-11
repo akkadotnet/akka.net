@@ -5,12 +5,13 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-using Akka.Cluster;
+#nullable enable warnings
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Numerics;
+using Akka.Cluster;
 
 namespace Akka.DistributedData
 {
@@ -184,7 +185,7 @@ namespace Akka.DistributedData
         public GCounter PruningCleanup(UniqueAddress removedNode) => new(State.Remove(removedNode));
 
         
-        public override int GetHashCode() => State.GetHashCode();
+        public override int GetHashCode() => ReplicatedDataEquality.MapHashCode(State);
 
         
         public bool Equals(GCounter other)
@@ -192,7 +193,7 @@ namespace Akka.DistributedData
             if (ReferenceEquals(other, null)) return false;
             if (ReferenceEquals(this, other)) return true;
 
-            return State.SequenceEqual(other.State);
+            return ReplicatedDataEquality.MapEquals(State, other.State);
         }
 
         
