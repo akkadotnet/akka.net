@@ -66,13 +66,13 @@ namespace Akka.MultiNode.TestAdapter.Tests.Internal
             var (_, task) = RemoteHost.RemoteHost.RunProcessAsync(WriteLinesThenExit, Array.Empty<string>(), opt =>
             {
                 // A slow handler, like the runner's, which parses and forwards every line.
-                opt.OutputDataReceived = (_, e) =>
+                opt.OutputDataReceived = line =>
                 {
-                    if (e.Data == null) return;
+                    if (line == null) return;
                     Thread.Sleep(1);
-                    stdout.Enqueue(e.Data);
+                    stdout.Enqueue(line);
                 };
-                opt.ErrorDataReceived = (_, e) => { if (e.Data != null) stderr.Enqueue(e.Data); };
+                opt.ErrorDataReceived = line => { if (line != null) stderr.Enqueue(line); };
                 opt.OnExit = p =>
                 {
                     exitCode = p.ExitCode;
@@ -121,8 +121,8 @@ namespace Akka.MultiNode.TestAdapter.Tests.Internal
 
             var (process, task) = RemoteHost.RemoteHost.RunProcessAsync(WriteLargeOutputThenExit, Array.Empty<string>(), opt =>
             {
-                opt.OutputDataReceived = (_, e) => HandleLine(stdout, e.Data);
-                opt.ErrorDataReceived = (_, e) => HandleLine(stderr, e.Data);
+                opt.OutputDataReceived = line => HandleLine(stdout, line);
+                opt.ErrorDataReceived = line => HandleLine(stderr, line);
             });
 
             try
