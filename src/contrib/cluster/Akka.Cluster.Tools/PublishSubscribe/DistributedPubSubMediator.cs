@@ -566,7 +566,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
                     var encodedTopic = Internal.Utils.KeyToEncodedTopic(key, topicPrefix);
                     if (encodedTopic is null)
                         continue;
-                    yield return encodedTopic;
+                    yield return Uri.UnescapeDataString(encodedTopic);
                 }
             }
         }
