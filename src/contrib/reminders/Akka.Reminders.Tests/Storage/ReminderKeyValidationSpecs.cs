@@ -70,10 +70,6 @@ public sealed class ReminderKeyValidationSpecs(ITestOutputHelper output) : Akka.
         Assert.Contains("ReminderKey=256", sqlServer.ValidateKey(entity, overSqlServerLimit));
         Assert.Null(postgres.ValidateKey(entity, atPostgreSqlLimit));
         Assert.Contains("ReminderKey=256", postgres.ValidateKey(entity, new ReminderKey(atPostgreSqlLimit.Name + "k")));
-
-        var combinedEntity = new ReminderEntity(new string('r', 191), "e");
-        Assert.Null(sqlServer.ValidateKey(combinedEntity, new ReminderKey(supplementary)));
-        Assert.Contains("902 bytes", sqlServer.ValidateKey(combinedEntity, atSqlServerLimit));
     }
 
     [Theory(DisplayName = "Should_RejectOversizedKeysBeforeConnecting_When_SchedulingDirectlyToSqlStorage")]

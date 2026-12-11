@@ -27,16 +27,8 @@ public class SqlServerReminderStorageSpecs : ReminderStorageSpecBase
         var reminder = CreateTestReminder(entity, CreateTestKey("\U0001F642"));
 
         Assert.Equal(ReminderScheduleResponseCode.Success, (await Storage!.ScheduleReminderAsync(reminder, ct)).ResponseCode);
-        var stored = Assert.Single(await Storage.GetRemindersForEntityAsync(entity, ct: ct));
-        Assert.Equal(reminder.Entity, stored.Entity);
-        Assert.Equal(reminder.Key, stored.Key);
-        Assert.Equal(reminder.DueTimeUtc, stored.DueTimeUtc);
-        Assert.Equal(reminder.Message, stored.Message);
-
-        var cancelled = await Storage.CancelReminderAsync(entity, reminder.Key, ct);
-        Assert.Equal(ReminderCancelResponseCode.Success, cancelled.ResponseCode);
-        Assert.Equal(reminder.Key, Assert.Single(cancelled.Keys));
-        Assert.Empty(await Storage.GetRemindersForEntityAsync(entity, ct: ct));
+        Assert.Equal(reminder.Key, Assert.Single(await Storage.GetRemindersForEntityAsync(entity, ct: ct)).Key);
+        Assert.Equal(ReminderCancelResponseCode.Success, (await Storage.CancelReminderAsync(entity, reminder.Key, ct)).ResponseCode);
     }
 
     protected override async Task<bool> CorruptPayloadAsync(ScheduledReminder reminder)

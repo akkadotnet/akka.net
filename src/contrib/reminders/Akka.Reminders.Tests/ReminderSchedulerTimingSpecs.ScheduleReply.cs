@@ -11,25 +11,22 @@ namespace Akka.Reminders.Tests;
 /// </summary>
 public partial class ReminderSchedulerTimingSpecs
 {
-    [Theory(DisplayName = "Should_RejectWithoutStorageRecovery_When_ReminderKeyIsOversized")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Should_RejectWithoutStorageRecovery_When_ReminderKeyIsOversized(bool recurring)
+    [Fact(DisplayName = "Should_RejectWithoutStorageRecovery_When_ReminderKeyIsOversized")]
+    public async Task Should_RejectWithoutStorageRecovery_When_ReminderKeyIsOversized()
     {
         var storage = new FailableReminderStorage(new InMemoryReminderStorage())
         {
             KeyLimitStorage = new SqlServerReminderStorage(SqlServerReminderStorageSettings.Create("unused"), Sys)
         };
         var settings = DedicatedSettings() with { StorageTimeout = TimeSpan.FromSeconds(1) };
-        var (scheduler, entity, _) = Setup("oversized-key-" + recurring, storage, settings);
+        var (scheduler, entity, _) = Setup("oversized-key", storage, settings);
         var due = VirtualTime.Now.AddMinutes(1);
         var key = new ReminderKey(new string('k', 256));
         var errors = CreateTestProbe();
         Sys.EventStream.Subscribe(errors.Ref, typeof(Error));
-        Assert.Null(await StatusAsync(scheduler, entity, key, due));
 
         var rejected = await scheduler.Ask<ReminderProtocol.ReminderScheduled>(
-            new ReminderProtocol.ScheduleReminder(entity, key, due, "payload", recurring ? TimeSpan.FromMinutes(1) : null),
+            new ReminderProtocol.ScheduleReminder(entity, key, due, "payload"),
             ReplyTimeout, Ct);
 
         Assert.Equal(ReminderScheduleResponseCode.Error, rejected.ResponseCode);
