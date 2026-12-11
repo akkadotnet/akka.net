@@ -21,7 +21,7 @@ namespace Akka.Cluster.Tools.Tests.PublishSubscribe
     [Collection(nameof(DistributedPubSubMediatorSpec))]
     public class DistributedPubSubMediatorSpec : AkkaSpec
     {
-        public DistributedPubSubMediatorSpec() : base(GetConfig())
+        public DistributedPubSubMediatorSpec(ITestOutputHelper output) : base(GetConfig(), output)
         {
         }
 
@@ -82,6 +82,24 @@ namespace Akka.Cluster.Tools.Tests.PublishSubscribe
             await EventFilter.DeadLetter<object>().ExpectAsync(1,
                 () => { mediator.Tell(new Publish("pub-sub", "hit")); return Task.CompletedTask; });
         }
+
+#nullable enable
+        [Fact(DisplayName = "GetTopics returns only topic names with a group subscription and a registered actor")]
+        public async Task Should_return_only_topic_names_When_group_and_actor_registrations_exist()
+        {
+            var mediator = DistributedPubSub.Get(Sys).Mediator;
+            var client = CreateTestProbe();
+            var timeout = TimeSpan.FromSeconds(3);
+
+            client.Send(mediator, new Subscribe("orders", client.Ref, "workers"));
+            await client.ExpectMsgAsync<SubscribeAck>(timeout);
+            client.Send(mediator, new Put(client.Ref));
+            client.Send(mediator, GetTopics.Instance);
+
+            var reply = await client.ExpectMsgAsync<CurrentTopics>(timeout);
+            Assert.Equal("orders", Assert.Single(reply.Topics));
+        }
+#nullable restore
     }
 
     public sealed class QueryTopics

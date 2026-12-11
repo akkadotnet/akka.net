@@ -555,6 +555,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
             }
         }
 
+#nullable enable
         private IEnumerable<string> GetCurrentTopics()
         {
             var topicPrefix = _topicPrefix;
@@ -563,12 +564,13 @@ namespace Akka.Cluster.Tools.PublishSubscribe
                 foreach (var (key, _) in bucket.Content)
                 {
                     var encodedTopic = Internal.Utils.KeyToEncodedTopic(key, topicPrefix);
-                    if (key is null)
+                    if (encodedTopic is null)
                         continue;
                     yield return encodedTopic;
                 }
             }
         }
+#nullable restore
 
         private void HandleRegisterTopic(IActorRef actorRef)
         {
