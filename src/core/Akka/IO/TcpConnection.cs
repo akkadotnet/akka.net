@@ -639,8 +639,8 @@ namespace Akka.IO
             {
                 _handler = reg.Handler;
                 if (_traceLogging) Log.Debug("[{0}] registered as connection handler", reg.Handler);
-                Context.WatchWith(_handler, HandlerDied.Instance);
                 Context.Unwatch(_commander);
+                Context.WatchWith(_handler, HandlerDied.Instance);
                 _keepOpenOnPeerClosed = reg.KeepOpenOnPeerClosed;
                 _closeInformation = CloseInformation.Single(_handler, Aborted.Instance);
                 Context.SetReceiveTimeout(null);
