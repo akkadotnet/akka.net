@@ -547,7 +547,7 @@ namespace Akka.Remote.Transport.DotNetty
             var cause = Akka.IO.TlsCertificateSource.OwnFailureKey(exception) is { } key
                 ? "message|" + key
                 : "type|" + exception.GetType().FullName;
-            var verdict = _certificateErrors.Admit(direction + "|" + cause, DateTime.UtcNow);
+            var verdict = _certificateErrors.Admit(direction + "|" + cause, static () => DateTime.UtcNow);
             if (verdict == TlsLogLimiter.Verdict.LogSummary)
                 Log.Error("Some \"Cannot build a TLS connection\" errors were not logged: more than 100 different causes came within a minute.");
             return verdict == TlsLogLimiter.Verdict.Log;

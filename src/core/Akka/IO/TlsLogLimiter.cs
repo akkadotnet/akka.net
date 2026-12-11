@@ -39,14 +39,6 @@ namespace Akka.IO
             LogSummary
         }
 
-        public Verdict Admit(string key, DateTime now)
-        {
-            lock (_loggedAt)
-            {
-                return AdmitUnderLock(key, now);
-            }
-        }
-
         // Concurrent callers may reach the limiter in a different order than they started. Read the clock only
         // after admission is serialized, so an older call does not look like the clock went backwards.
         public Verdict Admit(string key, Func<DateTime> clock)
