@@ -13,6 +13,8 @@ using System.Threading.Tasks;
 using FluentAssertions;
 using Xunit;
 
+#nullable enable
+
 namespace Akka.MultiNode.TestAdapter.Tests.Internal
 {
     /// <summary>
@@ -25,6 +27,8 @@ namespace Akka.MultiNode.TestAdapter.Tests.Internal
         // while most of them are still unread.
         private const int LineCount = 200;
         private const string LastLine = "LAST-LINE";
+        private const int LargeLineCount = 256;
+        private static readonly string LargeLinePayload = new('x', 1024);
 
         // Runs in the child process. Writes its output and exits at once.
         public static Task<int> WriteLinesThenExit(string[] args)
@@ -35,6 +39,18 @@ namespace Akka.MultiNode.TestAdapter.Tests.Internal
             Console.Out.WriteLine(LastLine);
             Console.Out.Flush();
             Console.Error.Flush();
+            return Task.FromResult(7);
+        }
+
+        // Write over 256 KiB to each redirected pipe before exiting.
+        public static Task<int> WriteLargeOutputThenExit(string[] args)
+        {
+            for (var i = 0; i < LargeLineCount; i++)
+            {
+                Console.Out.WriteLine($"stdout {i} {LargeLinePayload}");
+                Console.Error.WriteLine($"stderr {i} {LargeLinePayload}");
+            }
+
             return Task.FromResult(7);
         }
 
@@ -49,8 +65,7 @@ namespace Akka.MultiNode.TestAdapter.Tests.Internal
 
             var (_, task) = RemoteHost.RemoteHost.RunProcessAsync(WriteLinesThenExit, Array.Empty<string>(), opt =>
             {
-                // A slow handler, like the runner's, which parses and forwards every line. It keeps
-                // lines waiting in the pipe after the child has exited.
+                // A slow handler, like the runner's, which parses and forwards every line.
                 opt.OutputDataReceived = (_, e) =>
                 {
                     if (e.Data == null) return;
@@ -73,6 +88,67 @@ namespace Akka.MultiNode.TestAdapter.Tests.Internal
             stderrCountAtExit.Should().Be(1, "OnExit must run after every stderr line was delivered");
             stdout.Last().Should().Be(LastLine);
             stderr.Single().Should().Be(LastLine);
+        }
+
+        [Fact(DisplayName = "RemoteHost drains both pipes while output handling is blocked")]
+        public async Task Should_drain_pipes_when_output_handler_is_blocked()
+        {
+            var stdout = new ConcurrentQueue<string>();
+            var stderr = new ConcurrentQueue<string>();
+            using var firstLineGate = new ManualResetEventSlim();
+            using var lastLineGate = new ManualResetEventSlim();
+            var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var lastLineStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var lineCount = 0;
+            var timeout = TimeSpan.FromSeconds(30);
+
+            void HandleLine(ConcurrentQueue<string> lines, string? line)
+            {
+                if (line == null)
+                    return;
+
+                var count = Interlocked.Increment(ref lineCount);
+                if (count == 1)
+                    firstLineGate.Wait();
+                if (count == 2 * LargeLineCount)
+                {
+                    lastLineStarted.TrySetResult();
+                    lastLineGate.Wait();
+                }
+
+                lines.Enqueue(line);
+            }
+
+            var (process, task) = RemoteHost.RemoteHost.RunProcessAsync(WriteLargeOutputThenExit, Array.Empty<string>(), opt =>
+            {
+                opt.OutputDataReceived = (_, e) => HandleLine(stdout, e.Data);
+                opt.ErrorDataReceived = (_, e) => HandleLine(stderr, e.Data);
+            });
+
+            try
+            {
+                // Observe the OS process exit independently of RemoteHost's output completion.
+                process.Exited += (_, _) => exited.TrySetResult();
+                if (process.HasExited)
+                    exited.TrySetResult();
+
+                await exited.Task.WaitAsync(timeout);
+                process.ExitCode.Should().Be(7);
+                task.IsCompleted.Should().BeFalse("the first line handler is still blocked");
+
+                firstLineGate.Set();
+                await lastLineStarted.Task.WaitAsync(timeout);
+                task.IsCompleted.Should().BeFalse("the last line handler is still blocked");
+            }
+            finally
+            {
+                firstLineGate.Set();
+                lastLineGate.Set();
+                await task.WaitAsync(timeout);
+            }
+
+            stdout.Should().Equal(Enumerable.Range(0, LargeLineCount).Select(i => $"stdout {i} {LargeLinePayload}"));
+            stderr.Should().Equal(Enumerable.Range(0, LargeLineCount).Select(i => $"stderr {i} {LargeLinePayload}"));
         }
     }
 }

@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -6,6 +7,8 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+
+#nullable enable
 
 namespace Akka.MultiNode.RemoteHost
 {
@@ -15,14 +18,14 @@ namespace Akka.MultiNode.RemoteHost
         public static (Process, Task) RunProcessAsync(
             Func<string[], Task<int>> action, 
             string[] args, 
-            Action<RemoteHostOptions> configure = null,
+            Action<RemoteHostOptions>? configure = null,
             CancellationToken token = default)
             => Start(GetMethodInfo(action), args ?? throw new ArgumentNullException(nameof(args)), configure, token);
 
         private static (Process process, Task exitedTask) Start(
             MethodInfo method,
             string[] args,
-            Action<RemoteHostOptions> configure,
+            Action<RemoteHostOptions>? configure,
             CancellationToken token = default)
         {
             var process = new Process();
@@ -57,56 +60,108 @@ namespace Akka.MultiNode.RemoteHost
                 });
             }
 
-            // Exited fires when the process ends, which can be before the async readers have
-            // delivered its last lines of redirected output. Each reader signals end of stream with
-            // a null Data line. Wait for those before reporting the exit and disposing the process,
-            // or the node's last lines (often its failure record) are lost.
+            // Keep the pipe readers independent of handler latency. One consumer preserves the
+            // order of each stream and handles stdout and stderr in the order they were queued.
+            var output = new BlockingCollection<(DataReceivedEventHandler Handler, object Sender, DataReceivedEventArgs Args)>();
+            var outputClosed = false;
             var streamsClosed = new List<Task>(2);
 
+            if (options.OutputDataReceived != null)
+            {
+                process.OutputDataReceived += ForwardUntilClosed(options.OutputDataReceived);
+                options.StartInfo.RedirectStandardOutput = true;
+            }
+
+            if (options.ErrorDataReceived != null)
+            {
+                process.ErrorDataReceived += ForwardUntilClosed(options.ErrorDataReceived);
+                options.StartInfo.RedirectStandardError = true;
+            }
+
+            try
+            {
+                process.Start();
+                if (options.OutputDataReceived != null)
+                    process.BeginOutputReadLine();
+                if (options.ErrorDataReceived != null)
+                    process.BeginErrorReadLine();
+            }
+            catch
+            {
+                process.Dispose();
+                CloseOutput();
+                output.Dispose();
+                throw;
+            }
+
+            var outputDrained = streamsClosed.Count == 0
+                ? Task.CompletedTask
+                : Task.Factory.StartNew(DrainOutput, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+            process.Exited += (_, _) => _ = CompleteAfterOutputDrainedAsync();
             process.EnableRaisingEvents = true;
-            process.Exited += (_1, _2) => _ = CompleteAfterOutputDrainedAsync();
+            return (process, tcs.Task);
+
+            DataReceivedEventHandler ForwardUntilClosed(DataReceivedEventHandler handler)
+            {
+                var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                streamsClosed.Add(closed.Task);
+                return (sender, args) =>
+                {
+                    lock (output)
+                    {
+                        if (!outputClosed)
+                            output.Add((handler, sender, args));
+                    }
+                    if (args.Data == null)
+                        closed.TrySetResult();
+                };
+            }
+
+            void CloseOutput()
+            {
+                // Serialize closing with enqueues in case a reader outlives the EOF timeout.
+                lock (output)
+                {
+                    outputClosed = true;
+                    output.CompleteAdding();
+                }
+            }
+
+            void DrainOutput()
+            {
+                foreach (var (handler, sender, args) in output.GetConsumingEnumerable())
+                {
+                    try
+                    {
+                        handler(sender, args);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.Error.WriteLine($"Failed to handle multi-node process output: {ex}");
+                    }
+                }
+            }
 
             async Task CompleteAfterOutputDrainedAsync()
             {
                 try
                 {
-                    // Bounded: a child process that inherits the pipes can keep them open after
-                    // the node itself has exited.
-                    await Task.WhenAny(Task.WhenAll(streamsClosed), Task.Delay(OutputDrainTimeout)).ConfigureAwait(false);
+                    // Descendants can keep the pipes open after the node exits. Bound the wait for
+                    // EOF, then hand every queued line to the handler before reporting the exit.
+                    if (streamsClosed.Count > 0)
+                        await Task.WhenAny(Task.WhenAll(streamsClosed), Task.Delay(OutputDrainTimeout)).ConfigureAwait(false);
+                    CloseOutput();
+                    await outputDrained.ConfigureAwait(false);
                     options.OnExit?.Invoke(process);
                 }
                 finally
                 {
                     tcs.TrySetResult(true);
                     process.Dispose();
+                    output.Dispose();
                 }
             }
-
-            if (options.OutputDataReceived != null)
-            {
-                process.OutputDataReceived += ForwardUntilClosed(options.OutputDataReceived, streamsClosed);
-                options.StartInfo.RedirectStandardOutput = true;
-            }
-
-            if (options.ErrorDataReceived != null)
-            {
-                process.ErrorDataReceived += ForwardUntilClosed(options.ErrorDataReceived, streamsClosed);
-                options.StartInfo.RedirectStandardError = true;
-            }
-
-            process.Start();
-                
-            if (options.OutputDataReceived != null)
-            {
-                process.BeginOutputReadLine();
-            }
-
-            if (options.ErrorDataReceived != null)
-            {
-                process.BeginErrorReadLine();
-            }
-
-            return (process, tcs.Task);
         }
 
         /// <summary>
@@ -114,27 +169,7 @@ namespace Akka.MultiNode.RemoteHost
         /// </summary>
         internal static readonly TimeSpan OutputDrainTimeout = TimeSpan.FromSeconds(10);
 
-        /// <summary>
-        /// Wraps <paramref name="handler"/> so that it still gets every line, and adds a task to
-        /// <paramref name="streamsClosed"/> that completes when the stream reaches end of stream.
-        /// </summary>
-        private static DataReceivedEventHandler ForwardUntilClosed(DataReceivedEventHandler handler, List<Task> streamsClosed)
-        {
-            var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            streamsClosed.Add(closed.Task);
-            return (sender, e) =>
-            {
-                try
-                {
-                    handler(sender, e);
-                }
-                finally
-                {
-                    if (e.Data == null)
-                        closed.TrySetResult(true);
-                }
-            };
-        }
+#nullable restore
 
         private static void ConfigureProcessStartInfoForMethodInvocation(
             MethodInfo method,
