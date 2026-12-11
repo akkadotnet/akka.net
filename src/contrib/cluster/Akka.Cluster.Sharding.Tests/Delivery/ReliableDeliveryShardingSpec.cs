@@ -1,4 +1,4 @@
-﻿//-----------------------------------------------------------------------
+//-----------------------------------------------------------------------
 // <copyright file="ReliableDeliveryShardingSpec.cs" company="Akka.NET Project">
 //     Copyright (C) 2009-2022 Lightbend Inc. <http://www.lightbend.com>
 //     Copyright (C) 2013-2025 .NET Foundation <https://github.com/akkadotnet/akka.net>
@@ -190,7 +190,10 @@ public class ReliableDeliveryShardingSpec : TestKit.Xunit.TestKit
         var seq1 = (ConsumerController.SequencedMessage<Job>)(await shardingProbe.ExpectMsgAsync<ShardingEnvelope>())
             .Message;
         seq1.Message.Message.Should().BeEquivalentTo(new Job("msg-1"));
-        seq1.ProducerController.Tell(new ProducerController.Request(0L, 5L, true,
+        // Confirm seqNr 1 (not 0) to cancel the ResendFirst timer in ProducerController.
+        // Using confirmedSeqNr=0 leaves the timer running because the cancel condition
+        // (confirmedSeqNr == FirstSeqNr, i.e., 0 == 1) is false.
+        seq1.ProducerController.Tell(new ProducerController.Request(1L, 5L, true,
             false));
 
         var next2 = await producerProbe.ExpectMsgAsync<ShardingProducerController.RequestNext<Job>>();
@@ -219,12 +222,22 @@ public class ReliableDeliveryShardingSpec : TestKit.Xunit.TestKit
         // but we can send more, which will be buffered
         next5.SendNextTo.Tell(new ShardingEnvelope("entity-1", new Job("msg-6")));
 
+        // Verify all received messages to diagnose ordering issues if test fails
         var m1 = await shardingProbe.ExpectMsgAsync<ShardingEnvelope>();
+        var seq2 = (ConsumerController.SequencedMessage<Job>)m1.Message;
+        seq2.Message.Message.Should().BeEquivalentTo(new Job("msg-2"), "m1 should be msg-2");
+
         var m2 = await shardingProbe.ExpectMsgAsync<ShardingEnvelope>();
+        var seq3 = (ConsumerController.SequencedMessage<Job>)m2.Message;
+        seq3.Message.Message.Should().BeEquivalentTo(new Job("msg-3"), "m2 should be msg-3");
+
         var m3 = await shardingProbe.ExpectMsgAsync<ShardingEnvelope>();
-        var seq5 = (ConsumerController.SequencedMessage<Job>)(await shardingProbe.ExpectMsgAsync<ShardingEnvelope>())
-            .Message;
-        seq5.Message.Message.Should().BeEquivalentTo(new Job("msg-5"));
+        var seq4 = (ConsumerController.SequencedMessage<Job>)m3.Message;
+        seq4.Message.Message.Should().BeEquivalentTo(new Job("msg-4"), "m3 should be msg-4");
+
+        var m4 = await shardingProbe.ExpectMsgAsync<ShardingEnvelope>();
+        var seq5 = (ConsumerController.SequencedMessage<Job>)m4.Message;
+        seq5.Message.Message.Should().BeEquivalentTo(new Job("msg-5"), "m4 should be msg-5");
 
         var next6 = await producerProbe.ExpectMsgAsync<ShardingProducerController.RequestNext<Job>>();
         next6.EntitiesWithDemand.IsEmpty.Should().BeTrue();
@@ -446,6 +459,52 @@ public class ReliableDeliveryShardingSpec : TestKit.Xunit.TestKit
         delivery5.ConfirmTo.Tell(ConsumerController.Confirmed.Instance);
     }
 
+    // https://github.com/akkadotnet/akka.net/issues/8850
+    [Fact]
+    public async Task
+        ReliableDelivery_with_Sharding_must_deliver_messages_racing_ProducerController_cleanup()
+    {
+        await JoinCluster();
+        NextId();
+
+        var consumerEndProbe = CreateTestProbe();
+        var region = await ClusterSharding.Get(Sys).StartAsync($"TestConsumer-{_idCount}", _ =>
+                ShardingConsumerController.Create<Job>(c =>
+                        Props.Create(() => new ProbeWrapper(consumerEndProbe, c)),
+                    ShardingConsumerController.Settings.Create(Sys)), ClusterShardingSettings.Create(Sys),
+            HashCodeMessageExtractor.Create(10,
+                o => string.Empty, o => o));
+
+        var cleanupAfter = TimeSpan.FromMilliseconds(100);
+        var shardingProducerSettings = ShardingProducerController.Settings.Create(Sys) with
+        {
+            CleanupUnusedAfter = cleanupAfter
+        };
+        var shardingProducerController =
+            Sys.ActorOf(
+                ShardingProducerController.Create<Job>(ProducerId, region, Option<Props>.None,
+                    shardingProducerSettings), $"shardingController-{_idCount}");
+        var producerProbe = CreateTestProbe();
+        shardingProducerController.Tell(new ShardingProducerController.Start<Job>(producerProbe.Ref));
+
+        var next = await producerProbe.ExpectMsgAsync<ShardingProducerController.RequestNext<Job>>();
+        for (var i = 1; i <= 20; i++)
+        {
+            // let entity-1 go idle, then stop its ProducerController and immediately send to it again,
+            // so the message arrives while the child's name is still reserved by the terminating actor
+            await Task.Delay(TimeSpan.FromMilliseconds(cleanupAfter.TotalMilliseconds * 1.5));
+            shardingProducerController.Tell(ShardingProducerController.CleanupUnused.Instance);
+            next.SendNextTo.Tell(new ShardingEnvelope("entity-1", new Job($"msg-{i}")));
+
+            var delivery = await consumerEndProbe.ExpectMsgAsync<ConsumerController.Delivery<Job>>();
+            delivery.Message.Should().BeEquivalentTo(new Job($"msg-{i}"));
+            delivery.ConfirmTo.Tell(ConsumerController.Confirmed.Instance);
+
+            // the producer must keep receiving demand; a restart of the controller would lose it
+            next = await producerProbe.ExpectMsgAsync<ShardingProducerController.RequestNext<Job>>();
+        }
+    }
+
     [Fact]
     public async Task
         ReliableDelivery_with_Sharding_must_cleanup_ConsumerController_when_ProducerController_is_terminated()
@@ -568,14 +627,21 @@ public class ReliableDeliveryShardingSpec : TestKit.Xunit.TestKit
                             _producerController.Tell(new ShardingProducerController.Start<Job>(ctx.Self));
                     }, "sendNextAdapter");
 
-            // simulate fast producer
-            Timers.StartPeriodicTimer("tick", Tick.Instance, TimeSpan.FromMilliseconds(20));
+            // Timer will start when first RequestNext arrives (see Idle method)
         }
 
         private void Idle(int n)
         {
             Receive<Tick>(_ => { }); // ignore
-            Receive<RequestNext>(next => { Become(() => Active(n + 1, next.SendNextTo)); });
+            Receive<RequestNext>(next =>
+            {
+                // Start timer on first RequestNext to avoid race condition
+                // where ticks arrive before producer is ready to send messages
+                if (!Timers.IsTimerActive("tick"))
+                    Timers.StartPeriodicTimer("tick", Tick.Instance, TimeSpan.FromMilliseconds(20));
+
+                Become(() => Active(n + 1, next.SendNextTo));
+            });
         }
 
         private void Active(int n, IActorRef sendTo)

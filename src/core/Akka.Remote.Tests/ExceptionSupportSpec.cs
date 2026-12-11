@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.Serialization;
 using System.Text;
 using System.Threading.Tasks;
 using Akka.Actor;
@@ -19,8 +20,11 @@ using Akka.Remote.Serialization;
 using Akka.Remote.Transport;
 using Akka.Serialization;
 using Akka.TestKit;
+using Google.Protobuf;
 using Xunit;
 using FluentAssertions;
+using ExceptionData = Akka.Remote.Serialization.Proto.Msg.ExceptionData;
+using Payload = Akka.Remote.Serialization.Proto.Msg.Payload;
 
 namespace Akka.Remote.Tests
 {
@@ -30,9 +34,80 @@ namespace Akka.Remote.Tests
         private readonly Exception _innerException = new("inner message");
         private readonly Exception _innerException2 = new("inner message 2");
 
-        public ExceptionSupportSpec(ITestOutputHelper output) : base(output)
+        private static readonly Config CountingSerializerConfig = ConfigurationFactory.ParseString($@"
+            akka.actor.serializers.counting = ""{typeof(CountingSerializer).FullName}, Akka.Remote.Tests""
+            akka.actor.serialization-identifiers {{ ""{typeof(CountingSerializer).FullName}, Akka.Remote.Tests"" = 48151 }}");
+
+        public ExceptionSupportSpec(ITestOutputHelper output) : base(CountingSerializerConfig, output)
         {
             _serializer = new ExceptionSupport((ExtendedActorSystem)Sys);
+            CountingSerializer.Reads = 0;
+            NotAnException.Constructed = 0;
+        }
+
+        private static ExceptionData Data(Type type, bool forwarded)
+        {
+            // a forwarded name is resolved only by the retry against the assembly the type was forwarded from
+            var data = new ExceptionData
+            {
+                TypeName = $"{type.FullName}, {(forwarded ? "No.Such.Assembly" : type.Assembly.GetName().Name)}",
+                TypeForwardedFrom = forwarded ? type.Assembly.GetName().Name : "",
+                Message = "message",
+                InnerException = new ExceptionData()
+            };
+            data.CustomFields.Add("State", new Payload { SerializerId = 48151, Message = ByteString.CopyFromUtf8("state") });
+            return data;
+        }
+
+        [Theory(DisplayName = "Should_RefuseTheRecordBeforeReadingFieldsOrConstructing_When_TheTypeIsNotAnException")]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Should_RefuseTheRecordBeforeReadingFieldsOrConstructing_When_TheTypeIsNotAnException(bool forwarded)
+        {
+            // the same record naming an exception type resolves and reads, field included
+            _serializer.ExceptionFromProto(Data(typeof(WithState), forwarded)).Should().BeOfType<WithState>().Which.State.Should().Be("read");
+            CountingSerializer.Reads = 0;
+
+            Assert.Throws<SerializationException>(() => _serializer.ExceptionFromProto(Data(typeof(NotAnException), forwarded)));
+            NotAnException.Constructed.Should().Be(0);
+            CountingSerializer.Reads.Should().Be(0);
+        }
+
+        public sealed class NotAnException : ISerializable
+        {
+            public static int Constructed;
+
+            private NotAnException(SerializationInfo info, StreamingContext context) => Constructed++;
+
+            public void GetObjectData(SerializationInfo info, StreamingContext context)
+            {
+            }
+        }
+
+        public sealed class WithState : AkkaException
+        {
+            private WithState(SerializationInfo info, StreamingContext context) : base(info, context) => State = info.GetString("State");
+
+            public string State { get; }
+        }
+
+        public sealed class CountingSerializer : Serializer
+        {
+            public static int Reads;
+
+            public CountingSerializer(ExtendedActorSystem system) : base(system)
+            {
+            }
+
+            public override bool IncludeManifest => false;
+
+            public override byte[] ToBinary(object obj) => throw new NotSupportedException();
+
+            public override object FromBinary(byte[] bytes, Type type)
+            {
+                Reads++;
+                return "read";
+            }
         }
 
         [Theory]

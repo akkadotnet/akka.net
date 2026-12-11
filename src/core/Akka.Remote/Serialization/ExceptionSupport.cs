@@ -130,6 +130,9 @@ namespace Akka.Remote.Serialization
             if (exceptionType is null)
                 throw new SerializationException($"Failed to deserialize ExceptionData. Could not load {proto.TypeName}. {proto}");
 
+            if (!typeof(Exception).IsAssignableFrom(exceptionType))
+                throw new SerializationException($"Failed to deserialize ExceptionData. {exceptionType} is not an exception type.");
+
             var serializationInfo = new SerializationInfo(exceptionType, _defaultFormatterConverter);
 
             serializationInfo.AddValue("ClassName", proto.TypeName);

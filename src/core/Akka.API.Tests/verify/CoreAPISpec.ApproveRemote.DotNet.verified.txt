@@ -394,8 +394,10 @@ namespace Akka.Remote
     public sealed class ThisActorSystemQuarantinedEvent : Akka.Remote.RemotingLifecycleEvent
     {
         public ThisActorSystemQuarantinedEvent(Akka.Actor.Address localAddress, Akka.Actor.Address remoteAddress) { }
+        public ThisActorSystemQuarantinedEvent(Akka.Actor.Address localAddress, Akka.Actor.Address remoteAddress, System.Nullable<int> remoteUid) { }
         public Akka.Actor.Address LocalAddress { get; }
         public Akka.Actor.Address RemoteAddress { get; }
+        public System.Nullable<int> RemoteUid { get; }
         public override Akka.Event.LogLevel LogLevel() { }
         public override string ToString() { }
     }
@@ -894,5 +896,6 @@ namespace Akka.Remote.Transport.DotNetty
         public bool RequireMutualAuthentication { get; }
         public bool SuppressValidation { get; }
         public bool ValidateCertificateHostname { get; }
+        public static Akka.Remote.Transport.DotNetty.DotNettySslSetup FromSource(Akka.IO.TlsCertificateSource source, bool suppressValidation, bool requireMutualAuthentication, bool validateCertificateHostname, [System.Runtime.CompilerServices.NullableAttribute(2)] Akka.Remote.Transport.DotNetty.CertificateValidationCallback customValidator) { }
     }
 }
