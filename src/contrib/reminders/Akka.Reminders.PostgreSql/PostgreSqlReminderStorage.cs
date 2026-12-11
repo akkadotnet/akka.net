@@ -575,11 +575,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = $"""
-            SELECT MIN(ack_deadline_utc)
-            FROM {PostgreSqlDialect.QualifyTableName(_settings.SchemaName, _settings.TableName)}
-            WHERE completion_status = 'AwaitingAck' AND is_completed = FALSE;
-            """;
+        command.CommandText = $"SELECT MIN(ack_deadline_utc) FROM {PostgreSqlDialect.QualifyTableName(_settings.SchemaName, _settings.TableName)} WHERE completion_status = 'AwaitingAck' AND is_completed = FALSE;";
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         var result = await command.ExecuteScalarAsync(cancellationToken);
 

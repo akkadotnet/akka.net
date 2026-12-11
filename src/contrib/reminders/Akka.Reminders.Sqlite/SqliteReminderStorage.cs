@@ -620,11 +620,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
         await connection.OpenAsync(cancellationToken);
 
         await using var command = connection.CreateCommand();
-        command.CommandText = $"""
-            SELECT MIN(ack_deadline_utc)
-            FROM {SqliteDialect.QuoteIdentifier(_settings.TableName)}
-            WHERE completion_status = 'AwaitingAck' AND is_completed = 0;
-            """;
+        command.CommandText = $"SELECT MIN(ack_deadline_utc) FROM {SqliteDialect.QuoteIdentifier(_settings.TableName)} WHERE completion_status = 'AwaitingAck' AND is_completed = 0;";
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
 
         var result = await command.ExecuteScalarAsync(cancellationToken);

@@ -575,11 +575,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         await using var connection = await CreateConnectionAsync(cancellationToken);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = $"""
-            SELECT MIN(AckDeadlineUtc)
-            FROM {SqlServerDialect.QualifyTableName(_settings.SchemaName, _settings.TableName)}
-            WHERE CompletionStatus = 'AwaitingAck' AND IsCompleted = 0;
-            """;
+        command.CommandText = $"SELECT MIN(AckDeadlineUtc) FROM {SqlServerDialect.QualifyTableName(_settings.SchemaName, _settings.TableName)} WHERE CompletionStatus = 'AwaitingAck' AND IsCompleted = 0;";
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         var result = await command.ExecuteScalarAsync(cancellationToken);
 
