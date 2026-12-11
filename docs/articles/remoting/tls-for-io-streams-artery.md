@@ -21,6 +21,8 @@ For mutual TLS, use the `Mutual` factory on both sides. The client settings take
 
 [!code-csharp[TlsMutual](../../../src/core/Akka.Docs.Tests/Networking/IO/TlsExamples.cs?name=tlsMutual)]
 
+To rotate certificates for Akka.IO or Akka.Streams, pass a `TlsCertificateSource` to `TlsServerSettings.ServerOnly`, `TlsServerSettings.Mutual`, or `TlsClientSettings.Mutual`. See [Rotating TLS Certificates](certificate-rotation.md#akkaio-and-akkastreams) for lookup and renewal behavior.
+
 The factories do not decide whether an authenticated certificate is authorized to join a cluster. Akka.IO TLS only authenticates the connection according to its configured certificate policies; applications and cluster protocols must enforce authorization separately.
 
 ## Select a Peer Trust Policy
