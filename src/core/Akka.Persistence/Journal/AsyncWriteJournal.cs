@@ -9,12 +9,11 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
-using Akka.Configuration;
 using Akka.Pattern;
+using Akka.Configuration;
 
 namespace Akka.Persistence.Journal
 {
@@ -31,17 +30,11 @@ namespace Akka.Persistence.Journal
         private readonly int _replayFilterWindowSize;
         private readonly int _replayFilterMaxOldWriters;
         private readonly bool _replayDebugEnabled;
-        private static readonly ConditionalWeakTable<IActorRef, ReplyOrder> _replyOrders = new();
-        private readonly ReplyOrder _replyOrder;
+        private readonly IActorRef _resequencer;
 
         private readonly IReadOnlyDictionary<string, object> _defaultHealthCheckTags;
 
-        // A restart reuses Self. A new actor at the same path gets its own reply order.
-        private sealed class ReplyOrder(IActorRef receiver)
-        {
-            public IActorRef Receiver { get; } = receiver;
-            public long NextSequenceNr = 1L; // reserved on the journal actor thread
-        }
+        private long _resequencerCounter = 1L;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="AsyncWriteJournal"/> class.
@@ -92,11 +85,7 @@ namespace Akka.Persistence.Journal
             _replayFilterMaxOldWriters = config.GetInt("replay-filter.max-old-writers", 10);
             _replayDebugEnabled = config.GetBoolean("replay-filter.debug", false);
 
-            // In-flight writes outlive a journal instance, so their receiver must survive the default
-            // restart behavior that stops the journal's children.
-            var system = (ExtendedActorSystem)Context.System;
-            _replyOrder = _replyOrders.GetValue(Self, journal =>
-                new ReplyOrder(system.SystemActorOf(Props.Create(() => new Resequencer(journal)))));
+            _resequencer = Context.ActorOf(Props.Create(() => new Resequencer()), "resequencer");
             _defaultHealthCheckTags = new Dictionary<string, object>
             {
                 { "journal", Self.Path.Name }
@@ -365,11 +354,9 @@ namespace Akka.Persistence.Journal
             return aggregateException.InnerExceptions.Count == 1 ? aggregateException.InnerExceptions[0] : e;
         }
 
-#nullable enable
-
         private void HandleWriteMessages(WriteMessages message)
         {
-            var counter = _replyOrder.NextSequenceNr;
+            var counter = _resequencerCounter;
 
             /*
              * Self MUST BE CLOSED OVER here, or the code below will be subject to race conditions which may result
@@ -377,10 +364,13 @@ namespace Akka.Persistence.Journal
              * execution context.
              */
             var self = Self;
-            _replyOrder.NextSequenceNr += message.Messages.Aggregate(1, (acc, m) => acc + m.Size);
+            _resequencerCounter += message.Messages.Aggregate(1, (acc, m) => acc + m.Size);
             var atomicWriteCount = message.Messages.Count(x => x is AtomicWrite);
-
-            _ = ExecuteBatch(message, atomicWriteCount, self, counter);
+            
+            // Using an async local function instead of ContinueWith
+#pragma warning disable CS4014
+            ExecuteBatch(message, atomicWriteCount, self, counter);
+#pragma warning restore CS4014
         }
 
         private async Task ExecuteBatch(WriteMessages message, int atomicWriteCount, IActorRef self, long resequencerCounter)
@@ -394,22 +384,22 @@ namespace Akka.Persistence.Journal
                     var writeResult =
                         await _breaker.WithCircuitBreaker((prepared, awj: this), (state, ct) => state.awj.WriteMessagesAsync(state.prepared, ct)).ConfigureAwait(false);
 
-                    ProcessResults(writeResult, atomicWriteCount, message, _replyOrder.Receiver, resequencerCounter, self);
+                    ProcessResults(writeResult, atomicWriteCount, message, _resequencer, resequencerCounter, self);
                 }
                 catch (Exception e) // this is the old writeMessagesAsyncException
                 {
-                    _replyOrder.Receiver.Tell(new Desequenced(new WriteMessagesFailed(e, atomicWriteCount), resequencerCounter, message.PersistentActor, self), self);
-                    Resequence((x, _) => new WriteMessageFailure(x, e, message.ActorInstanceId), null, resequencerCounter, message, _replyOrder.Receiver, self);
+                    _resequencer.Tell(new Desequenced(new WriteMessagesFailed(e, atomicWriteCount), resequencerCounter, message.PersistentActor, self), self);
+                    Resequence((x, _) => new WriteMessageFailure(x, e, message.ActorInstanceId), null, resequencerCounter, message, _resequencer, self);
                 }
             }
             catch (Exception ex)
             {
                 // exception from PreparePersistentBatch => rejected
-                ProcessResults(Enumerable.Repeat(ex, atomicWriteCount).ToImmutableList(), atomicWriteCount, message, _replyOrder.Receiver, resequencerCounter, self);
+                ProcessResults(Enumerable.Repeat(ex, atomicWriteCount).ToImmutableList(), atomicWriteCount, message, _resequencer, resequencerCounter, self);
             }
         }
 
-        private static void ProcessResults(IImmutableList<Exception>? results, int atomicWriteCount, WriteMessages writeMessage, IActorRef resequencer,
+        private static void ProcessResults(IImmutableList<Exception> results, int atomicWriteCount, WriteMessages writeMessage, IActorRef resequencer,
             long resequencerCounter, IActorRef writeJournal)
         {
             // there should be no circumstances under which `writeResult` can be `null`
@@ -422,9 +412,9 @@ namespace Akka.Persistence.Journal
                 ? new WriteMessageSuccess(x, writeMessage.ActorInstanceId)
                 : new WriteMessageRejected(x, exception, writeMessage.ActorInstanceId), results, resequencerCounter, writeMessage, resequencer, writeJournal);
         }
-
-        private static void Resequence(Func<IPersistentRepresentation, Exception?, object> mapper,
-            IImmutableList<Exception>? results, long resequencerCounter, WriteMessages msg, IActorRef resequencer, IActorRef writeJournal)
+        
+        private static void Resequence(Func<IPersistentRepresentation, Exception, object> mapper,
+            IImmutableList<Exception> results, long resequencerCounter, WriteMessages msg, IActorRef resequencer, IActorRef writeJournal)
         {
             var i = 0;
             using var enumerator = results?.GetEnumerator();
@@ -432,7 +422,7 @@ namespace Akka.Persistence.Journal
             {
                 if (resequencable is AtomicWrite aw)
                 {
-                    Exception? exception = null;
+                    Exception exception = null;
                     if (enumerator != null)
                     {
                         enumerator.MoveNext();
@@ -460,7 +450,7 @@ namespace Akka.Persistence.Journal
         /// Wraps a journal write reply together with the sequence number used to restore the
         /// original write order before it is delivered to the persistent actor.
         ///
-        /// This message only ever travels from a journal to its <see cref="Resequencer"/>
+        /// This message only ever travels from a journal to its own <see cref="Resequencer"/> child
         /// actor on the same node, so it never needs to be serialized. Implementing
         /// <see cref="INoSerializationVerificationNeeded"/> keeps <c>akka.actor.serialize-messages = on</c>
         /// from round-tripping the wrapped reply - and the event payload it carries - through the
@@ -486,28 +476,16 @@ namespace Akka.Persistence.Journal
             public IActorRef Sender { get; }
         }
 
-        private sealed class Resequencer : ActorBase
+        internal class Resequencer : ActorBase
         {
             private readonly IDictionary<long, Desequenced> _delayed = new Dictionary<long, Desequenced>();
             private long _delivered = 0L;
 
-            public Resequencer(IActorRef journal)
-            {
-                // The receiver is a sibling, so stopping the journal will not stop it automatically.
-                Context.Watch(journal);
-            }
-
             protected override bool Receive(object message)
             {
-                if (message is Terminated)
+                Desequenced d;
+                if ((d = message as Desequenced) != null)
                 {
-                    Context.Stop(Self);
-                    return true;
-                }
-
-                if (message is Desequenced reply)
-                {
-                    Desequenced? d = reply;
                     do
                     {
                         d = Resequence(d);
@@ -517,7 +495,7 @@ namespace Akka.Persistence.Journal
                 return false;
             }
 
-            private Desequenced? Resequence(Desequenced desequenced)
+            private Desequenced Resequence(Desequenced desequenced)
             {
                 if (desequenced.SequenceNr == _delivered + 1)
                 {
