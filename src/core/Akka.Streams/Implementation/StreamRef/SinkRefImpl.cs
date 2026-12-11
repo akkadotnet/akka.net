@@ -169,8 +169,10 @@ namespace Akka.Streams.Implementation.StreamRef
                         }
                         break;
                     case CumulativeDemand demand:
-                        // the other side may attempt to "double subscribe", which we want to fail eagerly since we're 1:1 pairings
-                        ObserveAndValidateSender(sender, "Illegal sender for CumulativeDemand");
+                        // the other side may attempt to "double subscribe", which we want to fail eagerly since we're 1:1 pairings;
+                        // the demand of anyone but our partner must never be adopted, or we would overflow the partner's buffer
+                        if (!ObserveAndValidateSender(sender, "Illegal sender for CumulativeDemand"))
+                            break;
                         if (_remoteCumulativeDemandReceived < demand.SeqNr)
                         {
                             _remoteCumulativeDemandReceived = demand.SeqNr;
@@ -249,7 +251,12 @@ namespace Akka.Streams.Implementation.StreamRef
                 }
             }
 
-            private void ObserveAndValidateSender(IActorRef partner, string failureMessage)
+            /// <summary>
+            /// Records the first sender as the stream partner. Any other sender is told off with a
+            /// <see cref="RemoteStreamFailure"/> and its message must be ignored by the caller.
+            /// </summary>
+            /// <returns><c>true</c> if <paramref name="partner"/> is the (now established) partner, <c>false</c> otherwise.</returns>
+            private bool ObserveAndValidateSender(IActorRef partner, string failureMessage)
             {
                 if (_partnerRef == null)
                 {
@@ -272,16 +279,20 @@ namespace Akka.Streams.Implementation.StreamRef
                             _failedWithAwaitingPartnerTermination = null;
                             SetKeepGoing(true);
                             break;
-                        case null:
-                            if (!Equals(partner, PartnerRef))
-                            {
-                                var ex = new InvalidPartnerActorException(partner, PartnerRef, failureMessage);
-                                partner.Tell(new RemoteStreamFailure(ex.ToString()), Self);
-                                throw ex;
-                            }
-                            break;
                     }
+
+                    return true;
                 }
+
+                if (Equals(_partnerRef, partner))
+                    return true;
+
+                // A second materialization of the same SourceRef (or any other stranger): fail it, but keep serving
+                // the partner we're already paired with.
+                var ex = new InvalidPartnerActorException(_partnerRef, partner, failureMessage);
+                Log.Warning("Rejecting message from illegal partner [{0}]: {1}", partner, ex.Message);
+                partner.Tell(new RemoteStreamFailure(ex.Message), Self);
+                return false;
             }
         }
 
