@@ -10,4 +10,5 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 [assembly: InternalsVisibleTo("Akka.Remote.TestKit.Tests")]
+[assembly: InternalsVisibleTo("Akka.DistributedData.Tests.MultiNode")]
 

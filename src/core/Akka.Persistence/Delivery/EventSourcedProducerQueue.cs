@@ -139,6 +139,7 @@ internal sealed class EventSourcedProducerQueue<T> : UntypedPersistentActor, IWi
     public EventSourcedProducerQueue(string persistenceId, EventSourcedProducerQueue.Settings? settings = null,
         ITimeProvider? timeProvider = null)
     {
+        DeliverySerialization.Register<T>(Context.System);
         PersistenceId = persistenceId;
         Settings = settings ?? EventSourcedProducerQueue.Settings.Create(Context.System);
         _timeProvider = timeProvider ?? Context.System.Scheduler;

@@ -99,6 +99,45 @@ namespace Akka.Tests.IO
                 await x.Handler.ExpectMsgAsync<Udp.Received>(_ => Assert.Equal(dgram, Encoding.UTF8.GetString(_.Data.ToArray())));
             });           
         }
+
+        [Fact(DisplayName = nameof(Should_ReleasePort_When_ListenerStops))]
+        public async Task Should_ReleasePort_When_ListenerStops()
+        {
+            var commander = CreateTestProbe();
+            commander.Send(Sys.Udp(), new Udp.Bind(TestActor, new IPEndPoint(IPAddress.Loopback, 0)));
+            var bound = await commander.ExpectMsgAsync<Udp.Bound>(TimeSpan.FromSeconds(3));
+            var listener = commander.LastSender;
+            await commander.WatchAsync(listener);
+            Sys.Stop(listener);
+            await commander.ExpectTerminatedAsync(listener, TimeSpan.FromSeconds(3));
+
+            commander.Send(Sys.Udp(), new Udp.Bind(TestActor, bound.LocalAddress));
+            var rebound = await commander.ExpectMsgAsync<Udp.Bound>(TimeSpan.FromSeconds(3));
+            Assert.Equal(bound.LocalAddress, rebound.LocalAddress);
+        }
+
+        [Fact(DisplayName = nameof(Should_DeferDatagramDelivery_When_ReadingIsSuspended))]
+        public async Task Should_DeferDatagramDelivery_When_ReadingIsSuspended()
+        {
+            var commander = CreateTestProbe();
+            var handler = CreateTestProbe();
+            commander.Send(Sys.Udp(), new Udp.Bind(handler.Ref, new IPEndPoint(IPAddress.Loopback, 0)));
+            var bound = await commander.ExpectMsgAsync<Udp.Bound>(TimeSpan.FromSeconds(3));
+            var listener = commander.LastSender;
+            var payload = new byte[] { 42 };
+
+            commander.Send(listener, Udp.SuspendReading.Instance);
+            // Sending from the same probe orders the datagram after suspension.
+            commander.Send(listener, new Udp.Send(payload, bound.LocalAddress, new DatagramSent()));
+            await commander.ExpectMsgAsync<DatagramSent>(TimeSpan.FromSeconds(3));
+            await handler.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300));
+
+            commander.Send(listener, Udp.ResumeReading.Instance);
+            var received = await handler.ExpectMsgAsync<Udp.Received>(TimeSpan.FromSeconds(3));
+            Assert.Equal(payload, received.Data.ToArray());
+        }
+
+        private sealed class DatagramSent : Udp.Event;
         
         [Fact]
         public async Task A_UDP_Listener_must_be_able_to_send_and_receive_when_server_goes_away()

@@ -41,6 +41,37 @@ public sealed partial class ExpansionGoldenSerializer
         };
     }
 
+    public override bool TryVisitType<TResult>(string manifest, global::Akka.Serialization.V2.ITypeVisitor<TResult> visitor, out TResult result)
+    {
+        switch (manifest)
+        {
+            case "cassette-v1": result = visitor.Visit<global::ExpansionGolden.Cassette>(); return true;
+            case "notice-v1": result = visitor.Visit<global::ExpansionGolden.Notice>(); return true;
+            case "env-any": result = visitor.Visit<global::ExpansionGolden.Envelope<global::ExpansionGolden.IComms>>(); return true;
+            case "env/notice-v1": result = visitor.Visit<global::ExpansionGolden.Envelope<global::ExpansionGolden.Notice>>(); return true;
+            case "env-cassette-v1": result = visitor.Visit<global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>>(); return true;
+            case "pair/cassette-v1/env-cassette-v1": result = visitor.Visit<global::ExpansionGolden.Pair<global::ExpansionGolden.Cassette, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>>>(); return true;
+            case "pair/notice-v1/env-cassette-v1": result = visitor.Visit<global::ExpansionGolden.Pair<global::ExpansionGolden.Notice, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>>>(); return true;
+            case "\0p": result = visitor.Visit<global::ExpansionGolden.IComms>(); return true;
+        }
+        result = default!;
+        return false;
+    }
+
+    public override bool TryMatchTypeManifest(global::Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest)
+    {
+        if (matcher.Visit<global::ExpansionGolden.Cassette>()) { manifest = "cassette-v1"; return true; }
+        if (matcher.Visit<global::ExpansionGolden.Notice>()) { manifest = "notice-v1"; return true; }
+        if (matcher.Visit<global::ExpansionGolden.Envelope<global::ExpansionGolden.IComms>>()) { manifest = "env-any"; return true; }
+        if (matcher.Visit<global::ExpansionGolden.Envelope<global::ExpansionGolden.Notice>>()) { manifest = "env/notice-v1"; return true; }
+        if (matcher.Visit<global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>>()) { manifest = "env-cassette-v1"; return true; }
+        if (matcher.Visit<global::ExpansionGolden.Pair<global::ExpansionGolden.Cassette, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>>>()) { manifest = "pair/cassette-v1/env-cassette-v1"; return true; }
+        if (matcher.Visit<global::ExpansionGolden.Pair<global::ExpansionGolden.Notice, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>>>()) { manifest = "pair/notice-v1/env-cassette-v1"; return true; }
+        if (matcher.Visit<global::ExpansionGolden.IComms>()) { manifest = "\0p"; return true; }
+        manifest = string.Empty;
+        return false;
+    }
+
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
         writer.GetSpan(1);

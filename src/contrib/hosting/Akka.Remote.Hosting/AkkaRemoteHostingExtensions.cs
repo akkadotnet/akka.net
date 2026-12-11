@@ -9,6 +9,7 @@ using System;
 using System.Linq;
 using System.Text;
 using Akka.Actor;
+using Akka.Configuration;
 using Akka.Hosting;
 using Akka.Remote.Serialization;
 using Google.Protobuf.Reflection;
@@ -90,6 +91,10 @@ namespace Akka.Remote.Hosting
         /// <param name="options">
         ///     A <see cref="RemoteOptions"/> instance to configure Akka.Remote
         /// </param>
+        /// <remarks>
+        /// Load HOCON that selects a cluster or custom provider before calling this method.
+        /// If no provider has been selected or the selected provider is local, remoting selects the remote provider.
+        /// </remarks>
         /// <returns>The same <see cref="AkkaConfigurationBuilder"/> instance originally passed in.</returns>
         public static AkkaConfigurationBuilder WithRemoting(
             this AkkaConfigurationBuilder builder,
@@ -105,6 +110,18 @@ namespace Akka.Remote.Hosting
                     case ProviderSelection.Remote _:
                     case ProviderSelection.Custom _:
                         return builder; // no-op
+                }
+            }
+            else
+            {
+                // A typed provider wins over akka.actor.provider, so selecting Remote here would silently
+                // replace a cluster or custom provider configured through HOCON or appsettings.
+                var hoconProvider = builder.Configuration.GetOrElse(Config.Empty)
+                    .GetString("akka.actor.provider", null);
+                if (!string.IsNullOrWhiteSpace(hoconProvider) &&
+                    !ArteryRemoteHostingExtensions.IsLocalProvider(hoconProvider))
+                {
+                    return builder;
                 }
             }
 

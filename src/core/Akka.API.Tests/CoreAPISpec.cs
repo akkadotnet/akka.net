@@ -5,6 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Cluster;
@@ -115,6 +116,12 @@ namespace Akka.API.Tests
         public Task ApproveClusterMetrics()
         {
             return VerifyAssembly<ClusterMetrics>();
+        }
+
+        [Fact]
+        public Task ApproveSerializationV2()
+        {
+            return VerifyAssembly<Serialization.V2.AkkaSerializer>();
         }
 
         [Fact]

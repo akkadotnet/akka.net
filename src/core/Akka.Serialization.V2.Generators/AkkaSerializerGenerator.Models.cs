@@ -392,7 +392,8 @@ public sealed partial class AkkaSerializerGenerator
             ImmutableArray<PrefixExpansionSpec> prefixExpansions = default,
             ImmutableArray<ExplicitTargetManifest> explicitManifestsByTarget = default,
             bool canGenerateUtf8Deserialize = false,
-            SerializerDetailsDeclaration detailsDeclaration = SerializerDetailsDeclaration.Absent)
+            SerializerDetailsDeclaration detailsDeclaration = SerializerDetailsDeclaration.Absent,
+            ImmutableArray<TypeKey> ordinalStringCollectionWriters = default)
         {
             Namespace = ns;
             ClassName = className;
@@ -412,6 +413,9 @@ public sealed partial class AkkaSerializerGenerator
             CompilationAssemblyName = compilationAssemblyName;
             CanGenerateUtf8Deserialize = canGenerateUtf8Deserialize;
             DetailsDeclaration = detailsDeclaration;
+            OrdinalStringCollectionWriters = ordinalStringCollectionWriters.IsDefault
+                ? ImmutableArray<TypeKey>.Empty
+                : ordinalStringCollectionWriters;
             PrefixExpansions = prefixExpansions.IsDefault ? ImmutableArray<PrefixExpansionSpec>.Empty : prefixExpansions;
             ExplicitManifestsByTarget = explicitManifestsByTarget.IsDefault ? ImmutableArray<ExplicitTargetManifest>.Empty : explicitManifestsByTarget;
         }
@@ -495,6 +499,9 @@ public sealed partial class AkkaSerializerGenerator
 
         public SerializerDetailsDeclaration DetailsDeclaration { get; }
 
+        /// <summary>Message types with a partial writer for ordinal ordering of string maps and sets.</summary>
+        public ImmutableArray<TypeKey> OrdinalStringCollectionWriters { get; }
+
         /// <summary>
         /// The light, symbol-free specs for this serializer's own <c>ManifestPrefix</c> registrations
         /// that could not be resolved to a fixed error at extraction time (see <see cref="PrefixExpansionSpec"/>'s
@@ -559,7 +566,8 @@ public sealed partial class AkkaSerializerGenerator
                 PrefixExpansions,
                 ExplicitManifestsByTarget,
                 CanGenerateUtf8Deserialize,
-                DetailsDeclaration);
+                DetailsDeclaration,
+                OrdinalStringCollectionWriters);
         }
 
         public bool Equals(SerializerInfo? other)
@@ -584,6 +592,7 @@ public sealed partial class AkkaSerializerGenerator
                 && DerivesFromAkkaSerializerBase == other.DerivesFromAkkaSerializerBase
                 && CanGenerateUtf8Deserialize == other.CanGenerateUtf8Deserialize
                 && DetailsDeclaration == other.DetailsDeclaration
+                && ValueEquality.SequenceEquals(OrdinalStringCollectionWriters, other.OrdinalStringCollectionWriters)
                 && string.Equals(CompilationAssemblyName, other.CompilationAssemblyName, StringComparison.Ordinal)
                 && ValueEquality.SequenceEquals(Formatters, other.Formatters)
                 && ValueEquality.SequenceEquals(ClosedGenericRegistrations, other.ClosedGenericRegistrations)
@@ -611,6 +620,7 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, DerivesFromAkkaSerializerBase);
             hash = ValueEquality.Combine(hash, CanGenerateUtf8Deserialize);
             hash = ValueEquality.Combine(hash, (int)DetailsDeclaration);
+            hash = ValueEquality.Combine(hash, OrdinalStringCollectionWriters);
             hash = ValueEquality.Combine(hash, CompilationAssemblyName);
             hash = ValueEquality.Combine(hash, Formatters);
             hash = ValueEquality.Combine(hash, ClosedGenericRegistrations);
@@ -644,9 +654,11 @@ public sealed partial class AkkaSerializerGenerator
             string inaccessibleReason = "",
             FormatterInfo? backingFormatter = null,
             ImmutableArray<FormatterInfo> formatters = default,
+            ImmutableArray<string> witnessBaseTypes = default,
             ImmutableArray<MessageInfo> fSharpCases = default,
             FSharpCaseInfo? fSharpCase = null)
         {
+            WitnessBaseTypes = witnessBaseTypes.IsDefault ? ImmutableArray<string>.Empty : witnessBaseTypes;
             Formatters = formatters.IsDefault ? ImmutableArray<FormatterInfo>.Empty : formatters;
             SimpleName = simpleName;
             Key = key;
@@ -757,6 +769,8 @@ public sealed partial class AkkaSerializerGenerator
         /// </summary>
         public ImmutableArray<string> BaseTypeNames { get; }
 
+        public ImmutableArray<string> WitnessBaseTypes { get; }
+
         /// <summary>
         /// Why generated code cannot name this message's type, for a type declared in THIS
         /// compilation: the narrowest declaration, this type or a type that contains it, that is
@@ -786,7 +800,10 @@ public sealed partial class AkkaSerializerGenerator
         /// </summary>
         public MessageInfo WithFields(ImmutableArray<FieldInfo> fields)
         {
-            return new MessageInfo(SimpleName, Key, Manifest, fields, Protocols, AllowEmpty, InvalidFields, ConstructionPlan, IsGenericDefinition, DefinitionFullName, IsSealed, IsAbstract, IsValueType, ForeignAssemblyName, BaseTypeNames, InaccessibleReason, BackingFormatter, Formatters, FSharpCases, FSharpCase);
+            return new MessageInfo(SimpleName, Key, Manifest, fields, Protocols, AllowEmpty, InvalidFields,
+                ConstructionPlan, IsGenericDefinition, DefinitionFullName, IsSealed, IsAbstract, IsValueType,
+                ForeignAssemblyName, BaseTypeNames, InaccessibleReason, BackingFormatter, Formatters,
+                WitnessBaseTypes, FSharpCases, FSharpCase);
         }
 
         public bool Equals(MessageInfo? other)
@@ -813,6 +830,7 @@ public sealed partial class AkkaSerializerGenerator
                 && ValueEquality.SequenceEquals(Protocols, other.Protocols)
                 && ValueEquality.SequenceEquals(InvalidFields, other.InvalidFields)
                 && ValueEquality.SequenceEquals(BaseTypeNames, other.BaseTypeNames)
+                && ValueEquality.SequenceEquals(WitnessBaseTypes, other.WitnessBaseTypes)
                 && Equals(BackingFormatter, other.BackingFormatter)
                 && ValueEquality.SequenceEquals(Formatters, other.Formatters)
                 && ValueEquality.SequenceEquals(FSharpCases, other.FSharpCases)
@@ -840,6 +858,7 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, Protocols);
             hash = ValueEquality.Combine(hash, InvalidFields);
             hash = ValueEquality.Combine(hash, BaseTypeNames);
+            hash = ValueEquality.Combine(hash, WitnessBaseTypes);
             hash = ValueEquality.Combine(hash, BackingFormatter?.GetHashCode() ?? 0);
             hash = ValueEquality.Combine(hash, Formatters);
             hash = ValueEquality.Combine(hash, FSharpCases);
@@ -1983,7 +2002,8 @@ public sealed partial class AkkaSerializerGenerator
     {
         None,
         Parameterless,
-        System
+        System,
+        Serializer
     }
 
     internal enum FieldKind

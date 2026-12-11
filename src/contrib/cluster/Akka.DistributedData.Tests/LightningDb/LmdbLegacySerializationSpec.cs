@@ -4,6 +4,7 @@
 
 #nullable enable
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Collections.Immutable;
@@ -23,10 +24,10 @@ using Akka.DistributedData.LightningDB;
 using Akka.DistributedData.Serialization;
 using Akka.Serialization;
 using LightningDB;
+using MessagePack;
 using Xunit;
 using ActorTestKit = Akka.TestKit.Xunit.TestKit;
 using EnvelopeProto = Akka.DistributedData.Serialization.Proto.Msg.DurableDataEnvelope;
-using RegisterProto = Akka.DistributedData.Serialization.Proto.Msg.LWWRegister;
 
 namespace Akka.DistributedData.Tests.LightningDb;
 
@@ -42,25 +43,33 @@ public sealed class LmdbLegacySerializationSpec
     }
 
     [Theory(DisplayName = "Should_RecoverLegacyAndFramedRecords_When_TheWriterBindingChanges")]
-    [InlineData("off")]
-    [InlineData("10ms")]
-    public async Task Should_RecoverLegacyAndFramedRecords_When_TheWriterBindingChanges(string writeBehind)
+    [InlineData("off", false)]
+    [InlineData("10ms", false)]
+    [InlineData("off", true)]
+    [InlineData("10ms", true)]
+    public async Task Should_RecoverLegacyAndFramedRecords_When_TheWriterBindingChanges(
+        string writeBehind, bool useConfiguredSerializer)
     {
         var directory = Directory.CreateTempSubdirectory("akka-lmdb-v2-");
         var expected = GoldenRows.Data().Concat(GoldenRows.Sharding()).ToDictionary();
         var after = new DurableDataEnvelope(
             new LWWRegister<Send>(GoldenRows.Node, new Send("/user/b", "after"), 2));
+        var writerId = useConfiguredSerializer ? ConfiguredSerializer.Id : 52;
         try
         {
             var fixture = SeedLegacyRecords(directory.FullName);
+            var expectedPayload = Array.Empty<byte>();
 
             await WithStore(true, async (kit, store, loaded) =>
             {
                 var serialization = kit.Sys.Serialization;
                 Assert.Equal(49, serialization.FindSerializerFor(((LWWRegister<Send>)after.Data).Value).Identifier);
-                Assert.IsType<ConfiguredSerializer>(serialization.FindSerializerFor(after));
+                var writer = serialization.FindSerializerFor(after);
+                Assert.Equal(writerId, writer.Identifier);
+                Assert.Equal(51, serialization.FindSerializerFor(after.Data).Identifier);
                 Assert.Equal(expected.Count, loaded.Count);
                 AssertGoldenRecords(expected, loaded);
+                expectedPayload = writer.ToBinary(after);
                 await Store(kit, store, "after", after);
             });
 
@@ -71,14 +80,13 @@ public sealed class LmdbLegacySerializationSpec
             var record = records["after"];
             Assert.Equal(0, record[0]);
             Assert.Equal(1, record[1]);
-            Assert.Equal(ConfiguredSerializer.Id, BinaryPrimitives.ReadInt32LittleEndian(record.AsSpan(2)));
+            Assert.Equal(writerId, BinaryPrimitives.ReadInt32LittleEndian(record.AsSpan(2)));
             var manifestLength = BinaryPrimitives.ReadInt32LittleEndian(record.AsSpan(6));
-            Assert.Equal(ConfiguredSerializer.RecordManifest, Encoding.UTF8.GetString(record.AsSpan(10, manifestLength)));
-
-            var envelope = EnvelopeProto.Parser.ParseFrom(record.AsSpan(10 + manifestLength));
-            Assert.Equal(11, envelope.Data.SerializerId);
-            var register = RegisterProto.Parser.ParseFrom(envelope.Data.EnclosedMessage);
-            Assert.Equal(49, register.State.SerializerId);
+            Assert.Equal(useConfiguredSerializer ? ConfiguredSerializer.RecordManifest : "P",
+                Encoding.UTF8.GetString(record.AsSpan(10, manifestLength)));
+            var payload = record[(10 + manifestLength)..];
+            Assert.Equal(expectedPayload, payload);
+            AssertRegisterSerializerIds(payload, useConfiguredSerializer);
 
             await WithStore(false, (kit, _, loaded) =>
             {
@@ -97,7 +105,8 @@ public sealed class LmdbLegacySerializationSpec
         async Task WithStore(bool enabled, Func<ActorTestKit, IActorRef,
             ImmutableDictionary<string, DurableDataEnvelope>, Task> verify)
         {
-            var config = StoreConfig(directory.FullName, writeBehind, enabled).WithFallback(GoldenNoteSerializer.Binding);
+            var config = StoreConfig(directory.FullName, writeBehind, enabled,
+                bindConfiguredSerializer: enabled && useConfiguredSerializer).WithFallback(GoldenNoteSerializer.Binding);
 
             await using var kit = new ActorTestKit(config, GoldenSharding.SystemName, _output);
             var store = kit.Sys.ActorOf(LmdbDurableStore.Props(
@@ -133,6 +142,10 @@ public sealed class LmdbLegacySerializationSpec
                 var config = ConfigurationFactory.ParseString($"akka.actor.serialization-v2 = {(v2 ? "on" : "off")}")
                     .WithFallback(GoldenSharding.Config(directory.FullName));
                 await using var kit = new ActorTestKit(config, GoldenSharding.SystemName, _output);
+                Assert.Equal(v2 ? 52 : 12,
+                    kit.Sys.Serialization.FindSerializerForType(typeof(DurableDataEnvelope)).Identifier);
+                Assert.Equal(v2 ? 51 : 11,
+                    kit.Sys.Serialization.FindSerializerForType(typeof(ORSet<string>)).Identifier);
                 Assert.Equal(v2 ? 53 : 13, ((ExtendedActorSystem)kit.Sys).Serialization
                     .FindSerializerForType(typeof(ShardCoordinator.CoordinatorState)).Identifier);
                 var cluster = Akka.Cluster.Cluster.Get(kit.Sys);
@@ -167,7 +180,7 @@ public sealed class LmdbLegacySerializationSpec
     public async Task Should_FailLmdbRecovery_When_AFramedSerializerReturnsNull()
     {
         var directory = Directory.CreateTempSubdirectory("akka-lmdb-null-envelope-");
-        var config = StoreConfig(directory.FullName, "off", enabled: true);
+        var config = StoreConfig(directory.FullName, "off", enabled: true, bindConfiguredSerializer: true);
         var storeConfig = config.GetConfig("akka.cluster.distributed-data.durable");
         try
         {
@@ -198,7 +211,7 @@ public sealed class LmdbLegacySerializationSpec
         }
     }
 
-    private static Config StoreConfig(string directory, string writeBehind, bool enabled)
+    private static Config StoreConfig(string directory, string writeBehind, bool enabled, bool bindConfiguredSerializer)
     {
         var config = ConfigurationFactory.ParseString($$"""
             akka.actor.serialization-v2 = {{(enabled ? "on" : "off")}}
@@ -212,7 +225,7 @@ public sealed class LmdbLegacySerializationSpec
             }
             """).WithFallback(DistributedData.DefaultConfig());
 
-        if (enabled)
+        if (bindConfiguredSerializer)
         {
             config = ConfigurationFactory.ParseString($$"""
                 akka.actor.serialization-bindings {
@@ -221,6 +234,37 @@ public sealed class LmdbLegacySerializationSpec
                 """).WithFallback(config);
         }
         return config;
+    }
+
+    private static void AssertRegisterSerializerIds(ReadOnlyMemory<byte> payload, bool useConfiguredSerializer)
+    {
+        ReadOnlyMemory<byte> register;
+        if (useConfiguredSerializer)
+        {
+            var data = EnvelopeProto.Parser.ParseFrom(payload.Span).Data;
+            Assert.Equal(51, data.SerializerId);
+            register = data.EnclosedMessage.Memory;
+        }
+        else
+        {
+            using var reader = new MessagePackReader(payload);
+            Assert.Equal(2, reader.ReadMapHeader());
+            Assert.Equal(1, reader.ReadInt32()); // Envelope data.
+            Assert.Equal(3, reader.ReadMapHeader());
+            Assert.Equal(1, reader.ReadInt32()); // Payload serializer ID.
+            Assert.Equal(51, reader.ReadInt32());
+            Assert.Equal(2, reader.ReadInt32()); // Payload manifest.
+            Assert.Equal("E", reader.ReadString());
+            Assert.Equal(3, reader.ReadInt32()); // Payload bytes.
+            register = reader.ReadBinary();
+        }
+
+        using var registerReader = new MessagePackReader(register);
+        Assert.Equal(4, registerReader.ReadMapHeader());
+        Assert.Equal(1, registerReader.ReadInt32()); // Register element descriptor.
+        Assert.Equal(3, registerReader.ReadArrayHeader());
+        Assert.Equal((int)CrdtTypeKind.Generated, registerReader.ReadInt32());
+        Assert.Equal(49, registerReader.ReadInt32());
     }
 
     private static async Task Store(ActorTestKit kit, IActorRef store, string key, DurableDataEnvelope data)

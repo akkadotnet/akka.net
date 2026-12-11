@@ -30,6 +30,25 @@ public sealed partial class NestingSerializer
         };
     }
 
+    public override bool TryVisitType<TResult>(string manifest, global::Akka.Serialization.V2.ITypeVisitor<TResult> visitor, out TResult result)
+    {
+        switch (manifest)
+        {
+            case "inner-v1": result = visitor.Visit<global::GoldenNesting.Outer.Inner>(); return true;
+            case "\0p": result = visitor.Visit<global::GoldenNesting.IProtocol>(); return true;
+        }
+        result = default!;
+        return false;
+    }
+
+    public override bool TryMatchTypeManifest(global::Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest)
+    {
+        if (matcher.Visit<global::GoldenNesting.Outer.Inner>()) { manifest = "inner-v1"; return true; }
+        if (matcher.Visit<global::GoldenNesting.IProtocol>()) { manifest = "\0p"; return true; }
+        manifest = string.Empty;
+        return false;
+    }
+
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
         writer.GetSpan(1);

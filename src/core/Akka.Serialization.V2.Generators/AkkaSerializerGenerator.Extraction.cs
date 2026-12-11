@@ -143,7 +143,25 @@ public sealed partial class AkkaSerializerGenerator
             prefixExpansions: prefixExpansions,
             explicitManifestsByTarget: explicitManifestsByTarget,
             canGenerateUtf8Deserialize: CanGenerateUtf8Deserialize(symbol, compilation),
-            detailsDeclaration: GetSerializerDetailsDeclaration(symbol, knownTypes, serializerKey, locationEntries));
+            detailsDeclaration: GetSerializerDetailsDeclaration(symbol, knownTypes, serializerKey, locationEntries),
+            ordinalStringCollectionWriters: ExtractOrdinalStringCollectionWriters(symbol, compilation));
+    }
+
+    private static ImmutableArray<TypeKey> ExtractOrdinalStringCollectionWriters(INamedTypeSymbol serializer, Compilation compilation)
+    {
+        var partialWriters = serializer.GetMembers(OrdinalStringCollectionWriter);
+        if (partialWriters.IsEmpty || compilation.GetTypeByMetadataName("MessagePack.MessagePackWriter") is not { } writerType)
+            return ImmutableArray<TypeKey>.Empty;
+
+        return partialWriters.OfType<IMethodSymbol>()
+            .Where(method => method.IsPartialDefinition && method.PartialImplementationPart is null &&
+                method.ReturnsVoid && !method.IsStatic && method.Arity == 0 &&
+                method.DeclaredAccessibility == Accessibility.Private && method.Parameters.Length == 2 &&
+                method.Parameters[0].RefKind == RefKind.Ref &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, writerType) &&
+                method.Parameters[1].RefKind == RefKind.None)
+            .Select(static method => TypeKey.FromSymbol(method.Parameters[1].Type))
+            .ToImmutableArray();
     }
 
     private static SerializerDetailsDeclaration GetSerializerDetailsDeclaration(
@@ -367,7 +385,7 @@ public sealed partial class AkkaSerializerGenerator
                 if (isFormatterBacked)
                 {
                     var targetTypeKey = TypeKey.FromSymbol(target!);
-                    schemasBuilder.Add(CreateFormatterBackedMessage(target!, targetTypeKey, manifest, backingFormatter!, knownTypes));
+                    schemasBuilder.Add(CreateFormatterBackedMessage(target!, targetTypeKey, manifest, backingFormatter!, knownTypes, compilation));
                     registrationsBuilder.Add(new ClosedGenericRegistrationInfo(targetTypeKey, manifest, allowEmpty: true, manifestPrefix: manifestPrefix, misplacedManifest: misplacedManifest));
                 }
                 else if (!isValidTarget)
@@ -444,7 +462,7 @@ public sealed partial class AkkaSerializerGenerator
     /// delegate Write/Read/SizeOf to it.
     /// </summary>
     private static MessageInfo CreateFormatterBackedMessage(
-        INamedTypeSymbol target, TypeKey key, string manifest, FormatterInfo formatter, KnownTypes knownTypes)
+        INamedTypeSymbol target, TypeKey key, string manifest, FormatterInfo formatter, KnownTypes knownTypes, Compilation compilation)
     {
         return new MessageInfo(
             target.Name,
@@ -463,7 +481,8 @@ public sealed partial class AkkaSerializerGenerator
             foreignAssemblyName: GetForeignAssemblyName(target, knownTypes),
             baseTypeNames: GetBaseTypeNames(target),
             inaccessibleReason: DescribeInaccessibleDeclaration(target),
-            backingFormatter: formatter);
+            backingFormatter: formatter,
+            witnessBaseTypes: GetWitnessBaseTypes(target, compilation));
     }
 
     private static string? ReadStringNamedArgument(AttributeData attribute, string name)
@@ -687,7 +706,9 @@ public sealed partial class AkkaSerializerGenerator
                 target.IsValueType,
                 TypeKey.FromFormatterSymbol(formatter),
                 formatterNamedType?.IsAbstract ?? false,
-                formatterNamedType != null ? GetFormatterCtorKind(formatterNamedType, extendedActorSystemType) : FormatterCtorKind.None,
+                formatterNamedType != null
+                    ? GetFormatterCtorKind(formatterNamedType, extendedActorSystemType, isMessageDefault ? null : symbol)
+                    : FormatterCtorKind.None,
                 IsFormatterTarget(target),
                 IsFormatterTypeNameable(formatter, compilation, within) && IsFormatterTypeNameable(target, compilation, within),
                 isMessageDefault));
@@ -805,7 +826,8 @@ public sealed partial class AkkaSerializerGenerator
             && named.TypeArguments.All(argument => IsFormatterTypeNameable(argument, compilation, within));
     }
 
-    private static FormatterCtorKind GetFormatterCtorKind(INamedTypeSymbol formatterType, INamedTypeSymbol? extendedActorSystemType)
+    private static FormatterCtorKind GetFormatterCtorKind(INamedTypeSymbol formatterType, INamedTypeSymbol? extendedActorSystemType,
+        INamedTypeSymbol? serializerType = null)
     {
         var hasParameterlessCtor = false;
         var hasSystemCtor = false;
@@ -816,6 +838,9 @@ public sealed partial class AkkaSerializerGenerator
 
             if (ctor.Parameters.Length == 0)
                 hasParameterlessCtor = true;
+            else if (ctor.Parameters.Length == 1 && serializerType != null &&
+                     SymbolEqualityComparer.Default.Equals(ctor.Parameters[0].Type, serializerType))
+                return FormatterCtorKind.Serializer;
             else if (ctor.Parameters.Length == 1 && extendedActorSystemType != null &&
                      SymbolEqualityComparer.Default.Equals(ctor.Parameters[0].Type, extendedActorSystemType))
                 hasSystemCtor = true;
@@ -1371,7 +1396,8 @@ public sealed partial class AkkaSerializerGenerator
                 GetProtocolNames(symbol), allowEmpty: true, invalidFields: ImmutableArray<InvalidFieldInfo>.Empty,
                 constructionPlan: ConstructionPlan.Empty, definitionFullName: definitionFullName,
                 isSealed: true, isValueType: true, foreignAssemblyName: GetForeignAssemblyName(symbol, knownTypes),
-                inaccessibleReason: DescribeInaccessibleDeclaration(symbol), formatters: formatters);
+                inaccessibleReason: DescribeInaccessibleDeclaration(symbol), formatters: formatters,
+                witnessBaseTypes: GetWitnessBaseTypes(symbol, compilation));
         }
 
         var fields = new List<FieldInfo>();
@@ -1450,7 +1476,30 @@ public sealed partial class AkkaSerializerGenerator
             isValueType: symbol.IsValueType,
             foreignAssemblyName: GetForeignAssemblyName(symbol, knownTypes),
             baseTypeNames: GetBaseTypeNames(symbol),
-            inaccessibleReason: DescribeInaccessibleDeclaration(symbol), formatters: formatters);
+            inaccessibleReason: DescribeInaccessibleDeclaration(symbol), formatters: formatters,
+            witnessBaseTypes: GetWitnessBaseTypes(symbol, compilation));
+    }
+
+    private static ImmutableArray<string> GetWitnessBaseTypes(INamedTypeSymbol symbol, Compilation compilation)
+        => GetLocalHierarchyTypes(symbol, compilation)
+            .Select(type => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
+            .ToImmutableArray();
+
+    private static IEnumerable<INamedTypeSymbol> GetLocalHierarchyTypes(INamedTypeSymbol symbol, Compilation compilation)
+    {
+        // Local interfaces and abstract bases describe the message hierarchy. Inherited framework
+        // types such as IEquatable<T> and System.ValueType are outside that hierarchy.
+        foreach (var implemented in symbol.AllInterfaces)
+            if (IsLocal(implemented))
+                yield return implemented;
+
+        for (var baseType = symbol.BaseType; baseType != null; baseType = baseType.BaseType)
+            if (baseType.IsAbstract && IsLocal(baseType))
+                yield return baseType;
+
+        bool IsLocal(INamedTypeSymbol type)
+            => SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, symbol.ContainingAssembly)
+                && compilation.IsSymbolAccessibleWithin(type, compilation.Assembly);
     }
 
     private static FieldInfo ExtractField(ISymbol member, int index, KnownTypes knownTypes)

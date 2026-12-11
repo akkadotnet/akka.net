@@ -239,8 +239,10 @@ namespace Akka.DistributedData.LightningDB
                     }
                     else
                     {
-                        if (_pending.Count > 0)
-                           Timers.StartSingleTimer("write-behind", WriteBehind.Instance, _writeBehindInterval);
+                        // Start the flush timer with the first pending write only. Restarting it on
+                        // every Store would postpone the flush for as long as writes keep coming.
+                        if (_pending.Count == 0)
+                            Timers.StartSingleTimer("write-behind", WriteBehind.Instance, _writeBehindInterval);
                         _pending[store.Key] = store.Data;
                     }
 

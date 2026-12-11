@@ -64,15 +64,16 @@ The system SHALL implement a serializer whose bytes are already minimal, or whos
 - **THEN** the bytes SHALL equal the legacy serializer's bytes for that message
 - **AND** the serializer SHALL read all bytes the legacy serializer wrote, including multi-segment sequences
 
-### Requirement: Durable records are self-describing and recover by stored format
+### Requirement: Durable records recover independently of the network binding
 
-Every durable record the migration touches SHALL carry a signal of the serializer that wrote it, and recovery SHALL dispatch on that signal rather than on the current write-side binding, so that records written before and after the switch is turned on both recover correctly. Persistence outer records that existing plugins store without a serializer id SHALL keep their legacy bytes and id.
+Records with a stored serializer ID SHALL recover by that ID. Existing headerless LMDB records SHALL remain readable with the built-in legacy Protobuf codec.
 
-#### Scenario: Legacy headerless LMDB records recover after the DData switch-over
+#### Scenario: LMDB reads legacy and framed records across the DData switch-over
 
-- **WHEN** DistributedData's bindings have moved to the V2 serializer and the durable (LMDB) store contains records written before this change (no format header)
-- **THEN** the store SHALL recover each headerless record as the legacy protobuf `DurableDataEnvelope`
-- **AND** records written after the change SHALL carry a `(serializerId, manifest)` header and recover by that stored id
+- **WHEN** DistributedData's network bindings select the V2 serializers
+- **THEN** the LMDB store SHALL still recover existing headerless records using the legacy protobuf serializer
+- **AND** new LMDB values SHALL contain the selected serializer ID and manifest and remain readable after the active binding changes
+- **AND** peers with different digests SHALL continue to exchange and merge full-state gossip
 
 #### Scenario: Stamped persistence payloads recover old and new entries by stored id
 
