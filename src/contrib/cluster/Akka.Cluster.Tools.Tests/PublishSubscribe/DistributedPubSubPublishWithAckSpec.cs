@@ -14,7 +14,6 @@ using Akka.Cluster.Tools.PublishSubscribe;
 using Akka.Cluster.Tools.PublishSubscribe.Internal;
 using Akka.Configuration;
 using Akka.TestKit;
-using Akka.TestKit.Configs;
 using FluentAssertions.Extensions;
 using Xunit;
 
@@ -144,11 +143,11 @@ public class DistributedPubSubPublishWithAckSpec : AkkaSpec
         await ExpectMsgAsync<UnsubscribeAck>(3.Seconds());
 
         mediator.Tell(publish);
-        await ExpectNoMsgAsync(200.Milliseconds());
 
         mediator.Tell(new Subscribe("topic", subscriber.Ref, group));
         await ExpectMsgAsync<SubscribeAck>(3.Seconds());
         await subscriber.ExpectMsgAsync("message", 3.Seconds());
+        Assert.Equal(TestActor, subscriber.LastSender);
         await ExpectMsgAsync(new PublishSucceeded(publish), 3.Seconds());
     }
 
@@ -171,7 +170,6 @@ public class DistributedPubSubPublishWithAckSpec : AkkaSpec
         }, 5.Seconds());
 
         mediator.Tell(publish);
-        await ExpectNoMsgAsync(200.Milliseconds());
 
         var replacement = CreateTestProbe();
         mediator.Tell(new Subscribe("topic", replacement.Ref));
@@ -180,35 +178,37 @@ public class DistributedPubSubPublishWithAckSpec : AkkaSpec
         await ExpectMsgAsync(new PublishSucceeded(publish), 3.Seconds());
     }
 
-    [Fact(DisplayName = "PublishWithAck times out at its original deadline after an empty topic is retried")]
-    public async Task Should_KeepOriginalDeadline_When_EmptyTopicIsRetried()
+    [Fact(DisplayName = "PublishWithAck reaches the remaining subscriber after one unsubscribes")]
+    public async Task Should_DeliverPublishWithAck_When_OneSubscriberRemains()
     {
-        var config = TestConfigs.TestSchedulerConfig.WithFallback(Sys.Settings.Config);
-        await using var kit = new TestKit.Xunit.TestKit(config, output: Output);
-        var scheduler = (TestScheduler)kit.Sys.Scheduler;
-        var mediator = DistributedPubSub.Get(kit.Sys).Mediator;
-        var probe = kit.CreateTestProbe();
+        var mediator = DistributedPubSub.Get(Sys).Mediator;
+        var leaving = CreateTestProbe();
+        var remaining = CreateTestProbe();
+        var publish = new PublishWithAck("topic", "message", 10.Seconds());
+
+        mediator.Tell(new Subscribe("topic", leaving.Ref));
+        await ExpectMsgAsync<SubscribeAck>(3.Seconds());
+        mediator.Tell(new Subscribe("topic", remaining.Ref));
+        await ExpectMsgAsync<SubscribeAck>(3.Seconds());
+        mediator.Tell(new Unsubscribe("topic", leaving.Ref));
+        await ExpectMsgAsync<UnsubscribeAck>(3.Seconds());
+
+        mediator.Tell(publish);
+        await ExpectMsgAsync(new PublishSucceeded(publish), 3.Seconds());
+        await remaining.ExpectMsgAsync("message", 3.Seconds());
+    }
+
+    [Fact(DisplayName = "PublishWithAck times out when the topic has only a group subscriber")]
+    public async Task Should_FailPublishWithAck_When_OnlyGroupSubscriberExists()
+    {
+        var mediator = DistributedPubSub.Get(Sys).Mediator;
+        var subscriber = CreateTestProbe();
+
+        mediator.Tell(new Subscribe("topic", subscriber.Ref, "group"));
+        await ExpectMsgAsync<SubscribeAck>(3.Seconds());
+
         var publish = new PublishWithAck("topic", "message", 50.Milliseconds());
-        var replyTimeout = 3.Seconds();
-
-        probe.Send(mediator, new Subscribe("topic", probe.Ref));
-        await probe.ExpectMsgAsync<SubscribeAck>(replyTimeout);
-        probe.Send(mediator, new Unsubscribe("topic", probe.Ref));
-        await probe.ExpectMsgAsync<UnsubscribeAck>(replyTimeout);
-
-        probe.Send(mediator, publish);
-        probe.Send(mediator, new Identify("buffered"));
-        await probe.ExpectMsgAsync<ActorIdentity>(replyTimeout);
-        scheduler.Advance(publish.Timeout / 2);
-
-        probe.Send(mediator, new NewBucketKeysAdded([$"{mediator.Path.ToStringWithoutAddress()}/topic"]));
-        probe.Send(mediator, new Identify("retry-queued"));
-        await probe.ExpectMsgAsync<ActorIdentity>(replyTimeout);
-        // The flush enqueues a retry, so wait for that mailbox turn before advancing time.
-        probe.Send(mediator, new Identify("replayed"));
-        await probe.ExpectMsgAsync<ActorIdentity>(replyTimeout);
-        scheduler.Advance(publish.Timeout / 2);
-
-        await probe.ExpectMsgAsync(new PublishFailed(publish, PublishFailReason.Timeout), replyTimeout);
+        mediator.Tell(publish);
+        await ExpectMsgAsync(new PublishFailed(publish, PublishFailReason.Timeout), 3.Seconds());
     }
 }

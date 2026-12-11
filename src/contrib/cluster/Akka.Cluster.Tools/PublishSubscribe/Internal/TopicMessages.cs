@@ -355,15 +355,6 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// </summary>
     internal sealed record NewBucketKeysAdded(IReadOnlyList<string> Topics): IDeadLetterSuppression;
     
-    /// <summary>
-    /// Container for buffered <see cref="PublishWithAck"/> messages and their retries.
-    /// </summary>
-    /// <param name="Message">The original message being buffered</param>
-    /// <param name="Deadline">The deadline where this buffered message should be timed out</param>
-    /// <param name="Sender">The original sender of the message</param>
-    internal readonly record struct BufferedMessage(PublishWithAck Message, DateTimeOffset Deadline, IActorRef Sender)
-        : INoSerializationVerificationNeeded;
-
     internal sealed class PruneBufferTick: IDeadLetterSuppression
     {
         public static PruneBufferTick Instance { get; } = new();
