@@ -7,6 +7,7 @@
 using System;
 using System.Text;
 using Akka.Actor;
+using Akka.Configuration;
 using Akka.Hosting;
 
 namespace Akka.Remote.Hosting
@@ -62,6 +63,10 @@ namespace Akka.Remote.Hosting
         ///     A <see cref="RemoteOptions"/> instance to configure Akka.Remote
         /// </param>
         /// <returns>The same <see cref="AkkaConfigurationBuilder"/> instance originally passed in.</returns>
+        /// <remarks>
+        /// Load HOCON selecting a cluster or custom provider before calling this method.
+        /// WithRemoting selects the remote provider if the provider is unset or local.
+        /// </remarks>
         public static AkkaConfigurationBuilder WithRemoting(
             this AkkaConfigurationBuilder builder,
             RemoteOptions options)
@@ -78,8 +83,25 @@ namespace Akka.Remote.Hosting
                         return builder; // no-op
                 }
             }
+            else
+            {
+                // A typed provider would override a cluster or custom provider from HOCON.
+                var provider = builder.Configuration.GetOrElse(Config.Empty).GetString("akka.actor.provider", null);
+                if (!string.IsNullOrWhiteSpace(provider) && !IsLocalProvider(provider))
+                    return builder;
+            }
 
             return builder.WithActorRefProvider(ProviderSelection.Remote.Instance);
+        }
+
+        private static bool IsLocalProvider(string provider)
+        {
+            if (string.Equals(provider, "local", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            var comma = provider.IndexOf(',');
+            var typeName = (comma < 0 ? provider : provider.Substring(0, comma)).Trim();
+            return string.Equals(typeName, typeof(LocalActorRefProvider).FullName, StringComparison.Ordinal);
         }
     }
 }

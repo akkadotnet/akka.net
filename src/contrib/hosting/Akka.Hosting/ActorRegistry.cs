@@ -147,54 +147,6 @@ namespace Akka.Hosting
     }
 
     /// <summary>
-    /// Used to implement "wait for actor" mechanics
-    /// </summary>
-    internal sealed class WaitForActorRegistration : IEquatable<WaitForActorRegistration>
-    {
-        public WaitForActorRegistration(Type key, TaskCompletionSource<IActorRef> waiter)
-        {
-            Key = key;
-            Waiter = waiter;
-        }
-
-        public Type Key { get; }
-
-        public TaskCompletionSource<IActorRef> Waiter { get; }
-
-        public CancellationTokenRegistration CancellationRegistration { get; set; }
-
-        public bool Equals(WaitForActorRegistration? other)
-        {
-            if (ReferenceEquals(null, other)) return false;
-            if (ReferenceEquals(this, other)) return true;
-            return Key == other.Key;
-        }
-
-        public override bool Equals(object? obj)
-        {
-            return ReferenceEquals(this, obj) || obj is WaitForActorRegistration other && Equals(other);
-        }
-
-        public override int GetHashCode()
-        {
-            unchecked
-            {
-                return (Key.GetHashCode() * 397) ^ Waiter.GetHashCode();
-            }
-        }
-
-        public static bool operator ==(WaitForActorRegistration? left, WaitForActorRegistration? right)
-        {
-            return Equals(left, right);
-        }
-
-        public static bool operator !=(WaitForActorRegistration? left, WaitForActorRegistration? right)
-        {
-            return !Equals(left, right);
-        }
-    }
-
-    /// <summary>
     /// Mutable, but thread-safe <see cref="ActorRegistry"/>.
     /// </summary>
     /// <remarks>
@@ -226,9 +178,9 @@ namespace Akka.Hosting
         /// we can wait on that actor becoming available.
         /// </summary>
         /// <remarks>
-        /// Have to store a collection of <see cref="WaitForActorRegistration"/>s here so each waiter gets its own cancellation token.
+        /// Each caller has its own completion source and cancellation token.
         /// </remarks>
-        private readonly ConcurrentDictionary<Type, ImmutableHashSet<WaitForActorRegistration>> _actorWaiters = new();
+        private readonly ConcurrentDictionary<Type, ImmutableHashSet<TaskCompletionSource<IActorRef>>> _actorWaiters = new();
 
         /// <summary>
         /// Attempts to register an actor with the registry.
@@ -308,50 +260,47 @@ namespace Akka.Hosting
                 return storedActor;
             }
 
+            // don't leave a waiter behind for a token that is already cancelled
+            ct.ThrowIfCancellationRequested();
+
             var tcs = new TaskCompletionSource<IActorRef>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var waitingRegistration = new WaitForActorRegistration(key, tcs);
-            var registration = ct.Register(CancelWaiter(key, ct, waitingRegistration), _actorWaiters);
-            waitingRegistration.CancellationRegistration = registration;
-
-            var r = _actorWaiters.AddOrUpdate(key,
-                type => { return ImmutableHashSet<WaitForActorRegistration>.Empty.Add(waitingRegistration); },
-                (type, set) => { return set.Add(waitingRegistration); });
-
-            var b = r;
-
-
-            return await tcs.Task.ConfigureAwait(false);
-        }
-
-        private void NotifyWaiters(Type key, IActorRef value)
-        {
-            // remove the registrations and then iterate over them
-            if (_actorWaiters.TryRemove(key, out var registrations))
+            _actorWaiters.AddOrUpdate(key, _ => ImmutableHashSet.Create(tcs), (_, set) => set.Add(tcs));
+            try
             {
-                foreach (var r in registrations)
+                // Register after publishing the waiter so cancellation can never leave it behind.
+                using var registration = ct.Register(() => tcs.TrySetCanceled(ct));
+                if (TryGet(key, out storedActor))
                 {
-                    r.Waiter.TrySetResult(value);
-                    r.CancellationRegistration.Dispose();
+                    tcs.TrySetResult(storedActor);
+                }
+
+                return await tcs.Task.ConfigureAwait(false);
+            }
+            finally
+            {
+                while (_actorWaiters.TryGetValue(key, out var set) && set.Contains(tcs))
+                {
+                    // Remove only the set we observed. Another caller can add a waiter for the same key.
+                    if (set.Count == 1
+                        ? ((ICollection<KeyValuePair<Type, ImmutableHashSet<TaskCompletionSource<IActorRef>>>>)_actorWaiters)
+                            .Remove(new KeyValuePair<Type, ImmutableHashSet<TaskCompletionSource<IActorRef>>>(key, set))
+                        : _actorWaiters.TryUpdate(key, set.Remove(tcs), set))
+                    {
+                        break;
+                    }
                 }
             }
         }
 
-        private static Action<object?> CancelWaiter(Type key, CancellationToken ct,
-            WaitForActorRegistration waitingRegistration)
+        private void NotifyWaiters(Type key, IActorRef value)
         {
-            return dict =>
+            if (_actorWaiters.TryRemove(key, out var waiters))
             {
-                if (dict is null)
-                    return;
-                
-                // first step during timeout is to remove our registration
-                var d = (ConcurrentDictionary<Type, ImmutableHashSet<WaitForActorRegistration>>)dict;
-                d.AddOrUpdate(key, type => ImmutableHashSet<WaitForActorRegistration>.Empty,
-                    (type, set) => set.Remove(waitingRegistration));
-
-                // next, cancel the task
-                waitingRegistration.Waiter.TrySetCanceled(ct);
-            };
+                foreach (var waiter in waiters)
+                {
+                    waiter.TrySetResult(value);
+                }
+            }
         }
 
         /// <summary>
