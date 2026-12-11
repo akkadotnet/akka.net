@@ -17,6 +17,11 @@ Singleton, and the stream-ref protocol. Local actor systems exercise defaults, t
 explicit legacy PubSub binding. The typed stream-ref scenario runs both materialized ends, and the
 bare-ref fixtures reach the legacy dynamic-type-loading guard.
 
+The Artery TCP scenario starts two hosted cluster nodes on loopback with different write bindings.
+Both nodes observe the pair as `Up`, exchange generated requests and replies over TCP, and verify
+remote DeathWatch by stopping a live remote actor. Both members leave before their hosts shut
+down the TCP transports. Artery's experimental transport warning remains visible in the log.
+
 The app terminates itself once every assertion passes (`OK`, exit 0) instead of waiting on
 `host.WaitForShutdownAsync()`, so CI gets a deterministic exit.
 
@@ -35,6 +40,6 @@ with the AOT switch off.
 ## Warning baseline
 
 `aot-warnings.baseline.txt` tracks known `IL2xxx`/`IL3xxx` warnings in Hosting, DependencyInjection,
-Streams, Remote, Cluster, Cluster.Tools, and Cluster.Metrics. The rooted Core publish watches
+Streams, Remote, Cluster, Cluster.Tools, Cluster.Metrics, and Coordination. The rooted Core publish watches
 `src/core/Akka/`. The Hosting steps of the `AotCanary` job in `build-system/pr-validation.yaml`
 check the scope and document how to reproduce the check locally.

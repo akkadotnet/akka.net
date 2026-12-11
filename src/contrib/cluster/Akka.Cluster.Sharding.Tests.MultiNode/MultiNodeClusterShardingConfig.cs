@@ -5,7 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-using System;
+#nullable enable
 using Akka.Cluster.TestKit;
 using Akka.Configuration;
 using Akka.Remote.TestKit;
@@ -84,7 +84,8 @@ namespace Akka.Cluster.Sharding.Tests
                     .WithFallback(Tools.Singleton.ClusterSingleton.DefaultConfig())
                     .WithFallback(MultiNodeClusterSpec.ClusterConfig());
 
-            CommonConfig = (ConfigurationFactory.ParseString(additionalConfig).WithFallback(persistenceConfig).WithFallback(Common));
+            CommonConfig = ConfigurationFactory.ParseString(additionalConfig)
+                .WithFallback(persistenceConfig).WithFallback(Common);
         }
 
         public StateStoreMode Mode { get; }

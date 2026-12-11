@@ -5,13 +5,16 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Akka.Actor;
+using Akka.Cluster.Sharding.Serialization;
 using Akka.Event;
 using Akka.Persistence;
+using Akka.Serialization.V2;
 
 namespace Akka.Cluster.Sharding.Internal
 {
@@ -25,7 +28,8 @@ namespace Akka.Cluster.Sharding.Internal
             return Actor.Props.Create(() => new EventSourcedRememberEntitiesCoordinatorStore(typeName, settings));
         }
 
-        public sealed class State : IClusterShardingSerializable, IEquatable<State>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.EventSourcedRememberShardsState)]
+        public sealed class State : IClusterShardingSerializable, IEquatable<State>, IShardingWireMessage
         {
             public State(IImmutableSet<ShardId> shards, bool writtenMigrationMarker = false)
             {
@@ -33,18 +37,20 @@ namespace Akka.Cluster.Sharding.Internal
                 WrittenMigrationMarker = writtenMigrationMarker;
             }
 
-            public IImmutableSet<string> Shards { get; }
-            public bool WrittenMigrationMarker { get; }
+            [AkkaField(1)]
+            internal IImmutableSet<string> Shards { get; }
+            [AkkaField(2)]
+            internal bool WrittenMigrationMarker { get; }
 
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as State);
             }
 
-            public bool Equals(State other)
+            public bool Equals(State? other)
             {
                 if (ReferenceEquals(other, null)) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -72,7 +78,8 @@ namespace Akka.Cluster.Sharding.Internal
             #endregion
         }
 
-        public sealed class MigrationMarker : IClusterShardingSerializable
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.EventSourcedRememberShardsMigrationMarkerManifest, AllowEmpty = true)]
+        public sealed class MigrationMarker : IClusterShardingSerializable, IShardingWireMessage
         {
             public static readonly MigrationMarker Instance = new();
 

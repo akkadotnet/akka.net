@@ -190,7 +190,9 @@ public sealed class EnvelopeDepthGuardSpec : AkkaSpec
         reader.ReadMapHeader(); reader.ReadInt32(); reader.ReadInt32(); reader.ReadInt32(); reader.ReadString();
         reader.ReadInt32().Should().Be(4);
         reader.ReadMapHeader(); reader.ReadInt32(); reader.ReadString(); reader.ReadInt32();
-        reader.ReadMapHeader(); reader.ReadInt32(); reader.ReadInt32(); reader.ReadInt32(); reader.ReadString();
+        reader.ReadMapHeader().Should().Be(2);
+        reader.ReadInt32().Should().Be(1);
+        reader.ReadInt32(); // serializer id
         reader.ReadInt32().Should().Be(3);
         reader.NextMessagePackType.Should().Be(MessagePackType.Binary);
     }

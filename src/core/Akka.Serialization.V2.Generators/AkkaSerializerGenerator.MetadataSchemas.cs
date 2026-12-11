@@ -252,6 +252,9 @@ public sealed partial class AkkaSerializerGenerator
     private static void CollectForeignReferences(
         MessageInfo message, HashSet<TypeKey> destination, Dictionary<TypeKey, FormatterInfo>? serializerFormatters = null)
     {
+        foreach (var unionCase in message.FSharpCases)
+            CollectForeignReferences(unionCase, destination, serializerFormatters);
+
         foreach (var field in message.Fields)
         {
             if (FindFormatter(field.Mapping, message.Formatters, serializerFormatters) != null)
@@ -279,6 +282,9 @@ public sealed partial class AkkaSerializerGenerator
         TypeMapping mapping, ImmutableArray<FormatterInfo> messageFormatters, HashSet<TypeKey> destination,
         Dictionary<TypeKey, FormatterInfo>? serializerFormatters)
     {
+        if (mapping.EmbeddedSchema is { } embedded)
+            CollectForeignReferences(embedded, destination, serializerFormatters);
+
         if (mapping.Kind == FieldKind.Object && mapping.ForeignAssemblyName.Length > 0 && !mapping.IsGenericConstruction && mapping.Key.TypeArguments.IsEmpty)
             destination.Add(mapping.Key);
 

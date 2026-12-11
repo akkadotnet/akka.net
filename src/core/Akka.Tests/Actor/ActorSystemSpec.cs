@@ -78,7 +78,7 @@ namespace Akka.Tests.Actor
             var expected = "log-config-on-start : on";
             await eventFilter.Info(contains: expected).ExpectOneAsync(() => { system.Start(); return Task.CompletedTask; });
 
-            await system.Terminate();
+            await ShutdownAsync(system, verifySystemShutdown: true);
         }
 
         [Fact]
@@ -96,7 +96,7 @@ namespace Akka.Tests.Actor
             // Notice here we forcedly start actor system again to monitor how it processes
             await eventFilter.Info().ExpectAsync(0, () => { system.Start(); return Task.CompletedTask; });
 
-            await system.Terminate();
+            await ShutdownAsync(system, verifySystemShutdown: true);
         }
 
         [Fact]
