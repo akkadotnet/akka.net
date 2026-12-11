@@ -12,7 +12,7 @@ namespace Akka.Reminders.Sql;
 /// <summary>
 /// Compatibility wrapper for SQL storage providers.
 /// </summary>
-public sealed class SqlReminderStorage : IConditionalReminderMutationStorage, IReminderRetryPolicyStorage
+public sealed class SqlReminderStorage : IConditionalReminderMutationStorage, IReminderRetryPolicyStorage, IReminderKeyLimitStorage
 {
     private readonly IReminderStorage _storage;
 
@@ -28,6 +28,9 @@ public sealed class SqlReminderStorage : IConditionalReminderMutationStorage, IR
             _ => throw new ArgumentException($"Unsupported provider: {settings.ProviderName}", nameof(settings))
         };
     }
+
+    string? IReminderKeyLimitStorage.ValidateKey(ReminderEntity entity, ReminderKey key)
+        => (_storage as IReminderKeyLimitStorage)?.ValidateKey(entity, key);
 
     public Task<ReminderProtocol.ReminderScheduled> ScheduleReminderAsync(
         ScheduledReminder reminder,

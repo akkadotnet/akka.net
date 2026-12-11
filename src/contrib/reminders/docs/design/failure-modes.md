@@ -224,6 +224,12 @@ Delivery-state writes now happen **before** user messages are sent.
 - A deadline that passed during downtime uses the same fixed delay, measured from when the scheduler handles the timeout.
 - Late acks remain safe because they are matched by `DueTimeUtc`.
 
+### Oversized reminder keys
+
+SQL Server and PostgreSQL reject oversized keys before scheduling a write. The caller receives `Error`
+with the measured sizes and the provider's limit. The scheduler skips storage recovery and leaves the
+write circuit breaker alone.
+
 ### Storage read failure and automatic recovery
 
 The normal recovery path catches a storage failure and schedules another processing or recovery tick.

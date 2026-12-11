@@ -6,7 +6,7 @@ namespace Akka.Reminders.Tests;
 /// Wraps an <see cref="IReminderStorage"/> and allows selectively failing write operations
 /// to test circuit breaker and failure recovery behavior.
 /// </summary>
-internal sealed class FailableReminderStorage : IConditionalReminderMutationStorage
+internal sealed class FailableReminderStorage : IConditionalReminderMutationStorage, IReminderKeyLimitStorage
 {
     private readonly IReminderStorage _inner;
     private readonly TaskCompletionSource _firstCommitMutationFailure = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -15,6 +15,11 @@ internal sealed class FailableReminderStorage : IConditionalReminderMutationStor
     private int _occurrenceStatusReads;
 
     public int CommitMutationAttempts => Volatile.Read(ref _commitMutationAttempts);
+
+    public IReminderKeyLimitStorage? KeyLimitStorage { get; init; }
+
+    public string? ValidateKey(ReminderEntity entity, ReminderKey key)
+        => (KeyLimitStorage ?? _inner as IReminderKeyLimitStorage)?.ValidateKey(entity, key);
 
     public Task FirstCommitMutationFailure => _firstCommitMutationFailure.Task;
 

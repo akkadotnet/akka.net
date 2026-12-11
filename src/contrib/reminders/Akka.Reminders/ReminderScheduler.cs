@@ -672,6 +672,14 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                     }
                     try
                     {
+                        if (Storage is IReminderKeyLimitStorage keyLimitStorage &&
+                            keyLimitStorage.ValidateKey(reminder.Entity, reminder.Key) is { } validationError)
+                        {
+                            replyTo.Tell(new ReminderProtocol.ReminderScheduled(scheduleSingle,
+                                ReminderScheduleResponseCode.Error, validationError), ActorRefs.NoSender);
+                            return;
+                        }
+
                         // validate that the ShardRegion exists
                         var shardRegion = ShardRegionResolver.TryResolve(reminder.Entity);
                         if (shardRegion is null)

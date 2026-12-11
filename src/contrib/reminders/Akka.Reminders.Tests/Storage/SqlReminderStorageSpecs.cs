@@ -19,6 +19,26 @@ public class SqlServerReminderStorageSpecs : ReminderStorageSpecBase
 
     private string? _connectionString;
 
+    [Fact(DisplayName = "Should_RoundTripAndCancel_When_SqlServerPrimaryKeyIs900Bytes")]
+    public async Task Should_RoundTripAndCancel_When_SqlServerPrimaryKeyIs900Bytes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var entity = CreateTestEntity(new string('r', 255), new string('e', 189));
+        var reminder = CreateTestReminder(entity, CreateTestKey("\U0001F642"));
+
+        Assert.Equal(ReminderScheduleResponseCode.Success, (await Storage!.ScheduleReminderAsync(reminder, ct)).ResponseCode);
+        var stored = Assert.Single(await Storage.GetRemindersForEntityAsync(entity, ct: ct));
+        Assert.Equal(reminder.Entity, stored.Entity);
+        Assert.Equal(reminder.Key, stored.Key);
+        Assert.Equal(reminder.DueTimeUtc, stored.DueTimeUtc);
+        Assert.Equal(reminder.Message, stored.Message);
+
+        var cancelled = await Storage.CancelReminderAsync(entity, reminder.Key, ct);
+        Assert.Equal(ReminderCancelResponseCode.Success, cancelled.ResponseCode);
+        Assert.Equal(reminder.Key, Assert.Single(cancelled.Keys));
+        Assert.Empty(await Storage.GetRemindersForEntityAsync(entity, ct: ct));
+    }
+
     protected override async Task<bool> CorruptPayloadAsync(ScheduledReminder reminder)
     {
         await using var connection = new Microsoft.Data.SqlClient.SqlConnection(_connectionString);
@@ -66,6 +86,17 @@ public class PostgreSqlReminderStorageSpecs : ReminderStorageSpecBase
     private ActorSystem? _system;
 
     private string? _connectionString;
+
+    [Fact(DisplayName = "Should_RoundTrip_When_PostgreSqlKeyHas255Characters")]
+    public async Task Should_RoundTrip_When_PostgreSqlKeyHas255Characters()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var key = CreateTestKey(string.Concat(Enumerable.Repeat("\U0001F642", 255)));
+        var reminder = CreateTestReminder(key: key);
+
+        Assert.Equal(ReminderScheduleResponseCode.Success, (await Storage!.ScheduleReminderAsync(reminder, ct)).ResponseCode);
+        Assert.Equal(key, Assert.Single(await Storage.GetRemindersForEntityAsync(reminder.Entity, ct: ct)).Key);
+    }
 
     protected override async Task<bool> CorruptPayloadAsync(ScheduledReminder reminder)
     {

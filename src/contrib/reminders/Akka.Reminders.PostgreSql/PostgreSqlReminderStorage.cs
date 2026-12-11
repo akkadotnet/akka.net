@@ -11,7 +11,7 @@ namespace Akka.Reminders.PostgreSql;
 /// <summary>
 /// PostgreSQL implementation of <see cref="IReminderStorage"/>.
 /// </summary>
-public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStorage, IReminderRetryPolicyStorage
+public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStorage, IReminderRetryPolicyStorage, IReminderKeyLimitStorage
 {
     private readonly PostgreSqlReminderStorageSettings _settings;
     private readonly ISqlDialect _dialect;
@@ -29,6 +29,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
 
     private const int MaxUpsertedRemindersPerStatement = 120;
     private const int MaxRemindersPerStatusUpdate = 300;
+    private const int MaxKeyColumnLength = 255;
 
     public PostgreSqlReminderStorage(PostgreSqlReminderStorageSettings settings, ActorSystem system)
     {
@@ -38,6 +39,38 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         _serialization = system.Serialization;
         _log = Logging.GetLogger(system, GetType());
         _dialect = PostgreSqlDialect.Instance;
+    }
+
+    string? IReminderKeyLimitStorage.ValidateKey(ReminderEntity entity, ReminderKey key) => ValidateKey(entity, key);
+
+    private static string? ValidateKey(ReminderEntity entity, ReminderKey key)
+    {
+        var regionLength = CountCharacters(entity.ShardRegionName);
+        var entityIdLength = CountCharacters(entity.EntityId);
+        var keyLength = CountCharacters(key.Name);
+        if (regionLength > MaxKeyColumnLength || entityIdLength > MaxKeyColumnLength || keyLength > MaxKeyColumnLength)
+            return $"PostgreSQL reminder key columns are limited to {MaxKeyColumnLength} characters each. " +
+                   $"Lengths: ShardRegionName={regionLength}, EntityId={entityIdLength}, ReminderKey={keyLength}.";
+
+        return null;
+    }
+
+    private static int CountCharacters(string? value)
+    {
+        if (value is null)
+            return 0;
+
+        var count = value.Length;
+        for (var i = 0; i < value.Length - 1; i++)
+        {
+            if (char.IsSurrogatePair(value, i))
+            {
+                count--;
+                i++;
+            }
+        }
+
+        return count;
     }
 
     private static DateTimeOffset TruncateToMicroseconds(DateTimeOffset dto)
@@ -50,6 +83,9 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         ScheduledReminder reminder,
         CancellationToken cancellationToken = default)
     {
+        if (ValidateKey(reminder.Entity, reminder.Key) is { } validationError)
+            return new ReminderProtocol.ReminderScheduled(reminder.ToScheduleReminder(), ReminderScheduleResponseCode.Error, validationError);
+
         await EnsureInitializedAsync(cancellationToken);
         if (!_hasRetryPolicyColumn && reminder.RetryPolicy != ReminderRetryPolicy.UseConfiguredAttemptLimit)
             return new ReminderProtocol.ReminderScheduled(reminder.ToScheduleReminder(),
