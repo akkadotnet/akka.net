@@ -85,6 +85,17 @@ internal sealed class FailableReminderStorage : IConditionalReminderMutationStor
     /// </summary>
     public bool FailScheduleWrites { get; set; }
 
+    /// <summary>
+    /// When set, list reads wait for this task before reading. The scheduler's mailbox stays
+    /// suspended meanwhile, so a test can queue messages behind the read in a known order.
+    /// <see cref="ListReadStarted"/> completes once a read is waiting.
+    /// </summary>
+    public Task? ListReadGate { get; set; }
+
+    private readonly TaskCompletionSource _listReadStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public Task ListReadStarted => _listReadStarted.Task;
+
     public FailableReminderStorage(IReminderStorage inner)
     {
         _inner = inner;
@@ -206,9 +217,15 @@ internal sealed class FailableReminderStorage : IConditionalReminderMutationStor
         return _inner.GetRemindersOverviewAsync(now, ct);
     }
 
-    public Task<IReadOnlyList<ScheduledReminder>> GetRemindersForEntityAsync(ReminderEntity entity, int take = 10, int skip = 0, CancellationToken ct = default)
+    public async Task<IReadOnlyList<ScheduledReminder>> GetRemindersForEntityAsync(ReminderEntity entity, int take = 10, int skip = 0, CancellationToken ct = default)
     {
-        return _inner.GetRemindersForEntityAsync(entity, take, skip, ct);
+        if (ListReadGate is { } gate)
+        {
+            _listReadStarted.TrySetResult();
+            await gate;
+        }
+
+        return await _inner.GetRemindersForEntityAsync(entity, take, skip, ct);
     }
 
     public Task<bool> MarkRemindersAsAwaitingAckAsync(IEnumerable<AwaitingAckReminder> reminders, CancellationToken ct = default)

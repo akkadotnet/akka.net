@@ -257,6 +257,20 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
         }
     }
 
+    /// <summary>
+    /// Sent by the cluster singleton manager, in place of a <see cref="PoisonPill"/>, when the scheduler
+    /// must stop for a handover or shutdown. The scheduler writes the acknowledgements it has buffered,
+    /// then stops.
+    /// </summary>
+    internal sealed class StopScheduler : INoSerializationVerificationNeeded
+    {
+        public static readonly StopScheduler Instance = new();
+
+        private StopScheduler()
+        {
+        }
+    }
+
     private sealed class FlushBufferedAcks : INoSerializationVerificationNeeded
     {
         public static readonly FlushBufferedAcks Instance = new();
@@ -524,7 +538,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     /// buffered senders — the occurrence stays AwaitingAck and will be retried
     /// after the ack timeout fires.
     /// </summary>
-    private async Task FlushBufferedAcksAsync()
+    private async Task FlushBufferedAcksAsync(bool refreshAckTimeoutSchedule = true)
     {
         var shouldRefreshAckTimeoutSchedule = false;
 
@@ -588,7 +602,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             }
         }
 
-        if (shouldRefreshAckTimeoutSchedule)
+        if (refreshAckTimeoutSchedule && shouldRefreshAckTimeoutSchedule)
             await RefreshAckTimeoutScheduleFromStorageAsync();
     }
 
@@ -630,6 +644,11 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                 // TODO: fail after we've tried to load the reminder overview too many times
                 _log.Info("Retrying storage initialization...");
                 _ = LoadReminderOverview();
+                break;
+            case StopScheduler:
+                // Nothing is buffered before initialization finishes; acks are still stashed.
+                // Stop now: waiting for a storage load that may keep failing would block the handover.
+                Context.Stop(Self);
                 break;
             default:
                 // Stash messages that arrive during initialization so they can be processed once ready
@@ -958,7 +977,29 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                 if (_bufferedAcknowledgements.Count == 0)
                     break;
 
-                RunTask(FlushBufferedAcksAsync);
+                RunTask(() => FlushBufferedAcksAsync());
+                break;
+            }
+            // Messages that arrive after this one, including acks, are dropped when the scheduler
+            // stops. Their occurrences stay AwaitingAck, and the next scheduler retries them.
+            case StopScheduler:
+            {
+                RunTask(async () =>
+                {
+                    try
+                    {
+                        // No timer refresh: this actor is about to stop
+                        await FlushBufferedAcksAsync(refreshAckTimeoutSchedule: false);
+                    }
+                    catch (Exception ex)
+                    {
+                        _log.Error(ex, "Failed to write buffered acknowledgements before stopping");
+                    }
+                    finally
+                    {
+                        Context.Stop(Self);
+                    }
+                });
                 break;
             }
             // Fired by a deadline-driven one-shot timer (not periodic). Scans storage
