@@ -75,7 +75,7 @@ TLS does not change Streams back-pressure or half-close behavior. Accepted conne
 
 Artery TLS uses the same Akka.Streams TCP transport as the other Streams TCP APIs. Add one `ArteryTlsSetup` containing an immutable `ArteryTlsSettings` profile to the actor-system setup. When that setup is present, Artery uses TLS for inbound connections and every outbound channel, including control, ordinary, and large-message traffic. Without it, Artery continues to use plaintext TCP. A failed TLS handshake closes that connection; Artery does not retry it as plaintext.
 
-TLS profiles and peer-validation callbacks are configured in code; there is no Artery TLS HOCON schema. Existing HOCON remains available for Artery addresses and other transport settings.
+Configure Artery TLS through Akka.Hosting options or an `ArteryTlsSetup`. Use code for custom peer-validation callbacks. HOCON still configures Artery addresses and other transport settings.
 
 For mutual TLS, each node presents a certificate that has both client and server authentication usage. The inbound client policy and outbound server policy can be the same or distinct. Each node validates the identity of the certificate presented by its peer, while the policies decide which certificates are trusted. Artery derives the outgoing TLS target host from the remote endpoint for SNI and name validation; the policy must include `TlsCertificateValidation.ValidateHostname()` when DNS identity validation is required. The local Artery bind hostname does not override that remote identity.
 
@@ -85,13 +85,40 @@ This direct setup example adds TLS alongside the application's existing Artery c
 
 Artery can also use server-only TLS when clients should authenticate the server while the listener accepts connections without client certificates. Configure every participating node with a server certificate and an outbound server policy that trusts its peers. `ServerOnly` affects the inbound client-certificate requirement; it does not turn off validation of the remote server certificate on outgoing connections.
 
-`WithArteryRemoting` provides the same profile through Akka.Hosting. It enables Artery and allows explicit bind host and port overrides. Omitted host and port values remain under the application's existing configuration. The extension preserves an already selected Cluster, Remote, or custom actor-ref provider; a local or unspecified provider is changed to Remote so that remoting is active. Setting `Tls` adds or replaces the typed Artery TLS setup. Leaving it null preserves an `ArteryTlsSetup` supplied directly to the builder.
+`WithArteryRemoting` provides the same profile through Akka.Hosting. It enables Artery and allows explicit bind host and port overrides. Omitted host and port values remain under the application's existing configuration. The extension preserves an already selected Cluster, Remote, or custom actor-ref provider. It switches a local or unspecified provider to Remote. Setting `Tls` or `TlsOptions` adds or replaces the typed Artery TLS setup. If you omit both, Artery uses plaintext unless you supply an `ArteryTlsSetup` directly.
 
 [!code-csharp[ArteryTlsHosting](../../../src/core/Akka.Docs.Tests/Networking/ArteryTlsExamples.cs?name=arteryTlsHosting)]
 
+To configure TLS in `appsettings.json`, add `TlsOptions` to the section you bind to `ArteryRemoteOptions`.
+
+```json
+{
+  "Akka": {
+    "Artery": {
+      "TlsOptions": {
+        "Mode": "Mutual",
+        "Certificate": { "Folder": "/etc/akka/certs" },
+        "PinnedThumbprints": ["A1B2C3..."]
+      }
+    }
+  }
+}
+```
+
+```csharp
+var artery = configuration.GetSection("Akka:Artery").Get<ArteryRemoteOptions>() ?? new ArteryRemoteOptions();
+builder.WithArteryRemoting(artery);
+```
+
+Replace the example pin with the peer certificate's thumbprint. `Mode` defaults to `Mutual`. In `ServerOnly` mode, pins validate remote servers on outgoing connections and inbound clients are anonymous. When you set `Tls` in code, `WithArteryRemoting` ignores all of `TlsOptions`, including its pins.
+
+Omitting `PinnedThumbprints` or using `[]` accepts any peer certificate with a valid chain to an operating-system trusted root, without checking the hostname or subject, as in classic remoting's default. To restrict trust to specific nodes, use pins or set `Tls` in code with `TlsCertificateValidation.ValidateSubject()` or `TlsCertificateValidation.ValidateHostname()` checks.
+
+Layered configuration providers merge lists by index, so a shorter `PinnedThumbprints` override keeps the extra entries from the base file, and `[]` leaves them in place. When rotating pins, replace the whole list in the base file or remove its old entries before applying the override.
+
 Artery TLS policies authenticate transport peers; they do not authorize cluster membership or actor access. Configure trust and application-level authorization for those separate decisions. Keep the profile's certificate and private key alive until the actor system and its remoting transport have stopped, then dispose the caller-owned certificate.
 
-To renew a certificate without a restart, build the profile from a `TlsCertificateSource` instead of a certificate, with `ArteryTlsSettings.Mutual(source, peerPolicy)` or `ArteryTlsSettings.ServerOnly(source, outboundServerPolicy)`. Each new connection asks the source for the current certificate. See [Rotating TLS Certificates](certificate-rotation.md#artery).
+To support certificate rotation in a code-built profile, pass a `TlsCertificateSource` to `ArteryTlsSettings.Mutual(source, peerPolicy)` or `ArteryTlsSettings.ServerOnly(source, outboundServerPolicy)`. Each new connection asks the source for the current certificate. See [Rotating TLS Certificates](certificate-rotation.md#artery).
 
 ## Migrate From DotNetty TLS
 

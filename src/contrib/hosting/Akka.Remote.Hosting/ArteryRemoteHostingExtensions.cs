@@ -9,10 +9,12 @@
 using System;
 using System.Linq;
 using System.Net;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.Hosting;
+using Akka.IO;
 using Akka.Remote.Artery;
 
 namespace Akka.Remote.Hosting
@@ -48,6 +50,7 @@ namespace Akka.Remote.Hosting
             ArgumentNullException.ThrowIfNull(builder);
             ArgumentNullException.ThrowIfNull(options);
             Validate(options);
+            var tls = options.Tls ?? (options.TlsOptions is { } tlsOptions ? BuildTlsSettings(tlsOptions) : null);
 
             var existingConfig = builder.Configuration.GetOrElse(Config.Empty);
             var hocon = new StringBuilder("akka.remote.artery.enabled = on\n");
@@ -78,10 +81,10 @@ namespace Akka.Remote.Hosting
 
             builder.AddHocon(ConfigurationFactory.ParseString(hocon.ToString()), HoconAddMode.Prepend);
 
-            if (options.Tls is not null)
+            if (tls is not null)
             {
                 builder.Setups.RemoveWhere(setup => setup is ArteryTlsSetup);
-                builder.AddSetup(new ArteryTlsSetup(options.Tls));
+                builder.AddSetup(new ArteryTlsSetup(tls));
             }
 
             builder.RegisterRemotingConfiguration(nameof(WithArteryRemoting));
@@ -145,6 +148,42 @@ namespace Akka.Remote.Hosting
                 throw new ArgumentOutOfRangeException(nameof(options.OutboundMessageQueueSize), "The outbound queue size must be greater than zero.");
             if (options.HandshakeTimeout is { } timeout && timeout <= TimeSpan.Zero)
                 throw new ArgumentOutOfRangeException(nameof(options.HandshakeTimeout), "The handshake timeout must be greater than zero.");
+        }
+
+        private static ArteryTlsSettings BuildTlsSettings(ArteryTlsOptions options)
+        {
+            var certificate = options.Certificate;
+            ArgumentNullException.ThrowIfNull(certificate);
+            if ((certificate.Folder is null) == (certificate.CommonName is null))
+                throw new ArgumentException("Specify exactly one of Folder or CommonName.", nameof(options.Certificate));
+
+            TlsCertificateSource source;
+            if (certificate.CommonName is { } commonName)
+            {
+                if (certificate.Password is not null)
+                    throw new ArgumentException("Password can only be set with Folder.", nameof(certificate.Password));
+
+                source = TlsCertificateSource.FromStore(commonName, certificate.StoreName ?? "My",
+                    certificate.StoreLocation ?? StoreLocation.CurrentUser);
+            }
+            else
+            {
+                if (certificate.StoreName is not null || certificate.StoreLocation is not null)
+                    throw new ArgumentException("StoreName and StoreLocation can only be set with CommonName.", nameof(options.Certificate));
+
+                source = TlsCertificateSource.FromFolder(certificate.Folder!, certificate.Password);
+            }
+
+            var policy = options.PinnedThumbprints is { Count: > 0 } thumbprints
+                ? TlsPeerPolicy.PinnedCertificates(thumbprints.ToArray())
+                : TlsPeerPolicy.SystemTrust();
+
+            return options.Mode switch
+            {
+                null or ArteryTlsMode.Mutual => ArteryTlsSettings.Mutual(source, policy),
+                ArteryTlsMode.ServerOnly => ArteryTlsSettings.ServerOnly(source, policy),
+                _ => throw new ArgumentOutOfRangeException(nameof(options.Mode), options.Mode, "Unknown Artery TLS mode.")
+            };
         }
 
         private static void ValidateHostname(string hostname, string label, string parameterName)

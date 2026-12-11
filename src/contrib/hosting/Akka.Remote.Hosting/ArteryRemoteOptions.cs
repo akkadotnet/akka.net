@@ -32,6 +32,13 @@ namespace Akka.Remote.Hosting
         /// </remarks>
         public Akka.Remote.Artery.ArteryTlsSettings? Tls { get; set; }
 
+        /// <summary>Configuration-bindable TLS options.</summary>
+        /// <remarks>
+        /// <see cref="Tls"/> takes precedence. If both are omitted, a directly supplied
+        /// <see cref="Akka.Remote.Artery.ArteryTlsSetup"/> is preserved; otherwise Artery uses plaintext.
+        /// </remarks>
+        public ArteryTlsOptions? TlsOptions { get; set; }
+
         /// <summary>The local hostname or IP address (<c>artery.bind.hostname</c>), for example <c>0.0.0.0</c>.
         /// An empty string uses the canonical hostname. Null leaves the configured value in place.</summary>
         public string? BindHostName { get; set; }

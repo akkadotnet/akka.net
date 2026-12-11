@@ -8,9 +8,11 @@
 
 using System;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
@@ -71,7 +73,8 @@ namespace Akka.Remote.Hosting.Tests
         [Fact(DisplayName = "Should_BindArteryOptions_When_LoadingJsonConfiguration")]
         public void Should_BindArteryOptions_When_LoadingJsonConfiguration()
         {
-            using var stream = new MemoryStream(Encoding.UTF8.GetBytes("""
+            using var certificate = CreateCertificate();
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes($$"""
                 {
                   "Akka": {
                     "Artery": {
@@ -83,7 +86,12 @@ namespace Akka.Remote.Hosting.Tests
                       "MaximumLargeFrameSize": 4194304,
                       "LargeMessageDestinations": ["/user/large/*", "/user/bulk/**"],
                       "OutboundMessageQueueSize": 4096,
-                      "HandshakeTimeout": "00:00:30.5"
+                      "HandshakeTimeout": "00:00:30.5",
+                      "TlsOptions": {
+                        "Mode": "Mutual",
+                        "Certificate": { "Folder": "/etc/akka/certs", "Password": "pw" },
+                        "PinnedThumbprints": ["{{certificate.Thumbprint}}"]
+                      }
                     }
                   }
                 }
@@ -93,7 +101,102 @@ namespace Akka.Remote.Hosting.Tests
 
             var expected = new ArteryRemoteOptions();
             ConfigureOptions(expected);
+            expected.TlsOptions = new ArteryTlsOptions
+            {
+                Mode = ArteryTlsMode.Mutual,
+                Certificate = new ArteryCertificateOptions { Folder = "/etc/akka/certs", Password = "pw" },
+                PinnedThumbprints = [certificate.Thumbprint]
+            };
             options.Should().BeEquivalentTo(expected);
+
+            var builder = CreateBuilder();
+            var directSetup = new ArteryTlsSetup(ArteryTlsSettings.ServerOnly(certificate, AcceptAllPolicy()));
+            builder.AddSetup(directSetup);
+            builder.WithArteryRemoting(options!);
+
+            Assert.NotSame(directSetup, Assert.Single(builder.Setups.OfType<ArteryTlsSetup>()));
+        }
+
+        [Theory(DisplayName = "Should_RegisterTlsSetup_When_BindingStoreBackedServerOnlyTlsWithoutPins")]
+        [InlineData("""{ "Mode": "ServerOnly", "Certificate": { "CommonName": "akka-node" } }""",
+            null, null)]
+        [InlineData("""
+            {
+              "Mode": "ServerOnly",
+              "Certificate": { "CommonName": "akka-node", "StoreName": "CustomStore", "StoreLocation": "LocalMachine" },
+              "PinnedThumbprints": []
+            }
+            """,
+            "CustomStore", StoreLocation.LocalMachine)]
+        public void Should_RegisterTlsSetup_When_BindingStoreBackedServerOnlyTlsWithoutPins(
+            string tlsJson, string? storeName, StoreLocation? storeLocation)
+        {
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes($$"""
+                { "TlsOptions": {{tlsJson}} }
+                """));
+            var options = new ConfigurationBuilder().AddJsonStream(stream).Build().Get<ArteryRemoteOptions>();
+            Assert.NotNull(options?.TlsOptions);
+            Assert.Equal(ArteryTlsMode.ServerOnly, options.TlsOptions.Mode);
+            Assert.Equal("akka-node", options.TlsOptions.Certificate.CommonName);
+            Assert.Equal(storeName, options.TlsOptions.Certificate.StoreName);
+            Assert.Equal(storeLocation, options.TlsOptions.Certificate.StoreLocation);
+
+            var builder = CreateBuilder().WithArteryRemoting(options);
+            Assert.Single(builder.Setups.OfType<ArteryTlsSetup>());
+        }
+
+        [Fact(DisplayName = "Should_UseCodeSuppliedTls_When_TlsOptionsAreAlsoSet")]
+        public void Should_UseCodeSuppliedTls_When_TlsOptionsAreAlsoSet()
+        {
+            using var certificate = CreateCertificate();
+            var codeProfile = ArteryTlsSettings.ServerOnly(certificate, AcceptAllPolicy());
+            var builder = CreateBuilder().WithArteryRemoting(new ArteryRemoteOptions
+            {
+                Tls = codeProfile,
+                TlsOptions = new ArteryTlsOptions() // Invalid on its own because the source is missing.
+            });
+
+            Assert.Same(codeProfile, Assert.Single(builder.Setups.OfType<ArteryTlsSetup>()).Settings);
+        }
+
+        [Theory(DisplayName = "Should_RejectInvalidCertificateOptions_When_ConfiguringArteryTls")]
+        [InlineData(null, null, null, null, null)]
+        [InlineData("certs", "akka-node", null, null, null)]
+        [InlineData("certs", null, "My", null, null)]
+        [InlineData("certs", null, null, StoreLocation.CurrentUser, null)]
+        [InlineData(null, "akka-node", null, null, "pw")]
+        [InlineData(" ", null, null, null, null)]
+        [InlineData(null, " ", null, null, null)]
+        public void Should_RejectInvalidCertificateOptions_When_ConfiguringArteryTls(
+            string? folder, string? commonName, string? storeName, StoreLocation? storeLocation, string? password)
+        {
+            var options = new ArteryRemoteOptions
+            {
+                TlsOptions = new ArteryTlsOptions
+                {
+                    Certificate = new ArteryCertificateOptions
+                    {
+                        Folder = folder,
+                        CommonName = commonName,
+                        StoreName = storeName,
+                        StoreLocation = storeLocation,
+                        Password = password
+                    }
+                }
+            };
+
+            Assert.ThrowsAny<ArgumentException>(() => CreateBuilder().WithArteryRemoting(options));
+        }
+
+        [Fact(DisplayName = "Should_RejectBlankThumbprints_When_ConfiguringArteryTls")]
+        public void Should_RejectBlankThumbprints_When_ConfiguringArteryTls()
+        {
+            Assert.ThrowsAny<ArgumentException>(() => CreateBuilder().WithArteryRemoting(options =>
+                options.TlsOptions = new ArteryTlsOptions
+                {
+                    Certificate = new ArteryCertificateOptions { Folder = "certs" },
+                    PinnedThumbprints = ["A1B2C3", " \t"]
+                }));
         }
 
         [Theory(DisplayName = "Should_RejectBothRemotingCalls_When_CreatingTheActorSystem")]
@@ -285,26 +388,9 @@ namespace Akka.Remote.Hosting.Tests
             // The certificate is self-signed, so the policy accepts exactly this one.
             var policy = TlsPeerPolicy.CustomTrust((peer, _, _, _, _) => peer?.Thumbprint == thumbprint);
 
-            IHost CreateHost(string name, Action<AkkaConfigurationBuilder>? more = null) =>
-                new HostBuilder().ConfigureServices(services =>
-                {
-                    services.AddAkka(name, (builder, _) =>
-                    {
-                        builder.WithArteryRemoting(options =>
-                        {
-                            options.HostName = "127.0.0.1";
-                            options.Port = 0;
-                            options.BindHostName = "0.0.0.0";
-                            options.BindPort = 0;
-                            options.Tls = ArteryTlsSettings.Mutual(source, policy);
-                        });
-                        more?.Invoke(builder);
-                    });
-                }).Build();
-
-            using var server = CreateHost("artery-tls-server", b => b.WithActors((system, _, _) =>
-                system.ActorOf(Props.Create(() => new EchoActor()), "echo")));
-            using var client = CreateHost("artery-tls-client");
+            void ConfigureTls(ArteryRemoteOptions options) => options.Tls = ArteryTlsSettings.Mutual(source, policy);
+            using var server = CreateTlsHost("artery-tls-server", ConfigureTls, withEcho: true);
+            using var client = CreateTlsHost("artery-tls-client", ConfigureTls);
 
             await server.StartAsync();
             await client.StartAsync();
@@ -325,6 +411,104 @@ namespace Akka.Remote.Hosting.Tests
             await client.StopAsync();
         }
 
+        [Theory(DisplayName = "Should_ExchangeMessageOnlyWithPinnedClient_When_UsingJsonFolderTlsOptions")]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task Should_ExchangeMessageOnlyWithPinnedClient_When_UsingJsonFolderTlsOptions(bool clientIsPinned)
+        {
+            using var serverCertificate = TlsTestCertificates.Create("artery-tls-folder-server", -60, 60, true,
+                TlsTestCertificates.ServerAuth, TlsTestCertificates.ClientAuth);
+            using var clientCertificate = TlsTestCertificates.Create("artery-tls-folder-client", -60, 60, true,
+                TlsTestCertificates.ServerAuth, TlsTestCertificates.ClientAuth);
+            var folder = Directory.CreateTempSubdirectory("akka-artery-tls-");
+            var cancellationToken = TestContext.Current.CancellationToken;
+            const string password = "pw";
+
+            async Task<IHost> CreateFolderHostAsync(string name, X509Certificate2 certificate, string peerPin,
+                bool withEcho = false)
+            {
+                var certificateFolder = Directory.CreateDirectory(Path.Combine(folder.FullName, name));
+                await File.WriteAllBytesAsync(Path.Combine(certificateFolder.FullName, "node.pfx"),
+                    certificate.Export(X509ContentType.Pfx, password), cancellationToken);
+
+                using var stream = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    TlsOptions = new
+                    {
+                        Certificate = new { Folder = certificateFolder.FullName, Password = password },
+                        PinnedThumbprints = new[] { peerPin }
+                    }
+                }));
+                var configuration = new ConfigurationBuilder().AddJsonStream(stream).Build();
+                return CreateTlsHost(name, options => configuration.Bind(options), withEcho);
+            }
+
+            try
+            {
+                var serverPin = clientIsPinned ? clientCertificate.Thumbprint : serverCertificate.Thumbprint;
+                using var server = await CreateFolderHostAsync("artery-tls-folder-server", serverCertificate, serverPin,
+                    withEcho: true);
+                using var client = await CreateFolderHostAsync("artery-tls-folder-client", clientCertificate,
+                    serverCertificate.Thumbprint);
+                await server.StartAsync(cancellationToken);
+                await client.StartAsync(cancellationToken);
+
+                var serverSystem = (ExtendedActorSystem)server.Services.GetRequiredService<ActorSystem>();
+                var clientSystem = client.Services.GetRequiredService<ActorSystem>();
+                var echo = clientSystem.ActorSelection($"{serverSystem.Provider.DefaultAddress}/user/echo");
+                if (clientIsPinned)
+                {
+                    var reply = await echo.Ask<string>("ping", TimeSpan.FromSeconds(20), cancellationToken);
+                    Assert.Equal("echo:ping", reply);
+                }
+                else
+                {
+                    await Assert.ThrowsAsync<AskTimeoutException>(() =>
+                        echo.Ask<string>("ping", TimeSpan.FromSeconds(5), cancellationToken));
+                }
+
+                await client.StopAsync(cancellationToken);
+                await server.StopAsync(cancellationToken);
+            }
+            finally
+            {
+                folder.Delete(recursive: true);
+            }
+        }
+
+        [Fact(DisplayName = "Should_RequireClientAuthenticationUsage_When_JsonTlsOptionsOmitMode")]
+        public async Task Should_RequireClientAuthenticationUsage_When_JsonTlsOptionsOmitMode()
+        {
+            using var certificate = TlsTestCertificates.Create("artery-server-only", -60, 60, true,
+                TlsTestCertificates.ServerAuth);
+            var folder = Directory.CreateTempSubdirectory("akka-artery-tls-mode-");
+            var cancellationToken = TestContext.Current.CancellationToken;
+            try
+            {
+                await File.WriteAllBytesAsync(Path.Combine(folder.FullName, "node.pfx"),
+                    certificate.Export(X509ContentType.Pfx), cancellationToken);
+                using var stream = new MemoryStream(Encoding.UTF8.GetBytes($$"""
+                    { "TlsOptions": { "Certificate": { "Folder": {{JsonSerializer.Serialize(folder.FullName)}} } } }
+                    """));
+                var configuration = new ConfigurationBuilder().AddJsonStream(stream).Build();
+
+                using var serverOnly = CreateTlsHost("artery-server-only", options =>
+                {
+                    configuration.Bind(options);
+                    options.TlsOptions!.Mode = ArteryTlsMode.ServerOnly;
+                });
+                await serverOnly.StartAsync(cancellationToken);
+                await serverOnly.StopAsync(cancellationToken);
+
+                using var defaultMode = CreateTlsHost("artery-default-tls-mode", options => configuration.Bind(options));
+                await Assert.ThrowsAsync<ConfigurationException>(() => defaultMode.StartAsync(cancellationToken));
+            }
+            finally
+            {
+                folder.Delete(recursive: true);
+            }
+        }
+
         private sealed class EchoActor : ReceiveActor
         {
             public EchoActor()
@@ -335,6 +519,24 @@ namespace Akka.Remote.Hosting.Tests
 
         private static AkkaConfigurationBuilder CreateBuilder() =>
             new(new ServiceCollection(), "ArteryHostingTest");
+
+        private static IHost CreateTlsHost(string name, Action<ArteryRemoteOptions> configure, bool withEcho = false) =>
+            new HostBuilder().ConfigureServices(services => services.AddAkka(name, (builder, _) =>
+            {
+                builder.WithArteryRemoting(options =>
+                {
+                    options.HostName = "127.0.0.1";
+                    options.Port = 0;
+                    options.BindHostName = "0.0.0.0";
+                    options.BindPort = 0;
+                    configure(options);
+                });
+                if (withEcho)
+                {
+                    builder.WithActors((system, _, _) =>
+                        system.ActorOf(Props.Create(() => new EchoActor()), "echo"));
+                }
+            })).Build();
 
         private static void ConfigureOptions(ArteryRemoteOptions options)
         {
