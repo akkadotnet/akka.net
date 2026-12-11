@@ -102,11 +102,6 @@ namespace Akka.Actor
         private long _startTime;
         private long _tick;
         private readonly int _mask;
-#if NET6_0_OR_GREATER
-        private readonly TaskCompletionSource _workerInitialized = new();
-#else
-        private readonly CountdownEvent _workerInitialized = new(1);
-#endif
         private readonly ConcurrentQueue<SchedulerRegistration> _registrations = new();
         private readonly Bucket[] _wheel;
 
@@ -146,57 +141,44 @@ namespace Akka.Actor
         private readonly HashSet<SchedulerRegistration> _unprocessedRegistrations = new();
         private readonly HashSet<SchedulerRegistration> _rescheduleRegistrations = new();
         
+        private readonly object _startStopLock = new();
 #if NET6_0_OR_GREATER
         private PeriodicTimer? _timer;
         private readonly CancellationTokenSource _cts = new();
+#endif
 
         private void Start()
         {
-            // only read the worker state once so it can't be a moving target for else-branch
-            var workerStateRead = _workerState;
-            if (workerStateRead == WORKER_STATE_STARTED)
-            {
-                // do nothing
-            }
-            else if (workerStateRead == WORKER_STATE_INIT)
-            {
-                if (Interlocked.CompareExchange(ref _workerState, WORKER_STATE_STARTED, WORKER_STATE_INIT) == WORKER_STATE_INIT)
-                {
-                    _timer ??= new PeriodicTimer(_timerDuration);
-                    Task.Run(() => RunAsync(_cts.Token).ConfigureAwait(false)); // start the clock
-                }
-            }
-            else if (workerStateRead == WORKER_STATE_SHUTDOWN)
-            {
-                throw new SchedulerException("cannot enqueue after timer shutdown");
-            }
-            else
-            {
-                throw new InvalidOperationException($"Worker in invalid state: {workerStateRead}");
-            }
+            if (_workerState == WORKER_STATE_STARTED)
+                return;
 
-            if(_startTime == 0)
-                _workerInitialized.Task.Wait();
+            lock (_startStopLock)
+            {
+                if (_workerState == WORKER_STATE_STARTED)
+                    return;
+                if (_workerState == WORKER_STATE_SHUTDOWN)
+                    throw new SchedulerException("cannot enqueue after timer shutdown");
+
+#if NET6_0_OR_GREATER
+                var timer = new PeriodicTimer(_timerDuration);
+                _timer = timer;
+                _startTime = Util.MonotonicClock.GetTicksHighRes();
+                var token = _cts.Token;
+                Task.Run(() => RunAsync(timer, token));
+#else
+                _startTime = HighResMonotonicClock.Ticks;
+                new Thread(Run) { IsBackground = true }.Start();
+#endif
+                _workerState = WORKER_STATE_STARTED;
+            }
         }
 
-        private async Task RunAsync(CancellationToken token)
+#if NET6_0_OR_GREATER
+        private async Task RunAsync(PeriodicTimer timer, CancellationToken token)
         {
-            if (_timer is null)
-                throw new Exception("Scheduler has not been initialized");
-            
-            // Initialize the clock
-            _startTime = Util.MonotonicClock.GetTicksHighRes();
-            if (_startTime == 0)
-            {
-                // 0 means it's an uninitialized value, so bump to 1 to indicate it's started
-                _startTime = 1;
-            }
-
-            _workerInitialized.SetResult();
-
             try
             {
-                while (await _timer.WaitForNextTickAsync(token))
+                while (await timer.WaitForNextTickAsync(token))
                 {
                     var deadline = Util.MonotonicClock.GetTicksHighRes() - _startTime;
                     var clockDrift = deadline - _tickDuration * _tick;
@@ -218,9 +200,13 @@ namespace Akka.Actor
                     }
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
                 // ignore
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "HashedWheelTimerScheduler loop terminated unexpectedly.");
             }
 
             // empty all of the buckets
@@ -249,51 +235,11 @@ namespace Akka.Actor
             _rescheduleRegistrations.Clear();
         }
 #else
-        private Thread? _worker;
-
-        private void Start()
-        {
-            if (_workerState == WORKER_STATE_STARTED) { } // do nothing
-            else if (_workerState == WORKER_STATE_INIT)
-            {
-                _worker ??= new Thread(Run) { IsBackground = true };
-                if (Interlocked.CompareExchange(ref _workerState, WORKER_STATE_STARTED, WORKER_STATE_INIT) ==
-                    WORKER_STATE_INIT)
-                {
-                    _worker.Start();
-                }
-            }
-            else if (_workerState is WORKER_STATE_SHUTDOWN)
-            {
-                throw new SchedulerException("cannot enqueue after timer shutdown");
-            }
-            else
-            {
-                throw new InvalidOperationException($"Worker in invalid state: {_workerState}");
-            }
-            
-            while (_startTime == 0)
-            {
-                _workerInitialized.Wait();
-            }
-        }
-        
-        
         /// <summary>
         /// Scheduler thread entry method
         /// </summary>
         private void Run()
         {
-            // Initialize the clock
-            _startTime = HighResMonotonicClock.Ticks;
-            if (_startTime == 0)
-            {
-                // 0 means it's an uninitialized value, so bump to 1 to indicate it's started
-                _startTime = 1;
-            }
-
-            _workerInitialized.Signal();
-
             do
             {
                 var deadline = WaitForNextTick();
@@ -308,7 +254,7 @@ namespace Akka.Actor
                     bucket.ClearReschedule(_rescheduleRegistrations);
                     ProcessReschedule();
                 }
-            } while (_workerState == WORKER_STATE_STARTED);
+            } while (_workerState != WORKER_STATE_SHUTDOWN);
 
             // empty all of the buckets
             foreach (var bucket in _wheel)
@@ -461,17 +407,20 @@ namespace Akka.Actor
 
         private Task<IEnumerable<SchedulerRegistration>> Stop()
         {
-            if (Interlocked.CompareExchange(ref _workerState, WORKER_STATE_SHUTDOWN, WORKER_STATE_STARTED) ==
-                WORKER_STATE_STARTED)
+            lock (_startStopLock)
             {
+                var previousState = _workerState;
+                _workerState = WORKER_STATE_SHUTDOWN;
+                if (previousState != WORKER_STATE_STARTED)
+                    return Completed;
+
 #if NET6_0_OR_GREATER
                 _cts.Cancel();
 #endif
-                // Let remaining work that is already being processed finished. The termination task will complete afterwards
-                return _stopped.Task;
             }
 
-            return Completed;
+            // Let remaining work that is already being processed finished. The termination task will complete afterwards
+            return _stopped.Task;
         }
 
         public void Dispose()
