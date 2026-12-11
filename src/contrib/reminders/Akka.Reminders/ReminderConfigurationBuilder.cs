@@ -79,16 +79,28 @@ public sealed class ReminderConfigurationBuilder
     }
 
     /// <summary>
-    /// Configures the reminder scheduler settings using an action.
+    /// Invokes an action with the current reminder scheduler settings.
     /// </summary>
-    /// <param name="configure">Action to configure the settings.</param>
+    /// <param name="configure">Action to invoke with the settings.</param>
     /// <returns>This builder for method chaining.</returns>
+    [Obsolete("ReminderSettings is immutable; use WithSettings(Func<ReminderSettings, ReminderSettings>) instead.")]
     public ReminderConfigurationBuilder WithSettings(Action<ReminderSettings> configure)
     {
-        var settings = new ReminderSettings();
-        configure(settings);
-        _settings = settings;
+        configure(_settings);
         return this;
+    }
+
+    /// <summary>
+    /// Replaces the reminder scheduler settings with the result of transforming the current settings.
+    /// </summary>
+    /// <param name="configure">A function that receives the current settings and returns the settings to use.</param>
+    /// <returns>This builder for method chaining.</returns>
+    public ReminderConfigurationBuilder WithSettings(Func<ReminderSettings, ReminderSettings> configure)
+    {
+        if (configure is null)
+            throw new ArgumentNullException(nameof(configure));
+
+        return WithSettings(configure(_settings));
     }
 
     /// <summary>
