@@ -828,7 +828,7 @@ namespace Akka.Cluster.Sharding
                 // log some insight to how buffers are filled up every 10% of the buffer capacity
                 var total = totalBufferSize + 1;
                 var bufferSize = _settings.TuningParameters.BufferSize;
-                if (total % (bufferSize / 10) == 0)
+                if (total % Math.Max(1, bufferSize / 10) == 0)
                 {
                     const string logMsg = "{0}: ShardRegion is using [{1} %] of its buffer capacity.";
                     if (total > bufferSize / 2)
@@ -1280,7 +1280,8 @@ namespace Akka.Cluster.Sharding
 
                 foreach (var (Message, Ref) in buffer)
                 {
-                    if (WrappedMessage.Unwrap(Message) is RestartShard && !receiver.Equals(Self))
+                    var message = Message is RestartShard ? Message : _bufferMessageAdapter.UnApply(Message, Context);
+                    if (WrappedMessage.Unwrap(message) is RestartShard && !receiver.Equals(Self))
                     {
                         _log.Debug(
                             "{0}: Dropping buffered message {1}, these are only processed by a local ShardRegion.",
@@ -1289,7 +1290,7 @@ namespace Akka.Cluster.Sharding
                     }
                     else
                     {
-                        receiver.Tell(Message, Ref);
+                        receiver.Tell(message, Ref);
                     }
                 }
 

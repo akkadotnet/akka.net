@@ -260,4 +260,46 @@ public class ShardingBufferAdapterSpec: AkkaSpec
         _counterA.Current.Should().Be(counterAValue);
         _counterB.Current.Should().Be(counterBValue);
     }
+
+#nullable enable
+    private sealed record BufferedMessage(object Payload);
+
+    private sealed class WrappingAdapter(IActorRef applied) : IShardingBufferMessageAdapter
+    {
+        public object Apply(object message, IActorContext context)
+        {
+            applied.Tell(message, context.Self);
+            return new BufferedMessage(message);
+        }
+
+        public object UnApply(object message, IActorContext context) => ((BufferedMessage)message).Payload;
+    }
+
+    [Fact(DisplayName = "Should_DeliverTheOriginalMessage_When_TheRegionBuffersItThroughAnAdapter")]
+    public async Task Should_DeliverTheOriginalMessage_When_TheRegionBuffersItThroughAnAdapter()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var sharding = ClusterSharding.Get(Sys);
+        var previousAdapter = sharding.BufferMessageAdapter;
+        var applied = CreateTestProbe();
+        sharding.SetShardingBufferMessageAdapter(new WrappingAdapter(applied.Ref));
+        try
+        {
+            var region = await sharding.StartAsync("wrapping-adapter", Props.Create<EntityActor>(),
+                ClusterShardingSettings.Create(Sys), new MessageExtractor()).WaitAsync(cancellationToken);
+
+            // Queue the raw restart before the adapted payload for the same shard.
+            region.Tell(new ShardRegion.RestartShard("1"), TestActor);
+            region.Tell(1, TestActor);
+            await applied.ExpectMsgAsync(1, TimeSpan.FromSeconds(10), cancellationToken: cancellationToken);
+
+            var cluster = Cluster.Get(Sys);
+            await cluster.JoinAsync(cluster.SelfAddress, cancellationToken);
+            await ExpectMsgAsync(1, TimeSpan.FromSeconds(10), cancellationToken: cancellationToken);
+        }
+        finally
+        {
+            sharding.SetShardingBufferMessageAdapter(previousAdapter);
+        }
+    }
 }
