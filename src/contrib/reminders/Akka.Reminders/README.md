@@ -133,6 +133,9 @@ builder.Services.AddAkka("MySystem", (configBuilder, provider) =>
 });
 ```
 
+The nodes that host the scheduler (`reminder-host` above) must reach every shard region they deliver to.
+Either host the region on those nodes or start a proxy for it there with `WithShardRegionProxy`.
+
 ### Using Reminders in Actors
 
 ```csharp
@@ -734,7 +737,7 @@ retain their required members.
 
 **ReminderScheduleResponseCode:**
 - `Success`: Reminder scheduled successfully
-- `ShardRegionNotFound`: Target shard region doesn't exist
+- `ShardRegionNotFound`: The scheduler's node neither hosts the target shard region nor has a proxy for it
 - `Error`: Unexpected error occurred
 
 **ReminderCancelResponseCode:**
