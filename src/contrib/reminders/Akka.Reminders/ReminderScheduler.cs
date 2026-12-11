@@ -178,6 +178,16 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     /// </summary>
     private DateTimeOffset? _nextAckTimeoutAt;
 
+    /// <summary>
+    /// Set when a completed ack-timeout scan left rows behind that had timed out before it started.
+    /// Storage skips a timed-out row whose payload it cannot read, so such a row keeps its old ack
+    /// deadline. A deadline at or before this time belongs to those rows, and the next check for it
+    /// waits until <see cref="_skippedAckTimeoutRetryAt"/> instead of running at once, which would
+    /// repeat in a tight loop.
+    /// </summary>
+    private DateTimeOffset? _skippedAckTimeoutsBefore;
+    private DateTimeOffset _skippedAckTimeoutRetryAt;
+
     // Storage uncertainty needs a fetch even when the cached overview is empty. Keep this
     // separate from ack deadlines: acknowledging the last delivered row cannot cancel recovery.
     private DateTimeOffset? _storageRecoveryAt;
@@ -346,6 +356,9 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     /// </summary>
     private void ScheduleAckTimeoutCheck(DateTimeOffset ackDeadlineUtc)
     {
+        if (_skippedAckTimeoutsBefore is { } skippedBefore && ackDeadlineUtc <= skippedBefore)
+            ackDeadlineUtc = _skippedAckTimeoutRetryAt;
+
         // Already have an earlier or equal deadline scheduled — no need to reschedule.
         if (_nextAckTimeoutAt.HasValue && _nextAckTimeoutAt.Value <= ackDeadlineUtc)
             return;
@@ -370,10 +383,28 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             ScheduleAckTimeoutCheck(nextDeadline);
     }
 
-    private async Task RefreshAckTimeoutScheduleFromStorageAsync()
+    /// <param name="scanStartedAt">
+    /// Set after a timeout scan that completed without errors. A row still awaiting an ack whose
+    /// deadline is at or before this time was seen by the scan and skipped, so its next check is delayed.
+    /// </param>
+    private async Task RefreshAckTimeoutScheduleFromStorageAsync(DateTimeOffset? scanStartedAt = null)
     {
         using var cts = new CancellationTokenSource(Settings.StorageTimeout);
         var nextAckDeadline = await Storage.GetNextAwaitingAckDeadlineAsync(cts.Token);
+
+        if (scanStartedAt.HasValue)
+        {
+            if (nextAckDeadline <= scanStartedAt)
+            {
+                _skippedAckTimeoutsBefore = scanStartedAt;
+                _skippedAckTimeoutRetryAt = TimeProvider.Now.Add(Settings.StorageTimeout * 2);
+                _log.Debug("Unreadable timed-out reminder occurrence(s) remain; checking again at {0}", _skippedAckTimeoutRetryAt);
+            }
+            else
+            {
+                _skippedAckTimeoutsBefore = null;
+            }
+        }
 
         if (nextAckDeadline.HasValue)
             ScheduleAckTimeoutCheck(nextAckDeadline.Value);
@@ -1320,6 +1351,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
 
     private async Task ProcessAckTimeouts()
     {
+        var scanStartedAt = TimeProvider.Now;
         var totalRetried = 0;
         var totalFailed = 0;
         var totalExpired = 0;
@@ -1331,8 +1363,9 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             try
             {
                 using var readCts = new CancellationTokenSource(Settings.StorageTimeout);
+                // Every page uses the scan start, so a row due at or before it is one this scan saw
                 timedOut = await Storage.GetTimedOutAckRemindersAsync(
-                    TimeProvider.Now,
+                    scanStartedAt,
                     new ReminderBatchSize(Settings.MaxBatchSize),
                     readCts.Token);
             }
@@ -1425,7 +1458,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
         if (processingFailed)
             ScheduleAckTimeoutCheck(TimeProvider.Now.Add(Settings.StorageTimeout * 2));
         else
-            await RefreshAckTimeoutScheduleFromStorageAsync();
+            await RefreshAckTimeoutScheduleFromStorageAsync(scanStartedAt);
 
         // Mutations may have created Pending retries even when the commit reported failure.
         // An empty timeout pass needs no pending aggregate read.

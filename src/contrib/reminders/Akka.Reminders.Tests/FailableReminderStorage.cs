@@ -13,6 +13,7 @@ internal sealed class FailableReminderStorage : IConditionalReminderMutationStor
     private int _commitMutationAttempts;
     private int _fetches;
     private int _occurrenceStatusReads;
+    private int _timedOutAckReads;
 
     public int CommitMutationAttempts => Volatile.Read(ref _commitMutationAttempts);
 
@@ -21,6 +22,8 @@ internal sealed class FailableReminderStorage : IConditionalReminderMutationStor
     public int Fetches => Volatile.Read(ref _fetches);
 
     public int OccurrenceStatusReads => Volatile.Read(ref _occurrenceStatusReads);
+
+    public int TimedOutAckReads => Volatile.Read(ref _timedOutAckReads);
 
     /// <summary>
     /// Runs before each mutation commit is forwarded, e.g. to inspect it or to let time pass.
@@ -217,6 +220,7 @@ internal sealed class FailableReminderStorage : IConditionalReminderMutationStor
 
     public Task<IReadOnlyList<ScheduledReminder>> GetTimedOutAckRemindersAsync(DateTimeOffset now, ReminderBatchSize maxCount, CancellationToken ct = default)
     {
+        Interlocked.Increment(ref _timedOutAckReads);
         if (FailReads)
             throw new TimeoutException("Simulated database read timeout");
         return _inner.GetTimedOutAckRemindersAsync(now, maxCount, ct);

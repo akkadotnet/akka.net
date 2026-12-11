@@ -270,6 +270,13 @@ row during the fetch, so it cannot block other reminders:
   left `Pending`, so fixing the type mapping recovers it. The fetch pages past skipped rows, and the
   overview it returns leaves them out, so they cannot cause a loop of immediate re-fetches.
 
+The ack-timeout scan reads the payload too, to build the retry. It skips a timed-out row it cannot
+read, logs an error, and leaves it `AwaitingAck`, so fixing the type mapping recovers it. It never
+marks such a row `Failed`. The scan pages past skipped rows, so the other timed-out deliveries are
+still retried. While a skipped row is overdue, the scan runs every `StorageTimeout * 2` and logs it
+again. The expiry step ends the row at its delivery deadline if it has one (`MaxDeliveryWindow`);
+without one, the row stays until its payload can be read or it is cancelled.
+
 ### Late ack for superseded recurring occurrence
 
 - The old occurrence is already expired or no longer AwaitingAck.
