@@ -14,7 +14,6 @@ using Akka.Actor;
 using Akka.Annotations;
 using Akka.Cluster.Tools.PublishSubscribe.Serialization;
 using Akka.Event;
-using Akka.Remote;
 using Akka.Routing;
 using Akka.Serialization.V2;
 
@@ -356,14 +355,6 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// </summary>
     internal sealed record NewBucketKeysAdded(IReadOnlyList<string> Topics): IDeadLetterSuppression;
     
-    /// <summary>
-    /// Container for buffered <see cref="Publish"/> or <see cref="Send"/> messages
-    /// </summary>
-    /// <param name="Message">The original message being buffered</param>
-    /// <param name="Deadline">The deadline where this buffered message should be timed out</param>
-    /// <param name="Sender">The original sender of the message</param>
-    internal readonly record struct BufferedMessage(IWrappedMessage Message, Deadline Deadline, IActorRef Sender);
-
     internal sealed class PruneBufferTick: IDeadLetterSuppression
     {
         public static PruneBufferTick Instance { get; } = new();
@@ -446,6 +437,15 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
             Subscriber = subscriber;
         }
     }
+
+#nullable enable
+    internal sealed class LastSubscriberRemoved
+    {
+        public static LastSubscriberRemoved Instance { get; } = new();
+
+        private LastSubscriberRemoved() { }
+    }
+#nullable restore
 
     /// <summary>
     /// Wraps a publication so a group actor routes it to one of its subscribers.
