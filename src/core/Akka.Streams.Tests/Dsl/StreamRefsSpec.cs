@@ -541,56 +541,28 @@ namespace Akka.Streams.Tests
                 "Source property should be idempotent and return the same instance");
         }
 
-        [Fact]
-        public async Task SourceRef_multiple_materializations_cause_timeout_issue_7895()
+        [Fact(DisplayName = "Should keep serving the first consumer when a SourceRef is materialized twice")]
+        public async Task Should_KeepServingFirstConsumer_When_SourceRefIsMaterializedTwice()
         {
-            // Reproduction test for issue #7895: https://github.com/akkadotnet/akka.net/issues/7895
-            // This test demonstrates the race condition from multiple .Source property accesses
-            // Multiple .Source property accesses create racing SourceRefStageImpl instances
+            var sourceRef = await Source.From(Enumerable.Range(1, 8))
+                .RunWith(StreamRefs.SourceRef<int>(), Materializer);
+            var first = sourceRef.Source
+                .WithAttributes(StreamRefAttributes.CreateBufferCapacity(2))
+                .RunWith(this.SinkProbe<int>(), Materializer);
 
-            // Create a SourceRef with short timeout
-            var sourceRef = await Source.From(Enumerable.Range(1, 100))
-                .ToMaterialized(StreamRefs.SourceRef<int>(), Keep.Right)
-                .WithAttributes(StreamRefAttributes.CreateSubscriptionTimeout(TimeSpan.FromSeconds(3)))
-                .Run(Materializer);
+            await first.RequestAsync(1);
+            await first.ExpectNextAsync(1, TimeSpan.FromSeconds(3));
 
-            // Access .Source twice - creates TWO SourceRefStageImpl instances
-            var source1 = sourceRef.Source;
-            var source2 = sourceRef.Source;
+            // The second consumer asks for more than the first consumer can buffer.
+            var second = sourceRef.Source
+                .WithAttributes(StreamRefAttributes.CreateBufferCapacity(32))
+                .RunWith(Sink.Ignore<int>(), Materializer);
+            await FluentActions.Awaiting(() => second.WaitAsync(TimeSpan.FromSeconds(3)))
+                .Should().ThrowAsync<RemoteStreamRefActorTerminatedException>();
 
-            // Materialize both - they race for the same SinkRef handshake
-            var task1 = source1.RunWith(Sink.Seq<int>(), Materializer);
-            var task2 = source2.RunWith(Sink.Seq<int>(), Materializer);
-
-            // Wait for both with timeout protection
-            var allTasks = Task.WhenAll(
-                task1.ContinueWith(t => t),
-                task2.ContinueWith(t => t)
-            );
-
-            try
-            {
-                await allTasks;
-            }
-            catch
-            {
-                // Expected: at least one should fail
-            }
-
-            // Check results - at least one should have failed/timed out
-            var results = new[] { task1, task2 };
-            var completedCount = results.Count(t => t.Status == TaskStatus.RanToCompletion);
-            var faultedCount = results.Count(t => t.Status == TaskStatus.Faulted);
-
-            // Due to race condition: sometimes both fail, sometimes one succeeds
-            (completedCount + faultedCount).Should().Be(2, "Both tasks should have completed or faulted");
-
-            // At least one should have issues due to duplicate stage instances
-            if (faultedCount > 0)
-            {
-                var failedTask = results.First(t => t.Status == TaskStatus.Faulted);
-                failedTask.Exception.InnerException.Should().BeOfType<RemoteStreamRefActorTerminatedException>();
-            }
+            await first.RequestAsync(7);
+            await first.ExpectNextNAsync(Enumerable.Range(2, 7), TimeSpan.FromSeconds(3));
+            await first.ExpectCompleteAsync();
         }
 
         // The tests below use a TestProbe as the SourceRef's partner, so they can observe the demand the

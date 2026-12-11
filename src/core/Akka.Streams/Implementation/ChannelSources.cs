@@ -71,49 +71,49 @@ namespace Akka.Streams.Implementation
 
         private void OnValueRead(bool dataAvailable)
         {
-            if (dataAvailable && _reader.TryRead(out var element))
+            if (!dataAvailable)
             {
-                Push(_outlet, element);
+                OnReaderComplete(null);
+                return;
             }
-            else
-            {
-                // Use atomic compare-exchange to ensure only one completion path runs
-                // This prevents race with OnReaderComplete when both fire simultaneously
-                if (Interlocked.CompareExchange(ref _completing, 1, 0) != 0)
-                    return; // Already completing from another path
 
-                CompleteStage();
-            }
+            if (_reader.TryRead(out var element))
+                Push(_outlet, element);
+            else
+                WaitForData();
         }
 
         public override void OnPull()
         {
             if (_reader.TryRead(out var element))
-            {
                 Push(_outlet, element);
-            }
             else
-            {
-                var continuation = _reader.WaitToReadAsync();
-                if (continuation.IsCompletedSuccessfully)
-                {
-                    var dataAvailable = continuation.GetAwaiter().GetResult();
-                    if (dataAvailable && _reader.TryRead(out element))
-                    {
-                        Push(_outlet, element);
-                    }
-                    else
-                    {
-                        // Use atomic compare-exchange to ensure only one completion path runs
-                        if (Interlocked.CompareExchange(ref _completing, 1, 0) != 0)
-                            return; // Already completing from another path
+                WaitForData();
+        }
 
-                        CompleteStage();
-                    }
+        private void WaitForData()
+        {
+            var wait = _reader.WaitToReadAsync();
+            if (wait.IsCompletedSuccessfully)
+            {
+                if (!wait.GetAwaiter().GetResult())
+                {
+                    OnReaderComplete(null);
+                    return;
                 }
-                else
-                    continuation.AsTask().ContinueWith(_onReadReady);
+
+                if (_reader.TryRead(out var element))
+                {
+                    Push(_outlet, element);
+                    return;
+                }
+
+                // Another reader took the available element. Retry through the stage callback
+                // so contention cannot spin on this stage's interpreter thread.
+                wait = _reader.WaitToReadAsync();
             }
+
+            _ = wait.AsTask().ContinueWith(_onReadReady, TaskScheduler.Default);
         }
 
         private void ContinueAsyncRead(Task<bool> t)
