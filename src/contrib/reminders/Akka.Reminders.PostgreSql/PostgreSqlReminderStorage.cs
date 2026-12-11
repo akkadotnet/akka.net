@@ -522,18 +522,55 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
     public async Task<IReadOnlyList<ScheduledReminder>> GetTimedOutAckRemindersAsync(DateTimeOffset now, ReminderBatchSize maxCount, CancellationToken cancellationToken = default)
     {
         await EnsureInitializedAsync(cancellationToken);
+
         var reminders = new List<ScheduledReminder>();
         await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
         await connection.OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = _dialect.GetTimedOutAckRemindersSql(_settings.SchemaName, _settings.TableName, maxCount.Value, _hasRetryPolicyColumn);
-        command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
-        _dialect.AddParameter(command, "@Now", TruncateToMicroseconds(now));
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+
+        var skipped = 0;
+        UnreadablePayloadException? firstSkipped = null;
+        var seen = new HashSet<(ReminderEntity, ReminderKey, DateTimeOffset)>();
+
+        // A row whose payload cannot be read is skipped and stays AwaitingAck, so fixing the type mapping
+        // recovers it, and ExpireRemindersAsync still ends it at its delivery deadline. One such row must
+        // not stop every other timed-out delivery from being retried, so the page is widened past skipped
+        // rows until it holds maxCount readable rows or no more rows have timed out.
+        for (var limit = maxCount.Value; ; limit = (int)Math.Min(int.MaxValue, Math.Max(limit * 2L, (long)maxCount.Value + skipped)))
         {
-            reminders.Add(ReadReminderFromReader(reader));
+            var skippedBefore = skipped;
+            var rows = 0;
+            await using var command = connection.CreateCommand();
+            command.CommandText = _dialect.GetTimedOutAckRemindersSql(_settings.SchemaName, _settings.TableName, limit, _hasRetryPolicyColumn);
+            command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
+            _dialect.AddParameter(command, "@Now", TruncateToMicroseconds(now));
+
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                rows++;
+                if (!seen.Add(ReadKeyFromReader(reader)))
+                    continue;
+
+                try
+                {
+                    reminders.Add(ReadReminderFromReader(reader));
+                    if (reminders.Count >= maxCount.Value)
+                        break;
+                }
+                catch (UnreadablePayloadException ex)
+                {
+                    skipped++;
+                    firstSkipped ??= ex;
+                }
+            }
+
+            if (reminders.Count >= maxCount.Value || skipped == skippedBefore || rows < limit)
+                break;
         }
+
+        if (firstSkipped is not null)
+            _log.Error(firstSkipped, "Skipped [{0}] timed-out reminder occurrence(s) whose payload could not be deserialized; they stay AwaitingAck. First: [{1}] / [{2}] due at [{3}]",
+                skipped, firstSkipped.Entity, firstSkipped.Key, firstSkipped.DueTimeUtc);
 
         return reminders;
     }

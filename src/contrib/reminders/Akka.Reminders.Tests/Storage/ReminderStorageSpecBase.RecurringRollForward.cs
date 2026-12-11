@@ -119,6 +119,37 @@ public abstract partial class ReminderStorageSpecBase
         Assert.Equal(TimeSpan.FromSeconds(30), batch.NextOverview.TimeUntilNext);
     }
 
+    [Fact(DisplayName = "GetTimedOutAckRemindersAsync should skip timed-out occurrences it cannot read and page past them")]
+    public async Task GetTimedOutAckRemindersAsync_Should_SkipUnreadableOccurrences_And_PagePastThem()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var now = WholeSecondNow();
+        var entity = CreateTestEntity("ack-poison", "e1");
+        var poison1 = new ScheduledReminder(entity, new ReminderKey("poison-1"), now.AddSeconds(-30), "payload");
+        var poison2 = new ScheduledReminder(entity, new ReminderKey("poison-2"), now.AddSeconds(-30), "payload",
+            DeliveryDeadlineUtc: now.AddMinutes(5), OccurrenceDueTimeUtc: now.AddSeconds(-30));
+        var healthy = new ScheduledReminder(entity, new ReminderKey("healthy"), now.AddSeconds(-30), "healthy");
+        foreach (var reminder in new[] { poison1, poison2, healthy })
+            await Storage!.ScheduleReminderAsync(reminder, ct);
+
+        // The two unreadable rows time out first, so they fill a page of two
+        Assert.True(await Storage!.MarkRemindersAsAwaitingAckAsync([
+            new AwaitingAckReminder(entity, poison1.Key, poison1.DueTimeUtc, now.AddSeconds(-30), now.AddSeconds(-20)),
+            new AwaitingAckReminder(entity, poison2.Key, poison2.DueTimeUtc, now.AddSeconds(-30), now.AddSeconds(-19)),
+            new AwaitingAckReminder(entity, healthy.Key, healthy.DueTimeUtc, now.AddSeconds(-30), now.AddSeconds(-10))
+        ], ct));
+        if (!await CorruptPayloadAsync(poison1) || !await CorruptPayloadAsync(poison2))
+            return;
+
+        var timedOut = await Storage.GetTimedOutAckRemindersAsync(now, new ReminderBatchSize(2), ct);
+
+        Assert.Equal(healthy.Key, Assert.Single(timedOut).Key);
+
+        // Nothing is written: the skipped rows stay AwaitingAck, so a fixed type mapping recovers them
+        Assert.Equal(ReminderCompletionStatus.AwaitingAck, await CompletionStatusAsync(poison1));
+        Assert.Equal(ReminderCompletionStatus.AwaitingAck, await CompletionStatusAsync(poison2));
+    }
+
     [Fact]
     public async Task GetRemindersForEntityAsync_Should_SkipLiveUnreadableOccurrence_And_ListTheRest()
     {
