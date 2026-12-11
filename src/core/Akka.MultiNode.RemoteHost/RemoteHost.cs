@@ -62,34 +62,37 @@ namespace Akka.MultiNode.RemoteHost
 
             // Keep the pipe readers independent of handler latency. One consumer preserves the
             // order of each stream and handles stdout and stderr in the order they were queued.
-            var output = new BlockingCollection<(DataReceivedEventHandler Handler, object Sender, DataReceivedEventArgs Args)>();
+            var output = new BlockingCollection<(Action<string?> Handler, string? Line)>();
             var outputClosed = false;
             var streamsClosed = new List<Task>(2);
+            var outputHandler = options.OutputDataReceived;
+            var errorHandler = options.ErrorDataReceived;
+            StreamReader? stdout = null;
+            StreamReader? stderr = null;
 
-            if (options.OutputDataReceived != null)
-            {
-                process.OutputDataReceived += ForwardUntilClosed(options.OutputDataReceived);
+            if (outputHandler != null)
                 options.StartInfo.RedirectStandardOutput = true;
-            }
-
-            if (options.ErrorDataReceived != null)
-            {
-                process.ErrorDataReceived += ForwardUntilClosed(options.ErrorDataReceived);
+            if (errorHandler != null)
                 options.StartInfo.RedirectStandardError = true;
-            }
 
             try
             {
                 process.Start();
-                if (options.OutputDataReceived != null)
-                    process.BeginOutputReadLine();
-                if (options.ErrorDataReceived != null)
-                    process.BeginErrorReadLine();
+                if (outputHandler != null)
+                {
+                    stdout = process.StandardOutput;
+                    StartReader(stdout, outputHandler, "Akka.MultiNode stdout reader");
+                }
+                if (errorHandler != null)
+                {
+                    stderr = process.StandardError;
+                    StartReader(stderr, errorHandler, "Akka.MultiNode stderr reader");
+                }
             }
             catch
             {
-                process.Dispose();
                 CloseOutput();
+                DisposeProcess();
                 output.Dispose();
                 throw;
             }
@@ -102,20 +105,42 @@ namespace Akka.MultiNode.RemoteHost
             process.EnableRaisingEvents = true;
             return (process, tcs.Task);
 
-            DataReceivedEventHandler ForwardUntilClosed(DataReceivedEventHandler handler)
+            void StartReader(StreamReader reader, Action<string?> handler, string name)
             {
                 var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 streamsClosed.Add(closed.Task);
-                return (sender, args) =>
+                var thread = new Thread(() =>
                 {
-                    lock (output)
+                    try
                     {
-                        if (!outputClosed)
-                            output.Add((handler, sender, args));
+                        while (reader.ReadLine() is { } line)
+                            Enqueue(handler, line);
                     }
-                    if (args.Data == null)
+                    catch (Exception)
+                    {
+                        // A failed read ends this stream just like EOF, including when cleanup closes the pipe.
+                        return;
+                    }
+                    finally
+                    {
+                        Enqueue(handler, null);
                         closed.TrySetResult();
+                    }
+                })
+                {
+                    IsBackground = true,
+                    Name = name
                 };
+                thread.Start();
+            }
+
+            void Enqueue(Action<string?> handler, string? line)
+            {
+                lock (output)
+                {
+                    if (!outputClosed)
+                        output.Add((handler, line));
+                }
             }
 
             void CloseOutput()
@@ -130,17 +155,26 @@ namespace Akka.MultiNode.RemoteHost
 
             void DrainOutput()
             {
-                foreach (var (handler, sender, args) in output.GetConsumingEnumerable())
+                foreach (var (handler, line) in output.GetConsumingEnumerable())
                 {
                     try
                     {
-                        handler(sender, args);
+                        handler(line);
                     }
                     catch (Exception ex)
                     {
                         Console.Error.WriteLine($"Failed to handle multi-node process output: {ex}");
                     }
                 }
+            }
+
+            void DisposeProcess()
+            {
+                // The caller owns streams accessed through StandardOutput and StandardError.
+                // Close the pipes directly since a reader can still be in ReadLine after the timeout.
+                stdout?.BaseStream.Dispose();
+                stderr?.BaseStream.Dispose();
+                process.Dispose();
             }
 
             async Task CompleteAfterOutputDrainedAsync()
@@ -158,7 +192,7 @@ namespace Akka.MultiNode.RemoteHost
                 finally
                 {
                     tcs.TrySetResult(true);
-                    process.Dispose();
+                    DisposeProcess();
                     output.Dispose();
                 }
             }
