@@ -200,6 +200,7 @@ SQL Server allows up to 255 UTF-16 code units per column and 446 in total across
 `ShardRegionName`, `EntityId`, and `ReminderKey`.
 The schedule call throws `ArgumentException` with the measured lengths before any write if a key exceeds these limits.
 SQL Server's table-creation warning about the declared maximum key size is expected.
+These limits match the table that `SqlServer-Create.sql` creates; the check does not read your table's actual column sizes.
 
 `using Akka.Reminders.SqlServer.Hosting;`
 `using Akka.Reminders.SqlServer.Configuration;`
@@ -268,6 +269,7 @@ For production environments, you may prefer to manually create the database sche
 as Unicode code points. The primary-key index also limits the three fields to 2,670 UTF-8 bytes
 combined, which fits three full-length fields of ASCII, most accented text, or common CJK characters.
 The schedule call throws `ArgumentException` with the measured lengths before any write if a key exceeds either limit.
+These limits match the table that `PostgreSql-Create.sql` creates; the check does not read your table's actual column sizes.
 
 `using Akka.Reminders.PostgreSql.Hosting;`
 `using Akka.Reminders.PostgreSql.Configuration;`
