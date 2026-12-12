@@ -387,7 +387,7 @@ namespace Akka.Remote.Artery
 
                 var seq = State.NextSeq++;
                 var envelope = new SystemMessageEnvelope(systemMessage, seq, _stage.Context.LocalAddress, elem.RecipientPath ?? string.Empty);
-                var wrapped = new OutboundEnvelope(envelope, null, null);
+                var wrapped = new OutboundSystemMessageEnvelope(envelope, State.CurrentIncarnation);
                 State.Buffer.Enqueue((seq, wrapped, DateTime.UtcNow));
                 _outQueue.Enqueue(wrapped);
             }
