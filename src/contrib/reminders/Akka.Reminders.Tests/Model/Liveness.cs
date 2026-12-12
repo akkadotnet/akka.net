@@ -75,6 +75,16 @@ public static class Liveness
                              !h.Nacks.Any(n => n.Reply == ReminderNackResponseCode.Error &&
                                                n.Asked + 1 == t.Seq && n.Seq == t.Seq + 1 && n.At == t.At));
 
+    private static int PossibleHiddenSends(History h, Reminder r, DateTimeOffset due, DateTimeOffset from, DateTimeOffset lastSent)
+    {
+        var lastSentSeq = h.Deliveries.LastOrDefault(d => d.Id == r.Id && d.Due == due && d.At == lastSent)?.Seq ?? long.MaxValue;
+        var entity = ReminderApp.EntityOf(r.Entity);
+        var key = ReminderApp.KeyOf(r.Key);
+        return h.Troubles.Count(t => t.At >= from && t.At <= lastSent && t.Seq < lastSentSeq &&
+            t is { Call: StorageCall.Commit, Kind: FaultKind.AppliedThenFail } &&
+            t.SendTargets.Any(a => a.Entity == entity && a.Key == key && a.DueTimeUtc == due));
+    }
+
     private static DateTimeOffset FirstPossibleAttempt(Reminder r, DateTimeOffset due, ModelSettings s) =>
         r.SavedAt > due - s.MaxSlippage ? r.SavedAt : due - s.MaxSlippage;
 
@@ -105,7 +115,7 @@ public static class Liveness
                 // A commit that landed but reported failure may have consumed an attempt before the last send.
                 // Bound the delay using both ends of the possible count because the first delay can exceed backoff.
                 var observedFailures = slot.Deliveries.Count - 1;
-                var hiddenAttempts = AmbiguousAttempts(h, r.Entity, attemptStart, lastSent);
+                var hiddenAttempts = PossibleHiddenSends(h, r, due, attemptStart, lastSent);
                 var observedDelay = s.TimeoutRetryDelay(observedFailures);
                 var possibleDelay = s.TimeoutRetryDelay(observedFailures + hiddenAttempts);
                 var noticed = AfterSlowCalls(h, r.Entity, model.FirstAwake(lastSent + s.AckTimeout));

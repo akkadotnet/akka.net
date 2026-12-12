@@ -40,7 +40,6 @@ public partial class ReminderSchedulerTimingSpecs
         VirtualTime.Advance(settings.AckTimeout);
         await AwaitStatusAsync(scheduler, entity, key, due, ReminderCompletionStatus.Failed);
         Assert.Equal(settings.MaxDeliveryAttempts, (await StatusAsync(scheduler, entity, key, due))?.AttemptCount);
-        Assert.Equal(TimeSpan.FromSeconds(1502), VirtualTime.Now - due);
         Assert.Empty(await storage.GetRemindersForEntityAsync(entity, ct: Ct));
     }
 

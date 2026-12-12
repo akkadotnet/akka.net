@@ -122,7 +122,7 @@ public sealed class FaultyRecordingStorage : IConditionalReminderMutationStorage
     /// failed call returns instead of throwing (a commit reports failure by returning false).
     /// </summary>
     private async Task<T> Run<T>(StorageCall call, Func<Task<T>> body, Func<T>? failResult = null,
-        IReadOnlyList<ReminderAcknowledgement>? ackTargets = null)
+        IReadOnlyList<ReminderAcknowledgement>? ackTargets = null, IReadOnlyList<AwaitingAckReminder>? sendTargets = null)
     {
         _signals.Touch();
         var fault = TakeFault(call);
@@ -138,7 +138,7 @@ public sealed class FaultyRecordingStorage : IConditionalReminderMutationStorage
             };
             if (f.Kind == FaultKind.Slow)
                 _journal.Stalled(f.Delay + _recovery);
-            _journal.Add(new Trouble(until, null, call, f.Kind) { AckTargets = ackTargets ?? [] });
+            _journal.Add(new Trouble(until, null, call, f.Kind) { AckTargets = ackTargets ?? [], SendTargets = sendTargets ?? [] });
 
             switch (f.Kind)
             {
@@ -199,7 +199,8 @@ public sealed class FaultyRecordingStorage : IConditionalReminderMutationStorage
         => throw new NotSupportedException("The scheduler does not call UpsertReminderOccurrencesAsync.");
 
     public Task<bool> CommitReminderMutationsAsync(ReminderMutationBatch mutationBatch, CancellationToken ct = default)
-        => Run(StorageCall.Commit, () => _inner.CommitReminderMutationsAsync(mutationBatch, ct), failResult: () => false);
+        => Run(StorageCall.Commit, () => _inner.CommitReminderMutationsAsync(mutationBatch, ct),
+            failResult: () => false, sendTargets: mutationBatch.AwaitingAckReminders);
 
     public Task<ReminderProtocol.RemindersCancelled> CancelReminderAsync(ReminderEntity entity, ReminderKey key, CancellationToken ct = default)
         => Run(StorageCall.Cancel, () => _inner.CancelReminderAsync(entity, key, ct));

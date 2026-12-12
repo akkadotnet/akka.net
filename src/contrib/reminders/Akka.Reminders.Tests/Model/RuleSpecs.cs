@@ -32,6 +32,12 @@ public sealed class RuleSpecs
             AckTargets = [new ReminderAcknowledgement(ReminderApp.EntityOf(entity), ReminderApp.KeyOf(key), T(due), T(ackedAt ?? until - 30))]
         };
 
+    private static Trouble SendCommitFault(double at, double until, double ackTimeout, int key = 0, double due = 0) =>
+        new(T(until), null, StorageCall.Commit, FaultKind.AppliedThenFail)
+        {
+            SendTargets = [new AwaitingAckReminder(ReminderApp.EntityOf(0), ReminderApp.KeyOf(key), T(due), T(at), T(at + ackTimeout))]
+        };
+
     public static TheoryData<string, History> BrokenHistories() => new()
     {
         { "OnlyWhatWasScheduled", HistoryOf((0, Recurring()), (7, Sent(7))) },
@@ -74,6 +80,26 @@ public sealed class RuleSpecs
 
         var rule = SafetyRules.All.Single(r => r.Name == "NoRepeatWithoutCause");
         Assert.Equal(tooEarly, rule.Broken(HistoryOf(events.ToArray()), Settings with { BackoffBaseMs = backoffBaseMs }).Any());
+    }
+
+    [Theory(DisplayName = "Should_ApplyAQueuedNackToTheCurrentAttempt_When_ItIsHandledAfterTheNextSend")]
+    [InlineData(12, false)]
+    [InlineData(9.5, true)]
+    public void QueuedNackAppliesToTheAttemptItMutates(double secondAttemptAt, bool tooEarly)
+    {
+        var settings = Settings with { MaxSlippageMs = 0, BackoffBaseMs = 10000, MaxBackoffMs = 20000 };
+        // The nack was queued during the second send. Its commit landed after that send,
+        // scheduling the third attempt at 12 s + 20 s even though the reply reported an error.
+        var history = HistoryOf((0, OneOff()), (0, Sent(0)), (secondAttemptAt, Sent(0)),
+            (12, new Trouble(T(52), null, StorageCall.Commit, FaultKind.AppliedThenFail)),
+            (12, new NackAnswered(2, 1, 0, 0, T(0), ReminderNackResponseCode.Error, null)),
+            (32, Sent(0)));
+        var rule = SafetyRules.All.Single(r => r.Name == "NoRepeatWithoutCause");
+        var broken = rule.Broken(history, settings);
+        if (tooEarly)
+            Assert.Contains($"delivered at {Journal.T(T(secondAttemptAt))}", Assert.Single(broken));
+        else
+            Assert.Empty(broken);
     }
 
     [Fact(DisplayName = "Should_ReportNothing_When_TheHistoryIsClean")]
@@ -452,20 +478,43 @@ public sealed class RuleSpecs
             Assert.Contains("RetriedOnTime", Assert.Throws<ModelViolation>(() => model.Observe(app.Journal.Read())).Message);
     }
 
-    [Theory(DisplayName = "Should_BoundTimeoutBackoff_When_AttemptsMayHaveGoneUnobserved")]
-    [InlineData(0, 106)]
-    [InlineData(2, 110)]
-    public void TimeoutBackoffCountsUnobservedAttempts(int hiddenAttempts, int retryBy)
+    [Fact(DisplayName = "Should_RequireAThirdAttempt_When_AnotherReminderHadACommitFault")]
+    public void UnrelatedCommitFaultDoesNotExtendRetryBackoff()
     {
-        var settings = Settings with { AckTimeoutMs = 30000, BackoffBaseMs = 3000, MaxBackoffMs = 10000, MaxAttempts = 10 };
+        var settings = Settings with { BackoffBaseMs = 3000, MaxAttempts = 4 };
+        var window = TimeSpan.FromSeconds(31.5);
+        var model = new ReminderModel(settings);
+        model.Schedule(new Reminder(1, 0, 0, T(0), null, window));
+        model.Delivered(1, T(0), T(0));
+        model.Delivered(1, T(0), T(12));
+        var history = HistoryOf((0, OneOff(window)), (0, Sent(0)),
+            (0.5, new Scheduled(2, 0, 1, T(0.5), null, null, ReminderScheduleResponseCode.Success)),
+            (0.5, SendCommitFault(0.5, 30.5, 10, key: 1, due: 0.5)), (12, Sent(0)));
+        var rule = Liveness.All.Single(r => r.Name == "RetriedOnTime");
+
+        model.RunTo(T(30));
+        Assert.Empty(rule.Broken(model, history, settings));
+        model.RunTo(T(30.5)); // A's retry is due at 28 s, extended by B's fault to 30.5 s.
+        Assert.Single(rule.Broken(model, history, settings));
+    }
+
+    [Theory(DisplayName = "Should_BoundTimeoutBackoff_When_AttemptsMayHaveGoneUnobserved")]
+    [InlineData(0, 32, 68)]
+    [InlineData(1, 68, 110)]
+    [InlineData(2, 110, 160)]
+    public void TimeoutBackoffCountsUnobservedAttempts(int hiddenAttempts, int lastSent, int retryBy)
+    {
+        var settings = Settings with { AckTimeoutMs = 30000, BackoffBaseMs = 3000, MaxBackoffMs = 20000, MaxAttempts = 10 };
         var model = new ReminderModel(settings);
         model.Schedule(new Reminder(1, 0, 0, T(0), null, null));
         model.Delivered(1, T(0), T(0));
-        model.Delivered(1, T(0), T(70));
+        model.Delivered(1, T(0), T(lastSent));
         var events = new List<(double At, Event E)> { (0, OneOff()), (0, Sent(0)) };
-        for (var i = 0; i < hiddenAttempts; i++)
-            events.Add((35 + i, new Trouble(T(40), null, StorageCall.Commit, FaultKind.AppliedThenFail)));
-        events.Add((70, Sent(0)));
+        if (hiddenAttempts >= 1)
+            events.Add((32, SendCommitFault(32, 92, 30)));
+        if (hiddenAttempts >= 2)
+            events.Add((68, SendCommitFault(68, 128, 30)));
+        events.Add((lastSent, Sent(0)));
         var history = HistoryOf(events.ToArray());
         var rule = Liveness.All.Single(r => r.Name == "RetriedOnTime");
 

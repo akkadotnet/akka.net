@@ -139,7 +139,7 @@ Checked after every operation (`Liveness.cs`).
 | Rule | Statement | Source | Code |
 |---|---|---|---|
 | DeliveredOnTime | Every occurrence is delivered at the first moment the scheduler is awake at or after its due time (up to `MaxSlippage` early), unless its deadline has passed by then. | docs: Scheduler tick; Scheduler lag longer than the repeat interval; Meaning of a scheduling error; Storage read failure and automatic recovery | `Liveness.DeliveredOnTime`, `ReminderModel.Require` |
-| RetriedOnTime | A delivery that gets no ack within `AckTimeout` is sent again after the first-attempt delay or configured backoff, and a nacked one at the time the nack reply gave, while attempts and the deadline allow. | docs: Ack lost or recipient crashes before acking; Negative acknowledgement handler | `Liveness.RetriedOnTime`, `ReminderModel.PhaseOf` |
+| RetriedOnTime | A delivery that gets no ack within `AckTimeout` is sent again after the first-attempt delay or configured backoff, and a nacked one at the time the nack reply gave, while attempts and the deadline allow. The timeout delay counts possible hidden sends only from prior faulted commits that tried to mark this occurrence awaiting ack. | docs: Ack lost or recipient crashes before acking; Negative acknowledgement handler | `Liveness.RetriedOnTime`, `ReminderModel.PhaseOf` |
 
 How trouble loosens them:
 
@@ -161,7 +161,7 @@ Checked after every operation, trouble or not (`SafetyRules.cs`). Each check is 
 | NothingAfterCancel | After a cancel is answered, or a new schedule call for the same key succeeds, the old reminder delivers nothing. | README: Cancel Reminder | `SafetyRules.NothingAfterCancel` |
 | LatestOnly | A recurring reminder never delivers an older occurrence after a newer one. | docs: Latest-only recurring reminders | `SafetyRules.LatestOnly` |
 | LateAckIsNotFound | Once a newer occurrence is delivered, an ack for an older one does not succeed. | docs: Late ack for superseded recurring occurrence | `SafetyRules.LateAckIsNotFound` |
-| NoRepeatWithoutCause | An occurrence is delivered again no earlier than the previous attempt's ack deadline plus the earliest possible retry delay, less up to `MaxSlippage` but never before the ack deadline, or at most `MaxSlippage` before the retry time a nack reply gave. | docs: Ack lost or recipient crashes before acking; Current mitigation | `SafetyRules.NoRepeatWithoutCause` |
+| NoRepeatWithoutCause | An occurrence is delivered again no earlier than the previous attempt's ack deadline plus the earliest possible retry delay, less up to `MaxSlippage` but never before the ack deadline, or at most `MaxSlippage` before the retry time a nack reply gave. A nack can affect the attempt awaiting ack when the scheduler handles it, so the rule pairs attempts by the nack reply's position. | docs: Ack lost or recipient crashes before acking; Current mitigation | `SafetyRules.NoRepeatWithoutCause` |
 | ListShowsNothingCancelled | `ListReminders` never shows a reminder that was cancelled or replaced. | README: List Reminders | `SafetyRules.ListShowsNothingCancelled` |
 
 One tolerance: when a slow commit ends at the moment of a delivery, the delivery counts from when that commit began (`History.CommittedAt`). `NotAfterDeadline` and `NoRepeatWithoutCause` use it.

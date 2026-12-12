@@ -126,7 +126,8 @@ public static class SafetyRules
             {
                 var previous = attempts[priorFailures];
                 var next = attempts[priorFailures + 1];
-                var nack = nacks[(next.Entity, next.Key, next.Due)].LastOrDefault(n => n.Asked >= previous.Seq && n.Asked < next.Seq);
+                // The scheduler looks up the current awaiting-ack attempt when it handles the nack.
+                var nack = nacks[(next.Entity, next.Key, next.Due)].LastOrDefault(n => n.Seq > previous.Seq && n.Seq < next.Seq);
                 var earliest = nack is null ? EarliestTimeoutRetry(h, s, previous, priorFailures) : (nack.RetryAt ?? next.At) - s.MaxSlippage;
                 if (next.At < earliest)
                     yield return $"{Show(next)} repeats the attempt at {Journal.T(previous.At)}; the earliest allowed time was {Journal.T(earliest)}";
