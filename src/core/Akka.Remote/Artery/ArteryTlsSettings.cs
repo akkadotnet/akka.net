@@ -11,10 +11,7 @@ using System.Linq;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using System.Threading.Tasks;
 using Akka.Actor.Setup;
-using Akka.Configuration;
-using Akka.Event;
 using Akka.IO;
 
 namespace Akka.Remote.Artery
@@ -28,10 +25,10 @@ namespace Akka.Remote.Artery
 
         private readonly TlsClientSettings _clientSettings;
         private readonly TlsServerSettings _serverSettings;
-        private readonly ArteryCertificateSource? _certificateSource;
+        private readonly TlsCertificateSourceProvider? _certificateSource;
 
         private ArteryTlsSettings(TlsClientSettings clientSettings, TlsServerSettings serverSettings,
-            ArteryCertificateSource? certificateSource = null)
+            TlsCertificateSourceProvider? certificateSource = null)
         {
             _clientSettings = clientSettings ?? throw new ArgumentNullException(nameof(clientSettings));
             _serverSettings = serverSettings ?? throw new ArgumentNullException(nameof(serverSettings));
@@ -121,7 +118,7 @@ namespace Akka.Remote.Artery
             ArgumentNullException.ThrowIfNull(inboundClientPolicy);
             ArgumentNullException.ThrowIfNull(outboundServerPolicy);
 
-            var source = new ArteryCertificateSource(certificateSource, TlsCertificateRole.ClientAndServer);
+            var source = new TlsCertificateSourceProvider(certificateSource, TlsCertificateRole.ClientAndServer);
             return new ArteryTlsSettings(
                 TlsClientSettings.Mutual(source.Present, outboundServerPolicy),
                 TlsServerSettings.FromProvider(source.Present, inboundClientPolicy),
@@ -146,7 +143,7 @@ namespace Akka.Remote.Artery
             ArgumentNullException.ThrowIfNull(certificateSource);
             ArgumentNullException.ThrowIfNull(outboundServerPolicy);
 
-            var source = new ArteryCertificateSource(certificateSource, TlsCertificateRole.Server);
+            var source = new TlsCertificateSourceProvider(certificateSource, TlsCertificateRole.Server);
             return new ArteryTlsSettings(
                 TlsClientSettings.ServerOnly(outboundServerPolicy),
                 TlsServerSettings.FromProvider(source.Present, clientValidation: null),
@@ -172,7 +169,7 @@ namespace Akka.Remote.Artery
             if (_certificateSource is null)
                 return this;
 
-            var source = new ArteryCertificateSource(_certificateSource.Source, _certificateSource.Role);
+            var source = new TlsCertificateSourceProvider(_certificateSource.Source, _certificateSource.Role);
             // Only a mutual profile presents a certificate when it opens a connection.
             var client = _certificateSource.Role == TlsCertificateRole.ClientAndServer
                 ? _clientSettings.WithCertificateProvider(source.Present)
@@ -185,7 +182,7 @@ namespace Akka.Remote.Artery
         internal TlsServerSettings ServerSettings => _serverSettings;
 
         // The source this node asks, or null for a fixed certificate.
-        internal ArteryCertificateSource? CertificateSource => _certificateSource;
+        internal TlsCertificateSourceProvider? CertificateSource => _certificateSource;
 
         private static void ValidateCertificateRole(X509Certificate2 certificate, string requiredEku,
             string parameterName)
@@ -200,61 +197,6 @@ namespace Akka.Remote.Artery
                 throw new ArgumentException("The TLS certificate does not permit the required authentication role.",
                     parameterName);
         }
-    }
-
-    /// <summary>
-    /// INTERNAL API. The certificate source of one Artery TLS profile, with the role the node presents its certificate
-    /// in: client and server under mutual TLS, server otherwise, as the DotNetty transport does. The transport asks it
-    /// each time it builds a connection, once at startup, and once a minute for a folder or a store. It logs and fails
-    /// the way the DotNetty transport does, with the same text.
-    /// </summary>
-    internal sealed class ArteryCertificateSource
-    {
-        // This transport's own error limiter: one per transport, so one node never hides another's errors.
-        private readonly TlsCertificateRotation _rotation = new TlsCertificateRotation();
-
-        public ArteryCertificateSource(TlsCertificateSource source, TlsCertificateRole role)
-        {
-            Source = source;
-            Role = role;
-        }
-
-        public TlsCertificateSource Source { get; }
-
-        public TlsCertificateRole Role { get; }
-
-        // True when the transport should ask the source by itself, once a minute: a folder or a store source, which
-        // looks in the background. False for a callback.
-        public bool NeedsPolling => Source.LooksUp;
-
-        // Asked once per connection, when Akka.IO builds the connection's TLS options. Never waits for a look-up. A
-        // throw fails this connection only; the node stays up.
-        public X509Certificate2 Present(TlsConnectionDirection direction, string remotePeer, ILoggingAdapter log)
-        {
-            try
-            {
-                return Source.GetCertificate(Role, log);
-            }
-            catch (Exception ex)
-            {
-                // Akka.IO fails this connection with the exception, so say why here, as DotNetty does.
-                if (direction == TlsConnectionDirection.Outbound)
-                    _rotation.ReportOutboundFailure(ex, remotePeer, log);
-                else
-                    _rotation.ReportInboundFailure(ex, remotePeer, log);
-
-                // Akka.IO fails the connection with this exception. Its type says the failure was reported, so Akka.IO
-                // does not log it again at Warning for every connection. It wraps the original, with the same message.
-                throw new TlsCertificateUnavailableException(ex);
-            }
-        }
-
-        // The startup check: waits for the source's first look-up without blocking a thread. Whatever the source
-        // throws stops the node.
-        public Task CheckAtStartupAsync(ILoggingAdapter log) => TlsCertificateRotation.CheckAtStartupAsync(Source, Role, log);
-
-        // What the transport's timer runs: starts a look-up of the source when one is due and logs what it found.
-        public void Poll(ILoggingAdapter log) => TlsCertificateRotation.Poll(() => Source.Poll(Role, log), log);
     }
 
     /// <summary>Actor-system setup that enables TLS for all Artery TCP channels.</summary>
