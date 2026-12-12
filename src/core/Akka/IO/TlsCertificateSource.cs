@@ -62,12 +62,12 @@ namespace Akka.IO
     /// A folder or store source looks in the background. A connection gets the pick of the last look-up without
     /// waiting, while that pick is in date. Once the last look-up is 10 seconds old, the next connection starts a
     /// new one on the thread pool, so a certificate added to the folder or the store is used by the connections
-    /// built after that look-up finishes. A connection never waits for a look-up: one with nothing to present fails
-    /// at once, and starts a look-up if none is running. Only the startup check waits for the first look-up, for at
-    /// most 30 seconds after it started, without blocking a thread. A look-up that runs longer is left to finish;
-    /// until it does, the node keeps its certificates and warns. The DotNetty and Artery transports also ask a folder
-    /// or store source once a minute by themselves, so a node that builds no connection still looks, and logs a change
-    /// of pick within about a minute. The callback source is called on every connection.
+    /// built after that look-up finishes. Remoting startup and Akka.IO listeners wait for a certificate before
+    /// binding. An Akka.IO client with no usable certificate waits for a look-up within its handshake timeout.
+    /// These waits are asynchronous and the source allows at most 30 seconds from the start of the look-up.
+    /// A look-up that runs longer is left to finish. Until it does, the node keeps its certificates and warns.
+    /// Akka.IO listeners and the DotNetty and Artery transports also check folder or store sources once a minute,
+    /// so an idle listener or node still looks and logs a change of pick. The callback source is called on every connection.
     /// </para>
     /// <para>
     /// If a look-up finds no usable certificate (the folder is gone, the store cannot be opened, every candidate is
@@ -305,16 +305,18 @@ namespace Akka.IO
 
         /// <summary>
         /// Internal hook for the startup check: like <see cref="GetCertificate"/>, but a caller with nothing to present
-        /// waits for the look-up, until 30 seconds after it started, without blocking a thread.
+        /// waits for the look-up for at most 30 seconds from its start, or until cancellation.
         /// </summary>
-        internal async Task<X509Certificate2> GetCertificateAsync(TlsCertificateRole role, ILoggingAdapter? log)
+        internal async Task<X509Certificate2> GetCertificateAsync(TlsCertificateRole role, ILoggingAdapter? log,
+            CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (_callback is not null)
                 return GetFromCallback(role, log);
             if (TryGetFromSource(role, log, out var refresh, out _) is { } pick)
                 return pick;
 
-            var latest = await AwaitAsync(refresh!, role).ConfigureAwait(false);
+            var latest = await AwaitAsync(refresh!, role, cancellationToken).ConfigureAwait(false);
             var now = UtcNow();
             if (log is not null)
                 Report(latest, role, log);
@@ -425,7 +427,7 @@ namespace Akka.IO
             throw failure;
         }
 
-        // A folder or a store, on the connection path: never waits for a look-up. With nothing to present it fails with
+        // Synchronous selection never waits for a look-up. With nothing to present it fails with
         // the reason of the last look-up, which stays the same from one look-up to the next while its cause lasts.
         private X509Certificate2 GetFromSource(TlsCertificateRole role, ILoggingAdapter? log) =>
             TryGetFromSource(role, log, out _, out var outcome) ?? throw (outcome?.Fail() ?? new OwnFailure(
@@ -438,9 +440,10 @@ namespace Akka.IO
         private X509Certificate2? TryGetFromSource(TlsCertificateRole role, ILoggingAdapter? log, out Refresh? refresh,
             out Outcome? last)
         {
-            var now = UtcNow();
-            var snapshot = Volatile.Read(ref _snapshot);
+            // A completed refresh publishes its snapshot before clearing the in-flight refresh.
             refresh = Volatile.Read(ref _refresh);
+            var snapshot = Volatile.Read(ref _snapshot);
+            var now = UtcNow();
             if (refresh is null && (snapshot is null || !IsFresh(snapshot, now)))
                 refresh = StartRefresh();
 
@@ -520,16 +523,17 @@ namespace Akka.IO
 
         // Waits for the refresh until RefreshTimeout after it started, so callers that come later do not each wait
         // the whole time again. The timeout holds even when the look-up never returns.
-        private async Task<Snapshot> AwaitAsync(Refresh refresh, TlsCertificateRole role)
+        private async Task<Snapshot> AwaitAsync(Refresh refresh, TlsCertificateRole role, CancellationToken cancellationToken)
         {
             var remaining = RefreshTimeout - refresh.Elapsed;
             if (remaining > TimeSpan.Zero && !refresh.Done.Task.IsCompleted)
             {
-                using var cancel = new CancellationTokenSource(); // stops the delay when the look-up wins
+                using var cancel = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 await Task.WhenAny(refresh.Done.Task, Task.Delay(remaining, cancel.Token)).ConfigureAwait(false);
                 cancel.Cancel();
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             if (refresh.Done.Task.IsCompleted)
                 return await refresh.Done.Task.ConfigureAwait(false);
 

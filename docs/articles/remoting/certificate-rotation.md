@@ -8,7 +8,7 @@ title: Rotating TLS Certificates
 **New in Akka.NET v1.6:** A node can pick up a renewed TLS certificate while it runs. You install the new certificate, and connections the node builds a few seconds later use it. You do not restart the node or edit its config.
 
 > [!NOTE]
-> In Akka.NET v1.6, both the DotNetty transport and Artery can rotate certificates. They use the same certificate source and behave the same way. Most of this article shows the DotNetty settings. For Artery, see [Artery](#artery).
+> In Akka.NET v1.6, DotNetty remoting, Artery remoting, Akka.IO, and Akka.Streams can rotate certificates using the same certificate sources. Most of this article shows the DotNetty settings. See [Artery](#artery) and [Akka.IO and Akka.Streams](#akkaio-and-akkastreams) for their settings.
 
 This article builds on [Network Security](xref:network-security). Read that first if TLS is new to you.
 
@@ -31,7 +31,7 @@ Rotation does not:
 Three sources can rotate:
 
 | Source | How you set it up |
-|--------|-------------------|
+| ------ | ----------------- |
 | A folder of certificate files | `TlsCertificateSource.FromFolder`, or a HOCON `path` that names a folder |
 | A certificate store, found by common name | `TlsCertificateSource.FromStore`, or the HOCON `common-name` key |
 | A callback that returns a certificate | `TlsCertificateSource.FromCallback` |
@@ -168,9 +168,17 @@ The peer policy works as it does with a fixed certificate. Rotation changes only
 
 [!code-csharp[ArteryTlsRotationHosting](../../../src/core/Akka.Docs.Tests/Networking/ArteryTlsExamples.cs?name=arteryTlsRotationHosting)]
 
+For configuration binding, set `Certificate.CommonName` to look up a certificate in the current user's `My` store, or use `Certificate.Folder` and an optional `Password` for files. See [Artery TLS configuration](tls-for-io-streams-artery.md#use-tls-with-artery-remoting) for binding and peer trust options.
+
 A profile holds either a certificate or a source, so you cannot set both.
 
 The rest of this article applies to Artery too: how the node picks its certificate, the look-up every 10 seconds, the check once a minute, the wait at startup, and the fallback to the last good certificate. The log lines have the same text, with two differences. Artery names the peer by its socket endpoint, such as `[[::ffff:10.0.0.7]:52814]`, not by an `akka.tcp://` address. And the log source is an Akka.IO connection actor, such as `/system/IO-TCP/...`, not the transport. See [A Node Logs "Cannot Build a TLS Connection"](#a-node-logs-cannot-build-a-tls-connection). Artery differs in two more ways. It has no HOCON `path` or `common-name` keys. And a node that fails a TLS handshake it started does not shut down: that connection fails, and the node stays up.
+
+### Akka.IO and Akka.Streams
+
+Pass a certificate source to `TlsServerSettings.ServerOnly(source)` or `TlsServerSettings.Mutual(source, clientValidation)` for a listener. Both select a certificate suitable for server authentication. For a mutual TLS client, use `TlsClientSettings.Mutual(source, serverValidation)`, which selects a certificate suitable for client authentication. For TCP commands and Streams methods that accept these settings, see [TLS for Akka.IO, Akka.Streams, and Artery](tls-for-io-streams-artery.md).
+
+Each new connection queries the source. With a folder or store source, a listener waits for a usable certificate before reporting that it has bound and checks for renewals once a minute. An outgoing mutual TLS connection with no usable certificate waits for a look-up within its handshake timeout. Connections with a usable certificate can keep using it while a look-up runs.
 
 ## How a Node Picks Its Certificate
 
@@ -182,17 +190,17 @@ When the node builds a connection, it asks the source for a certificate. A folde
 
 The node goes by start date, not end date, for two reasons. A certificate re-issued after a key leak can expire at the same time as the old one, and the node must still move to the new one. A CA may also shorten certificate lifetimes, so a newer certificate can expire sooner than an older one.
 
-A certificate that is not valid yet is ignored until its start date. You can install a renewal early, and the node starts to use it from that date. The first look-up after that date picks it. That takes about a minute at most, and less when a connection asks, because a connection starts a look-up. See [When a Renewed Certificate Is Used](#when-a-renewed-certificate-is-used). An expired certificate is ignored too. The node compares all dates in UTC, so the time zone of the machine changes nothing.
+A certificate that is not valid yet is ignored until its start date. You can install a renewal early, and the first look-up after that date can pick it. See [When a Renewed Certificate Is Used](#when-a-renewed-certificate-is-used). An expired certificate is ignored too. The node compares all dates in UTC, so the time zone of the machine changes nothing.
 
 ### When a Renewed Certificate Is Used
 
-A folder or a store is read in the background, at most once every 10 seconds. A look-up starts when a connection asks for the certificate, and the node also looks once a minute by itself, so a node that builds no connection still looks.
+A folder or a store is read in the background, at most once every 10 seconds. A new connection can start a look-up. Akka.IO and Akka.Streams listeners and the DotNetty and Artery transports also check once a minute, including when there are no new connections.
 
 * A connection that finds the last look-up more than 10 seconds old starts a new look-up. It does not wait for it, and it still uses the certificate the node already had.
-* Once a minute, the node starts a look-up by itself if the last one is more than 10 seconds old, and logs the change of certificate when that look-up finishes.
+* Once a minute, each listener or remoting transport starts a look-up if the last one is more than 10 seconds old, and logs the change of certificate when that look-up finishes.
 * Connections built after a look-up finishes use its pick.
 
-So a renewed certificate is in use within about 10 seconds plus the time of one look-up, on a connection after the one that started the look-up. Every node that reads a folder or a store logs the change within about a minute of the renewed certificate being put in place, whether or not it builds a connection. If a connection uses the new certificate first, the node logs the change then.
+New connections use the renewed certificate after the look-up finds it. Listeners and remoting transports log the change within about a minute, even when idle. An Akka.IO or Akka.Streams client logs the change when a connection first uses the renewed certificate.
 
 A callback is different: the node calls it for every connection, and the connection uses what it returns. Because of that, the callback must return quickly: it runs before the node has authenticated the peer, so it must not block or call a network service.
 
@@ -204,9 +212,9 @@ Deleting the only certificate does not stop a running node from using it. Restar
 
 ### Waiting and Failing
 
-Only node startup waits for a look-up, and it waits at most 30 seconds from the start of the look-up. If the look-up has not finished by then, the node does not start. The error says that the look-up did not finish in time, and names the folder or the store. See [A Node Fails at Startup With "Did Not Finish in Time"](#a-node-fails-at-startup-with-did-not-finish-in-time).
+DotNetty and Artery wait at startup for at most 30 seconds from the start of the look-up. If the look-up has not finished by then, the node does not start. The error says that the look-up did not finish in time, and names the folder or the store. See [A Node Fails at Startup With "Did Not Finish in Time"](#a-node-fails-at-startup-with-did-not-finish-in-time).
 
-A connection never waits. If the node has nothing usable to present (it has no pick, or the pick expired or was disposed), that connection fails at once with the reason the last look-up gave. Before the first look-up has finished there is no reason yet, and the error begins `No TLS certificate is available yet`. The node starts a look-up if none is running. See [A Node Logs "Cannot Build a TLS Connection"](#a-node-logs-cannot-build-a-tls-connection).
+An incoming connection with no usable certificate fails with the reason the last look-up gave. The source starts a look-up if none is running. An outgoing Akka.IO or Akka.Streams mutual TLS connection with no usable certificate can wait for that look-up within its handshake timeout. See [A Node Logs "Cannot Build a TLS Connection"](#a-node-logs-cannot-build-a-tls-connection).
 
 A look-up that does not finish, for example because a file on a network share does not answer, does not stop the node. The node keeps using the certificate it has, starts no second look-up, and logs a warning that the look-up "has been running since" a given time. See [The Node Logs "Look-Up Has Been Running Since"](#the-node-logs-look-up-has-been-running-since).
 
@@ -508,7 +516,7 @@ A node logs each change of certificate at the `Info` level. A line names a certi
 TLS client and server certificate changed from none to 2531C78C51E5041D02564697A88AF8BC7A7CE3E3 (subject 'CN=akka-node.contoso.com', expires 2027-03-01 12:00:00Z)
 ```
 
-After you add a renewed certificate, every node that reads a folder or a store logs the change within about a minute, whether or not it builds a connection, so you can confirm a rotation from the logs. The node looks once a minute by itself and logs the change when that look-up finishes. If a connection starts a look-up sooner, the first connection built after it finishes logs the change instead. A node with a callback has no look-up: it logs the change on the first connection that gets the new certificate. The connection that starts a look-up logs nothing, because it still uses the old certificate:
+After you add a renewed certificate to a folder or store, listeners and remoting transports log the change within about a minute, even when idle. If a connection starts a look-up sooner, the first connection that uses its result can log the change. Akka.IO and Akka.Streams clients and callback sources log the change when a connection first uses the new certificate.
 
 ```text
 TLS client and server certificate changed from 2531C78C51E5041D02564697A88AF8BC7A7CE3E3 (subject 'CN=akka-node.contoso.com', expires 2027-03-01 12:00:00Z) to 9F2A4C71D3E85B06A1C94E27B8D05F3C6A71E4B2 (subject 'CN=akka-node.contoso.com', expires 2028-03-01 12:00:00Z)
@@ -658,7 +666,7 @@ Akka.IO also writes `Could not initialize TCP transport for [...]` for that conn
 
 For a connection the node accepts, it reads `Cannot build a TLS connection for the incoming connection from [...]:` and then the cause. The cause carries the same details as the startup failure, with the same job text. A peer that dials this node sees its TLS handshake fail, and on the DotNetty transport a node that fails a handshake it started shuts down with exit code 79 (see below). Add a usable certificate.
 
-A connection never waits for a look-up. When the node has no pick, or its pick has expired or was disposed, the connection fails at once with the reason the last look-up gave, and the node starts a look-up if none is running. A connection that finds the last look-up more than 10 seconds old starts a new one, and still fails with the reason of the last one. That reason stays the same from one look-up to the next while its cause lasts. If the last look-up picked a certificate that has since expired or was disposed, the cause reads `The TLS certificate <certificate> is no longer in date or was disposed, and no other was found.`, where `<certificate>` is the thumbprint, subject and expiry date. Connections built after a look-up that finds the certificate you added use it.
+Remoting connections and incoming Akka.IO or Akka.Streams connections check for a usable certificate without waiting for a refresh. When the source has no pick, or its pick has expired or was disposed, the connection fails with the reason the last look-up gave, and the source starts a look-up if none is running. That reason stays the same from one look-up to the next while its cause lasts. If the last look-up picked a certificate that has since expired or was disposed, the cause reads `The TLS certificate <certificate> is no longer in date or was disposed, and no other was found.`, where `<certificate>` is the thumbprint, subject and expiry date. An outgoing Akka.IO or Akka.Streams mutual TLS connection can wait for the look-up within its handshake timeout.
 
 A node that builds no connection still reports this. When its own check once a minute finds nothing usable to present, it logs the cause by itself as an error, at most every 5 minutes while the cause lasts.
 

@@ -29,7 +29,7 @@ public static class SafetyRules
             "docs: Latest-only recurring reminders", LatestOnly),
         new("LateAckIsNotFound", "Once a newer occurrence is delivered, an ack for an older one does not succeed.",
             "docs: Late ack for superseded recurring occurrence", LateAckIsNotFound),
-        new("NoRepeatWithoutCause", "An occurrence is delivered again only AckTimeout after the attempt before, or after a nack and then at most MaxSlippage before the retry time the nack reply gave.",
+        new("NoRepeatWithoutCause", "An occurrence is delivered again no earlier than the previous attempt's ack deadline plus the earliest possible retry delay, less up to MaxSlippage but never before the ack deadline, or at most MaxSlippage before the retry time a nack reply gave.",
             "docs: Ack lost or recipient crashes before acking; Current mitigation", NoRepeatWithoutCause),
         new("ListShowsNothingCancelled", "ListReminders never shows a reminder that was cancelled or replaced.",
             "README: List Reminders", ListShowsNothingCancelled),
@@ -122,14 +122,31 @@ public static class SafetyRules
             .ToLookup(n => (n.Entity, n.Key, n.Due));
         foreach (var attempts in h.Deliveries.GroupBy(d => (d.Id, d.Due)).Select(g => g.ToList()))
         {
-            foreach (var (previous, next) in attempts.Zip(attempts.Skip(1)))
+            for (var priorFailures = 0; priorFailures < attempts.Count - 1; priorFailures++)
             {
-                var nack = nacks[(next.Entity, next.Key, next.Due)].LastOrDefault(n => n.Asked >= previous.Seq && n.Asked < next.Seq);
-                var earliest = nack is null ? h.CommittedAt(previous.At) + s.AckTimeout : (nack.RetryAt ?? next.At) - s.MaxSlippage;
+                var previous = attempts[priorFailures];
+                var next = attempts[priorFailures + 1];
+                // The scheduler looks up the current awaiting-ack attempt when it handles the nack.
+                var nack = nacks[(next.Entity, next.Key, next.Due)].LastOrDefault(n => n.Seq > previous.Seq && n.Seq < next.Seq);
+                var earliest = nack is null ? EarliestTimeoutRetry(h, s, previous, priorFailures) : (nack.RetryAt ?? next.At) - s.MaxSlippage;
                 if (next.At < earliest)
                     yield return $"{Show(next)} repeats the attempt at {Journal.T(previous.At)}; the earliest allowed time was {Journal.T(earliest)}";
             }
         }
+    }
+
+    private static DateTimeOffset EarliestTimeoutRetry(History h, ModelSettings s, Delivered previous, int priorFailures)
+    {
+        var committedAt = h.CommittedAt(previous.At);
+        var delay = s.TimeoutRetryDelay(priorFailures);
+        // Hidden attempts can only increase backoff once it starts. If the first observed send
+        // may already have been a retry, backoff at count one could be shorter than the fixed delay.
+        if (priorFailures == 0 && s.Backoff(1) < delay &&
+            !h.Calm(previous.Entity, previous.Due - s.MaxSlippage, committedAt))
+            delay = s.Backoff(1);
+        // A retry row exists only once the ack deadline has passed, so slippage never reaches before it.
+        var slack = delay > s.MaxSlippage ? delay - s.MaxSlippage : TimeSpan.Zero;
+        return committedAt + s.AckTimeout + slack;
     }
 
     private static IEnumerable<string> ListShowsNothingCancelled(History h, ModelSettings s) =>

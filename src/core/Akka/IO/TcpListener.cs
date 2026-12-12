@@ -8,11 +8,12 @@
 using System;
 using System.Collections.Generic;
 using System.Net.Sockets;
+using System.Threading;
+using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Dispatch;
 using Akka.Event;
 using Akka.Util.Internal;
-using System.Threading.Tasks;
 
 #nullable enable
 
@@ -50,6 +51,7 @@ namespace Akka.IO
         private readonly ILoggingAdapter _log = Context.GetLogger();
         private readonly int _acceptLimit;
         private SocketAsyncActorEventArgs[]? _acceptPool;
+        private CancellationTokenSource? _bindCancellation;
         private bool _binding;
         private static readonly EventHandler<SocketAsyncEventArgs> OnCompleted = OnIoCompleted;
 
@@ -79,6 +81,16 @@ namespace Akka.IO
             }
 
             public static BindCommanderDied Instance { get; } = new();
+        }
+
+        private sealed class BindReady : INoSerializationVerificationNeeded, IDeadLetterSuppression
+        {
+            public static BindReady Instance { get; } = new();
+        }
+
+        private sealed class PollCertificateSource : INoSerializationVerificationNeeded, IDeadLetterSuppression
+        {
+            public static PollCertificateSource Instance { get; } = new();
         }
 
         private sealed class ConnectionTerminated
@@ -112,6 +124,7 @@ namespace Akka.IO
 
             _bindCommander = bindCommander;
 
+            Context.WatchWith(bind.Handler, BindCommanderDied.Instance);
             Self.Tell(bind);
         }
 
@@ -132,10 +145,15 @@ namespace Akka.IO
             };
         }
 
-        private bool HandleStatsMessages(object msg)
+        private bool HandleCommonMessages(object msg)
         {
             switch (msg)
             {
+                case BindCommanderDied:
+                    _log.Warning("Bind commander died, stopping listener");
+                    Context.Stop(Self);
+                    return true;
+
                 case PublishStats:
                     {
                         // send stats to all subscribers
@@ -189,22 +207,21 @@ namespace Akka.IO
                     return true;
 
                 case Tcp.Unbind:
+                    Timers.Cancel(PollCertificateSource.Instance);
                     Become(Unbinding(Sender));
                     UnbindAsync().PipeTo(Self);
+                    return true;
+
+                case PollCertificateSource:
+                    _bind.Tls?.CertificateSource?.Poll(_log);
                     return true;
 
                 case Status.Failure failure:
                     _log.Error(failure.Cause, "Received SocketAsyncEventArgs failure");
                     return true;
 
-
-                case BindCommanderDied:
-                    _log.Warning("Bind commander died, stopping listener");
-                    Context.Stop(Self);
-                    return true;
-
                 default:
-                    return HandleStatsMessages(message);
+                    return HandleCommonMessages(message);
             }
         };
 
@@ -212,10 +229,8 @@ namespace Akka.IO
         {
             switch (message)
             {
-                case Tcp.Unbound unbound:
-                    requester.Tell(unbound);
-                    _log.Debug("Unbound endpoint {0}, stopping listener", _bind.LocalAddress);
-                    Context.Stop(Self);
+                case Tcp.Unbound:
+                    CompleteUnbind(requester);
                     return true;
 
                 case Status.Failure fail:
@@ -227,7 +242,7 @@ namespace Akka.IO
                     return true;
 
                 default:
-                    return HandleStatsMessages(message);
+                    return HandleCommonMessages(message);
             }
         };
 
@@ -311,43 +326,49 @@ namespace Akka.IO
             }
         }
 
-        private Task<Tcp.Bound> BindAsync()
+        private async Task<BindReady> BindAsync()
         {
-            try
+            // Validate fixed certificates and wait for a folder or store to find an initial certificate.
+            // Callback sources run per connection. Artery uses its own startup check.
+            if (_bind.Tls is { CertificateSource: { NeedsPolling: true } source })
             {
-                // Fail the bind command immediately for invalid TLS settings instead of starting a
-                // listener that would reject every accepted socket later. Settings that ask a provider for
-                // the certificate are left out: the provider is asked per connection, and its owner checks
-                // it before binding.
-                if (_bind.Tls is { HasCertificateProvider: false } tls)
-                    tls.CreateAuthenticationOptions(_bind.LocalAddress.ToString()!, _log);
-
-                _socket = new Socket(_bind.LocalAddress.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
-                {
-                    Blocking = false
-                };
-
-                _bind.Options.ForEach(x => x.BeforeServerSocketBind(_socket));
-                _socket.Bind(_bind.LocalAddress);
-                _socket.Listen(_bind.Backlog);
-
-                _acceptPool = new SocketAsyncActorEventArgs[_acceptLimit];
-                for (var i = 0; i < _acceptPool.Length; i++)
-                {
-                    var saea = new SocketAsyncActorEventArgs(Self, OnCompleted);
-                    _acceptPool[i] = saea;
-                }
-
-                // start accepting connections
-                foreach (var saea in _acceptPool)
-                    StartAccept(saea);
-
-                return Task.FromResult(new Tcp.Bound(_socket.LocalEndPoint!));
+                _bindCancellation = new CancellationTokenSource();
+                await source.CheckAtStartupAsync(_log, _bindCancellation.Token).ConfigureAwait(false);
             }
-            catch (Exception ex)
+            else if (_bind.Tls is { HasCertificateProvider: false } tls)
+                tls.CreateAuthenticationOptions(_bind.LocalAddress.ToString()!, _log);
+
+            return BindReady.Instance;
+        }
+
+        private void BindSocket()
+        {
+            _socket = new Socket(_bind.LocalAddress.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
             {
-                return Task.FromException<Tcp.Bound>(ex);
+                Blocking = false
+            };
+
+            _bind.Options.ForEach(x => x.BeforeServerSocketBind(_socket));
+            _socket.Bind(_bind.LocalAddress);
+            _socket.Listen(_bind.Backlog);
+
+            _acceptPool = new SocketAsyncActorEventArgs[_acceptLimit];
+            for (var i = 0; i < _acceptPool.Length; i++)
+            {
+                var saea = new SocketAsyncActorEventArgs(Self, OnCompleted);
+                _acceptPool[i] = saea;
             }
+
+            foreach (var saea in _acceptPool)
+                StartAccept(saea);
+        }
+
+        private void BindFailed(Exception cause)
+        {
+            _bindCommander.Tell(_bind.FailureMessage.WithCause(cause));
+            _log.Error(cause, "Bind failed for TCP channel on endpoint [{0}]", _bind.LocalAddress);
+            Context.Stop(Self);
+            _binding = false;
         }
 
         private Task<Tcp.Unbound> UnbindAsync()
@@ -362,6 +383,13 @@ namespace Akka.IO
             {
                 return Task.FromException<Tcp.Unbound>(ex);
             }
+        }
+
+        private void CompleteUnbind(IActorRef requester)
+        {
+            requester.Tell(Tcp.Unbound.Instance);
+            _log.Debug("Unbound endpoint {0}, stopping listener", _bind.LocalAddress);
+            Context.Stop(Self);
         }
 
         protected override SupervisorStrategy SupervisorStrategy()
@@ -388,27 +416,42 @@ namespace Akka.IO
                     BindAsync().PipeTo(Self);
                     return true;
 
-                case Status.Failure fail:
-                    _bindCommander.Tell(_bind.FailureMessage.WithCause(fail.Cause));
-                    _log.Error(fail.Cause, "Bind failed for TCP channel on endpoint [{0}]", _bind.LocalAddress);
-                    Context.Stop(Self);
-                    _binding = false;
+                case Tcp.Unbind when _binding:
+                    CompleteUnbind(Sender);
                     return true;
 
-                case Tcp.Bound bound:
-                    Context.WatchWith(_bind.Handler, BindCommanderDied.Instance);
-                    _bindCommander.Tell(bound);
+                case Status.Failure fail:
+                    BindFailed(fail.Cause);
+                    return true;
+
+                case BindReady:
+                    try
+                    {
+                        BindSocket();
+                    }
+                    catch (Exception ex)
+                    {
+                        BindFailed(ex);
+                        return true;
+                    }
+
+                    if (_bind.Tls is { CertificateSource.NeedsPolling: true })
+                        Timers.StartPeriodicTimer(PollCertificateSource.Instance, PollCertificateSource.Instance,
+                            TlsCertificateRotation.PollInterval);
+                    _bindCommander.Tell(new Tcp.Bound(_socket.LocalEndPoint!));
                     Become(Bound());
                     _binding = false;
                     return true;
 
                 default:
-                    return false;
+                    return HandleCommonMessages(message);
             }
         }
 
         protected override void PostStop()
         {
+            _bindCancellation?.Cancel();
+            _bindCancellation?.Dispose();
             try
             {
                 if (_acceptPool != null)

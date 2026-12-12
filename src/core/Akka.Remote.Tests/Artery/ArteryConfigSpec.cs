@@ -76,6 +76,9 @@ namespace Akka.Remote.Tests.Artery
             settings.Transport.Should().Be("tcp");
             settings.CanonicalHostname.Should().Be("localhost");
             settings.CanonicalPort.Should().Be(25520);
+            settings.BindHostname.Should().Be("localhost");
+            settings.BindPort.Should().Be(25520);
+            settings.BindTimeout.Should().BeNull();
             settings.MaximumFrameSize.Should().Be(256 * 1024);
 
             // Ships at 1 (single-lane, fused pipeline -- byte-identical to pre-lanes processing)
@@ -111,7 +114,46 @@ namespace Akka.Remote.Tests.Artery
             settings.TcpPipeBufferSize.Should().Be(1024 * 1024);
         }
 
+        [Theory(DisplayName = "Should_ParseBindSettings_When_ArteryUsesACustomCanonicalAddress")]
+        [InlineData("", "public.example", 25521)]
+        [InlineData("bind.hostname = \"\"\nbind.port = \"\"", "public.example", 25521)]
+        [InlineData("bind.hostname = \"0.0.0.0\"\nbind.port = 25522", "0.0.0.0", 25522)]
+        [InlineData("bind.port = 0", "public.example", 0)]
+        public void Should_ParseBindSettings_When_ArteryUsesACustomCanonicalAddress(
+            string bindConfig, string expectedHost, int expectedPort)
+        {
+            var config = ConfigurationFactory.ParseString($"""
+                canonical.hostname = "public.example"
+                canonical.port = 25521
+                {bindConfig}
+                """);
+            var settings = new ArterySettings(config);
+
+            settings.BindHostname.Should().Be(expectedHost);
+            settings.BindPort.Should().Be(expectedPort);
+        }
+
+        [Theory(DisplayName = "Should_ParseBindTimeout_When_Configured")]
+        [InlineData("3s", 3000)]
+        [InlineData("2147483647ms", int.MaxValue)]
+        public void Should_ParseBindTimeout_When_Configured(string timeout, int expectedMilliseconds)
+        {
+            var settings = new ArterySettings(ConfigurationFactory.ParseString($"bind.bind-timeout = {timeout}"));
+
+            settings.BindTimeout.Should().Be(TimeSpan.FromMilliseconds(expectedMilliseconds));
+        }
+
         [Theory(DisplayName = "Should_ThrowConfigurationException_When_ArterySettingIsInvalid")]
+        [InlineData("akka.remote.artery.canonical.hostname = \"0.0.0.0\"")]
+        [InlineData("akka.remote.artery.canonical.hostname = \"::\"")]
+        [InlineData("akka.remote.artery.canonical.hostname = \"[::]\"")]
+        [InlineData("akka.remote.artery.canonical.port = 65536")]
+        [InlineData("akka.remote.artery.bind.port = -1")]
+        [InlineData("akka.remote.artery.bind.port = 65536")]
+        [InlineData("akka.remote.artery.bind.bind-timeout = 0s")]
+        [InlineData("akka.remote.artery.bind.bind-timeout = infinite")]
+        [InlineData("akka.remote.artery.bind.bind-timeout = 2147483648ms")]
+        [InlineData("akka.remote.artery.bind.bind-timeout = 1000000000000d")]
         [InlineData("akka.remote.artery.advanced.maximum-frame-size = 0b")]
         [InlineData("akka.remote.artery.advanced.maximum-frame-size = 20000000b")] // > 0x00FFFFFF (16 MiB - 1)
         [InlineData("akka.remote.artery.advanced.inbound-lanes = 0")]
