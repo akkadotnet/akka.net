@@ -591,6 +591,9 @@ namespace Akka.Remote.Artery
             // shutdown can still register a new association, so re-reading the registry per pass
             // would let one slip through with a completed channel and no drain.
             var associations = new List<Association>(_registry.AllAssociations);
+            var notice = _settings.FlushWaitOnShutdown > TimeSpan.Zero
+                ? new ActorSystemTerminating(_localUniqueAddress)
+                : null;
 
             // STEP 1 -- stop accepting new sends. Completing a channel does not discard what it
             // already holds; it tells the consuming stream "no more will arrive", which is what
@@ -599,6 +602,9 @@ namespace Akka.Remote.Artery
             foreach (var association in associations)
             {
                 association.CompleteOutbound();
+                if (notice is not null && association.IsControlOutboundMaterialized &&
+                    association.CurrentState is { UniqueRemoteAddress: { } peer } state && !state.IsQuarantined(peer.Uid))
+                    association.TryEnqueueControl(new OutboundEnvelope(notice, null, null));
                 association.CompleteControlOutbound();
                 association.CompleteLargeOutbound();
             }
@@ -1587,6 +1593,16 @@ namespace Akka.Remote.Artery
                     // No action needed at task group 6 -- a missed-heartbeat failure detector is
                     // later (group 7+) work; the Rsp's value today is purely observability (tests
                     // subscribe to see liveness/non-starvation -- see ArteryTransportSpec).
+                    break;
+
+                case ActorSystemTerminating { From: var from } when !_isShutdown && from.Uid == originUid &&
+                    _registry.TryGetByUid(originUid) is { } departing && departing.CurrentState.UniqueRemoteAddress == from:
+                    // Give the departing system time to flush its remaining streams.
+                    System.Scheduler.Advanced.ScheduleOnce(_settings.FlushWaitOnShutdown, () =>
+                    {
+                        if (!_isShutdown && departing.Quarantine(from.Uid, harmless: true))
+                            _log.Info("Association to [{0}] with uid [{1}] stopped because the peer terminated.", from.Address, from.Uid);
+                    });
                     break;
             }
         }

@@ -1362,14 +1362,14 @@ namespace Akka.Remote.Artery
 
         /// <summary>
         /// CAS loop applying <see cref="AssociationState.Quarantine"/>. Returns <c>false</c> when
-        /// <paramref name="uid"/> is not the current uid (stale-uid request, ignored).
+        /// <paramref name="uid"/> is stale or repeating the request should have no side effects.
         /// </summary>
-        public bool Quarantine(long uid)
+        public bool Quarantine(long uid, bool harmless = false)
         {
             while (true)
             {
                 var current = _state;
-                var (updated, acted) = current.Quarantine(uid);
+                var (updated, acted) = current.Quarantine(uid, harmless);
 
                 if (!acted)
                     return false;

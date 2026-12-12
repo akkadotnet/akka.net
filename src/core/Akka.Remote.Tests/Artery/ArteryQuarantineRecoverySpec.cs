@@ -63,6 +63,72 @@ namespace Akka.Remote.Tests.Artery
             public Echo() => ReceiveAny(message => Sender.Tell(message));
         }
 
+        [Fact(DisplayName = "An idle Artery peer harmlessly quarantines a gracefully terminated incarnation and accepts its replacement")]
+        public async Task Should_QuarantineOldUid_When_PeerTerminatesWithoutFurtherTraffic()
+        {
+            var cancellation = TestContext.Current.CancellationToken;
+            var quarantineEffects = CreateTestProbe();
+            var survivor = ActorSystem.Create("GracefulShutdownSurvivor",
+                BootstrapSetup.Create().WithConfig(ConfigFor()).And(new ArteryTransportSetup(dropOutboundControlMessage: message =>
+                {
+                    if (message is ArteryQuarantined)
+                        quarantineEffects.Ref.Tell(message);
+                    return false;
+                })));
+            ActorSystem? peer = null;
+            ActorSystem? replacement = null;
+            try
+            {
+                const string peerName = "GracefulShutdownPeer";
+                peer = ActorSystem.Create(peerName, ConfigFor());
+                survivor.EventStream.Subscribe(quarantineEffects.Ref, typeof(QuarantinedEvent));
+                peer.EventStream.Subscribe(quarantineEffects.Ref, typeof(ThisActorSystemQuarantinedEvent));
+                survivor.ActorOf(Props.Create(() => new Echo()), "echo");
+                await peer.ActorSelection(EchoPath(survivor)).ResolveOne(10.Seconds(), cancellation);
+
+                var peerAddress = AddressFor(peer);
+                var peerUid = AddressUidExtension.Uid(peer);
+                var association = TransportFor(survivor).Registry.AssociationFor(peerAddress);
+                association.CurrentState.UniqueRemoteAddress!.Value.Uid.Should().Be(peerUid);
+                association.IsQuarantined(peerUid).Should().BeFalse();
+
+                await peer.Terminate().WaitAsync(10.Seconds(), cancellation);
+
+                // Do not send anything to the peer after the warmup. Only the shutdown notice
+                // should quarantine this UID, without a reconnect or a remote DeathWatch.
+                await AwaitAssertAsync(() => association.IsQuarantined(peerUid).Should().BeTrue(
+                        "the peer should announce its shutdown without further traffic"),
+                    5.Seconds(), cancellationToken: cancellation);
+
+                // A later failure-detector request must leave the first quarantine harmless.
+                TransportFor(survivor).Quarantine(peerAddress, peerUid);
+
+                replacement = ActorSystem.Create(peerName, ConfigFor(peerAddress.Port!.Value));
+                replacement.ActorOf(Props.Create(() => new Echo()), "echo");
+                var replacementUid = AddressUidExtension.Uid(replacement);
+                replacementUid.Should().NotBe(peerUid);
+                var survivorProbe = CreateTestProbe(survivor);
+                var selection = survivor.ActorSelection(EchoPath(replacement));
+                // Like any first send across a reconnect, a probe can be lost on the old socket.
+                await AwaitAssertAsync(async () =>
+                {
+                    var replacementEcho = await selection.ResolveOne(2.Seconds(), cancellation);
+                    replacementEcho.Tell("replacement", survivorProbe.Ref);
+                    await survivorProbe.ExpectMsgAsync("replacement", 2.Seconds(), cancellationToken: cancellation);
+                }, 15.Seconds(), cancellationToken: cancellation);
+                association.CurrentState.UniqueRemoteAddress!.Value.Uid.Should().Be(replacementUid);
+                association.IsQuarantined(peerUid).Should().BeTrue();
+                association.IsQuarantined(replacementUid).Should().BeFalse();
+
+                // Includes the wire notice that would cause the SBR-triggering event on the peer.
+                await quarantineEffects.ExpectNoMsgAsync(300.Milliseconds(), cancellationToken: cancellation);
+            }
+            finally
+            {
+                await Task.WhenAll(TerminateAsync(peer), TerminateAsync(survivor), TerminateAsync(replacement));
+            }
+        }
+
         private sealed class HeartbeatSubscriber(IActorRef probe) : IControlMessageSubscriber
         {
             public void ControlMessageReceived(long originUid, object message)

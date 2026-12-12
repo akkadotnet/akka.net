@@ -15,11 +15,11 @@ namespace Akka.Remote.Artery
     /// <summary>
     /// INTERNAL API.
     ///
-    /// Source-generated V2 MessagePack serializer for ALL NINE Artery control/handshake/reliable-
+    /// Source-generated V2 MessagePack serializer for ALL TEN Artery control/handshake/reliable-
     /// system-message-delivery messages (<see cref="HandshakeReq"/> / <see cref="HandshakeRsp"/> /
     /// <see cref="ArteryHeartbeat"/> / <see cref="ArteryHeartbeatRsp"/> / <see cref="ArteryQuarantined"/> /
     /// <see cref="Ack"/> / <see cref="Nack"/> / <see cref="SystemMessageEnvelope"/> /
-    /// <see cref="ClearSystemMessageDelivery"/>).
+    /// <see cref="ClearSystemMessageDelivery"/> / <see cref="ActorSystemTerminating"/>).
     ///
     /// <para>
     /// This class used to be hand-rolled (see git history) because the <c>Akka.Serialization.V2</c>
@@ -80,6 +80,8 @@ namespace Akka.Remote.Artery
         /// The manifest for <see cref="ArteryQuarantined"/>.
         /// </summary>
         public const string QuarantinedManifest = "QRN";
+
+        public const string TerminatingManifest = "AST";
 
         /// <summary>
         /// The manifest for <see cref="Ack"/> (design.md gate G3, reliable system-message delivery).

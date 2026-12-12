@@ -122,7 +122,7 @@ namespace Akka.Remote.Artery
         /// <param name="originUid">The quarantined uid that sent <paramref name="message"/>.</param>
         internal static bool ShouldNotifyOrigin(object message, IInboundContext context, long originUid)
         {
-            if (message is ArteryQuarantined)
+            if (message is ArteryQuarantined || context.IsHarmlesslyQuarantined(originUid))
                 return false;
 
             return !IsHeartbeat(message) || context.TryClaimHeartbeatQuarantineNotice(originUid);
