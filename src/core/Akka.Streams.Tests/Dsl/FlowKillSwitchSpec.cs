@@ -131,6 +131,31 @@ namespace Akka.Streams.Tests.Dsl
         #region shared kill switch
 
         [Fact]
+        public async Task A_SharedKillSwitch_must_not_keep_completed_streams_in_memory()
+        {
+            var killSwitch = KillSwitches.Shared("switch");
+
+            async Task<WeakReference> RunStreamAsync()
+            {
+                var payload = new object();
+                await Source.Single(1).Select(_ => payload).Via(killSwitch.Flow<object>()).RunWith(Sink.Ignore<object>(), Materializer);
+                return new WeakReference(payload);
+            }
+
+            var payloads = new WeakReference[10];
+            for (var i = 0; i < payloads.Length; i++)
+                payloads[i] = await RunStreamAsync();
+
+            await AwaitAssertAsync(() =>
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                payloads.Count(p => p.IsAlive).Should().Be(0);
+            });
+            GC.KeepAlive(killSwitch);
+        }
+
+        [Fact]
         public async Task A_SharedKillSwitch_must_stop_a_stream_if_requested()
         {
             await this.AssertAllStagesStoppedAsync(async() => {
