@@ -198,7 +198,7 @@ public class MyEntityActor : ReceiveActor
 
 SQL Server allows up to 255 UTF-16 code units per column and 446 in total across
 `ShardRegionName`, `EntityId`, and `ReminderKey`.
-Scheduling an oversized reminder returns `Error` before any write.
+The schedule call throws `ArgumentException` with the measured lengths before any write if a key exceeds these limits.
 SQL Server's table-creation warning about the declared maximum key size is expected.
 
 `using Akka.Reminders.SqlServer.Hosting;`
@@ -265,7 +265,7 @@ For production environments, you may prefer to manually create the database sche
 ### PostgreSQL Storage
 
 `ShardRegionName`, `EntityId`, and `ReminderKey` each allow up to 255 characters, measured
-as Unicode code points. Scheduling an oversized key returns `Error` before the write.
+as Unicode code points. The schedule call throws `ArgumentException` with the measured lengths before any write if a key exceeds this limit.
 
 `using Akka.Reminders.PostgreSql.Hosting;`
 `using Akka.Reminders.PostgreSql.Configuration;`
@@ -751,6 +751,7 @@ retain their required members.
 - `Success`: Reminder scheduled successfully
 - `ShardRegionNotFound`: The scheduler's node neither hosts the target shard region nor has a proxy for it
 - `Error`: Unexpected error occurred
+- `InvalidKey`: The storage provider rejected the key length. The client throws `ArgumentException` for this reply.
 
 **ReminderCancelResponseCode:**
 - `Success`: Reminder(s) cancelled successfully

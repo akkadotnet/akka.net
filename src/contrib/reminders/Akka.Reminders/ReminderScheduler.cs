@@ -730,7 +730,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                             keyLimitStorage.ValidateKey(reminder.Entity, reminder.Key) is { } validationError)
                         {
                             replyTo.Tell(new ReminderProtocol.ReminderScheduled(scheduleSingle,
-                                ReminderScheduleResponseCode.Error, validationError), ActorRefs.NoSender);
+                                ReminderScheduleResponseCode.InvalidKey, validationError), ActorRefs.NoSender);
                             return;
                         }
 

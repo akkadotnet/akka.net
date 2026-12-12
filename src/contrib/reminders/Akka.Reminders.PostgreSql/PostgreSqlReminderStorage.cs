@@ -49,10 +49,14 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         var entityIdLength = CountCharacters(entity.EntityId);
         var keyLength = CountCharacters(key.Name);
         if (regionLength > MaxKeyColumnLength || entityIdLength > MaxKeyColumnLength || keyLength > MaxKeyColumnLength)
-            return $"PostgreSQL reminder key columns are limited to {MaxKeyColumnLength} characters each. " +
-                   $"Lengths: ShardRegionName={regionLength}, EntityId={entityIdLength}, ReminderKey={keyLength}.";
+            return $"PostgreSQL storage limits the shard region name, entity ID, and reminder key to {MaxKeyColumnLength} characters each. " +
+                   $"Measured lengths were {DescribeLength("shard region name", regionLength)}, " +
+                   $"{DescribeLength("entity ID", entityIdLength)}, and {DescribeLength("reminder key", keyLength)}.";
 
         return null;
+
+        static string DescribeLength(string field, int length)
+            => length > MaxKeyColumnLength ? $"{field} ({length}, over the limit)" : $"{field} ({length})";
     }
 
     private static int CountCharacters(string? value)
@@ -84,7 +88,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         CancellationToken cancellationToken = default)
     {
         if (ValidateKey(reminder.Entity, reminder.Key) is { } validationError)
-            return new ReminderProtocol.ReminderScheduled(reminder.ToScheduleReminder(), ReminderScheduleResponseCode.Error, validationError);
+            return new ReminderProtocol.ReminderScheduled(reminder.ToScheduleReminder(), ReminderScheduleResponseCode.InvalidKey, validationError);
 
         await EnsureInitializedAsync(cancellationToken);
         if (!_hasRetryPolicyColumn && reminder.RetryPolicy != ReminderRetryPolicy.UseConfiguredAttemptLimit)

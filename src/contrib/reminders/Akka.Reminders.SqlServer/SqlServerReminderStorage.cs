@@ -33,6 +33,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
     private const int MaxKeyColumnLength = 255;
     private const int MaxClusteredKeyBytes = 900;
     private const int DueTimeBytes = 8; // DATETIME2 defaults to precision 7.
+    private const int MaxCombinedKeyLength = (MaxClusteredKeyBytes - DueTimeBytes) / sizeof(char);
 
     public SqlServerReminderStorage(SqlServerReminderStorageSettings settings, ActorSystem system)
     {
@@ -52,15 +53,19 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         var entityIdLength = entity.EntityId?.Length ?? 0;
         var keyLength = key.Name?.Length ?? 0;
         if (regionLength > MaxKeyColumnLength || entityIdLength > MaxKeyColumnLength || keyLength > MaxKeyColumnLength)
-            return $"SQL Server reminder key columns are limited to {MaxKeyColumnLength} UTF-16 code units each. " +
-                   $"Lengths: ShardRegionName={regionLength}, EntityId={entityIdLength}, ReminderKey={keyLength}.";
+            return $"SQL Server storage limits the shard region name, entity ID, and reminder key to {MaxKeyColumnLength} UTF-16 code units each. " +
+                   $"Measured lengths were {DescribeLength("shard region name", regionLength)}, " +
+                   $"{DescribeLength("entity ID", entityIdLength)}, and {DescribeLength("reminder key", keyLength)}.";
 
-        var keyBytes = (regionLength + entityIdLength + keyLength) * sizeof(char) + DueTimeBytes;
-        if (keyBytes > MaxClusteredKeyBytes)
-            return $"SQL Server reminder primary keys are limited to {MaxClusteredKeyBytes} bytes. This key uses {keyBytes} bytes " +
-                   $"(UTF-16 lengths: ShardRegionName={regionLength}, EntityId={entityIdLength}, ReminderKey={keyLength}; DueTimeUtc={DueTimeBytes} bytes).";
+        var combinedLength = regionLength + entityIdLength + keyLength;
+        if (combinedLength > MaxCombinedKeyLength)
+            return $"SQL Server storage limits the shard region name, entity ID, and reminder key to {MaxCombinedKeyLength} UTF-16 code units combined. " +
+                   $"Shard region name ({regionLength}) + entity ID ({entityIdLength}) + reminder key ({keyLength}) = {combinedLength} UTF-16 code units.";
 
         return null;
+
+        static string DescribeLength(string field, int length)
+            => length > MaxKeyColumnLength ? $"{field} ({length}, over the limit)" : $"{field} ({length})";
     }
 
     public async Task<ReminderProtocol.ReminderScheduled> ScheduleReminderAsync(
@@ -68,7 +73,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         CancellationToken cancellationToken = default)
     {
         if (ValidateKey(reminder.Entity, reminder.Key) is { } validationError)
-            return new ReminderProtocol.ReminderScheduled(reminder.ToScheduleReminder(), ReminderScheduleResponseCode.Error, validationError);
+            return new ReminderProtocol.ReminderScheduled(reminder.ToScheduleReminder(), ReminderScheduleResponseCode.InvalidKey, validationError);
 
         await EnsureInitializedAsync(cancellationToken);
         if (!_hasRetryPolicyColumn && reminder.RetryPolicy != ReminderRetryPolicy.UseConfiguredAttemptLimit)

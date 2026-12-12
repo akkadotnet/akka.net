@@ -228,9 +228,9 @@ Delivery-state writes now happen **before** user messages are sent.
 
 ### Oversized reminder keys
 
-SQL Server and PostgreSQL reject oversized keys before scheduling a write. The caller receives `Error`
-with the measured sizes and the provider's limit. The scheduler skips storage recovery and leaves the
-write circuit breaker alone.
+SQL Server and PostgreSQL reject oversized keys before scheduling a write. The scheduler replies with
+`InvalidKey`, and the client throws `ArgumentException` with the measured lengths and the provider's
+limit. The scheduler skips storage recovery and leaves the write circuit breaker alone.
 
 ### Storage read failure and automatic recovery
 

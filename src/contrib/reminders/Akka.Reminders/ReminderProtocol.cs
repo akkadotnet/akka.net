@@ -198,6 +198,11 @@ public enum ReminderScheduleResponseCode
     /// An error occurred while attempting to schedule the reminder.
     /// </summary>
     Error = 2,
+
+    /// <summary>
+    /// The shard region name, entity ID, or reminder key exceeds the storage provider's key limits.
+    /// </summary>
+    InvalidKey = 3,
 }
 
 public enum FetchRemindersResponseCode
@@ -299,6 +304,27 @@ public static class ReminderProtocol
         /// When the reminder is scheduled to fire.
         /// </summary>
         public DateTimeOffset When => OriginalCommand.When;
+
+        internal ReminderScheduled EnsureValidKey()
+        {
+            if (ResponseCode == ReminderScheduleResponseCode.InvalidKey)
+            {
+                var reason = Message ?? "The shard region name, entity ID, or reminder key exceeds the storage provider's key limits.";
+                throw new ArgumentException(
+                    $"Cannot schedule reminder [{Shorten(OriginalCommand.Key.Name)}] for entity " +
+                    $"[{Shorten(Entity.ShardRegionName)}/{Shorten(Entity.EntityId)}]: {reason} The reminder was not scheduled.");
+            }
+
+            return this;
+
+            static string Shorten(string? value)
+            {
+                if (value is not { Length: > 64 })
+                    return value ?? string.Empty;
+                var length = char.IsHighSurrogate(value[63]) ? 63 : 64; // don't split a surrogate pair
+                return value.Substring(0, length) + "...";
+            }
+        }
     }
 
     public sealed record GetReminders(ReminderEntity Entity) : IReminderQuery, IReminderWireMessage;
