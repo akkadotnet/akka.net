@@ -24,7 +24,7 @@ public partial class ReminderSchedulerTimingSpecs
         var settings = DedicatedSettings(2, TimeSpan.FromSeconds(1)) with
         {
             MaxSlippage = TimeSpan.Zero,
-            MaxRetryBackoff = TimeSpan.FromSeconds(2)
+            MaxRetryBackoff = TimeSpan.FromSeconds(3)
         };
         var (scheduler, entity, region) = Setup("unlimited", storage, settings);
         IReminderClient client = new ReminderClient(scheduler, entity);
@@ -63,7 +63,9 @@ public partial class ReminderSchedulerTimingSpecs
             }, ReplyTimeout, TimeSpan.FromMilliseconds(20), cancellationToken: Ct);
             var pending = Assert.Single((await client.ListRemindersAsync(Ct)).Reminders);
             Assert.Equal(ReminderRetryPolicy.UntilAcknowledged, pending.RetryPolicy);
-            var delay = failure == "timeout" ? settings.AckTimeoutRedeliveryDelay : TimeSpan.FromSeconds(attempt == 0 ? 1 : 2);
+            var delay = attempt == 0 && failure == "timeout"
+                ? settings.AckTimeoutRedeliveryDelay
+                : TimeSpan.FromSeconds(attempt switch { 0 => 1, 1 => 2, _ => 3 });
             Assert.Equal(delay, pending.When - VirtualTime.Now);
             nextAt = pending.When;
 
@@ -137,7 +139,7 @@ public partial class ReminderSchedulerTimingSpecs
         var settings = DedicatedSettings(1, TimeSpan.FromSeconds(1)) with
         {
             MaxSlippage = TimeSpan.Zero,
-            MaxRetryBackoff = TimeSpan.FromSeconds(2),
+            MaxRetryBackoff = TimeSpan.FromSeconds(3),
             PruneInterval = TimeSpan.FromSeconds(1),
             PruneOlderThan = TimeSpan.FromDays(1)
         };
@@ -155,7 +157,7 @@ public partial class ReminderSchedulerTimingSpecs
         await AwaitStatusAsync(scheduler, entity, old.Key, old.DueTimeUtc, ReminderCompletionStatus.Pending);
         var pending = Assert.Single((await client.ListRemindersAsync(Ct)).Reminders, row => row.Key == old.Key);
         Assert.Equal(int.MaxValue, pending.AttemptCount);
-        Assert.Equal(TimeSpan.FromSeconds(2), pending.When - VirtualTime.Now);
+        Assert.Equal(settings.MaxRetryBackoff, pending.When - VirtualTime.Now);
         Assert.True(await storage.CleanUpCompletedRemindersAsync(t0.AddDays(1), Ct));
         VirtualTime.Advance(currentDue - VirtualTime.Now + TimeSpan.FromTicks(1));
         var current = await region.ExpectMsgAsync<ReminderEnvelope<string>>(ReplyTimeout, cancellationToken: Ct);

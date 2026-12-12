@@ -218,12 +218,13 @@ public sealed partial class ReminderModel(ModelSettings settings)
 
     /// <summary>
     /// Where one occurrence stands now, worked out from its deliveries and the answers they got.
-    /// Example, a one-off with AckTimeout 10 s, AckTimeoutRedeliveryDelay 2 s, MaxDeliveryAttempts 3, never acked:
+    /// Example, a one-off with AckTimeout 10 s, AckTimeoutRedeliveryDelay 2 s, RetryBackoffBase 60 s,
+    /// MaxRetryBackoff 10 min and MaxDeliveryAttempts 3, never acked:
     ///   delivered 10:00:00           -> AwaitingAck until 10:00:10
     ///   10:00:10, no ack             -> RetryPending: the retry is due 10:00:12
     ///   10:00:12, nothing arrived    -> RetryOverdue (Liveness reports it)
-    ///   delivered 10:00:12           -> AwaitingAck until 10:00:22, then retry due 10:00:24
-    ///   delivered 10:00:24 (third)   -> AwaitingAck until 10:00:34, then Done: no attempts left
+    ///   delivered 10:00:12           -> AwaitingAck until 10:00:22, then retry due 10:02:22
+    ///   delivered 10:02:22 (third)   -> AwaitingAck until 10:02:32, then Done: no attempts left
     /// An ack while AwaitingAck makes it Done at once. So does a newer occurrence being delivered,
     /// a passed deadline, or a cancel.
     /// </summary>
@@ -242,9 +243,8 @@ public sealed partial class ReminderModel(ModelSettings settings)
             var ackDeadline = slot.Deliveries[^1] + settings.AckTimeout;
             if (Now < ackDeadline)
                 return deadline > Now ? Phase.AwaitingAck : Phase.Done;
-            // No answer in time: retry after the fixed delay, if attempts and the deadline allow.
             var noticed = FirstAwake(ackDeadline);
-            retryAt = noticed + settings.AckTimeoutRedeliveryDelay;
+            retryAt = noticed + settings.TimeoutRetryDelay(slot.Deliveries.Count - 1);
             if (slot.Deliveries.Count >= settings.MaxAttempts || deadline <= noticed || retryAt >= deadline)
                 return Phase.Done;
         }
