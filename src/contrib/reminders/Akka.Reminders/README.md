@@ -196,6 +196,11 @@ public class MyEntityActor : ReceiveActor
 
 ### SQL Server Storage
 
+SQL Server allows up to 255 UTF-16 code units per column and 446 in total across
+`ShardRegionName`, `EntityId`, and `ReminderKey`.
+Scheduling an oversized reminder returns `Error` before any write.
+SQL Server's table-creation warning about the declared maximum key size is expected.
+
 `using Akka.Reminders.SqlServer.Hosting;`
 `using Akka.Reminders.SqlServer.Configuration;`
 
@@ -258,6 +263,9 @@ For production environments, you may prefer to manually create the database sche
 ```
 
 ### PostgreSQL Storage
+
+`ShardRegionName`, `EntityId`, and `ReminderKey` each allow up to 255 characters, measured
+as Unicode code points. Scheduling an oversized key returns `Error` before the write.
 
 `using Akka.Reminders.PostgreSql.Hosting;`
 `using Akka.Reminders.PostgreSql.Configuration;`

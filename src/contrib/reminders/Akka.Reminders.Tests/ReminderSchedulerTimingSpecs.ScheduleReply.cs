@@ -1,4 +1,6 @@
 using Akka.Actor;
+using Akka.Reminders.SqlServer;
+using Akka.Reminders.SqlServer.Configuration;
 using Akka.Reminders.Storage;
 
 namespace Akka.Reminders.Tests;
@@ -9,6 +11,38 @@ namespace Akka.Reminders.Tests;
 /// </summary>
 public partial class ReminderSchedulerTimingSpecs
 {
+    [Fact(DisplayName = "Should_RejectWithoutStorageRecovery_When_ReminderKeyIsOversized")]
+    public async Task Should_RejectWithoutStorageRecovery_When_ReminderKeyIsOversized()
+    {
+        var storage = new FailableReminderStorage(new InMemoryReminderStorage())
+        {
+            KeyLimitStorage = new SqlServerReminderStorage(SqlServerReminderStorageSettings.Create("unused"), Sys)
+        };
+        var settings = DedicatedSettings() with { StorageTimeout = TimeSpan.FromSeconds(1) };
+        var (scheduler, entity, _) = Setup("oversized-key", storage, settings);
+        var due = VirtualTime.Now.AddMinutes(1);
+        var key = new ReminderKey(new string('k', 256));
+        var errors = CreateTestProbe();
+        Sys.EventStream.Subscribe(errors.Ref, typeof(Error));
+
+        var rejected = await scheduler.Ask<ReminderProtocol.ReminderScheduled>(
+            new ReminderProtocol.ScheduleReminder(entity, key, due, "payload"),
+            ReplyTimeout, Ct);
+
+        Assert.Equal(ReminderScheduleResponseCode.Error, rejected.ResponseCode);
+        Assert.Contains("255 UTF-16 code units", rejected.Message);
+        Assert.Contains("ReminderKey=256", rejected.Message);
+
+        VirtualTime.Advance(settings.StorageTimeout * 2);
+        Assert.Null(await StatusAsync(scheduler, entity, key, due));
+        Assert.Equal(0, storage.Fetches);
+
+        var validKey = new ReminderKey("valid");
+        await ScheduleAsync(scheduler, entity, validKey, due, null);
+        Assert.Equal(ReminderCompletionStatus.Pending, (await StatusAsync(scheduler, entity, validKey, due))?.CompletionStatus);
+        await errors.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(100), Ct);
+    }
+
     [Fact(DisplayName = "Should_ReplySuccessAndDeliver_When_OverviewReloadFailsAfterReminderIsStored")]
     public async Task Should_ReplySuccessAndDeliver_When_OverviewReloadFailsAfterReminderIsStored()
     {
