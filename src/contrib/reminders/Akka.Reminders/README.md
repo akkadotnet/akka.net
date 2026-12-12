@@ -265,7 +265,9 @@ For production environments, you may prefer to manually create the database sche
 ### PostgreSQL Storage
 
 `ShardRegionName`, `EntityId`, and `ReminderKey` each allow up to 255 characters, measured
-as Unicode code points. The schedule call throws `ArgumentException` with the measured lengths before any write if a key exceeds this limit.
+as Unicode code points. The primary-key index also limits the three fields to 2,670 UTF-8 bytes
+combined, which fits three full-length fields of ASCII, most accented text, or common CJK characters.
+The schedule call throws `ArgumentException` with the measured lengths before any write if a key exceeds either limit.
 
 `using Akka.Reminders.PostgreSql.Hosting;`
 `using Akka.Reminders.PostgreSql.Configuration;`

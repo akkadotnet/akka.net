@@ -1,6 +1,7 @@
 #nullable enable
 
 using System.Data;
+using System.Text;
 using Akka.Actor;
 using Akka.Reminders.PostgreSql.Configuration;
 using Akka.Reminders.PostgreSql.Internal;
@@ -31,6 +32,12 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
     private const int MaxRemindersPerStatusUpdate = 300;
     private const int MaxKeyColumnLength = 255;
 
+    // The 8 KiB B-tree page permits a 2704-byte index entry. Subtract the 8-byte tuple header,
+    // three 4-byte varlena headers, the 8-byte timestamp, and up to 3 bytes of padding before
+    // each of the second and third strings: 2704 - 8 - 12 - 8 - 6 = 2670.
+    // The timestamp's 8-byte alignment fits within the already aligned 2696-byte prefix budget.
+    private const int MaxCombinedKeyByteLength = 2670;
+
     public PostgreSqlReminderStorage(PostgreSqlReminderStorageSettings settings, ActorSystem system)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
@@ -52,6 +59,14 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
             return $"PostgreSQL storage limits the shard region name, entity ID, and reminder key to {MaxKeyColumnLength} characters each. " +
                    $"Measured lengths were {DescribeLength("shard region name", regionLength)}, " +
                    $"{DescribeLength("entity ID", entityIdLength)}, and {DescribeLength("reminder key", keyLength)}.";
+
+        var regionBytes = Encoding.UTF8.GetByteCount(entity.ShardRegionName ?? string.Empty);
+        var entityIdBytes = Encoding.UTF8.GetByteCount(entity.EntityId ?? string.Empty);
+        var keyBytes = Encoding.UTF8.GetByteCount(key.Name ?? string.Empty);
+        var totalBytes = regionBytes + entityIdBytes + keyBytes;
+        if (totalBytes > MaxCombinedKeyByteLength)
+            return $"PostgreSQL storage limits the shard region name, entity ID, and reminder key to {MaxCombinedKeyByteLength} UTF-8 bytes combined. " +
+                   $"Shard region name ({regionBytes}) + entity ID ({entityIdBytes}) + reminder key ({keyBytes}) = {totalBytes} UTF-8 bytes.";
 
         return null;
 

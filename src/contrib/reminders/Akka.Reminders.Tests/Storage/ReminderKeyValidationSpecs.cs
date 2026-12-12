@@ -72,6 +72,30 @@ public sealed class ReminderKeyValidationSpecs(ITestOutputHelper output) : Akka.
         Assert.Contains("reminder key (256, over the limit)", postgres.ValidateKey(entity, new ReminderKey(atPostgreSqlLimit.Name + "k")));
     }
 
+    [Fact(DisplayName = "Should_EnforceCombinedKeyByteLimit_When_ValidatingPostgreSqlKeys")]
+    public void Should_EnforceCombinedKeyByteLimit_When_ValidatingPostgreSqlKeys()
+    {
+        var storage = CreateStorage("PostgreSql");
+        var supplementary = string.Concat(Enumerable.Repeat("\U0001F642", 254));
+        var entity = new ReminderEntity(supplementary + "r", supplementary + "e");
+        var key = new ReminderKey(string.Concat(Enumerable.Repeat("\U0001F642", 159)));
+        var overLimit = new ReminderKey(key.Name + "k");
+        const string expected = "PostgreSQL storage limits the shard region name, entity ID, and reminder key to 2670 UTF-8 bytes combined. " +
+                                "Shard region name (1017) + entity ID (1017) + reminder key (637) = 2671 UTF-8 bytes.";
+
+        Assert.Null(storage.ValidateKey(entity, key));
+        Assert.Equal(expected, storage.ValidateKey(entity, overLimit));
+    }
+
+    [Fact(DisplayName = "Should_AcceptThreeFullLengthFields_When_ValidatingPostgreSqlCjkKeys")]
+    public void Should_AcceptThreeFullLengthFields_When_ValidatingPostgreSqlCjkKeys()
+    {
+        var field = new string('漢', 255);
+        var storage = CreateStorage("PostgreSql");
+
+        Assert.Null(storage.ValidateKey(new ReminderEntity(field, field), new ReminderKey(field)));
+    }
+
     [Theory(DisplayName = "Should_RejectOversizedKeysBeforeConnecting_When_SchedulingDirectlyToSqlStorage")]
     [InlineData("SqlServer")]
     [InlineData("PostgreSql")]

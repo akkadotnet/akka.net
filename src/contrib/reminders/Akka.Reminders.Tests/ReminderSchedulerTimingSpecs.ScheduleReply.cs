@@ -49,6 +49,8 @@ public partial class ReminderSchedulerTimingSpecs
         Assert.Empty(await inner.GetRemindersForEntityAsync(entity, ct: Ct));
 
         VirtualTime.Advance(settings.StorageTimeout * 2);
+        // Round trip through the scheduler's mailbox so a recovery fetch, if one was scheduled, has run.
+        Assert.Null(await StatusAsync(scheduler, entity, key, due));
         Assert.Equal(0, storage.Fetches);
 
         var validKey = new ReminderKey("valid");
