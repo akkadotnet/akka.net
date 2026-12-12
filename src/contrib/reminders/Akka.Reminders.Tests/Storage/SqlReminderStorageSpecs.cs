@@ -19,6 +19,18 @@ public class SqlServerReminderStorageSpecs : ReminderStorageSpecBase
 
     private string? _connectionString;
 
+    [Fact(DisplayName = "Should_RoundTripAndCancel_When_SqlServerPrimaryKeyIs900Bytes")]
+    public async Task Should_RoundTripAndCancel_When_SqlServerPrimaryKeyIs900Bytes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var entity = CreateTestEntity(new string('r', 255), new string('e', 189));
+        var reminder = CreateTestReminder(entity, CreateTestKey("\U0001F642"));
+
+        Assert.Equal(ReminderScheduleResponseCode.Success, (await Storage!.ScheduleReminderAsync(reminder, ct)).ResponseCode);
+        Assert.Equal(reminder.Key, Assert.Single(await Storage.GetRemindersForEntityAsync(entity, ct: ct)).Key);
+        Assert.Equal(ReminderCancelResponseCode.Success, (await Storage.CancelReminderAsync(entity, reminder.Key, ct)).ResponseCode);
+    }
+
     protected override async Task<bool> CorruptPayloadAsync(ScheduledReminder reminder)
     {
         await using var connection = new Microsoft.Data.SqlClient.SqlConnection(_connectionString);
@@ -66,6 +78,26 @@ public class PostgreSqlReminderStorageSpecs : ReminderStorageSpecBase
     private ActorSystem? _system;
 
     private string? _connectionString;
+
+    [Fact(DisplayName = "Should_RoundTrip_When_PostgreSqlKeyIsAtCombinedByteLimit")]
+    public async Task Should_RoundTrip_When_PostgreSqlKeyIsAtCombinedByteLimit()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        // The two 1017-byte fields each force three bytes of padding before the next field.
+        var prefix = SupplementaryCharacters(254);
+        var entity = CreateTestEntity(prefix + "r", prefix + "e");
+        var key = CreateTestKey(SupplementaryCharacters(159));
+        var reminder = CreateTestReminder(entity, key);
+
+        Assert.Equal(ReminderScheduleResponseCode.Success, (await Storage!.ScheduleReminderAsync(reminder, ct)).ResponseCode);
+        var stored = Assert.Single(await Storage.GetRemindersForEntityAsync(entity, ct: ct));
+        Assert.Equal(entity, stored.Entity);
+        Assert.Equal(key, stored.Key);
+
+        // Vary the upper and lower UTF-8 bytes to keep PostgreSQL from compressing the fields.
+        static string SupplementaryCharacters(int count) =>
+            string.Concat(Enumerable.Range(0, count).Select(i => char.ConvertFromUtf32(0x10000 + i * 0x1001)));
+    }
 
     protected override async Task<bool> CorruptPayloadAsync(ScheduledReminder reminder)
     {
