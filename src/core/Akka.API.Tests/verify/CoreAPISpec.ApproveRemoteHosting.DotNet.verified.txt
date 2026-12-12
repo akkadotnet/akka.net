@@ -11,12 +11,20 @@ namespace Akka.Remote.Hosting
     }
     public static class ArteryRemoteHostingExtensions
     {
+        public static Akka.Hosting.AkkaConfigurationBuilder WithArteryRemoting(this Akka.Hosting.AkkaConfigurationBuilder builder, Akka.Remote.Hosting.ArteryRemoteOptions options) { }
         public static Akka.Hosting.AkkaConfigurationBuilder WithArteryRemoting(this Akka.Hosting.AkkaConfigurationBuilder builder, System.Action<Akka.Remote.Hosting.ArteryRemoteOptions> configure) { }
     }
     public sealed class ArteryRemoteOptions
     {
         public ArteryRemoteOptions() { }
+        public string? BindHostName { get; set; }
+        public int? BindPort { get; set; }
+        public System.TimeSpan? HandshakeTimeout { get; set; }
         public string? HostName { get; set; }
+        public System.Collections.Generic.IReadOnlyList<string>? LargeMessageDestinations { get; set; }
+        public long? MaximumFrameSize { get; set; }
+        public long? MaximumLargeFrameSize { get; set; }
+        public int? OutboundMessageQueueSize { get; set; }
         public int? Port { get; set; }
         public Akka.Remote.Artery.ArteryTlsSettings? Tls { get; set; }
     }

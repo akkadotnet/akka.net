@@ -14,6 +14,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
 using System.Net;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -362,10 +363,12 @@ namespace Akka.Remote.Artery
         /// <inheritdoc/>
         public override Address DefaultAddress => _defaultAddress!;
 
+        internal EndPoint? BoundEndpoint => _binding?.LocalAddress;
+
         /// <inheritdoc/>
         public override void Start()
         {
-            _log.Info("Starting Artery TCP remoting on [{0}:{1}]", _settings.CanonicalHostname, _settings.CanonicalPort);
+            _log.Info("Starting Artery TCP remoting on [{0}:{1}]", _settings.BindHostname, _settings.BindPort);
             _log.Warning(
                 "Artery TCP remoting is EXPERIMENTAL and under active development -- reliable system-message " +
                 "delivery (seq/Ack/Nack/resend over the control stream), outbound lanes " +
@@ -445,9 +448,9 @@ namespace Akka.Remote.Artery
             // `Tcp.ConfirmedClose` (FIN on the write half only) instead, keeping the read side open
             // for as long as the peer keeps sending.
             var inboundConnections = _tlsSettings is null
-                ? _tcp.Bind(_settings.CanonicalHostname, _settings.CanonicalPort,
+                ? _tcp.Bind(_settings.BindHostname, _settings.BindPort,
                     options: _arterySocketOptions, halfClose: true)
-                : _tcp.BindTls(_settings.CanonicalHostname, _settings.CanonicalPort,
+                : _tcp.BindTls(_settings.BindHostname, _settings.BindPort,
                     _tlsSettings.ServerSettings, options: _arterySocketOptions, halfClose: true);
 
             var inboundReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -480,14 +483,15 @@ namespace Akka.Remote.Artery
             _ = acceptCompletion.ContinueWith(t => _log.Error(t.Exception!.GetBaseException(), "Artery TCP accept stream failed."),
                 TaskContinuationOptions.OnlyOnFaulted);
 
+            var bindTimeout = _settings.BindTimeout ?? Provider.RemoteSettings.StartupTimeout;
             try
             {
                 // Start is synchronous and must return with DefaultAddress set. For canonical.port = 0,
                 // the port is only available once the bind task completes.
-                if (!bindingTask.Wait(Provider.RemoteSettings.StartupTimeout))
+                if (!bindingTask.Wait(bindTimeout))
                     throw new RemoteTransportException(
-                        $"Artery TCP remoting failed to bind to [{_settings.CanonicalHostname}:{_settings.CanonicalPort}] " +
-                        $"within {Provider.RemoteSettings.StartupTimeout}.");
+                        $"Artery TCP remoting failed to bind to [{_settings.BindHostname}:{_settings.BindPort}] " +
+                        $"within {bindTimeout}.");
 
                 _binding = bindingTask.GetAwaiter().GetResult();
 
@@ -500,7 +504,11 @@ namespace Akka.Remote.Artery
                 beforeInboundContextInitialized?.Invoke(boundEndpoint, firstConnectionReached!.Task)
                     .GetAwaiter().GetResult();
 
-                var address = new Address("akka", System.Name, _settings.CanonicalHostname, boundEndpoint.Port);
+                var advertisedPort = _settings.CanonicalPort == 0 ? boundEndpoint.Port : _settings.CanonicalPort;
+                var advertisedHost = _settings.CanonicalHostname;
+                if (IPAddress.TryParse(advertisedHost, out var ip) && ip.AddressFamily == AddressFamily.InterNetworkV6)
+                    advertisedHost = IpExtensions.SafeMapIPv6(ip);
+                var address = new Address("akka", System.Name, advertisedHost, advertisedPort);
                 _localUniqueAddress = new UniqueAddress(address, AddressUidExtension.Uid(System));
                 _inboundContext = new AssociationRegistryInboundContext(_registry, _localUniqueAddress, SendControlToAddress);
                 _defaultAddress = address;
@@ -511,7 +519,8 @@ namespace Akka.Remote.Artery
                 SubscribeControl(this);
                 inboundReady.SetResult();
 
-                _log.Info("Artery TCP remoting started; listening on [{0}]", address);
+                _log.Info("Artery TCP remoting started; listening on [{0}], advertising [{1}]",
+                    boundEndpoint, address);
             }
             catch
             {

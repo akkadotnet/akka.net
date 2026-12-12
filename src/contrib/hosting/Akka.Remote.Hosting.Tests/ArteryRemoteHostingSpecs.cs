@@ -7,8 +7,10 @@
 #nullable enable
 
 using System;
+using System.IO;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
@@ -19,13 +21,14 @@ using Akka.Remote.Artery;
 using Akka.Remote.Hosting;
 using Akka.Tests.IO;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Xunit;
 
 namespace Akka.Remote.Hosting.Tests
 {
-    public class ArteryRemoteHostingSpecs
+    public sealed class ArteryRemoteHostingSpecs
     {
         [Fact(DisplayName = "WithArteryRemoting enables Artery and maps explicitly supplied address values")]
         public void Should_EnableArteryAndMapExplicitHostAndPort()
@@ -45,6 +48,116 @@ namespace Akka.Remote.Hosting.Tests
             builder.ActorRefProvider.Value.Should().Be(ProviderSelection.Remote.Instance);
         }
 
+        [Fact(DisplayName = "Should_MapTypedOptions_When_ConfiguringArteryRemoting")]
+        public void Should_MapTypedOptions_When_ConfiguringArteryRemoting()
+        {
+            var options = new ArteryRemoteOptions();
+            ConfigureOptions(options);
+            var builder = CreateBuilder().WithArteryRemoting(options);
+
+            var artery = builder.Configuration.Value.GetConfig("akka.remote.artery");
+            artery.GetString("bind.hostname").Should().Be("0.0.0.0");
+            artery.GetInt("bind.port").Should().Be(0);
+            artery.GetByteSize("advanced.maximum-frame-size").Should().Be(524288);
+            artery.GetByteSize("advanced.maximum-large-frame-size").Should().Be(4194304);
+            artery.GetStringList("large-message-destinations").Should().Equal("/user/large/*", "/user/bulk/**");
+            artery.GetInt("advanced.outbound-message-queue-size").Should().Be(4096);
+            artery.GetTimeSpan("advanced.handshake-timeout").Should().Be(TimeSpan.FromSeconds(30.5));
+
+            var configuredByDelegate = CreateBuilder().WithArteryRemoting(ConfigureOptions);
+            configuredByDelegate.Configuration.Value.ToString().Should().Be(builder.Configuration.Value.ToString());
+        }
+
+        [Fact(DisplayName = "Should_BindArteryOptions_When_LoadingJsonConfiguration")]
+        public void Should_BindArteryOptions_When_LoadingJsonConfiguration()
+        {
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes("""
+                {
+                  "Akka": {
+                    "Artery": {
+                      "HostName": "my-pod.my-service",
+                      "Port": 25520,
+                      "BindHostName": "0.0.0.0",
+                      "BindPort": 0,
+                      "MaximumFrameSize": 524288,
+                      "MaximumLargeFrameSize": 4194304,
+                      "LargeMessageDestinations": ["/user/large/*", "/user/bulk/**"],
+                      "OutboundMessageQueueSize": 4096,
+                      "HandshakeTimeout": "00:00:30.5"
+                    }
+                  }
+                }
+                """));
+            var config = new ConfigurationBuilder().AddJsonStream(stream).Build();
+            var options = config.GetSection("Akka:Artery").Get<ArteryRemoteOptions>();
+
+            var expected = new ArteryRemoteOptions();
+            ConfigureOptions(expected);
+            options.Should().BeEquivalentTo(expected);
+        }
+
+        [Theory(DisplayName = "Should_RejectBothRemotingCalls_When_CreatingTheActorSystem")]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Should_RejectBothRemotingCalls_When_CreatingTheActorSystem(bool classicFirst)
+        {
+            var services = new ServiceCollection();
+            services.AddAkka("ConflictingRemoting", (builder, _) =>
+            {
+                if (classicFirst)
+                    builder.WithRemoting("127.0.0.1", 0).WithArteryRemoting(new ArteryRemoteOptions { Port = 0 });
+                else
+                    builder.WithArteryRemoting(options => options.Port = 0).WithRemoting("127.0.0.1", 0);
+            });
+
+            using var provider = services.BuildServiceProvider();
+            provider.GetRequiredService<AkkaConfigurationBuilder>();
+            Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<ActorSystem>());
+        }
+
+        [Fact(DisplayName = "Should_RejectOutOfRangeValues_When_ConfiguringArteryRemoting")]
+        public void Should_RejectOutOfRangeValues_When_ConfiguringArteryRemoting()
+        {
+            var builder = CreateBuilder();
+            Assert.Throws<ArgumentOutOfRangeException>(() => builder.WithArteryRemoting(o => o.BindPort = -1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => builder.WithArteryRemoting(o => o.BindPort = 65536));
+            Assert.Throws<ArgumentOutOfRangeException>(() => builder.WithArteryRemoting(o => o.OutboundMessageQueueSize = 0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => builder.WithArteryRemoting(o => o.HandshakeTimeout = TimeSpan.Zero));
+        }
+
+        [Theory(DisplayName = "Should_RejectWildcardCanonicalHosts_When_ConfiguringArteryRemoting")]
+        [InlineData("0.0.0.0")]
+        [InlineData("::")]
+        [InlineData("[::]")]
+        public void Should_RejectWildcardCanonicalHosts_When_ConfiguringArteryRemoting(string hostName)
+        {
+            Assert.Throws<ArgumentException>(() => CreateBuilder().WithArteryRemoting(options => options.HostName = hostName));
+        }
+
+        [Theory(DisplayName = "Should_RejectInvalidFrameSizes_When_ConfiguringArteryRemoting")]
+        [InlineData(0L, null)]
+        [InlineData(null, 0L)]
+        [InlineData(0x0100_0000L, null)]
+        [InlineData(null, 0x0100_0000L)]
+        [InlineData(1024L, 512L)]
+        public void Should_RejectInvalidFrameSizes_When_ConfiguringArteryRemoting(long? maximumFrameSize, long? maximumLargeFrameSize)
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() => CreateBuilder().WithArteryRemoting(new ArteryRemoteOptions
+            {
+                MaximumFrameSize = maximumFrameSize,
+                MaximumLargeFrameSize = maximumLargeFrameSize
+            }));
+        }
+
+        [Theory(DisplayName = "Should_RejectBlankLargeMessageDestinations_When_ConfiguringArteryRemoting")]
+        [InlineData(null)]
+        [InlineData(" \t")]
+        public void Should_RejectBlankLargeMessageDestinations_When_ConfiguringArteryRemoting(string? destination)
+        {
+            Assert.Throws<ArgumentException>(() => CreateBuilder().WithArteryRemoting(options =>
+                options.LargeMessageDestinations = ["/user/large/*", destination!]));
+        }
+
         [Fact(DisplayName = "WithArteryRemoting preserves configured address values when options omit them")]
         public void Should_PreserveConfiguredAddressWhenOptionsOmitValues()
         {
@@ -52,6 +165,8 @@ namespace Akka.Remote.Hosting.Tests
             builder.AddHocon(ConfigurationFactory.ParseString("""
                 akka.remote.artery.canonical.hostname = "configured-host"
                 akka.remote.artery.canonical.port = 12345
+                akka.remote.artery.bind.hostname = "0.0.0.0"
+                akka.remote.artery.bind.port = 0
                 """), HoconAddMode.Append);
 
             builder.WithArteryRemoting(_ => { });
@@ -60,6 +175,10 @@ namespace Akka.Remote.Hosting.Tests
             config.GetBoolean("akka.remote.artery.enabled").Should().BeTrue();
             config.GetString("akka.remote.artery.canonical.hostname").Should().Be("configured-host");
             config.GetInt("akka.remote.artery.canonical.port").Should().Be(12345);
+            config.GetString("akka.remote.artery.bind.hostname").Should().Be("0.0.0.0");
+            config.GetInt("akka.remote.artery.bind.port").Should().Be(0);
+            config.HasPath("akka.remote.artery.advanced").Should().BeFalse();
+            config.HasPath("akka.remote.artery.large-message-destinations").Should().BeFalse();
         }
 
         [Fact(DisplayName = "WithArteryRemoting keeps an existing Cluster provider")]
@@ -175,6 +294,8 @@ namespace Akka.Remote.Hosting.Tests
                         {
                             options.HostName = "127.0.0.1";
                             options.Port = 0;
+                            options.BindHostName = "0.0.0.0";
+                            options.BindPort = 0;
                             options.Tls = ArteryTlsSettings.Mutual(source, policy);
                         });
                         more?.Invoke(builder);
@@ -214,6 +335,19 @@ namespace Akka.Remote.Hosting.Tests
 
         private static AkkaConfigurationBuilder CreateBuilder() =>
             new(new ServiceCollection(), "ArteryHostingTest");
+
+        private static void ConfigureOptions(ArteryRemoteOptions options)
+        {
+            options.HostName = "my-pod.my-service";
+            options.Port = 25520;
+            options.BindHostName = "0.0.0.0";
+            options.BindPort = 0;
+            options.MaximumFrameSize = 524288;
+            options.MaximumLargeFrameSize = 4194304;
+            options.LargeMessageDestinations = ["/user/large/*", "/user/bulk/**"];
+            options.OutboundMessageQueueSize = 4096;
+            options.HandshakeTimeout = TimeSpan.FromSeconds(30.5);
+        }
 
         private static TlsPeerPolicy AcceptAllPolicy() =>
             TlsPeerPolicy.CustomTrust((_, _, _, _, _) => true);

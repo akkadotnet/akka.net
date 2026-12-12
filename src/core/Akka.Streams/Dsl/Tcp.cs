@@ -186,6 +186,10 @@ namespace Akka.Streams.Dsl
         public Source<Tcp.IncomingConnection, Task<Tcp.ServerBinding>> Bind(string host, int port, int backlog = 100,
             IImmutableList<Inet.SocketOption> options = null, bool halfClose = false, TimeSpan? idleTimeout = null)
         {
+            // DNS rejects wildcard addresses, which are valid local bind endpoints.
+            if (IPAddress.TryParse(host, out var address))
+                return CreateBindingSource(new IPEndPoint(address, port), backlog, options, halfClose, idleTimeout, null);
+
             // DnsEndpoint isn't allowed
             var ipAddresses = System.Net.Dns.GetHostAddressesAsync(host).Result;
             if (ipAddresses.Length == 0)
@@ -245,6 +249,9 @@ namespace Akka.Streams.Dsl
             bool halfClose = false, TimeSpan? idleTimeout = null)
         {
             if (tlsSettings == null) throw new ArgumentNullException(nameof(tlsSettings));
+            if (IPAddress.TryParse(host, out var address))
+                return CreateBindingSource(new IPEndPoint(address, port), backlog, options, halfClose, idleTimeout, tlsSettings);
+
             var ipAddresses = System.Net.Dns.GetHostAddresses(host);
             if (ipAddresses.Length == 0)
                 throw new ArgumentException($"Couldn't resolve IpAddress for host {host}", nameof(host));

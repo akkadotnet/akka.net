@@ -71,8 +71,8 @@ unless the application is deliberately changing it.
 
 | Classic configuration | Artery configuration |
 | --- | --- |
-| `akka.remote.dot-netty.tcp.hostname` | `akka.remote.artery.canonical.hostname`. |
-| `akka.remote.dot-netty.tcp.port` | `akka.remote.artery.canonical.port`; default changes from `2552` to `25520`. You may explicitly keep an existing port during a coordinated switch. |
+| `akka.remote.dot-netty.tcp.hostname` and `public-hostname` | `akka.remote.artery.bind.hostname` and `canonical.hostname`, respectively. |
+| `akka.remote.dot-netty.tcp.port` and `public-port` | `akka.remote.artery.bind.port` and `canonical.port`, respectively. The default port changes from `2552` to `25520`. You can explicitly keep an existing port during a coordinated switch. |
 | `akka.remote.enabled-transports` | Select Artery with `akka.remote.artery.enabled = on`; do not add it as a classic transport driver. |
 | `akka.remote.dot-netty.tcp.maximum-frame-size` | Review `akka.remote.artery.advanced.maximum-frame-size` against actual serialized message sizes; the protocols have different envelope overhead. |
 | `akka.remote.dot-netty.tcp.ssl` | Create an `ArteryTlsSetup` or set the Hosting TLS profile, as described below. |
@@ -85,16 +85,18 @@ lists the supported `akka.remote.artery` settings.
 
 ### Check Bind and Advertised Addresses
 
-The current Artery TCP implementation uses `canonical.hostname` and `canonical.port` both
-to bind the listener and to construct the address advertised to peers. It does not expose
-separate `bind.hostname` or `bind.port` settings. A canonical port of `0` binds an available
-port and advertises the actual bound port; use a stable port for configured seed nodes.
+Artery advertises `canonical.hostname` and `canonical.port` to peers. Set `bind.hostname`
+and `bind.port` under `akka.remote.artery` when the local listener uses a different
+address. For example, a container can bind to `0.0.0.0` and advertise its pod hostname.
+The wildcard addresses `0.0.0.0` and `::` listen on all IPv4 and IPv6 interfaces,
+respectively. Keep `canonical.hostname` reachable by peers; IPv6 literals are bracketed
+in advertised addresses, for example `[::1]`.
+Each empty bind value uses its canonical counterpart. A bind port of `0` picks an
+available port. A canonical port of `0` advertises the actual bound port, and an explicit
+canonical port is advertised as configured. Use a stable port for configured seed nodes.
+The optional `bind.bind-timeout` controls the startup wait for the listener and defaults
+to `akka.remote.startup-timeout`. Set it to a positive duration up to 2,147,483,647 ms.
 Artery waits until inbound remoting is ready before handling connections accepted during startup.
-
-Classic deployments using `hostname = 0.0.0.0` with a different `public-hostname`, or a
-different `public-port` behind port mapping, need an address plan before migrating. Those
-DotNetty settings do not configure Artery. Choose a hostname that resolves to a local
-interface for binding and is reachable by peers; do not advertise `0.0.0.0` as a peer address.
 
 ### Update Every Remote Address
 
@@ -114,10 +116,17 @@ Keeping the old port does not preserve wire compatibility. A local actor path su
 
 Reference `Akka.Remote.Hosting` at the same v1.6 version as the other Akka packages and
 import `Akka.Remote.Hosting`. Replace the classic `WithRemoting` transport configuration
-with `WithArteryRemoting`. It enables Artery and accepts `HostName`, `Port`, and an optional
-`Tls` profile. Configure clustering through the existing cluster builder as usual: the
-Artery helper preserves a Cluster provider, while a local or unspecified provider becomes
-Remote. Omitted host and port values come from the application's configuration.
+with `WithArteryRemoting`. Calling both methods on the same builder causes actor system
+creation to fail. The Artery helper preserves a Cluster provider, while a local or
+unspecified provider becomes Remote.
+
+Configure Artery with a delegate or pass an `ArteryRemoteOptions` instance directly, such
+as one bound with `configuration.GetSection("Akka:Artery").Get<ArteryRemoteOptions>()`.
+`HostName` and `Port` set the advertised address. `BindHostName` and `BindPort` set the
+listener address. The other optional settings are `MaximumFrameSize`, `MaximumLargeFrameSize`,
+`LargeMessageDestinations`, `OutboundMessageQueueSize`, and `HandshakeTimeout`. A `*`
+wildcard in a large-message destination must be a whole path segment, as in `/user/large/*`.
+Properties left unset use the application's HOCON. Supply the optional `Tls` profile in code.
 
 This compiled example supplies an mTLS profile to the Hosting builder:
 

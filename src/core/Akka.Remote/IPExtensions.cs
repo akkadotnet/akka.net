@@ -19,6 +19,8 @@ namespace Akka.Remote
     /// </summary>
     internal static class IpExtensions
     {
+        internal static string SafeMapIPv6(IPAddress ip) => ip.AddressFamily == AddressFamily.InterNetworkV6 ? "[" + ip + "]" : ip.ToString();
+
         /// <summary>
         /// Reads a field by name using reflection, including non-public instance and static fields.
         /// </summary>
