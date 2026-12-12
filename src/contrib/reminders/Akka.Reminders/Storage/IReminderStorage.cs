@@ -193,6 +193,20 @@ public interface IConditionalReminderMutationStorage : IReminderStorage;
 /// </summary>
 public interface IReminderRetryPolicyStorage : IReminderStorage;
 
+/// <summary>
+/// Declares that the provider can validate key limits before scheduling a reminder.
+/// Storage wrappers must forward this capability so oversized keys can be rejected
+/// without triggering storage recovery in the scheduler.
+/// </summary>
+public interface IReminderKeyLimitStorage : IReminderStorage
+{
+    /// <summary>
+    /// Checks the entity and reminder key against the provider's key limits without accessing storage.
+    /// </summary>
+    /// <returns>A validation message if a limit is exceeded, or <see langword="null"/> otherwise.</returns>
+    string? ValidateKey(ReminderEntity entity, ReminderKey key);
+}
+
 /// <summary>Storage implementation for reminders.</summary>
 public interface IReminderStorage
 {
