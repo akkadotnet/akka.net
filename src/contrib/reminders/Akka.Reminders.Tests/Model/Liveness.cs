@@ -18,7 +18,7 @@ public static class Liveness
             "docs: Scheduler tick; Scheduler lag longer than the repeat interval; Meaning of a scheduling error; Storage read failure and automatic recovery",
             DeliveredOnTime),
         ("RetriedOnTime",
-            "A delivery that gets no ack within AckTimeout is sent again after AckTimeoutRedeliveryDelay, and a nacked one at the time the nack reply gave, while attempts and the deadline allow.",
+            "A delivery that gets no ack within AckTimeout is sent again after the first-attempt delay or the configured backoff. A nacked delivery retries at the time the nack reply gave. Both require attempts and time remaining.",
             "docs: Ack lost or recipient crashes before acking; Negative acknowledgement handler",
             RetriedOnTime),
     ];
@@ -67,9 +67,23 @@ public static class Liveness
                AmbiguousAttempts(h, entity, from, to) >= s.MaxAttempts - observedAttempts;
     }
 
+    // A commit fault alone between a nack request and its immediate Error reply belongs to
+    // the observed attempt the nack answers. Other landed commit faults may hide additional sends.
     private static int AmbiguousAttempts(History h, int entity, DateTimeOffset from, DateTimeOffset to) =>
         h.Troubles.Count(t => t.Touches(entity) && t.At >= from && t.At <= to &&
-                             t is { Call: StorageCall.Commit, Kind: FaultKind.AppliedThenFail });
+                             t is { Call: StorageCall.Commit, Kind: FaultKind.AppliedThenFail } &&
+                             !h.Nacks.Any(n => n.Reply == ReminderNackResponseCode.Error &&
+                                               n.Asked + 1 == t.Seq && n.Seq == t.Seq + 1 && n.At == t.At));
+
+    private static int PossibleHiddenSends(History h, Reminder r, DateTimeOffset due, DateTimeOffset from, DateTimeOffset lastSent)
+    {
+        var lastSentSeq = h.Deliveries.LastOrDefault(d => d.Id == r.Id && d.Due == due && d.At == lastSent)?.Seq ?? long.MaxValue;
+        var entity = ReminderApp.EntityOf(r.Entity);
+        var key = ReminderApp.KeyOf(r.Key);
+        return h.Troubles.Count(t => t.At >= from && t.At <= lastSent && t.Seq < lastSentSeq &&
+            t is { Call: StorageCall.Commit, Kind: FaultKind.AppliedThenFail } &&
+            t.SendTargets.Any(a => a.Entity == entity && a.Key == key && a.DueTimeUtc == due));
+    }
 
     private static DateTimeOffset FirstPossibleAttempt(Reminder r, DateTimeOffset due, ModelSettings s) =>
         r.SavedAt > due - s.MaxSlippage ? r.SavedAt : due - s.MaxSlippage;
@@ -93,14 +107,25 @@ public static class Liveness
             if (!r.Slots.TryGetValue(due, out var slot) || slot.Acknowledgement == AcknowledgementState.AcceptanceUnknown || model.PhaseOf(r, due) != Phase.RetryOverdue)
                 continue;
             var attemptStart = FirstPossibleAttempt(r, due, s);
+            var lastSent = slot.Deliveries[^1];
             // A nack's promised time is already durable and does not get another delay after a stall.
-            var retryAt = slot.RetryAt ?? AfterSlowCalls(h, r.Entity, model.FirstAwake(slot.Deliveries[^1] + s.AckTimeout)) +
-                s.AckTimeoutRedeliveryDelay;
-            var by = h.TroubleOver(r.Entity, model.FirstAwake(retryAt));
+            var retryAt = slot.RetryAt;
+            if (retryAt is null)
+            {
+                // A commit that landed but reported failure may have consumed an attempt before the last send.
+                // Bound the delay using both ends of the possible count because the first delay can exceed backoff.
+                var observedFailures = slot.Deliveries.Count - 1;
+                var hiddenAttempts = PossibleHiddenSends(h, r, due, attemptStart, lastSent);
+                var observedDelay = s.TimeoutRetryDelay(observedFailures);
+                var possibleDelay = s.TimeoutRetryDelay(observedFailures + hiddenAttempts);
+                var noticed = AfterSlowCalls(h, r.Entity, model.FirstAwake(lastSent + s.AckTimeout));
+                retryAt = noticed + (observedDelay > possibleDelay ? observedDelay : possibleDelay);
+            }
+            var by = h.TroubleOver(r.Entity, model.FirstAwake(retryAt.Value));
             if (by > model.Now || r.Deadline(due) <= by ||
                 LostToTrouble(h, r.Entity, attemptStart, by, s, slot.Deliveries.Count))
                 continue;
-            yield return $"reminder {r.Id} (entity {r.Entity}, key {r.Key}) due {Journal.T(due)} was last sent at {Journal.T(slot.Deliveries[^1])}, got no ack, and its retry owed by {Journal.T(by)} has not arrived";
+            yield return $"reminder {r.Id} (entity {r.Entity}, key {r.Key}) due {Journal.T(due)} was last sent at {Journal.T(lastSent)}, got no ack, and its retry owed by {Journal.T(by)} has not arrived";
         }
     }
 }

@@ -7,46 +7,90 @@ namespace Akka.Reminders.Tests;
 
 public partial class ReminderSchedulerTimingSpecs
 {
-    [Fact(DisplayName = "Should_UseFixedTimeoutDelayAndExponentialNackBackoff_When_RetryingWithAnAttemptLimit")]
-    public async Task Should_UseFixedTimeoutDelayAndExponentialNackBackoff_When_RetryingWithAnAttemptLimit()
+    [Fact(DisplayName = "Should_UsePromptThenCappedExponentialRetries_When_NoAckArrives")]
+    public async Task Should_UsePromptThenCappedExponentialRetries_When_NoAckArrives()
     {
-        var settings = new ReminderSettings { MaxSlippage = TimeSpan.Zero, MaxDeliveryAttempts = 4 };
-        var (scheduler, entity, region) = Setup("retry-delays", settings: settings);
+        var settings = new ReminderSettings { MaxSlippage = TimeSpan.Zero, MaxDeliveryAttempts = 6 };
+        var storage = new InMemoryReminderStorage();
+        var (scheduler, entity, region) = Setup("timeout-backoff", storage, settings);
+        var key = new ReminderKey("job");
+        var due = VirtualTime.Now.AddSeconds(1);
+        await ScheduleAsync(scheduler, entity, key, due, interval: null);
+        await AwaitStatusAsync(scheduler, entity, key, due, ReminderCompletionStatus.Pending);
+        VirtualTime.Advance(due - VirtualTime.Now);
+
+        int[] retryDelaysInSeconds = [2, 120, 240, 480, 600];
+        for (var attempt = 0; attempt < retryDelaysInSeconds.Length; attempt++)
+        {
+            var envelope = await region.ExpectMsgAsync<ReminderEnvelope<string>>(ReplyTimeout, cancellationToken: Ct);
+            Assert.Equal(due, envelope.DueTimeUtc);
+            var ackDeadline = VirtualTime.Now + settings.AckTimeout;
+            Assert.Equal(ackDeadline, envelope.Deadline.UtcDateTime);
+
+            VirtualTime.Advance(settings.AckTimeout);
+            await AwaitStatusAsync(scheduler, entity, key, due, ReminderCompletionStatus.Pending);
+            var pending = Assert.Single(await storage.GetRemindersForEntityAsync(entity, ct: Ct));
+            Assert.Equal(attempt + 1, pending.AttemptCount);
+            Assert.Equal(ackDeadline.AddSeconds(retryDelaysInSeconds[attempt]), pending.When);
+            VirtualTime.Advance(pending.When - VirtualTime.Now);
+        }
+
+        var final = await region.ExpectMsgAsync<ReminderEnvelope<string>>(ReplyTimeout, cancellationToken: Ct);
+        Assert.Equal(due, final.DueTimeUtc);
+        VirtualTime.Advance(settings.AckTimeout);
+        await AwaitStatusAsync(scheduler, entity, key, due, ReminderCompletionStatus.Failed);
+        Assert.Equal(settings.MaxDeliveryAttempts, (await StatusAsync(scheduler, entity, key, due))?.AttemptCount);
+        Assert.Empty(await storage.GetRemindersForEntityAsync(entity, ct: Ct));
+    }
+
+    [Theory(DisplayName = "Should_UseBackoffAndRespectTheDeliveryWindow_When_ATimeoutFollowsANack")]
+    [InlineData(180, ReminderCompletionStatus.Expired)]
+    [InlineData(240, ReminderCompletionStatus.Failed)]
+    public async Task Should_UseBackoffAndRespectTheDeliveryWindow_When_ATimeoutFollowsANack(
+        int windowSeconds, ReminderCompletionStatus finalStatus)
+    {
+        var settings = new ReminderSettings { MaxSlippage = TimeSpan.Zero, MaxDeliveryAttempts = 3 };
+        var (scheduler, entity, region) = Setup("nack-then-timeout", settings: settings);
         IReminderClient client = new ReminderClient(scheduler, entity);
         var key = new ReminderKey("job");
         var due = VirtualTime.Now.AddSeconds(1);
-        await ScheduleAsync(scheduler, entity, key, due, interval: null, window: TimeSpan.FromMinutes(4));
-        VirtualTime.Advance(due - VirtualTime.Now + TimeSpan.FromTicks(1));
+        var window = TimeSpan.FromSeconds(windowSeconds);
+        await ScheduleAsync(scheduler, entity, key, due, interval: null, window: window);
+        await AwaitStatusAsync(scheduler, entity, key, due, ReminderCompletionStatus.Pending);
+        VirtualTime.Advance(due - VirtualTime.Now);
 
-        for (var attempt = 0; attempt < 2; attempt++)
+        var first = await region.ExpectMsgAsync<ReminderEnvelope<string>>(ReplyTimeout, cancellationToken: Ct);
+        var nack = await client.NackAsync(first, "failed", Ct);
+        Assert.Equal(ReminderNackResponseCode.RetryScheduled, nack.ResponseCode);
+        Assert.Equal(due.AddSeconds(60), nack.NextAttemptAtUtc);
+        VirtualTime.Advance(nack.NextAttemptAtUtc!.Value - VirtualTime.Now);
+
+        var second = await region.ExpectMsgAsync<ReminderEnvelope<string>>(ReplyTimeout, cancellationToken: Ct);
+        var ackDeadline = VirtualTime.Now + settings.AckTimeout;
+        Assert.Equal(finalStatus == ReminderCompletionStatus.Expired ? due + window : ackDeadline, second.Deadline.UtcDateTime);
+        VirtualTime.Advance(settings.AckTimeout);
+
+        if (finalStatus == ReminderCompletionStatus.Failed)
         {
-            var envelope = await region.ExpectMsgAsync<ReminderEnvelope<string>>(ReplyTimeout, cancellationToken: Ct);
-            var nack = await client.NackAsync(envelope, "failed", Ct);
-            Assert.Equal(ReminderNackResponseCode.RetryScheduled, nack.ResponseCode);
-            Assert.Equal(VirtualTime.Now.AddSeconds(60 * (attempt + 1)), nack.NextAttemptAtUtc);
-            VirtualTime.Advance(nack.NextAttemptAtUtc!.Value - VirtualTime.Now + TimeSpan.FromTicks(1));
+            await AwaitStatusAsync(scheduler, entity, key, due, ReminderCompletionStatus.Pending);
+            var pending = Assert.Single((await client.ListRemindersAsync(Ct)).Reminders);
+            Assert.Equal(2, pending.AttemptCount);
+            Assert.Equal(ackDeadline.AddSeconds(120), pending.When);
+
+            VirtualTime.Advance(pending.When - VirtualTime.Now);
+            var third = await region.ExpectMsgAsync<ReminderEnvelope<string>>(ReplyTimeout, cancellationToken: Ct);
+            Assert.Equal(due, third.DueTimeUtc);
+            VirtualTime.Advance(settings.AckTimeout);
         }
 
-        var third = await region.ExpectMsgAsync<ReminderEnvelope<string>>(ReplyTimeout, cancellationToken: Ct);
-        Assert.Equal(due, third.DueTimeUtc);
-        Assert.Equal(VirtualTime.Now + settings.AckTimeout, third.Deadline.UtcDateTime);
-        VirtualTime.Advance(settings.AckTimeout + TimeSpan.FromTicks(1));
-        await AwaitStatusAsync(scheduler, entity, key, due, ReminderCompletionStatus.Pending);
-        var pending = Assert.Single((await client.ListRemindersAsync(Ct)).Reminders);
-        Assert.Equal(3, pending.AttemptCount);
-        Assert.Equal(VirtualTime.Now.AddSeconds(2), pending.When);
-
-        VirtualTime.Advance(TimeSpan.FromSeconds(2) + TimeSpan.FromTicks(1));
-        var fourth = await region.ExpectMsgAsync<ReminderEnvelope<string>>(ReplyTimeout, cancellationToken: Ct);
-        Assert.Equal(due, fourth.DueTimeUtc);
-        VirtualTime.Advance(settings.AckTimeout + TimeSpan.FromTicks(1));
-        await AwaitStatusAsync(scheduler, entity, key, due, ReminderCompletionStatus.Failed);
-        Assert.Equal(4, (await StatusAsync(scheduler, entity, key, due))?.AttemptCount);
+        await AwaitStatusAsync(scheduler, entity, key, due, finalStatus);
+        Assert.Equal(finalStatus == ReminderCompletionStatus.Expired ? 2 : 3,
+            (await StatusAsync(scheduler, entity, key, due))?.AttemptCount);
         Assert.Empty((await client.ListRemindersAsync(Ct)).Reminders);
     }
 
-    [Fact(DisplayName = "Should_UseFixedTimeoutDelay_When_AnAckDeadlinePassedDuringShutdown")]
-    public async Task Should_UseFixedTimeoutDelay_When_AnAckDeadlinePassedDuringShutdown()
+    [Fact(DisplayName = "Should_UseTheFirstTimeoutDelay_When_TheInitialAckDeadlinePassedDuringShutdown")]
+    public async Task Should_UseTheFirstTimeoutDelay_When_TheInitialAckDeadlinePassedDuringShutdown()
     {
         var settings = new ReminderSettings
         {

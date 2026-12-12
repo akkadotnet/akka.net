@@ -64,6 +64,9 @@ public sealed record Trouble(DateTimeOffset Until, int? Region, StorageCall? Cal
     /// <summary>Ack inputs targeted by this injected fault, never storage results or persisted rows.</summary>
     public IReadOnlyList<ReminderAcknowledgement> AckTargets { get; init; } = [];
 
+    /// <summary>Awaiting-ack transitions requested by a faulted commit.</summary>
+    public IReadOnlyList<AwaitingAckReminder> SendTargets { get; init; } = [];
+
     public bool Touches(int entity) => Region is null || Region == ReminderApp.RegionOf(entity);
 
     protected override string Text => (Region is { } r ? $"region {r} down" : Call is null ? "stall during trouble" : $"storage {Call} {Kind}") +
