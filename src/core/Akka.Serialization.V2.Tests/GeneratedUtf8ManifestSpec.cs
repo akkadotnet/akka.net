@@ -140,11 +140,11 @@ public sealed class GeneratedUtf8ManifestSpec : IAsyncLifetime
             .And.NotContain("DeserializeMessagePack").And.NotContain("WritesInlinePayload");
     }
 
-    [Fact(DisplayName = "Nonsealed declarations should retain virtual fallback and generated code should retain CSharp11 compatibility")]
+    [Fact(DisplayName = "Nonsealed declarations should retain virtual fallback and generated code should retain C# 13 compatibility")]
     public void Declaration_and_language_compatibility_should_be_preserved()
     {
         var result = GeneratorTestHarness.Run(new[] { new SourceFile("Source.cs", Source) },
-            CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp11));
+            CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp13));
         result.AllDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         var unsealed = GeneratorTestHarness.Run(Source.Replace("public sealed partial class", "public partial class"));
         unsealed.AllDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();

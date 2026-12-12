@@ -15,6 +15,7 @@ using System.Threading.Tasks;
 using Akka.Actor;
 using FluentAssertions;
 using MessagePack;
+using SerializerFoundation;
 using Xunit;
 
 namespace Akka.Serialization.V2.Tests;
@@ -147,7 +148,7 @@ public sealed class FormatterCollectionSpec : IAsyncLifetime
     {
         var message = new ListOfAddressMessage(new List<Address> { Local, NoHost });
 
-        var expected = WriteBytes((ref MessagePackWriter writer) =>
+        var expected = WriteBytes((ref BufferWriterWriteBuffer writer) =>
         {
             writer.WriteMapHeader(1);
             writer.WriteInt32(1);
@@ -245,7 +246,7 @@ public sealed class FormatterCollectionSpec : IAsyncLifetime
         var path = Akka.Serialization.Serialization.SerializedActorPath(_system.DeadLetters);
         var message = new NativeRefListMessage(new List<IActorRef> { _system.DeadLetters });
 
-        var expected = WriteBytes((ref MessagePackWriter writer) =>
+        var expected = WriteBytes((ref BufferWriterWriteBuffer writer) =>
         {
             writer.WriteMapHeader(1);
             writer.WriteInt32(1);
@@ -287,7 +288,7 @@ public sealed class FormatterCollectionSpec : IAsyncLifetime
     {
         var message = new MixedMessage(new List<string> { "x", "y" }, new List<Address> { Local });
 
-        var expected = WriteBytes((ref MessagePackWriter writer) =>
+        var expected = WriteBytes((ref BufferWriterWriteBuffer writer) =>
         {
             writer.WriteMapHeader(2);
             writer.WriteInt32(1);
@@ -328,19 +329,14 @@ public sealed class FormatterCollectionSpec : IAsyncLifetime
 
     private static byte[] WriteBytes(WriteAction write)
     {
-        var writer = new MessagePackWriter();
-        try
-        {
-            write(ref writer);
-            return writer.ToArray();
-        }
-        finally
-        {
-            writer.Dispose();
-        }
+        var buffer = new ArrayBufferWriter<byte>();
+        var writer = new BufferWriterWriteBuffer(buffer);
+        write(ref writer);
+        writer.Flush();
+        return buffer.WrittenSpan.ToArray();
     }
 
-    private delegate void WriteAction(ref MessagePackWriter writer);
+    private delegate void WriteAction(ref BufferWriterWriteBuffer writer);
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -364,7 +360,7 @@ public sealed record PositionTag(string Value);
 
 public sealed class PositionTagFormatter : IAkkaMessagePackFormatter<PositionTag>
 {
-    public void Write(ref MessagePackWriter writer, PositionTag value) => writer.WriteString("tag:" + value.Value);
+    public void Write(ref BufferWriterWriteBuffer writer, PositionTag value) => writer.WriteString("tag:" + value.Value);
 
     public PositionTag Read(ref MessagePackReader reader)
     {
@@ -384,7 +380,7 @@ public sealed class PositionCelsiusFormatter : IAkkaMessagePackFormatter<Positio
     {
     }
 
-    public void Write(ref MessagePackWriter writer, PositionCelsius value) => writer.WriteDouble(value.Degrees);
+    public void Write(ref BufferWriterWriteBuffer writer, PositionCelsius value) => writer.WriteDouble(value.Degrees);
 
     public PositionCelsius Read(ref MessagePackReader reader) => new(reader.ReadDouble());
 
@@ -401,7 +397,7 @@ public sealed class PositionRefFormatter : IAkkaMessagePackFormatter<IActorRef>
         _system = system;
     }
 
-    public void Write(ref MessagePackWriter writer, IActorRef value)
+    public void Write(ref BufferWriterWriteBuffer writer, IActorRef value)
     {
         writer.WriteArrayHeader(2);
         writer.WriteString("ref");
@@ -520,7 +516,7 @@ public sealed record UnsizedTag(string Value);
 
 public sealed class UnsizedTagFormatter : IAkkaMessagePackFormatter<UnsizedTag>
 {
-    public void Write(ref MessagePackWriter writer, UnsizedTag value) => writer.WriteString(value.Value);
+    public void Write(ref BufferWriterWriteBuffer writer, UnsizedTag value) => writer.WriteString(value.Value);
 
     public UnsizedTag Read(ref MessagePackReader reader) => new(reader.ReadString() ?? string.Empty);
 

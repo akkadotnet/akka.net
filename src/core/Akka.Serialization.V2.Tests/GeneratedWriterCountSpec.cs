@@ -15,6 +15,7 @@ using System.Threading.Tasks;
 using Akka.Actor;
 using FluentAssertions;
 using MessagePack;
+using SerializerFoundation;
 using Xunit;
 
 namespace Akka.Serialization.V2.Tests;
@@ -72,11 +73,11 @@ public sealed class GeneratedWriterCountSpec : IAsyncLifetime
                 "the prefix and generated payload must exercise more than one payload commit");
     }
 
-    [Theory(DisplayName = "Should_CommitFormatterBytesOnlyAfterItReturns")]
+    [Theory(DisplayName = "Should_CommitSmallFormatterPayload_When_SerializationFlushes")]
     [InlineData(WriterKind.Pooled)]
     [InlineData(WriterKind.Array)]
     [InlineData(WriterKind.Opaque)]
-    public void Should_commit_formatter_bytes_only_after_it_returns(WriterKind kind)
+    public void Should_commit_small_formatter_payload_when_serialization_flushes(WriterKind kind)
     {
         using var destination = new WriterCase(kind);
         Append(destination.Writer, new byte[] { 0xaa });
@@ -91,15 +92,15 @@ public sealed class GeneratedWriterCountSpec : IAsyncLifetime
         destination.WrittenMemory.ToArray().Should().Equal(0xaa, 0x81, 0x01, 0x92, 7, 9);
     }
 
-    [Theory(DisplayName = "Should_LeavePayloadUncommitted_When_FormatterThrows")]
+    [Theory(DisplayName = "Should_LeaveCurrentSpanUncommitted_When_FormatterThrows")]
     [InlineData(WriterKind.Pooled)]
     [InlineData(WriterKind.Array)]
     [InlineData(WriterKind.Opaque)]
-    public void Should_leave_payload_uncommitted_when_formatter_throws(WriterKind kind)
+    public void Should_leave_current_span_uncommitted_when_formatter_throws(WriterKind kind)
     {
         using var destination = new WriterCase(kind);
         Append(destination.Writer, new byte[] { 0xaa });
-        var failure = new InvalidOperationException("formatter failure after writing to its staging buffer");
+        var failure = new InvalidOperationException("formatter failure before the current span is committed");
         var value = new WriterCountValue(7, 9) { Failure = failure };
 
         Action serialize = () => _formatted.Serialize(new WriterCountFormattedMessage(value), destination.Writer);
@@ -119,7 +120,7 @@ public sealed class GeneratedWriterCountSpec : IAsyncLifetime
         Append(destination.Writer, new byte[] { 0xaa });
         var value = new WriterCountValue(7, 9)
         {
-            // The direct advance belongs to the destination and precedes the staged message.
+            // The formatter releases its span before the callback writes a token to the destination.
             AliasElement = true,
             DuringWrite = () => Append(destination.Writer, new byte[] { 0xc0 })
         };
@@ -127,9 +128,9 @@ public sealed class GeneratedWriterCountSpec : IAsyncLifetime
         var message = new WriterCountFormattedMessage(value);
         _formatted.Serialize(message, destination.Writer).Should().Be(6);
 
-        destination.WrittenMemory.ToArray().Should().Equal(0xaa, 0xc0, 0x81, 0x01, 0x93, 7, 0xc0, 9);
+        destination.WrittenMemory.ToArray().Should().Equal(0xaa, 0x81, 0x01, 0x94, 7, 0xc0, 0xc0, 9);
         _formatted.SizeHint(message).Should().Be(6);
-        var recovered = _formatted.Deserialize(new ReadOnlySequence<byte>(destination.WrittenMemory.Slice(2)),
+        var recovered = _formatted.Deserialize(new ReadOnlySequence<byte>(destination.WrittenMemory.Slice(1)),
             "writer-count-formatted-v1").Should().BeOfType<WriterCountFormattedMessage>().Subject;
         recovered.Value.First.Should().Be(7);
         recovered.Value.Second.Should().Be(9);
@@ -149,14 +150,14 @@ public sealed class GeneratedWriterCountSpec : IAsyncLifetime
 
         serializer.Serialize(message, destination).Should().Be(7);
 
-        destination.WrittenMemory.ToArray().Should().Equal(0xc0, 0x81, 0x01, 0x91, 0x93, 7, 0xc0, 9);
+        destination.WrittenMemory.ToArray().Should().Equal(0x81, 0x01, 0x91, 0x94, 7, 0xc0, 0xc0, 9);
         serializer.SizeHint(message).Should().Be(7);
     }
 
-    [Theory(DisplayName = "Should_FailBeforeMessageDispatch_When_DestinationIsDisposed")]
+    [Theory(DisplayName = "Should_RejectUnsupportedTypeBeforeAccessingDisposedDestination")]
     [InlineData(false)]
     [InlineData(true)]
-    public void Should_fail_before_message_dispatch_when_destination_is_disposed(bool opaque)
+    public void Should_reject_unsupported_type_before_accessing_disposed_destination(bool opaque)
     {
         using var pooled = new PooledPayloadWriter();
         IBufferWriter<byte> writer = opaque ? new OpaqueWriter(pooled) : pooled;
@@ -166,15 +167,15 @@ public sealed class GeneratedWriterCountSpec : IAsyncLifetime
         Action unsupported = () => _plain.Serialize(new object(), writer);
         Action formatted = () => _formatted.Serialize(new WriterCountFormattedMessage(value), writer);
 
-        unsupported.Should().Throw<ObjectDisposedException>();
+        unsupported.Should().Throw<ArgumentException>().Which.ParamName.Should().Be("obj");
         formatted.Should().Throw<ObjectDisposedException>();
         value.WriteCalls.Should().Be(0);
     }
 
-    [Theory(DisplayName = "Should_FailBeforeUnsupportedMessageDispatch_When_DestinationHasReachedItsCap")]
+    [Theory(DisplayName = "Should_RejectUnsupportedTypeWithoutWriting_When_DestinationHasReachedItsCap")]
     [InlineData(false)]
     [InlineData(true)]
-    public void Should_fail_before_unsupported_message_dispatch_when_destination_has_reached_its_cap(bool opaque)
+    public void Should_reject_unsupported_type_without_writing_when_destination_has_reached_its_cap(bool opaque)
     {
         using var pooled = new PooledPayloadWriter(initialCapacityHint: 64, maxCapacity: 64);
         IBufferWriter<byte> writer = opaque ? new OpaqueWriter(pooled) : pooled;
@@ -182,9 +183,7 @@ public sealed class GeneratedWriterCountSpec : IAsyncLifetime
 
         Action serialize = () => _plain.Serialize(new object(), writer);
 
-        var failure = serialize.Should().Throw<PayloadSizeExceededException>().Which;
-        failure.MaxCapacity.Should().Be(64);
-        failure.AttemptedSize.Should().BeGreaterThan(64);
+        serialize.Should().Throw<ArgumentException>().Which.ParamName.Should().Be("obj");
         pooled.WrittenCount.Should().Be(64);
     }
 
@@ -197,15 +196,12 @@ public sealed class GeneratedWriterCountSpec : IAsyncLifetime
         IBufferWriter<byte> writer = opaque ? new OpaqueWriter(pooled) : pooled;
         Append(writer, new byte[] { 0xaa });
         var payload = new byte[1024];
-        var expected = new byte[] { 0xaa, 0x81, 0x01, 0xc5, 0x04, 0x00 }.Concat(payload);
-
         Action serialize = () => _plain.Serialize(new WriterCountMessage(payload), writer);
 
         var failure = serialize.Should().Throw<PayloadSizeExceededException>().Which;
         failure.MaxCapacity.Should().Be(64);
         failure.AttemptedSize.Should().BeGreaterThan(64);
-        pooled.WrittenCount.Should().BeGreaterThan(1, "the failure follows a payload commit");
-        pooled.WrittenMemory.ToArray().Should().Equal(expected.Take(pooled.WrittenCount));
+        pooled.WrittenMemory.ToArray().Should().Equal(0xaa, 0x81, 0x01);
 
         pooled.Reset();
         _plain.Serialize(new WriterCountMessage(new byte[] { 13 }), writer).Should().Be(5);
@@ -317,14 +313,19 @@ public sealed class WriterCountValue(byte first, byte second)
 
 public sealed class WriterCountValueFormatter : IAkkaMessagePackFormatter<WriterCountValue>
 {
-    public void Write(ref MessagePackWriter writer, WriterCountValue value)
+    public void Write(ref BufferWriterWriteBuffer writer, WriterCountValue value)
     {
         value.WriteCalls++;
-        writer.WriteArrayHeader(value.AliasElement ? 3 : 2);
+        writer.WriteArrayHeader(value.AliasElement ? 4 : 2);
         writer.WriteByte(value.First);
-        value.DuringWrite?.Invoke();
         if (value.AliasElement)
+        {
+            writer.Flush();
+            value.DuringWrite?.Invoke(); // Writes the first nil through the destination alias.
             writer.WriteNil();
+        }
+        else
+            value.DuringWrite?.Invoke();
         writer.WriteByte(value.Second);
         if (value.Failure is { } failure)
             throw failure;
@@ -333,15 +334,15 @@ public sealed class WriterCountValueFormatter : IAkkaMessagePackFormatter<Writer
     public WriterCountValue Read(ref MessagePackReader reader)
     {
         var count = reader.ReadArrayHeader();
-        if (count is not (2 or 3))
-            throw new SerializationException("Expected two writer-count values with an optional nil between them.");
+        if (count is not (2 or 4))
+            throw new SerializationException("Expected two writer-count values with optional nil tokens between them.");
         var first = reader.ReadByte();
-        if (count == 3 && !reader.TryReadNil())
-            throw new SerializationException("Expected nil between writer-count values.");
+        if (count == 4 && (!reader.TryReadNil() || !reader.TryReadNil()))
+            throw new SerializationException("Expected two nil tokens between writer-count values.");
         return new WriterCountValue(first, reader.ReadByte());
     }
 
-    public int SizeOf(WriterCountValue value) => MessagePackSizes.SizeOfArrayHeader(value.AliasElement ? 3 : 2)
+    public int SizeOf(WriterCountValue value) => MessagePackSizes.SizeOfArrayHeader(value.AliasElement ? 4 : 2)
         + MessagePackSizes.SizeOfInt32(value.First) + MessagePackSizes.SizeOfInt32(value.Second)
         + (value.AliasElement ? MessagePackSizes.SizeOfNil() : 0);
 }

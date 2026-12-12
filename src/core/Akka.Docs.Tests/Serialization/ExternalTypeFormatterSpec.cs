@@ -18,6 +18,7 @@ using Akka.TestKit.Xunit;
 using FluentAssertions;
 using FluentAssertions.Equivalency;
 using MessagePack;
+using SerializerFoundation;
 using ThirdParty.Billing;
 using Xunit;
 
@@ -84,33 +85,26 @@ namespace DocsExamples.SourceGenerated
         private static (int Size, byte[] Bytes) Encode(object value)
         {
             var buffer = new ArrayBufferWriter<byte>();
-            var writer = new MessagePackWriter();
-            try
+            var writer = new BufferWriterWriteBuffer(buffer);
+            int size;
+            switch (value)
             {
-                int size;
-                switch (value)
-                {
-                    case Money m:
-                        size = new MoneyFormatter().SizeOf(m);
-                        new MoneyFormatter().Write(ref writer, m);
-                        break;
-                    case MoneyWithMemo m:
-                        size = new MoneyWithMemoFormatter().SizeOf(m);
-                        new MoneyWithMemoFormatter().Write(ref writer, m);
-                        break;
-                    default:
-                        size = new ChargeFormatter().SizeOf((Charge)value);
-                        new ChargeFormatter().Write(ref writer, (Charge)value);
-                        break;
-                }
+                case Money m:
+                    size = new MoneyFormatter().SizeOf(m);
+                    new MoneyFormatter().Write(ref writer, m);
+                    break;
+                case MoneyWithMemo m:
+                    size = new MoneyWithMemoFormatter().SizeOf(m);
+                    new MoneyWithMemoFormatter().Write(ref writer, m);
+                    break;
+                default:
+                    size = new ChargeFormatter().SizeOf((Charge)value);
+                    new ChargeFormatter().Write(ref writer, (Charge)value);
+                    break;
+            }
 
-                writer.WriteTo(buffer);
-                return (size, buffer.WrittenSpan.ToArray());
-            }
-            finally
-            {
-                writer.Dispose();
-            }
+            writer.Flush();
+            return (size, buffer.WrittenSpan.ToArray());
         }
 
         private static object Decode(object like, byte[] bytes)

@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Buffers;
+using global::MessagePack;
 
 namespace CrossAssemblyGolden.AssemblyB;
 
@@ -61,24 +62,15 @@ public sealed partial class CrossAssemblyGoldenSerializer
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        writer.GetSpan(1);
-        var messagePackWriter = new global::MessagePack.MessagePackWriter();
-        try
-        {
-            SerializeMessagePack(obj, ref messagePackWriter);
-            var written = checked((int)messagePackWriter.BytesWritten);
-            messagePackWriter.WriteTo(writer);
-            return written;
-        }
-        finally
-        {
-            messagePackWriter.Dispose();
-        }
+        var buffer = new global::SerializerFoundation.BufferWriterWriteBuffer(writer);
+        SerializeMessagePack(obj, ref buffer);
+        buffer.Flush();
+        return checked((int)buffer.BytesWritten);
     }
 
     protected override bool WritesInlinePayload => true;
 
-    protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    protected override void SerializeMessagePack(object obj, ref global::SerializerFoundation.BufferWriterWriteBuffer writer)
     {
         switch (obj)
         {
@@ -210,7 +202,7 @@ public sealed partial class CrossAssemblyGoldenSerializer
         }
     }
 
-    private void WritePay_384df7fd858f6f7f(ref global::MessagePack.MessagePackWriter writer, global::CrossAssemblyGolden.AssemblyB.Pay message)
+    private void WritePay_384df7fd858f6f7f(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::CrossAssemblyGolden.AssemblyB.Pay message)
     {
         writer.WriteMapHeader(1);
         if (message.Amount is null)
@@ -262,7 +254,7 @@ public sealed partial class CrossAssemblyGoldenSerializer
         }
     }
 
-    private void WriteOrderNotice_3def97761e06e807(ref global::MessagePack.MessagePackWriter writer, global::CrossAssemblyGolden.AssemblyB.OrderNotice message)
+    private void WriteOrderNotice_3def97761e06e807(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::CrossAssemblyGolden.AssemblyB.OrderNotice message)
     {
         writer.WriteMapHeader(1);
         if (message.Event is null)
@@ -314,7 +306,7 @@ public sealed partial class CrossAssemblyGoldenSerializer
         }
     }
 
-    private void WriteHolder_cb3017c4c200fc62(ref global::MessagePack.MessagePackWriter writer, global::CrossAssemblyGolden.AssemblyB.Holder message)
+    private void WriteHolder_cb3017c4c200fc62(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::CrossAssemblyGolden.AssemblyB.Holder message)
     {
         writer.WriteMapHeader(1);
         if (message.Count is null)
@@ -364,7 +356,7 @@ public sealed partial class CrossAssemblyGoldenSerializer
         }
     }
 
-    private void WriteWrapperInt_caa436395c8a15b6(ref global::MessagePack.MessagePackWriter writer, global::CrossAssemblyGolden.AssemblyA.Wrapper<int> message)
+    private void WriteWrapperInt_caa436395c8a15b6(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::CrossAssemblyGolden.AssemblyA.Wrapper<int> message)
     {
         writer.WriteMapHeader(2);
         if (message.Id is null)
@@ -418,7 +410,7 @@ public sealed partial class CrossAssemblyGoldenSerializer
         }
     }
 
-    private void WriteMoney_03727203466ac988(ref global::MessagePack.MessagePackWriter writer, global::CrossAssemblyGolden.AssemblyA.Money message)
+    private void WriteMoney_03727203466ac988(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::CrossAssemblyGolden.AssemblyA.Money message)
     {
         writer.WriteMapHeader(1);
         writer.WriteInt32(1);
@@ -462,7 +454,7 @@ public sealed partial class CrossAssemblyGoldenSerializer
         }
     }
 
-    private void WriteCancelled_d37c74148d117549(ref global::MessagePack.MessagePackWriter writer, global::CrossAssemblyGolden.AssemblyA.Cancelled message)
+    private void WriteCancelled_d37c74148d117549(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::CrossAssemblyGolden.AssemblyA.Cancelled message)
     {
         writer.WriteMapHeader(1);
         if (message.OrderId is null)
@@ -508,7 +500,7 @@ public sealed partial class CrossAssemblyGoldenSerializer
         }
     }
 
-    private void WritePlaced_319e66f54b337f1f(ref global::MessagePack.MessagePackWriter writer, global::CrossAssemblyGolden.AssemblyA.Placed message)
+    private void WritePlaced_319e66f54b337f1f(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::CrossAssemblyGolden.AssemblyA.Placed message)
     {
         writer.WriteMapHeader(1);
         if (message.OrderId is null)
@@ -542,7 +534,7 @@ public sealed partial class CrossAssemblyGoldenSerializer
         return new global::CrossAssemblyGolden.AssemblyA.Placed(OrderId: orderId!);
     }
 
-    private void WriteUnion_IOrderEvent(ref global::MessagePack.MessagePackWriter writer, global::CrossAssemblyGolden.AssemblyA.IOrderEvent value)
+    private void WriteUnion_IOrderEvent(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::CrossAssemblyGolden.AssemblyA.IOrderEvent value)
     {
         var runtimeType = value.GetType();
         if (runtimeType == typeof(global::CrossAssemblyGolden.AssemblyA.Cancelled))

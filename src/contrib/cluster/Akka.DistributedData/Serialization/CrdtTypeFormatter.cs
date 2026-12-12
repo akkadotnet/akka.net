@@ -8,6 +8,7 @@ using System.Runtime.Serialization;
 using Akka.Serialization;
 using Akka.Serialization.V2;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.DistributedData.Serialization;
 
@@ -16,7 +17,7 @@ internal sealed class CrdtTypeFormatter : IAkkaMessagePackFormatter<CrdtTypeWire
     // Bound recursion before validating the shape of a received descriptor.
     private const int MaxDepth = 3;
 
-    public void Write(ref MessagePackWriter writer, CrdtTypeWire value)
+    public void Write(ref BufferWriterWriteBuffer writer, CrdtTypeWire value)
     {
         if (value.Kind != CrdtTypeKind.Generated && value.Element is null)
         {

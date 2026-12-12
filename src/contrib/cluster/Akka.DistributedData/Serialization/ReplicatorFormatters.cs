@@ -14,6 +14,7 @@ using Akka.Serialization;
 using Akka.Serialization.V2;
 using Google.Protobuf;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.DistributedData.Serialization;
 
@@ -40,7 +41,7 @@ internal class OrdinalEntries<T>(IImmutableDictionary<string, T> entries) : IRea
 
 internal sealed class DigestFormatter : IAkkaMessagePackFormatter<ByteString>
 {
-    public void Write(ref MessagePackWriter writer, ByteString value) => writer.WriteBinary(value.Span);
+    public void Write(ref BufferWriterWriteBuffer writer, ByteString value) => writer.WriteBinary(value.Span);
 
     public ByteString Read(ref MessagePackReader reader)
     {
@@ -54,7 +55,7 @@ internal sealed class DigestFormatter : IAkkaMessagePackFormatter<ByteString>
 
 internal sealed class ReadConsistencyFormatter : IAkkaMessagePackFormatter<IReadConsistency>
 {
-    public void Write(ref MessagePackWriter writer, IReadConsistency value)
+    public void Write(ref BufferWriterWriteBuffer writer, IReadConsistency value)
     {
         var kind = value switch
         {
@@ -126,7 +127,7 @@ internal sealed class PruningEntriesFormatter : IAkkaMessagePackFormatter<Prunin
     private static readonly UniqueAddressFormatter Nodes = new();
     private static readonly Comparer<UniqueAddress> NodeOrder = Comparer<UniqueAddress>.Create(ScopedAddress.Compare);
 
-    public void Write(ref MessagePackWriter writer, PruningEntries value)
+    public void Write(ref BufferWriterWriteBuffer writer, PruningEntries value)
     {
         if (value.Entries.Count == 0)
         {

@@ -9,6 +9,7 @@ using Akka.Actor;
 using Akka.Serialization;
 using Akka.Serialization.V2;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.Cluster.Serialization;
 
@@ -17,10 +18,10 @@ internal readonly record struct ScopedAddresses(Address[] Entries);
 
 internal sealed class ScopedAddressesFormatter : IAkkaMessagePackFormatter<ScopedAddresses>
 {
-    public void Write(ref MessagePackWriter writer, ScopedAddresses value) =>
+    public void Write(ref BufferWriterWriteBuffer writer, ScopedAddresses value) =>
         WriteEntries(ref writer, value.Entries);
 
-    internal static void WriteEntries(ref MessagePackWriter writer, scoped ReadOnlySpan<Address> entries)
+    internal static void WriteEntries(ref BufferWriterWriteBuffer writer, scoped ReadOnlySpan<Address> entries)
     {
         var scope = ScopedAddress.WriteArrayHeader(ref writer, entries.Length, entries.Length == 0 ? null : entries[0]);
         foreach (var entry in entries)
@@ -47,7 +48,7 @@ internal sealed class ScopedAddressSetFormatter : IAkkaMessagePackFormatter<IImm
 {
     private static readonly ScopedAddressesFormatter Addresses = new();
 
-    public void Write(ref MessagePackWriter writer, IImmutableSet<Address> value)
+    public void Write(ref BufferWriterWriteBuffer writer, IImmutableSet<Address> value)
     {
         var count = value.Count;
         if (count == 0)
@@ -78,7 +79,7 @@ internal sealed class ScopedAddressSetFormatter : IAkkaMessagePackFormatter<IImm
 
 internal abstract class ScopedAddressMapFormatter<TValue> : IAkkaMessagePackFormatter<IImmutableDictionary<Address, TValue>>
 {
-    public virtual void Write(ref MessagePackWriter writer, IImmutableDictionary<Address, TValue> value)
+    public virtual void Write(ref BufferWriterWriteBuffer writer, IImmutableDictionary<Address, TValue> value)
     {
         var count = value.Count;
         if (count == 0)
@@ -123,14 +124,14 @@ internal abstract class ScopedAddressMapFormatter<TValue> : IAkkaMessagePackForm
 
     public int SizeOf(IImmutableDictionary<Address, TValue> value) => SerializerV2.UnknownSize;
 
-    protected abstract void WriteValue(ref MessagePackWriter writer, TValue value);
+    protected abstract void WriteValue(ref BufferWriterWriteBuffer writer, TValue value);
 
     protected abstract TValue ReadValue(ref MessagePackReader reader);
 }
 
 internal sealed class ScopedAddressLongMapFormatter : ScopedAddressMapFormatter<long>
 {
-    public override void Write(ref MessagePackWriter writer, IImmutableDictionary<Address, long> value)
+    public override void Write(ref BufferWriterWriteBuffer writer, IImmutableDictionary<Address, long> value)
     {
         // The built-in immutable maps have struct enumerators. Keep their enumeration order
         // without boxing, and use the interface enumerator for other implementations.
@@ -142,7 +143,7 @@ internal sealed class ScopedAddressLongMapFormatter : ScopedAddressMapFormatter<
             WriteInEnumerationOrder(ref writer, value.Count, value.GetEnumerator());
     }
 
-    private static void WriteInEnumerationOrder<TEnumerator>(ref MessagePackWriter writer, int count, TEnumerator entries)
+    private static void WriteInEnumerationOrder<TEnumerator>(ref BufferWriterWriteBuffer writer, int count, TEnumerator entries)
         where TEnumerator : IEnumerator<KeyValuePair<Address, long>>
     {
         try
@@ -167,7 +168,7 @@ internal sealed class ScopedAddressLongMapFormatter : ScopedAddressMapFormatter<
         }
     }
 
-    protected override void WriteValue(ref MessagePackWriter writer, long value) => writer.WriteInt64(value);
+    protected override void WriteValue(ref BufferWriterWriteBuffer writer, long value) => writer.WriteInt64(value);
 
     protected override long ReadValue(ref MessagePackReader reader) => reader.ReadInt64();
 }

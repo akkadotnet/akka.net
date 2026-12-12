@@ -8,14 +8,14 @@ namespace Akka.Serialization.V2
         public ActorPathFormatter(Akka.Actor.ExtendedActorSystem system) { }
         public Akka.Actor.ActorPath Read(ref MessagePack.MessagePackReader reader) { }
         public int SizeOf(Akka.Actor.ActorPath value) { }
-        public void Write(ref MessagePack.MessagePackWriter writer, Akka.Actor.ActorPath value) { }
+        public void Write(ref SerializerFoundation.BufferWriterWriteBuffer writer, Akka.Actor.ActorPath value) { }
     }
     public sealed class AddressFormatter : Akka.Serialization.V2.IAkkaMessagePackFormatter<Akka.Actor.Address>
     {
         public AddressFormatter() { }
         public Akka.Actor.Address Read(ref MessagePack.MessagePackReader reader) { }
         public int SizeOf(Akka.Actor.Address value) { }
-        public void Write(ref MessagePack.MessagePackWriter writer, Akka.Actor.Address value) { }
+        public void Write(ref SerializerFoundation.BufferWriterWriteBuffer writer, Akka.Actor.Address value) { }
     }
     [System.AttributeUsage(System.AttributeTargets.Class | System.AttributeTargets.Struct, AllowMultiple=true, Inherited=false)]
     public sealed class AkkaMessageFormatterAttribute<TTarget, TFormatter> : System.Attribute
@@ -32,11 +32,11 @@ namespace Akka.Serialization.V2
         protected Akka.Actor.IActorRef? ReadActorRef(ref MessagePack.MessagePackReader reader) { }
         protected object? ReadEnvelopePayload(ref MessagePack.MessagePackReader reader, in System.Buffers.ReadOnlySequence<byte> source) { }
         protected TPayload ReadEnvelopePayload<TPayload>(ref MessagePack.MessagePackReader reader, in System.Buffers.ReadOnlySequence<byte> source) { }
-        protected virtual void SerializeMessagePack(object obj, ref MessagePack.MessagePackWriter writer) { }
+        protected virtual void SerializeMessagePack(object obj, ref SerializerFoundation.BufferWriterWriteBuffer writer) { }
         protected int SizeOfEnvelopePayload(object? payload) { }
         public virtual bool TryMatchTypeManifest(Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest) { }
         public virtual bool TryVisitType<TResult>(string manifest, Akka.Serialization.V2.ITypeVisitor<TResult> visitor, out TResult result) { }
-        protected void WriteEnvelopePayload(ref MessagePack.MessagePackWriter writer, object? payload) { }
+        protected void WriteEnvelopePayload(ref SerializerFoundation.BufferWriterWriteBuffer writer, object? payload) { }
         protected static byte ReadByte(ref MessagePack.MessagePackReader reader) { }
         protected static char ReadChar(ref MessagePack.MessagePackReader reader) { }
         protected static System.DateTime ReadDateTime(ref MessagePack.MessagePackReader reader) { }
@@ -69,11 +69,11 @@ namespace Akka.Serialization.V2
         protected static int SizeOfSingle(float value) { }
         protected static int SizeOfString(string? value) { }
         protected static int SizeOfUInt64(ulong value) { }
-        protected static void WriteActorRef(ref MessagePack.MessagePackWriter writer, Akka.Actor.IActorRef? actorRef) { }
-        protected static void WriteDateTime(ref MessagePack.MessagePackWriter writer, System.DateTime value) { }
-        protected static void WriteDateTimeOffset(ref MessagePack.MessagePackWriter writer, System.DateTimeOffset value) { }
-        protected static void WriteDecimal(ref MessagePack.MessagePackWriter writer, decimal value) { }
-        protected static void WriteGuid(ref MessagePack.MessagePackWriter writer, System.Guid value) { }
+        protected static void WriteActorRef(ref SerializerFoundation.BufferWriterWriteBuffer writer, Akka.Actor.IActorRef? actorRef) { }
+        protected static void WriteDateTime(ref SerializerFoundation.BufferWriterWriteBuffer writer, System.DateTime value) { }
+        protected static void WriteDateTimeOffset(ref SerializerFoundation.BufferWriterWriteBuffer writer, System.DateTimeOffset value) { }
+        protected static void WriteDecimal(ref SerializerFoundation.BufferWriterWriteBuffer writer, decimal value) { }
+        protected static void WriteGuid(ref SerializerFoundation.BufferWriterWriteBuffer writer, System.Guid value) { }
     }
     [System.AttributeUsage(System.AttributeTargets.Class, AllowMultiple=false, Inherited=false)]
     public sealed class AkkaSerializerAttribute<TProtocol> : System.Attribute
@@ -100,7 +100,7 @@ namespace Akka.Serialization.V2
         T Read(ref MessagePack.MessagePackReader reader);
         T Read(ref MessagePack.MessagePackReader reader, in System.Buffers.ReadOnlySequence<byte> source);
         int SizeOf(T value);
-        void Write(ref MessagePack.MessagePackWriter writer, T value);
+        void Write(ref SerializerFoundation.BufferWriterWriteBuffer writer, T value);
     }
     public interface ITypeVisitor<out TResult>
     {

@@ -16,6 +16,7 @@ using Akka.Cluster.Metrics.Helpers;
 using Akka.Serialization.V2;
 using Akka.Util;
 using MessagePack;
+using SerializerFoundation;
 using EWMA = Akka.Cluster.Metrics.Serialization.NodeMetrics.Types.EWMA;
 using Metric = Akka.Cluster.Metrics.Serialization.NodeMetrics.Types.Metric;
 
@@ -59,7 +60,7 @@ namespace Akka.Cluster.Metrics.Serialization
         private static readonly AddressFormatter AddressFormat = new();
 
         /// <inheritdoc />
-        public void Write(ref MessagePackWriter writer, MetricsGossip value)
+        public void Write(ref BufferWriterWriteBuffer writer, MetricsGossip value)
         {
             var nodes = value.Nodes.ToArray();
             Array.Sort(nodes, (x, y) => CompareAddresses(x.Address, y.Address));
@@ -100,7 +101,7 @@ namespace Akka.Cluster.Metrics.Serialization
         /// <inheritdoc />
         public int SizeOf(MetricsGossip value) => SerializerV2.UnknownSize;
 
-        private static void WriteNode(ref MessagePackWriter writer, NodeMetrics node, string[] names)
+        private static void WriteNode(ref BufferWriterWriteBuffer writer, NodeMetrics node, string[] names)
         {
             var metrics = node.Metrics.ToArray();
             Array.Sort(metrics, (x, y) => string.CompareOrdinal(x.Name, y.Name));
@@ -144,7 +145,7 @@ namespace Akka.Cluster.Metrics.Serialization
 
         private static bool SameBits(double x, double y) => BitConverter.DoubleToInt64Bits(x) == BitConverter.DoubleToInt64Bits(y);
 
-        private static void WriteNumber(ref MessagePackWriter writer, AnyNumber number)
+        private static void WriteNumber(ref BufferWriterWriteBuffer writer, AnyNumber number)
         {
             switch (number.Type)
             {

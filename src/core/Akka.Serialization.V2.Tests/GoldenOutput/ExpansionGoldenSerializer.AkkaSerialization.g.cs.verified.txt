@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Buffers;
+using global::MessagePack;
 
 namespace ExpansionGolden;
 
@@ -74,24 +75,15 @@ public sealed partial class ExpansionGoldenSerializer
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        writer.GetSpan(1);
-        var messagePackWriter = new global::MessagePack.MessagePackWriter();
-        try
-        {
-            SerializeMessagePack(obj, ref messagePackWriter);
-            var written = checked((int)messagePackWriter.BytesWritten);
-            messagePackWriter.WriteTo(writer);
-            return written;
-        }
-        finally
-        {
-            messagePackWriter.Dispose();
-        }
+        var buffer = new global::SerializerFoundation.BufferWriterWriteBuffer(writer);
+        SerializeMessagePack(obj, ref buffer);
+        buffer.Flush();
+        return checked((int)buffer.BytesWritten);
     }
 
     protected override bool WritesInlinePayload => true;
 
-    protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    protected override void SerializeMessagePack(object obj, ref global::SerializerFoundation.BufferWriterWriteBuffer writer)
     {
         switch (obj)
         {
@@ -257,7 +249,7 @@ public sealed partial class ExpansionGoldenSerializer
         }
     }
 
-    private void WriteCassette_4bdc6a9e228a3ee8(ref global::MessagePack.MessagePackWriter writer, global::ExpansionGolden.Cassette message)
+    private void WriteCassette_4bdc6a9e228a3ee8(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::ExpansionGolden.Cassette message)
     {
         writer.WriteMapHeader(1);
         writer.WriteInt32(1);
@@ -301,7 +293,7 @@ public sealed partial class ExpansionGoldenSerializer
         }
     }
 
-    private void WriteNotice_f843c0b53d323017(ref global::MessagePack.MessagePackWriter writer, global::ExpansionGolden.Notice message)
+    private void WriteNotice_f843c0b53d323017(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::ExpansionGolden.Notice message)
     {
         writer.WriteMapHeader(1);
         if (message.Text is null)
@@ -351,7 +343,7 @@ public sealed partial class ExpansionGoldenSerializer
         }
     }
 
-    private void WriteEnvelopeIComms_e248a202263adb26(ref global::MessagePack.MessagePackWriter writer, global::ExpansionGolden.Envelope<global::ExpansionGolden.IComms> message)
+    private void WriteEnvelopeIComms_e248a202263adb26(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::ExpansionGolden.Envelope<global::ExpansionGolden.IComms> message)
     {
         writer.WriteMapHeader(2);
         writer.WriteInt32(1);
@@ -417,7 +409,7 @@ public sealed partial class ExpansionGoldenSerializer
         }
     }
 
-    private void WriteEnvelopeNotice_475b77b9a42b5388(ref global::MessagePack.MessagePackWriter writer, global::ExpansionGolden.Envelope<global::ExpansionGolden.Notice> message)
+    private void WriteEnvelopeNotice_475b77b9a42b5388(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::ExpansionGolden.Envelope<global::ExpansionGolden.Notice> message)
     {
         writer.WriteMapHeader(2);
         writer.WriteInt32(1);
@@ -483,7 +475,7 @@ public sealed partial class ExpansionGoldenSerializer
         }
     }
 
-    private void WriteEnvelopeCassette_08f82fc0022c9673(ref global::MessagePack.MessagePackWriter writer, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette> message)
+    private void WriteEnvelopeCassette_08f82fc0022c9673(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette> message)
     {
         writer.WriteMapHeader(2);
         writer.WriteInt32(1);
@@ -550,7 +542,7 @@ public sealed partial class ExpansionGoldenSerializer
         }
     }
 
-    private void WritePairCassetteEnvelopeCassette_8cd1964eb419015a(ref global::MessagePack.MessagePackWriter writer, global::ExpansionGolden.Pair<global::ExpansionGolden.Cassette, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>> message)
+    private void WritePairCassetteEnvelopeCassette_8cd1964eb419015a(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::ExpansionGolden.Pair<global::ExpansionGolden.Cassette, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>> message)
     {
         writer.WriteMapHeader(2);
         writer.WriteInt32(1);
@@ -621,7 +613,7 @@ public sealed partial class ExpansionGoldenSerializer
         }
     }
 
-    private void WritePairNoticeEnvelopeCassette_d58f37ca5fd78c52(ref global::MessagePack.MessagePackWriter writer, global::ExpansionGolden.Pair<global::ExpansionGolden.Notice, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>> message)
+    private void WritePairNoticeEnvelopeCassette_d58f37ca5fd78c52(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::ExpansionGolden.Pair<global::ExpansionGolden.Notice, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>> message)
     {
         writer.WriteMapHeader(2);
         writer.WriteInt32(1);
@@ -675,7 +667,7 @@ public sealed partial class ExpansionGoldenSerializer
         return new global::ExpansionGolden.Pair<global::ExpansionGolden.Notice, global::ExpansionGolden.Envelope<global::ExpansionGolden.Cassette>>(First: first!, Second: second!);
     }
 
-    private void WriteUnion_IComms(ref global::MessagePack.MessagePackWriter writer, global::ExpansionGolden.IComms value)
+    private void WriteUnion_IComms(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::ExpansionGolden.IComms value)
     {
         var runtimeType = value.GetType();
         if (runtimeType == typeof(global::ExpansionGolden.Cassette))

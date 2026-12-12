@@ -45,6 +45,7 @@ public sealed class GeneratorIncrementalCachingSpec
         using Akka.Actor;
         using Akka.Serialization.V2;
         using MessagePack;
+        using SerializerFoundation;
 
         namespace CachingSample;
 
@@ -56,7 +57,7 @@ public sealed class GeneratorIncrementalCachingSpec
 
         public sealed class ForeignFormatter : IAkkaMessagePackFormatter<Foreign>
         {
-            public void Write(ref MessagePackWriter writer, Foreign value) => writer.WriteString(value.Value);
+            public void Write(ref BufferWriterWriteBuffer writer, Foreign value) => writer.WriteString(value.Value);
             public Foreign Read(ref MessagePackReader reader) => new Foreign(reader.ReadString() ?? string.Empty);
             public int SizeOf(Foreign value) => Akka.Serialization.SerializerV2.UnknownSize;
         }
@@ -121,7 +122,7 @@ public sealed class GeneratorIncrementalCachingSpec
     [Fact(DisplayName = "Generator should reuse every cached pipeline stage across an unrelated edit")]
     public void Generator_should_reuse_cached_stages_across_unrelated_edit()
     {
-        var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp12);
+        var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp13);
         var serializerTree = CSharpSyntaxTree.ParseText(SerializerSource, parseOptions, path: "Serializer.cs");
         var unrelatedTree = CSharpSyntaxTree.ParseText(UnrelatedSourceBefore, parseOptions, path: "Unrelated.cs");
         var compilation = CreateCompilation(serializerTree, unrelatedTree);
@@ -236,7 +237,7 @@ public sealed class GeneratorIncrementalCachingSpec
             public sealed record Forgotten(string Value) : IProtocol;
             """;
 
-        var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp12);
+        var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp13);
         var compilation = CreateCompilation(CSharpSyntaxTree.ParseText(source, parseOptions));
 
         GeneratorDriver driver = CSharpGeneratorDriver.Create(

@@ -20,7 +20,7 @@ namespace Akka.Serialization.V2;
 /// </summary>
 /// <remarks>
 /// Every method returns the exact number of bytes the corresponding
-/// <see cref="MessagePackWriter"/> operation produces, using the same encoding choices as the
+/// <see cref="WriteBufferExtensions"/> operation produces, using the same encoding choices as the
 /// generated serializers. Formatters should compose these helpers when implementing
 /// <see cref="IAkkaMessagePackFormatter{T}.SizeOf"/> so their results honor the
 /// exact-or-<see cref="Akka.Serialization.SerializerV2.UnknownSize"/> contract.

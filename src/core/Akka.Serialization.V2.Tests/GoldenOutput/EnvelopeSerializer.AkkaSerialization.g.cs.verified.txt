@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Buffers;
+using global::MessagePack;
 
 namespace MarkedUnionGolden.AssemblyB;
 
@@ -51,24 +52,15 @@ public sealed partial class EnvelopeSerializer
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        writer.GetSpan(1);
-        var messagePackWriter = new global::MessagePack.MessagePackWriter();
-        try
-        {
-            SerializeMessagePack(obj, ref messagePackWriter);
-            var written = checked((int)messagePackWriter.BytesWritten);
-            messagePackWriter.WriteTo(writer);
-            return written;
-        }
-        finally
-        {
-            messagePackWriter.Dispose();
-        }
+        var buffer = new global::SerializerFoundation.BufferWriterWriteBuffer(writer);
+        SerializeMessagePack(obj, ref buffer);
+        buffer.Flush();
+        return checked((int)buffer.BytesWritten);
     }
 
     protected override bool WritesInlinePayload => true;
 
-    protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    protected override void SerializeMessagePack(object obj, ref global::SerializerFoundation.BufferWriterWriteBuffer writer)
     {
         switch (obj)
         {
@@ -161,7 +153,7 @@ public sealed partial class EnvelopeSerializer
         }
     }
 
-    private void WriteEnvelope_7bca714b00b3d3cd(ref global::MessagePack.MessagePackWriter writer, global::MarkedUnionGolden.AssemblyB.Envelope message)
+    private void WriteEnvelope_7bca714b00b3d3cd(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::MarkedUnionGolden.AssemblyB.Envelope message)
     {
         writer.WriteMapHeader(1);
         if (message.Destination is null)
@@ -210,7 +202,7 @@ public sealed partial class EnvelopeSerializer
         }
     }
 
-    private void WriteTechDestination_20ca26b7928e3c94(ref global::MessagePack.MessagePackWriter writer, global::MarkedUnionGolden.AssemblyB.TechDestination message)
+    private void WriteTechDestination_20ca26b7928e3c94(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::MarkedUnionGolden.AssemblyB.TechDestination message)
     {
         writer.WriteMapHeader(1);
         if (message.Cluster is null)
@@ -256,7 +248,7 @@ public sealed partial class EnvelopeSerializer
         }
     }
 
-    private void WriteCommsDestination_62f69448f3711ba6(ref global::MessagePack.MessagePackWriter writer, global::MarkedUnionGolden.AssemblyA.CommsDestination message)
+    private void WriteCommsDestination_62f69448f3711ba6(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::MarkedUnionGolden.AssemblyA.CommsDestination message)
     {
         writer.WriteMapHeader(1);
         if (message.Host is null)
@@ -290,7 +282,7 @@ public sealed partial class EnvelopeSerializer
         return new global::MarkedUnionGolden.AssemblyA.CommsDestination(Host: host!);
     }
 
-    private void WriteUnion_IDestination(ref global::MessagePack.MessagePackWriter writer, global::MarkedUnionGolden.AssemblyA.IDestination value)
+    private void WriteUnion_IDestination(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::MarkedUnionGolden.AssemblyA.IDestination value)
     {
         var runtimeType = value.GetType();
         if (runtimeType == typeof(global::MarkedUnionGolden.AssemblyB.TechDestination))

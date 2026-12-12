@@ -26,6 +26,7 @@ internal static class DiagnosticSource
         using Akka.Actor;
         using Akka.Serialization.V2;
         using MessagePack;
+        using SerializerFoundation;
 
         namespace DiagnosticSample;
 
@@ -42,7 +43,7 @@ internal static class DiagnosticSource
 
         public sealed class ForeignFormatter : IAkkaMessagePackFormatter<Foreign>
         {
-            public void Write(ref MessagePackWriter writer, Foreign value) => writer.WriteString(value.Value);
+            public void Write(ref BufferWriterWriteBuffer writer, Foreign value) => writer.WriteString(value.Value);
             public Foreign Read(ref MessagePackReader reader) => new Foreign(reader.ReadString() ?? string.Empty);
             public int SizeOf(Foreign value) => Akka.Serialization.SerializerV2.UnknownSize;
         }

@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Buffers;
+using global::MessagePack;
 
 namespace FormatterGolden;
 
@@ -60,24 +61,15 @@ public sealed partial class FormatterPositionsSerializer
 
     public override int Serialize(object obj, IBufferWriter<byte> writer)
     {
-        writer.GetSpan(1);
-        var messagePackWriter = new global::MessagePack.MessagePackWriter();
-        try
-        {
-            SerializeMessagePack(obj, ref messagePackWriter);
-            var written = checked((int)messagePackWriter.BytesWritten);
-            messagePackWriter.WriteTo(writer);
-            return written;
-        }
-        finally
-        {
-            messagePackWriter.Dispose();
-        }
+        var buffer = new global::SerializerFoundation.BufferWriterWriteBuffer(writer);
+        SerializeMessagePack(obj, ref buffer);
+        buffer.Flush();
+        return checked((int)buffer.BytesWritten);
     }
 
     protected override bool WritesInlinePayload => true;
 
-    protected override void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    protected override void SerializeMessagePack(object obj, ref global::SerializerFoundation.BufferWriterWriteBuffer writer)
     {
         switch (obj)
         {
@@ -296,7 +288,7 @@ public sealed partial class FormatterPositionsSerializer
         }
     }
 
-    private void WritePositions_e67b34a2915bc257(ref global::MessagePack.MessagePackWriter writer, global::FormatterGolden.Positions message)
+    private void WritePositions_e67b34a2915bc257(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::FormatterGolden.Positions message)
     {
         writer.WriteMapHeader(6);
         if (message.ListOfAddress is null)

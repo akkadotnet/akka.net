@@ -11,6 +11,7 @@ using Akka.DistributedData.Internal;
 using Akka.Serialization;
 using Akka.Serialization.V2;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.DistributedData.Serialization;
 
@@ -41,21 +42,21 @@ internal interface IReplicatedDataWireMessage
 [AkkaSerializerFormatter<VersionVector, VersionVectorFormatter>]
 internal sealed partial class ReplicatedDataMessagePackCodec : AkkaSerializer
 {
-    internal void WriteInlineDocument(ref MessagePackWriter writer, object value) => SerializeMessagePack(value, ref writer);
+    internal void WriteInlineDocument(ref BufferWriterWriteBuffer writer, object value) => SerializeMessagePack(value, ref writer);
 
-    internal void WriteGossipPayload(ref MessagePackWriter writer, IReplicatedData value) => WriteEnvelopePayload(ref writer, value);
+    internal void WriteGossipPayload(ref BufferWriterWriteBuffer writer, IReplicatedData value) => WriteEnvelopePayload(ref writer, value);
     internal object? ReadGossipPayload(ref MessagePackReader reader) => ReadEnvelopePayload(ref reader, default);
 
-    internal static void WriteScalarDecimal(ref MessagePackWriter writer, decimal value) => WriteDecimal(ref writer, value);
+    internal static void WriteScalarDecimal(ref BufferWriterWriteBuffer writer, decimal value) => WriteDecimal(ref writer, value);
     internal static decimal ReadScalarDecimal(ref MessagePackReader reader) => ReadDecimal(ref reader);
 
-    internal static void WriteScalarGuid(ref MessagePackWriter writer, Guid value) => WriteGuid(ref writer, value);
+    internal static void WriteScalarGuid(ref BufferWriterWriteBuffer writer, Guid value) => WriteGuid(ref writer, value);
     internal static Guid ReadScalarGuid(ref MessagePackReader reader) => ReadGuid(ref reader);
 
-    internal static void WriteScalarDateTime(ref MessagePackWriter writer, DateTime value) => WriteDateTime(ref writer, value);
+    internal static void WriteScalarDateTime(ref BufferWriterWriteBuffer writer, DateTime value) => WriteDateTime(ref writer, value);
     internal static DateTime ReadScalarDateTime(ref MessagePackReader reader) => ReadDateTime(ref reader);
 
-    internal static void WriteScalarDateTimeOffset(ref MessagePackWriter writer, DateTimeOffset value) => WriteDateTimeOffset(ref writer, value);
+    internal static void WriteScalarDateTimeOffset(ref BufferWriterWriteBuffer writer, DateTimeOffset value) => WriteDateTimeOffset(ref writer, value);
     internal static DateTimeOffset ReadScalarDateTimeOffset(ref MessagePackReader reader) => ReadDateTimeOffset(ref reader);
 }
 

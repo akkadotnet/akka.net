@@ -23,7 +23,8 @@ writes the encoding code for you, at compile time. That buys four things:
 
 * **A compile-time schema.** Every field is declared with `[AkkaField(index)]`. A typo, a missing
   field, or a duplicate index is a build error, not a runtime surprise.
-* **No reflection.** Generated code calls `MessagePackWriter`/`MessagePackReader` directly. It
+* **No reflection.** Generated code writes into the destination through `BufferWriterWriteBuffer`
+  and decodes through `MessagePackReader`. It
   never calls `PropertyInfo.GetValue`. It adds no boxing beyond what MessagePack itself needs. It
   never scans assemblies at runtime to find serializable types.
 * **AOT- and trimming-friendly registration.** Serializers register through a generated static
@@ -485,7 +486,7 @@ public sealed record ShippingAddress(
 
 | Kind | Types | Notes |
 |---|---|---|
-| Scalars | `string`, `int`, `long`, `bool`, `double`, `float`, `short`, `byte`, `sbyte`, `ushort`, `uint`, `ulong`, `char`, `decimal`, `Guid`, `DateTime`, `DateTimeOffset`, `TimeSpan` | Native `MessagePackWriter`/`Reader` calls; see [Scalar encodings](#scalar-encodings) for the encoding each one uses. |
+| Scalars | `string`, `int`, `long`, `bool`, `double`, `float`, `short`, `byte`, `sbyte`, `ushort`, `uint`, `ulong`, `char`, `decimal`, `Guid`, `DateTime`, `DateTimeOffset`, `TimeSpan` | MessagePack write buffer extensions and `MessagePackReader` calls; see [Scalar encodings](#scalar-encodings) for the encoding each one uses. |
 | Raw bytes | `byte[]` | Encoded as a MessagePack `bin`, not an array of integers. |
 | Enums | Any `enum` backed by `sbyte`, `byte`, `short`, `ushort`, or `int` | Written as an `int32`. A `long`- or `uint`-backed enum fails compilation with **AKKASG014**. |
 | Nullable | `Nullable<T>` for any supported value type, plus nullable reference types | See [Nullable fields](#nullable-fields). |
@@ -1288,7 +1289,11 @@ behavior. That spec also proves the depth counter always unwinds after a failure
 
 Serialization V2 uses MessagePack 4. Libraries compiled against MessagePack 2.x or 3.x,
 including the ASP.NET Core SignalR MessagePack protocol 10.0.16, can fail at runtime when
-NuGet resolves MessagePack 4. Projects that use MessagePack's own source generator need C# 13 or later.
+NuGet resolves MessagePack 4. Projects that compile Akka.NET's generated serializers need C# 13 or later.
+Formatters take `ref BufferWriterWriteBuffer` from the `SerializerFoundation` namespace.
+Import `MessagePack` for the token-writing extensions. The serializer flushes the buffer after
+writing the message. If serialization throws after a span has been committed, discard the partial
+payload or roll back to the previous writer position.
 
 Rebuild custom formatters against MessagePack 4. Migrate v3's overloaded `Write(x)` to the
 corresponding typed `WriteX` method. In v3, `WriteInt16`, `WriteInt32`, `WriteInt64`,
@@ -1308,7 +1313,7 @@ type `TTarget`, through a hand-written `IAkkaMessagePackFormatter<TTarget>` impl
 ```csharp
 public interface IAkkaMessagePackFormatter<T>
 {
-    void Write(ref MessagePackWriter writer, T value);
+    void Write(ref BufferWriterWriteBuffer writer, T value);
     T Read(ref MessagePackReader reader);
     T Read(ref MessagePackReader reader, in ReadOnlySequence<byte> source) => Read(ref reader);
     int SizeOf(T value);
@@ -1342,7 +1347,7 @@ public sealed class TestUniqueAddressFormatter : IAkkaMessagePackFormatter<TestU
 {
     private readonly AddressFormatter _addressFormatter = new();
 
-    public void Write(ref MessagePackWriter writer, TestUniqueAddress value)
+    public void Write(ref BufferWriterWriteBuffer writer, TestUniqueAddress value)
     {
         writer.WriteArrayHeader(2);
         _addressFormatter.Write(ref writer, value.Address);
@@ -1479,7 +1484,7 @@ Every write and read pair the generator emits follows the same shape. This examp
 a generated serializer's golden output, for a message with one required `string` field:
 
 ```csharp
-private void WriteMiniMessage(ref MessagePackWriter writer, MiniMessage message)
+private void WriteMiniMessage(ref BufferWriterWriteBuffer writer, MiniMessage message)
 {
     writer.WriteMapHeader(1);
     writer.WriteInt32(1);

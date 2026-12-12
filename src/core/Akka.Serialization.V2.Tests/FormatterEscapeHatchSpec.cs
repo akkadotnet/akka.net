@@ -13,6 +13,7 @@ using System.Threading.Tasks;
 using Akka.Actor;
 using FluentAssertions;
 using MessagePack;
+using SerializerFoundation;
 using Xunit;
 
 namespace Akka.Serialization.V2.Tests;
@@ -327,7 +328,7 @@ public sealed class TestUniqueAddressFormatter : IAkkaMessagePackFormatter<TestU
 {
     private readonly AddressFormatter _addressFormatter = new();
 
-    public void Write(ref MessagePackWriter writer, TestUniqueAddress value)
+    public void Write(ref BufferWriterWriteBuffer writer, TestUniqueAddress value)
     {
         writer.WriteArrayHeader(2);
         _addressFormatter.Write(ref writer, value.Address);
@@ -422,7 +423,7 @@ public sealed class SystemTaggedValueFormatter : IAkkaMessagePackFormatter<Syste
         _tag = system.Name;
     }
 
-    public void Write(ref MessagePackWriter writer, SystemTaggedValue value)
+    public void Write(ref BufferWriterWriteBuffer writer, SystemTaggedValue value)
     {
         writer.WriteString($"{_tag}|{value.Value}");
     }

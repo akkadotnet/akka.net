@@ -12,6 +12,7 @@ using Akka.Serialization;
 using Akka.Serialization.V2;
 using Google.Protobuf;
 using MessagePack;
+using SerializerFoundation;
 using Gossip = Akka.DistributedData.Internal.Gossip;
 
 namespace Akka.DistributedData.Serialization;
@@ -58,18 +59,10 @@ internal sealed class ReplicatorMessagePackSerializer(ExtendedActorSystem system
 
         if (obj is Read read)
         {
-            var messagePack = new MessagePackWriter();
-            try
-            {
-                _reads.Write(ref messagePack, read);
-                var written = checked((int)messagePack.BytesWritten);
-                messagePack.WriteTo(writer);
-                return written;
-            }
-            finally
-            {
-                messagePack.Dispose();
-            }
+            var buffer = new BufferWriterWriteBuffer(writer);
+            _reads.Write(ref buffer, read);
+            buffer.Flush();
+            return checked((int)buffer.BytesWritten);
         }
 
         if (obj is not Gossip gossip)
@@ -180,7 +173,7 @@ internal sealed class ReplicatorReadFormatter : IAkkaMessagePackFormatter<Read>
 {
     private static readonly UniqueAddressFormatter Nodes = new();
 
-    public void Write(ref MessagePackWriter writer, Read value)
+    public void Write(ref BufferWriterWriteBuffer writer, Read value)
     {
         writer.WriteArrayHeader(2);
         writer.WriteString(value.Key);

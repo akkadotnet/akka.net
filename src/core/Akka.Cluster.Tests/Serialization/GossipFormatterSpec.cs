@@ -12,6 +12,7 @@ using Akka.Cluster.Serialization;
 using Akka.Util;
 using FluentAssertions;
 using MessagePack;
+using SerializerFoundation;
 using Xunit;
 
 namespace Akka.Cluster.Tests.Serialization;
@@ -68,23 +69,18 @@ public sealed class GossipFormatterSpec
         VectorClock.Create(ImmutableSortedDictionary<VectorClock.Node, long>.Empty.Add(VectorClock.Node.FromHash("h"), 5)),
         ImmutableDictionary<UniqueAddress, long>.Empty.Add(Dead, 99));
 
-    private delegate void Body(ref MessagePackWriter writer);
+    private delegate void Body(ref BufferWriterWriteBuffer writer);
 
     private static byte[] Craft(Body body)
     {
-        var writer = new MessagePackWriter();
-        try
-        {
-            body(ref writer);
-            return writer.ToArray();
-        }
-        finally
-        {
-            writer.Dispose();
-        }
+        var buffer = new ArrayBufferWriter<byte>();
+        var writer = new BufferWriterWriteBuffer(buffer);
+        body(ref writer);
+        writer.Flush();
+        return buffer.WrittenSpan.ToArray();
     }
 
-    private static byte[] Write(Gossip gossip) => Craft((ref MessagePackWriter w) => Formatter.Write(ref w, gossip));
+    private static byte[] Write(Gossip gossip) => Craft((ref BufferWriterWriteBuffer w) => Formatter.Write(ref w, gossip));
 
     private static Gossip Read(byte[] bytes)
     {
@@ -100,7 +96,7 @@ public sealed class GossipFormatterSpec
         }
     }
 
-    private static void WriteAddress(ref MessagePackWriter w, UniqueAddress address, bool extra)
+    private static void WriteAddress(ref BufferWriterWriteBuffer w, UniqueAddress address, bool extra)
     {
         w.WriteArrayHeader(extra ? 5 : 3);
         w.WriteString(address.Address.Host);
@@ -116,7 +112,7 @@ public sealed class GossipFormatterSpec
     // Every top-level key of the logical gossip, each as one hand-written value; extras adds what a newer writer might.
     private static Dictionary<int, Body> Parts(bool extras = false)
     {
-        void Tail(ref MessagePackWriter w)
+        void Tail(ref BufferWriterWriteBuffer w)
         {
             if (extras)
                 w.WriteString("future");
@@ -125,7 +121,7 @@ public sealed class GossipFormatterSpec
         int Length(int count) => extras ? count + 1 : count;
         return new Dictionary<int, Body>
         {
-            [1] = (ref MessagePackWriter w) =>
+            [1] = (ref BufferWriterWriteBuffer w) =>
             {
                 w.WriteArrayHeader(3);
                 w.WriteString("akka");
@@ -135,29 +131,29 @@ public sealed class GossipFormatterSpec
                 WriteAddress(ref w, A1, extras);
                 WriteAddress(ref w, Dead, extras);
             },
-            [2] = (ref MessagePackWriter w) => { w.WriteArrayHeader(1); w.WriteString("r1"); },
-            [3] = (ref MessagePackWriter w) => { w.WriteArrayHeader(1); w.WriteString("1.0.0"); },
-            [4] = (ref MessagePackWriter w) =>
+            [2] = (ref BufferWriterWriteBuffer w) => { w.WriteArrayHeader(1); w.WriteString("r1"); },
+            [3] = (ref BufferWriterWriteBuffer w) => { w.WriteArrayHeader(1); w.WriteString("1.0.0"); },
+            [4] = (ref BufferWriterWriteBuffer w) =>
             {
                 w.WriteArrayHeader(2);
                 w.WriteArrayHeader(Length(5)); w.WriteInt32(0); w.WriteInt32(1); w.WriteInt32((int)MemberStatus.Up); w.WriteArrayHeader(1); w.WriteInt32(0); w.WriteInt32(0); Tail(ref w);
                 w.WriteArrayHeader(Length(5)); w.WriteInt32(1); w.WriteInt32(2); w.WriteInt32((int)MemberStatus.Up); w.WriteArrayHeader(0); w.WriteInt32(0); Tail(ref w);
             },
-            [5] = (ref MessagePackWriter w) => { w.WriteArrayHeader(1); w.WriteInt32(0); },
-            [6] = (ref MessagePackWriter w) =>
+            [5] = (ref BufferWriterWriteBuffer w) => { w.WriteArrayHeader(1); w.WriteInt32(0); },
+            [6] = (ref BufferWriterWriteBuffer w) =>
             {
                 w.WriteArrayHeader(1);
                 w.WriteArrayHeader(Length(4)); w.WriteInt32(0); w.WriteInt32(1); w.WriteInt32((int)Reachability.ReachabilityStatus.Unreachable); w.WriteInt64(3L); Tail(ref w);
             },
-            [7] = (ref MessagePackWriter w) => { w.WriteArrayHeader(1); w.WriteArrayHeader(Length(2)); w.WriteInt32(0); w.WriteInt64(4L); Tail(ref w); },
-            [8] = (ref MessagePackWriter w) => { w.WriteMapHeader(1); w.WriteString("h"); w.WriteInt64(5L); },
-            [9] = (ref MessagePackWriter w) => { w.WriteArrayHeader(1); w.WriteArrayHeader(Length(2)); w.WriteInt32(2); w.WriteInt64(99L); Tail(ref w); }
+            [7] = (ref BufferWriterWriteBuffer w) => { w.WriteArrayHeader(1); w.WriteArrayHeader(Length(2)); w.WriteInt32(0); w.WriteInt64(4L); Tail(ref w); },
+            [8] = (ref BufferWriterWriteBuffer w) => { w.WriteMapHeader(1); w.WriteString("h"); w.WriteInt64(5L); },
+            [9] = (ref BufferWriterWriteBuffer w) => { w.WriteArrayHeader(1); w.WriteArrayHeader(Length(2)); w.WriteInt32(2); w.WriteInt64(99L); Tail(ref w); }
         };
     }
 
     // The gossip map with the given keys in the given order; an override replaces one key's value.
     private static byte[] Payload(IEnumerable<int> order, IDictionary<int, Body>? parts = null, int? replaceKey = null, Body? replacement = null,
-        bool unknownKey = false) => Craft((ref MessagePackWriter w) =>
+        bool unknownKey = false) => Craft((ref BufferWriterWriteBuffer w) =>
     {
         var keys = order.ToList();
         parts ??= Parts();
@@ -368,15 +364,15 @@ public sealed class GossipFormatterSpec
 
         // A record shorter than its known fields.
         foreach (var key in new[] { 4, 6, 9 })
-            yield return Row("short record " + key, Replace(key, (ref MessagePackWriter w) => { w.WriteArrayHeader(1); w.WriteArrayHeader(1); w.WriteInt32(0); }));
+            yield return Row("short record " + key, Replace(key, (ref BufferWriterWriteBuffer w) => { w.WriteArrayHeader(1); w.WriteArrayHeader(1); w.WriteInt32(0); }));
         // A repeated table key and a repeated data key.
         foreach (var key in new[] { 1, 4 })
             yield return Row("duplicate key " + key, Payload(AllKeys.Append(key)));
         // An index outside its table.
         foreach (var index in new[] { -1L, 3L })
-            yield return Row("seen index " + index, Replace(5, (ref MessagePackWriter w) => { w.WriteArrayHeader(1); w.WriteInt64(index); }), strict: false);
+            yield return Row("seen index " + index, Replace(5, (ref BufferWriterWriteBuffer w) => { w.WriteArrayHeader(1); w.WriteInt64(index); }), strict: false);
         yield return Row("observer without a version entry", Payload(AllKeys.Where(key => key != 7)));
-        yield return Row("address without a uid", Craft((ref MessagePackWriter w) =>
+        yield return Row("address without a uid", Craft((ref BufferWriterWriteBuffer w) =>
         {
             w.WriteMapHeader(1);
             w.WriteInt32(1);
@@ -389,7 +385,7 @@ public sealed class GossipFormatterSpec
             w.WriteInt32(1);
         }));
         // A member may name a version index other than 0 only when a version table exists.
-        yield return Row("version index without a table", Payload([1, 2, 4], replaceKey: 4, replacement: (ref MessagePackWriter w) =>
+        yield return Row("version index without a table", Payload([1, 2, 4], replaceKey: 4, replacement: (ref BufferWriterWriteBuffer w) =>
         {
             w.WriteArrayHeader(1);
             w.WriteArrayHeader(5); w.WriteInt32(0); w.WriteInt32(1); w.WriteInt32((int)MemberStatus.Up); w.WriteArrayHeader(0); w.WriteInt32(7);
@@ -407,7 +403,7 @@ public sealed class GossipFormatterSpec
     public void Should_ThrowWithoutAllocatingTheTable_When_AnArrayHeaderClaimsTwoBillionElements()
     {
         const int key = 1;
-        var payload = Craft((ref MessagePackWriter w) =>
+        var payload = Craft((ref BufferWriterWriteBuffer w) =>
         {
             w.WriteMapHeader(1);
             w.WriteInt32(key);
@@ -430,7 +426,7 @@ public sealed class GossipFormatterSpec
     public void Should_ReadTheZeroVersion_When_NoVersionIsAvailable(bool emptyString)
     {
         var payload = emptyString
-            ? Payload(AllKeys, replaceKey: 3, replacement: (ref MessagePackWriter w) => { w.WriteArrayHeader(1); w.WriteString(string.Empty); })
+            ? Payload(AllKeys, replaceKey: 3, replacement: (ref BufferWriterWriteBuffer w) => { w.WriteArrayHeader(1); w.WriteString(string.Empty); })
             : Payload([1, 2, 4]);
 
         Read(payload).Members.Should().OnlyContain(member => member.AppVersion.Version == AppVersion.Zero.Version);

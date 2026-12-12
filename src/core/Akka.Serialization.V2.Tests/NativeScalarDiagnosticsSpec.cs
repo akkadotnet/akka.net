@@ -64,7 +64,7 @@ public sealed class NativeScalarDiagnosticsSpec
         const string formatter = """
             public sealed class SecondsFormatter : IAkkaMessagePackFormatter<TimeSpan>
             {
-                public void Write(ref MessagePackWriter writer, TimeSpan value) => writer.WriteDouble(value.TotalSeconds);
+                public void Write(ref BufferWriterWriteBuffer writer, TimeSpan value) => writer.WriteDouble(value.TotalSeconds);
                 public TimeSpan Read(ref MessagePackReader reader) => TimeSpan.FromSeconds(reader.ReadDouble());
                 public int SizeOf(TimeSpan value) => 9;
             }

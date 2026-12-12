@@ -15,6 +15,7 @@ using Akka.Cluster;
 using Akka.Serialization;
 using Akka.Serialization.V2;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.DistributedData.Serialization;
 
@@ -348,16 +349,9 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
 
             var payload = _payload ??= new PooledPayloadWriter();
             var start = payload.WrittenCount;
-            var writer = new MessagePackWriter();
-            try
-            {
-                Formatter.Write(ref writer, element);
-                writer.WriteTo(payload);
-            }
-            finally
-            {
-                writer.Dispose();
-            }
+            var writer = new BufferWriterWriteBuffer(payload);
+            Formatter.Write(ref writer, element);
+            writer.Flush();
             return new CrdtElementWire.Buffered(payload, start, payload.WrittenCount - start);
         }
 
@@ -365,13 +359,11 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         {
             var payload = _payload ??= new PooledPayloadWriter();
             var start = payload.WrittenCount;
-            using (var writer = new MessagePackWriter())
-            {
-                writer.WriteArrayHeader(manifest is null ? 1 : 2);
-                if (manifest is not null)
-                    writer.WriteString(manifest);
-                writer.WriteTo(payload);
-            }
+            var writer = new BufferWriterWriteBuffer(payload);
+            writer.WriteArrayHeader(manifest is null ? 1 : 2);
+            if (manifest is not null)
+                writer.WriteString(manifest);
+            writer.Flush();
 
             serializer.Serialize(value, payload);
             return new CrdtElementWire.Buffered(payload, start, payload.WrittenCount - start);

@@ -52,6 +52,8 @@ namespace Akka.Serialization
         /// </summary>
         /// <remarks>
         /// Buffers handed out by <paramref name="writer"/> may hold stale bytes, so every byte advanced past must be written.
+        /// If serialization throws, the destination may contain part of the message. Discard the destination
+        /// or roll it back to its previous position before reusing it.
         /// </remarks>
         /// <returns>The number of payload bytes written.</returns>
         public abstract int Serialize(object obj, IBufferWriter<byte> writer);

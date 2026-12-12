@@ -12,6 +12,7 @@ using Akka.Cluster.Serialization;
 using Akka.Serialization;
 using Akka.Serialization.V2;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.DistributedData.Serialization;
 
@@ -24,7 +25,7 @@ internal sealed class CrdtElementFormatter : IAkkaMessagePackFormatter<CrdtEleme
     private static readonly AddressFormatter Addresses = new();
     private static readonly UniqueAddressFormatter UniqueAddresses = new();
 
-    public void Write(ref MessagePackWriter writer, CrdtElementWire value)
+    public void Write(ref BufferWriterWriteBuffer writer, CrdtElementWire value)
     {
         switch (value)
         {
@@ -48,7 +49,7 @@ internal sealed class CrdtElementFormatter : IAkkaMessagePackFormatter<CrdtEleme
         }
     }
 
-    private static void WriteScalar(ref MessagePackWriter writer, object? value)
+    private static void WriteScalar(ref BufferWriterWriteBuffer writer, object? value)
     {
         switch (value)
         {
@@ -124,14 +125,14 @@ internal sealed class CrdtElementsFormatter : IAkkaMessagePackFormatter<CrdtElem
     private static readonly CrdtTypeFormatter Types = new();
     private static readonly CrdtElementFormatter Elements = new();
 
-    public void Write(ref MessagePackWriter writer, CrdtElementsWire value)
+    public void Write(ref BufferWriterWriteBuffer writer, CrdtElementsWire value)
     {
         writer.WriteArrayHeader(2);
         Types.Write(ref writer, value.Type);
         WriteElements(ref writer, value);
     }
 
-    internal static void WriteElements(ref MessagePackWriter writer, CrdtElementsWire value)
+    internal static void WriteElements(ref BufferWriterWriteBuffer writer, CrdtElementsWire value)
     {
         if (value.PrimitiveValues is not { } primitives)
         {
@@ -218,7 +219,7 @@ internal sealed class NestedSetCompression : IDisposable
     private readonly PooledPayloadWriter _raw = new();
     private readonly PooledPayloadWriter _compressed = new();
 
-    internal void Write(ref MessagePackWriter writer, ReplicatedDataMessagePackCodec codec, CrdtORSetWire set)
+    internal void Write(ref BufferWriterWriteBuffer writer, ReplicatedDataMessagePackCodec codec, CrdtORSetWire set)
     {
         _raw.Reset();
         _compressed.Reset();

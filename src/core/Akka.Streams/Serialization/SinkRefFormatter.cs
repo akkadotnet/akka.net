@@ -7,6 +7,7 @@ using Akka.Actor;
 using Akka.Serialization.V2;
 using Akka.Streams.Implementation.StreamRef;
 using MessagePack;
+using SerializerFoundation;
 using AkkaSerialization = Akka.Serialization.Serialization;
 
 namespace Akka.Streams.Serialization;
@@ -30,7 +31,7 @@ public sealed class SinkRefFormatter<T> : IAkkaMessagePackFormatter<ISinkRef<T>>
     }
 
     /// <inheritdoc />
-    public void Write(ref MessagePackWriter writer, ISinkRef<T> value)
+    public void Write(ref BufferWriterWriteBuffer writer, ISinkRef<T> value)
     {
         writer.WriteString(GetPath(value));
     }
