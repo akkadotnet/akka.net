@@ -141,7 +141,9 @@ namespace Akka.Hosting
                     Configuration = Configuration.HasValue
                         ? Configuration.FlatSelect<Config>(c => bootstrapSetup.Config.Value.WithFallback(c))
                         : bootstrapSetup.Config;
-                ActorRefProvider = bootstrapSetup.ActorRefProvider;
+                // A setup that only supplies config must preserve a provider chosen earlier.
+                if (bootstrapSetup.ActorRefProvider.HasValue)
+                    ActorRefProvider = bootstrapSetup.ActorRefProvider;
                 return this;
             }
 

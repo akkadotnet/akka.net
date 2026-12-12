@@ -98,7 +98,9 @@ namespace Akka.Routing
         /// <param name="sender">The actor sending the message.</param>
         public override void Send(object message, IActorRef sender)
         {
-            _routees.Shuffle();
+            // Each send owns the ordering used by its scheduled attempts.
+            var routees = (Routee[])_routees.Clone();
+            routees.Shuffle();
             var routeeIndex = new AtomicCounter(0);
 
             var completion = new TaskCompletionSource<object>();
@@ -107,7 +109,7 @@ namespace Akka.Routing
             completion.Task
                 .ContinueWith(_ => cancelable.Cancel(false));
 
-            if (_routees.Length == 0)
+            if (routees.Length == 0)
             {
                 completion.TrySetResult(NoRoutee);
             }
@@ -116,14 +118,14 @@ namespace Akka.Routing
                 _scheduler.Advanced.ScheduleRepeatedly(TimeSpan.Zero, _interval, async () =>
                 {
                     var currentIndex = routeeIndex.GetAndIncrement();
-                    if (currentIndex >= _routees.Length) 
+                    if (currentIndex >= routees.Length)
                         return;
 
                     try
                     {
 
                         completion.TrySetResult(
-                            await (_routees[currentIndex].Ask(message, _within)).ConfigureAwait(false));
+                            await (routees[currentIndex].Ask(message, _within)).ConfigureAwait(false));
                     }
                     catch (AskTimeoutException)
                     {
@@ -428,7 +430,7 @@ namespace Akka.Routing
             IEnumerable<string> routeePaths,
             TimeSpan within,
             TimeSpan interval,
-            string routerDispatcher) 
+            string routerDispatcher)
             : base(routeePaths, routerDispatcher)
         {
             Within = within;
@@ -452,7 +454,7 @@ namespace Akka.Routing
         /// <returns>The newly created router tied to the given system.</returns>
         public override Router CreateRouter(ActorSystem system)
         {
-            
+
             return new Router(new TailChopping(system.Scheduler, Within, Interval));
         }
 

@@ -26,6 +26,10 @@ public interface IShardRegionResolver
 /// <summary>
 /// Resolves the ShardRegion for a given reminder entity using Akka.Cluster.Sharding.
 /// </summary>
+/// <remarks>
+/// Returns the shard region this node hosts, or else a shard region proxy started on this node.
+/// The scheduler's node does not need to host the region it delivers to.
+/// </remarks>
 public sealed class DefaultShardRegionResolver : IShardRegionResolver
 {
     private readonly ActorSystem _system;
@@ -42,12 +46,17 @@ public sealed class DefaultShardRegionResolver : IShardRegionResolver
         // This allows sharding to be fully initialized before we try to resolve regions
         _sharding ??= ClusterSharding.Get(_system);
 
-        if (_sharding.ShardTypeNames.Contains(entity.ShardRegionName))
+        try
         {
+            // The hosted region if there is one, otherwise a proxy. Don't check ShardTypeNames
+            // first: it only lists hosted regions.
             return _sharding.ShardRegion(entity.ShardRegionName);
         }
-
-        return null;
+        catch (ArgumentException)
+        {
+            // Neither a region nor a proxy with this name was started on this node
+            return null;
+        }
     }
 
     public void DeliverReminder(ReminderEntity entity, ReminderEnvelope envelope, IActorRef? sender = null)

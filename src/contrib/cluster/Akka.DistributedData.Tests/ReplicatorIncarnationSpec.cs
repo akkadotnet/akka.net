@@ -135,5 +135,40 @@ namespace Akka.DistributedData.Tests
             replicator.Tell(WriteFrom(oldNode, "incarnation-not-joined"), probe.Ref);
             await probe.ExpectMsgAsync<WriteAck>(ReplyTimeout);
         }
+
+        [Fact(DisplayName = "Should_PruneNodeRemovedBeforeFirstClockTick_When_DisseminationHasCompleted")]
+        public async Task Should_PruneNodeRemovedBeforeFirstClockTick_When_DisseminationHasCompleted()
+        {
+            await JoinSelfAsync();
+            var local = Cluster.Cluster.Get(Sys).SelfMember;
+            // Drive clock and pruning ticks explicitly.
+            var settings = ReplicatorSettings.Create(Sys)
+                .WithGossipInterval(TimeSpan.FromHours(1))
+                .WithPruning(TimeSpan.Zero, TimeSpan.FromMilliseconds(1));
+            var replicator = Sys.ActorOf(Replicator.Props(settings));
+            var probe = CreateTestProbe();
+            var removed = new UniqueAddress(_restartedAddress, 4242);
+            var key = new GCounterKey("pruning-clock");
+            probe.Send(replicator, new ClusterEvent.MemberUp(local));
+            probe.Send(replicator, new ClusterEvent.MemberRemoved(CreateMember(removed, 1, MemberStatus.Removed), MemberStatus.Down));
+            probe.Send(replicator, Dsl.Update(key, GCounter.Empty, WriteLocal.Instance, c => c.Increment(removed, 3)));
+            await probe.ExpectMsgAsync<UpdateSuccess>(ReplyTimeout);
+
+            async Task<GCounter> GetAfterPruningTickAsync()
+            {
+                probe.Send(replicator, RemovedNodePruningTick.Instance);
+                probe.Send(replicator, Dsl.Get(key, ReadLocal.Instance));
+                return (await probe.ExpectMsgAsync<GetSuccess>(ReplyTimeout)).Get(key);
+            }
+
+            (await GetAfterPruningTickAsync()).NeedPruningFrom(removed).Should().BeTrue();
+            await AwaitAssertAsync(async () =>
+            {
+                probe.Send(replicator, ClockTick.Instance);
+                var counter = await GetAfterPruningTickAsync();
+                counter.NeedPruningFrom(removed).Should().BeFalse();
+                counter.Value.Should().Be(3UL);
+            }, ReplyTimeout);
+        }
     }
 }

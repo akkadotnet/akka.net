@@ -409,7 +409,7 @@ namespace Akka.DistributedData
             _serializer = Context.System.Serialization.FindSerializerForType(typeof(DataEnvelope));
             _maxPruningDisseminationNanos = _settings.MaxPruningDissemination.Ticks * 100;
 
-            _previousClockTime = DateTime.UtcNow.Ticks * 100;
+            _previousClockTime = MonotonicClock.GetNanos();
 
             _hasDurableKeys = settings.DurableKeys.Count > 0;
             var durableKeysBuilder = ImmutableHashSet.CreateBuilder<string>();
@@ -1398,7 +1398,8 @@ namespace Akka.DistributedData
 
         private void ReceiveClockTick()
         {
-            var now = DateTime.UtcNow.Ticks * TimeSpan.TicksPerMillisecond / 100; // we need ticks per nanosec.
+            // Use the same monotonic nanosecond source as the initial clock reading.
+            var now = MonotonicClock.GetNanos();
             if (_unreachable.Count == 0)
                 _allReachableClockTime += (now - _previousClockTime);
             _previousClockTime = now;

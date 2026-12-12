@@ -82,7 +82,7 @@ namespace Akka.IO
                 }
 
                 if (_connect.LocalAddress != null)
-                    _socket.Bind(address);
+                    _socket.Bind(_connect.LocalAddress);
 
                 _socket.Connect(_connect.RemoteAddress);
 
@@ -197,8 +197,8 @@ namespace Akka.IO
                     Log.Debug("Wrote [{0}] bytes to socket", bytesWritten);
 
                 // Datagram channel either sends the whole message or nothing
-                if (bytesWritten == 0) _commander.Tell(new CommandFailed(send));
-                else if (send.WantsAck) _commander.Tell(send.Ack);
+                if (bytesWritten == 0) sender.Tell(new CommandFailed(send));
+                else if (send.WantsAck) sender.Tell(send.Ack);
             }
             finally
             {

@@ -13,7 +13,6 @@ using Akka.TestKit;
 using Xunit;
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using Akka.Actor.Setup;
@@ -21,7 +20,6 @@ using Akka.Configuration;
 using Akka.Dispatch;
 using Akka.Event;
 using Akka.TestKit.Extensions;
-using FluentAssertions.Execution;
 using Akka.Tests.Util;
 
 namespace Akka.Tests.Actor
@@ -29,11 +27,11 @@ namespace Akka.Tests.Actor
 
     public class ActorSystemSpec : AkkaSpec
     {
-        public ActorSystemSpec()
+        public ActorSystemSpec(ITestOutputHelper output)
             : base(@"akka.extensions = [""Akka.Tests.Actor.TestExtension,Akka.Tests""]
-                     slow { 
-                        type = ""Akka.Tests.Actor.SlowDispatcher, Akka.Tests"" 
-                     }")
+                     slow {
+                        type = ""Akka.Tests.Actor.SlowDispatcher, Akka.Tests""
+                     }", output)
         {
         }
 
@@ -78,9 +76,9 @@ namespace Akka.Tests.Actor
 
             // Notice here we forcedly start actor system again to monitor how it processes
             var expected = "log-config-on-start : on";
-            await eventFilter.Info(contains:expected).ExpectOneAsync(() => { system.Start(); return Task.CompletedTask; });
+            await eventFilter.Info(contains: expected).ExpectOneAsync(() => { system.Start(); return Task.CompletedTask; });
 
-            await system.Terminate();
+            await ShutdownAsync(system, verifySystemShutdown: true);
         }
 
         [Fact]
@@ -98,7 +96,7 @@ namespace Akka.Tests.Actor
             // Notice here we forcedly start actor system again to monitor how it processes
             await eventFilter.Info().ExpectAsync(0, () => { system.Start(); return Task.CompletedTask; });
 
-            await system.Terminate();
+            await ShutdownAsync(system, verifySystemShutdown: true);
         }
 
         [Fact]
@@ -142,7 +140,8 @@ namespace Akka.Tests.Actor
                 await probe.WatchAsync(a);
 
                 var eventFilter = new EventFilterFactory(testKit);
-                await eventFilter.Info(contains: "not delivered").ExpectAsync(1, async () => {
+                await eventFilter.Info(contains: "not delivered").ExpectAsync(1, async () =>
+                {
                     // Tell the actor to stop
                     a.Tell("run");
 
@@ -160,73 +159,108 @@ namespace Akka.Tests.Actor
         [Fact]
         public async Task Block_until_exit()
         {
-            var actorSystem = ActorSystem
-                .Create(Guid.NewGuid().ToString());
-            var st = Stopwatch.StartNew();
-            var asyncShutdownTask = Task.Delay(TimeSpan.FromSeconds(1)).ContinueWith(_ => actorSystem.Terminate());
-            (await actorSystem.WhenTerminated.AwaitWithTimeout(TimeSpan.FromSeconds(2))).ShouldBeTrue();
-            Assert.True(st.Elapsed.TotalSeconds >= .9);
+            var actorSystem = ActorSystem.Create(Guid.NewGuid().ToString());
+            var terminated = actorSystem.WhenTerminated;
+
+            Assert.False(terminated.IsCompleted);
+            await actorSystem.Terminate().WaitAsync(RemainingOrDefault);
+            await terminated.WaitAsync(RemainingOrDefault);
         }
 
         [Fact]
         public async Task Given_a_system_that_isnt_going_to_shutdown_When_waiting_for_system_shutdown_Then_it_times_out()
         {
             var actorSystem = ActorSystem.Create(Guid.NewGuid().ToString());
-            (await actorSystem.WhenTerminated.AwaitWithTimeout(TimeSpan.FromMilliseconds(10))).ShouldBeFalse();
+            try
+            {
+                await Assert.ThrowsAsync<TimeoutException>(
+                    () => actorSystem.WhenTerminated.WaitAsync(TimeSpan.FromMilliseconds(10)));
+            }
+            finally
+            {
+                await actorSystem.Terminate().WaitAsync(RemainingOrDefault);
+            }
         }
 
         [Fact]
         public async Task Run_termination_callbacks_in_order()
         {
-            var actorSystem = ActorSystem.Create(Guid.NewGuid().ToString());
-            var result = new List<int>();
-            var expected = new List<int>();
-            var count = 10;
-            var latch = new TestLatch(count);
-
-            for (int i = 0; i < count; i++)
+            var system = ActorSystem.Create(Guid.NewGuid().ToString());
+            var registrationOrder = Enumerable.Range(1, 10).ToArray();
+            var concurrentRegistrations = Enumerable.Range(11, 4).ToArray();
+            var calls = new List<int>();
+            foreach (var id in registrationOrder)
             {
-                expected.Add(i);
-
-                var value = i;
-                actorSystem.RegisterOnTermination(() =>
-                {
-                    Task.Delay(Dilated(TimeSpan.FromMilliseconds(value % 3))).Wait();
-                    result.Add(value);
-                    latch.CountDown();
-                });
+                system.RegisterOnTermination(() => calls.Add(id));
             }
 
-            await actorSystem.Terminate();
-            latch.Ready();
+            await Task.WhenAll(concurrentRegistrations.Select(id => Task.Run(() =>
+                system.RegisterOnTermination(() => calls.Add(id)))));
 
-            expected.Reverse();
+            var terminated = system.WhenTerminated;
+            await system.Terminate().WaitAsync(RemainingOrDefault);
+            await terminated.WaitAsync(RemainingOrDefault);
 
-            Assert.Equal(expected, result);
+            Assert.Equal(concurrentRegistrations, calls.Take(concurrentRegistrations.Length).OrderBy(id => id));
+            Assert.Equal(registrationOrder.Reverse(), calls.Skip(concurrentRegistrations.Length));
         }
 
         [Fact]
         public async Task AwaitTermination_after_termination_callbacks()
         {
             var actorSystem = ActorSystem.Create(Guid.NewGuid().ToString());
-            var callbackWasRun = false;
+            var oldestStarted = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var oldestDone = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var releaseOldest = new ManualResetEventSlim();
+            var order = new List<int>();
+            var timeout = RemainingOrDefault;
 
             actorSystem.RegisterOnTermination(() =>
             {
-                Task.Delay(Dilated(TimeSpan.FromMilliseconds(50))).Wait();
-                callbackWasRun = true;
+                oldestStarted.SetResult(Done.Instance);
+                try
+                {
+                    Assert.True(releaseOldest.Wait(timeout));
+                    order.Add(1);
+                }
+                finally
+                {
+                    oldestDone.SetResult(Done.Instance);
+                }
             });
+            actorSystem.RegisterOnTermination(() => order.Add(2));
 
-#pragma warning disable CS4014 // Because this call is not awaited, execution of the current method continues before the call is completed
-            new TaskFactory().StartNew(() =>
+            var terminated = actorSystem.WhenTerminated;
+            var shutdown = actorSystem.Terminate();
+            try
             {
-                Task.Delay(Dilated(TimeSpan.FromMilliseconds(200))).Wait();
-                actorSystem.Terminate();
-            });
-#pragma warning restore CS4014 // Because this call is not awaited, execution of the current method continues before the call is completed
+                await oldestStarted.Task.WaitAsync(timeout);
+                Assert.False(terminated.IsCompleted);
+            }
+            finally
+            {
+                releaseOldest.Set();
+                await oldestDone.Task.WaitAsync(timeout);
+                await shutdown.WaitAsync(timeout);
+            }
 
-            await actorSystem.WhenTerminated.AwaitWithTimeout(TimeSpan.FromSeconds(5));
-            Assert.True(callbackWasRun);
+            await terminated.WaitAsync(timeout);
+            Assert.Equal(new[] { 2, 1 }, order);
+        }
+
+        [Fact(DisplayName = "Should_RunEarlierCallbacksAndCompleteWhenTerminated_When_ATerminationCallbackThrows")]
+        public async Task Should_RunEarlierCallbacksAndCompleteWhenTerminated_When_ATerminationCallbackThrows()
+        {
+            var actorSystem = ActorSystem.Create(Guid.NewGuid().ToString());
+            var earlierCallback = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
+            actorSystem.RegisterOnTermination(() => earlierCallback.SetResult(Done.Instance));
+            actorSystem.RegisterOnTermination(() => throw new InvalidOperationException("callback failure"));
+
+            var terminated = actorSystem.WhenTerminated;
+            await actorSystem.Terminate().WaitAsync(RemainingOrDefault);
+            await terminated.WaitAsync(RemainingOrDefault);
+
+            Assert.True(earlierCallback.Task.Status == TaskStatus.RanToCompletion);
         }
 
         [Fact]
@@ -235,7 +269,7 @@ namespace Akka.Tests.Actor
             var actorSystem = ActorSystem.Create(Guid.NewGuid().ToString());
 
             await actorSystem.Terminate().AwaitWithTimeout(TimeSpan.FromSeconds(10));
-            
+
             var ex = Assert.Throws<InvalidOperationException>(() => actorSystem.RegisterOnTermination(() => { }));
             Assert.Equal("ActorSystem already terminated.", ex.Message);
         }
@@ -261,42 +295,36 @@ namespace Akka.Tests.Actor
             Assert.Equal(typeof(LocalActorRef), await ExpectMsgAsync<Type>());
         }
 
-        [Fact()]
-        public void Reliable_deny_creation_of_actors_while_shutting_down()
+        [Fact]
+        public async Task Reliable_deny_creation_of_actors_while_shutting_down()
         {
             var sys = ActorSystem.Create("DenyCreationWhileShuttingDown");
-            sys.Scheduler.Advanced.ScheduleOnce(TimeSpan.FromMilliseconds(100), () =>
+            var actors = Enumerable.Range(0, 10).Select(_ => (ActorRefWithCell)sys.ActorOf<Terminater>()).ToArray();
+            var actorStopped = actors[0].WatchAsync();
+            var callbackStarted = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var timeout = RemainingOrDefault;
+            sys.RegisterOnTermination(() =>
             {
-                sys.Terminate();
+                callbackStarted.SetResult(Done.Instance);
+                release.Task.GetAwaiter().GetResult();
             });
-            var failing = false;
-            var created = new HashSet<IActorRef>();
 
-            while (!sys.WhenTerminated.IsCompleted)
+            var shutdown = sys.Terminate();
+            try
             {
-                try
-                {
-                    var t = sys.ActorOf<Terminater>();
-                    Assert.False(failing); // because once failing => always failing (it’s due to shutdown)
-                    created.Add(t);
-
-                    if (created.Count % 1000 == 0)
-                        Thread.Sleep(50); // in case of unfair thread scheduling
-                }
-                catch (InvalidOperationException)
-                {
-                    failing = true;
-                }
-
-                
-                if (!failing && sys.Uptime.TotalSeconds >= 10)
-                    throw new AssertionFailedException(created.Last() + Environment.NewLine +
-                                                       "System didn't terminate within 5 seconds");
+                await callbackStarted.Task.WaitAsync(timeout);
+                Assert.True(await actorStopped.WaitAsync(timeout));
+                Assert.Throws<InvalidOperationException>(() => sys.ActorOf<Terminater>());
+            }
+            finally
+            {
+                release.SetResult(Done.Instance);
+                await shutdown.WaitAsync(timeout);
             }
 
-            var nonTerminatedOrNonstartedActors = created.Cast<ActorRefWithCell>()
-                .Where(actor => !actor.IsTerminated && !(actor.Underlying is UnstartedCell)).ToList();
-            Assert.Empty(nonTerminatedOrNonstartedActors);
+            Assert.All(actors, actor => Assert.True(actor.IsTerminated || actor.Underlying is UnstartedCell,
+                $"Actor {actor.Path} was still live after shutdown."));
         }
 
         #region Extensions tests
@@ -555,7 +583,7 @@ namespace Akka.Tests.Actor
         {
             _instance = new DispatcherImpl(this);
         }
-        
+
         public override MessageDispatcher Dispatcher() => _instance;
 
         private class DispatcherImpl : MessageDispatcher
@@ -579,7 +607,7 @@ namespace Akka.Tests.Actor
 
             public override void Attach(ActorCell cell)
             {
-                if (cell.Props.Type == typeof (FastActor))
+                if (cell.Props.Type == typeof(FastActor))
                     _latch = cell.Props.Arguments[0] as TestLatch;
 
                 base.Attach(cell);

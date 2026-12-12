@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -6,6 +7,8 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+
+#nullable enable
 
 namespace Akka.MultiNode.RemoteHost
 {
@@ -15,14 +18,14 @@ namespace Akka.MultiNode.RemoteHost
         public static (Process, Task) RunProcessAsync(
             Func<string[], Task<int>> action, 
             string[] args, 
-            Action<RemoteHostOptions> configure = null,
+            Action<RemoteHostOptions>? configure = null,
             CancellationToken token = default)
             => Start(GetMethodInfo(action), args ?? throw new ArgumentNullException(nameof(args)), configure, token);
 
         private static (Process process, Task exitedTask) Start(
             MethodInfo method,
             string[] args,
-            Action<RemoteHostOptions> configure,
+            Action<RemoteHostOptions>? configure,
             CancellationToken token = default)
         {
             var process = new Process();
@@ -39,7 +42,7 @@ namespace Akka.MultiNode.RemoteHost
                 throw;
             }
             
-            var tcs = new TaskCompletionSource<bool>();
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             if (token != default)
             {
                 token.Register(() =>
@@ -47,45 +50,160 @@ namespace Akka.MultiNode.RemoteHost
                     try
                     {
                         process.Kill();
-                    } catch{}
+                    }
+                    catch (InvalidOperationException) // slopwatch-ignore: SW003 the process already exited or was disposed, so there is nothing to kill
+                    {
+                    }
+                    catch (System.ComponentModel.Win32Exception) // slopwatch-ignore: SW003 the process is already terminating; the Exited handler still completes the task
+                    {
+                    }
                 });
             }
 
-            process.EnableRaisingEvents = true;
-            process.Exited += (_1, _2) =>
-            {
-                options.OnExit(process);
+            // Keep the pipe readers independent of handler latency. One consumer preserves the
+            // order of each stream and handles stdout and stderr in the order they were queued.
+            var output = new BlockingCollection<(Action<string?> Handler, string? Line)>();
+            var outputClosed = false;
+            var streamsClosed = new List<Task>(2);
+            var outputHandler = options.OutputDataReceived;
+            var errorHandler = options.ErrorDataReceived;
+            StreamReader? stdout = null;
+            StreamReader? stderr = null;
 
-                tcs.SetResult(true);
-                process.Dispose();
-            };
-
-            if (options.OutputDataReceived != null)
-            {
-                process.OutputDataReceived += options.OutputDataReceived;
+            if (outputHandler != null)
                 options.StartInfo.RedirectStandardOutput = true;
-            }
-
-            if (options.ErrorDataReceived != null)
-            {
-                process.ErrorDataReceived += options.ErrorDataReceived;
+            if (errorHandler != null)
                 options.StartInfo.RedirectStandardError = true;
-            }
 
-            process.Start();
-                
-            if (options.OutputDataReceived != null)
+            try
             {
-                process.BeginOutputReadLine();
+                process.Start();
+                if (outputHandler != null)
+                {
+                    stdout = process.StandardOutput;
+                    StartReader(stdout, outputHandler, "Akka.MultiNode stdout reader");
+                }
+                if (errorHandler != null)
+                {
+                    stderr = process.StandardError;
+                    StartReader(stderr, errorHandler, "Akka.MultiNode stderr reader");
+                }
             }
-
-            if (options.ErrorDataReceived != null)
+            catch
             {
-                process.BeginErrorReadLine();
+                CloseOutput();
+                DisposeProcess();
+                output.Dispose();
+                throw;
             }
 
-            return (process, tcs.Task);            
+            var outputDrained = streamsClosed.Count == 0
+                ? Task.CompletedTask
+                : Task.Factory.StartNew(DrainOutput, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+            process.Exited += (_, _) => _ = CompleteAfterOutputDrainedAsync();
+            process.EnableRaisingEvents = true;
+            return (process, tcs.Task);
+
+            void StartReader(StreamReader reader, Action<string?> handler, string name)
+            {
+                var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                streamsClosed.Add(closed.Task);
+                var thread = new Thread(() =>
+                {
+                    try
+                    {
+                        while (reader.ReadLine() is { } line)
+                            Enqueue(handler, line);
+                    }
+                    catch (Exception)
+                    {
+                        // A failed read ends this stream just like EOF, including when cleanup closes the pipe.
+                        return;
+                    }
+                    finally
+                    {
+                        Enqueue(handler, null);
+                        closed.TrySetResult(true);
+                    }
+                })
+                {
+                    IsBackground = true,
+                    Name = name
+                };
+                thread.Start();
+            }
+
+            void Enqueue(Action<string?> handler, string? line)
+            {
+                lock (output)
+                {
+                    if (!outputClosed)
+                        output.Add((handler, line));
+                }
+            }
+
+            void CloseOutput()
+            {
+                // Serialize closing with enqueues in case a reader outlives the EOF timeout.
+                lock (output)
+                {
+                    outputClosed = true;
+                    output.CompleteAdding();
+                }
+            }
+
+            void DrainOutput()
+            {
+                foreach (var (handler, line) in output.GetConsumingEnumerable())
+                {
+                    try
+                    {
+                        handler(line);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.Error.WriteLine($"Failed to handle multi-node process output: {ex}");
+                    }
+                }
+            }
+
+            void DisposeProcess()
+            {
+                // The caller owns streams accessed through StandardOutput and StandardError.
+                // Close the pipes directly since a reader can still be in ReadLine after the timeout.
+                stdout?.BaseStream.Dispose();
+                stderr?.BaseStream.Dispose();
+                process.Dispose();
+            }
+
+            async Task CompleteAfterOutputDrainedAsync()
+            {
+                try
+                {
+                    // Descendants can keep the pipes open after the node exits. Bound the wait for
+                    // EOF, then hand every queued line to the handler before reporting the exit.
+                    if (streamsClosed.Count > 0)
+                        await Task.WhenAny(Task.WhenAll(streamsClosed), Task.Delay(OutputDrainTimeout)).ConfigureAwait(false);
+                    CloseOutput();
+                    await outputDrained.ConfigureAwait(false);
+                    options.OnExit?.Invoke(process);
+                }
+                finally
+                {
+                    tcs.TrySetResult(true);
+                    DisposeProcess();
+                    output.Dispose();
+                }
+            }
         }
+
+        /// <summary>
+        /// How long to wait, after the process exits, for its redirected output to reach end of stream.
+        /// </summary>
+        internal static readonly TimeSpan OutputDrainTimeout = TimeSpan.FromSeconds(10);
+
+#nullable restore
 
         private static void ConfigureProcessStartInfoForMethodInvocation(
             MethodInfo method,
