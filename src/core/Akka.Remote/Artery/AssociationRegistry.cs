@@ -1052,6 +1052,9 @@ namespace Akka.Remote.Artery
             if (element.Message is SystemMessageEnvelope)
             {
                 var association = CurrentState;
+                // Numbered for a peer that has since restarted: the new one would take it as its own sequence (#9032).
+                if (element is OutboundSystemMessageEnvelope numbered && numbered.Incarnation != association.Incarnation)
+                    return false;
                 return !(association.UniqueRemoteAddress is { } current && association.IsQuarantined(current.Uid));
             }
             if (element.Message is not ArteryQuarantined notification)
@@ -1324,8 +1327,6 @@ namespace Akka.Remote.Artery
             UniqueAddress peer,
             Func<AssociationState, UniqueAddress, AssociationState> transition)
         {
-            Interlocked.Increment(ref _handshakeGeneration);
-
             while (true)
             {
                 var current = _state;
@@ -1335,6 +1336,7 @@ namespace Akka.Remote.Artery
                 {
                     // A no-op on the SNAPSHOT is still an event: the generation counter advanced,
                     // and that is precisely what a restarted (ForceReqOnStart) stream waits for.
+                    Interlocked.Increment(ref _handshakeGeneration);
                     NotifyHandshakeStateChanged();
                     return (current, current);
                 }
@@ -1343,6 +1345,8 @@ namespace Akka.Remote.Artery
                 // compiler-generated VALUE equality and a lost CAS could masquerade as a won one.
                 if (ReferenceEquals(Interlocked.CompareExchange(ref _state, updated, current), current))
                 {
+                    // After the state: the advance releases held traffic, which must see the new incarnation.
+                    Interlocked.Increment(ref _handshakeGeneration);
                     NotifyHandshakeStateChanged();
                     return (current, updated);
                 }

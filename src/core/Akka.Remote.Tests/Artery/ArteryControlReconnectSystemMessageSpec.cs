@@ -36,11 +36,11 @@ namespace Akka.Remote.Tests.Artery
         {
         }
 
-        private static Config ArteryConfig() => ConfigurationFactory.ParseString("""
+        private static Config ArteryConfig(int port = 0) => ConfigurationFactory.ParseString($$"""
             akka.actor.provider = "Akka.Remote.RemoteActorRefProvider, Akka.Remote"
             akka.remote.artery.enabled = on
             akka.remote.artery.canonical.hostname = "127.0.0.1"
-            akka.remote.artery.canonical.port = 0
+            akka.remote.artery.canonical.port = {{port}}
             akka.remote.artery.advanced.outbound-restart-backoff = 300ms
             akka.remote.artery.advanced.control-heartbeat-interval = 500ms
             """);
@@ -66,10 +66,10 @@ namespace Akka.Remote.Tests.Artery
             public Address Address => RARP.For(System).Provider.DefaultAddress;
             public Association AssociationTo(Node other) => ((ArteryRemoting)RARP.For(System).Provider.Transport).Registry.AssociationFor(other.Address);
 
-            public static Node Create(string name)
+            public static Node Create(string name, int port = 0)
             {
                 var node = new Node();
-                var setup = ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(ArteryConfig()))
+                var setup = ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(ArteryConfig(port)))
                     .WithSetup(new ArteryTransportSetup(
                         dropOutboundControlMessage: node.OnControl,
                         onOutboundControlStarted: (_, abort) =>
@@ -195,6 +195,55 @@ namespace Akka.Remote.Tests.Artery
             {
                 await a.System.Terminate().AwaitWithTimeout(10.Seconds());
                 await b.System.Terminate().AwaitWithTimeout(10.Seconds());
+            }
+        }
+
+        [Theory(DisplayName = "Should_StopRemoteActor_When_PeerRestartedAndFirstSystemMessageToNewIncarnationIsSent")]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task Should_StopRemoteActor_When_PeerRestartedAndFirstSystemMessageToNewIncarnationIsSent(bool leaveUnacked)
+        {
+            var a = Node.Create("RestartUnackedA");
+            var b1 = Node.Create("RestartUnackedB");
+            Node? b2 = null;
+            try
+            {
+                // The restart reuses the port the first system actually bound.
+                var port = b1.Address.Port!.Value;
+                b1.System.ActorOf(Props.Create(() => new Echo()), "old");
+                var oldRef = (IInternalActorRef)await a.System.ActorSelection($"{b1.Address}/user/old").ResolveOne(5.Seconds());
+
+                // A's first system message to B1 gets sequence 1. With leaveUnacked, B1's Ack is lost, so the
+                // message is still in A's window when B1 dies; the control case lets it be acknowledged.
+                b1.DropAcks = leaveUnacked;
+                oldRef.Stop();
+                if (leaveUnacked)
+                    await AwaitAssertAsync(() => a.AssociationTo(b1).SystemMessageDeliveryState.Buffer.Count.Should().Be(1), 5.Seconds());
+                else
+                    await AwaitDrainedAsync(a, b1);
+
+                await b1.System.Terminate().AwaitWithTimeout(10.Seconds());
+
+                // Same address, new uid.
+                b2 = Node.Create("RestartUnackedB", port);
+                var target = b2.System.ActorOf(Props.Create(() => new Echo()), "new");
+                var targetProbe = CreateTestProbe(b2.System);
+                await targetProbe.WatchAsync(target);
+
+                IInternalActorRef newRef = null!;
+                await AwaitAssertAsync(async () =>
+                    newRef = (IInternalActorRef)await a.System.ActorSelection($"{b2.Address}/user/new").ResolveOne(2.Seconds()),
+                    20.Seconds(), 250.Milliseconds());
+
+                // The first system message A sends to the new incarnation.
+                newRef.Stop();
+                await targetProbe.ExpectMsgAsync<Terminated>(10.Seconds());
+            }
+            finally
+            {
+                await a.System.Terminate().AwaitWithTimeout(10.Seconds());
+                if (b2 != null) await b2.System.Terminate().AwaitWithTimeout(10.Seconds());
+                await b1.System.Terminate().AwaitWithTimeout(10.Seconds());
             }
         }
     }
