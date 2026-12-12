@@ -8,7 +8,7 @@ When a journal uses [Akka.NET serialization](xref:serialization), you can choose
 your events independently of the journal's storage format. Snapshots can use a separate binding.
 Check which types your [storage plugin](xref:storage-plugins) passes to Akka serialization.
 
-## Use a generated serializer for new events
+## Use a Generated Serializer for New Events
 
 In Akka.NET 1.6, add the `Akka.Serialization.V2` NuGet package to the project that declares the
 serializer. The package includes the MessagePack source generator. Give the events a dedicated
@@ -44,7 +44,7 @@ If an [event adapter](xref:event-adapters) converts the event to another storage
 manifest serve different purposes. The generated serializer uses `order-placed-v1` to identify
 the event when reading it back.
 
-## Keep existing data readable
+## Keep Existing Data Readable
 
 Changing a binding affects future writes. It does not rewrite stored events or snapshots.
 
@@ -56,7 +56,7 @@ Changing a binding affects future writes. It does not rewrite stored events or s
    snapshot and replay the events after it. If you need to roll back, verify that the rollback
    build can read the new records.
 
-## Configure serializers with HOCON
+## Configure Serializers with HOCON
 
 You can also bind custom serializers to event and snapshot types in the application configuration.
 Replace the example type and assembly names with your own.
