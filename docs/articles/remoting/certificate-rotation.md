@@ -168,6 +168,8 @@ The peer policy works as it does with a fixed certificate. Rotation changes only
 
 [!code-csharp[ArteryTlsRotationHosting](../../../src/core/Akka.Docs.Tests/Networking/ArteryTlsExamples.cs?name=arteryTlsRotationHosting)]
 
+For configuration binding, set `Certificate.CommonName` to look up a certificate in the current user's `My` store, or use `Certificate.Folder` and an optional `Password` for files. See [Artery TLS configuration](tls-for-io-streams-artery.md#use-tls-with-artery-remoting) for binding and peer trust options.
+
 A profile holds either a certificate or a source, so you cannot set both.
 
 The rest of this article applies to Artery too: how the node picks its certificate, the look-up every 10 seconds, the check once a minute, the wait at startup, and the fallback to the last good certificate. The log lines have the same text, with two differences. Artery names the peer by its socket endpoint, such as `[[::ffff:10.0.0.7]:52814]`, not by an `akka.tcp://` address. And the log source is an Akka.IO connection actor, such as `/system/IO-TCP/...`, not the transport. See [A Node Logs "Cannot Build a TLS Connection"](#a-node-logs-cannot-build-a-tls-connection). Artery differs in two more ways. It has no HOCON `path` or `common-name` keys. And a node that fails a TLS handshake it started does not shut down: that connection fails, and the node stays up.
