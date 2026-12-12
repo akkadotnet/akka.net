@@ -89,6 +89,7 @@ The current Artery TCP implementation uses `canonical.hostname` and `canonical.p
 to bind the listener and to construct the address advertised to peers. It does not expose
 separate `bind.hostname` or `bind.port` settings. A canonical port of `0` binds an available
 port and advertises the actual bound port; use a stable port for configured seed nodes.
+Artery waits until inbound remoting is ready before handling connections accepted during startup.
 
 Classic deployments using `hostname = 0.0.0.0` with a different `public-hostname`, or a
 different `public-port` behind port mapping, need an address plan before migrating. Those
