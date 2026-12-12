@@ -18,6 +18,7 @@ using Akka.TestKit.Xunit;
 using FluentAssertions;
 using FluentAssertions.Equivalency;
 using MessagePack;
+using SerializerFoundation;
 using ThirdParty.Billing;
 using Xunit;
 
@@ -84,7 +85,7 @@ namespace DocsExamples.SourceGenerated
         private static (int Size, byte[] Bytes) Encode(object value)
         {
             var buffer = new ArrayBufferWriter<byte>();
-            var writer = new MessagePackWriter(buffer);
+            var writer = new BufferWriterWriteBuffer(buffer);
             int size;
             switch (value)
             {
@@ -108,46 +109,51 @@ namespace DocsExamples.SourceGenerated
 
         private static object Decode(object like, byte[] bytes)
         {
-            var reader = new MessagePackReader(bytes);
-            return like switch
+            var reader = new MessagePackReader((ReadOnlyMemory<byte>)bytes);
+            try
             {
-                Money => new MoneyFormatter().Read(ref reader),
-                MoneyWithMemo => new MoneyWithMemoFormatter().Read(ref reader),
-                _ => new ChargeFormatter().Read(ref reader),
-            };
+                return like switch
+                {
+                    Money => new MoneyFormatter().Read(ref reader),
+                    MoneyWithMemo => new MoneyWithMemoFormatter().Read(ref reader),
+                    _ => new ChargeFormatter().Read(ref reader),
+                };
+            }
+            finally
+            {
+                reader.Dispose();
+            }
         }
 
         // Rebuilds a formatter's map payload, optionally without one key and optionally with an
         // array-valued unknown key (9) placed first.
         private static byte[] Reshape(byte[] bytes, int? dropKey = null, bool addUnknownKey = false)
         {
-            var reader = new MessagePackReader(bytes);
+            using var reader = new MessagePackReader((ReadOnlyMemory<byte>)bytes);
             var count = reader.ReadMapHeader();
             var kept = new List<(int Start, int End)>();
             for (var i = 0; i < count; i++)
             {
-                var start = (int)reader.Consumed;
+                var start = (int)reader.BytesConsumed;
                 var key = reader.ReadInt32();
                 reader.Skip();
                 if (key != dropKey)
-                    kept.Add((start, (int)reader.Consumed));
+                    kept.Add((start, (int)reader.BytesConsumed));
             }
 
-            var buffer = new ArrayBufferWriter<byte>();
-            var writer = new MessagePackWriter(buffer);
+            using var writer = new MessagePackWriter();
             writer.WriteMapHeader(kept.Count + (addUnknownKey ? 1 : 0));
             if (addUnknownKey)
             {
-                writer.Write(9);
+                writer.WriteInt32(9);
                 writer.WriteArrayHeader(2);
-                writer.Write("a");
-                writer.Write(1L);
+                writer.WriteString("a");
+                writer.WriteInt64(1L);
             }
 
             foreach (var (start, end) in kept)
                 writer.WriteRaw(bytes.AsSpan(start, end - start));
-            writer.Flush();
-            return buffer.WrittenSpan.ToArray();
+            return writer.ToArray();
         }
 
         [Theory(DisplayName = "Should_RoundTrip_When_MessageGoesThroughTheActorSystem")]
@@ -299,14 +305,28 @@ namespace DocsExamples.SourceGenerated
             var (_, newBytes) = Encode(new MoneyWithMemo(4.25m, "EUR", "invoice 17"));
             var (_, oldBytes) = Encode(new Money(4.25m, "EUR"));
 
-            var oldReader = new MessagePackReader(newBytes);
-            var oldResult = new MoneyFormatter().Read(ref oldReader);
-            var newReader = new MessagePackReader(oldBytes);
-            var newResult = new MoneyWithMemoFormatter().Read(ref newReader);
+            var oldReader = new MessagePackReader((ReadOnlyMemory<byte>)newBytes);
+            try
+            {
+                var oldResult = new MoneyFormatter().Read(ref oldReader);
+                var newReader = new MessagePackReader((ReadOnlyMemory<byte>)oldBytes);
+                try
+                {
+                    var newResult = new MoneyWithMemoFormatter().Read(ref newReader);
 
-            oldResult.Should().BeEquivalentTo(new { Amount = 4.25m, Currency = "EUR" });
-            oldReader.End.Should().BeTrue("the old reader consumes the whole payload, including the key it skips");
-            newResult.Should().BeEquivalentTo(new { Amount = 4.25m, Currency = "EUR", Memo = (string?)null });
+                    oldResult.Should().BeEquivalentTo(new { Amount = 4.25m, Currency = "EUR" });
+                    oldReader.End.Should().BeTrue("the old reader consumes the whole payload, including the key it skips");
+                    newResult.Should().BeEquivalentTo(new { Amount = 4.25m, Currency = "EUR", Memo = (string?)null });
+                }
+                finally
+                {
+                    newReader.Dispose();
+                }
+            }
+            finally
+            {
+                oldReader.Dispose();
+            }
         }
     }
 }

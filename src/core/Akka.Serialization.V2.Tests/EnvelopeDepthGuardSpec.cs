@@ -110,19 +110,19 @@ public sealed class EnvelopeDepthGuardSpec : AkkaSpec
         var innerBytes = Sys.Serialization.Serialize(atLimit);
 
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(2);            // AttributeInnerEnvelope body: { 1: EnvelopeId, 2: Payload }
-        writer.Write(1);
-        writer.Write("over-limit-top");
-        writer.Write(2);
+        writer.WriteInt32(1);
+        writer.WriteString("over-limit-top");
+        writer.WriteInt32(2);
         writer.WriteMapHeader(3);            // envelope payload: { 1: serializerId, 2: manifest, 3: bytes }
-        writer.Write(1);
-        writer.Write(GeneratedTestSerializerId);
-        writer.Write(2);
-        writer.Write(InnerEnvelopeManifest);
-        writer.Write(3);
-        writer.Write(innerBytes);
-        writer.Flush();
+        writer.WriteInt32(1);
+        writer.WriteInt32(GeneratedTestSerializerId);
+        writer.WriteInt32(2);
+        writer.WriteString(InnerEnvelopeManifest);
+        writer.WriteInt32(3);
+        writer.WriteBinary(innerBytes);
+        writer.WriteTo(buffer);
         var overLimitBytes = buffer.WrittenMemory.ToArray();
 
         Action deserialize = () =>
@@ -147,7 +147,7 @@ public sealed class EnvelopeDepthGuardSpec : AkkaSpec
                 .Should().Be(chain, $"depth {depth}");
 
             // Every level's payload map carries key 4 holding a map (no bin header) and never key 3.
-            var reader = new MessagePackReader(bytes);
+            using var reader = new MessagePackReader((ReadOnlyMemory<byte>)bytes);
             for (var level = 0; level < depth; level++)
             {
                 reader.ReadMapHeader();
@@ -185,7 +185,7 @@ public sealed class EnvelopeDepthGuardSpec : AkkaSpec
         Sys.Serialization.Deserialize(bytes, GeneratedTestSerializerId, InnerEnvelopeManifest).Should().Be(mixed);
 
         // outer -> (key 4, inline) mid -> (key 3, bin) text
-        var reader = new MessagePackReader(bytes);
+        using var reader = new MessagePackReader((ReadOnlyMemory<byte>)bytes);
         reader.ReadMapHeader(); reader.ReadInt32(); reader.ReadString(); reader.ReadInt32();
         reader.ReadMapHeader(); reader.ReadInt32(); reader.ReadInt32(); reader.ReadInt32(); reader.ReadString();
         reader.ReadInt32().Should().Be(4);
@@ -204,19 +204,19 @@ public sealed class EnvelopeDepthGuardSpec : AkkaSpec
         var leafBytes = Sys.Serialization.Serialize(leaf);
 
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(2);
-        writer.Write(1);
-        writer.Write("outer");
-        writer.Write(2);
+        writer.WriteInt32(1);
+        writer.WriteString("outer");
+        writer.WriteInt32(2);
         writer.WriteMapHeader(3);
-        writer.Write(4);
+        writer.WriteInt32(4);
         writer.WriteRaw(leafBytes);
-        writer.Write(1);
-        writer.Write(GeneratedTestSerializerId);
-        writer.Write(2);
-        writer.Write(Sys.Serialization.FindSerializerFor(leaf) is SerializerV2 v2 ? v2.Manifest(leaf) : "");
-        writer.Flush();
+        writer.WriteInt32(1);
+        writer.WriteInt32(GeneratedTestSerializerId);
+        writer.WriteInt32(2);
+        writer.WriteString(Sys.Serialization.FindSerializerFor(leaf) is SerializerV2 v2 ? v2.Manifest(leaf) : "");
+        writer.WriteTo(buffer);
 
         Sys.Serialization.Deserialize(buffer.WrittenMemory.ToArray(), GeneratedTestSerializerId, InnerEnvelopeManifest)
             .Should().Be(new AttributeInnerEnvelope("outer", leaf));
@@ -231,7 +231,7 @@ public sealed class EnvelopeDepthGuardSpec : AkkaSpec
 
         Sys.Serialization.Deserialize(bytes, GeneratedTestSerializerId, InnerEnvelopeManifest).Should().Be(envelope);
 
-        var reader = new MessagePackReader(bytes);
+        using var reader = new MessagePackReader((ReadOnlyMemory<byte>)bytes);
         reader.ReadMapHeader(); reader.ReadInt32(); reader.ReadString(); reader.ReadInt32();
         reader.ReadMapHeader(); reader.ReadInt32(); reader.ReadInt32(); reader.ReadInt32(); reader.ReadString();
         reader.ReadInt32().Should().Be(3);
@@ -258,19 +258,19 @@ public sealed class EnvelopeDepthGuardSpec : AkkaSpec
         // The hand-written serializer has no DeserializeMessagePack override, so the base hook must find the
         // extent of the single inline value (one byte here) and hand exactly that slice to Deserialize.
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(2);
-        writer.Write(1);
-        writer.Write("outer");
-        writer.Write(2);
+        writer.WriteInt32(1);
+        writer.WriteString("outer");
+        writer.WriteInt32(2);
         writer.WriteMapHeader(3);
-        writer.Write(1);
-        writer.Write(198902);
-        writer.Write(2);
-        writer.Write("hand-written-v1");
-        writer.Write(4);
-        writer.Write(122); // one-byte MessagePack value
-        writer.Flush();
+        writer.WriteInt32(1);
+        writer.WriteInt32(198902);
+        writer.WriteInt32(2);
+        writer.WriteString("hand-written-v1");
+        writer.WriteInt32(4);
+        writer.WriteInt32(122); // one-byte MessagePack value
+        writer.WriteTo(buffer);
 
         Sys.Serialization.Deserialize(buffer.WrittenMemory.ToArray(), GeneratedTestSerializerId, InnerEnvelopeManifest)
             .Should().Be(new AttributeInnerEnvelope("outer", new HandWrittenPayload("1")));
@@ -280,19 +280,19 @@ public sealed class EnvelopeDepthGuardSpec : AkkaSpec
     public void Inline_payload_with_unknown_manifest_throws()
     {
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(2);
-        writer.Write(1);
-        writer.Write("outer");
-        writer.Write(2);
+        writer.WriteInt32(1);
+        writer.WriteString("outer");
+        writer.WriteInt32(2);
         writer.WriteMapHeader(3);
-        writer.Write(1);
-        writer.Write(GeneratedTestSerializerId);
-        writer.Write(2);
-        writer.Write("no-such-manifest");
-        writer.Write(4);
+        writer.WriteInt32(1);
+        writer.WriteInt32(GeneratedTestSerializerId);
+        writer.WriteInt32(2);
+        writer.WriteString("no-such-manifest");
+        writer.WriteInt32(4);
         writer.WriteMapHeader(0);
-        writer.Flush();
+        writer.WriteTo(buffer);
 
         Action read = () => Sys.Serialization.Deserialize(
             buffer.WrittenMemory.ToArray(), GeneratedTestSerializerId, InnerEnvelopeManifest);

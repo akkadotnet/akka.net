@@ -228,11 +228,11 @@ public sealed class ImmutableCollectionFieldSpec : IAsyncLifetime
         // serializes (see Should_encode_default_and_empty_immutable_array_as_different_bytes), so it
         // must decode back to default without throwing.
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(1);
-        writer.Write(1);
+        writer.WriteInt32(1);
         writer.WriteNil();
-        writer.Flush();
+        writer.WriteTo(buffer);
 
         var deserialized = _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), "imm-array-v1");
         deserialized.Should().BeOfType<ImmutableArrayMessage>().Subject.Values.IsDefault.Should().BeTrue();
@@ -421,17 +421,17 @@ public sealed class ImmutableCollectionFieldSpec : IAsyncLifetime
     public void Should_skip_unknown_immutable_dictionary_field()
     {
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(2);
-        writer.Write(99);
+        writer.WriteInt32(99);
         writer.WriteMapHeader(1);
-        writer.Write("ignored");
-        writer.Write(1);
-        writer.Write(1);
+        writer.WriteString("ignored");
+        writer.WriteInt32(1);
+        writer.WriteInt32(1);
         writer.WriteMapHeader(1);
-        writer.Write("one");
-        writer.Write(1);
-        writer.Flush();
+        writer.WriteString("one");
+        writer.WriteInt32(1);
+        writer.WriteTo(buffer);
 
         var deserialized = _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), "imm-dict-v1");
         deserialized.Should().BeOfType<ImmutableDictionaryMessage>().Subject.Map.Should().BeEquivalentTo(new Dictionary<string, int> { ["one"] = 1 });

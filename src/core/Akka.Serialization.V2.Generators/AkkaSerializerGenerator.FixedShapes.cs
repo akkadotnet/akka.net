@@ -57,7 +57,9 @@ public sealed partial class AkkaSerializerGenerator
     {
         if (mapping.Kind == FieldKind.FSharpUnit)
         {
-            w.Line("reader.ReadNil();");
+            w.Line("if (!reader.TryReadNil())");
+            using (w.Indented())
+                w.Line("throw new global::MessagePack.MessagePackSerializationException(\"Expected nil for F# unit.\");");
             w.Local(target).Line(" = null;");
             return;
         }

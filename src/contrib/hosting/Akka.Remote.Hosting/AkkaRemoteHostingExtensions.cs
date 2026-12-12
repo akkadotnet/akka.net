@@ -101,6 +101,7 @@ namespace Akka.Remote.Hosting
             RemoteOptions options)
         {
             options.Build(builder);
+            builder.RegisterRemotingConfiguration(nameof(WithRemoting));
 
             if (builder.ActorRefProvider.HasValue)
             {

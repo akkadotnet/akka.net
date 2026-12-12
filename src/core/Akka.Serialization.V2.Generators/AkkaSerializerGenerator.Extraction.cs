@@ -150,7 +150,7 @@ public sealed partial class AkkaSerializerGenerator
     private static ImmutableArray<TypeKey> ExtractOrdinalStringCollectionWriters(INamedTypeSymbol serializer, Compilation compilation)
     {
         var partialWriters = serializer.GetMembers(OrdinalStringCollectionWriter);
-        if (partialWriters.IsEmpty || compilation.GetTypeByMetadataName("MessagePack.MessagePackWriter") is not { } writerType)
+        if (partialWriters.IsEmpty || compilation.GetTypeByMetadataName("SerializerFoundation.BufferWriterWriteBuffer") is not { } writerType)
             return ImmutableArray<TypeKey>.Empty;
 
         return partialWriters.OfType<IMethodSymbol>()
@@ -2129,7 +2129,7 @@ public sealed partial class AkkaSerializerGenerator
     {
         if (type is INamedTypeSymbol enumType && type.TypeKind == TypeKind.Enum)
         {
-            // Enums encode as int32 on the wire ("writer.Write((int)value)" / "(E)reader.ReadInt32()"),
+            // Enums encode as int32 on the wire ("writer.WriteInt32((int)value)" / "(E)reader.ReadInt32()"),
             // so an underlying type whose values are not all int32-representable (uint, long, ulong)
             // would silently truncate. Reject at compile time (AKKASG014) instead.
             var underlyingType = enumType.EnumUnderlyingType;

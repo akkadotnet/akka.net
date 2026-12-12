@@ -23,7 +23,8 @@ writes the encoding code for you, at compile time. That buys four things:
 
 * **A compile-time schema.** Every field is declared with `[AkkaField(index)]`. A typo, a missing
   field, or a duplicate index is a build error, not a runtime surprise.
-* **No reflection.** Generated code calls `MessagePackWriter`/`MessagePackReader` directly. It
+* **No reflection.** Generated code writes into the destination through `BufferWriterWriteBuffer`
+  and decodes through `MessagePackReader`. It
   never calls `PropertyInfo.GetValue`. It adds no boxing beyond what MessagePack itself needs. It
   never scans assemblies at runtime to find serializable types.
 * **AOT- and trimming-friendly registration.** Serializers register through a generated static
@@ -485,7 +486,7 @@ public sealed record ShippingAddress(
 
 | Kind | Types | Notes |
 |---|---|---|
-| Scalars | `string`, `int`, `long`, `bool`, `double`, `float`, `short`, `byte`, `sbyte`, `ushort`, `uint`, `ulong`, `char`, `decimal`, `Guid`, `DateTime`, `DateTimeOffset`, `TimeSpan` | Native `MessagePackWriter`/`Reader` calls; see [Scalar encodings](#scalar-encodings) for the encoding each one uses. |
+| Scalars | `string`, `int`, `long`, `bool`, `double`, `float`, `short`, `byte`, `sbyte`, `ushort`, `uint`, `ulong`, `char`, `decimal`, `Guid`, `DateTime`, `DateTimeOffset`, `TimeSpan` | MessagePack write buffer extensions and `MessagePackReader` calls; see [Scalar encodings](#scalar-encodings) for the encoding each one uses. |
 | Raw bytes | `byte[]` | Encoded as a MessagePack `bin`, not an array of integers. |
 | Enums | Any `enum` backed by `sbyte`, `byte`, `short`, `ushort`, or `int` | Written as an `int32`. A `long`- or `uint`-backed enum fails compilation with **AKKASG014**. |
 | Nullable | `Nullable<T>` for any supported value type, plus nullable reference types | See [Nullable fields](#nullable-fields). |
@@ -1252,7 +1253,7 @@ var inner = (BenchmarkInnerEnvelope)outer.Inner;
 
 The wire frame is a 3-entry map, and the payload entry has two forms. When the payload's serializer is
 a source-generated serializer that gets the fast manifest read, the payload is written inline: `{1: serializerId, 2: manifest, 4: payload}`,
-where `payload` is the nested message as one MessagePack value, with no length prefix and no copy. A generated
+where `payload` is the nested message as one MessagePack value, with no length prefix or separate payload buffer. A generated
 serializer gets the fast manifest read when its declaration is `sealed`, it has no user
 `Deserialize(ReadOnlySequence<byte>, ReadOnlySequence<byte>)` override, and it has 1 to 128 messages. For any
 other serializer (a generated one that does not qualify, a hand-written `SerializerV2` or a classic
@@ -1286,6 +1287,20 @@ behavior. That spec also proves the depth counter always unwinds after a failure
 
 ## Hand-Written Formatters
 
+Serialization V2 uses MessagePack 4. Libraries compiled against MessagePack 2.x or 3.x,
+including the ASP.NET Core SignalR MessagePack protocol 10.0.16, can fail at runtime when
+NuGet resolves MessagePack 4. Projects that compile Akka.NET's generated serializers need C# 13 or later.
+Formatters take `ref BufferWriterWriteBuffer` from the `SerializerFoundation` namespace.
+Import `MessagePack` for the token-writing extensions. The serializer flushes the buffer after
+writing the message. If serialization throws after a span has been committed, discard the partial
+payload or roll back to the previous writer position.
+
+Rebuild custom formatters against MessagePack 4. Migrate v3's overloaded `Write(x)` to the
+corresponding typed `WriteX` method. In v3, `WriteInt16`, `WriteInt32`, `WriteInt64`,
+`WriteUInt16`, `WriteUInt32`, and `WriteUInt64` wrote fixed widths. In v4 those names
+write the smallest encoding. Migrate those v3 calls to the corresponding `WriteForced*`
+methods to keep the same bytes.
+
 Some types cannot be annotated with `[AkkaSerializable]`. If you need to send one by itself as a
 message, see [Including a Type You Don't Own](#including-a-type-you-dont-own), which builds on
 this section. A core Akka type like
@@ -1298,11 +1313,16 @@ type `TTarget`, through a hand-written `IAkkaMessagePackFormatter<TTarget>` impl
 ```csharp
 public interface IAkkaMessagePackFormatter<T>
 {
-    void Write(ref MessagePackWriter writer, T value);
+    void Write(ref BufferWriterWriteBuffer writer, T value);
     T Read(ref MessagePackReader reader);
+    T Read(ref MessagePackReader reader, in ReadOnlySequence<byte> source) => Read(ref reader);
     int SizeOf(T value);
 }
 ```
+
+The second `Read` overload is optional. It receives the sequence backing the reader when
+available. Treat it as borrowed for the duration of the call. An empty sequence means only
+the reader is available.
 
 The contract has four rules. `Write` and `Read` must be symmetric, reproducing an equivalent
 value. `Write` must produce exactly **one** top-level MessagePack value. Wrap several values in a
@@ -1327,11 +1347,11 @@ public sealed class TestUniqueAddressFormatter : IAkkaMessagePackFormatter<TestU
 {
     private readonly AddressFormatter _addressFormatter = new();
 
-    public void Write(ref MessagePackWriter writer, TestUniqueAddress value)
+    public void Write(ref BufferWriterWriteBuffer writer, TestUniqueAddress value)
     {
         writer.WriteArrayHeader(2);
         _addressFormatter.Write(ref writer, value.Address);
-        writer.Write(value.Uid);
+        writer.WriteInt64(value.Uid);
     }
 
     public TestUniqueAddress Read(ref MessagePackReader reader)
@@ -1464,14 +1484,14 @@ Every write and read pair the generator emits follows the same shape. This examp
 a generated serializer's golden output, for a message with one required `string` field:
 
 ```csharp
-private void WriteMiniMessage(ref MessagePackWriter writer, MiniMessage message)
+private void WriteMiniMessage(ref BufferWriterWriteBuffer writer, MiniMessage message)
 {
     writer.WriteMapHeader(1);
-    writer.Write(1);
-    writer.Write(message.Text);
+    writer.WriteInt32(1);
+    writer.WriteString(message.Text);
 }
 
-private MiniMessage ReadMiniMessage(ref MessagePackReader reader)
+private MiniMessage ReadMiniMessage(ref MessagePackReader reader, in ReadOnlySequence<byte> source)
 {
     var fieldCount = reader.ReadMapHeader();
     string? text = null;

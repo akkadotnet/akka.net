@@ -4,6 +4,7 @@
 
 #nullable enable
 using System;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
@@ -14,6 +15,7 @@ using Akka.Cluster;
 using Akka.Serialization;
 using Akka.Serialization.V2;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.DistributedData.Serialization;
 
@@ -226,19 +228,26 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         if (payload is CrdtElementWire.Encoded encoded)
         {
             var reader = new MessagePackReader(encoded.Bytes);
-            if (!reader.TryReadNil())
+            try
             {
-                object? value;
-                if (type.Kind == CrdtTypeKind.Generated)
-                    value = ReadGeneratedElement(ref reader, type);
-                else
-                    value = CrdtElementFormatter.ReadScalar(ref reader, type.Kind, system);
+                if (!reader.TryReadNil())
+                {
+                    object? value;
+                    if (type.Kind == CrdtTypeKind.Generated)
+                        value = ReadGeneratedElement(ref reader, type);
+                    else
+                        value = CrdtElementFormatter.ReadScalar(ref reader, type.Kind, system);
 
-                if (value is T element && reader.End)
-                    return element;
+                    if (value is T element && reader.End)
+                        return element;
+                }
+                else if (allowNull && default(T) is null)
+                    return default!;
             }
-            else if (allowNull && default(T) is null)
-                return default!;
+            finally
+            {
+                reader.Dispose();
+            }
         }
         else if (payload is null && allowNull && default(T) is null)
             return default!;
@@ -252,7 +261,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         var manifest = count == 2 ? reader.ReadString() : type.Manifest;
         if (count is < 1 or > 2 || manifest is null)
             throw new SerializationException("Invalid inline CRDT element.");
-        var value = (type.Serializer ?? ElementSerializer(type)).Deserialize(reader.ReadRaw(), manifest);
+        var value = (type.Serializer ?? ElementSerializer(type)).Deserialize(new ReadOnlySequence<byte>(reader.ReadRaw()), manifest);
         if (value is IReplicatedData)
             throw UnsupportedElementType(value.GetType());
         return value;
@@ -340,7 +349,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
 
             var payload = _payload ??= new PooledPayloadWriter();
             var start = payload.WrittenCount;
-            var writer = new MessagePackWriter(payload);
+            var writer = new BufferWriterWriteBuffer(payload);
             Formatter.Write(ref writer, element);
             writer.Flush();
             return new CrdtElementWire.Buffered(payload, start, payload.WrittenCount - start);
@@ -350,18 +359,11 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
         {
             var payload = _payload ??= new PooledPayloadWriter();
             var start = payload.WrittenCount;
-            if (manifest is null)
-            {
-                payload.GetSpan(1)[0] = MessagePackCode.MinFixArray | 1;
-                payload.Advance(1);
-            }
-            else
-            {
-                var writer = new MessagePackWriter(payload);
-                writer.WriteArrayHeader(2);
-                writer.Write(manifest);
-                writer.Flush();
-            }
+            var writer = new BufferWriterWriteBuffer(payload);
+            writer.WriteArrayHeader(manifest is null ? 1 : 2);
+            if (manifest is not null)
+                writer.WriteString(manifest);
+            writer.Flush();
 
             serializer.Serialize(value, payload);
             return new CrdtElementWire.Buffered(payload, start, payload.WrittenCount - start);

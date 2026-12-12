@@ -60,10 +60,18 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
             AssertWitness(RoundTrip(ORSet<Receipt>.Empty.Add(node, new Receipt(42)), "C"), "receipt-v1", "C");
             var registerBytes = RoundTrip(register, "E");
             AssertWitness(registerBytes, "order-v1", "E");
-            var inline = ReadField(registerBytes, 2);
-            Assert.Equal(1, inline.ReadArrayHeader());
-            Assert.Equal(MessagePackType.Map, inline.NextMessagePackType);
-            Assert.Equal(Sys.Serialization.FindSerializerFor(order).ToBinary(order), inline.ReadRaw().ToArray());
+            var inline = new MessagePackReader((ReadOnlyMemory<byte>)registerBytes);
+            try
+            {
+                MoveToField(ref inline, 2);
+                Assert.Equal(1, inline.ReadArrayHeader());
+                Assert.Equal(MessagePackType.Map, inline.NextMessagePackType);
+                Assert.Equal(Sys.Serialization.FindSerializerFor(order).ToBinary(order), inline.ReadRaw());
+            }
+            finally
+            {
+                inline.Dispose();
+            }
             AssertWitness(RoundTrip(new LWWRegister<Order?>(node, null, 17), "E"), "order-v1", "E");
             AssertWitness(RoundTrip(add, "Ca"), "order-v1", "Ca");
             AssertMapWitness(RoundTrip(map, "H"));
@@ -190,12 +198,20 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
                 var bytes = serializer.ToBinary(map);
                 Assert.Equal(map, Assert.IsType<ORDictionary<string, ORSet<T>>>(
                     serialization.Deserialize(bytes, 51, "H")));
-                var descriptor = ReadField(InflateIfNeeded(bytes), 3);
-                Assert.Equal(2, descriptor.ReadArrayHeader());
-                Assert.Equal((int)CrdtTypeKind.ORSet, descriptor.ReadInt32());
-                Assert.Equal(3, descriptor.ReadArrayHeader());
-                Assert.Equal((int)CrdtTypeKind.Generated, descriptor.ReadInt32());
-                Assert.Equal(owner, descriptor.ReadInt32());
+                var descriptor = new MessagePackReader((ReadOnlyMemory<byte>)InflateIfNeeded(bytes));
+                try
+                {
+                    MoveToField(ref descriptor, 3);
+                    Assert.Equal(2, descriptor.ReadArrayHeader());
+                    Assert.Equal((int)CrdtTypeKind.ORSet, descriptor.ReadInt32());
+                    Assert.Equal(3, descriptor.ReadArrayHeader());
+                    Assert.Equal((int)CrdtTypeKind.Generated, descriptor.ReadInt32());
+                    Assert.Equal(owner, descriptor.ReadInt32());
+                }
+                finally
+                {
+                    descriptor.Dispose();
+                }
             }
         }
         finally
@@ -275,13 +291,13 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
                 var receipt = new Receipt(42);
                 var serializer = Sys.Serialization.FindSerializerFor(receipt);
                 Assert.Equal(OrdersSerializer.Id, serializer.Identifier);
-                var payload = new ArrayBufferWriter<byte>();
-                var writer = new MessagePackWriter(payload);
-                writer.WriteArrayHeader(2);
-                writer.Write("receipt-v1");
-                writer.WriteRaw(serializer.ToBinary(receipt));
-                writer.Flush();
-                elements = elements with { Elements = [new CrdtElementWire.Encoded(new ReadOnlySequence<byte>(payload.WrittenMemory))] };
+                using (var writer = new MessagePackWriter())
+                {
+                    writer.WriteArrayHeader(2);
+                    writer.WriteString("receipt-v1");
+                    writer.WriteRaw(serializer.ToBinary(receipt));
+                    elements = elements with { Elements = [new CrdtElementWire.Encoded(new ReadOnlySequence<byte>(writer.ToArray()))] };
+                }
                 dots = [VersionVector.Empty];
                 break;
             case "shape":
@@ -319,76 +335,82 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
         var node = Cluster.Cluster.Get(Sys).SelfUniqueAddress;
         var codec = new ReplicatedDataMessagePackCodec((ExtendedActorSystem)Sys);
         var counter = GCounter.Empty.Increment(node, 1);
-        var counterReader = new MessagePackReader(codec.ToBinary(counter));
+        using var counterReader = new MessagePackReader((ReadOnlyMemory<byte>)codec.ToBinary(counter));
         Assert.Equal(3, counterReader.ReadArrayHeader());
         Assert.Equal(node.Address.Protocol, counterReader.ReadString());
         Assert.Equal(node.Address.System, counterReader.ReadString());
         Assert.Equal(1, counterReader.ReadMapHeader());
         var encodedNode = counterReader.ReadRaw();
-        var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        var writer = new MessagePackWriter();
+        byte[] bytes;
 
-        switch (fault)
+        try
         {
-            case "duplicate counter node":
-            case "duplicate vector node":
-                WriteNodeMapHeader(ref writer, 2);
-                writer.WriteRaw(encodedNode);
-                writer.Write(1);
-                writer.WriteRaw(encodedNode);
-                writer.Write(1);
-                break;
-            case "truncated set":
-                writer.WriteArrayHeader(5);
-                break;
-            case "invalid register value":
-                writer.WriteRaw(codec.ToBinary(new CrdtRegisterWire(new(CrdtTypeKind.Int32),
-                    new CrdtElementWire.Scalar(ulong.MaxValue), node, 1)));
-                break;
-            case "generated non-CRDT value":
-                writer.WriteRaw(codec.ToBinary(new CrdtDictionaryKeyWire("map", new(CrdtTypeKind.String),
-                    new(CrdtTypeKind.Generated, OrdersSerializer.Id, "order-v1"))));
-                break;
-            case "nested map descriptor":
-                writer.WriteMapHeader(3);
-                writer.Write(1);
-                writer.Write("map");
-                writer.Write(2);
-                writer.Write((int)CrdtTypeKind.String);
-                writer.Write(3);
-                writer.WriteArrayHeader(3);
-                writer.Write(30); // The removed nested ORDictionary type tag.
-                writer.Write((int)CrdtTypeKind.String);
-                writer.Write((int)CrdtTypeKind.GCounter);
-                break;
-            case "wrong key type":
-            case "wrong data type":
-                writer.WriteMapHeader(2);
-                writer.Write(1);
-                WriteEnvelope(ref writer, fault == "wrong key type" ? counter : new GCounterKey("count"));
-                writer.Write(3);
-                WriteEnvelope(ref writer, fault == "wrong data type" ? new GCounterKey("count") : counter);
-                break;
-            case "invalid pruning ticks":
-            case "duplicate pruning node":
-                writer.WriteMapHeader(2);
-                writer.Write(1);
-                WriteEnvelope(ref writer, counter);
-                writer.Write(2);
-                var count = fault == "duplicate pruning node" ? 2 : 1;
-                WriteNodeMapHeader(ref writer, count);
-                for (var i = 0; i < count; i++)
-                {
+            switch (fault)
+            {
+                case "duplicate counter node":
+                case "duplicate vector node":
+                    WriteNodeMapHeader(ref writer, 2);
                     writer.WriteRaw(encodedNode);
-                    writer.WriteArrayHeader(2);
-                    writer.Write(0);
-                    writer.Write(count == 1 ? -1 : 0);
-                }
-                break;
-        }
+                    writer.WriteInt32(1);
+                    writer.WriteRaw(encodedNode);
+                    writer.WriteInt32(1);
+                    break;
+                case "truncated set":
+                    writer.WriteArrayHeader(5);
+                    break;
+                case "invalid register value":
+                    writer.WriteRaw(codec.ToBinary(new CrdtRegisterWire(new(CrdtTypeKind.Int32),
+                        new CrdtElementWire.Scalar(ulong.MaxValue), node, 1)));
+                    break;
+                case "generated non-CRDT value":
+                    writer.WriteRaw(codec.ToBinary(new CrdtDictionaryKeyWire("map", new(CrdtTypeKind.String),
+                        new(CrdtTypeKind.Generated, OrdersSerializer.Id, "order-v1"))));
+                    break;
+                case "nested map descriptor":
+                    writer.WriteMapHeader(3);
+                    writer.WriteInt32(1);
+                    writer.WriteString("map");
+                    writer.WriteInt32(2);
+                    writer.WriteInt32((int)CrdtTypeKind.String);
+                    writer.WriteInt32(3);
+                    writer.WriteArrayHeader(3);
+                    writer.WriteInt32(30); // The removed nested ORDictionary type tag.
+                    writer.WriteInt32((int)CrdtTypeKind.String);
+                    writer.WriteInt32((int)CrdtTypeKind.GCounter);
+                    break;
+                case "wrong key type":
+                case "wrong data type":
+                    writer.WriteMapHeader(2);
+                    writer.WriteInt32(1);
+                    WriteEnvelope(ref writer, fault == "wrong key type" ? counter : new GCounterKey("count"));
+                    writer.WriteInt32(3);
+                    WriteEnvelope(ref writer, fault == "wrong data type" ? new GCounterKey("count") : counter);
+                    break;
+                case "invalid pruning ticks":
+                case "duplicate pruning node":
+                    writer.WriteMapHeader(2);
+                    writer.WriteInt32(1);
+                    WriteEnvelope(ref writer, counter);
+                    writer.WriteInt32(2);
+                    var count = fault == "duplicate pruning node" ? 2 : 1;
+                    WriteNodeMapHeader(ref writer, count);
+                    for (var i = 0; i < count; i++)
+                    {
+                        writer.WriteRaw(encodedNode);
+                        writer.WriteArrayHeader(2);
+                        writer.WriteInt32(0);
+                        writer.WriteInt32(count == 1 ? -1 : 0);
+                    }
+                    break;
+            }
 
-        writer.Flush();
-        var bytes = buffer.WrittenSpan.ToArray();
+            bytes = writer.ToArray();
+        }
+        finally
+        {
+            writer.Dispose();
+        }
         Assert.Throws<SerializationException>(() => Sys.Serialization.Deserialize(bytes, id, manifest));
         if (id == 52)
         {
@@ -401,8 +423,8 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
         void WriteNodeMapHeader(ref MessagePackWriter dest, int count)
         {
             dest.WriteArrayHeader(3);
-            dest.Write(node.Address.Protocol);
-            dest.Write(node.Address.System);
+            dest.WriteString(node.Address.Protocol);
+            dest.WriteString(node.Address.System);
             dest.WriteMapHeader(count);
         }
 
@@ -410,12 +432,12 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
         {
             var serializer = Sys.Serialization.FindSerializerFor(data);
             dest.WriteMapHeader(3);
-            dest.Write(1);
-            dest.Write(serializer.Identifier);
-            dest.Write(2);
-            dest.Write(Akka.Serialization.Serialization.ManifestFor(serializer, data));
-            dest.Write(3);
-            dest.Write(serializer.ToBinary(data));
+            dest.WriteInt32(1);
+            dest.WriteInt32(serializer.Identifier);
+            dest.WriteInt32(2);
+            dest.WriteString(Akka.Serialization.Serialization.ManifestFor(serializer, data));
+            dest.WriteInt32(3);
+            dest.WriteBinary(serializer.ToBinary(data));
         }
     }
 
@@ -598,18 +620,35 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
 
     private static void AssertWitness(byte[] bytes, string typeManifest, string crdtManifest)
     {
-        var reader = crdtManifest is "E" or "Ca" ? ReadField(bytes, 1) : new MessagePackReader(bytes);
-        if (crdtManifest is "C" or "Ca")
-            Assert.Equal(5, reader.ReadArrayHeader()); // Descriptor, node table, vector, elements and dots.
-        AssertWitness(ref reader, typeManifest);
+        var reader = new MessagePackReader((ReadOnlyMemory<byte>)bytes);
+        try
+        {
+            if (crdtManifest is "E" or "Ca")
+                MoveToField(ref reader, 1);
+            if (crdtManifest is "C" or "Ca")
+                Assert.Equal(5, reader.ReadArrayHeader()); // Descriptor, node table, vector, elements and dots.
+            AssertWitness(ref reader, typeManifest);
+        }
+        finally
+        {
+            reader.Dispose();
+        }
     }
 
     private static void AssertMapWitness(byte[] bytes)
     {
-        var reader = ReadField(bytes, 3);
-        Assert.Equal(2, reader.ReadArrayHeader());
-        Assert.Equal((int)CrdtTypeKind.ORSet, reader.ReadInt32());
-        AssertWitness(ref reader, "order-v1");
+        var reader = new MessagePackReader((ReadOnlyMemory<byte>)bytes);
+        try
+        {
+            MoveToField(ref reader, 3);
+            Assert.Equal(2, reader.ReadArrayHeader());
+            Assert.Equal((int)CrdtTypeKind.ORSet, reader.ReadInt32());
+            AssertWitness(ref reader, "order-v1");
+        }
+        finally
+        {
+            reader.Dispose();
+        }
     }
 
     private static void AssertWitness(ref MessagePackReader reader, string manifest)
@@ -620,28 +659,18 @@ public sealed class ReplicatedDataMessagePackBoundarySpec(ITestOutputHelper outp
         Assert.Equal(manifest, reader.ReadString());
     }
 
-    private static MessagePackReader ReadField(byte[] bytes, params int[] path)
+    private static void MoveToField(ref MessagePackReader reader, int field)
     {
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
-        foreach (var field in path)
+        var count = reader.ReadMapHeader();
+        for (var index = 0; index < count; index++)
         {
-            var count = reader.ReadMapHeader();
-            var found = false;
-            for (var index = 0; index < count; index++)
-            {
-                if (reader.ReadInt32() == field)
-                {
-                    found = true;
-                    break;
-                }
+            if (reader.ReadInt32() == field)
+                return;
 
-                reader.Skip();
-            }
-
-            Assert.True(found, $"Expected MessagePack field [{field}].");
+            reader.Skip();
         }
 
-        return reader;
+        Assert.Fail($"Expected MessagePack field [{field}].");
     }
 
     private static ActorSystemSetup CreateSetup()

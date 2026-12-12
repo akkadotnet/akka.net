@@ -12,6 +12,7 @@ using Akka.Cluster.Serialization;
 using Akka.Serialization;
 using Akka.Serialization.V2;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.DistributedData.Serialization;
 
@@ -24,7 +25,7 @@ internal sealed class CrdtElementFormatter : IAkkaMessagePackFormatter<CrdtEleme
     private static readonly AddressFormatter Addresses = new();
     private static readonly UniqueAddressFormatter UniqueAddresses = new();
 
-    public void Write(ref MessagePackWriter writer, CrdtElementWire value)
+    public void Write(ref BufferWriterWriteBuffer writer, CrdtElementWire value)
     {
         switch (value)
         {
@@ -36,7 +37,7 @@ internal sealed class CrdtElementFormatter : IAkkaMessagePackFormatter<CrdtEleme
                 break;
             case CrdtElementWire.NestedState nested:
                 writer.WriteArrayHeader(2);
-                writer.Write(nested.Manifest);
+                writer.WriteString(nested.Manifest);
                 nested.Codec.WriteInlineDocument(ref writer, nested.Value);
                 break;
             case CrdtElementWire.Scalar scalar:
@@ -48,35 +49,35 @@ internal sealed class CrdtElementFormatter : IAkkaMessagePackFormatter<CrdtEleme
         }
     }
 
-    private static void WriteScalar(ref MessagePackWriter writer, object? value)
+    private static void WriteScalar(ref BufferWriterWriteBuffer writer, object? value)
     {
         switch (value)
         {
             case null: writer.WriteNil(); break;
-            case int number: writer.Write(number); break;
-            case long number: writer.Write(number); break;
-            case ulong number: writer.Write(number); break;
-            case string text: writer.Write(text); break;
-            case IActorRef actor: writer.Write(Akka.Serialization.Serialization.SerializedActorPath(actor)); break;
+            case int number: writer.WriteInt32(number); break;
+            case long number: writer.WriteInt64(number); break;
+            case ulong number: writer.WriteUInt64(number); break;
+            case string text: writer.WriteString(text); break;
+            case IActorRef actor: writer.WriteString(Akka.Serialization.Serialization.SerializedActorPath(actor)); break;
             case GCounter counter: Counters.Write(ref writer, counter); break;
             case PNCounter counter: PnCounters.Write(ref writer, counter); break;
             case Flag flag: Flags.Write(ref writer, flag); break;
             case VersionVector vector: Vectors.Write(ref writer, vector); break;
-            case bool boolean: writer.Write(boolean); break;
-            case byte number: writer.Write(number); break;
-            case sbyte number: writer.Write(number); break;
-            case short number: writer.Write(number); break;
-            case ushort number: writer.Write(number); break;
-            case uint number: writer.Write(number); break;
-            case float number: writer.Write(number); break;
-            case double number: writer.Write(number); break;
+            case bool boolean: writer.WriteBoolean(boolean); break;
+            case byte number: writer.WriteByte(number); break;
+            case sbyte number: writer.WriteSByte(number); break;
+            case short number: writer.WriteInt16(number); break;
+            case ushort number: writer.WriteUInt16(number); break;
+            case uint number: writer.WriteUInt32(number); break;
+            case float number: writer.WriteSingle(number); break;
+            case double number: writer.WriteDouble(number); break;
             case decimal number: ReplicatedDataMessagePackCodec.WriteScalarDecimal(ref writer, number); break;
-            case char character: writer.Write((ushort)character); break;
+            case char character: writer.WriteUInt16((ushort)character); break;
             case Guid guid: ReplicatedDataMessagePackCodec.WriteScalarGuid(ref writer, guid); break;
             case DateTime date: ReplicatedDataMessagePackCodec.WriteScalarDateTime(ref writer, date); break;
             case DateTimeOffset date: ReplicatedDataMessagePackCodec.WriteScalarDateTimeOffset(ref writer, date); break;
-            case TimeSpan interval: writer.Write(interval.Ticks); break;
-            case byte[] bytes: writer.Write(bytes); break;
+            case TimeSpan interval: writer.WriteInt64(interval.Ticks); break;
+            case byte[] bytes: writer.WriteBinary(bytes); break;
             case Address address: Addresses.Write(ref writer, address); break;
             case UniqueAddress address: UniqueAddresses.Write(ref writer, address); break;
             default: throw new SerializationException("Unsupported CRDT scalar.");
@@ -108,13 +109,13 @@ internal sealed class CrdtElementFormatter : IAkkaMessagePackFormatter<CrdtEleme
         CrdtTypeKind.DateTime => ReplicatedDataMessagePackCodec.ReadScalarDateTime(ref reader),
         CrdtTypeKind.DateTimeOffset => ReplicatedDataMessagePackCodec.ReadScalarDateTimeOffset(ref reader),
         CrdtTypeKind.TimeSpan => TimeSpan.FromTicks(reader.ReadInt64()),
-        CrdtTypeKind.Bytes => reader.ReadBytes()?.ToArray(),
+        CrdtTypeKind.Bytes => reader.TryReadNil() ? null : reader.ReadBinary(),
         CrdtTypeKind.Address => Addresses.Read(ref reader),
         CrdtTypeKind.UniqueAddress => UniqueAddresses.Read(ref reader),
         _ => throw new SerializationException($"Unsupported CRDT scalar [{kind}].")
     };
 
-    public CrdtElementWire Read(ref MessagePackReader reader) => new CrdtElementWire.Encoded(reader.ReadRaw());
+    public CrdtElementWire Read(ref MessagePackReader reader) => new CrdtElementWire.Encoded(new ReadOnlySequence<byte>(reader.ReadRaw()));
 
     public int SizeOf(CrdtElementWire value) => SerializerV2.UnknownSize;
 }
@@ -124,14 +125,14 @@ internal sealed class CrdtElementsFormatter : IAkkaMessagePackFormatter<CrdtElem
     private static readonly CrdtTypeFormatter Types = new();
     private static readonly CrdtElementFormatter Elements = new();
 
-    public void Write(ref MessagePackWriter writer, CrdtElementsWire value)
+    public void Write(ref BufferWriterWriteBuffer writer, CrdtElementsWire value)
     {
         writer.WriteArrayHeader(2);
         Types.Write(ref writer, value.Type);
         WriteElements(ref writer, value);
     }
 
-    internal static void WriteElements(ref MessagePackWriter writer, CrdtElementsWire value)
+    internal static void WriteElements(ref BufferWriterWriteBuffer writer, CrdtElementsWire value)
     {
         if (value.PrimitiveValues is not { } primitives)
         {
@@ -150,20 +151,20 @@ internal sealed class CrdtElementsFormatter : IAkkaMessagePackFormatter<CrdtElem
         {
             case CrdtTypeKind.Int32:
                 foreach (var item in (int[])primitives)
-                    writer.Write(item);
+                    writer.WriteInt32(item);
                 break;
             case CrdtTypeKind.Int64:
                 foreach (var item in (long[])primitives)
-                    writer.Write(item);
+                    writer.WriteInt64(item);
                 break;
             case CrdtTypeKind.UInt64:
                 foreach (var item in (ulong[])primitives)
-                    writer.Write(item);
+                    writer.WriteUInt64(item);
                 break;
             case CrdtTypeKind.String:
             case CrdtTypeKind.ActorRef:
                 foreach (var item in (string?[])primitives)
-                    writer.Write(item);
+                    writer.WriteString(item);
                 break;
             default:
                 throw new SerializationException("Unsupported primitive CRDT collection.");
@@ -218,14 +219,13 @@ internal sealed class NestedSetCompression : IDisposable
     private readonly PooledPayloadWriter _raw = new();
     private readonly PooledPayloadWriter _compressed = new();
 
-    internal void Write(ref MessagePackWriter writer, ReplicatedDataMessagePackCodec codec, CrdtORSetWire set)
+    internal void Write(ref BufferWriterWriteBuffer writer, ReplicatedDataMessagePackCodec codec, CrdtORSetWire set)
     {
         _raw.Reset();
         _compressed.Reset();
         codec.Serialize(set, _raw);
         DDataMessagePackCompression.WriteDeflate(_raw.WrittenMemory, _compressed);
-        writer.WriteBinHeader(_compressed.WrittenCount);
-        writer.WriteRaw(_compressed.WrittenSpan);
+        writer.WriteBinary(_compressed.WrittenSpan);
     }
 
     public void Dispose()

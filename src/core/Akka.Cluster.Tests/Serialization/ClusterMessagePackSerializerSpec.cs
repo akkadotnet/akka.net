@@ -45,7 +45,7 @@ public sealed class ClusterMessagePackSerializerSpec : ClusterV2PortSpec
         var bytes = serializer.ToBinary(join);
 
         // Assert: decode the wire order itself. The join map is 1 node, 2 roles, 3 app version.
-        var reader = new MessagePack.MessagePackReader(bytes);
+        using var reader = new MessagePack.MessagePackReader((ReadOnlyMemory<byte>)bytes);
         reader.ReadMapHeader().Should().Be(3);
         reader.ReadInt32().Should().Be(1);
         reader.Skip();
@@ -66,22 +66,22 @@ public sealed class ClusterMessagePackSerializerSpec : ClusterV2PortSpec
         var manifest = kind == "pool-garbage" ? ClusterMessageSerializer.ClusterRouterPoolManifest : ClusterMessageSerializer.JoinManifest;
         var bytes = kind switch
         {
-            "pool-garbage" => Pack((ref MessagePack.MessagePackWriter w) => w.Write(new byte[] { 0xff, 0xff, 0xff, 0xff })),
+            "pool-garbage" => Pack((ref MessagePack.MessagePackWriter w) => w.WriteBinary(new byte[] { 0xff, 0xff, 0xff, 0xff })),
             _ => Pack((ref MessagePack.MessagePackWriter w) =>
             {
                 w.WriteMapHeader(3);
-                w.Write(1);
+                w.WriteInt32(1);
                 w.WriteMapHeader(2);
-                w.Write(1);
+                w.WriteInt32(1);
                 w.WriteArrayHeader(4);
-                w.Write("akka"); w.Write("cluster"); w.Write("h"); w.Write(1);
-                w.Write(2);
-                w.Write(1L);
-                w.Write(2);
+                w.WriteString("akka"); w.WriteString("cluster"); w.WriteString("h"); w.WriteInt32(1);
+                w.WriteInt32(2);
+                w.WriteInt64(1L);
+                w.WriteInt32(2);
                 w.WriteArrayHeader(1);
                 w.WriteNil();
-                w.Write(3);
-                w.Write("1.0.0");
+                w.WriteInt32(3);
+                w.WriteString("1.0.0");
             })
         };
         // Act and assert
@@ -93,11 +93,16 @@ public sealed class ClusterMessagePackSerializerSpec : ClusterV2PortSpec
 
     private static byte[] Pack(WriteBody body)
     {
-        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
-        var writer = new MessagePack.MessagePackWriter(buffer);
-        body(ref writer);
-        writer.Flush();
-        return buffer.WrittenSpan.ToArray();
+        var writer = new MessagePack.MessagePackWriter();
+        try
+        {
+            body(ref writer);
+            return writer.ToArray();
+        }
+        finally
+        {
+            writer.Dispose();
+        }
     }
 
     [Fact(DisplayName = "Should_PreserveUnknownStatuses_When_TheLegacyReaderWouldAcceptThem")]

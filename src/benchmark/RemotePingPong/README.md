@@ -263,7 +263,7 @@ three arms carry the same content by different means:
 |-----|----------------|
 | `v2` | `Akka.Serialization.V2` source-generated MessagePack (`[AkkaSerializable]` / `[AkkaField(n)]`; the generator emits the serializer partial at build time) |
 | `protobuf` | hand-written `Google.Protobuf`, string manifest; C# generated at build time from `RealPayload/Protobuf/RealBenchmarkMessage.proto` via `Grpc.Tools`, the same convention `Akka.Remote` uses for its own `.proto` files |
-| `msgpack` | hand-written `SerializerWithStringManifest` over an attribute-based `[MessagePackObject]`/`[Key(n)]` POCO — MessagePack directly, no generator |
+| `msgpack` | hand-written `SerializerWithStringManifest` over an attribute-based `[MessagePackObject]`/`[Key(n)]` POCO — MessagePack directly, using its own generated formatters |
 
 `--payload real` writes `akka.actor.serializers` and `serialization-bindings` for the chosen arm onto
 every system in the invocation. There is no negotiation over the wire, so in split mode you must pass

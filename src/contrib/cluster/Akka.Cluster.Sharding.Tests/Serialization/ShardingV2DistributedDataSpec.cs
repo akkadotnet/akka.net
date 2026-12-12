@@ -85,7 +85,7 @@ public sealed class ShardingV2DistributedDataSpec : AkkaSpec
 
     private static void AssertCoordinatorStateDescriptor(byte[] bytes)
     {
-        var reader = new MessagePackReader(bytes);
+        using var reader = new MessagePackReader((ReadOnlyMemory<byte>)bytes);
         Assert.Equal(4, reader.ReadMapHeader());
         Assert.Equal(1, reader.ReadInt32()); // Register element descriptor.
         Assert.Equal(3, reader.ReadArrayHeader());

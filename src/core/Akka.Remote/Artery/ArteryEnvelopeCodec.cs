@@ -272,8 +272,6 @@ namespace Akka.Remote.Artery
 
                     var payloadOffset = writer.WrittenCount - bodyStart;
 
-                    // Single-pass: the payload streams directly into the SAME growable buffer --
-                    // no intermediate byte[] copy.
                     serializer.Serialize(state.message, writer);
 
                     var frameLength = writer.WrittenCount - bodyStart;

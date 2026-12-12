@@ -9,6 +9,7 @@ using Akka.Cluster.Serialization;
 using Akka.Serialization;
 using Akka.Serialization.V2;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.DistributedData.Serialization;
 
@@ -17,13 +18,13 @@ namespace Akka.DistributedData.Serialization;
 /// </summary>
 internal sealed class VersionVectorFormatter : IAkkaMessagePackFormatter<VersionVector>
 {
-    public void Write(ref MessagePackWriter writer, VersionVector value)
+    public void Write(ref BufferWriterWriteBuffer writer, VersionVector value)
     {
         if (value is SingleVersionVector single)
         {
             var singleScope = ScopedAddress.WriteMapHeader(ref writer, 1, single.Node.Address);
             singleScope.WriteUniqueAddress(ref writer, single.Node);
-            writer.Write(single.Version);
+            writer.WriteInt64(single.Version);
             return;
         }
 
@@ -43,7 +44,7 @@ internal sealed class VersionVectorFormatter : IAkkaMessagePackFormatter<Version
         foreach (var entry in entries)
         {
             scope.WriteUniqueAddress(ref writer, entry.Key);
-            writer.Write(entry.Value);
+            writer.WriteInt64(entry.Value);
         }
     }
 

@@ -83,7 +83,7 @@ public sealed class GeneratedUnionSpec : IAsyncLifetime
         var message = new UnionEnvelope("env-4", new OrderPlaced("order-4", 7));
         var bytes = _serializer.ToBinary(message);
 
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
+        using var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
         reader.ReadMapHeader().Should().Be(2);
         reader.ReadInt32().Should().Be(1);
         reader.ReadString().Should().Be("env-4");
@@ -100,7 +100,7 @@ public sealed class GeneratedUnionSpec : IAsyncLifetime
         reader.ReadString().Should().Be("order-4");
         reader.ReadInt32().Should().Be(2);
         reader.ReadInt32().Should().Be(7);
-        reader.Consumed.Should().Be(bytes.Length);
+        reader.BytesConsumed.Should().Be(bytes.Length);
     }
 
     [Fact(DisplayName = "Union SizeHint should be exact for every member kind")]
@@ -161,9 +161,9 @@ public sealed class GeneratedUnionSpec : IAsyncLifetime
         var bytes = BuildUnionEnvelopeBytes((ref MessagePackWriter writer) =>
         {
             writer.WriteMapHeader(2);
-            writer.Write(1);
-            writer.Write("no-such-manifest-v1");
-            writer.Write(2);
+            writer.WriteInt32(1);
+            writer.WriteString("no-such-manifest-v1");
+            writer.WriteInt32(2);
             writer.WriteMapHeader(0);
         });
 
@@ -179,10 +179,10 @@ public sealed class GeneratedUnionSpec : IAsyncLifetime
         var bytes = BuildUnionEnvelopeBytes((ref MessagePackWriter writer) =>
         {
             writer.WriteMapHeader(2);
-            writer.Write(2);
+            writer.WriteInt32(2);
             writer.WriteMapHeader(0);
-            writer.Write(1);
-            writer.Write(OrderPlaced.ManifestName);
+            writer.WriteInt32(1);
+            writer.WriteString(OrderPlaced.ManifestName);
         });
 
         var read = () => _serializer.FromBinary(bytes, "union-envelope-v1");
@@ -197,8 +197,8 @@ public sealed class GeneratedUnionSpec : IAsyncLifetime
         var bytes = BuildUnionEnvelopeBytes((ref MessagePackWriter writer) =>
         {
             writer.WriteMapHeader(1);
-            writer.Write(1);
-            writer.Write(OrderPlaced.ManifestName);
+            writer.WriteInt32(1);
+            writer.WriteString(OrderPlaced.ManifestName);
         });
 
         var read = () => _serializer.FromBinary(bytes, "union-envelope-v1");
@@ -213,16 +213,16 @@ public sealed class GeneratedUnionSpec : IAsyncLifetime
         var bytes = BuildUnionEnvelopeBytes((ref MessagePackWriter writer) =>
         {
             writer.WriteMapHeader(3);
-            writer.Write(1);
-            writer.Write(OrderPlaced.ManifestName);
-            writer.Write(2);
+            writer.WriteInt32(1);
+            writer.WriteString(OrderPlaced.ManifestName);
+            writer.WriteInt32(2);
             writer.WriteMapHeader(2);
-            writer.Write(1);
-            writer.Write("order-10");
-            writer.Write(2);
-            writer.Write(10);
-            writer.Write(99);
-            writer.Write("future-union-metadata");
+            writer.WriteInt32(1);
+            writer.WriteString("order-10");
+            writer.WriteInt32(2);
+            writer.WriteInt32(10);
+            writer.WriteInt32(99);
+            writer.WriteString("future-union-metadata");
         });
 
         var result = _serializer.FromBinary(bytes, "union-envelope-v1")
@@ -249,15 +249,20 @@ public sealed class GeneratedUnionSpec : IAsyncLifetime
     /// </summary>
     private static byte[] BuildUnionEnvelopeBytes(WriteUnionFrame writeUnionFrame)
     {
-        var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
-        writer.WriteMapHeader(2);
-        writer.Write(1);
-        writer.Write("crafted");
-        writer.Write(2);
-        writeUnionFrame(ref writer);
-        writer.Flush();
-        return buffer.WrittenSpan.ToArray();
+        var writer = new MessagePackWriter();
+        try
+        {
+            writer.WriteMapHeader(2);
+            writer.WriteInt32(1);
+            writer.WriteString("crafted");
+            writer.WriteInt32(2);
+            writeUnionFrame(ref writer);
+            return writer.ToArray();
+        }
+        finally
+        {
+            writer.Dispose();
+        }
     }
 
     private delegate void WriteUnionFrame(ref MessagePackWriter writer);

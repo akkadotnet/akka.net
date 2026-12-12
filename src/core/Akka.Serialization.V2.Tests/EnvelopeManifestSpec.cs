@@ -8,7 +8,6 @@
 #nullable enable
 using System;
 using System.Buffers;
-using System.IO;
 using System.Runtime.Serialization;
 using System.Text;
 using Akka.Actor;
@@ -49,10 +48,10 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
     {
         // Arrange
         var token = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(token);
+        using var writer = new MessagePackWriter();
         if (hasManifest)
-            writer.Write(manifest);
-        writer.Flush();
+            writer.WriteString(manifest);
+        writer.WriteTo(token);
         var bytes = EncodeEnvelope(token.WrittenSpan, out _);
 
         // Act
@@ -81,14 +80,19 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
 
     [Theory(DisplayName = "Should_PreserveStringDecoding_When_AnEnvelopeUsesANoncanonicalOrInvalidUtf8Manifest")]
     [InlineData(new byte[] { 0xd9, 1, 0x63 }, "c")]
+    [InlineData(new byte[] { 0xd9, 1, 0x63 }, "c", 1)] // Split between the str8 code and length.
     [InlineData(new byte[] { 0xa1, 0x80 }, "\ufffd")]
-    public void Should_PreserveStringDecoding_When_AnEnvelopeUsesANoncanonicalOrInvalidUtf8Manifest(byte[] token, string expected)
+    public void Should_PreserveStringDecoding_When_AnEnvelopeUsesANoncanonicalOrInvalidUtf8Manifest(
+        byte[] token, string expected, int splitOffset = 0)
     {
         // Arrange
-        var bytes = EncodeEnvelope(token, out _);
+        var bytes = EncodeEnvelope(token, out var manifestOffset);
+        var sequence = splitOffset == 0
+            ? new ReadOnlySequence<byte>(bytes)
+            : SplitSequence(bytes, manifestOffset + splitOffset);
 
         // Act
-        var recovered = Decode(new ReadOnlySequence<byte>(bytes));
+        var recovered = Decode(sequence);
 
         // Assert
         Assert.Equal(expected, recovered.Manifest);
@@ -104,19 +108,16 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
         // Arrange: split in the middle of the 2-byte "é", so neither segment holds the whole manifest.
         const string manifest = "aé-manifest";
         var token = new ArrayBufferWriter<byte>();
-        var tokenWriter = new MessagePackWriter(token);
-        tokenWriter.Write(manifest);
-        tokenWriter.Flush();
+        using var tokenWriter = new MessagePackWriter();
+        tokenWriter.WriteString(manifest);
+        tokenWriter.WriteTo(token);
         var bytes = EncodeEnvelope(
             token.WrittenSpan,
             out var manifestOffset,
             manifestLast: false,
             serializerId: utf8Payload ? _utf8Payload.Identifier : _payload.Identifier);
         var split = manifestOffset + 1 + 2; // str header, 'a', first byte of 'é'
-        var first = new Segment(bytes.AsMemory(0, split));
-        var last = new Segment(bytes.AsMemory(split), split);
-        first.Append(last);
-        var sequence = new ReadOnlySequence<byte>(first, 0, last, last.Memory.Length);
+        var sequence = SplitSequence(bytes, split);
 
         // Act
         var outer = Assert.IsType<AttributeInnerEnvelope>(_outer.Deserialize(sequence, "attribute-inner-envelope-v1"));
@@ -138,7 +139,7 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
 
     [Theory(DisplayName = "Should_RejectTheManifestBeforeInvokingThePayloadReader_When_TheTokenIsMalformed")]
     [InlineData(new byte[] { 1 }, typeof(MessagePackSerializationException))]
-    [InlineData(new byte[] { 0xa1 }, typeof(EndOfStreamException))]
+    [InlineData(new byte[] { 0xa1 }, typeof(MessagePackSerializationException))]
     public void Should_RejectTheManifestBeforeInvokingThePayloadReader_When_TheTokenIsMalformed(byte[] token, Type exceptionType)
     {
         // Arrange
@@ -159,10 +160,15 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
     {
         // Arrange
         var token = new ArrayBufferWriter<byte>();
-        var tokenWriter = new MessagePackWriter(token);
-        tokenWriter.Write(manifest);
-        tokenWriter.Flush();
-        var bytes = EncodeEnvelope(token.WrittenSpan, out _, serializerId: _utf8Payload.Identifier);
+        using var tokenWriter = new MessagePackWriter();
+        tokenWriter.WriteString(manifest);
+        tokenWriter.WriteTo(token);
+        var bytes = EncodeEnvelope(token.WrittenSpan, out var manifestOffset, serializerId: _utf8Payload.Identifier);
+        _utf8Payload.ExpectedManifest = bytes.AsMemory(manifestOffset + 1, Encoding.UTF8.GetByteCount(manifest));
+        // The opaque payload precedes the serializer ID and manifest in this fixture.
+        var payloadOffset = bytes.AsSpan().IndexOf(new byte[] { 0xc4, 3, 7, 8, 9 });
+        Assert.True(payloadOffset >= 0);
+        _utf8Payload.ExpectedPayload = bytes.AsMemory(payloadOffset + 2, 3);
 
         // Act
         var outer = Assert.IsType<AttributeInnerEnvelope>(_outer.Deserialize(new ReadOnlySequence<byte>(bytes), "attribute-inner-envelope-v1"));
@@ -172,6 +178,8 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
         Assert.Equal(Encoding.UTF8.GetBytes(manifest), _utf8Payload.ReceivedManifest);
         Assert.Equal(1, _utf8Payload.SequenceReadCount);
         Assert.Equal(0, _utf8Payload.StringReadCount);
+        Assert.True(_utf8Payload.BorrowedManifest);
+        Assert.True(_utf8Payload.BorrowedPayload);
     }
 
     [Theory(DisplayName = "Should_PassTheExactManifestString_When_ThePayloadSerializerIsLegacy")]
@@ -180,9 +188,9 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
     {
         // Arrange
         var token = new ArrayBufferWriter<byte>();
-        var tokenWriter = new MessagePackWriter(token);
-        tokenWriter.Write(manifest);
-        tokenWriter.Flush();
+        using var tokenWriter = new MessagePackWriter();
+        tokenWriter.WriteString(manifest);
+        tokenWriter.WriteTo(token);
         var bytes = EncodeEnvelope(token.WrittenSpan, out _, serializerId: _legacyPayload.Identifier);
 
         // Act
@@ -201,45 +209,50 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
         return Assert.IsType<ManifestPayload>(outer.Payload);
     }
 
+    private static ReadOnlySequence<byte> SplitSequence(byte[] bytes, int split)
+    {
+        var first = new Segment(bytes.AsMemory(0, split));
+        var last = new Segment(bytes.AsMemory(split), split);
+        first.Append(last);
+        return new ReadOnlySequence<byte>(first, 0, last, last.Memory.Length);
+    }
+
     private byte[] EncodeEnvelope(
         ReadOnlySpan<byte> manifestToken,
         out int manifestOffset,
         bool manifestLast = true,
         int? serializerId = null)
     {
-        var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(2);
-        writer.Write(1);
-        writer.Write("outer");
-        writer.Write(2);
+        writer.WriteInt32(1);
+        writer.WriteString("outer");
+        writer.WriteInt32(2);
         writer.WriteMapHeader(manifestToken.IsEmpty ? 2 : 3);
         if (manifestLast)
         {
-            writer.Write(3);
-            writer.Write(new byte[] { 7, 8, 9 });
+            writer.WriteInt32(3);
+            writer.WriteBinary(new byte[] { 7, 8, 9 });
         }
 
-        writer.Write(1);
-        writer.Write(serializerId ?? _payload.Identifier);
+        writer.WriteInt32(1);
+        writer.WriteInt32(serializerId ?? _payload.Identifier);
 
         manifestOffset = 0;
         if (!manifestToken.IsEmpty)
         {
-            writer.Write(2);
-            writer.Flush();
-            manifestOffset = buffer.WrittenCount;
+            writer.WriteInt32(2);
+            manifestOffset = checked((int)writer.BytesWritten);
             // Truncated fixtures keep the token last; the segmented fixture also checks later fields.
             writer.WriteRaw(manifestToken);
         }
         if (!manifestLast)
         {
-            writer.Write(3);
-            writer.Write(new byte[] { 7, 8, 9 });
+            writer.WriteInt32(3);
+            writer.WriteBinary(new byte[] { 7, 8, 9 });
         }
 
-        writer.Flush();
-        return buffer.WrittenSpan.ToArray();
+        return writer.ToArray();
     }
 
     private sealed record ManifestPayload(string Manifest, byte[] Bytes);
@@ -252,7 +265,7 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
         public override int Serialize(object obj, IBufferWriter<byte> writer)
         {
             var bytes = ((ManifestPayload)obj).Bytes;
-            writer.Write(bytes);
+            System.Buffers.BuffersExtensions.Write(writer, bytes);
             return bytes.Length;
         }
 
@@ -268,6 +281,10 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
     private sealed class Utf8ManifestPayloadSerializer(ExtendedActorSystem system) : SerializerV2(system)
     {
         public byte[]? ReceivedManifest { get; private set; }
+        public ReadOnlyMemory<byte> ExpectedManifest { get; set; }
+        public ReadOnlyMemory<byte> ExpectedPayload { get; set; }
+        public bool BorrowedManifest { get; private set; }
+        public bool BorrowedPayload { get; private set; }
         public int SequenceReadCount { get; private set; }
         public int StringReadCount { get; private set; }
         public override int Identifier => 198703;
@@ -283,6 +300,8 @@ public sealed class EnvelopeManifestSpec : AkkaSpec
         public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
         {
             SequenceReadCount++;
+            BorrowedManifest = manifest.IsSingleSegment && manifest.First.Equals(ExpectedManifest);
+            BorrowedPayload = bytes.IsSingleSegment && bytes.First.Equals(ExpectedPayload);
             ReceivedManifest = manifest.ToArray();
             return new Utf8ManifestPayload(Encoding.UTF8.GetString(ReceivedManifest));
         }

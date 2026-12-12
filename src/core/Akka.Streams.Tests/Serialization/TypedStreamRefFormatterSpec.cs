@@ -18,6 +18,7 @@ using Akka.Streams.Serialization;
 using Akka.TestKit;
 using Akka.Util;
 using MessagePack;
+using SerializerFoundation;
 using Xunit;
 using AkkaSerialization = Akka.Serialization.Serialization;
 
@@ -114,7 +115,7 @@ public sealed class TypedStreamRefFormatterSpec : AkkaSpec
             present ? new SourceRefImpl<int>(TestActor) : null, [new SinkRefImpl<TypedRefOrder>(TestActor)]);
 
         var bytes = serializer.ToBinary(offer);
-        var reader = new MessagePackReader(bytes);
+        using var reader = new MessagePackReader((ReadOnlyMemory<byte>)bytes);
         var actorPath = AkkaSerialization.SerializedActorPath(TestActor);
         Assert.Equal(6, reader.ReadMapHeader());
         Assert.Equal(1, reader.ReadInt32());
@@ -152,7 +153,7 @@ public sealed class TypedStreamRefFormatterSpec : AkkaSpec
         var serializer = new TypedRefSerializer((ExtendedActorSystem)Sys);
         var offer = new TypedRefExplicitOffer(new SourceRefImpl<TypedRefOrder>(TestActor));
 
-        var reader = new MessagePackReader(serializer.ToBinary(offer));
+        using var reader = new MessagePackReader((ReadOnlyMemory<byte>)serializer.ToBinary(offer));
         Assert.Equal(1, reader.ReadMapHeader());
         Assert.Equal(1, reader.ReadInt32());
         Assert.Equal(42, reader.ReadInt32());
@@ -192,7 +193,7 @@ public sealed class TypedStreamRefFormatterSpec : AkkaSpec
         Func<T, IActorRef> endpoint)
     {
         var bytes = Write(formatter, reference);
-        var reader = new MessagePackReader(bytes);
+        using var reader = new MessagePackReader((ReadOnlyMemory<byte>)bytes);
         Assert.Equal(AkkaSerialization.SerializedActorPath(TestActor), reader.ReadString());
         Assert.True(reader.End);
         Assert.Equal(bytes.Length, formatter.SizeOf(reference));
@@ -206,7 +207,7 @@ public sealed class TypedStreamRefFormatterSpec : AkkaSpec
     private static ReadOnlyMemory<byte> Write<T>(IAkkaMessagePackFormatter<T> formatter, T reference)
     {
         var output = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(output);
+        var writer = new BufferWriterWriteBuffer(output);
         formatter.Write(ref writer, reference);
         writer.Flush();
         return output.WrittenMemory;
@@ -214,10 +215,17 @@ public sealed class TypedStreamRefFormatterSpec : AkkaSpec
 
     private static T Read<T>(IAkkaMessagePackFormatter<T> formatter, ReadOnlyMemory<byte> bytes)
     {
-        var reader = new MessagePackReader(bytes);
-        var value = formatter.Read(ref reader);
-        Assert.True(reader.End);
-        return value;
+        var reader = new MessagePackReader((ReadOnlyMemory<byte>)bytes);
+        try
+        {
+            var value = formatter.Read(ref reader);
+            Assert.True(reader.End);
+            return value;
+        }
+        finally
+        {
+            reader.Dispose();
+        }
     }
 
     private sealed class CustomRef : ISourceRef<TypedRefOrder>, ISinkRef<TypedRefOrder>
@@ -272,7 +280,7 @@ internal sealed partial class TypedRefOverrideSerializer : AkkaSerializer
 
 internal sealed class MarkerSourceRefFormatter(ExtendedActorSystem system) : IAkkaMessagePackFormatter<ISourceRef<TypedRefOrder>>
 {
-    public void Write(ref MessagePackWriter writer, ISourceRef<TypedRefOrder> value) => writer.Write(42);
+    public void Write(ref BufferWriterWriteBuffer writer, ISourceRef<TypedRefOrder> value) => writer.WriteInt32(42);
 
     public ISourceRef<TypedRefOrder> Read(ref MessagePackReader reader)
     {

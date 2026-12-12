@@ -14,6 +14,7 @@ using Akka.Cluster.Serialization;
 using Akka.Serialization;
 using Akka.Serialization.V2;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.DistributedData.Serialization;
 
@@ -21,7 +22,7 @@ internal sealed class CrdtGSetFormatter : IAkkaMessagePackFormatter<CrdtGSetWire
 {
     private static readonly CrdtElementsFormatter Elements = new();
 
-    public void Write(ref MessagePackWriter writer, CrdtGSetWire value) => Elements.Write(ref writer, value.Elements);
+    public void Write(ref BufferWriterWriteBuffer writer, CrdtGSetWire value) => Elements.Write(ref writer, value.Elements);
 
     public CrdtGSetWire Read(ref MessagePackReader reader) => new(Elements.Read(ref reader));
 
@@ -32,7 +33,7 @@ internal sealed class CrdtORSetFormatter : IAkkaMessagePackFormatter<CrdtORSetWi
 {
     private static readonly CrdtTypeFormatter Types = new();
 
-    public void Write(ref MessagePackWriter writer, CrdtORSetWire value)
+    public void Write(ref BufferWriterWriteBuffer writer, CrdtORSetWire value)
     {
         writer.WriteArrayHeader(5);
         Types.Write(ref writer, value.Elements.Type);
@@ -52,7 +53,7 @@ internal sealed class CrdtORSetFormatter : IAkkaMessagePackFormatter<CrdtORSetWi
 
     public int SizeOf(CrdtORSetWire value) => SerializerV2.UnknownSize;
 
-    internal static void WriteState(ref MessagePackWriter writer, CrdtORSetWire state, Dictionary<UniqueAddress, int> nodes)
+    internal static void WriteState(ref BufferWriterWriteBuffer writer, CrdtORSetWire state, Dictionary<UniqueAddress, int> nodes)
     {
         WriteVector(ref writer, state.Vector, nodes);
         // Separate element and dot arrays let compression reuse runs of similar keys and
@@ -80,7 +81,7 @@ internal sealed class CrdtORSetFormatter : IAkkaMessagePackFormatter<CrdtORSetWi
 
     // The node table contains both the state vector's nodes and the nodes in element dots.
     // An ORSet delta may carry a dot from a node absent from its state vector.
-    internal static Dictionary<UniqueAddress, int> WriteNodeTable(ref MessagePackWriter writer, IEnumerable<CrdtORSetWire> states)
+    internal static Dictionary<UniqueAddress, int> WriteNodeTable(ref BufferWriterWriteBuffer writer, IEnumerable<CrdtORSetWire> states)
     {
         var seen = new HashSet<UniqueAddress>();
         foreach (var state in states)
@@ -126,7 +127,7 @@ internal sealed class CrdtORSetFormatter : IAkkaMessagePackFormatter<CrdtORSetWi
         return nodes;
     }
 
-    private static void WriteVector(ref MessagePackWriter writer, VersionVector vector, Dictionary<UniqueAddress, int> nodes)
+    private static void WriteVector(ref BufferWriterWriteBuffer writer, VersionVector vector, Dictionary<UniqueAddress, int> nodes)
     {
         // Dense vectors need only versions. Sparse vectors also identify which nodes they cover.
         var dense = vector.Count == nodes.Count;
@@ -138,8 +139,8 @@ internal sealed class CrdtORSetFormatter : IAkkaMessagePackFormatter<CrdtORSetWi
         if (vector is SingleVersionVector single)
         {
             if (!dense)
-                writer.Write(nodes[single.Node]);
-            writer.Write(single.Version);
+                writer.WriteInt32(nodes[single.Node]);
+            writer.WriteInt64(single.Version);
             return;
         }
 
@@ -158,8 +159,8 @@ internal sealed class CrdtORSetFormatter : IAkkaMessagePackFormatter<CrdtORSetWi
         foreach (var entry in entries)
         {
             if (!dense)
-                writer.Write(entry.Key);
-            writer.Write(entry.Value);
+                writer.WriteInt32(entry.Key);
+            writer.WriteInt64(entry.Value);
         }
     }
 
@@ -196,7 +197,7 @@ internal sealed class CrdtORSetFormatter : IAkkaMessagePackFormatter<CrdtORSetWi
 
     internal static void RequireAvailable(ref MessagePackReader reader, int count, int minimumBytes)
     {
-        if (count > (reader.Sequence.Length - reader.Consumed) / minimumBytes)
+        if (count > reader.BytesRemaining / minimumBytes)
             throw new SerializationException("A CRDT collection exceeds the remaining payload.");
     }
 }
@@ -205,7 +206,7 @@ internal sealed class CrdtORSetGroupFormatter : IAkkaMessagePackFormatter<CrdtOR
 {
     private static readonly CrdtTypeFormatter Types = new();
 
-    public void Write(ref MessagePackWriter writer, CrdtORSetGroupWire value)
+    public void Write(ref BufferWriterWriteBuffer writer, CrdtORSetGroupWire value)
     {
         writer.WriteArrayHeader(3);
         Types.Write(ref writer, value.Type);
@@ -217,7 +218,7 @@ internal sealed class CrdtORSetGroupFormatter : IAkkaMessagePackFormatter<CrdtOR
                 throw new SerializationException("ORSet delta descriptor does not match its group.");
 
             writer.WriteArrayHeader(4);
-            writer.Write(operation.Operation);
+            writer.WriteInt32(operation.Operation);
             CrdtORSetFormatter.WriteState(ref writer, operation.State, nodes);
         }
     }

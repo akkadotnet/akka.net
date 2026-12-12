@@ -14,6 +14,7 @@ using Akka.Serialization;
 using Akka.Serialization.V2;
 using Google.Protobuf;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.DistributedData.Serialization;
 
@@ -40,14 +41,13 @@ internal class OrdinalEntries<T>(IImmutableDictionary<string, T> entries) : IRea
 
 internal sealed class DigestFormatter : IAkkaMessagePackFormatter<ByteString>
 {
-    public void Write(ref MessagePackWriter writer, ByteString value) => writer.Write(value.Span);
+    public void Write(ref BufferWriterWriteBuffer writer, ByteString value) => writer.WriteBinary(value.Span);
 
     public ByteString Read(ref MessagePackReader reader)
     {
-        var digest = reader.ReadBytes() ?? throw new SerializationException("Missing Replicator status digest.");
-        return digest.IsSingleSegment
-            ? ByteString.CopyFrom(digest.First.Span)
-            : UnsafeByteOperations.UnsafeWrap(digest.ToArray());
+        if (reader.TryReadNil())
+            throw new SerializationException("Missing Replicator status digest.");
+        return UnsafeByteOperations.UnsafeWrap(reader.ReadBinary());
     }
 
     public int SizeOf(ByteString value) => SerializerV2.UnknownSize;
@@ -55,7 +55,7 @@ internal sealed class DigestFormatter : IAkkaMessagePackFormatter<ByteString>
 
 internal sealed class ReadConsistencyFormatter : IAkkaMessagePackFormatter<IReadConsistency>
 {
-    public void Write(ref MessagePackWriter writer, IReadConsistency value)
+    public void Write(ref BufferWriterWriteBuffer writer, IReadConsistency value)
     {
         var kind = value switch
         {
@@ -68,22 +68,22 @@ internal sealed class ReadConsistencyFormatter : IAkkaMessagePackFormatter<IRead
         };
 
         writer.WriteArrayHeader(kind switch { 0 => 1, 4 => 2, 3 => 4, _ => 3 });
-        writer.Write(kind);
+        writer.WriteInt32(kind);
         if (kind == 0)
             return;
 
-        writer.Write(value.Timeout.Ticks);
+        writer.WriteInt64(value.Timeout.Ticks);
         switch (value)
         {
             case ReadFrom from:
-                writer.Write(from.N);
+                writer.WriteInt32(from.N);
                 break;
             case ReadMajority majority:
-                writer.Write(majority.MinCapacity);
+                writer.WriteInt32(majority.MinCapacity);
                 break;
             case ReadMajorityPlus majorityPlus:
-                writer.Write(majorityPlus.Additional);
-                writer.Write(majorityPlus.MinCapacity);
+                writer.WriteInt32(majorityPlus.Additional);
+                writer.WriteInt32(majorityPlus.MinCapacity);
                 break;
         }
     }
@@ -127,7 +127,7 @@ internal sealed class PruningEntriesFormatter : IAkkaMessagePackFormatter<Prunin
     private static readonly UniqueAddressFormatter Nodes = new();
     private static readonly Comparer<UniqueAddress> NodeOrder = Comparer<UniqueAddress>.Create(ScopedAddress.Compare);
 
-    public void Write(ref MessagePackWriter writer, PruningEntries value)
+    public void Write(ref BufferWriterWriteBuffer writer, PruningEntries value)
     {
         if (value.Entries.Count == 0)
         {
@@ -147,12 +147,12 @@ internal sealed class PruningEntriesFormatter : IAkkaMessagePackFormatter<Prunin
             {
                 case PruningPerformed performed:
                     writer.WriteArrayHeader(2);
-                    writer.Write(0);
-                    writer.Write(performed.ObsoleteTime.Ticks);
+                    writer.WriteInt32(0);
+                    writer.WriteInt64(performed.ObsoleteTime.Ticks);
                     break;
                 case PruningInitialized initialized:
                     writer.WriteArrayHeader(3);
-                    writer.Write(1);
+                    writer.WriteInt32(1);
                     Nodes.Write(ref writer, initialized.Owner);
                     var seen = initialized.Seen.ToArray();
                     Array.Sort(seen, ScopedAddress.Compare);

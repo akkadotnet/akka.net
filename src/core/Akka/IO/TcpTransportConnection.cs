@@ -91,7 +91,7 @@ namespace Akka.IO
             var remotePeer = socket.RemoteEndPoint?.ToString() ?? "unknown remote peer";
             TlsInitializer initializer = (transport, lifetimeToken, callerToken) => transport.InitializeTlsAsync(
                 tlsSettings.HandshakeTimeout,
-                () => tlsSettings.CreateAuthenticationOptions(remotePeer, log),
+                _ => ValueTask.FromResult(tlsSettings.CreateAuthenticationOptions(remotePeer, log)),
                 (sslStream, cancellationToken, options) =>
                     sslStream.AuthenticateAsServerAsync(options, cancellationToken),
                 lifetimeToken, callerToken);
@@ -119,7 +119,7 @@ namespace Akka.IO
             });
             TlsInitializer initializer = (transport, lifetimeToken, callerToken) => transport.InitializeTlsAsync(
                 tlsSettings.HandshakeTimeout,
-                () => tlsSettings.CreateAuthenticationOptions(targetHost, remotePeer, log),
+                cancellationToken => tlsSettings.CreateAuthenticationOptionsAsync(targetHost, remotePeer, log, cancellationToken),
                 (sslStream, cancellationToken, options) =>
                     sslStream.AuthenticateAsClientAsync(options, cancellationToken),
                 lifetimeToken, callerToken);
@@ -154,7 +154,7 @@ namespace Akka.IO
             }
         }
 
-        private async Task InitializeTlsAsync<TOptions>(TimeSpan timeout, Func<TOptions> createOptions,
+        private async Task InitializeTlsAsync<TOptions>(TimeSpan timeout, Func<CancellationToken, ValueTask<TOptions>> createOptions,
             Func<SslStream, CancellationToken, TOptions, Task> authenticate, CancellationToken lifetimeToken,
             CancellationToken callerToken)
             where TOptions : class
@@ -168,7 +168,7 @@ namespace Akka.IO
             {
                 lifetimeToken.ThrowIfCancellationRequested();
                 callerToken.ThrowIfCancellationRequested();
-                var options = createOptions();
+                var options = await createOptions(linkedCancellation.Token).ConfigureAwait(false);
                 lifetimeToken.ThrowIfCancellationRequested();
                 callerToken.ThrowIfCancellationRequested();
                 timeoutCancellation.Token.ThrowIfCancellationRequested();

@@ -12,6 +12,7 @@ using Akka.Cluster.Serialization;
 using Akka.Util;
 using FluentAssertions;
 using MessagePack;
+using SerializerFoundation;
 using Xunit;
 
 namespace Akka.Cluster.Tests.Serialization;
@@ -68,99 +69,107 @@ public sealed class GossipFormatterSpec
         VectorClock.Create(ImmutableSortedDictionary<VectorClock.Node, long>.Empty.Add(VectorClock.Node.FromHash("h"), 5)),
         ImmutableDictionary<UniqueAddress, long>.Empty.Add(Dead, 99));
 
-    private delegate void Body(ref MessagePackWriter writer);
+    private delegate void Body(ref BufferWriterWriteBuffer writer);
 
     private static byte[] Craft(Body body)
     {
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        var writer = new BufferWriterWriteBuffer(buffer);
         body(ref writer);
         writer.Flush();
         return buffer.WrittenSpan.ToArray();
     }
 
-    private static byte[] Write(Gossip gossip) => Craft((ref MessagePackWriter w) => Formatter.Write(ref w, gossip));
+    private static byte[] Write(Gossip gossip) => Craft((ref BufferWriterWriteBuffer w) => Formatter.Write(ref w, gossip));
 
     private static Gossip Read(byte[] bytes)
     {
-        var reader = new MessagePackReader(bytes);
-        return Formatter.Read(ref reader);
+        var source = new ReadOnlySequence<byte>(bytes);
+        var reader = new MessagePackReader(source);
+        try
+        {
+            return Formatter.Read(ref reader, in source);
+        }
+        finally
+        {
+            reader.Dispose();
+        }
     }
 
-    private static void WriteAddress(ref MessagePackWriter w, UniqueAddress address, bool extra)
+    private static void WriteAddress(ref BufferWriterWriteBuffer w, UniqueAddress address, bool extra)
     {
         w.WriteArrayHeader(extra ? 5 : 3);
-        w.Write(address.Address.Host);
-        w.Write(address.Address.Port!.Value);
-        w.Write(address.Uid);
+        w.WriteString(address.Address.Host);
+        w.WriteInt32(address.Address.Port!.Value);
+        w.WriteInt64(address.Uid);
         if (extra)
         {
             w.WriteNil(); // No override for the collection's scope.
-            w.Write("future");
+            w.WriteString("future");
         }
     }
 
     // Every top-level key of the logical gossip, each as one hand-written value; extras adds what a newer writer might.
     private static Dictionary<int, Body> Parts(bool extras = false)
     {
-        void Tail(ref MessagePackWriter w)
+        void Tail(ref BufferWriterWriteBuffer w)
         {
             if (extras)
-                w.Write("future");
+                w.WriteString("future");
         }
 
         int Length(int count) => extras ? count + 1 : count;
         return new Dictionary<int, Body>
         {
-            [1] = (ref MessagePackWriter w) =>
+            [1] = (ref BufferWriterWriteBuffer w) =>
             {
                 w.WriteArrayHeader(3);
-                w.Write("akka");
-                w.Write("sys");
+                w.WriteString("akka");
+                w.WriteString("sys");
                 w.WriteArrayHeader(3);
                 WriteAddress(ref w, A0, extras);
                 WriteAddress(ref w, A1, extras);
                 WriteAddress(ref w, Dead, extras);
             },
-            [2] = (ref MessagePackWriter w) => { w.WriteArrayHeader(1); w.Write("r1"); },
-            [3] = (ref MessagePackWriter w) => { w.WriteArrayHeader(1); w.Write("1.0.0"); },
-            [4] = (ref MessagePackWriter w) =>
+            [2] = (ref BufferWriterWriteBuffer w) => { w.WriteArrayHeader(1); w.WriteString("r1"); },
+            [3] = (ref BufferWriterWriteBuffer w) => { w.WriteArrayHeader(1); w.WriteString("1.0.0"); },
+            [4] = (ref BufferWriterWriteBuffer w) =>
             {
                 w.WriteArrayHeader(2);
-                w.WriteArrayHeader(Length(5)); w.Write(0); w.Write(1); w.Write((int)MemberStatus.Up); w.WriteArrayHeader(1); w.Write(0); w.Write(0); Tail(ref w);
-                w.WriteArrayHeader(Length(5)); w.Write(1); w.Write(2); w.Write((int)MemberStatus.Up); w.WriteArrayHeader(0); w.Write(0); Tail(ref w);
+                w.WriteArrayHeader(Length(5)); w.WriteInt32(0); w.WriteInt32(1); w.WriteInt32((int)MemberStatus.Up); w.WriteArrayHeader(1); w.WriteInt32(0); w.WriteInt32(0); Tail(ref w);
+                w.WriteArrayHeader(Length(5)); w.WriteInt32(1); w.WriteInt32(2); w.WriteInt32((int)MemberStatus.Up); w.WriteArrayHeader(0); w.WriteInt32(0); Tail(ref w);
             },
-            [5] = (ref MessagePackWriter w) => { w.WriteArrayHeader(1); w.Write(0); },
-            [6] = (ref MessagePackWriter w) =>
+            [5] = (ref BufferWriterWriteBuffer w) => { w.WriteArrayHeader(1); w.WriteInt32(0); },
+            [6] = (ref BufferWriterWriteBuffer w) =>
             {
                 w.WriteArrayHeader(1);
-                w.WriteArrayHeader(Length(4)); w.Write(0); w.Write(1); w.Write((int)Reachability.ReachabilityStatus.Unreachable); w.Write(3L); Tail(ref w);
+                w.WriteArrayHeader(Length(4)); w.WriteInt32(0); w.WriteInt32(1); w.WriteInt32((int)Reachability.ReachabilityStatus.Unreachable); w.WriteInt64(3L); Tail(ref w);
             },
-            [7] = (ref MessagePackWriter w) => { w.WriteArrayHeader(1); w.WriteArrayHeader(Length(2)); w.Write(0); w.Write(4L); Tail(ref w); },
-            [8] = (ref MessagePackWriter w) => { w.WriteMapHeader(1); w.Write("h"); w.Write(5L); },
-            [9] = (ref MessagePackWriter w) => { w.WriteArrayHeader(1); w.WriteArrayHeader(Length(2)); w.Write(2); w.Write(99L); Tail(ref w); }
+            [7] = (ref BufferWriterWriteBuffer w) => { w.WriteArrayHeader(1); w.WriteArrayHeader(Length(2)); w.WriteInt32(0); w.WriteInt64(4L); Tail(ref w); },
+            [8] = (ref BufferWriterWriteBuffer w) => { w.WriteMapHeader(1); w.WriteString("h"); w.WriteInt64(5L); },
+            [9] = (ref BufferWriterWriteBuffer w) => { w.WriteArrayHeader(1); w.WriteArrayHeader(Length(2)); w.WriteInt32(2); w.WriteInt64(99L); Tail(ref w); }
         };
     }
 
     // The gossip map with the given keys in the given order; an override replaces one key's value.
     private static byte[] Payload(IEnumerable<int> order, IDictionary<int, Body>? parts = null, int? replaceKey = null, Body? replacement = null,
-        bool unknownKey = false) => Craft((ref MessagePackWriter w) =>
+        bool unknownKey = false) => Craft((ref BufferWriterWriteBuffer w) =>
     {
         var keys = order.ToList();
         parts ??= Parts();
         w.WriteMapHeader(keys.Count + (unknownKey ? 1 : 0));
         foreach (var key in keys)
         {
-            w.Write(key);
+            w.WriteInt32(key);
             (key == replaceKey ? replacement! : parts[key])(ref w);
         }
         if (unknownKey)
         {
-            w.Write(99);
+            w.WriteInt32(99);
             w.WriteMapHeader(1);
-            w.Write("future");
+            w.WriteString("future");
             w.WriteArrayHeader(2);
-            w.Write(1);
+            w.WriteInt32(1);
             w.WriteNil();
         }
     });
@@ -231,76 +240,84 @@ public sealed class GossipFormatterSpec
     // Decodes the gossip map and checks each table and index list ascends, so a failure names the list that leaked.
     private static void AssertAscending(byte[] bytes)
     {
-        var reader = new MessagePackReader(bytes);
-        var addresses = new List<UniqueAddress>();
-        for (var fields = reader.ReadMapHeader(); fields > 0; fields--)
+        var source = new ReadOnlySequence<byte>(bytes);
+        var reader = new MessagePackReader(source);
+        try
         {
-            var key = reader.ReadInt32();
-            if (key == 8)
+            var addresses = new List<UniqueAddress>();
+            for (var fields = reader.ReadMapHeader(); fields > 0; fields--)
             {
-                var clockKeys = new List<string>();
-                for (var entries = reader.ReadMapHeader(); entries > 0; entries--)
+                var key = reader.ReadInt32();
+                if (key == 8)
                 {
-                    clockKeys.Add(reader.ReadString()!);
-                    reader.Skip();
+                    var clockKeys = new List<string>();
+                    for (var entries = reader.ReadMapHeader(); entries > 0; entries--)
+                    {
+                        clockKeys.Add(reader.ReadString()!);
+                        reader.Skip();
+                    }
+                    clockKeys.Should().Equal(clockKeys.OrderBy(name => name, StringComparer.Ordinal), "clock keys");
+                    continue;
                 }
-                clockKeys.Should().Equal(clockKeys.OrderBy(name => name, StringComparer.Ordinal), "clock keys");
-                continue;
-            }
 
-            if (key == 1)
-            {
-                addresses.AddRange(ScopedAddress.ReadUniqueAddresses(ref reader));
-                continue;
-            }
-
-            var rows = new List<int[]>();
-            var strings = new List<string>();
-            for (var remaining = reader.ReadArrayHeader(); remaining > 0; remaining--)
-            {
-                switch (key)
+                if (key == 1)
                 {
-                    case 2:
-                    case 3:
-                        strings.Add(reader.ReadString()!);
-                        break;
-                    case 4: // member: address, up number, status, role indexes, version
-                        reader.ReadArrayHeader();
-                        reader.Skip();
-                        reader.Skip();
-                        reader.Skip();
-                        var roles = new int[reader.ReadArrayHeader()];
-                        for (var index = 0; index < roles.Length; index++)
-                            roles[index] = reader.ReadInt32();
-                        reader.Skip();
-                        roles.Should().BeInAscendingOrder("role indexes of a member");
-                        break;
-                    case 5:
-                        rows.Add([reader.ReadInt32()]);
-                        break;
-                    case 6: // record: observer, subject, status, version
-                        reader.ReadArrayHeader();
-                        rows.Add([reader.ReadInt32(), reader.ReadInt32()]);
-                        reader.Skip();
-                        reader.Skip();
-                        break;
-                    default: // 7 and 9: address index and value
-                        reader.ReadArrayHeader();
-                        rows.Add([reader.ReadInt32()]);
-                        reader.Skip();
-                        break;
+                    addresses.AddRange(ScopedAddress.ReadUniqueAddresses(ref reader));
+                    continue;
                 }
+
+                var rows = new List<int[]>();
+                var strings = new List<string>();
+                for (var remaining = reader.ReadArrayHeader(); remaining > 0; remaining--)
+                {
+                    switch (key)
+                    {
+                        case 2:
+                        case 3:
+                            strings.Add(reader.ReadString()!);
+                            break;
+                        case 4: // member: address, up number, status, role indexes, version
+                            reader.ReadArrayHeader();
+                            reader.Skip();
+                            reader.Skip();
+                            reader.Skip();
+                            var roles = new int[reader.ReadArrayHeader()];
+                            for (var index = 0; index < roles.Length; index++)
+                                roles[index] = reader.ReadInt32();
+                            reader.Skip();
+                            roles.Should().BeInAscendingOrder("role indexes of a member");
+                            break;
+                        case 5:
+                            rows.Add([reader.ReadInt32()]);
+                            break;
+                        case 6: // record: observer, subject, status, version
+                            reader.ReadArrayHeader();
+                            rows.Add([reader.ReadInt32(), reader.ReadInt32()]);
+                            reader.Skip();
+                            reader.Skip();
+                            break;
+                        default: // 7 and 9: address index and value
+                            reader.ReadArrayHeader();
+                            rows.Add([reader.ReadInt32()]);
+                            reader.Skip();
+                            break;
+                    }
+                }
+
+                if (key is 2 or 3)
+                    strings.Should().Equal(strings.OrderBy(text => text, StringComparer.Ordinal), "table {0}", key);
+                else if (key is 5 or 7 or 9)
+                    rows.Select(row => row[0]).Should().BeInAscendingOrder("indexes of key {0}", key);
+                else if (key == 6)
+                    rows.Select(row => (row[0], row[1])).Should().BeInAscendingOrder("records");
             }
 
-            if (key is 2 or 3)
-                strings.Should().Equal(strings.OrderBy(text => text, StringComparer.Ordinal), "table {0}", key);
-            else if (key is 5 or 7 or 9)
-                rows.Select(row => row[0]).Should().BeInAscendingOrder("indexes of key {0}", key);
-            else if (key == 6)
-                rows.Select(row => (row[0], row[1])).Should().BeInAscendingOrder("records");
+            addresses.Should().BeInAscendingOrder(Comparer<UniqueAddress>.Create((left, right) => left.CompareTo(right)), "address table");
         }
-
-        addresses.Should().BeInAscendingOrder(Comparer<UniqueAddress>.Create((left, right) => left.CompareTo(right)), "address table");
+        finally
+        {
+            reader.Dispose();
+        }
     }
 
     [Theory(DisplayName = "Should_RoundTripAddresses_When_GossipContainsMixedScopes")]
@@ -347,31 +364,31 @@ public sealed class GossipFormatterSpec
 
         // A record shorter than its known fields.
         foreach (var key in new[] { 4, 6, 9 })
-            yield return Row("short record " + key, Replace(key, (ref MessagePackWriter w) => { w.WriteArrayHeader(1); w.WriteArrayHeader(1); w.Write(0); }));
+            yield return Row("short record " + key, Replace(key, (ref BufferWriterWriteBuffer w) => { w.WriteArrayHeader(1); w.WriteArrayHeader(1); w.WriteInt32(0); }));
         // A repeated table key and a repeated data key.
         foreach (var key in new[] { 1, 4 })
             yield return Row("duplicate key " + key, Payload(AllKeys.Append(key)));
         // An index outside its table.
         foreach (var index in new[] { -1L, 3L })
-            yield return Row("seen index " + index, Replace(5, (ref MessagePackWriter w) => { w.WriteArrayHeader(1); w.Write(index); }), strict: false);
+            yield return Row("seen index " + index, Replace(5, (ref BufferWriterWriteBuffer w) => { w.WriteArrayHeader(1); w.WriteInt64(index); }), strict: false);
         yield return Row("observer without a version entry", Payload(AllKeys.Where(key => key != 7)));
-        yield return Row("address without a uid", Craft((ref MessagePackWriter w) =>
+        yield return Row("address without a uid", Craft((ref BufferWriterWriteBuffer w) =>
         {
             w.WriteMapHeader(1);
-            w.Write(1);
+            w.WriteInt32(1);
             w.WriteArrayHeader(3);
-            w.Write("akka");
-            w.Write("sys");
+            w.WriteString("akka");
+            w.WriteString("sys");
             w.WriteArrayHeader(1);
             w.WriteArrayHeader(2);
-            w.Write("h");
-            w.Write(1);
+            w.WriteString("h");
+            w.WriteInt32(1);
         }));
         // A member may name a version index other than 0 only when a version table exists.
-        yield return Row("version index without a table", Payload([1, 2, 4], replaceKey: 4, replacement: (ref MessagePackWriter w) =>
+        yield return Row("version index without a table", Payload([1, 2, 4], replaceKey: 4, replacement: (ref BufferWriterWriteBuffer w) =>
         {
             w.WriteArrayHeader(1);
-            w.WriteArrayHeader(5); w.Write(0); w.Write(1); w.Write((int)MemberStatus.Up); w.WriteArrayHeader(0); w.Write(7);
+            w.WriteArrayHeader(5); w.WriteInt32(0); w.WriteInt32(1); w.WriteInt32((int)MemberStatus.Up); w.WriteArrayHeader(0); w.WriteInt32(7);
         }));
     }
 
@@ -386,13 +403,13 @@ public sealed class GossipFormatterSpec
     public void Should_ThrowWithoutAllocatingTheTable_When_AnArrayHeaderClaimsTwoBillionElements()
     {
         const int key = 1;
-        var payload = Craft((ref MessagePackWriter w) =>
+        var payload = Craft((ref BufferWriterWriteBuffer w) =>
         {
             w.WriteMapHeader(1);
-            w.Write(key);
+            w.WriteInt32(key);
             w.WriteArrayHeader(3);
-            w.Write("akka");
-            w.Write("sys");
+            w.WriteString("akka");
+            w.WriteString("sys");
             w.WriteArrayHeader(2_000_000_000);
         });
         AssertThrows(payload, "warm up", strict: false);
@@ -409,7 +426,7 @@ public sealed class GossipFormatterSpec
     public void Should_ReadTheZeroVersion_When_NoVersionIsAvailable(bool emptyString)
     {
         var payload = emptyString
-            ? Payload(AllKeys, replaceKey: 3, replacement: (ref MessagePackWriter w) => { w.WriteArrayHeader(1); w.Write(string.Empty); })
+            ? Payload(AllKeys, replaceKey: 3, replacement: (ref BufferWriterWriteBuffer w) => { w.WriteArrayHeader(1); w.WriteString(string.Empty); })
             : Payload([1, 2, 4]);
 
         Read(payload).Members.Should().OnlyContain(member => member.AppVersion.Version == AppVersion.Zero.Version);
@@ -429,7 +446,8 @@ public sealed class GossipFormatterSpec
         var bytes = Write(gossip);
 
         // Key 6 holds the reachability records; the legacy writer drops them too when the observer has no version.
-        var reader = new MessagePackReader(bytes);
+        var source = new ReadOnlySequence<byte>(bytes);
+        using var reader = new MessagePackReader(source);
         var keys = new List<int>();
         for (var fields = reader.ReadMapHeader(); fields > 0; fields--)
         {

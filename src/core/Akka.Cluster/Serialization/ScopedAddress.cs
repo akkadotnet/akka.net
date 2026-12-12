@@ -6,6 +6,7 @@ using System.Runtime.Serialization;
 using Akka.Actor;
 using Akka.Serialization.V2;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.Cluster.Serialization;
 
@@ -18,10 +19,10 @@ namespace Akka.Cluster.Serialization;
 /// </summary>
 internal readonly record struct ScopedAddress(string Protocol, string System)
 {
-    internal static ScopedAddress WriteArrayHeader(ref MessagePackWriter writer, int count, Address? first) =>
+    internal static ScopedAddress WriteArrayHeader(ref BufferWriterWriteBuffer writer, int count, Address? first) =>
         WriteHeader(ref writer, count, first, map: false);
 
-    internal static ScopedAddress WriteMapHeader(ref MessagePackWriter writer, int count, Address? first) =>
+    internal static ScopedAddress WriteMapHeader(ref BufferWriterWriteBuffer writer, int count, Address? first) =>
         WriteHeader(ref writer, count, first, map: true);
 
     internal static ScopedAddress ReadArrayHeader(ref MessagePackReader reader, out int count) =>
@@ -30,7 +31,7 @@ internal readonly record struct ScopedAddress(string Protocol, string System)
     internal static ScopedAddress ReadMapHeader(ref MessagePackReader reader, out int count) =>
         ReadHeader(ref reader, out count, map: true);
 
-    private static ScopedAddress WriteHeader(ref MessagePackWriter writer, int count, Address? first, bool map)
+    private static ScopedAddress WriteHeader(ref BufferWriterWriteBuffer writer, int count, Address? first, bool map)
     {
         if (count == 0)
         {
@@ -69,36 +70,36 @@ internal readonly record struct ScopedAddress(string Protocol, string System)
         reader.ReadString() ?? throw new SerializationException("Missing address protocol."),
         reader.ReadString() ?? throw new SerializationException("Missing address system name."));
 
-    private void WriteScope(ref MessagePackWriter writer)
+    private void WriteScope(ref BufferWriterWriteBuffer writer)
     {
-        writer.Write(Protocol);
-        writer.Write(System);
+        writer.WriteString(Protocol);
+        writer.WriteString(System);
     }
 
     internal bool Contains(Address address) => Protocol == address.Protocol && System == address.System;
 
-    internal void WriteAddress(ref MessagePackWriter writer, Address address) => WriteEntry(ref writer, address, null);
+    internal void WriteAddress(ref BufferWriterWriteBuffer writer, Address address) => WriteEntry(ref writer, address, null);
 
-    internal void WriteUniqueAddress(ref MessagePackWriter writer, UniqueAddress address) =>
+    internal void WriteUniqueAddress(ref BufferWriterWriteBuffer writer, UniqueAddress address) =>
         WriteEntry(ref writer, address.Address, address.Uid);
 
-    private void WriteEntry(ref MessagePackWriter writer, Address address, long? uid)
+    private void WriteEntry(ref BufferWriterWriteBuffer writer, Address address, long? uid)
     {
         var scoped = Contains(address);
         writer.WriteArrayHeader((uid.HasValue ? 3 : 2) + (scoped ? 0 : 1));
-        writer.Write(address.Host);
+        writer.WriteString(address.Host);
         if (address.Port is { } port)
-            writer.Write(port);
+            writer.WriteInt32(port);
         else
             writer.WriteNil();
         if (uid is { } value)
-            writer.Write(value);
+            writer.WriteInt64(value);
 
         if (!scoped)
         {
             writer.WriteArrayHeader(2);
-            writer.Write(address.Protocol);
-            writer.Write(address.System);
+            writer.WriteString(address.Protocol);
+            writer.WriteString(address.System);
         }
     }
 
@@ -135,7 +136,7 @@ internal readonly record struct ScopedAddress(string Protocol, string System)
         return new Address(scope.Protocol, scope.System, host, port == 0 ? null : port);
     }
 
-    internal static void WriteUniqueAddresses(ref MessagePackWriter writer, IReadOnlyList<UniqueAddress> addresses)
+    internal static void WriteUniqueAddresses(ref BufferWriterWriteBuffer writer, IReadOnlyList<UniqueAddress> addresses)
     {
         var scope = WriteArrayHeader(ref writer, addresses.Count, addresses.Count == 0 ? null : addresses[0].Address);
         for (var index = 0; index < addresses.Count; index++)
@@ -146,7 +147,7 @@ internal readonly record struct ScopedAddress(string Protocol, string System)
     {
         var scope = ReadArrayHeader(ref reader, out var count);
         // Each entry requires at least a tuple header and three values.
-        if (count > (reader.Sequence.Length - reader.Consumed) / 4)
+        if (count > reader.BytesRemaining / 4)
             throw new SerializationException("A scoped unique address collection exceeds the remaining payload.");
 
         var addresses = new UniqueAddress[count];

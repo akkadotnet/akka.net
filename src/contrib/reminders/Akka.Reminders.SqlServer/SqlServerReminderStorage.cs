@@ -546,20 +546,53 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
     public async Task<IReadOnlyList<ScheduledReminder>> GetTimedOutAckRemindersAsync(DateTimeOffset now, ReminderBatchSize maxCount, CancellationToken cancellationToken = default)
     {
         await EnsureInitializedAsync(cancellationToken);
-        var reminders = new List<ScheduledReminder>();
 
+        var reminders = new List<ScheduledReminder>();
         await using var connection = await CreateConnectionAsync(cancellationToken);
         await connection.OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = _dialect.GetTimedOutAckRemindersSql(_settings.SchemaName, _settings.TableName, maxCount.Value, _hasRetryPolicyColumn);
-        command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
-        _dialect.AddParameter(command, "@Now", now.UtcDateTime);
 
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+        var skipped = 0;
+        UnreadablePayloadException? firstSkipped = null;
+        var seen = new HashSet<(ReminderEntity, ReminderKey, DateTimeOffset)>();
+
+        // Skip rows whose payload can't be read and leave them AwaitingAck; widen the page past them,
+        // as GetNextRemindersAsync does, so they can't block the other timed-out deliveries.
+        for (var limit = maxCount.Value; ; limit = (int)Math.Min(int.MaxValue, Math.Max(limit * 2L, (long)maxCount.Value + skipped)))
         {
-            reminders.Add(ReadReminderFromReader(reader));
+            var skippedBefore = skipped;
+            var rows = 0;
+            await using var command = connection.CreateCommand();
+            command.CommandText = _dialect.GetTimedOutAckRemindersSql(_settings.SchemaName, _settings.TableName, limit, _hasRetryPolicyColumn);
+            command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
+            _dialect.AddParameter(command, "@Now", now.UtcDateTime);
+
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                rows++;
+                if (!seen.Add(ReadKeyFromReader(reader)))
+                    continue;
+
+                try
+                {
+                    reminders.Add(ReadReminderFromReader(reader));
+                    if (reminders.Count >= maxCount.Value)
+                        break;
+                }
+                catch (UnreadablePayloadException ex)
+                {
+                    skipped++;
+                    firstSkipped ??= ex;
+                }
+            }
+
+            if (reminders.Count >= maxCount.Value || skipped == skippedBefore || rows < limit)
+                break;
         }
+
+        if (firstSkipped is not null)
+            _log.Error(firstSkipped, "Skipped [{0}] timed-out reminder occurrence(s) whose payload could not be deserialized; they stay AwaitingAck. First: [{1}] / [{2}] due at [{3}]",
+                skipped, firstSkipped.Entity, firstSkipped.Key, firstSkipped.DueTimeUtc);
 
         return reminders;
     }
@@ -576,7 +609,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT TOP (1) *
-            FROM [{_settings.SchemaName}].[{_settings.TableName}]
+            FROM {SqlServerDialect.QualifyTableName(_settings.SchemaName, _settings.TableName)}
             WHERE ShardRegionName = @ShardRegionName
               AND EntityId = @EntityId
               AND ReminderKey = @ReminderKey
@@ -600,7 +633,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         await using var connection = await CreateConnectionAsync(cancellationToken);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT MIN(AckDeadlineUtc) FROM [{_settings.SchemaName}].[{_settings.TableName}] WHERE CompletionStatus = 'AwaitingAck' AND IsCompleted = 0;";
+        command.CommandText = $"SELECT MIN(AckDeadlineUtc) FROM {SqlServerDialect.QualifyTableName(_settings.SchemaName, _settings.TableName)} WHERE CompletionStatus = 'AwaitingAck' AND IsCompleted = 0;";
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         var result = await command.ExecuteScalarAsync(cancellationToken);
 
@@ -648,7 +681,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         command.CommandText = $"""
             SELECT TOP (1) WhenUtc, AttemptCount, LastFailureReason, CompletionStatus,
                    DeliveryDeadlineUtc, DeliveredAtUtc, AckDeadlineUtc, CompletedAtUtc
-            FROM [{_settings.SchemaName}].[{_settings.TableName}]
+            FROM {SqlServerDialect.QualifyTableName(_settings.SchemaName, _settings.TableName)}
             WHERE ShardRegionName = @ShardRegionName
               AND EntityId = @EntityId
               AND ReminderKey = @ReminderKey
@@ -830,7 +863,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
                 await command.ExecuteNonQueryAsync(cancellationToken);
             }
             command.CommandText = "SELECT COL_LENGTH(@TableName, 'RetryPolicy');";
-            _dialect.AddParameter(command, "@TableName", $"[{_settings.SchemaName}].[{_settings.TableName}]");
+            _dialect.AddParameter(command, "@TableName", SqlServerDialect.QualifyTableName(_settings.SchemaName, _settings.TableName));
             var columnLength = await command.ExecuteScalarAsync(cancellationToken);
             _hasRetryPolicyColumn = columnLength is not null and not DBNull;
             if (!_hasRetryPolicyColumn)

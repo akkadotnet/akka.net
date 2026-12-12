@@ -6,7 +6,9 @@
 //-----------------------------------------------------------------------
 
 #nullable enable
+using System.Buffers;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.Serialization.V2;
 
@@ -24,7 +26,7 @@ namespace Akka.Serialization.V2;
 /// definition.
 /// </para>
 /// <para>
-/// <see cref="Write"/> and <see cref="Read"/> must be symmetric: reading the bytes written by
+/// <see cref="Write"/> and <see cref="Read(ref MessagePackReader)"/> must be symmetric: reading the bytes written by
 /// <see cref="Write"/> must reproduce an equivalent <typeparamref name="T"/> value.
 /// </para>
 /// <para>
@@ -53,7 +55,7 @@ public interface IAkkaMessagePackFormatter<T>
     /// </remarks>
     /// <param name="writer">The MessagePack writer cursor.</param>
     /// <param name="value">The value to write. Never null/absent for non-nullable fields.</param>
-    void Write(ref MessagePackWriter writer, T value);
+    void Write(ref BufferWriterWriteBuffer writer, T value);
 
     /// <summary>
     /// Reads a <typeparamref name="T"/> value previously written by <see cref="Write"/>.
@@ -65,6 +67,13 @@ public interface IAkkaMessagePackFormatter<T>
     /// </remarks>
     /// <param name="reader">The MessagePack reader cursor.</param>
     T Read(ref MessagePackReader reader);
+
+    /// <summary>
+    /// Reads one value with access to the sequence backing <paramref name="reader"/>, when available.
+    /// The source is borrowed for this call and must not be retained. An empty source means only the
+    /// reader is available.
+    /// </summary>
+    T Read(ref MessagePackReader reader, in ReadOnlySequence<byte> source) => Read(ref reader);
 
     /// <summary>
     /// Returns the exact encoded byte count for <paramref name="value"/>, or

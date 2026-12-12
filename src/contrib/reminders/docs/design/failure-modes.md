@@ -119,6 +119,8 @@ FlushBufferedAcks:
 
 Buffered acks are also flushed at the start of each `FetchReminders` tick and each `CheckAckTimeouts` tick, ensuring pending acks are committed before new work begins.
 
+On a singleton handover or shutdown, the singleton manager sends the scheduler an internal stop message instead of a `PoisonPill`. The scheduler flushes its buffered acks, then stops. Messages that arrive after the stop message, including acks, are dropped; their occurrences stay `AwaitingAck` and the next scheduler retries them after the ack timeout. A scheduler still loading its initial state has nothing buffered and stops at once.
+
 ### Ack-timeout checker
 
 Ack-timeout checking is **event-driven**, not periodic. After each delivery commit (whether it reports success or failure), the scheduler computes the earliest ack deadline in the batch and schedules a one-shot `CheckAckTimeouts` timer at exactly that deadline. The timer is replaced if an earlier deadline is found.
@@ -129,8 +131,8 @@ CheckAckTimeouts fires:
   -> Expire stale occurrences
   -> Scan storage for AwaitingAck rows whose ack deadline has elapsed
   -> For each timed-out occurrence:
-      -> If retry is possible (within MaxDeliveryAttempts and deadline):
-          schedule retry at the current time plus AckTimeoutRedeliveryDelay
+      -> Select AckTimeoutRedeliveryDelay if AttemptCount is zero, otherwise use RetryBackoff
+      -> If the retry fits the attempt budget and deadline, schedule it at the current time plus that delay
       -> Otherwise: mark Failed or Expired
   -> Commit mutations via CommitReminderMutationsAsync
   -> Refresh ack-timeout schedule from storage
@@ -198,7 +200,7 @@ Delivery-state writes now happen **before** user messages are sent.
 
 - The occurrence remains `AwaitingAck`.
 - Once `AckTimeout` elapses, the deadline-driven `CheckAckTimeouts` timer fires.
-- The scheduler retries after `AckTimeoutRedeliveryDelay` and increments the attempt count.
+- The scheduler increments the attempt count and applies `AckTimeoutRedeliveryDelay` after the initial attempt or capped exponential backoff after a later attempt.
 - Retries stop when the occurrence would exceed its deadline or `MaxDeliveryAttempts`.
 
 ### Ack buffer flush fails
@@ -215,13 +217,13 @@ Delivery-state writes now happen **before** user messages are sent.
 - **Ack-timeout commit:** the retries may be `Pending` in storage. The scheduler re-arms the ack-timeout check at `StorageTimeout * 2`. A check that processes rows or encounters a failure reloads the pending overview and arms the fetch timer, so a landed retry is fetched. An empty successful check avoids this overview read.
 - **Negative acknowledgement commit:** the retry may be `Pending` in storage. The scheduler reloads the overview and arms the fetch timer, then still replies `Error`. A commit that throws gets the same handling.
 - If a pending-overview reload fails, the scheduler logs a warning and retains a recovery deadline at `StorageTimeout * 2` through the existing `FetchReminders` timer. Recovery is independent of ack-timeout tracking, so an unrelated acknowledgement cannot cancel it. Successful authoritative pending reads clear that recovery deadline.
-- Costs: a delivery-commit retry goes out one ack timeout late, an unsent attempt counts as one delivery attempt, and with `MaxDeliveryAttempts = 1` the row can end `Failed` without ever being sent. If the database keeps failing, the write circuit limits fetches to one reminder at a time but adds no delay; see "Write circuit breaker".
+- Costs: a delivery-commit retry goes out one ack timeout plus the applicable retry delay late, an unsent attempt counts as one delivery attempt, and with `MaxDeliveryAttempts = 1` the row can end `Failed` without ever being sent. If the database keeps failing, the write circuit limits fetches to one reminder at a time but adds no delay; see "Write circuit breaker".
 
 ### Scheduler restart / singleton handoff
 
 - Awaiting-ack state is stored in the database, not only in memory.
 - On startup, the scheduler loads the next ack deadline from storage as part of `InitResult` and schedules the timeout check before processing any messages.
-- A deadline that passed during downtime uses the same fixed delay, measured from when the scheduler handles the timeout.
+- A timeout that elapsed during downtime uses the normal delay for the stored attempt count, measured from when the scheduler handles the timeout.
 - Late acks remain safe because they are matched by `DueTimeUtc`.
 
 ### Oversized reminder keys
@@ -275,6 +277,13 @@ row during the fetch, so it cannot block other reminders:
 - Still inside its deadline, or with no deadline: logged as an error, skipped for this fetch, and
   left `Pending`, so fixing the type mapping recovers it. The fetch pages past skipped rows, and the
   overview it returns leaves them out, so they cannot cause a loop of immediate re-fetches.
+
+The ack-timeout scan reads the payload too, to build the retry. It skips a timed-out row it cannot
+read, logs an error, and leaves it `AwaitingAck`, so fixing the type mapping recovers it. It never
+marks such a row `Failed`. The scan pages past skipped rows, so the other timed-out deliveries are
+still retried. While a skipped row is overdue, the scan runs every `StorageTimeout * 2` and logs it
+again. The expiry step ends the row at its delivery deadline if it has one (`MaxDeliveryWindow`);
+without one, the row stays until its payload can be read or it is cancelled.
 
 ### Late ack for superseded recurring occurrence
 

@@ -4,6 +4,7 @@
 
 #nullable enable
 using System;
+using System.Buffers;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Runtime.Serialization;
@@ -13,6 +14,7 @@ using Akka.DistributedData.Internal;
 using Akka.Serialization;
 using Akka.Serialization.V2;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.DistributedData.Serialization;
 
@@ -32,7 +34,7 @@ internal sealed class GossipEntriesFormatter(ExtendedActorSystem system) : IAkka
     private static readonly ImmutableDictionary<UniqueAddress, IPruningState> NoPruning =
         ImmutableDictionary<UniqueAddress, IPruningState>.Empty;
 
-    public void Write(ref MessagePackWriter writer, GossipEntries value)
+    public void Write(ref BufferWriterWriteBuffer writer, GossipEntries value)
     {
         using var lease = ReplicatedDataMessagePackSerializer.ElementBuffer.Rent();
         var elements = lease.Buffer;
@@ -48,7 +50,7 @@ internal sealed class GossipEntriesFormatter(ExtendedActorSystem system) : IAkka
         writer.WriteArrayHeader(3);
         writer.WriteArrayHeader(entries.Length);
         foreach (var entry in entries)
-            writer.Write(entry.Key);
+            writer.WriteString(entry.Key);
         var nodes = CrdtORSetFormatter.WriteNodeTable(ref writer, entries.Select(entry => entry.Set).OfType<CrdtORSetWire>());
 
         writer.WriteArrayHeader(entries.Length);
@@ -60,16 +62,16 @@ internal sealed class GossipEntriesFormatter(ExtendedActorSystem system) : IAkka
             if (entry.Set is { } set)
             {
                 writer.WriteArrayHeader(6);
-                writer.Write(ReplicatedDataMessagePackSerializer.SerializerIdentifier);
-                writer.Write("C");
+                writer.WriteInt32(ReplicatedDataMessagePackSerializer.SerializerIdentifier);
+                writer.WriteString("C");
                 Types.Write(ref writer, set.Elements.Type);
                 CrdtORSetFormatter.WriteState(ref writer, set, nodes);
             }
             else if (entry.Serializer is ReplicatedDataMessagePackSerializer crdt)
             {
                 writer.WriteArrayHeader(3);
-                writer.Write(crdt.Identifier);
-                writer.Write(crdt.Manifest(envelope.Data));
+                writer.WriteInt32(crdt.Identifier);
+                writer.WriteString(crdt.Manifest(envelope.Data));
                 crdt.WriteInlineState(ref writer, envelope.Data, elements);
             }
             else
@@ -131,7 +133,7 @@ internal sealed class GossipEntriesFormatter(ExtendedActorSystem system) : IAkka
                 value = crdt.ReadInlineSet(CrdtORSetFormatter.ReadState(ref reader, type, nodes));
             }
             else
-                value = crdt.ReadInlineState(reader.ReadRaw(), manifest);
+                value = crdt.ReadInlineState(new ReadOnlySequence<byte>(reader.ReadRaw()), manifest);
         }
         else
             value = GetCrdtSerializer().Codec.ReadGossipPayload(ref reader);

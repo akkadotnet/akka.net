@@ -10,6 +10,7 @@ using Akka.Actor;
 using Akka.DistributedData.Internal;
 using Akka.Serialization;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.DistributedData.Serialization;
 
@@ -107,7 +108,7 @@ internal sealed partial class ReplicatedDataMessagePackSerializer : SerializerV2
         }
     }
 
-    internal void WriteInlineState(ref MessagePackWriter writer, IReplicatedData data, ElementBuffer buffer)
+    internal void WriteInlineState(ref BufferWriterWriteBuffer writer, IReplicatedData data, ElementBuffer buffer)
         => _codec.WriteInlineDocument(ref writer, ToWire(data, buffer));
 
     internal object ReadInlineState(ReadOnlySequence<byte> bytes, string manifest)

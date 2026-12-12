@@ -13,6 +13,7 @@ using Akka.Actor.Setup;
 using Akka.Serialization;
 using Akka.Serialization.V2;
 using MessagePack;
+using SerializerFoundation;
 
 // <ExternalType>
 namespace ThirdParty.Billing
@@ -88,11 +89,11 @@ namespace DocsExamples.SourceGenerated
     // current culture, and it keeps the decimal's scale. Generated serializers write decimals this way.
     internal static class DecimalCodec
     {
-        public static void Write(ref MessagePackWriter writer, decimal value)
+        public static void Write(ref BufferWriterWriteBuffer writer, decimal value)
         {
             writer.WriteArrayHeader(4);
             foreach (var part in decimal.GetBits(value))
-                writer.Write(part);
+                writer.WriteInt32(part);
         }
 
         public static decimal Read(ref MessagePackReader reader)
@@ -113,18 +114,18 @@ namespace DocsExamples.SourceGenerated
         private const int AmountKey = 1;
         private const int CurrencyKey = 2;
 
-        public void Write(ref MessagePackWriter writer, Money value)
+        public void Write(ref BufferWriterWriteBuffer writer, Money value)
         {
             Check(value);
 
             // One top-level value: a map with integer keys.
             writer.WriteMapHeader(2);
 
-            writer.Write(AmountKey);
+            writer.WriteInt32(AmountKey);
             DecimalCodec.Write(ref writer, value.Amount);
 
-            writer.Write(CurrencyKey);
-            writer.Write(value.Currency);
+            writer.WriteInt32(CurrencyKey);
+            writer.WriteString(value.Currency);
         }
 
         public Money Read(ref MessagePackReader reader)
@@ -205,22 +206,22 @@ namespace DocsExamples.SourceGenerated
         private const int CurrencyKey = 2;
         private const int MemoKey = 3;
 
-        public void Write(ref MessagePackWriter writer, MoneyWithMemo value)
+        public void Write(ref BufferWriterWriteBuffer writer, MoneyWithMemo value)
         {
             Check(value);
             writer.WriteMapHeader(value.Memo is null ? 2 : 3);
 
-            writer.Write(AmountKey);
+            writer.WriteInt32(AmountKey);
             DecimalCodec.Write(ref writer, value.Amount);
 
-            writer.Write(CurrencyKey);
-            writer.Write(value.Currency);
+            writer.WriteInt32(CurrencyKey);
+            writer.WriteString(value.Currency);
 
             // <MemoWrite>
             if (value.Memo is not null)
             {
-                writer.Write(MemoKey);
-                writer.Write(value.Memo);
+                writer.WriteInt32(MemoKey);
+                writer.WriteString(value.Memo);
             }
             // </MemoWrite>
         }
@@ -311,22 +312,22 @@ namespace DocsExamples.SourceGenerated
             throw new SerializationException($"ChargeFormatter cannot write [{type}].");
         }
 
-        public void Write(ref MessagePackWriter writer, Charge value)
+        public void Write(ref BufferWriterWriteBuffer writer, Charge value)
         {
             var tag = TagOf(value);
 
             writer.WriteMapHeader(tag == RecurringChargeTag ? 4 : 3);
-            writer.Write(TagKey);
-            writer.Write(tag);
-            writer.Write(IdKey);
-            writer.Write(value.Id);
-            writer.Write(AmountKey);
+            writer.WriteInt32(TagKey);
+            writer.WriteInt32(tag);
+            writer.WriteInt32(IdKey);
+            writer.WriteString(value.Id);
+            writer.WriteInt32(AmountKey);
             DecimalCodec.Write(ref writer, value.Amount);
 
             if (tag == RecurringChargeTag)
             {
-                writer.Write(PeriodKey);
-                writer.Write(((RecurringCharge)value).PeriodDays);
+                writer.WriteInt32(PeriodKey);
+                writer.WriteInt32(((RecurringCharge)value).PeriodDays);
             }
         }
 

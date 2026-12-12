@@ -4,6 +4,7 @@
 
 #nullable enable
 using System;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Linq;
@@ -292,22 +293,30 @@ internal sealed partial class ReplicatedDataMessagePackSerializer
     private IReplicatedData ReadMapValue(CrdtElementWire value, CrdtTypeWire type, bool allowDelta)
     {
         var reader = new MessagePackReader(((CrdtElementWire.Encoded)value).Bytes);
-        if (reader.NextMessagePackType == MessagePackType.Binary)
+        try
         {
-            if (allowDelta || type.Kind != CrdtTypeKind.ORSet || reader.ReadBytes() is not { } compressed)
-                throw new SerializationException("Only full ORSet dictionary values can use nested compression.");
+            if (reader.NextMessagePackType == MessagePackType.Binary)
+            {
+                if (allowDelta || type.Kind != CrdtTypeKind.ORSet)
+                    throw new SerializationException("Only full ORSet dictionary values can use nested compression.");
 
-            return DDataMessagePackCompression.DeserializeDeflate(_codec, compressed, "C", wire => ReadMapValue(wire, type));
+                var compressed = new ReadOnlySequence<byte>(reader.ReadBinary());
+                return DDataMessagePackCompression.DeserializeDeflate(_codec, compressed, "C", wire => ReadMapValue(wire, type));
+            }
+
+            if (reader.ReadArrayHeader() != 2)
+                throw new SerializationException("Invalid inline CRDT dictionary value.");
+            var manifest = reader.ReadString();
+            RequireMapValueManifest(type, manifest, allowDelta);
+            var inline = _codec.Deserialize(new ReadOnlySequence<byte>(reader.ReadRaw()), manifest!);
+            if (!reader.End)
+                throw new SerializationException("Unexpected data after inline CRDT dictionary value.");
+            return ReadMapValue(inline, type);
         }
-
-        if (reader.ReadArrayHeader() != 2)
-            throw new SerializationException("Invalid inline CRDT dictionary value.");
-        var manifest = reader.ReadString();
-        RequireMapValueManifest(type, manifest, allowDelta);
-        var inline = _codec.Deserialize(reader.ReadRaw(), manifest!);
-        if (!reader.End)
-            throw new SerializationException("Unexpected data after inline CRDT dictionary value.");
-        return ReadMapValue(inline, type);
+        finally
+        {
+            reader.Dispose();
+        }
     }
 
     private IReplicatedData ReadMapValue(object wire, CrdtTypeWire type)

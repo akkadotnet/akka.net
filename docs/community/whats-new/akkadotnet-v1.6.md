@@ -73,3 +73,44 @@ The Akka.Persistence serializers keep writing the same bytes. They now wrap the 
 ### Performance
 
 Generated serializers compute an exact size hint when one can be computed, so callers that pre-size a buffer avoid reallocating it. Messages with no fields have a fast path. A fieldless type that declares a static `Instance` of its own type is read back as that instance, so make it immutable. The built-in serializers also skip several payload copies they used to make.
+
+## Akka.Hosting Configuration
+
+Akka.Hosting can turn on Serialization V2 and configure Artery remoting without HOCON.
+
+`WithSerializationV2()` sets `akka.actor.serialization-v2 = on`, so the built-in V2 serializers take over from the legacy ones they replace. The rollout rules in [Built-in Serializers](#built-in-serializers) apply.
+
+`WithArteryRemoting` makes Artery the remoting transport. It takes either a delegate that configures `ArteryRemoteOptions` or an `ArteryRemoteOptions` instance, so you can bind the options from `Microsoft.Extensions.Configuration`:
+
+```csharp
+var artery = configuration.GetSection("Akka:Artery").Get<ArteryRemoteOptions>()
+    ?? new ArteryRemoteOptions();
+
+builder
+    .WithSerializationV2()
+    .WithArteryRemoting(artery);
+```
+
+```json
+{
+  "Akka": {
+    "Artery": {
+      "HostName": "node1.internal",
+      "Port": 25520,
+      "BindHostName": "0.0.0.0",
+      "MaximumFrameSize": 1048576,
+      "TlsOptions": {
+        "Mode": "Mutual",
+        "Certificate": { "Folder": "/etc/akka/certs" },
+        "PinnedThumbprints": [ "<peer certificate thumbprint>" ]
+      }
+    }
+  }
+}
+```
+
+`HostName` and `Port` are the address peers use to reach the node. `BindHostName` and `BindPort` set the local listener when it differs, for example a wildcard address behind NAT or in a container. The options also cover frame sizes, large-message destinations, the outbound queue size, and the handshake timeout. Properties you leave unset keep their HOCON values.
+
+`TlsOptions` describes an Artery TLS profile with plain values: the mode, a certificate folder or store common name, and optional pinned thumbprints. Certificates from a folder or store are renewed without a restart. For custom trust callbacks, set `Tls` in code instead; it takes precedence over `TlsOptions`.
+
+An actor system runs one remoting transport, so calling both `WithRemoting` and `WithArteryRemoting` on the same builder throws when the actor system starts. See [Migrating From DotNetty to Artery](xref:dotnetty-to-artery#configure-akkahosting) and [Artery TLS configuration](xref:akka-io-tls#use-tls-with-artery-remoting).

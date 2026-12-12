@@ -104,6 +104,7 @@ namespace Akka.Hosting
 
         private readonly List<ActorStarter> _actorStarters = new();
         private readonly List<StartupTask> _startupTasks = new();
+        private HashSet<string>? _remotingConfigurationMethods;
         private bool _complete;
 
         public AkkaConfigurationBuilder(IServiceCollection serviceCollection, string actorSystemName)
@@ -146,6 +147,12 @@ namespace Akka.Hosting
             if (_complete) return this;
             ActorRefProvider = provider;
             return this;
+        }
+
+        internal void RegisterRemotingConfiguration(string methodName)
+        {
+            if (_complete) return;
+            (_remotingConfigurationMethods ??= new(StringComparer.Ordinal)).Add(methodName);
         }
 
         internal AkkaConfigurationBuilder AddHoconConfiguration(HoconConfigurator configurator, Config newHocon)
@@ -431,6 +438,9 @@ namespace Akka.Hosting
             return sp =>
             {
                 var config = sp.GetRequiredService<AkkaConfigurationBuilder>();
+                if (config._remotingConfigurationMethods is { Count: > 1 } methods)
+                    throw new InvalidOperationException(
+                        $"An actor system supports one remoting transport. Keep only one of {string.Join(" and ", methods.Order(StringComparer.Ordinal))}.");
 
                 /*
                  * Build setups

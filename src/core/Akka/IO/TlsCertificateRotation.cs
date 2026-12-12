@@ -7,6 +7,7 @@
 #nullable enable
 
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Akka.Configuration;
 using Akka.Event;
@@ -14,9 +15,8 @@ using Akka.Event;
 namespace Akka.IO
 {
     /// <summary>
-    /// INTERNAL API. What a remoting transport (DotNetty or Artery) does around its <see cref="TlsCertificateSource"/>:
-    /// the startup check, the once-a-minute poll, and the error it logs when a connection has no certificate to
-    /// present. Each transport owns one instance, so one transport's limiter never hides another transport's errors.
+    /// INTERNAL API. Shared startup checks, once-a-minute polling, and rate-limited connection errors for
+    /// <see cref="TlsCertificateSource"/>.
     /// </summary>
     internal sealed class TlsCertificateRotation
     {
@@ -32,17 +32,19 @@ namespace Akka.IO
         private readonly TlsLogLimiter _connectionErrors = new TlsLogLimiter(TimeSpan.FromMinutes(1));
 
         /// <summary>
-        /// The startup check: waits for the source's first look-up, until 30 seconds after it started, without
-        /// blocking a thread. Whatever the source throws (it may be a callback that throws anything) stops the node.
+        /// Waits for a usable certificate during startup, until 30 seconds after the look-up started or until cancelled.
         /// </summary>
         internal static async Task CheckAtStartupAsync(TlsCertificateSource source, TlsCertificateRole role,
-            ILoggingAdapter log)
+            ILoggingAdapter log, CancellationToken cancellationToken = default)
         {
             try
             {
-                await source.GetCertificateAsync(role, log).ConfigureAwait(false);
+                await source.GetCertificateAsync(role, log, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (!(ex is ConfigurationException) && !TlsCertificateSource.IsFatal(ex))
+            catch (Exception ex) when (
+                ex is not ConfigurationException
+                && !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested)
+                && !TlsCertificateSource.IsFatal(ex))
             {
                 throw new ConfigurationException(ex.Message, ex);
             }

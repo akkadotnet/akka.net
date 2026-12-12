@@ -16,6 +16,7 @@ using Akka.Cluster.Metrics.Helpers;
 using Akka.Serialization.V2;
 using Akka.Util;
 using MessagePack;
+using SerializerFoundation;
 using EWMA = Akka.Cluster.Metrics.Serialization.NodeMetrics.Types.EWMA;
 using Metric = Akka.Cluster.Metrics.Serialization.NodeMetrics.Types.Metric;
 
@@ -59,7 +60,7 @@ namespace Akka.Cluster.Metrics.Serialization
         private static readonly AddressFormatter AddressFormat = new();
 
         /// <inheritdoc />
-        public void Write(ref MessagePackWriter writer, MetricsGossip value)
+        public void Write(ref BufferWriterWriteBuffer writer, MetricsGossip value)
         {
             var nodes = value.Nodes.ToArray();
             Array.Sort(nodes, (x, y) => CompareAddresses(x.Address, y.Address));
@@ -73,12 +74,12 @@ namespace Akka.Cluster.Metrics.Serialization
 
             var names = nameSet.ToArray();
             writer.WriteMapHeader(2);
-            writer.Write(1);
+            writer.WriteInt32(1);
             writer.WriteArrayHeader(names.Length);
             foreach (var name in names)
-                writer.Write(name);
+                writer.WriteString(name);
 
-            writer.Write(2);
+            writer.WriteInt32(2);
             writer.WriteArrayHeader(nodes.Length);
             foreach (var node in nodes)
                 WriteNode(ref writer, node, names);
@@ -100,7 +101,7 @@ namespace Akka.Cluster.Metrics.Serialization
         /// <inheritdoc />
         public int SizeOf(MetricsGossip value) => SerializerV2.UnknownSize;
 
-        private static void WriteNode(ref MessagePackWriter writer, NodeMetrics node, string[] names)
+        private static void WriteNode(ref BufferWriterWriteBuffer writer, NodeMetrics node, string[] names)
         {
             var metrics = node.Metrics.ToArray();
             Array.Sort(metrics, (x, y) => string.CompareOrdinal(x.Name, y.Name));
@@ -108,57 +109,57 @@ namespace Akka.Cluster.Metrics.Serialization
             var alpha = metrics.FirstOrDefault(m => m.Average.HasValue)?.Average.Value.Alpha;
 
             writer.WriteMapHeader(alpha.HasValue ? 4 : 3);
-            writer.Write(1);
+            writer.WriteInt32(1);
             AddressFormat.Write(ref writer, node.Address);
-            writer.Write(2);
-            writer.Write(node.Timestamp);
+            writer.WriteInt32(2);
+            writer.WriteInt64(node.Timestamp);
             if (alpha.HasValue)
             {
-                writer.Write(3);
-                writer.Write(alpha.Value);
+                writer.WriteInt32(3);
+                writer.WriteDouble(alpha.Value);
             }
 
-            writer.Write(4);
+            writer.WriteInt32(4);
             writer.WriteArrayHeader(metrics.Length);
             foreach (var metric in metrics)
             {
                 var overrides = metric.Average.HasValue && !SameBits(metric.Average.Value.Alpha, alpha!.Value);
                 writer.WriteMapHeader(2 + (metric.Average.HasValue ? 1 : 0) + (overrides ? 1 : 0));
-                writer.Write(1);
-                writer.Write(Array.BinarySearch(names, metric.Name, StringComparer.Ordinal));
-                writer.Write(2);
+                writer.WriteInt32(1);
+                writer.WriteInt32(Array.BinarySearch(names, metric.Name, StringComparer.Ordinal));
+                writer.WriteInt32(2);
                 WriteNumber(ref writer, metric.Value);
                 if (metric.Average.HasValue)
                 {
-                    writer.Write(3);
-                    writer.Write(metric.Average.Value.Value);
+                    writer.WriteInt32(3);
+                    writer.WriteDouble(metric.Average.Value.Value);
                 }
 
                 if (overrides)
                 {
-                    writer.Write(4);
-                    writer.Write(metric.Average.Value.Alpha);
+                    writer.WriteInt32(4);
+                    writer.WriteDouble(metric.Average.Value.Alpha);
                 }
             }
         }
 
         private static bool SameBits(double x, double y) => BitConverter.DoubleToInt64Bits(x) == BitConverter.DoubleToInt64Bits(y);
 
-        private static void WriteNumber(ref MessagePackWriter writer, AnyNumber number)
+        private static void WriteNumber(ref BufferWriterWriteBuffer writer, AnyNumber number)
         {
             switch (number.Type)
             {
                 case AnyNumber.NumberType.Int:
-                    writer.Write((int)number.LongValue);
+                    writer.WriteInt32((int)number.LongValue);
                     break;
                 case AnyNumber.NumberType.Long:
-                    writer.WriteInt64(number.LongValue);
+                    writer.WriteForcedInt64(number.LongValue);
                     break;
                 case AnyNumber.NumberType.Float:
-                    writer.Write((float)number.DoubleValue);
+                    writer.WriteSingle((float)number.DoubleValue);
                     break;
                 default:
-                    writer.Write(number.DoubleValue);
+                    writer.WriteDouble(number.DoubleValue);
                     break;
             }
         }
@@ -317,17 +318,22 @@ namespace Akka.Cluster.Metrics.Serialization
 
         private static AnyNumber ReadNumber(ref MessagePackReader reader)
         {
-            switch (reader.NextCode)
+            if (!reader.TryPeek(out var code))
+                throw new MessagePackSerializationException("Missing metric value.");
+
+            switch (code)
             {
                 case MessagePackCode.Int64:
                     return new AnyNumber(reader.ReadInt64());
+                case MessagePackCode.UInt64:
+                    return new AnyNumber(checked((int)reader.ReadUInt64()));
                 case MessagePackCode.Float32:
                     return new AnyNumber(reader.ReadSingle());
                 case MessagePackCode.Float64:
                     return new AnyNumber(reader.ReadDouble());
                 default:
                     if (reader.NextMessagePackType == MessagePackType.Integer)
-                        return new AnyNumber(reader.ReadInt32());
+                        return new AnyNumber(checked((int)reader.ReadInt64()));
 
                     throw new SerializationException("A metric value is not a number.");
             }

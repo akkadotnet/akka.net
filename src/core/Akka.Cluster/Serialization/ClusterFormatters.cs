@@ -9,6 +9,7 @@ using Akka.Serialization;
 using Akka.Serialization.V2;
 using Akka.Util;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.Cluster.Serialization;
 
@@ -18,7 +19,7 @@ namespace Akka.Cluster.Serialization;
 /// </summary>
 internal sealed class AppVersionFormatter : IAkkaMessagePackFormatter<AppVersion>
 {
-    public void Write(ref MessagePackWriter writer, AppVersion value) => writer.Write(value.Version);
+    public void Write(ref BufferWriterWriteBuffer writer, AppVersion value) => writer.WriteString(value.Version);
 
     public AppVersion Read(ref MessagePackReader reader) => Parse(reader.ReadString());
 
@@ -49,7 +50,7 @@ internal sealed class AppVersionFormatter : IAkkaMessagePackFormatter<AppVersion
 /// </summary>
 internal sealed class VectorClockFormatter : IAkkaMessagePackFormatter<VectorClock>
 {
-    public void Write(ref MessagePackWriter writer, VectorClock value) => WriteVersions(ref writer, value.Versions);
+    public void Write(ref BufferWriterWriteBuffer writer, VectorClock value) => WriteVersions(ref writer, value.Versions);
 
     public VectorClock Read(ref MessagePackReader reader) => ReadClock(ref reader);
 
@@ -62,7 +63,7 @@ internal sealed class VectorClockFormatter : IAkkaMessagePackFormatter<VectorClo
         return size;
     }
 
-    internal static void WriteVersions(ref MessagePackWriter writer, ImmutableSortedDictionary<VectorClock.Node, long> versions)
+    internal static void WriteVersions(ref BufferWriterWriteBuffer writer, ImmutableSortedDictionary<VectorClock.Node, long> versions)
     {
         // The dictionary orders nodes with the current culture's string comparison. Write an ordinal order so the
         // bytes do not depend on the process culture.
@@ -74,8 +75,8 @@ internal sealed class VectorClockFormatter : IAkkaMessagePackFormatter<VectorClo
         writer.WriteMapHeader(entries.Length);
         foreach (var entry in entries)
         {
-            writer.Write(entry.Key);
-            writer.Write(entry.Value);
+            writer.WriteString(entry.Key);
+            writer.WriteInt64(entry.Value);
         }
     }
 
@@ -102,7 +103,7 @@ internal sealed class ClusterAddressFormatter : IAkkaMessagePackFormatter<Addres
 {
     private static readonly AddressFormatter Inner = new();
 
-    public void Write(ref MessagePackWriter writer, Address value) => Inner.Write(ref writer, value);
+    public void Write(ref BufferWriterWriteBuffer writer, Address value) => Inner.Write(ref writer, value);
 
     public Address Read(ref MessagePackReader reader)
     {
@@ -121,13 +122,13 @@ internal sealed class UniqueAddressFormatter : IAkkaMessagePackFormatter<UniqueA
 {
     private static readonly ClusterAddressFormatter Addresses = new();
 
-    public void Write(ref MessagePackWriter writer, UniqueAddress value)
+    public void Write(ref BufferWriterWriteBuffer writer, UniqueAddress value)
     {
         writer.WriteMapHeader(2);
-        writer.Write(1);
+        writer.WriteInt32(1);
         Addresses.Write(ref writer, value.Address);
-        writer.Write(2);
-        writer.Write(value.Uid);
+        writer.WriteInt32(2);
+        writer.WriteInt64(value.Uid);
     }
 
     public UniqueAddress Read(ref MessagePackReader reader)
@@ -167,7 +168,7 @@ internal readonly record struct SortedRoles(ImmutableHashSet<string> Roles);
 /// </summary>
 internal sealed class SortedRolesFormatter : IAkkaMessagePackFormatter<SortedRoles>
 {
-    public void Write(ref MessagePackWriter writer, SortedRoles value)
+    public void Write(ref BufferWriterWriteBuffer writer, SortedRoles value)
     {
         var roles = new string[value.Roles.Count];
         var index = 0;
@@ -176,7 +177,7 @@ internal sealed class SortedRolesFormatter : IAkkaMessagePackFormatter<SortedRol
         Array.Sort(roles, StringComparer.Ordinal);
         writer.WriteArrayHeader(roles.Length);
         foreach (var role in roles)
-            writer.Write(role);
+            writer.WriteString(role);
     }
 
     public SortedRoles Read(ref MessagePackReader reader)
@@ -207,11 +208,13 @@ internal sealed class ClusterRouterPoolFormatter : IAkkaMessagePackFormatter<Clu
 
     public ClusterRouterPoolFormatter(ExtendedActorSystem system) => _legacy = new ClusterMessageSerializer(system);
 
-    public void Write(ref MessagePackWriter writer, ClusterRouterPool value) => writer.Write(_legacy.ToBinary(value));
+    public void Write(ref BufferWriterWriteBuffer writer, ClusterRouterPool value) => writer.WriteBinary(_legacy.ToBinary(value));
 
     public ClusterRouterPool Read(ref MessagePackReader reader)
     {
-        var bytes = System.Buffers.BuffersExtensions.ToArray(reader.ReadBytes() ?? throw new System.Runtime.Serialization.SerializationException("Missing router pool bytes."));
+        if (reader.TryReadNil())
+            throw new System.Runtime.Serialization.SerializationException("Missing router pool bytes.");
+        var bytes = reader.ReadBinary();
         try
         {
             return (ClusterRouterPool)_legacy.FromBinary(bytes, ClusterMessageSerializer.ClusterRouterPoolManifest);

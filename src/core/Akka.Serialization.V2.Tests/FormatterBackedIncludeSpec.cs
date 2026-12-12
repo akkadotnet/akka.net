@@ -17,6 +17,7 @@ using Akka.Serialization.V2.Tests.Harness;
 using FluentAssertions;
 using Microsoft.CodeAnalysis;
 using MessagePack;
+using SerializerFoundation;
 using Xunit;
 
 namespace Akka.Serialization.V2.Tests;
@@ -36,6 +37,7 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
         using Akka.Actor;
         using Akka.Serialization.V2;
         using MessagePack;
+        using SerializerFoundation;
 
         namespace FormatterBackedSample;
 
@@ -47,11 +49,11 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
 
         public sealed class MoneyFormatter : IAkkaMessagePackFormatter<Money>
         {
-            public void Write(ref MessagePackWriter writer, Money value)
+            public void Write(ref BufferWriterWriteBuffer writer, Money value)
             {
                 writer.WriteArrayHeader(2);
-                writer.Write(value.Currency);
-                writer.Write(value.Cents);
+                writer.WriteString(value.Currency);
+                writer.WriteInt64(value.Cents);
             }
 
             public Money Read(ref MessagePackReader reader)
@@ -132,6 +134,7 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
             using Akka.Actor;
             using Akka.Serialization.V2;
             using MessagePack;
+            using SerializerFoundation;
 
             namespace TargetKindSample;
 
@@ -141,7 +144,7 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
 
             public sealed class TargetFormatter : IAkkaMessagePackFormatter<Target>
             {
-                public void Write(ref MessagePackWriter writer, Target value) => writer.Write(1);
+                public void Write(ref BufferWriterWriteBuffer writer, Target value) => writer.WriteInt32(1);
 
                 public Target Read(ref MessagePackReader reader)
                 {
@@ -242,7 +245,7 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
     {
         var money = new RuntimeMoney("EUR", 1250);
         var expected = new ArrayBufferWriter<byte>();
-        var expectedWriter = new MessagePackWriter(expected);
+        var expectedWriter = new BufferWriterWriteBuffer(expected);
         new RuntimeMoneyFormatter().Write(ref expectedWriter, money);
         expectedWriter.Flush();
 
@@ -282,8 +285,8 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
 
         var bytes = _serializer.ToBinary(stamp);
 
-        // The serializer also holds a real fieldless message, so the fast path is live next to the
-        // formatter-backed type that writes the same byte.
+        // Both a fieldless message and the formatter-backed type write an empty map.
+        // Their manifests distinguish them when reading.
         _serializer.FromBinary(new byte[] { 0x80 }, "runtime-heartbeat").Should().Be(new RuntimeHeartbeat());
         bytes.Should().Equal(new byte[] { 0x80 });
         _serializer.Deserialize(new ReadOnlySequence<byte>(bytes), "runtime-stamp").Should().Be(new RuntimeStamp("from-formatter"));
@@ -310,11 +313,11 @@ public sealed record RuntimeMoney(string Currency, long Cents);
 
 public sealed class RuntimeMoneyFormatter : IAkkaMessagePackFormatter<RuntimeMoney>
 {
-    public void Write(ref MessagePackWriter writer, RuntimeMoney value)
+    public void Write(ref BufferWriterWriteBuffer writer, RuntimeMoney value)
     {
         writer.WriteArrayHeader(2);
-        writer.Write(value.Currency);
-        writer.Write(value.Cents);
+        writer.WriteString(value.Currency);
+        writer.WriteInt64(value.Cents);
     }
 
     public RuntimeMoney Read(ref MessagePackReader reader)
@@ -341,7 +344,7 @@ public sealed record RuntimeStamp(string Name)
 
 public sealed class RuntimeStampFormatter : IAkkaMessagePackFormatter<RuntimeStamp>
 {
-    public void Write(ref MessagePackWriter writer, RuntimeStamp value) => writer.WriteMapHeader(0);
+    public void Write(ref BufferWriterWriteBuffer writer, RuntimeStamp value) => writer.WriteMapHeader(0);
 
     public RuntimeStamp Read(ref MessagePackReader reader)
     {

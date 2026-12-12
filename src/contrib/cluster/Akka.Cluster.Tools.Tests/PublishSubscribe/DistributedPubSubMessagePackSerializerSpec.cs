@@ -5,6 +5,7 @@
 //-----------------------------------------------------------------------
 
 #nullable enable
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -79,17 +80,24 @@ public sealed class DistributedPubSubMessagePackSerializerSpec : V2PortSpec
             restoredStatus.Versions.Should().BeEquivalentTo(orderedVersions);
             restoredStatus.IsReplyToStatus.Should().BeTrue();
 
-            var reader = new MessagePackReader(statusBytes);
-            Assert.Equal(2, reader.ReadMapHeader());
-            Assert.Equal(1, reader.ReadInt32());
-            var scope = ScopedAddress.ReadMapHeader(ref reader, out var count);
-            Assert.Equal(orderedVersions.Count, count);
-            var firstOwner = orderedVersions.First().Key;
-            Assert.Equal(new ScopedAddress(firstOwner.Protocol, firstOwner.System), scope);
-            foreach (var (owner, version) in orderedVersions)
+            var reader = new MessagePackReader((ReadOnlyMemory<byte>)statusBytes);
+            try
             {
-                Assert.Equal(owner, scope.ReadAddress(ref reader));
-                Assert.Equal(version, reader.ReadInt64());
+                Assert.Equal(2, reader.ReadMapHeader());
+                Assert.Equal(1, reader.ReadInt32());
+                var scope = ScopedAddress.ReadMapHeader(ref reader, out var count);
+                Assert.Equal(orderedVersions.Count, count);
+                var firstOwner = orderedVersions.First().Key;
+                Assert.Equal(new ScopedAddress(firstOwner.Protocol, firstOwner.System), scope);
+                foreach (var (owner, version) in orderedVersions)
+                {
+                    Assert.Equal(owner, scope.ReadAddress(ref reader));
+                    Assert.Equal(version, reader.ReadInt64());
+                }
+            }
+            finally
+            {
+                reader.Dispose();
             }
         }
 
