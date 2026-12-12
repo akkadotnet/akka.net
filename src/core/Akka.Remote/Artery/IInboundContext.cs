@@ -104,6 +104,8 @@ namespace Akka.Remote.Artery
         /// </summary>
         bool IsQuarantined(long originUid);
 
+        bool IsHarmlesslyQuarantined(long originUid);
+
         /// <summary>
         /// Claims the right to send one heartbeat-triggered <see cref="ArteryQuarantined"/> notice
         /// to the quarantined <paramref name="originUid"/>. Returns <see langword="true"/> at most
@@ -163,6 +165,9 @@ namespace Akka.Remote.Artery
 
         /// <inheritdoc/>
         public bool IsQuarantined(long originUid) => _registry.TryGetByUid(originUid)?.IsQuarantined(originUid) ?? false;
+
+        public bool IsHarmlesslyQuarantined(long originUid) =>
+            _registry.TryGetByUid(originUid)?.CurrentState.HarmlessQuarantinedUids.Contains(originUid) ?? false;
 
         /// <inheritdoc/>
         public bool TryClaimHeartbeatQuarantineNotice(long originUid) =>

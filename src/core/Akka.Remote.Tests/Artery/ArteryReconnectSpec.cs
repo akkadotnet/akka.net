@@ -135,7 +135,9 @@ namespace Akka.Remote.Tests.Artery
         {
             const string peerSystemName = "ArteryReconnect93Peer";
 
-            var systemA = ActorSystem.Create("ArteryReconnect93A", ArteryConfig());
+            // Give the replacement handshake time to supersede the old UID before the notice takes effect.
+            var systemA = ActorSystem.Create("ArteryReconnect93A", ConfigurationFactory
+                .ParseString("akka.remote.artery.advanced.flush-wait-on-shutdown = 2m").WithFallback(ArteryConfig()));
             ActorSystem? systemB = ActorSystem.Create(peerSystemName, ArteryConfig());
             ActorSystem? systemB2 = null;
             try

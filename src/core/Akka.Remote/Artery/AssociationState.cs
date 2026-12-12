@@ -95,6 +95,8 @@ namespace Akka.Remote.Artery
         /// </summary>
         public ImmutableHashSet<long> QuarantinedUids { get; init; }
 
+        public ImmutableHashSet<long> HarmlessQuarantinedUids { get; private init; } = ImmutableHashSet<long>.Empty;
+
         /// <summary>
         /// Whether <paramref name="uid"/> has been quarantined.
         /// </summary>
@@ -155,24 +157,25 @@ namespace Akka.Remote.Artery
         /// Computes the state that results from quarantining <paramref name="uid"/>. Acts ONLY
         /// if <paramref name="uid"/> equals the current <see cref="UniqueRemoteAddress"/>'s uid —
         /// a stale-uid request (from a superseded incarnation) is ignored. The caller
-        /// (<see cref="Association.Quarantine"/>) reports whether the uid was current via the
-        /// returned <c>Acted</c> flag; <c>NewState</c> is reference-equal to <c>this</c> when
-        /// nothing changed (already quarantined, or stale uid).
+        /// (<see cref="Association.Quarantine"/>) uses <c>Acted</c> to decide whether to log or
+        /// notify. Repeat requests retain the first quarantine's kind and only a repeat of a
+        /// failure quarantine may notify again.
         /// </summary>
-        public (AssociationState NewState, bool Acted) Quarantine(long uid)
+        public (AssociationState NewState, bool Acted) Quarantine(long uid, bool harmless = false)
         {
             if (UniqueRemoteAddress is not { } current || current.Uid != uid)
                 return (this, false);
 
             if (QuarantinedUids.Contains(uid))
-                return (this, true);
+                return (this, !harmless && !HarmlessQuarantinedUids.Contains(uid));
 
             // OutboundHandshakeCompleted is cleared with the incarnation it describes: this uid is
             // cut off, so no later stream may trust "the peer knows us" on its behalf.
             return (this with
             {
                 OutboundHandshakeCompleted = false,
-                QuarantinedUids = QuarantinedUids.Add(uid)
+                QuarantinedUids = QuarantinedUids.Add(uid),
+                HarmlessQuarantinedUids = harmless ? HarmlessQuarantinedUids.Add(uid) : HarmlessQuarantinedUids
             }, true);
         }
     }

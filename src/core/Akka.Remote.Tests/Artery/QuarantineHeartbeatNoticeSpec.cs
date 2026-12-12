@@ -25,13 +25,13 @@ namespace Akka.Remote.Tests.Artery
         private static readonly UniqueAddress Local = new(new Address("akka", "sys", "host-a", 2551), 1L);
         private const long RemoteUid = 42L;
 
-        private static (AssociationRegistryInboundContext Context, Association Association) QuarantinedPeer()
+        private static (AssociationRegistryInboundContext Context, Association Association) QuarantinedPeer(bool harmless = false)
         {
             var registry = new AssociationRegistry();
             var context = new AssociationRegistryInboundContext(registry, Local, static (_, _) => { });
             context.CompleteHandshake(new UniqueAddress(Remote, RemoteUid));
             var association = registry.AssociationFor(Remote);
-            association.Quarantine(RemoteUid).Should().BeTrue();
+            association.Quarantine(RemoteUid, harmless).Should().BeTrue();
             return (context, association);
         }
 
@@ -91,6 +91,16 @@ namespace Akka.Remote.Tests.Artery
             var (context, _) = QuarantinedPeer();
 
             InboundQuarantineCheckStage.ShouldNotifyOrigin(new ArteryHeartbeat(), context, RemoteUid + 1).Should().BeFalse();
+        }
+
+        [Fact(DisplayName = "A harmlessly quarantined UID receives no quarantine notices for later traffic")]
+        public void Should_SuppressQuarantineNotices_When_QuarantineIsHarmless()
+        {
+            var (context, _) = QuarantinedPeer(harmless: true);
+
+            context.IsQuarantined(RemoteUid).Should().BeTrue();
+            InboundQuarantineCheckStage.ShouldNotifyOrigin(new ArteryHeartbeat(), context, RemoteUid).Should().BeFalse();
+            InboundQuarantineCheckStage.ShouldNotifyOrigin("hello", context, RemoteUid).Should().BeFalse();
         }
     }
 }
