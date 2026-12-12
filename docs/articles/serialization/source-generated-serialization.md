@@ -44,6 +44,8 @@ third-party type you cannot annotate, and you don't want to write a
 The payloads are genuinely open-ended, with no closed set of shapes. Or you are prototyping and do
 not want to declare a schema up front.
 
+For event-sourced actors, see [Using a generated serializer for new events](xref:custom-serialization#use-a-generated-serializer-for-new-events).
+
 For F# protocols, see [Serializing F# Types](fsharp.md) for C# bridge setup and supported shapes.
 
 ## Getting Started
