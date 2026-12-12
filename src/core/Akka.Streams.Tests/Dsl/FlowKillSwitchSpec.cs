@@ -5,9 +5,11 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
 
 using System;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Streams.Dsl;
@@ -129,6 +131,41 @@ namespace Akka.Streams.Tests.Dsl
         #endregion
 
         #region shared kill switch
+
+        [Fact(DisplayName = "Completed streams should be collectable while their shared kill switch is alive")]
+        public async Task Should_CollectCompletedStreams_When_SharedKillSwitchIsStillAlive()
+        {
+            var killSwitch = KillSwitches.Shared("switch");
+            try
+            {
+                var payloadRefs = new WeakReference[10];
+                for (var i = 0; i < payloadRefs.Length; i++)
+                    await RunStreamWithCapturedPayload(killSwitch, out payloadRefs[i]).WaitAsync(TimeSpan.FromSeconds(3));
+
+                await AwaitAssertAsync(() =>
+                {
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect();
+                    payloadRefs.Count(reference => reference.IsAlive).Should().Be(0);
+                }, TimeSpan.FromSeconds(3));
+            }
+            finally
+            {
+                GC.KeepAlive(killSwitch);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private Task<Done> RunStreamWithCapturedPayload(SharedKillSwitch killSwitch, out WeakReference payloadRef)
+        {
+            var payload = new[] { 1 };
+            payloadRef = new WeakReference(payload);
+            return Source.Single(1)
+                .Select(value => value + payload[0])
+                .Via(killSwitch.Flow<int>())
+                .RunWith(Sink.Ignore<int>(), Materializer);
+        }
 
         [Fact]
         public async Task A_SharedKillSwitch_must_stop_a_stream_if_requested()

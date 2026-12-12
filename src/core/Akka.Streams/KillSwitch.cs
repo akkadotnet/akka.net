@@ -147,12 +147,14 @@ namespace Akka.Streams
             protected override GraphStageLogic CreateLogic(Attributes inheritedAttributes) => new Logic(this);
         }
 
+#nullable enable
         /// <summary>
         /// Stage logic that completes or fails its stage when a termination signal completes.
         /// </summary>
         internal abstract class KillableGraphStageLogic : InAndOutGraphStageLogic
         {
             private readonly Task _terminationSignal;
+            private CancellationTokenSource? _continuationCancellation;
 
             /// <summary>
             /// Initializes the logic with the task whose completion controls the stage and the stage shape.
@@ -172,18 +174,31 @@ namespace Akka.Streams
                 if (_terminationSignal.IsCompleted)
                     OnSwitch(_terminationSignal);
                 else
-                    // callback.invoke is a simple actor send, so it is fine to run on the invoking thread
-                    _terminationSignal.ContinueWith(t => GetAsyncCallback<Task>(OnSwitch)(t));
+                {
+                    var onSwitch = GetAsyncCallback<Task>(OnSwitch);
+                    _continuationCancellation = new CancellationTokenSource();
+                    _terminationSignal.ContinueWith(onSwitch, _continuationCancellation.Token,
+                        TaskContinuationOptions.None, TaskScheduler.Default);
+                }
+            }
+
+            public override void PostStop()
+            {
+                using var cancellation = _continuationCancellation;
+                _continuationCancellation = null;
+                // Cancelling removes the pending continuation from the termination task.
+                cancellation?.Cancel();
             }
 
             private void OnSwitch(Task t)
             {
-                if (_terminationSignal.IsFaulted)
-                    FailStage(t.Exception);
+                if (t.Exception is { } cause)
+                    FailStage(cause);
                 else
                     CompleteStage();
             }
         }
+#nullable restore
 
         private sealed class UniqueKillSwitchStage<T> : GraphStageWithMaterializedValue<FlowShape<T, T>, UniqueKillSwitch>
         {
