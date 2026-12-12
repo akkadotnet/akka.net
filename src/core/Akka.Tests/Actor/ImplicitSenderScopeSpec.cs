@@ -76,9 +76,10 @@ public sealed class ImplicitSenderScopeSpec
         Assert.NotNull(captured);
         scope.Detach();
         Assert.Null(ImplicitSenderScope.Current);
-        ExecutionContext.Run(captured, _ => Assert.Same(ActorRefs.Nobody, ImplicitSenderScope.Current), null);
+        // .NET Framework runs a captured context only once, so run copies of it.
+        ExecutionContext.Run(captured.CreateCopy(), _ => Assert.Same(ActorRefs.Nobody, ImplicitSenderScope.Current), null);
         scope.Dispose();
-        ExecutionContext.Run(captured, _ => Assert.Null(ImplicitSenderScope.Current), null);
+        ExecutionContext.Run(captured.CreateCopy(), _ => Assert.Null(ImplicitSenderScope.Current), null);
     }
 
     [Fact(DisplayName = "Should_revoke_sender_in_an_already_suspended_child_task")]
