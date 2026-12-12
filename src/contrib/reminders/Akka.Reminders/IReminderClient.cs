@@ -14,6 +14,7 @@ public interface IReminderClient
     /// Schedule a one-off reminder.
     /// If a reminder with the same key already exists, it will be overwritten.
     /// </summary>
+    /// <exception cref="ArgumentException">The region name, entity ID, or reminder key exceeds the configured storage limits.</exception>
     Task<ReminderProtocol.ReminderScheduled> ScheduleSingleReminderAsync(
         ReminderKey key,
         DateTimeOffset when,
@@ -25,6 +26,7 @@ public interface IReminderClient
     /// Schedule a recurring reminder that fires at regular intervals.
     /// If a reminder with the same key already exists, it will be overwritten.
     /// </summary>
+    /// <exception cref="ArgumentException">The region name, entity ID, or reminder key exceeds the configured storage limits.</exception>
     Task<ReminderProtocol.ReminderScheduled> ScheduleRecurringReminderAsync(
         ReminderKey key,
         DateTimeOffset firstOccurrence,

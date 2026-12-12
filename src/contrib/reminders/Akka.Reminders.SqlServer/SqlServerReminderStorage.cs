@@ -12,7 +12,7 @@ namespace Akka.Reminders.SqlServer;
 /// <summary>
 /// SQL Server implementation of <see cref="IReminderStorage"/>.
 /// </summary>
-public sealed class SqlServerReminderStorage : IConditionalReminderMutationStorage, IReminderRetryPolicyStorage
+public sealed class SqlServerReminderStorage : IConditionalReminderMutationStorage, IReminderRetryPolicyStorage, IReminderKeyLimitStorage
 {
     private readonly SqlServerReminderStorageSettings _settings;
     private readonly ISqlDialect _dialect;
@@ -30,6 +30,10 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
 
     private const int MaxUpsertedRemindersPerStatement = 120;
     private const int MaxRemindersPerStatusUpdate = 300;
+    private const int MaxKeyColumnLength = 255;
+    private const int MaxClusteredKeyBytes = 900;
+    private const int DueTimeBytes = 8; // DATETIME2 defaults to precision 7.
+    private const int MaxCombinedKeyLength = (MaxClusteredKeyBytes - DueTimeBytes) / sizeof(char);
 
     public SqlServerReminderStorage(SqlServerReminderStorageSettings settings, ActorSystem system)
     {
@@ -41,10 +45,36 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         _dialect = SqlServerDialect.Instance;
     }
 
+    string? IReminderKeyLimitStorage.ValidateKey(ReminderEntity entity, ReminderKey key) => ValidateKey(entity, key);
+
+    private static string? ValidateKey(ReminderEntity entity, ReminderKey key)
+    {
+        var regionLength = entity.ShardRegionName?.Length ?? 0;
+        var entityIdLength = entity.EntityId?.Length ?? 0;
+        var keyLength = key.Name?.Length ?? 0;
+        if (regionLength > MaxKeyColumnLength || entityIdLength > MaxKeyColumnLength || keyLength > MaxKeyColumnLength)
+            return $"SQL Server storage limits the shard region name, entity ID, and reminder key to {MaxKeyColumnLength} UTF-16 code units each. " +
+                   $"Measured lengths were {DescribeLength("shard region name", regionLength)}, " +
+                   $"{DescribeLength("entity ID", entityIdLength)}, and {DescribeLength("reminder key", keyLength)}.";
+
+        var combinedLength = regionLength + entityIdLength + keyLength;
+        if (combinedLength > MaxCombinedKeyLength)
+            return $"SQL Server storage limits the shard region name, entity ID, and reminder key to {MaxCombinedKeyLength} UTF-16 code units combined. " +
+                   $"Shard region name ({regionLength}) + entity ID ({entityIdLength}) + reminder key ({keyLength}) = {combinedLength} UTF-16 code units.";
+
+        return null;
+
+        static string DescribeLength(string field, int length)
+            => length > MaxKeyColumnLength ? $"{field} ({length}, over the limit)" : $"{field} ({length})";
+    }
+
     public async Task<ReminderProtocol.ReminderScheduled> ScheduleReminderAsync(
         ScheduledReminder reminder,
         CancellationToken cancellationToken = default)
     {
+        if (ValidateKey(reminder.Entity, reminder.Key) is { } validationError)
+            return new ReminderProtocol.ReminderScheduled(reminder.ToScheduleReminder(), ReminderScheduleResponseCode.InvalidKey, validationError);
+
         await EnsureInitializedAsync(cancellationToken);
         if (!_hasRetryPolicyColumn && reminder.RetryPolicy != ReminderRetryPolicy.UseConfiguredAttemptLimit)
             return new ReminderProtocol.ReminderScheduled(reminder.ToScheduleReminder(),

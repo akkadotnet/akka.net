@@ -22,6 +22,7 @@ public interface IReminderRetryPolicyClient : IReminderClient
     /// <param name="retryPolicy">Whether delivery attempts can be exhausted.</param>
     /// <param name="maxDeliveryWindow">Delivery window, or null to inherit the scheduler default.</param>
     /// <param name="ct">Cancellation token for the scheduling request.</param>
+    /// <exception cref="ArgumentException">The region name, entity ID, or reminder key exceeds the configured storage limits.</exception>
     Task<ReminderProtocol.ReminderScheduled> ScheduleSingleReminderAsync(
         ReminderKey key, DateTimeOffset when, object message, ReminderRetryPolicy retryPolicy,
         TimeSpan? maxDeliveryWindow = null, CancellationToken ct = default);
@@ -39,6 +40,7 @@ public static class ReminderRetryPolicyClientExtensions
     /// <param name="maxDeliveryWindow">Delivery window, or null to inherit the scheduler default.</param>
     /// <param name="ct">Cancellation token for the scheduling request.</param>
     /// <exception cref="NotSupportedException">The client does not support the requested policy.</exception>
+    /// <exception cref="ArgumentException">The region name, entity ID, or reminder key exceeds the configured storage limits.</exception>
     public static Task<ReminderProtocol.ReminderScheduled> ScheduleSingleReminderAsync(
         this IReminderClient client, ReminderKey key, DateTimeOffset when, object message,
         ReminderRetryPolicy retryPolicy, TimeSpan? maxDeliveryWindow = null, CancellationToken ct = default)

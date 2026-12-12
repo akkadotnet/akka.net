@@ -58,14 +58,13 @@ internal sealed class ReminderClient : IReminderRetryPolicyClient
             RepeatInterval: null,
             MaxDeliveryWindow: maxDeliveryWindow) { RetryPolicy = retryPolicy };
 
+        ReminderProtocol.ReminderScheduled response;
         try
         {
-            var response = await _schedulerProxy.Ask<ReminderProtocol.ReminderScheduled>(
+            response = await _schedulerProxy.Ask<ReminderProtocol.ReminderScheduled>(
                 command,
                 _defaultTimeout,
                 ct);
-
-            return response;
         }
         catch (AskTimeoutException)
         {
@@ -83,6 +82,8 @@ internal sealed class ReminderClient : IReminderRetryPolicyClient
                 ReminderScheduleResponseCode.Error,
                 $"Error scheduling reminder: {ex.Message}");
         }
+
+        return response.EnsureValidKey();
     }
 
     /// <inheritdoc />
@@ -102,14 +103,13 @@ internal sealed class ReminderClient : IReminderRetryPolicyClient
             RepeatInterval: interval,
             MaxDeliveryWindow: maxDeliveryWindow);
 
+        ReminderProtocol.ReminderScheduled response;
         try
         {
-            var response = await _schedulerProxy.Ask<ReminderProtocol.ReminderScheduled>(
+            response = await _schedulerProxy.Ask<ReminderProtocol.ReminderScheduled>(
                 command,
                 _defaultTimeout,
                 ct);
-
-            return response;
         }
         catch (AskTimeoutException)
         {
@@ -125,6 +125,8 @@ internal sealed class ReminderClient : IReminderRetryPolicyClient
                 ReminderScheduleResponseCode.Error,
                 $"Error scheduling recurring reminder: {ex.Message}");
         }
+
+        return response.EnsureValidKey();
     }
 
     /// <inheritdoc />
