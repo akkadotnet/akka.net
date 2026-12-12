@@ -311,19 +311,11 @@ public static class ReminderProtocol
             {
                 var reason = Message ?? "The shard region name, entity ID, or reminder key exceeds the storage provider's key limits.";
                 throw new ArgumentException(
-                    $"Cannot schedule reminder [{Shorten(OriginalCommand.Key.Name)}] for entity " +
-                    $"[{Shorten(Entity.ShardRegionName)}/{Shorten(Entity.EntityId)}]: {reason} The reminder was not scheduled.");
+                    $"Cannot schedule reminder key [{OriginalCommand.Key.Name}] for shard region [{Entity.ShardRegionName}], " +
+                    $"entity ID [{Entity.EntityId}]: {reason} The reminder was not scheduled.");
             }
 
             return this;
-
-            static string Shorten(string? value)
-            {
-                if (value is not { Length: > 64 })
-                    return value ?? string.Empty;
-                var length = char.IsHighSurrogate(value[63]) ? 63 : 64; // don't split a surrogate pair
-                return value.Substring(0, length) + "...";
-            }
         }
     }
 

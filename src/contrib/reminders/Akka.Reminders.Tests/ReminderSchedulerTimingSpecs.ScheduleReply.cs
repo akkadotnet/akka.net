@@ -40,7 +40,7 @@ public partial class ReminderSchedulerTimingSpecs
             ? extension.ScheduleRecurringReminderAsync(entity, key, due, interval, "payload", ct: Ct)
             : extension.ScheduleSingleReminderAsync(entity, key, due, "payload", ct: Ct));
 
-        var expectedMessage = $"Cannot schedule reminder [{new string('k', 64)}...] for entity [{entity.ShardRegionName}/{entity.EntityId}]: " +
+        var expectedMessage = $"Cannot schedule reminder key [{key.Name}] for shard region [{entity.ShardRegionName}], entity ID [{entity.EntityId}]: " +
                               "SQL Server storage limits the shard region name, entity ID, and reminder key to 255 UTF-16 code units each. " +
                               "Measured lengths were shard region name (20), entity ID (2), and reminder key (256, over the limit). " +
                               "The reminder was not scheduled.";
