@@ -147,14 +147,13 @@ namespace Akka.Streams
             protected override GraphStageLogic CreateLogic(Attributes inheritedAttributes) => new Logic(this);
         }
 
-#nullable enable
         /// <summary>
         /// Stage logic that completes or fails its stage when a termination signal completes.
         /// </summary>
         internal abstract class KillableGraphStageLogic : InAndOutGraphStageLogic
         {
             private readonly Task _terminationSignal;
-            private CancellationTokenSource? _continuationCancellation;
+            private readonly CancellationTokenSource _stopped = new();
 
             /// <summary>
             /// Initializes the logic with the task whose completion controls the stage and the stage shape.
@@ -174,31 +173,25 @@ namespace Akka.Streams
                 if (_terminationSignal.IsCompleted)
                     OnSwitch(_terminationSignal);
                 else
-                {
-                    var onSwitch = GetAsyncCallback<Task>(OnSwitch);
-                    _continuationCancellation = new CancellationTokenSource();
-                    _terminationSignal.ContinueWith(onSwitch, _continuationCancellation.Token,
-                        TaskContinuationOptions.None, TaskScheduler.Default);
-                }
+                    // callback.invoke is a simple actor send, so it is fine to run on the invoking thread
+                    _terminationSignal.ContinueWith(t => GetAsyncCallback<Task>(OnSwitch)(t), _stopped.Token);
             }
 
             public override void PostStop()
             {
-                using var cancellation = _continuationCancellation;
-                _continuationCancellation = null;
-                // Cancelling removes the pending continuation from the termination task.
-                cancellation?.Cancel();
+                // Removes the continuation, so a kill switch that outlives this stream does not keep it in memory.
+                _stopped.Cancel();
+                _stopped.Dispose();
             }
 
             private void OnSwitch(Task t)
             {
-                if (t.Exception is { } cause)
-                    FailStage(cause);
+                if (_terminationSignal.IsFaulted)
+                    FailStage(t.Exception);
                 else
                     CompleteStage();
             }
         }
-#nullable restore
 
         private sealed class UniqueKillSwitchStage<T> : GraphStageWithMaterializedValue<FlowShape<T, T>, UniqueKillSwitch>
         {
