@@ -153,6 +153,7 @@ namespace Akka.Streams
         internal abstract class KillableGraphStageLogic : InAndOutGraphStageLogic
         {
             private readonly Task _terminationSignal;
+            private readonly CancellationTokenSource _stopped = new();
 
             /// <summary>
             /// TBD
@@ -173,7 +174,14 @@ namespace Akka.Streams
                     OnSwitch(_terminationSignal);
                 else
                     // callback.invoke is a simple actor send, so it is fine to run on the invoking thread
-                    _terminationSignal.ContinueWith(t => GetAsyncCallback<Task>(OnSwitch)(t));
+                    _terminationSignal.ContinueWith(t => GetAsyncCallback<Task>(OnSwitch)(t), _stopped.Token);
+            }
+
+            public override void PostStop()
+            {
+                // Removes the continuation, so a kill switch that outlives this stream does not keep it in memory.
+                _stopped.Cancel();
+                _stopped.Dispose();
             }
 
             private void OnSwitch(Task t)
