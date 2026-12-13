@@ -141,6 +141,32 @@ internal sealed class PostgreSqlDialect : ISqlDialect
             """;
     }
 
+    public string GetBatchConditionalRetriesSql(string schemaName, string tableName, int count)
+    {
+        var fullTableName = QualifyTableName(schemaName, tableName);
+        var values = string.Join(",\n                ", Enumerable.Range(0, count).Select(i =>
+            $"(@sr{i}, @eid{i}, @rk{i}, @due{i}, @expectedWhen{i}, @expectedAttempt{i}, CAST(@expectedAck{i} AS timestamptz), @when{i}, @attempt{i}, @reason{i}, @status{i}, CAST(@completed{i} AS timestamptz))"));
+
+        return $"""
+            UPDATE {fullTableName} AS t
+            SET when_utc = v.retry_at,
+                attempt_count = v.retry_attempt,
+                last_failure_reason = v.reason,
+                completion_status = v.status,
+                is_completed = v.status <> 'Pending',
+                completed_at_utc = v.completed_at,
+                delivered_at_utc = NULL,
+                ack_deadline_utc = NULL
+            FROM (VALUES {values}) AS v(region, entity, reminder, due, expected_when, expected_attempt, expected_ack, retry_at, retry_attempt, reason, status, completed_at)
+            WHERE t.shard_region_name = v.region AND t.entity_id = v.entity
+              AND t.reminder_key = v.reminder AND t.due_time_utc = v.due
+              AND t.is_completed = FALSE
+              AND ((t.completion_status = 'AwaitingAck' AND t.ack_deadline_utc = v.expected_ack)
+                   OR (t.completion_status = 'Pending' AND v.expected_ack IS NULL
+                       AND t.when_utc = v.expected_when AND t.attempt_count = v.expected_attempt));
+            """;
+    }
+
     public string GetBatchMarkCompletedSql(string schemaName, string tableName, int count, bool activeOnly = false)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
@@ -313,7 +339,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
         return $"""
             SELECT shard_region_name, entity_id, reminder_key, when_utc, due_time_utc, repeat_interval_ticks,
                    serializer_id, manifest, payload, attempt_count, {retryPolicyColumn}last_failure_reason,
-                   max_delivery_window_ticks, delivery_deadline_utc
+                   max_delivery_window_ticks, delivery_deadline_utc, ack_deadline_utc
             FROM {fullTableName}
             WHERE completion_status = 'AwaitingAck'
               AND is_completed = FALSE

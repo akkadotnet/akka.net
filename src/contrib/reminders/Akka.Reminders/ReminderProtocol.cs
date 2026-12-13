@@ -451,6 +451,9 @@ public sealed record ScheduledReminder(
     /// <summary>Delivery retry policy, persisted with the occurrence.</summary>
     public ReminderRetryPolicy RetryPolicy { get; init; }
 
+    /// <summary>The persisted acknowledgement deadline when read from an AwaitingAck occurrence.</summary>
+    public DateTimeOffset? AckDeadlineUtc { get; init; }
+
     /// <summary>
     /// The original due time for this occurrence in UTC.
     /// </summary>

@@ -248,6 +248,7 @@ public partial class ReminderSchedulerTimingSpecs
                 lock (conflicts)
                     conflicts.AddRange(batch.PendingUpserts.Select(r => r.DueTimeUtc)
                         .Concat(batch.PendingInserts.Select(r => r.DueTimeUtc))
+                        .Concat(batch.ConditionalRetries.Select(r => r.Observed.DueTimeUtc))
                         .Concat(batch.AwaitingAckReminders.Select(a => a.DueTimeUtc))
                         .Where(ended.Contains).Select(due => due.ToString("O")));
             }

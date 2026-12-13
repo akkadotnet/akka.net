@@ -12,7 +12,7 @@ namespace Akka.Reminders.SqlServer;
 /// <summary>
 /// SQL Server implementation of <see cref="IReminderStorage"/>.
 /// </summary>
-public sealed class SqlServerReminderStorage : IConditionalReminderMutationStorage, IReminderRetryPolicyStorage, IReminderKeyLimitStorage
+public sealed class SqlServerReminderStorage : IConditionalReminderMutationStorage, IConditionalReminderRetryStorage, IReminderRetryPolicyStorage, IReminderKeyLimitStorage
 {
     private readonly SqlServerReminderStorageSettings _settings;
     private readonly ISqlDialect _dialect;
@@ -154,6 +154,8 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
                 return false;
             }
 
+            await ApplyConditionalRetriesAsync(connection, transaction, mutationBatch.ConditionalRetries, cancellationToken);
+
             if (!await MarkRemindersAsCompletedAsync(connection, transaction, mutationBatch.CompletedReminders, cancellationToken))
             {
                 await transaction.RollbackAsync(cancellationToken);
@@ -179,6 +181,42 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         {
             await transaction.RollbackAsync(cancellationToken);
             return false;
+        }
+    }
+
+    private async Task ApplyConditionalRetriesAsync(
+        System.Data.Common.DbConnection connection,
+        System.Data.Common.DbTransaction transaction,
+        IReadOnlyList<ConditionalReminderRetry> retries,
+        CancellationToken cancellationToken)
+    {
+        for (var offset = 0; offset < retries.Count; offset += MaxUpsertedRemindersPerStatement)
+        {
+            var count = Math.Min(MaxUpsertedRemindersPerStatement, retries.Count - offset);
+            await using var command = CreateCommand(connection, transaction);
+            command.CommandText = _dialect.GetBatchConditionalRetriesSql(_settings.SchemaName, _settings.TableName, count);
+            command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
+
+            for (var i = 0; i < count; i++)
+            {
+                var retry = retries[offset + i];
+                var observed = retry.Observed;
+                _dialect.AddParameter(command, $"@sr{i}", observed.Entity.ShardRegionName);
+                _dialect.AddParameter(command, $"@eid{i}", observed.Entity.EntityId);
+                _dialect.AddParameter(command, $"@rk{i}", observed.Key.Name);
+                _dialect.AddParameter(command, $"@due{i}", observed.DueTimeUtc);
+                _dialect.AddParameter(command, $"@expectedWhen{i}", observed.When.ToUniversalTime());
+                _dialect.AddParameter(command, $"@expectedAttempt{i}", observed.AttemptCount);
+                _dialect.AddParameter(command, $"@expectedAck{i}", (object?)observed.AckDeadlineUtc?.ToUniversalTime() ?? DBNull.Value);
+                _dialect.AddParameter(command, $"@when{i}", retry.When.ToUniversalTime());
+                _dialect.AddParameter(command, $"@attempt{i}", retry.AttemptCount);
+                _dialect.AddParameter(command, $"@reason{i}", retry.FailureReason);
+                _dialect.AddParameter(command, $"@status{i}", retry.Status.ToString());
+                _dialect.AddParameter(command, $"@completed{i}", (object?)retry.CompletedAt?.ToUniversalTime() ?? DBNull.Value);
+            }
+
+            // Zero affected rows means the observed attempt changed before the write.
+            await command.ExecuteNonQueryAsync(cancellationToken);
         }
     }
 
@@ -580,7 +618,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
 
                 try
                 {
-                    reminders.Add(ReadReminderFromReader(reader));
+                    reminders.Add(ReadReminderFromReader(reader, includeAckDeadline: true));
                     if (reminders.Count >= maxCount.Value)
                         break;
                 }
@@ -629,7 +667,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         _dialect.AddParameter(command, "@DueTimeUtc", dueTimeUtc.ToUniversalTime().UtcDateTime);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? ReadReminderFromReader(reader) : null;
+        return await reader.ReadAsync(cancellationToken) ? ReadReminderFromReader(reader, includeAckDeadline: true) : null;
     }
 
     public async Task<DateTimeOffset?> GetNextAwaitingAckDeadlineAsync(CancellationToken cancellationToken = default)
@@ -1006,7 +1044,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
             new ReminderKey(reader.GetString(reader.GetOrdinal("ReminderKey"))),
             new DateTimeOffset(DateTime.SpecifyKind(reader.GetDateTime(reader.GetOrdinal("DueTimeUtc")), DateTimeKind.Utc)));
 
-    private ScheduledReminder ReadReminderFromReader(IDataReader reader)
+    private ScheduledReminder ReadReminderFromReader(IDataReader reader, bool includeAckDeadline = false)
     {
         var shardRegionName = reader.GetString(reader.GetOrdinal("ShardRegionName"));
         var entityId = reader.GetString(reader.GetOrdinal("EntityId"));
@@ -1060,7 +1098,10 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
             maxDeliveryWindow,
             deliveryDeadlineUtc,
             new DateTimeOffset(DateTime.SpecifyKind(dueTimeUtc, DateTimeKind.Utc)))
-        { RetryPolicy = _hasRetryPolicyColumn ? (ReminderRetryPolicy)reader.GetInt32(reader.GetOrdinal("RetryPolicy")) : default };
+        {
+            RetryPolicy = _hasRetryPolicyColumn ? (ReminderRetryPolicy)reader.GetInt32(reader.GetOrdinal("RetryPolicy")) : default,
+            AckDeadlineUtc = includeAckDeadline ? ReadUtc(reader, "AckDeadlineUtc") : null
+        };
     }
 
     private sealed class UnreadablePayloadException(ReminderEntity entity, ReminderKey key, DateTimeOffset dueTimeUtc,

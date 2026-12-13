@@ -10,6 +10,7 @@ internal interface ISqlDialect
     string GetBatchUpsertRemindersSql(string schemaName, string tableName, int count, bool insertIfAbsent = false, bool includeRetryPolicy = true);
     string GetSelectDueRemindersSql(string schemaName, string tableName, int maxCount, bool includeRetryPolicy = true);
     string GetBatchMarkCompletedSql(string schemaName, string tableName, int count, bool activeOnly = false);
+    string GetBatchConditionalRetriesSql(string schemaName, string tableName, int count);
     string GetExpireRemindersSql(string schemaName, string tableName);
     string GetCleanupSql(string schemaName, string tableName);
     string GetOverviewAggregateSql(string schemaName, string tableName);
