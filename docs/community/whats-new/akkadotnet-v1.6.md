@@ -7,6 +7,10 @@ title: What's New in Akka.NET v1.6?
 
 Akka.NET v1.6 is in beta. Breaking changes are tracked in [`BREAKING_CHANGES_V1.6.md`](https://github.com/akkadotnet/akka.net/blob/dev/BREAKING_CHANGES_V1.6.md) in the repository root until v1.6.0 ships.
 
+## Ask Timeout
+
+`Ask` without an explicit timeout now defaults to `5s` and fails with `AskTimeoutException` if no reply arrives. To restore the previous default, set `akka.actor.ask-timeout = infinite` or use `WithActorAskTimeout(Timeout.InfiniteTimeSpan)` in Akka.Hosting.
+
 ## Serialization V2 (Source-Generated MessagePack Serializers)
 
 Serialization V2 lets you declare a message's wire schema with attributes and have a Roslyn source generator write the serializer at compile time. The generated code uses [MessagePack](https://msgpack.org/), does not use reflection, and registers serializers without runtime type scanning, which suits AOT and trimming. The full reference is [Source-Generated MessagePack Serialization](xref:source-generated-serialization).
