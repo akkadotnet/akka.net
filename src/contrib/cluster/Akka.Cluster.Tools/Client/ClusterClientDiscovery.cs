@@ -212,7 +212,6 @@ public class ClusterClientDiscovery: UntypedActor, IWithUnboundedStash, IWithTim
             var actorPath = ActorPath.Parse(payload.ReceptionistPath);
             var selection = context.ActorSelection(actorPath);
             
-            // The probe's cancellation token covers both the HTTP request and actor identification.
             var identity = await selection.Ask<ActorIdentity>(new Identify(null), Timeout.InfiniteTimeSpan, cts.Token);
             return identity.Subject is null ? null : actorPath;
         }

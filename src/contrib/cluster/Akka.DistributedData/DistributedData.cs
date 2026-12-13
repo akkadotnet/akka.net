@@ -114,8 +114,6 @@ namespace Akka.DistributedData
 
         #region async API
 
-        private static readonly TimeSpan ConsistencyReplyMargin = TimeSpan.FromSeconds(1);
-
         private TimeSpan GetAskTimeout(TimeSpan? consistencyTimeout)
         {
             var askTimeout = _system.Settings.AskTimeout;
@@ -123,7 +121,7 @@ namespace Akka.DistributedData
                 return askTimeout;
 
             // Leave time for the replicator to send its consistency result before Ask expires.
-            var replyTimeout = timeout + ConsistencyReplyMargin;
+            var replyTimeout = timeout + TimeSpan.FromSeconds(1);
             return replyTimeout > askTimeout ? replyTimeout : askTimeout;
         }
 
