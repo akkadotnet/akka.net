@@ -427,9 +427,8 @@ namespace Akka.Actor
                         if (!task.Cancelled)
                             task.Run();
                     }
-                    catch (SchedulerException)
+                    catch (SchedulerException) // slopwatch-ignore: SW003 the target actor has already terminated, so there is nothing to deliver to
                     {
-                        // ignore, this is from terminated actors
                     }
                     catch (Exception ex)
                     {
