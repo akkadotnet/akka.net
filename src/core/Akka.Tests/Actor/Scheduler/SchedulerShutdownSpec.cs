@@ -31,12 +31,12 @@ namespace Akka.Tests.Actor.Scheduler
         private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(10);
         private static readonly Config SchedulerConfig = ConfigurationFactory.Default();
 
-        private sealed class SchedulerLogger : LoggingAdapterBase
+        private sealed class TickFailureLogger : LoggingAdapterBase
         {
             public readonly TaskCompletionSource<(Exception Cause, object Message)> Failure =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            public SchedulerLogger() : base(DefaultLogMessageFormatter.Instance) { }
+            public TickFailureLogger() : base(DefaultLogMessageFormatter.Instance) { }
 
             public override bool IsDebugEnabled => false;
             public override bool IsErrorEnabled => true;
@@ -227,7 +227,7 @@ namespace Akka.Tests.Actor.Scheduler
         [Fact(DisplayName = nameof(Should_RejectLaterWork_When_TickBookkeepingFails))]
         public async Task Should_RejectLaterWork_When_TickBookkeepingFails()
         {
-            var logger = new SchedulerLogger();
+            var logger = new TickFailureLogger();
             using var scheduler = new HashedWheelTimerScheduler(SchedulerConfig, logger);
             var actions = (IActionScheduler)scheduler;
             var failure = new InvalidOperationException("Injected cancellation bookkeeping failure.");
@@ -284,7 +284,7 @@ namespace Akka.Tests.Actor.Scheduler
         {
             var config = ConfigurationFactory.ParseString("akka.scheduler.shutdown-timeout = 0ms")
                 .WithFallback(SchedulerConfig);
-            var logger = new SchedulerLogger();
+            var logger = new TickFailureLogger();
             using var scheduler = new HashedWheelTimerScheduler(config, logger);
             var actions = (IActionScheduler)scheduler;
             var workerReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
