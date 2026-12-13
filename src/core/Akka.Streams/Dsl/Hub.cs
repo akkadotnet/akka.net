@@ -1292,6 +1292,7 @@ namespace Akka.Streams.Dsl
         /// <param name="startAfterNrOfConsumers">
         /// Elements are buffered until this number of consumers have been connected.
         /// This is only used initially when the stage is starting up, i.e.it is not honored when consumers have been removed (canceled).
+        /// If upstream finishes while elements are still buffered, the hub waits for consumers to take them.
         /// </param>
         /// <param name="bufferSize">Total number of elements that can be buffered. If this buffer is full, the producer is backpressured.</param>
         [ApiMayChange]
@@ -1329,6 +1330,7 @@ namespace Akka.Streams.Dsl
         /// <param name="startAfterNrOfConsumers">
         /// Elements are buffered until this number of consumers have been connected.
         /// This is only used initially when the stage is starting up, i.e.it is not honored when consumers have been removed (canceled).
+        /// If upstream finishes while elements are still buffered, the hub waits for consumers to take them.
         /// </param>
         /// <param name="bufferSize">Total number of elements that can be buffered. If this buffer is full, the producer is backpressured.</param>
         [ApiMayChange]
@@ -1701,13 +1703,20 @@ namespace Akka.Streams.Dsl
 
             public override void OnUpstreamFinish()
             {
+                // Wait for registration to route the unassigned elements before enqueuing completion.
+                if (_pending.Count != 0)
+                    return;
+
                 if (_consumerInfo.Consumers.Count == 0)
                     CompleteHub();
                 else
-                {
-                    foreach (var consumer in _consumerInfo.Consumers)
-                        Complete(consumer.Id);
-                }
+                    CompleteConsumers();
+            }
+
+            private void CompleteConsumers()
+            {
+                foreach (var consumer in _consumerInfo.Consumers)
+                    Complete(consumer.Id);
             }
 
             private void Complete(long id)
@@ -1752,17 +1761,19 @@ namespace Akka.Streams.Dsl
 
                         consumer.Callback(Initialize.Instance);
 
-                        // Existing consumers may still be draining the queues they received before completion.
-                        if (IsClosed(_hub.In))
-                        {
-                            Complete(consumer.Id);
-                        }
-                        else if (_initialized && _pending.Count != 0)
+                        if (_initialized && _pending.Count != 0)
                         {
                             foreach (var p in _pending)
                                 Publish(p);
 
                             _pending.Clear();
+                            if (IsClosed(_hub.In))
+                                CompleteConsumers();
+                        }
+                        else if (_pending.Count == 0 && IsClosed(_hub.In))
+                        {
+                            // Existing consumers already have their completion markers.
+                            Complete(consumer.Id);
                         }
 
                         TryPull();
@@ -1775,7 +1786,7 @@ namespace Akka.Streams.Dsl
                     _queue.Remove(u.Id);
                     if (newConsumers.IsEmpty)
                     {
-                        if (IsClosed(_hub.In))
+                        if (_pending.Count == 0 && IsClosed(_hub.In))
                             CompleteHub();
                     }
                     else
