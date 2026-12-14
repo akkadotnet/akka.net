@@ -1583,10 +1583,9 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
             }
 
             [AkkaSerializable(Manifest = "outer-v1")]
-            public sealed record Outer([property: AkkaField(1)] string Value) : IProtocol;
+            public record Outer([property: AkkaField(1)] string Value) : IProtocol;
 
-            // Forgotten [AkkaSerializable]: silently invisible to the generated switches today.
-            public sealed record Forgotten(string Value) : IProtocol;
+            public sealed record Forgotten(string Value) : Outer(Value);
             """;
 
         var diagnostics = RunGenerator(source);
@@ -1595,6 +1594,7 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
             diagnostic.Id == "AKKASG029" &&
             diagnostic.Severity == DiagnosticSeverity.Error &&
             diagnostic.GetMessage(null).Contains("Forgotten", StringComparison.Ordinal) &&
+            diagnostic.GetMessage(null).Contains("sending it throws", StringComparison.Ordinal) &&
             diagnostic.GetMessage(null).Contains("SampleSerializer", StringComparison.Ordinal));
     }
 

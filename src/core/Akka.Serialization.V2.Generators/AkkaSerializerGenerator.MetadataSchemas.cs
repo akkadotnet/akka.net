@@ -117,8 +117,8 @@ public sealed partial class AkkaSerializerGenerator
             // instead of AKKASG028/AKKASG026 with no local site to report at -- see
             // DescribeSchemaShapeFailure. A property whose OWN accessibility (not just its getter's)
             // is too low is invisible to symbol.GetMembers() entirely and produces neither shape here;
-            // that field is silently absent from the schema, a Roslyn-level limit no diagnostic can
-            // observe from B's side.
+            // that field is absent from the consuming schema. When no generated serializer in the
+            // declaring assembly covers the type, AKKASG058 warns there, where Roslyn can see it.
             if (!message.InvalidFields.IsDefaultOrEmpty || !message.ConstructionPlan.Errors.IsDefaultOrEmpty)
             {
                 failures[key] = DescribeSchemaShapeFailure(symbol, message);

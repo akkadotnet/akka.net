@@ -482,6 +482,11 @@ public sealed record ShippingAddress(
     [property: AkkaField(2)] string City);
 ```
 
+The declared type of a nested value field defines its wire contract. Writing a subclass value
+throws `SerializationException`, even if the subclass has its own `[AkkaSerializable]` attribute.
+Seal nested value types, or declare the field as a [union](#unions) of `[AkkaSerializable]` types
+when it needs to accept multiple runtime types.
+
 ## Supported Field Types
 
 | Kind | Types | Notes |
@@ -578,8 +583,8 @@ Some types are never unions:
 
 * A sealed or concrete class is a [nested value](#nested-akkaserializable-value-objects), written
   as that class's own fields. Treating it as a union would change the field's wire format the
-  moment someone added a subclass. A subclass value written there would lose its own fields, so
-  when a class in this compilation derives from a concrete nested value class, the build fails
+  moment someone added a subclass. Writing a subclass value there throws, so when a class in this
+  compilation derives from a concrete nested value class, the build fails
   (**AKKASG052**). Seal the class, or make the base abstract and remove its `[AkkaSerializable]`
   so the property becomes a union of its subclasses. The same check covers a concrete class used as
   a collection element, dictionary key, or dictionary value; there, sealing is the only fix.
@@ -1595,7 +1600,7 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG026 | Error | No matching constructor | No constructor covers every required `[AkkaField]` property or field, so the type can't be reconstructed. |
 | AKKASG027 | Warning | Constructor parameter not covered by [AkkaField] | A defaulted constructor parameter has no matching `[AkkaField]` property or field and silently resets on every deserialize. |
 | AKKASG028 | Error | [AkkaField] must be on an accessible instance property or field | The member is static, a constant, private or protected, has no accessible getter, or is the backing field of an auto-property (`[field: AkkaField]`). |
-| AKKASG029 | Error | Protocol message type is not [AkkaSerializable] | A type implements the serializer's protocol but isn't `[AkkaSerializable]`, so it's invisible to the generated dispatch. |
+| AKKASG029 | Error | Protocol message type is not [AkkaSerializable] | Sending a type that implements the serializer's protocol without `[AkkaSerializable]` throws, even if it derives from a registered message. |
 | AKKASG031 | Error | Protocol interface bound by multiple serializers | Two `[AkkaSerializer]` classes bind the same protocol interface. Extended across assemblies: also fires when a local serializer's protocol is bound by a serializer declared in a referenced assembly. See [Serializer Placement](#serializer-placement). |
 | AKKASG032 | Error | Serializer class shape is invalid | The `[AkkaSerializer]` class isn't `partial`, is generic, doesn't derive from `AkkaSerializer`, or has an invalid `CreateSerializerDetails` declaration. Remove the explicit factory declaration or use the signature given in the diagnostic. |
 | AKKASG033 | Error | Protocol type must be an interface | The `TProtocol` type argument to `[AkkaSerializer<TProtocol>]` isn't an interface. |
@@ -1612,12 +1617,14 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG047 | Warning | Field annotations on an unmarked type are ignored | A type declares `[AkkaField]` properties or fields without `[AkkaSerializable]`. Add the type marker, including for nested payloads. If a custom formatter handles the type, remove the unused annotations or suppress the warning. Abstract classes, and concrete classes with an `[AkkaSerializable]` subclass in the same project, are exempt because their annotations are [inherited](#inherited-members). |
 | AKKASG048 | Error | Union implementor is not [AkkaSerializable] | A concrete type in this compilation derives from or implements a union property's type but isn't `[AkkaSerializable]`, so the union leaves it out and it fails when first serialized. See [Member Requirements](#member-requirements). |
 | AKKASG051 | Error | A C# union requires a manifest | Set an explicit `Manifest` on `[AkkaSerializable]` when marking a C# 15 union declaration. |
-| AKKASG052 | Error | Nested value type has subclasses | A property writes a concrete `[AkkaSerializable]` class that is not sealed as a nested value (as its own type, or as a collection element, key, or value), and a class in this compilation derives from it. A nested value is written as the base class's own fields, so a subclass value would lose its own. Seal the class; for the property's own type, a collection element, or a dictionary value you can instead make it abstract and remove its `[AkkaSerializable]` so it becomes a [union](#unions). |
+| AKKASG052 | Error | Nested value type has subclasses | A property uses a concrete `[AkkaSerializable]` class as a nested value, including as a collection element, key, or value, and a class in this compilation derives from it. Seal the class, or use a [union](#unions) for the field, collection element, or dictionary value. |
 | AKKASG053 | Error | Manifest belongs on the included type | `[AkkaSerializerIncludes<T>]` sets `Manifest` on an include of a non-generic `[AkkaSerializable]` type. Such a type declares its manifest on its own `[AkkaSerializable]`; remove `Manifest` from the include and declare it there. See [Including Messages Outside the Protocol](#including-messages-outside-the-protocol). |
 | AKKASG054 | Error | Selected formatter cannot be named by the generated serializer | Make the formatter type accessible to the generated serializer or register an accessible override for the same target on the serializer. |
 | AKKASG055 | Error | Annotated member re-declares an annotated base member | A `new` or `override` member has `[AkkaField]` and so does the base member it re-declares. Keep one annotation. See [Inherited Members](#inherited-members). |
 | AKKASG056 | Warning | Inherited `[AkkaField]` members are now serialized | An `[AkkaSerializable]` type inherits `[AkkaField]` members from a base class, so its bytes now include them; earlier 1.6 betas ignored inherited members. One warning per derived type lists every inherited member by declaring type. **Temporary**: removed before the 1.6 release candidate. Suppress it like any warning (`#pragma warning disable AKKASG056`, `NoWarn`, or `.editorconfig`) once you have accounted for the wire change. See [Inherited Members](#inherited-members). |
 | AKKASG057 | Warning | Member hides an annotated base member | A `new` member without `[AkkaField]` has the name of a base member that has one, so the base member is no longer serialized and its data is dropped. Put `[AkkaField]` on the new member (same index) or rename it. See [Inherited Members](#inherited-members). |
+| AKKASG058 | Warning | [AkkaField] member of a public type is not publicly readable | The type has no generated serializer in its declaring assembly. Make the field or getter public, or generate the serializer there. |
+| AKKASG059 | Warning | Nested value type is not sealed | A field and its unsealed `[AkkaSerializable]` nested value type are declared in this compilation. Seal the nested value type so callers can only assign values the serializer can write. |
 
 ## Limitations Today and Planned Changes
 

@@ -23,7 +23,7 @@ public sealed partial class AkkaSerializerGenerator
             : "Item" + (position + 1).ToString(CultureInfo.InvariantCulture);
 
     private static void EmitWriteFixedShape(CodeWriter w, ImmutableDictionary<string, string> unionHelpers,
-        TypeMapping mapping, ValueExpr value, NameAlloc alloc)
+        TypeMapping mapping, ValueExpr value, NameAlloc alloc, WriteFieldSite site)
     {
         if (mapping.Kind == FieldKind.FSharpUnit)
         {
@@ -35,7 +35,7 @@ public sealed partial class AkkaSerializerGenerator
         {
             w.Raw("writer.WriteArrayHeader(").Number(mapping.TypeArguments.Length).Line(");");
             for (var i = 0; i < mapping.TypeArguments.Length; i++)
-                EmitWriteElement(w, unionHelpers, mapping.TypeArguments[i], payload.Member(FixedShapeMember(mapping, i)), alloc);
+                EmitWriteElement(w, unionHelpers, mapping.TypeArguments[i], payload.Member(FixedShapeMember(mapping, i)), alloc, site);
         }
 
         if (mapping.IsValueType && !mapping.IsNullable)

@@ -281,15 +281,15 @@ public sealed partial class AkkaSerializerGenerator
     /// registration machinery). An unmarked OPEN GENERIC definition that implements the protocol is
     /// still an error here: with no [AkkaSerializable] on the definition, none of its closed
     /// constructions could ever be registered with [AkkaSerializerIncludes&lt;T&gt;] in the first place.
-    /// A type this flags is invisible to the generated Manifest/Serialize/Deserialize switches
-    /// today and only fails at runtime, the first time it is sent.
+    /// The generated serializer rejects an unmarked message at runtime, even if it derives
+    /// from a registered message.
     /// As of S5, the whole-compilation scan that used to run HERE, per serializer, now runs exactly
     /// once per compilation change for every serializer's protocol at once, inside
     /// <see cref="ComputeCompilationFacts"/> (see <see cref="ComputeLocalImplementorFacts"/>).
     /// This method is now a pure, symbol-free, Compilation-free function of the resolved serializer
     /// plus that precomputed <see cref="CompilationFacts"/> -- it only formats the diagnostic for
-    /// each already-identified implementor. Diagnostic id, text, and trigger conditions are
-    /// unchanged from before the split. Reports at the SERIALIZER's own attribute
+    /// each already-identified implementor. Diagnostic id and trigger conditions are unchanged
+    /// from before the split. Reports at the SERIALIZER's own attribute
     /// (<c>LocationKey(serializer.Key, "")</c>), never at the unmarked implementor: that implementor
     /// is, by definition, not an attributed type this generator's model knows anything about, and
     /// <see cref="CompilationFacts"/> deliberately carries no location of its own (it must stay
@@ -880,24 +880,40 @@ public sealed partial class AkkaSerializerGenerator
                 }
             }
 
-            // AKKASG052: a nested value -- the field itself, or a collection element, key, or value
-            // inside it -- typed as a non-sealed class that something derives from. It is written as
-            // the base's own fields, so a subclass value would lose its own fields on the wire.
+            // A nested value has an exact wire contract. A known subclass is an error
+            // (AKKASG052); otherwise warn that subclass values will be rejected (AKKASG059).
             foreach (var field in message.Fields)
             {
+                HashSet<TypeKey>? seenTypes = null;
                 foreach (var nested in EnumerateNestedValueMappings(field.Mapping))
                 {
-                    if (!unionHierarchies.SubclassesByNestedValueKey.TryGetValue(nested.Key, out var subclasses))
+                    if (!(seenTypes ??= new HashSet<TypeKey>()).Add(nested.Key))
                         continue;
 
                     var typeName = ToDisplayName(nested.TypeFullName);
+                    var at = message.ForeignAssemblyName.Length == 0 && !message.IsTopLevelUnion
+                        ? new LocationKey(message.Key, field.Name)
+                        : formatterAt;
+                    if (!unionHierarchies.SubclassesByNestedValueKey.TryGetValue(nested.Key, out var subclasses))
+                    {
+                        if (message.ForeignAssemblyName.Length == 0
+                            && messagesByType.TryGetValue(nested.Key, out var nestedMessage)
+                            && nestedMessage is { ForeignAssemblyName.Length: 0, IsSealed: false, IsAbstract: false, IsValueType: false, IsFormatterBacked: false })
+                        {
+                            diagnostics.Add(new DiagnosticSpec(DiagnosticKey.NestedValueNotSealed, at,
+                                field.Name, ToDisplayName(message.FullyQualifiedName), typeName));
+                        }
+
+                        continue;
+                    }
+
                     var subclassNames = string.Join(", ", subclasses.Select(subclass => "'" + ToDisplayName(subclass.DisplayName ?? string.Empty) + "'"));
                     var fix = field.Mapping.Kind == FieldKind.Object
                         ? $"Seal '{typeName}', or make it abstract and remove its [AkkaSerializable] so the property becomes a union of its [AkkaSerializable] subclasses"
                         : AppearsOutsideDictionaryKey(field.Mapping, nested.Key, isKey: false)
                             ? $"Seal '{typeName}', or make it abstract and remove its [AkkaSerializable] so a collection element or dictionary value becomes a union of its [AkkaSerializable] subclasses (a dictionary key cannot be a union)"
                             : $"Seal '{typeName}'";
-                    diagnostics.Add(new DiagnosticSpec(DiagnosticKey.NestedValueHasSubclasses, new LocationKey(message.Key, field.Name),
+                    diagnostics.Add(new DiagnosticSpec(DiagnosticKey.NestedValueHasSubclasses, at,
                         field.Name, ToDisplayName(message.FullyQualifiedName), typeName, subclassNames, fix));
                     isValid = false;
                 }
