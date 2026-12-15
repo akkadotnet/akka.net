@@ -409,13 +409,17 @@ public partial class ReminderSchedulerTimingSpecs
         // The region is never registered, so the successor is retried in the same chunk.
         var scheduler = StartScheduler(DedicatedSettings(), storage, "order");
         await StatusAsync(scheduler, entity, key, t0); // the scheduler has loaded both rows before time moves
-        var slotRows = new List<ScheduledReminder>();
-        storage.OnCommit = batch => slotRows.AddRange(batch.PendingUpserts.Where(r => r.DueTimeUtc == t0.AddSeconds(20)));
+        var slotAttempts = new List<int>();
+        storage.OnCommit = batch => slotAttempts.AddRange(batch.PendingUpserts.Concat(batch.PendingInserts)
+            .Where(r => r.DueTimeUtc == t0.AddSeconds(20)).Select(r => r.AttemptCount)
+            .Concat(batch.ConditionalRetries.Where(r => r.Observed.DueTimeUtc == t0.AddSeconds(20)).Select(r => r.AttemptCount)));
         VirtualTime.Advance(TimeSpan.FromSeconds(26));
         await AwaitStatusAsync(scheduler, entity, key, t0, ReminderCompletionStatus.Expired);
 
-        var row = Assert.Single(slotRows);
-        Assert.Equal(1, row.AttemptCount);
+        Assert.Equal(1, Assert.Single(slotAttempts));
+        var retried = await StatusAsync(scheduler, entity, key, t0.AddSeconds(20));
+        Assert.Equal(ReminderCompletionStatus.Pending, retried?.CompletionStatus);
+        Assert.Equal(1, retried?.AttemptCount);
     }
 
     public static TheoryData<double, double?, double, double?> Slots => new()

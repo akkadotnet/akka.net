@@ -148,6 +148,33 @@ internal sealed class SqlServerDialect : ISqlDialect
             """;
     }
 
+    public string GetBatchConditionalRetriesSql(string schemaName, string tableName, int count)
+    {
+        var fullTableName = QualifyTableName(schemaName, tableName);
+        var values = string.Join(",\n                ", Enumerable.Range(0, count).Select(i =>
+            $"(@sr{i}, @eid{i}, @rk{i}, @due{i}, @expectedWhen{i}, @expectedAttempt{i}, @expectedAck{i}, @when{i}, @attempt{i}, @reason{i}, @status{i}, @completed{i})"));
+
+        return $"""
+            UPDATE t
+            SET WhenUtc = v.retry_at,
+                AttemptCount = v.retry_attempt,
+                LastFailureReason = v.reason,
+                CompletionStatus = v.status,
+                IsCompleted = CASE WHEN v.status = 'Pending' THEN 0 ELSE 1 END,
+                CompletedAtUtc = v.completed_at,
+                DeliveredAtUtc = NULL,
+                AckDeadlineUtc = NULL
+            FROM {fullTableName} AS t
+            INNER JOIN (VALUES {values}) AS v(region, entity, reminder, due, expected_when, expected_attempt, expected_ack, retry_at, retry_attempt, reason, status, completed_at)
+                ON t.ShardRegionName = v.region AND t.EntityId = v.entity
+              AND t.ReminderKey = v.reminder AND t.DueTimeUtc = v.due
+              AND t.IsCompleted = 0
+              AND ((t.CompletionStatus = 'AwaitingAck' AND t.AckDeadlineUtc = v.expected_ack)
+                   OR (t.CompletionStatus = 'Pending' AND v.expected_ack IS NULL
+                       AND t.WhenUtc = v.expected_when AND t.AttemptCount = v.expected_attempt));
+            """;
+    }
+
     public string GetBatchMarkCompletedSql(string schemaName, string tableName, int count, bool activeOnly = false)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
@@ -320,7 +347,7 @@ internal sealed class SqlServerDialect : ISqlDialect
         return $"""
             SELECT TOP ({maxCount}) ShardRegionName, EntityId, ReminderKey, WhenUtc, DueTimeUtc, RepeatIntervalTicks,
                    SerializerId, Manifest, Payload, AttemptCount, {retryPolicyColumn}LastFailureReason,
-                   MaxDeliveryWindowTicks, DeliveryDeadlineUtc
+                   MaxDeliveryWindowTicks, DeliveryDeadlineUtc, AckDeadlineUtc
             FROM {fullTableName}
             WHERE CompletionStatus = 'AwaitingAck'
               AND IsCompleted = 0

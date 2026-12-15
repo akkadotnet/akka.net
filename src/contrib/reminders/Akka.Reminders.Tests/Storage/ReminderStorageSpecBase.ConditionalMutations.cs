@@ -1,9 +1,90 @@
+#nullable enable
+
 using Akka.Reminders.Storage;
 
 namespace Akka.Reminders.Tests.Storage;
 
 public abstract partial class ReminderStorageSpecBase
 {
+    [Fact(DisplayName = "Should_ApplyOnlyMatchingConditionalRetries_When_AttemptsChange")]
+    public async Task Should_ApplyOnlyMatchingConditionalRetries_When_AttemptsChange()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var storage = Assert.IsAssignableFrom<IConditionalReminderRetryStorage>(Storage);
+        var now = WholeSecondNow();
+        // Include sub-microsecond ticks so the comparison uses the provider's persisted precision.
+        var deadline = now.AddSeconds(10).AddTicks(7);
+        var retryAt = now.AddMinutes(1);
+        var entity = CreateTestEntity("conditional-retry");
+        ScheduledReminder Row(string key) => new(entity, new ReminderKey(key), now, "payload");
+        var deliveredRows = new[] { "retry", "last", "acked", "cancelled", "redelivered" }.Select(Row).ToArray();
+        var pending = Row("pending");
+        var changedPending = Row("changed-pending");
+        var absent = Row("absent");
+        var redelivered = Row("redelivered");
+
+        AwaitingAckReminder Delivery(ScheduledReminder row, DateTimeOffset ackDeadline)
+            => new(entity, row.Key, row.DueTimeUtc, now, ackDeadline);
+
+        Task<ReminderOccurrenceStatus?> Status(ScheduledReminder row)
+            => storage.GetReminderOccurrenceStatusAsync(entity, row.Key, row.DueTimeUtc, ct);
+
+        Assert.True(await storage.CommitReminderMutationsAsync(
+            new ReminderMutationBatch([.. deliveredRows, pending, changedPending], [],
+                [.. deliveredRows.Select(row => Delivery(row, deadline))]), ct));
+        var observed = await storage.GetTimedOutAckRemindersAsync(deadline.AddSeconds(1), new ReminderBatchSize(10), ct);
+        Assert.Equal(deliveredRows.Length, observed.Count);
+        Assert.All(observed, row => Assert.NotNull(row.AckDeadlineUtc));
+
+        Assert.True((await storage.AcknowledgeReminderAsync(entity, Row("acked").Key, now, now, ct)).Success);
+        Assert.Equal(ReminderCancelResponseCode.Success, (await storage.CancelReminderAsync(entity, Row("cancelled").Key, ct)).ResponseCode);
+        Assert.True(await storage.CommitReminderMutationsAsync(
+            new ReminderMutationBatch([redelivered, changedPending with { AttemptCount = 1, AckDeadlineUtc = deadline }], [],
+                [Delivery(redelivered, deadline.AddMinutes(2))]), ct));
+        var pendingRows = await storage.GetNextRemindersAsync(now, now, new ReminderBatchSize(10), ct);
+        Assert.Equal(2, pendingRows.Reminders.Count);
+        Assert.All(pendingRows.Reminders, row => Assert.Null(row.AckDeadlineUtc));
+
+        var unchanged = new[] { Row("acked"), Row("cancelled"), redelivered, changedPending };
+        var before = new List<ReminderOccurrenceStatus?>();
+        foreach (var row in unchanged)
+            before.Add(await Status(row));
+
+        var batch = ReminderMutationBatch.Empty with
+        {
+            ConditionalRetries =
+            [
+                .. observed.Select(row => row.Key.Name is "last" or "redelivered"
+                    ? new ConditionalReminderRetry(row, row.When, 1, "timed out", ReminderCompletionStatus.Failed, now)
+                    : new ConditionalReminderRetry(row, retryAt, 1, "timed out")),
+                new ConditionalReminderRetry(pending, retryAt, 1, "missing region"),
+                new ConditionalReminderRetry(changedPending, retryAt, 1, "missing region"),
+                new ConditionalReminderRetry(absent, retryAt, 1, "missing region")
+            ]
+        };
+        Assert.False(batch.IsEmpty);
+        Assert.True(await storage.CommitReminderMutationsAsync(batch, ct));
+
+        for (var i = 0; i < unchanged.Length; i++)
+            Assert.Equal(before[i], await Status(unchanged[i]));
+        Assert.Null(await Status(absent));
+        foreach (var row in new[] { Row("retry"), pending })
+        {
+            var retried = Assert.IsType<ReminderOccurrenceStatus>(await Status(row));
+            Assert.Equal(ReminderCompletionStatus.Pending, retried.CompletionStatus);
+            Assert.Equal(retryAt, retried.NextAttemptAtUtc);
+            Assert.Equal(1, retried.AttemptCount);
+            Assert.Null(retried.AckDeadlineUtc);
+        }
+
+        var final = Assert.IsType<ReminderOccurrenceStatus>(await Status(Row("last")));
+        Assert.Equal(ReminderCompletionStatus.Failed, final.CompletionStatus);
+        Assert.Equal(1, final.AttemptCount);
+        Assert.Equal("timed out", final.LastFailureReason);
+        Assert.Equal(now, final.CompletedAtUtc);
+        Assert.Null(final.AckDeadlineUtc);
+    }
+
     [Fact]
     public async Task ConditionalInserts_ShouldPreserveEveryExistingState_AndInsertMissingOccurrences()
     {
