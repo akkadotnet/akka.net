@@ -22,7 +22,7 @@ public sealed class ArteryUtf8CountReuseSpec : AkkaSpec
         var serializer = new ObservedSerializer((ExtendedActorSystem)Sys, events);
         Sys.Serialization.AddSerializer("utf8-count-reuse", serializer);
         Sys.Serialization.AddSerializationMap(typeof(Payload), serializer);
-        using var writer = ArteryEnvelopeCodec.Encode(Sys.Serialization, 42, null, null, new Payload());
+        using var writer = ArteryEnvelopeCodec.Encode(Sys.Serialization, 42, null, null, new Payload(), ArteryEnvelopeCodecSpec.DefaultMaxFrameLength);
         var decoded = ArteryEnvelopeCodec.Decode(new ReadOnlySequence<byte>(writer.WrittenMemory.Slice(4)));
         Assert.True(decoded.TryGetManifest(out var manifest));
         Assert.Equal("old-manifest", manifest);

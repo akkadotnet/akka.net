@@ -189,7 +189,8 @@ public enum ReminderScheduleResponseCode
     /// The entity type was not found.
     /// </summary>
     /// <remarks>
-    /// Means the ShardRegion for the entity type was not found and thus this is likely a configuration error.
+    /// Means the scheduler's node neither hosts the ShardRegion for the entity type nor has a proxy for it,
+    /// so this is likely a configuration error.
     /// </remarks>
     ShardRegionNotFound = 1,
 
@@ -197,6 +198,11 @@ public enum ReminderScheduleResponseCode
     /// An error occurred while attempting to schedule the reminder.
     /// </summary>
     Error = 2,
+
+    /// <summary>
+    /// The shard region name, entity ID, or reminder key exceeds the storage provider's key limits.
+    /// </summary>
+    InvalidKey = 3,
 }
 
 public enum FetchRemindersResponseCode
@@ -298,6 +304,19 @@ public static class ReminderProtocol
         /// When the reminder is scheduled to fire.
         /// </summary>
         public DateTimeOffset When => OriginalCommand.When;
+
+        internal ReminderScheduled EnsureValidKey()
+        {
+            if (ResponseCode == ReminderScheduleResponseCode.InvalidKey)
+            {
+                var reason = Message ?? "The shard region name, entity ID, or reminder key exceeds the storage provider's key limits.";
+                throw new ArgumentException(
+                    $"Cannot schedule reminder key [{OriginalCommand.Key.Name}] for shard region [{Entity.ShardRegionName}], " +
+                    $"entity ID [{Entity.EntityId}]: {reason} The reminder was not scheduled.");
+            }
+
+            return this;
+        }
     }
 
     public sealed record GetReminders(ReminderEntity Entity) : IReminderQuery, IReminderWireMessage;

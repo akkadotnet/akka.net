@@ -109,7 +109,8 @@ namespace Akka.Remote.Tests.Serialization
                 
                 // cause the child to crash
                 child.Tell(EchoActor.Fail.Instance);
-                var exception = ExpectMsg<ApplicationException>();
+                var exception = await ExpectMsgAsync<RemoteException>();
+                exception.OriginalTypeName.Should().StartWith("System.ApplicationException,");
                 exception.Message.Should().Be("fail");
                 ExpectTerminated(child);
             }

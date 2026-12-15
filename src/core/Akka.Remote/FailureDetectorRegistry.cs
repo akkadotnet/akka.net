@@ -10,6 +10,7 @@ using Akka.Actor;
 using Akka.Annotations;
 using Akka.Configuration;
 using Akka.Event;
+using Akka.Util;
 
 namespace Akka.Remote
 {
@@ -77,13 +78,26 @@ namespace Akka.Remote
         /// <returns>A configured instance of the given <see cref="FailureDetector"/> implementation.</returns>
         public static FailureDetector Load(string fqcn, Config config, ActorSystem system)
         {
-            var failureDetectorClass = Type.GetType(fqcn);
-            if (failureDetectorClass == null)
+            if (AkkaFeatures.IsDynamicTypeLoadingSupported)
             {
-                throw new ConfigurationException($"Could not create custom FailureDetector {fqcn}");
+                var failureDetectorClass = Type.GetType(fqcn);
+                if (failureDetectorClass == null)
+                    throw new ConfigurationException($"Could not create custom FailureDetector {fqcn}");
+
+                return (FailureDetector)Activator.CreateInstance(failureDetectorClass, config, system.EventStream);
             }
-            var failureDetector = (FailureDetector) Activator.CreateInstance(failureDetectorClass, config, system.EventStream);
-            return failureDetector;
+
+            if (Util.TypeExtensions.TrySplitTypeName(fqcn, out var name, out var assembly)
+                && (assembly is null || string.Equals(assembly, "Akka.Remote", StringComparison.OrdinalIgnoreCase)))
+            {
+                if (name == typeof(DeadlineFailureDetector).FullName)
+                    return new DeadlineFailureDetector(config, system.EventStream);
+                if (name == typeof(PhiAccrualFailureDetector).FullName)
+                    return new PhiAccrualFailureDetector(config, system.EventStream);
+            }
+
+            throw new ConfigurationException(AkkaFeatures.NotBuiltIn("failure-detector.implementation-class",
+                fqcn, "a built-in failure detector"));
         }
 
         /// <summary>

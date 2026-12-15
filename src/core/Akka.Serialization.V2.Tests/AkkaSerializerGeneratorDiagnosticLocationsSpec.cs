@@ -314,6 +314,7 @@ public sealed class AkkaSerializerGeneratorDiagnosticLocationsSpec
         using Akka.Actor;
         using Akka.Serialization.V2;
         using MessagePack;
+        using SerializerFoundation;
 
         namespace LocationSample.Formatter;
 
@@ -325,7 +326,7 @@ public sealed class AkkaSerializerGeneratorDiagnosticLocationsSpec
 
         public abstract class AbstractFormatter : IAkkaMessagePackFormatter<Foreign>
         {
-            public abstract void Write(ref MessagePackWriter writer, Foreign value);
+            public abstract void Write(ref BufferWriterWriteBuffer writer, Foreign value);
             public abstract Foreign Read(ref MessagePackReader reader);
             public abstract int SizeOf(Foreign value);
         }

@@ -19,12 +19,12 @@ namespace RemotePingPong.RealPayload.MsgPack
     /// MessagePack arm -- same shape as
     /// <see cref="RemotePingPong.RealPayload.Protobuf.RealBenchmarkProtobufSerializer"/> (a string
     /// manifest, a single-case switch in <see cref="FromBinary(byte[], string)"/>), but calls
-    /// <see cref="MessagePackSerializer.Serialize{T}(T, MessagePackSerializerOptions?, System.Threading.CancellationToken)"/>/
-    /// <see cref="MessagePackSerializer.Deserialize{T}(System.ReadOnlyMemory{byte}, MessagePackSerializerOptions?, System.Threading.CancellationToken)"/>
+    /// <see cref="MessagePackSerializer.Serialize{T}(T, MessagePackSerializerOptions?)"/>/
+    /// <see cref="MessagePackSerializer.Deserialize{T}(System.ReadOnlySpan{byte}, MessagePackSerializerOptions?)"/>
     /// against <see cref="RealBenchmarkMessage"/>'s own <c>[MessagePackObject]</c>/<c>[Key(n)]</c>
     /// POCO (see RealBenchmarkMessages.cs) instead of Google.Protobuf's generated
-    /// <c>ToByteArray</c>/<c>Parser</c>. Deliberately uses <see cref="MessagePackSerializerOptions.Standard"/>
-    /// -- the Standard resolver, contract ([Key]-attribute) mode, no compression -- rather than a
+    /// <c>ToByteArray</c>/<c>Parser</c>. Deliberately uses <see cref="MessagePackSerializerOptions.Default"/>
+    /// -- the default resolver, contract ([Key]-attribute) mode, no compression -- rather than a
     /// typeless or LZ4-compressed options instance: this arm measures raw attribute-based MessagePack
     /// serializer speed, not typeless dynamic dispatch or block compression.
     /// </summary>
@@ -38,7 +38,7 @@ namespace RemotePingPong.RealPayload.MsgPack
         public const int IdentifierValue = 987003;
         public const string ManifestName = "real-benchmark-v1";
 
-        private static readonly MessagePackSerializerOptions Options = MessagePackSerializerOptions.Standard;
+        private static readonly MessagePackSerializerOptions Options = MessagePackSerializerOptions.Default;
 
         public RealBenchmarkMsgPackSerializer(ExtendedActorSystem system) : base(system)
         {

@@ -81,8 +81,8 @@ public sealed class ArteryInboundEofSpec : AkkaSpec
     [InlineData(4, true)]
     public async Task Should_CompleteAndDeliverAcceptedFrames_When_InputIsWhole(int lanes, bool fragmented)
     {
-        using var first = ArteryEnvelopeCodec.Encode(Sys.Serialization, 42, null, "akka://local/user/target", "first");
-        using var second = ArteryEnvelopeCodec.Encode(Sys.Serialization, 42, null, "akka://local/user/target", "second");
+        using var first = ArteryEnvelopeCodec.Encode(Sys.Serialization, 42, null, "akka://local/user/target", "first", ArteryEnvelopeCodecSpec.DefaultMaxFrameLength);
+        using var second = ArteryEnvelopeCodec.Encode(Sys.Serialization, 42, null, "akka://local/user/target", "second", ArteryEnvelopeCodecSpec.DefaultMaxFrameLength);
         var frames = first.WrittenSpan.ToArray().Concat(second.WrittenSpan.ToArray()).ToArray();
         var materializer = ActorMaterializer.Create(Sys);
         try
@@ -130,7 +130,7 @@ public sealed class ArteryInboundEofSpec : AkkaSpec
     [InlineData(4)]
     public async Task Should_RejectTruncatedTail_When_PendingOutputDrainsAfterEof(int lanes)
     {
-        using var encoded = ArteryEnvelopeCodec.Encode(Sys.Serialization, 42, null, null, new ArteryHeartbeat());
+        using var encoded = ArteryEnvelopeCodec.Encode(Sys.Serialization, 42, null, null, new ArteryHeartbeat(), ArteryEnvelopeCodecSpec.DefaultMaxFrameLength);
         var bytes = Preamble().Concat(encoded.WrittenSpan.ToArray()).Concat(encoded.WrittenSpan.ToArray())
             .Concat(new byte[] { 8, 0 }).ToArray();
         var materializer = ActorMaterializer.Create(Sys);
@@ -157,7 +157,7 @@ public sealed class ArteryInboundEofSpec : AkkaSpec
     [Fact(DisplayName = "Artery EOF checks framing after a full lane resumes and drains accepted work")]
     public async Task Should_RejectTruncatedTail_When_LaneBackpressureClearsAfterEof()
     {
-        using var encoded = ArteryEnvelopeCodec.Encode(Sys.Serialization, 42, null, "akka://local/user/target", "frame");
+        using var encoded = ArteryEnvelopeCodec.Encode(Sys.Serialization, 42, null, "akka://local/user/target", "frame", ArteryEnvelopeCodecSpec.DefaultMaxFrameLength);
         var frame = encoded.WrittenSpan.ToArray();
         var bytes = Preamble().Concat(Enumerable.Range(0, 12).SelectMany(_ => frame)).Concat(new byte[] { 8, 0 }).ToArray();
         var entered = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);

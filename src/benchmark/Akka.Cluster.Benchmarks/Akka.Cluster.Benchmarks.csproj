@@ -11,6 +11,7 @@
 
     <ItemGroup>
       <ProjectReference Include="..\..\contrib\cluster\Akka.Cluster.Sharding\Akka.Cluster.Sharding.csproj" />
+      <ProjectReference Include="..\..\contrib\cluster\Akka.DistributedData.TestMessages\Akka.DistributedData.TestMessages.csproj" />
     </ItemGroup>
 
     <ItemGroup>

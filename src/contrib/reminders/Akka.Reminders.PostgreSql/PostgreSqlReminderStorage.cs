@@ -1,6 +1,7 @@
 #nullable enable
 
 using System.Data;
+using System.Text;
 using Akka.Actor;
 using Akka.Reminders.PostgreSql.Configuration;
 using Akka.Reminders.PostgreSql.Internal;
@@ -11,7 +12,7 @@ namespace Akka.Reminders.PostgreSql;
 /// <summary>
 /// PostgreSQL implementation of <see cref="IReminderStorage"/>.
 /// </summary>
-public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStorage, IReminderRetryPolicyStorage
+public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStorage, IReminderRetryPolicyStorage, IReminderKeyLimitStorage
 {
     private readonly PostgreSqlReminderStorageSettings _settings;
     private readonly ISqlDialect _dialect;
@@ -29,6 +30,13 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
 
     private const int MaxUpsertedRemindersPerStatement = 120;
     private const int MaxRemindersPerStatusUpdate = 300;
+    private const int MaxKeyColumnLength = 255;
+
+    // The 8 KiB B-tree page permits a 2704-byte index entry. Subtract the 8-byte tuple header,
+    // three 4-byte varlena headers, the 8-byte timestamp, and up to 3 bytes of padding before
+    // each of the second and third strings: 2704 - 8 - 12 - 8 - 6 = 2670.
+    // The timestamp's 8-byte alignment fits within the already aligned 2696-byte prefix budget.
+    private const int MaxCombinedKeyByteLength = 2670;
 
     public PostgreSqlReminderStorage(PostgreSqlReminderStorageSettings settings, ActorSystem system)
     {
@@ -38,6 +46,50 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         _serialization = system.Serialization;
         _log = Logging.GetLogger(system, GetType());
         _dialect = PostgreSqlDialect.Instance;
+    }
+
+    string? IReminderKeyLimitStorage.ValidateKey(ReminderEntity entity, ReminderKey key) => ValidateKey(entity, key);
+
+    private static string? ValidateKey(ReminderEntity entity, ReminderKey key)
+    {
+        var regionLength = CountCharacters(entity.ShardRegionName);
+        var entityIdLength = CountCharacters(entity.EntityId);
+        var keyLength = CountCharacters(key.Name);
+        if (regionLength > MaxKeyColumnLength || entityIdLength > MaxKeyColumnLength || keyLength > MaxKeyColumnLength)
+            return $"PostgreSQL storage limits the shard region name, entity ID, and reminder key to {MaxKeyColumnLength} characters each. " +
+                   $"Measured lengths were {DescribeLength("shard region name", regionLength)}, " +
+                   $"{DescribeLength("entity ID", entityIdLength)}, and {DescribeLength("reminder key", keyLength)}.";
+
+        var regionBytes = Encoding.UTF8.GetByteCount(entity.ShardRegionName ?? string.Empty);
+        var entityIdBytes = Encoding.UTF8.GetByteCount(entity.EntityId ?? string.Empty);
+        var keyBytes = Encoding.UTF8.GetByteCount(key.Name ?? string.Empty);
+        var totalBytes = regionBytes + entityIdBytes + keyBytes;
+        if (totalBytes > MaxCombinedKeyByteLength)
+            return $"PostgreSQL storage limits the shard region name, entity ID, and reminder key to {MaxCombinedKeyByteLength} UTF-8 bytes combined. " +
+                   $"Shard region name ({regionBytes}) + entity ID ({entityIdBytes}) + reminder key ({keyBytes}) = {totalBytes} UTF-8 bytes.";
+
+        return null;
+
+        static string DescribeLength(string field, int length)
+            => length > MaxKeyColumnLength ? $"{field} ({length}, over the limit)" : $"{field} ({length})";
+    }
+
+    private static int CountCharacters(string? value)
+    {
+        if (value is null)
+            return 0;
+
+        var count = value.Length;
+        for (var i = 0; i < value.Length - 1; i++)
+        {
+            if (char.IsSurrogatePair(value, i))
+            {
+                count--;
+                i++;
+            }
+        }
+
+        return count;
     }
 
     private static DateTimeOffset TruncateToMicroseconds(DateTimeOffset dto)
@@ -50,6 +102,9 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         ScheduledReminder reminder,
         CancellationToken cancellationToken = default)
     {
+        if (ValidateKey(reminder.Entity, reminder.Key) is { } validationError)
+            return new ReminderProtocol.ReminderScheduled(reminder.ToScheduleReminder(), ReminderScheduleResponseCode.InvalidKey, validationError);
+
         await EnsureInitializedAsync(cancellationToken);
         if (!_hasRetryPolicyColumn && reminder.RetryPolicy != ReminderRetryPolicy.UseConfiguredAttemptLimit)
             return new ReminderProtocol.ReminderScheduled(reminder.ToScheduleReminder(),
@@ -522,18 +577,53 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
     public async Task<IReadOnlyList<ScheduledReminder>> GetTimedOutAckRemindersAsync(DateTimeOffset now, ReminderBatchSize maxCount, CancellationToken cancellationToken = default)
     {
         await EnsureInitializedAsync(cancellationToken);
+
         var reminders = new List<ScheduledReminder>();
         await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
         await connection.OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = _dialect.GetTimedOutAckRemindersSql(_settings.SchemaName, _settings.TableName, maxCount.Value, _hasRetryPolicyColumn);
-        command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
-        _dialect.AddParameter(command, "@Now", TruncateToMicroseconds(now));
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+
+        var skipped = 0;
+        UnreadablePayloadException? firstSkipped = null;
+        var seen = new HashSet<(ReminderEntity, ReminderKey, DateTimeOffset)>();
+
+        // Skip rows whose payload can't be read and leave them AwaitingAck; widen the page past them,
+        // as GetNextRemindersAsync does, so they can't block the other timed-out deliveries.
+        for (var limit = maxCount.Value; ; limit = (int)Math.Min(int.MaxValue, Math.Max(limit * 2L, (long)maxCount.Value + skipped)))
         {
-            reminders.Add(ReadReminderFromReader(reader));
+            var skippedBefore = skipped;
+            var rows = 0;
+            await using var command = connection.CreateCommand();
+            command.CommandText = _dialect.GetTimedOutAckRemindersSql(_settings.SchemaName, _settings.TableName, limit, _hasRetryPolicyColumn);
+            command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
+            _dialect.AddParameter(command, "@Now", TruncateToMicroseconds(now));
+
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                rows++;
+                if (!seen.Add(ReadKeyFromReader(reader)))
+                    continue;
+
+                try
+                {
+                    reminders.Add(ReadReminderFromReader(reader));
+                    if (reminders.Count >= maxCount.Value)
+                        break;
+                }
+                catch (UnreadablePayloadException ex)
+                {
+                    skipped++;
+                    firstSkipped ??= ex;
+                }
+            }
+
+            if (reminders.Count >= maxCount.Value || skipped == skippedBefore || rows < limit)
+                break;
         }
+
+        if (firstSkipped is not null)
+            _log.Error(firstSkipped, "Skipped [{0}] timed-out reminder occurrence(s) whose payload could not be deserialized; they stay AwaitingAck. First: [{1}] / [{2}] due at [{3}]",
+                skipped, firstSkipped.Entity, firstSkipped.Key, firstSkipped.DueTimeUtc);
 
         return reminders;
     }
@@ -550,7 +640,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT *
-            FROM "{_settings.SchemaName}"."{_settings.TableName}"
+            FROM {PostgreSqlDialect.QualifyTableName(_settings.SchemaName, _settings.TableName)}
             WHERE shard_region_name = @ShardRegionName
               AND entity_id = @EntityId
               AND reminder_key = @ReminderKey
@@ -575,7 +665,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT MIN(ack_deadline_utc) FROM \"" + _settings.SchemaName + "\".\"" + _settings.TableName + "\" WHERE completion_status = 'AwaitingAck' AND is_completed = FALSE;";
+        command.CommandText = $"SELECT MIN(ack_deadline_utc) FROM {PostgreSqlDialect.QualifyTableName(_settings.SchemaName, _settings.TableName)} WHERE completion_status = 'AwaitingAck' AND is_completed = FALSE;";
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         var result = await command.ExecuteScalarAsync(cancellationToken);
 
@@ -623,7 +713,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         command.CommandText = $"""
             SELECT when_utc, attempt_count, last_failure_reason, completion_status,
                    delivery_deadline_utc, delivered_at_utc, ack_deadline_utc, completed_at_utc
-            FROM "{_settings.SchemaName}"."{_settings.TableName}"
+            FROM {PostgreSqlDialect.QualifyTableName(_settings.SchemaName, _settings.TableName)}
             WHERE shard_region_name = @ShardRegionName
               AND entity_id = @EntityId
               AND reminder_key = @ReminderKey

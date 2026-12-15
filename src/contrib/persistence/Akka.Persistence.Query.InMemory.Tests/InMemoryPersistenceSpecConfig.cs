@@ -5,8 +5,11 @@
 //  </copyright>
 // -----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
 using System.Threading;
+using Akka.Actor;
 using Akka.Configuration;
 
 namespace Akka.Persistence.Query.InMemory.Tests;
@@ -44,4 +47,21 @@ public static class InMemoryPersistenceSpecConfig
             akka.persistence.snapshot-store.plugin = "akka.persistence.snapshot-store.inmem"
             """)
         .WithFallback(InMemoryReadJournal.DefaultConfiguration());
+
+    internal sealed class Writer(string persistenceId) : UntypedPersistentActor
+    {
+        public static Props Props(string id) => Actor.Props.Create(() => new Writer(id));
+
+        public override string PersistenceId { get; } = persistenceId;
+
+        protected override void OnRecover(object message)
+        {
+        }
+
+        protected override void OnCommand(object message)
+        {
+            var replyTo = Sender;
+            Persist(message, evt => replyTo.Tell(evt));
+        }
+    }
 }

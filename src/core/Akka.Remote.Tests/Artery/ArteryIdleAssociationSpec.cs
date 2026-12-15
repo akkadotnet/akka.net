@@ -91,7 +91,7 @@ namespace Akka.Remote.Tests.Artery
                     TestActor.Path.ToStringWithAddress(RARP.For(Sys).Provider.DefaultAddress), $"{address}/user/echo");
                 var returnMethod = typeof(ArteryRemoting).GetMethod("ReturnUndeliveredOutboundElement",
                     BindingFlags.NonPublic | BindingFlags.Instance)!;
-                returnMethod.Invoke(transport, new object[] { address, association, ArteryStreamId.Ordinary, returned, 0 });
+                returnMethod.Invoke(transport, new object[] { address, association, ArteryStreamId.Ordinary, returned, association.BeginCarryGeneration(0), 0 });
                 await ExpectMsgAsync("late-return", TimeSpan.FromSeconds(5), cancellationToken: cancellation);
             }
             finally

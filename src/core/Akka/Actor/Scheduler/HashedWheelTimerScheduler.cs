@@ -102,13 +102,14 @@ namespace Akka.Actor
         private long _startTime;
         private long _tick;
         private readonly int _mask;
-#if NET6_0_OR_GREATER
-        private readonly TaskCompletionSource _workerInitialized = new();
-#else
-        private readonly CountdownEvent _workerInitialized = new(1);
-#endif
         private readonly ConcurrentQueue<SchedulerRegistration> _registrations = new();
         private readonly Bucket[] _wheel;
+        private readonly object _startStopLock = new();
+
+        private int _disposed;
+
+        // Test-only hook for pausing before or after the registration is enqueued.
+        internal Action<Action>? EnqueueHook;
 
         // ReSharper disable InconsistentNaming
         private const int WORKER_STATE_INIT = 0;
@@ -119,7 +120,7 @@ namespace Akka.Actor
         /// <summary>
         /// 0 - init, 1 - started, 2 - shutdown
         /// </summary>
-        private volatile int _workerState = WORKER_STATE_INIT;
+        private int _workerState = WORKER_STATE_INIT;
 
         private static Bucket[] CreateWheel(int ticksPerWheel, ILoggingAdapter log)
         {
@@ -143,60 +144,37 @@ namespace Akka.Actor
             return normalizedTicksPerWheel;
         }
 
-        private readonly HashSet<SchedulerRegistration> _unprocessedRegistrations = new();
         private readonly HashSet<SchedulerRegistration> _rescheduleRegistrations = new();
-        
-#if NET6_0_OR_GREATER
+
         private PeriodicTimer? _timer;
         private readonly CancellationTokenSource _cts = new();
 
         private void Start()
         {
-            // only read the worker state once so it can't be a moving target for else-branch
-            var workerStateRead = _workerState;
-            if (workerStateRead == WORKER_STATE_STARTED)
-            {
-                // do nothing
-            }
-            else if (workerStateRead == WORKER_STATE_INIT)
-            {
-                if (Interlocked.CompareExchange(ref _workerState, WORKER_STATE_STARTED, WORKER_STATE_INIT) == WORKER_STATE_INIT)
-                {
-                    _timer ??= new PeriodicTimer(_timerDuration);
-                    Task.Run(() => RunAsync(_cts.Token).ConfigureAwait(false)); // start the clock
-                }
-            }
-            else if (workerStateRead == WORKER_STATE_SHUTDOWN)
-            {
-                throw new SchedulerException("cannot enqueue after timer shutdown");
-            }
-            else
-            {
-                throw new InvalidOperationException($"Worker in invalid state: {workerStateRead}");
-            }
+            if (Volatile.Read(ref _workerState) == WORKER_STATE_STARTED)
+                return;
 
-            if(_startTime == 0)
-                _workerInitialized.Task.Wait();
+            lock (_startStopLock)
+            {
+                if (_workerState == WORKER_STATE_STARTED)
+                    return;
+                if (_workerState == WORKER_STATE_SHUTDOWN)
+                    throw new SchedulerException("cannot enqueue after timer shutdown");
+
+                var timer = new PeriodicTimer(_timerDuration);
+                _timer = timer;
+                _startTime = Util.MonotonicClock.GetTicksHighRes();
+                var token = _cts.Token;
+                Task.Run(() => RunAsync(timer, token));
+                Volatile.Write(ref _workerState, WORKER_STATE_STARTED);
+            }
         }
 
-        private async Task RunAsync(CancellationToken token)
+        private async Task RunAsync(PeriodicTimer timer, CancellationToken token)
         {
-            if (_timer is null)
-                throw new Exception("Scheduler has not been initialized");
-            
-            // Initialize the clock
-            _startTime = Util.MonotonicClock.GetTicksHighRes();
-            if (_startTime == 0)
-            {
-                // 0 means it's an uninitialized value, so bump to 1 to indicate it's started
-                _startTime = 1;
-            }
-
-            _workerInitialized.SetResult();
-
             try
             {
-                while (await _timer.WaitForNextTickAsync(token))
+                while (await timer.WaitForNextTickAsync(token))
                 {
                     var deadline = Util.MonotonicClock.GetTicksHighRes() - _startTime;
                     var clockDrift = deadline - _tickDuration * _tick;
@@ -218,24 +196,19 @@ namespace Akka.Actor
                     }
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
                 // ignore
             }
-
-            // empty all of the buckets
-            foreach (var bucket in _wheel)
-                bucket.ClearRegistrations(_unprocessedRegistrations);
-
-            // empty tasks that haven't been placed into a bucket yet
-            foreach (var reg in _registrations)
+            catch (Exception ex)
             {
-                if (!reg.Cancelled)
-                    _unprocessedRegistrations.Add(reg);
+                FailWorker(ex);
             }
-
-            // return the list of unprocessedRegistrations and signal that we're finished
-            _stopped.TrySetResult(_unprocessedRegistrations);
+            finally
+            {
+                timer.Dispose();
+                CompleteShutdown();
+            }
         }
 
         private void ProcessReschedule(long now)
@@ -248,123 +221,10 @@ namespace Akka.Actor
 
             _rescheduleRegistrations.Clear();
         }
-#else
-        private Thread? _worker;
-
-        private void Start()
-        {
-            if (_workerState == WORKER_STATE_STARTED) { } // do nothing
-            else if (_workerState == WORKER_STATE_INIT)
-            {
-                _worker ??= new Thread(Run) { IsBackground = true };
-                if (Interlocked.CompareExchange(ref _workerState, WORKER_STATE_STARTED, WORKER_STATE_INIT) ==
-                    WORKER_STATE_INIT)
-                {
-                    _worker.Start();
-                }
-            }
-            else if (_workerState is WORKER_STATE_SHUTDOWN)
-            {
-                throw new SchedulerException("cannot enqueue after timer shutdown");
-            }
-            else
-            {
-                throw new InvalidOperationException($"Worker in invalid state: {_workerState}");
-            }
-            
-            while (_startTime == 0)
-            {
-                _workerInitialized.Wait();
-            }
-        }
-        
-        
-        /// <summary>
-        /// Scheduler thread entry method
-        /// </summary>
-        private void Run()
-        {
-            // Initialize the clock
-            _startTime = HighResMonotonicClock.Ticks;
-            if (_startTime == 0)
-            {
-                // 0 means it's an uninitialized value, so bump to 1 to indicate it's started
-                _startTime = 1;
-            }
-
-            _workerInitialized.Signal();
-
-            do
-            {
-                var deadline = WaitForNextTick();
-                if (deadline > 0)
-                {
-                    var idx = (int)(_tick & _mask);
-                    var bucket = _wheel[idx];
-                    TransferRegistrationsToBuckets();
-                    bucket.Execute(deadline);
-                    _tick++; // it will take 2^64 * 10ms for this to overflow
-
-                    bucket.ClearReschedule(_rescheduleRegistrations);
-                    ProcessReschedule();
-                }
-            } while (_workerState == WORKER_STATE_STARTED);
-
-            // empty all of the buckets
-            foreach (var bucket in _wheel)
-                bucket.ClearRegistrations(_unprocessedRegistrations);
-
-            // empty tasks that haven't been placed into a bucket yet
-            foreach (var reg in _registrations)
-            {
-                if (!reg.Cancelled)
-                    _unprocessedRegistrations.Add(reg);
-            }
-
-            // return the list of unprocessedRegistrations and signal that we're finished
-            _stopped.TrySetResult(_unprocessedRegistrations);
-        }
-
-        private void ProcessReschedule()
-        {
-            foreach (var sched in _rescheduleRegistrations)
-            {
-                var nextDeadline = HighResMonotonicClock.Ticks - _startTime + sched.Offset;
-                sched.Deadline = nextDeadline;
-                PlaceInBucket(sched);
-            }
-
-            _rescheduleRegistrations.Clear();
-        }
-
-        private long WaitForNextTick()
-        {
-            var deadline = _tickDuration * (_tick + 1);
-            unchecked // just to avoid trouble with long-running applications
-            {
-                for (;;)
-                {
-                    long currentTime = HighResMonotonicClock.Ticks - _startTime;
-                    var sleepMs = ((deadline - currentTime + TimeSpan.TicksPerMillisecond - 1) / TimeSpan.TicksPerMillisecond);
-
-                    if (sleepMs <= 0) // no need to sleep
-                    {
-                        if (currentTime == long.MinValue) // wrap-around
-                            return -long.MaxValue;
-                        return currentTime;
-                    }
-
-                    Thread.Sleep(TimeSpan.FromMilliseconds(sleepMs));
-                }
-            }
-        }
-#endif
-
 
         private void TransferRegistrationsToBuckets()
         {
-            // transfer only max. 100000 registrations per tick to prevent a thread to stale the workerThread when it just
-            // adds new timeouts in a loop.
+            // Bound transfers per tick so continuous enqueues cannot stall the timer loop.
             for (var i = 0; i < 100000; i++)
             {
                 if (!_registrations.TryDequeue(out var reg))
@@ -373,7 +233,7 @@ namespace Akka.Actor
                     break;
                 }
 
-                if (reg.Cancelled)
+                if (!reg.TryTake() || reg.Cancelled)
                 {
                     // cancelled before we could process it
                     continue;
@@ -419,8 +279,23 @@ namespace Akka.Actor
             var deadline = HighResMonotonicClock.Ticks + delay.Ticks - _startTime;
             var offset = interval.Ticks;
             var reg = new SchedulerRegistration(action, cancelable) { Deadline = deadline, Offset = offset };
-            _registrations.Enqueue(reg);
+            if (EnqueueHook is { } hook)
+                EnqueueWithHook(hook, reg);
+            else
+                _registrations.Enqueue(reg);
+
+            // ConcurrentQueue.Enqueue reserves its slot with an interlocked operation.
+            // TryDequeue waits for reserved slots to be published.
+            // That fence orders the reservation before this read. The shutdown exchange orders
+            // closing admission before the final drain. If we read STARTED, the drain must see
+            // our reservation unless the worker already dequeued it. If we read SHUTDOWN, the
+            // producer and the consumer settle ownership with a CAS on this registration.
+            if (Volatile.Read(ref _workerState) == WORKER_STATE_SHUTDOWN && reg.TryReject())
+                throw new SchedulerException("cannot enqueue after timer shutdown");
         }
+
+        private void EnqueueWithHook(Action<Action> hook, SchedulerRegistration registration)
+            => hook(() => _registrations.Enqueue(registration));
 
         /// <inheritdoc/>
         protected override void InternalScheduleTellRepeatedly(TimeSpan initialDelay, TimeSpan interval,
@@ -454,31 +329,59 @@ namespace Akka.Actor
             InternalSchedule(initialDelay, interval, action, cancelable);
         }
 
-        private readonly TaskCompletionSource<IEnumerable<SchedulerRegistration>> _stopped = new();
+        private readonly TaskCompletionSource<HashSet<SchedulerRegistration>> _stopped = new();
 
-        private static readonly Task<IEnumerable<SchedulerRegistration>> Completed =
-            Task.FromResult((IEnumerable<SchedulerRegistration>)new List<SchedulerRegistration>());
-
-        private Task<IEnumerable<SchedulerRegistration>> Stop()
+        private int BeginShutdown()
         {
-            if (Interlocked.CompareExchange(ref _workerState, WORKER_STATE_SHUTDOWN, WORKER_STATE_STARTED) ==
-                WORKER_STATE_STARTED)
+            lock (_startStopLock)
             {
-#if NET6_0_OR_GREATER
-                _cts.Cancel();
-#endif
-                // Let remaining work that is already being processed finished. The termination task will complete afterwards
-                return _stopped.Task;
+                return Interlocked.Exchange(ref _workerState, WORKER_STATE_SHUTDOWN);
             }
-
-            return Completed;
         }
 
+        private void FailWorker(Exception ex)
+        {
+            // A failed tick may have partially updated the wheel. Close admission before logging.
+            BeginShutdown();
+            Log.Error(ex, "HashedWheelTimerScheduler loop terminated unexpectedly. The scheduler has stopped and the actor system should be restarted.");
+        }
+
+        private void CompleteShutdown()
+        {
+            var unprocessed = new HashSet<SchedulerRegistration>(_rescheduleRegistrations);
+            _rescheduleRegistrations.Clear();
+            foreach (var bucket in _wheel)
+                bucket.Drain(unprocessed);
+
+            while (_registrations.TryDequeue(out var registration))
+            {
+                if (registration.TryTake())
+                    unprocessed.Add(registration);
+            }
+
+            _stopped.TrySetResult(unprocessed);
+        }
+
+        /// <summary>
+        /// Stops the scheduler and runs outstanding work. Concurrent callers return immediately
+        /// while the first call completes shutdown and runs the remaining work.
+        /// </summary>
         public void Dispose()
         {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+                return;
+
+            HashSet<SchedulerRegistration>? unprocessed = null;
             try
             {
-                var stopped = Stop();
+                var previousState = BeginShutdown();
+                if (previousState == WORKER_STATE_INIT)
+                    return;
+
+                if (previousState == WORKER_STATE_STARTED)
+                    _cts.Cancel();
+
+                var stopped = _stopped.Task;
                 if (!stopped.Wait(_shutdownTimeout))
                 {
                     Log.Warning("Failed to shutdown scheduler within {0}", _shutdownTimeout);
@@ -486,11 +389,13 @@ namespace Akka.Actor
                 }
 
                 // Execute all outstanding work items
-                foreach (var task in stopped.Result)
+                unprocessed = stopped.GetAwaiter().GetResult();
+                foreach (var task in unprocessed)
                 {
                     try
                     {
-                        task.Action.Run();
+                        if (!task.Cancelled)
+                            task.Run();
                     }
                     catch (SchedulerException)
                     {
@@ -509,12 +414,10 @@ namespace Akka.Actor
             }
             finally
             {
-                _unprocessedRegistrations.Clear();
+                unprocessed?.Clear();
                 
-#if NET6_0_OR_GREATER
                 _timer?.Dispose();
                 _cts.Dispose();
-#endif
             }
         }
 
@@ -548,28 +451,23 @@ namespace Akka.Actor
                 return $"[{_receiver}.Tell({_message}, {_sender})]";
             }
 
-#if NET6_0_OR_GREATER
             public void Execute()
             {
                 Run();
             }
-#endif
         }
 
-        private class SchedulerRegistration
+        private sealed class SchedulerRegistration
         {
-            /// <summary>
-            /// The cancellation handle, if any
-            /// </summary>
-            public readonly ICancelable? Cancellation;
-
-            /// <summary>
-            /// The task to be executed
-            /// </summary>
-            public readonly IRunnable Action;
+            private const int Pending = 0;
+            private const int Taken = 1;
+            private const int Rejected = 2;
+            private int _claim;
+            private ICancelable? _cancellation;
+            private IRunnable? _action;
 
             /*
-             * Linked list is only ever modified from the scheduler thread, so this
+             * The timer worker owns all linked list mutations, so this
              * implementation does not need to be synchronized or implement CAS semantics.
              */
             public SchedulerRegistration? Next;
@@ -589,9 +487,25 @@ namespace Akka.Actor
 
             public SchedulerRegistration(IRunnable action, ICancelable? cancellation)
             {
-                Action = action;
-                Cancellation = cancellation;
+                _action = action;
+                _cancellation = cancellation;
             }
+
+            public bool TryTake() => Interlocked.CompareExchange(ref _claim, Taken, Pending) == Pending;
+
+            public bool TryReject()
+            {
+                if (Interlocked.CompareExchange(ref _claim, Rejected, Pending) != Pending)
+                    return false;
+
+                // The final drain may have already passed this slot. Release the rejected work
+                // even if the queue will keep the registration itself until the scheduler is collected.
+                _action = null;
+                _cancellation = null;
+                return true;
+            }
+
+            public void Run() => _action!.Run(); // Only the consumer that took the registration can run it.
 
             /// <summary>
             /// Determines if this task will need to be re-scheduled according to its <see cref="Offset"/>.
@@ -601,7 +515,7 @@ namespace Akka.Actor
             /// <summary>
             /// If <c>true</c>, we skip execution of this task.
             /// </summary>
-            public bool Cancelled => Cancellation?.IsCancellationRequested ?? false;
+            public bool Cancelled => _cancellation?.IsCancellationRequested ?? false;
 
             /// <summary>
             /// The <see cref="Bucket"/> to which this registration belongs.
@@ -623,7 +537,7 @@ namespace Akka.Actor
             public override string ToString()
             {
                 return
-                    $"ScheduledWork(Deadline={Deadline}, RepeatEvery={Offset}, Cancelled={Cancelled}, Work={Action})";
+                    $"ScheduledWork(Deadline={Deadline}, RepeatEvery={Offset}, Cancelled={Cancelled}, Work={_action})";
             }
         }
 
@@ -687,17 +601,12 @@ namespace Akka.Actor
             /// Empty this bucket
             /// </summary>
             /// <param name="registrations">A set of registrations to populate.</param>
-            public void ClearRegistrations(HashSet<SchedulerRegistration> registrations)
+            public void Drain(HashSet<SchedulerRegistration> registrations)
             {
-                for (;;)
-                {
-                    var reg = Poll();
-                    if (reg == null)
-                        return;
-                    if (reg.Cancelled)
-                        continue;
-                    registrations.Add(reg);
-                }
+                while (Poll() is { } registration)
+                    registrations.Add(registration);
+                while (PollReschedule() is { } reschedule)
+                    registrations.Add(reschedule);
             }
 
             /// <summary>
@@ -740,7 +649,7 @@ namespace Akka.Actor
                             try
                             {
                                 // Execute the scheduled work
-                                current.Action.Run();
+                                current.Run();
                             }
                             catch (Exception ex)
                             {

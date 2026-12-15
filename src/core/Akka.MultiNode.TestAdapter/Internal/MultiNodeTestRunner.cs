@@ -290,13 +290,11 @@ namespace Akka.MultiNode.TestAdapter.Internal
         {
             var nodeInfo = new TimelineLogCollectorActor.NodeInfo(_test.Node, _test.Role, _options.Platform, TestCase.TestCaseDisplayName);
 
-            void OutputHandler(object sender, DataReceivedEventArgs eventArgs)
+#nullable enable
+            void OutputHandler(string? data)
             {
-                if (eventArgs?.Data != null)
+                if (data != null)
                 {
-                    var data = eventArgs.Data;
-                    // stdout and stderr callbacks run on separate threads, and both write to the
-                    // same output buffer and exception lists.
                     lock (_outputLock)
                     {
                         _outputBuilder.AppendLine(data);
@@ -317,6 +315,7 @@ namespace Akka.MultiNode.TestAdapter.Internal
                     ExtractConductorPort(data);
                 }
             }
+#nullable restore
 
             var exitCode = -1;
             var (process, task) = RemoteHost.RemoteHost.RunProcessAsync(new Executor().Execute, _remoteArguments, opt =>

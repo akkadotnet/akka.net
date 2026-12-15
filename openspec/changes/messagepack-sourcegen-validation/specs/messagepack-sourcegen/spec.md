@@ -113,6 +113,10 @@ Generated serializers SHALL expose per-serializer registration helpers and SHALL
 - **WHEN** an application uses serializers from multiple assemblies
 - **THEN** the application SHALL compose per-serializer registrations explicitly into one `SerializationSetup`
 
+#### Scenario: Generated serializers choose a formatter for a message field
+- **WHEN** a serializable type supplies a default formatter for one of its field types
+- **THEN** generated serializers SHALL honor the default for both local and imported schemas, with an exact registration on the serializer taking precedence
+
 ### Requirement: Generated serializers support actor references
 
 Generated serializers SHALL support `IActorRef` fields using Akka's transport-aware actor-ref serialization helpers.
@@ -135,7 +139,7 @@ Generated serializers SHALL initially support immutable message designs and nest
 
 #### Scenario: Constructor argument matched by field name
 - **WHEN** the generator selects a constructor to reconstruct an `[AkkaSerializable]` type on deserialize
-- **THEN** it SHALL match each non-default constructor parameter to an `[AkkaField]` property by name, preferring an ordinal case-sensitive match and falling back to a unique case-insensitive match
+- **THEN** it SHALL match each non-default constructor parameter to an `[AkkaField]` property or field by name, preferring an ordinal case-sensitive match and falling back to a unique case-insensitive match
 
 #### Scenario: Init-only property or field message
 - **WHEN** a message assigns some or all of its `[AkkaField]` members through init-only property or field assignment rather than exclusively through a constructor
@@ -162,19 +166,19 @@ Generated serializers SHALL initially support immutable message designs and nest
 - **THEN** the generator SHALL reject it with a diagnostic
 
 #### Scenario: No usable constructor
-- **WHEN** no accessible constructor of an `[AkkaSerializable]` type maps every required parameter to an `[AkkaField]` property by name with an assignable type, and no uncovered property has an accessible setter
+- **WHEN** no accessible constructor of an `[AkkaSerializable]` type maps every required parameter to an `[AkkaField]` property or field by name with an assignable type, and no uncovered member can be assigned (a property with no accessible setter, or a readonly field)
 - **THEN** the generator SHALL fail compilation with a diagnostic
 
 #### Scenario: Ambiguous constructor parameter match
-- **WHEN** a constructor parameter matches more than one `[AkkaField]` property case-insensitively
+- **WHEN** a constructor parameter matches more than one `[AkkaField]` member case-insensitively
 - **THEN** the generator SHALL fail compilation with a diagnostic
 
 #### Scenario: Defaulted constructor parameter left uncovered
-- **WHEN** the selected constructor has a defaulted parameter that is not covered by any `[AkkaField]` property
+- **WHEN** the selected constructor has a defaulted parameter that is not covered by any `[AkkaField]` property or field
 - **THEN** the generator SHALL emit a diagnostic warning that the parameter silently resets to its default value on every deserialize
 
-#### Scenario: Inaccessible field property
-- **WHEN** an `[AkkaField]` property is static or has no accessible getter
+#### Scenario: Inaccessible field member
+- **WHEN** an `[AkkaField]` property or field is static, a constant, not accessible to the generated code, has no accessible getter, or is the backing field of an auto-property (`[field: AkkaField]`)
 - **THEN** the generator SHALL fail compilation with a diagnostic
 
 ### Requirement: Generated serializers support manifest-discriminated closed unions

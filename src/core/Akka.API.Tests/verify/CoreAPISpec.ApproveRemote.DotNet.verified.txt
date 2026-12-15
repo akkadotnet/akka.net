@@ -230,6 +230,12 @@ namespace Akka.Remote
         public void UnregisterTempActor(Akka.Actor.ActorPath path) { }
         public void UseActorOnNode(Akka.Remote.RemoteActorRef actor, Akka.Actor.Props props, Akka.Actor.Deploy deploy, Akka.Actor.IInternalActorRef supervisor) { }
     }
+    public sealed class RemoteException : Akka.Actor.AkkaException
+    {
+        public RemoteException(string originalTypeName, string? message, System.Exception? innerException) { }
+        public string OriginalTypeName { get; }
+        public override string ToString() { }
+    }
     public class RemoteSettings
     {
         public static readonly string AkkaScheme;
@@ -490,7 +496,13 @@ namespace Akka.Remote.Serialization
         public override int Identifier { get; }
         public override bool IncludeManifest { get; }
         public override object FromBinary(byte[] bytes, System.Type type) { }
+        public override object FromBinary(byte[] bytes, string manifest) { }
         public override byte[] ToBinary(object obj) { }
+    }
+    public sealed class ProtobufSerializerSetup : Akka.Actor.Setup.Setup
+    {
+        public System.Collections.Immutable.ImmutableHashSet<Google.Protobuf.Reflection.MessageDescriptor> MessageDescriptors { get; }
+        public static Akka.Remote.Serialization.ProtobufSerializerSetup Create(params Google.Protobuf.Reflection.MessageDescriptor[] messageDescriptors) { }
     }
     public sealed class SystemMessageSerializer : Akka.Serialization.Serializer
     {

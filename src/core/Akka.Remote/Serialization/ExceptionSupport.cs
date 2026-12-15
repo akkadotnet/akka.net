@@ -9,9 +9,10 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
+using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Util;
-using Akka.Util.Internal;
 using Google.Protobuf;
 using System.Runtime.Serialization;
 using Akka.Remote.Serialization.Proto.Msg;
@@ -21,7 +22,6 @@ namespace Akka.Remote.Serialization
     internal sealed class ExceptionSupport
     {
         private readonly WrappedPayloadSupport _wrappedPayloadSupport;
-        private const BindingFlags All = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
         private readonly HashSet<string> _defaultProperties = new()
         {
             "ClassName",
@@ -78,7 +78,8 @@ namespace Akka.Remote.Serialization
 
             var exceptionType = exception.GetType();
 
-            message.TypeName = exceptionType.TypeQualifiedName();
+            // an exception from another node keeps the type it had there, so sending it on changes nothing
+            message.TypeName = exception is RemoteException remote ? remote.OriginalTypeName : exceptionType.TypeQualifiedName();
             message.Message = exception.Message;
             message.StackTrace = exception.StackTrace ?? "";
             message.Source = exception.Source ?? "";
@@ -111,60 +112,39 @@ namespace Akka.Remote.Serialization
             return message;
         }
 
+        /// <summary>
+        /// Reads an exception as a <see cref="RemoteException"/>. The types Akka's own code matches on keep their type;
+        /// they are built through their public constructors. Custom fields are not read.
+        /// </summary>
         public Exception ExceptionFromProtoNet(Proto.Msg.ExceptionData proto)
         {
-            if (string.IsNullOrEmpty(proto.TypeName))
+            if (proto is null || string.IsNullOrEmpty(proto.TypeName))
                 return null;
 
-            var exceptionType = Type.GetType(proto.TypeName);
-            
-            // If type loading failed and type was forwarded from an older assembly,
-            // retry by loading the type from the older assembly name
-            if (exceptionType is null && proto.TypeForwardedFrom != string.Empty)
+            var message = proto.Message;
+            var inner = ExceptionFromProto(proto.InnerException);
+
+            var typeName = proto.TypeName.AsSpan();
+            var comma = typeName.IndexOf(',');
+            Exception exception = (comma < 0 ? typeName : typeName[..comma]) switch
             {
-                var typeName = $"{proto.TypeName[..proto.TypeName.IndexOf(',')]}, {proto.TypeForwardedFrom}";
-                exceptionType = Type.GetType(typeName);
-            }
+                // supervision deciders and Create; the two restart exceptions derive from ActorInitializationException
+                "Akka.Actor.ActorInitializationException" or
+                "Akka.Actor.PreRestartException" or
+                "Akka.Actor.PostRestartException" => new ActorInitializationException(message, inner),
+                "Akka.Actor.ActorKilledException" => new ActorKilledException(message),
+                "Akka.Actor.DeathPactException" => new DeathPactException(ActorRefs.Nobody),
+                // TailChopping routees catch these two
+                "Akka.Actor.AskTimeoutException" => new AskTimeoutException(message),
+                "System.Threading.Tasks.TaskCanceledException" => new TaskCanceledException(message, inner),
+                _ => new RemoteException(proto.TypeName, message, inner)
+            };
 
-            // If we still fail, throw.
-            if (exceptionType is null)
-                throw new SerializationException($"Failed to deserialize ExceptionData. Could not load {proto.TypeName}. {proto}");
+            exception.Source = ValueOrNull(proto.Source);
+            if (!string.IsNullOrEmpty(proto.StackTrace))
+                ExceptionDispatchInfo.SetRemoteStackTrace(exception, proto.StackTrace);
 
-            var serializationInfo = new SerializationInfo(exceptionType, _defaultFormatterConverter);
-
-            serializationInfo.AddValue("ClassName", proto.TypeName);
-            serializationInfo.AddValue("Message", ValueOrNull(proto.Message));
-            serializationInfo.AddValue("StackTraceString", ValueOrNull(proto.StackTrace));
-            serializationInfo.AddValue("Source", ValueOrNull(proto.Source));
-            serializationInfo.AddValue("InnerException", ExceptionFromProto(proto.InnerException));
-            serializationInfo.AddValue("HelpURL", string.Empty);
-            serializationInfo.AddValue("RemoteStackTraceString", null);
-            serializationInfo.AddValue("RemoteStackIndex", 0);
-            serializationInfo.AddValue("ExceptionMethod", null);
-            serializationInfo.AddValue("HResult", int.MinValue);
-
-            foreach (var field in proto.CustomFields)
-            {
-                var payload = _wrappedPayloadSupport.PayloadFrom(field.Value);
-                if (payload is ExceptionData exception)
-                    payload = ExceptionFromProto(exception);
-                serializationInfo.AddValue(field.Key, payload);
-            }
-
-            Exception obj = null;
-            ConstructorInfo constructorInfo = exceptionType.GetConstructor(
-                All,
-                null,
-                new[] { typeof(SerializationInfo), typeof(StreamingContext) },
-                null);
-
-            if (constructorInfo != null)
-            {
-                object[] args = { serializationInfo, new StreamingContext() };
-                obj = constructorInfo.Invoke(args).AsInstanceOf<Exception>();
-            }
-
-            return obj;
+            return exception;
         }
 
         private static string ValueOrNull(string value)

@@ -17,6 +17,7 @@ using Akka.Serialization.V2.Tests.Harness;
 using FluentAssertions;
 using Microsoft.CodeAnalysis;
 using MessagePack;
+using SerializerFoundation;
 using Xunit;
 
 namespace Akka.Serialization.V2.Tests;
@@ -36,6 +37,7 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
         using Akka.Actor;
         using Akka.Serialization.V2;
         using MessagePack;
+        using SerializerFoundation;
 
         namespace FormatterBackedSample;
 
@@ -47,11 +49,11 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
 
         public sealed class MoneyFormatter : IAkkaMessagePackFormatter<Money>
         {
-            public void Write(ref MessagePackWriter writer, Money value)
+            public void Write(ref BufferWriterWriteBuffer writer, Money value)
             {
                 writer.WriteArrayHeader(2);
-                writer.Write(value.Currency);
-                writer.Write(value.Cents);
+                writer.WriteString(value.Currency);
+                writer.WriteInt64(value.Cents);
             }
 
             public Money Read(ref MessagePackReader reader)
@@ -68,6 +70,10 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
 
         [AkkaSerializable(Manifest = "money-clash")]
         public sealed record Clash([property: AkkaField(1)] string Id) : IOrderProtocol;
+
+        // Money has no [AkkaField] fields either, but its formatter owns its bytes, so it must not take the fieldless path.
+        [AkkaSerializable(Manifest = "ping-v1", AllowEmpty = true)]
+        public sealed record Ping : IOrderProtocol;
 
         [AkkaSerializer<IOrderProtocol>("orders-formatter", 150104)]
         MONEY_INCLUDE
@@ -106,6 +112,74 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
         result.GeneratorDiagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         result.CompileDiagnostics.Where(diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning && diagnostic.Id != "CS1701")
             .Select(diagnostic => diagnostic.ToString()).Should().BeEmpty();
+    }
+
+    // The target is an unannotated class in a referenced assembly (the case the docs describe), a struct,
+    // an abstract class or an interface. For the last three the generated serializer also round-trips.
+    // The referenced assembly only exists as metadata, so that case is compile-only.
+    [Theory(DisplayName = "Should_AcceptInclude_When_TargetIsAReferencedStructAbstractOrInterfaceType")]
+    [InlineData("", "default!")]
+    [InlineData("public readonly struct Target { }", "default")]
+    [InlineData("public abstract class Target { } public sealed class Impl : Target { }", "new Impl()")]
+    [InlineData("public interface Target { } public sealed class Impl : Target { }", "new Impl()")]
+    public void Should_AcceptInclude_When_TargetIsAReferencedStructAbstractOrInterfaceType(string declaration, string created)
+    {
+        var referenced = declaration.Length == 0;
+        var references = referenced
+            ? new[] { GeneratorTestHarness.CompileToReference("namespace Pkg; public sealed class Target { }", "Pkg") }
+            : Array.Empty<MetadataReference>();
+        var source = $$"""
+            #nullable enable
+            {{(referenced ? "using Pkg;" : string.Empty)}}
+            using Akka.Actor;
+            using Akka.Serialization.V2;
+            using MessagePack;
+            using SerializerFoundation;
+
+            namespace TargetKindSample;
+
+            public interface IProto { }
+
+            {{declaration}}
+
+            public sealed class TargetFormatter : IAkkaMessagePackFormatter<Target>
+            {
+                public void Write(ref BufferWriterWriteBuffer writer, Target value) => writer.WriteInt32(1);
+
+                public Target Read(ref MessagePackReader reader)
+                {
+                    reader.ReadInt32();
+                    return {{created}};
+                }
+
+                public int SizeOf(Target value) => 1;
+            }
+
+            [AkkaSerializable(Manifest = "other")]
+            public sealed record Other([property: AkkaField(1)] string Id) : IProto;
+
+            [AkkaSerializer<IProto>("target-kinds", 150106)]
+            [AkkaSerializerIncludes<Target>(Manifest = "target")]
+            [AkkaSerializerFormatter<Target, TargetFormatter>]
+            public sealed partial class TargetSerializer : AkkaSerializer
+            {
+                public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
+            }
+            """;
+
+        var result = GeneratorTestHarness.Run(source, references);
+
+        result.GeneratorDiagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        result.CompileDiagnostics.Where(diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning && diagnostic.Id != "CS1701")
+            .Select(diagnostic => diagnostic.ToString()).Should().BeEmpty();
+        if (referenced)
+            return;
+
+        var assembly = GeneratorTestHarness.EmitAndLoad(result);
+        var serializer = (AkkaSerializer)Activator.CreateInstance(assembly.GetType("TargetKindSample.TargetSerializer")!, (ExtendedActorSystem)_system)!;
+        var instance = Activator.CreateInstance(assembly.GetType(created == "new Impl()" ? "TargetKindSample.Impl" : "TargetKindSample.Target")!)!;
+        serializer.Manifest(instance).Should().Be("target");
+        serializer.FromBinary(serializer.ToBinary(instance), "target").GetType().Should().Be(instance.GetType());
     }
 
     [Fact(DisplayName = "Should_ReportMissingManifest_When_FormatterBackedIncludeHasNoManifest")]
@@ -171,7 +245,7 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
     {
         var money = new RuntimeMoney("EUR", 1250);
         var expected = new ArrayBufferWriter<byte>();
-        var expectedWriter = new MessagePackWriter(expected);
+        var expectedWriter = new BufferWriterWriteBuffer(expected);
         new RuntimeMoneyFormatter().Write(ref expectedWriter, money);
         expectedWriter.Flush();
 
@@ -204,6 +278,22 @@ public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
         _serializer.SizeHint(invoice).Should().Be(bytes.Length);
     }
 
+    [Fact(DisplayName = "Should_RoundTripThroughFormatter_When_FormatterWritesAnEmptyMap")]
+    public void Should_RoundTripThroughFormatter_When_FormatterWritesAnEmptyMap()
+    {
+        var stamp = new RuntimeStamp("sent");
+
+        var bytes = _serializer.ToBinary(stamp);
+
+        // Both a fieldless message and the formatter-backed type write an empty map.
+        // Their manifests distinguish them when reading.
+        _serializer.FromBinary(new byte[] { 0x80 }, "runtime-heartbeat").Should().Be(new RuntimeHeartbeat());
+        bytes.Should().Equal(new byte[] { 0x80 });
+        _serializer.Deserialize(new ReadOnlySequence<byte>(bytes), "runtime-stamp").Should().Be(new RuntimeStamp("from-formatter"));
+        _serializer.Deserialize(new ReadOnlySequence<byte>(bytes), new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes("runtime-stamp")))
+            .Should().Be(new RuntimeStamp("from-formatter"));
+    }
+
     [Fact(DisplayName = "Should_BindFormatterBackedType_When_CreatingSerializerDetails")]
     public void Should_BindFormatterBackedType_When_CreatingSerializerDetails()
     {
@@ -223,11 +313,11 @@ public sealed record RuntimeMoney(string Currency, long Cents);
 
 public sealed class RuntimeMoneyFormatter : IAkkaMessagePackFormatter<RuntimeMoney>
 {
-    public void Write(ref MessagePackWriter writer, RuntimeMoney value)
+    public void Write(ref BufferWriterWriteBuffer writer, RuntimeMoney value)
     {
         writer.WriteArrayHeader(2);
-        writer.Write(value.Currency);
-        writer.Write(value.Cents);
+        writer.WriteString(value.Currency);
+        writer.WriteInt64(value.Cents);
     }
 
     public RuntimeMoney Read(ref MessagePackReader reader)
@@ -240,12 +330,42 @@ public sealed class RuntimeMoneyFormatter : IAkkaMessagePackFormatter<RuntimeMon
         1 + MessagePackSizes.SizeOfString(value.Currency) + MessagePackSizes.SizeOfInt64(value.Cents);
 }
 
+/// <summary>
+/// A formatter-backed type whose formatter writes an empty map (0x80), the same bytes a fieldless message
+/// has. It has a parameterless constructor, so a mistaken <c>new T()</c> read compiles and returns the
+/// wrong value instead of the formatter's.
+/// </summary>
+public sealed record RuntimeStamp(string Name)
+{
+    public RuntimeStamp() : this("default-ctor")
+    {
+    }
+}
+
+public sealed class RuntimeStampFormatter : IAkkaMessagePackFormatter<RuntimeStamp>
+{
+    public void Write(ref BufferWriterWriteBuffer writer, RuntimeStamp value) => writer.WriteMapHeader(0);
+
+    public RuntimeStamp Read(ref MessagePackReader reader)
+    {
+        reader.ReadMapHeader();
+        return new RuntimeStamp("from-formatter");
+    }
+
+    public int SizeOf(RuntimeStamp value) => 1;
+}
+
+[AkkaSerializable(Manifest = "runtime-heartbeat", AllowEmpty = true)]
+public sealed record RuntimeHeartbeat : IRuntimeOrderProtocol;
+
 [AkkaSerializable(Manifest = "runtime-invoice")]
 public sealed record RuntimeInvoice([property: AkkaField(1)] RuntimeMoney Total) : IRuntimeOrderProtocol;
 
 [AkkaSerializer<IRuntimeOrderProtocol>("formatter-backed-orders", 150105)]
 [AkkaSerializerIncludes<RuntimeMoney>(Manifest = "runtime-money")]
 [AkkaSerializerFormatter<RuntimeMoney, RuntimeMoneyFormatter>]
+[AkkaSerializerIncludes<RuntimeStamp>(Manifest = "runtime-stamp")]
+[AkkaSerializerFormatter<RuntimeStamp, RuntimeStampFormatter>]
 public sealed partial class FormatterBackedOrdersSerializer : AkkaSerializer
 {
     public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);

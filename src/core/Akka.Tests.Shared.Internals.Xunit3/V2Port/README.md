@@ -42,6 +42,8 @@ not Native AOT support for that shape.
 The two golden tests write a hex dump of each case (`HexDumpFormatter`) and check it with [Verify](https://github.com/VerifyTests/Verify),
 as `Akka.Serialization.V2.Tests/WireSnapshots` does. Files land next to the derived spec, in `Snapshots/`:
 `<Spec>.<case>.legacy.verified.txt` and `<Spec>.<case>.v2.verified.txt`. Override `SnapshotPrefix` to change `<Spec>`.
+Large corpora can override `UseCompactGoldenSnapshots` and use one file per format. Each row in
+`<Spec>.<format>.verified.txt` records the case name, manifest, and complete wire bytes in hex.
 
 First run, or a changed format: the test fails and writes `<name>.received.txt` (gitignored) beside the `.verified.txt`.
 Read the diff, then accept by moving received over verified, the same step `WireSnapshots/README.md` uses:

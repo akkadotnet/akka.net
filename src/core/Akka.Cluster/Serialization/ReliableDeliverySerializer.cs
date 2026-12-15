@@ -7,10 +7,8 @@
 
 #nullable enable
 using System;
-using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
-using System.Reflection;
 using Akka.Actor;
 using Akka.Cluster.Serialization.Proto.Msg;
 using Akka.Delivery;
@@ -139,37 +137,23 @@ internal sealed class ReliableDeliverySerializer : SerializerWithStringManifest
         return typeInfo;
     }
 
-    private SequencedMessage SequencedMessageToProto(ConsumerController.ISequencedMessage sequencedMessage)
+    private SequencedMessage SequencedMessageToProto(ConsumerController.ISequencedMessage message)
     {
-        var msgType = sequencedMessage.PayloadType;
-
-        MethodInfo method = typeof(ReliableDeliverySerializer).GetMethod(nameof(SequencedMessageToProtoGeneric),
-            BindingFlags.NonPublic | BindingFlags.Instance)!;
-        MethodInfo generic = method.MakeGenericMethod(msgType);
-        return (SequencedMessage)generic.Invoke(this, new object[] { sequencedMessage })!;
-    }
-
-    private SequencedMessage SequencedMessageToProtoGeneric<T>(ConsumerController.ISequencedMessage uncasted)
-    {
-        var sequencedMessage = (ConsumerController.SequencedMessage<T>)uncasted;
-        var sequencedMessageBuilder = new SequencedMessage();
-        var typeDescriptor = GetTypeDescriptor(typeof(T));
-        var payload = sequencedMessage.Message.IsMessage
-            ? _payloadSupport.PayloadToProto(sequencedMessage.Message.Message)
-            : ChunkedMessageToProto(sequencedMessage.Message.Chunk!.Value);
-
-        sequencedMessageBuilder.TypeInfo = typeDescriptor;
-        sequencedMessageBuilder.SeqNr = sequencedMessage.SeqNr;
-        sequencedMessageBuilder.Message = payload;
-        sequencedMessageBuilder.Ack = sequencedMessage.Ack;
-        sequencedMessageBuilder.FirstChunk = sequencedMessage.IsFirstChunk;
-        sequencedMessageBuilder.LastChunk = sequencedMessage.IsLastChunk;
-        sequencedMessageBuilder.ProducerId = sequencedMessage.ProducerId;
-        sequencedMessageBuilder.First = sequencedMessage.First;
-        sequencedMessageBuilder.ProducerControllerRef =
-            Akka.Serialization.Serialization.SerializedActorPath(sequencedMessage.ProducerController);
-        sequencedMessageBuilder.IsChunk = !sequencedMessage.Message.IsMessage;
-        return sequencedMessageBuilder;
+        return new SequencedMessage
+        {
+            TypeInfo = GetTypeDescriptor(message.PayloadType),
+            SeqNr = message.SeqNr,
+            Message = message.HasPayload
+                ? _payloadSupport.PayloadToProto(message.Payload)
+                : ChunkedMessageToProto(message.Chunk!.Value),
+            Ack = message.Ack,
+            FirstChunk = message.HasPayload || message.Chunk is { FirstChunk: true },
+            LastChunk = message.HasPayload || message.Chunk is { LastChunk: true },
+            ProducerId = message.ProducerId,
+            First = message.First,
+            ProducerControllerRef = Akka.Serialization.Serialization.SerializedActorPath(message.ProducerControllerRef),
+            IsChunk = !message.HasPayload
+        };
     }
 
     private static Payload ChunkedMessageToProto(ChunkedMessage message)
@@ -209,82 +193,44 @@ internal sealed class ReliableDeliverySerializer : SerializerWithStringManifest
         return builder;
     }
 
-    // create method to convert RegisterConsumer to Proto
-    private RegisterConsumer RegisterConsumerToProto(ProducerController.IRegisterConsumer registerConsumer)
+    private static RegisterConsumer RegisterConsumerToProto(ProducerController.IRegisterConsumer message)
+        => new()
+        {
+            TypeInfo = GetTypeDescriptor(message.ConsumerType),
+            ConsumerControllerRef = Akka.Serialization.Serialization.SerializedActorPath(message.ConsumerController)
+        };
+
+    private MessageSent DurableQueueMessageSentToProto(DurableProducerQueue.IMessageSent message)
     {
-        MethodInfo method = typeof(ReliableDeliverySerializer).GetMethod(nameof(RegisterConsumerToProtoGeneric),
-            BindingFlags.NonPublic | BindingFlags.Instance)!;
-        MethodInfo generic = method.MakeGenericMethod(registerConsumer.ConsumerType);
-        return ((RegisterConsumer)generic.Invoke(this, new object[] { registerConsumer })!);
+        return new MessageSent
+        {
+            TypeInfo = GetTypeDescriptor(message.MessageType),
+            Message = message.HasPayload
+                ? _payloadSupport.PayloadToProto(message.Payload)
+                : ChunkedMessageToProto(message.Chunk!.Value),
+            SeqNr = message.SeqNr,
+            FirstChunk = message.Chunk is { FirstChunk: true } or null,
+            LastChunk = message.Chunk is { LastChunk: true } or null,
+            Qualifier = message.ConfirmationQualifier,
+            Timestamp = message.Timestamp,
+            Ack = message.Ack,
+            IsChunk = !message.HasPayload
+        };
     }
 
-    private RegisterConsumer RegisterConsumerToProtoGeneric<T>(ProducerController.IRegisterConsumer uncasted)
-    {
-        var registerConsumer = (ProducerController.RegisterConsumer<T>)uncasted;
-        var registerConsumerBuilder = new RegisterConsumer();
-        var typeDescriptor = GetTypeDescriptor(typeof(T));
-        registerConsumerBuilder.TypeInfo = typeDescriptor;
-        registerConsumerBuilder.ConsumerControllerRef =
-            Akka.Serialization.Serialization.SerializedActorPath(registerConsumer.ConsumerController);
-        return registerConsumerBuilder;
-    }
-
-    // create method to convert DurableQueueMessageSent to Proto
-    private MessageSent DurableQueueMessageSentToProto(DurableProducerQueue.IMessageSent messageSent)
-    {
-        var type = messageSent.MessageType;
-        var method = typeof(ReliableDeliverySerializer).GetMethod(nameof(DurableQueueMessageSentToProtoGeneric),
-            BindingFlags.NonPublic | BindingFlags.Instance)!;
-        var generic = method.MakeGenericMethod(type);
-        return ((MessageSent)generic.Invoke(this, new object[] { messageSent })!);
-    }
-
-    private MessageSent DurableQueueMessageSentToProtoGeneric<T>(DurableProducerQueue.IMessageSent uncasted)
-    {
-        var messageSent = (DurableProducerQueue.MessageSent<T>)uncasted;
-        var messageSentBuilder = new MessageSent();
-        var typeDescriptor = GetTypeDescriptor(typeof(T));
-
-        // message or chunk handling
-        messageSentBuilder.Message = messageSent.Message.IsMessage
-            ? _payloadSupport.PayloadToProto(messageSent.Message.Message)
-            : ChunkedMessageToProto(messageSent.Message.Chunk!.Value);
-
-        messageSentBuilder.TypeInfo = typeDescriptor;
-        messageSentBuilder.SeqNr = messageSent.SeqNr;
-        messageSentBuilder.LastChunk = messageSent.IsLastChunk;
-        messageSentBuilder.FirstChunk = messageSent.IsFirstChunk;
-        messageSentBuilder.Qualifier = messageSent.ConfirmationQualifier;
-        messageSentBuilder.Timestamp = messageSent.Timestamp;
-        messageSentBuilder.Ack = messageSent.Ack;
-        messageSentBuilder.IsChunk = !messageSent.Message.IsMessage;
-        return messageSentBuilder;
-    }
-
-    // create method to convert DurableQueue.State to proto
     private State DurableQueueStateToProto(DurableProducerQueue.IState state)
     {
-        var type = state.MessageType;
-        var method = typeof(ReliableDeliverySerializer).GetMethod(nameof(DurableQueueStateToProtoGeneric),
-            BindingFlags.NonPublic | BindingFlags.Instance)!;
-        var generic = method.MakeGenericMethod(type);
-        return ((State)generic.Invoke(this, new object[] { state })!);
+        return new State
+        {
+            TypeInfo = GetTypeDescriptor(state.MessageType),
+            CurrentSeqNr = state.CurrentSeqNr,
+            HighestConfirmedSeqNr = state.HighestConfirmedSeqNr,
+            Confirmed = { state.ConfirmedSeqNr.Select(c =>
+                new Confirmed { Qualifier = c.Key, SeqNr = c.Value.Item1, Timestamp = c.Value.Item2 }) },
+            Unconfirmed = { state.UnconfirmedMessages.Select(DurableQueueMessageSentToProto) }
+        };
     }
 
-    private State DurableQueueStateToProtoGeneric<T>(DurableProducerQueue.IState uncast)
-    {
-        var state = (DurableProducerQueue.State<T>)uncast;
-        var stateBuilder = new State();
-        var typeDescriptor = GetTypeDescriptor(typeof(T));
-        stateBuilder.TypeInfo = typeDescriptor;
-        stateBuilder.CurrentSeqNr = state.CurrentSeqNr;
-        stateBuilder.HighestConfirmedSeqNr = state.HighestConfirmedSeqNr;
-        stateBuilder.Confirmed.AddRange(state.ConfirmedSeqNr.Select(c =>
-            new Confirmed() { Qualifier = c.Key, SeqNr = c.Value.Item1, Timestamp = c.Value.Item2 }));
-        stateBuilder.Unconfirmed.AddRange(state.Unconfirmed.Select(DurableQueueMessageSentToProtoGeneric<T>));
-        return stateBuilder;
-    }
-    
     private static DurableProducerQueue.Confirmed DurableQueueConfirmedFromProto(Confirmed parseFrom)
     {
         return new DurableProducerQueue.Confirmed(parseFrom.SeqNr, parseFrom.Qualifier, parseFrom.Timestamp);
@@ -302,39 +248,18 @@ internal sealed class ReliableDeliverySerializer : SerializerWithStringManifest
 
     #region FromBinary
 
-    private static Type GetTypeFromDescriptor(TypeDescriptor t)
-    {
-        // if we can't find the type, blow up
-        var type = Type.GetType(t.TypeName, true);
-        return type!;
-    }
-
     private ConsumerController.ISequencedMessage SequencedMessageFromBinary(byte[] bytes)
     {
-        var seqMsg = SequencedMessage.Parser.ParseFrom(bytes);
-        var type = GetTypeFromDescriptor(seqMsg.TypeInfo);
-
-        var method = typeof(ReliableDeliverySerializer).GetMethod(nameof(SequencedMessageFromProto),
-            BindingFlags.NonPublic | BindingFlags.Instance)!;
-        var generic = method.MakeGenericMethod(type);
-        return ((ConsumerController.ISequencedMessage)generic.Invoke(this, [seqMsg])!);
+        var message = SequencedMessage.Parser.ParseFrom(bytes);
+        var factory = DeliverySerialization.Resolve(system, message.TypeInfo?.TypeName);
+        var payload = message.IsChunk ? null : _payloadSupport.PayloadFrom(message.Message);
+        var chunk = message.IsChunk ? ReadChunk(message.Message, message.FirstChunk, message.LastChunk) : (ChunkedMessage?)null;
+        return factory.SequencedMessage(message.ProducerId, message.SeqNr, payload, chunk,
+            message.First, message.Ack, ResolveActorRef(message.ProducerControllerRef));
     }
 
-    private ConsumerController.ISequencedMessage SequencedMessageFromProto<T>(SequencedMessage seqMsg)
-    {
-        if (seqMsg.IsChunk)
-        {
-            var chunk = new ChunkedMessage(seqMsg.Message.Message.Memory,
-                seqMsg.FirstChunk,
-                seqMsg.LastChunk, seqMsg.Message.SerializerId, seqMsg.Message.MessageManifest.IsEmpty ? "" : seqMsg.Message.MessageManifest.ToStringUtf8());
-            return ConsumerController.SequencedMessage<T>.FromChunkedMessage(seqMsg.ProducerId, seqMsg.SeqNr, chunk,
-                seqMsg.First, seqMsg.Ack, ResolveActorRef(seqMsg.ProducerControllerRef));
-        }
-
-        var msg = (T)_payloadSupport.PayloadFrom(seqMsg.Message);
-        return new ConsumerController.SequencedMessage<T>(seqMsg.ProducerId, seqMsg.SeqNr, msg,
-            seqMsg.First, seqMsg.Ack, ResolveActorRef(seqMsg.ProducerControllerRef));
-    }
+    private static ChunkedMessage ReadChunk(Payload payload, bool first, bool last) =>
+        new(payload.Message.Memory, first, last, payload.SerializerId, payload.MessageManifest.ToStringUtf8());
 
     private IActorRef ResolveActorRef(string path)
     {
@@ -357,61 +282,31 @@ internal sealed class ReliableDeliverySerializer : SerializerWithStringManifest
         return new ProducerController.Resend(resend.FromSeqNr);
     }
 
-    private ProducerController.IRegisterConsumer RegisterConsumerFromProto(RegisterConsumer registerConsumer)
+    private ProducerController.IRegisterConsumer RegisterConsumerFromProto(RegisterConsumer message)
     {
-        var type = GetTypeFromDescriptor(registerConsumer.TypeInfo);
-
-        var actorRef = ResolveActorRef(registerConsumer.ConsumerControllerRef);
-
-        // make a generic ProducerController.RegisterConsumer<T> and return it
-        var genericRegisterConsumer = typeof(ProducerController.RegisterConsumer<>).MakeGenericType(type);
-        return ((ProducerController.IRegisterConsumer)Activator.CreateInstance(genericRegisterConsumer, actorRef)!)!;
+        var factory = DeliverySerialization.Resolve(system, message.TypeInfo?.TypeName);
+        return factory.RegisterConsumer(ResolveActorRef(message.ConsumerControllerRef));
     }
 
-    private DurableProducerQueue.IMessageSent DurableQueueMessageSentFromProto(MessageSent messageSent)
+    private DurableProducerQueue.IMessageSent DurableQueueMessageSentFromProto(MessageSent message)
     {
-        var type = GetTypeFromDescriptor(messageSent.TypeInfo);
-        var method = typeof(ReliableDeliverySerializer).GetMethod(nameof(DurableQueueMessageSentFromProtoGeneric),
-            BindingFlags.NonPublic | BindingFlags.Instance)!;
-        var generic = method.MakeGenericMethod(type);
-        return ((DurableProducerQueue.IMessageSent)generic.Invoke(this, [messageSent])!)!;
+        var factory = DeliverySerialization.Resolve(system, message.TypeInfo?.TypeName);
+        return ReadMessageSent(message, factory);
     }
 
-    private DurableProducerQueue.MessageSent<T> DurableQueueMessageSentFromProtoGeneric<T>(MessageSent messageSent)
+    private DurableProducerQueue.IMessageSent ReadMessageSent(MessageSent message, DeliverySerialization.MessageFactory factory)
     {
-        if (messageSent.IsChunk)
-        {
-            var chunk = new ChunkedMessage(messageSent.Message.Message.Memory,
-                messageSent.FirstChunk,
-                messageSent.LastChunk, messageSent.Message.SerializerId,
-                messageSent.Message.MessageManifest.IsEmpty ? "" : messageSent.Message.MessageManifest.ToStringUtf8()!);
-            return DurableProducerQueue.MessageSent<T>.FromChunked(messageSent.SeqNr, chunk, messageSent.Ack,
-                messageSent.Qualifier, messageSent.Timestamp);
-        }
-
-        var msg = (T)_payloadSupport.PayloadFrom(messageSent.Message);
-        return new DurableProducerQueue.MessageSent<T>(messageSent.SeqNr, msg, messageSent.Ack,
-            messageSent.Qualifier, messageSent.Timestamp);
+        var payload = message.IsChunk ? null : _payloadSupport.PayloadFrom(message.Message);
+        var chunk = message.IsChunk ? ReadChunk(message.Message, message.FirstChunk, message.LastChunk) : (ChunkedMessage?)null;
+        return factory.MessageSent(message.SeqNr, payload, chunk, message.Ack, message.Qualifier, message.Timestamp);
     }
 
-    // create method to convert DurableQueue.State from proto
     private DurableProducerQueue.IState DurableQueueStateFromProto(State state)
     {
-        var type = GetTypeFromDescriptor(state.TypeInfo);
-        var method = typeof(ReliableDeliverySerializer).GetMethod(nameof(DurableQueueStateFromProtoGeneric),
-            BindingFlags.NonPublic | BindingFlags.Instance)!;
-        var generic = method.MakeGenericMethod(type);
-        return (DurableProducerQueue.IState)generic.Invoke(this, new object[] { state })!;
-    }
-
-    private DurableProducerQueue.IState DurableQueueStateFromProtoGeneric<T>(State state)
-    {
-        var stateBuilder = new DurableProducerQueue.State<T>(state.CurrentSeqNr, state.HighestConfirmedSeqNr,
-            state.Confirmed.Select(c =>
-                new KeyValuePair<string, (long, long)>(c.Qualifier,
-                    (c.SeqNr, c.Timestamp))).ToImmutableDictionary(),
-            state.Unconfirmed.Select(DurableQueueMessageSentFromProtoGeneric<T>).ToImmutableList());
-        return stateBuilder;
+        var factory = DeliverySerialization.Resolve(system, state.TypeInfo?.TypeName);
+        var confirmed = state.Confirmed.ToImmutableDictionary(c => c.Qualifier, c => (c.SeqNr, c.Timestamp));
+        return factory.State(state.CurrentSeqNr, state.HighestConfirmedSeqNr, confirmed,
+            state.Unconfirmed.Select(message => ReadMessageSent(message, factory)));
     }
 
     private static Confirmed DurableQueueConfirmedToProto(DurableProducerQueue.Confirmed confirmed)

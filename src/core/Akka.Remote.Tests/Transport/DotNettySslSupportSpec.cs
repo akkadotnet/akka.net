@@ -169,6 +169,7 @@ namespace Akka.Remote.Tests.Transport
 
             await AwaitAssertAsync(async () =>
             {
+                Assert.False(Sys.WhenTerminated.IsCompleted, "ActorSystem terminated while establishing the TLS association");
                 Sys.ActorSelection(_echoPath).Tell("hello", probe.Ref);
                 await probe.ExpectMsgAsync("hello", TimeSpan.FromSeconds(3));
             }, TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(100));

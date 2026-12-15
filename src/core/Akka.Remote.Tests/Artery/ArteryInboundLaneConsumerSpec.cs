@@ -37,7 +37,7 @@ public sealed class ArteryInboundLaneConsumerSpec : AkkaSpec
 
     private Task Run(ArteryInboundProcessingStage stage, bool keepOpen)
     {
-        using var encoded = ArteryEnvelopeCodec.Encode(Sys.Serialization, 42, null, "akka://local/user/target", "frame");
+        using var encoded = ArteryEnvelopeCodec.Encode(Sys.Serialization, 42, null, "akka://local/user/target", "frame", ArteryEnvelopeCodecSpec.DefaultMaxFrameLength);
         var bytes = Preamble().Concat(encoded.WrittenSpan.ToArray()).ToArray();
         var source = Source.Single(new ReadOnlySequence<byte>(bytes));
         if (keepOpen)

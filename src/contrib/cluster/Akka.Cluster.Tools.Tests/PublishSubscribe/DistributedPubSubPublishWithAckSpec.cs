@@ -5,10 +5,13 @@
 //  </copyright>
 // -----------------------------------------------------------------------
 
+#nullable enable
+
 using System.Linq;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Cluster.Tools.PublishSubscribe;
+using Akka.Cluster.Tools.PublishSubscribe.Internal;
 using Akka.Configuration;
 using Akka.TestKit;
 using FluentAssertions.Extensions;
@@ -123,5 +126,89 @@ public class DistributedPubSubPublishWithAckSpec : AkkaSpec
 
         // Should not send extra messages
         await ExpectNoMsgAsync(200.Milliseconds());
+    }
+
+    [Theory(DisplayName = "PublishWithAck waits after the last subscriber unsubscribes")]
+    [InlineData(null)]
+    [InlineData("group")]
+    public async Task Should_BufferPublishWithAck_When_LastSubscriberUnsubscribes(string? group)
+    {
+        var mediator = DistributedPubSub.Get(Sys).Mediator;
+        var subscriber = CreateTestProbe();
+        var publish = new PublishWithAck("topic", "message", 10.Seconds(), sendOneMessageToEachGroup: group is not null);
+
+        mediator.Tell(new Subscribe("topic", subscriber.Ref, group));
+        await ExpectMsgAsync<SubscribeAck>(3.Seconds());
+        mediator.Tell(new Unsubscribe("topic", subscriber.Ref, group));
+        await ExpectMsgAsync<UnsubscribeAck>(3.Seconds());
+
+        mediator.Tell(publish);
+
+        mediator.Tell(new Subscribe("topic", subscriber.Ref, group));
+        await ExpectMsgAsync<SubscribeAck>(3.Seconds());
+        await subscriber.ExpectMsgAsync("message", 3.Seconds());
+        Assert.Equal(TestActor, subscriber.LastSender);
+        await ExpectMsgAsync(new PublishSucceeded(publish), 3.Seconds());
+    }
+
+    [Fact(DisplayName = "PublishWithAck waits after the last subscriber terminates")]
+    public async Task Should_BufferPublishWithAck_When_LastSubscriberTerminates()
+    {
+        var mediator = DistributedPubSub.Get(Sys).Mediator;
+        var subscriber = CreateTestProbe();
+        var publish = new PublishWithAck("topic", "message", 10.Seconds());
+
+        mediator.Tell(new Subscribe("topic", subscriber.Ref));
+        await ExpectMsgAsync<SubscribeAck>(3.Seconds());
+        Watch(subscriber.Ref);
+        Sys.Stop(subscriber.Ref);
+        await ExpectTerminatedAsync(subscriber.Ref, 3.Seconds());
+        await AwaitAssertAsync(async () =>
+        {
+            var count = await mediator.Ask<int>(new CountSubscribers("topic"), 3.Seconds());
+            count.ShouldBe(0);
+        }, 5.Seconds());
+
+        mediator.Tell(publish);
+
+        var replacement = CreateTestProbe();
+        mediator.Tell(new Subscribe("topic", replacement.Ref));
+        await ExpectMsgAsync<SubscribeAck>(3.Seconds());
+        await replacement.ExpectMsgAsync("message", 3.Seconds());
+        await ExpectMsgAsync(new PublishSucceeded(publish), 3.Seconds());
+    }
+
+    [Fact(DisplayName = "PublishWithAck reaches the remaining subscriber after one unsubscribes")]
+    public async Task Should_DeliverPublishWithAck_When_OneSubscriberRemains()
+    {
+        var mediator = DistributedPubSub.Get(Sys).Mediator;
+        var leaving = CreateTestProbe();
+        var remaining = CreateTestProbe();
+        var publish = new PublishWithAck("topic", "message", 10.Seconds());
+
+        mediator.Tell(new Subscribe("topic", leaving.Ref));
+        await ExpectMsgAsync<SubscribeAck>(3.Seconds());
+        mediator.Tell(new Subscribe("topic", remaining.Ref));
+        await ExpectMsgAsync<SubscribeAck>(3.Seconds());
+        mediator.Tell(new Unsubscribe("topic", leaving.Ref));
+        await ExpectMsgAsync<UnsubscribeAck>(3.Seconds());
+
+        mediator.Tell(publish);
+        await ExpectMsgAsync(new PublishSucceeded(publish), 3.Seconds());
+        await remaining.ExpectMsgAsync("message", 3.Seconds());
+    }
+
+    [Fact(DisplayName = "PublishWithAck times out when the topic has only a group subscriber")]
+    public async Task Should_FailPublishWithAck_When_OnlyGroupSubscriberExists()
+    {
+        var mediator = DistributedPubSub.Get(Sys).Mediator;
+        var subscriber = CreateTestProbe();
+
+        mediator.Tell(new Subscribe("topic", subscriber.Ref, "group"));
+        await ExpectMsgAsync<SubscribeAck>(3.Seconds());
+
+        var publish = new PublishWithAck("topic", "message", 50.Milliseconds());
+        mediator.Tell(publish);
+        await ExpectMsgAsync(new PublishFailed(publish, PublishFailReason.Timeout), 3.Seconds());
     }
 }

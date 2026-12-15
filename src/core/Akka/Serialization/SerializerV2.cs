@@ -52,6 +52,8 @@ namespace Akka.Serialization
         /// </summary>
         /// <remarks>
         /// Buffers handed out by <paramref name="writer"/> may hold stale bytes, so every byte advanced past must be written.
+        /// If serialization throws, the destination may contain part of the message. Discard the destination
+        /// or roll it back to its previous position before reusing it.
         /// </remarks>
         /// <returns>The number of payload bytes written.</returns>
         public abstract int Serialize(object obj, IBufferWriter<byte> writer);
@@ -59,14 +61,18 @@ namespace Akka.Serialization
         /// <summary>
         /// Deserializes <paramref name="bytes"/> using a serializer manifest.
         /// </summary>
+        /// <remarks>
+        /// The payload is borrowed for this call only. Copy any bytes the result needs to retain.
+        /// </remarks>
         public abstract object Deserialize(ReadOnlySequence<byte> bytes, string manifest);
 
         /// <summary>
         /// Deserializes a sequence-backed payload using a UTF-8 manifest. An empty sequence means an empty manifest.
         /// </summary>
         /// <remarks>
-        /// The manifest is borrowed for this call only and must not be retained. Override to match bytes
-        /// directly; the default decodes UTF-8 using replacement fallback and calls the string overload.
+        /// The payload and manifest are borrowed for this call only. Copy any bytes the result needs to retain.
+        /// Override to match the manifest bytes directly; the default decodes UTF-8 using replacement fallback
+        /// and calls the string overload.
         /// </remarks>
         public virtual object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
         {

@@ -10,6 +10,8 @@ using System;
 using System.Net.Security;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
+using System.Threading;
+using System.Threading.Tasks;
 using Akka.Event;
 
 namespace Akka.IO
@@ -44,12 +46,13 @@ namespace Akka.IO
 
         private TlsClientSettings(X509Certificate2? certificate, TlsPeerPolicy serverValidation,
             TimeSpan handshakeTimeout, SslProtocols protocols, string? targetHost,
-            TlsCertificateProvider? certificateProvider = null)
+            TlsCertificateProvider? certificateProvider = null, TlsCertificateSourceProvider? certificateSource = null)
         {
             if (certificate is not null)
                 TlsSettingsValidation.ValidateCertificate(certificate, nameof(certificate));
             Certificate = certificate;
-            _certificateProvider = certificateProvider;
+            _certificateProvider = certificateProvider ?? (certificateSource is null ? null : certificateSource.Present);
+            CertificateSource = certificateSource;
             ServerValidation = serverValidation ?? throw new ArgumentNullException(nameof(serverValidation));
             TlsSettingsValidation.ValidateTimeout(handshakeTimeout);
             HandshakeTimeout = handshakeTimeout;
@@ -57,7 +60,10 @@ namespace Akka.IO
             TargetHost = ValidateTargetHost(targetHost);
         }
 
-        /// <summary>Gets the caller-owned certificate presented to the server for mutual TLS.</summary>
+        /// <summary>
+        /// Gets the fixed, caller-owned certificate presented to the server for mutual TLS, or <c>null</c>
+        /// for server-only TLS or settings built from a certificate source.
+        /// </summary>
         public X509Certificate2? Certificate { get; }
 
         /// <summary>Gets the policy used to validate the remote server.</summary>
@@ -84,6 +90,18 @@ namespace Akka.IO
         }
 
         /// <summary>
+        /// Creates outgoing settings for mutual TLS that ask the source for a client authentication
+        /// certificate each time a connection is opened.
+        /// </summary>
+        /// <param name="certificateSource">The source of the certificate presented to the server.</param>
+        /// <param name="serverValidation">The policy used to validate the server certificate.</param>
+        public static TlsClientSettings Mutual(TlsCertificateSource certificateSource, TlsPeerPolicy serverValidation)
+        {
+            return new(null, serverValidation, TimeSpan.FromSeconds(10), SslProtocols.None, null,
+                certificateSource: new TlsCertificateSourceProvider(certificateSource, TlsCertificateRole.Client));
+        }
+
+        /// <summary>
         /// Internal: outgoing settings for mutual TLS whose client certificate comes from
         /// <paramref name="certificateProvider"/>, which is asked each time a connection is built.
         /// <see cref="Certificate"/> is null for these settings.
@@ -97,17 +115,17 @@ namespace Akka.IO
 
         /// <summary>Returns a copy with a different handshake timeout.</summary>
         public TlsClientSettings WithHandshakeTimeout(TimeSpan value) =>
-            new(Certificate, ServerValidation, value, Protocols, TargetHost, _certificateProvider);
+            new(Certificate, ServerValidation, value, Protocols, TargetHost, _certificateProvider, CertificateSource);
 
         /// <summary>Returns a copy with different TLS protocols.</summary>
         public TlsClientSettings WithProtocols(SslProtocols value) =>
-            new(Certificate, ServerValidation, HandshakeTimeout, value, TargetHost, _certificateProvider);
+            new(Certificate, ServerValidation, HandshakeTimeout, value, TargetHost, _certificateProvider, CertificateSource);
 
         /// <summary>Returns a copy with a different SNI and certificate-validation target.</summary>
         public TlsClientSettings WithTargetHost(string value)
         {
             ArgumentNullException.ThrowIfNull(value);
-            return new(Certificate, ServerValidation, HandshakeTimeout, Protocols, value, _certificateProvider);
+            return new(Certificate, ServerValidation, HandshakeTimeout, Protocols, value, _certificateProvider, CertificateSource);
         }
 
         /// <summary>Internal: returns a copy whose certificate comes from <paramref name="certificateProvider"/>.</summary>
@@ -115,6 +133,18 @@ namespace Akka.IO
         {
             ArgumentNullException.ThrowIfNull(certificateProvider);
             return new(Certificate, ServerValidation, HandshakeTimeout, Protocols, TargetHost, certificateProvider);
+        }
+
+        private TlsCertificateSourceProvider? CertificateSource { get; }
+
+        internal async ValueTask<SslClientAuthenticationOptions> CreateAuthenticationOptionsAsync(string targetHost,
+            string remotePeer, ILoggingAdapter log, CancellationToken cancellationToken)
+        {
+            if (CertificateSource is not { } source)
+                return CreateAuthenticationOptions(targetHost, remotePeer, log);
+
+            var certificate = await source.PresentOutboundAsync(remotePeer, log, cancellationToken).ConfigureAwait(false);
+            return BuildAuthenticationOptions(targetHost, remotePeer, log, certificate);
         }
 
         internal SslClientAuthenticationOptions CreateAuthenticationOptions(string targetHost, string remotePeer,
@@ -130,7 +160,12 @@ namespace Akka.IO
             else if (presented is not null)
                 TlsSettingsValidation.ValidateCertificate(presented, nameof(Certificate));
 
-            return new SslClientAuthenticationOptions
+            return BuildAuthenticationOptions(targetHost, remotePeer, log, presented);
+        }
+
+        private SslClientAuthenticationOptions BuildAuthenticationOptions(string targetHost, string remotePeer,
+            ILoggingAdapter log, X509Certificate2? presented) =>
+            new()
             {
                 TargetHost = TargetHost ?? targetHost,
                 EnabledSslProtocols = Protocols,
@@ -139,7 +174,6 @@ namespace Akka.IO
                 RemoteCertificateValidationCallback = (_, certificate, chain, errors) =>
                     TlsSettingsValidation.ValidatePeer(ServerValidation, certificate, chain, remotePeer, errors, log)
             };
-        }
 
         private static string? ValidateTargetHost(string? value)
         {
@@ -159,23 +193,26 @@ namespace Akka.IO
         private readonly TlsCertificateProvider? _certificateProvider;
 
         private TlsServerSettings(X509Certificate2? certificate, TlsPeerPolicy? clientValidation,
-            TimeSpan handshakeTimeout, SslProtocols protocols, TlsCertificateProvider? certificateProvider = null)
+            TimeSpan handshakeTimeout, SslProtocols protocols, TlsCertificateProvider? certificateProvider = null,
+            TlsCertificateSourceProvider? certificateSource = null)
         {
-            if (certificateProvider is null)
+            if (certificateProvider is null && certificateSource is null)
             {
                 ArgumentNullException.ThrowIfNull(certificate);
                 TlsSettingsValidation.ValidateCertificate(certificate, nameof(certificate));
             }
 
             _certificate = certificate;
-            _certificateProvider = certificateProvider;
+            _certificateProvider = certificateProvider ?? (certificateSource is null ? null : certificateSource.Present);
+            CertificateSource = certificateSource;
             ClientValidation = clientValidation;
             TlsSettingsValidation.ValidateTimeout(handshakeTimeout);
             HandshakeTimeout = handshakeTimeout;
             Protocols = protocols;
         }
 
-        /// <summary>Gets the caller-owned certificate presented to clients.</summary>
+        /// <summary>Gets the fixed, caller-owned certificate presented to clients.</summary>
+        /// <exception cref="InvalidOperationException">The settings were built from a certificate source.</exception>
         public X509Certificate2 Certificate => _certificate ?? throw new InvalidOperationException(
             "These TLS settings ask for a certificate each time a connection is built, so they hold no fixed certificate.");
 
@@ -198,6 +235,30 @@ namespace Akka.IO
                 TimeSpan.FromSeconds(10), SslProtocols.None);
 
         /// <summary>
+        /// Creates incoming settings that permit clients without certificates and ask the source for a server
+        /// authentication certificate each time a connection is accepted.
+        /// </summary>
+        /// <param name="certificateSource">The source of the certificate presented to clients.</param>
+        public static TlsServerSettings ServerOnly(TlsCertificateSource certificateSource)
+        {
+            return new(null, null, TimeSpan.FromSeconds(10), SslProtocols.None,
+                certificateSource: new TlsCertificateSourceProvider(certificateSource, TlsCertificateRole.Server));
+        }
+
+        /// <summary>
+        /// Creates incoming settings that require and validate client certificates and ask the source for a server
+        /// authentication certificate each time a connection is accepted.
+        /// </summary>
+        /// <param name="certificateSource">The source of the certificate presented to clients.</param>
+        /// <param name="clientValidation">The policy used to validate client certificates.</param>
+        public static TlsServerSettings Mutual(TlsCertificateSource certificateSource, TlsPeerPolicy clientValidation)
+        {
+            ArgumentNullException.ThrowIfNull(clientValidation);
+            return new(null, clientValidation, TimeSpan.FromSeconds(10), SslProtocols.None,
+                certificateSource: new TlsCertificateSourceProvider(certificateSource, TlsCertificateRole.Server));
+        }
+
+        /// <summary>
         /// Internal: incoming settings whose server certificate comes from <paramref name="certificateProvider"/>,
         /// which is asked each time a connection is built. A null <paramref name="clientValidation"/> permits clients
         /// without certificates. <see cref="Certificate"/> throws for these settings.
@@ -212,13 +273,15 @@ namespace Akka.IO
         // True when the certificate comes from a provider, which is asked per connection, not from a fixed certificate.
         internal bool HasCertificateProvider => _certificateProvider is not null;
 
+        internal TlsCertificateSourceProvider? CertificateSource { get; }
+
         /// <summary>Returns a copy with a different handshake timeout.</summary>
         public TlsServerSettings WithHandshakeTimeout(TimeSpan value) =>
-            new(_certificate, ClientValidation, value, Protocols, _certificateProvider);
+            new(_certificate, ClientValidation, value, Protocols, _certificateProvider, CertificateSource);
 
         /// <summary>Returns a copy with different TLS protocols.</summary>
         public TlsServerSettings WithProtocols(SslProtocols value) =>
-            new(_certificate, ClientValidation, HandshakeTimeout, value, _certificateProvider);
+            new(_certificate, ClientValidation, HandshakeTimeout, value, _certificateProvider, CertificateSource);
 
         /// <summary>Internal: returns a copy whose certificate comes from <paramref name="certificateProvider"/>.</summary>
         internal TlsServerSettings WithCertificateProvider(TlsCertificateProvider certificateProvider)

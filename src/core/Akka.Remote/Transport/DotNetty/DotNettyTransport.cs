@@ -722,15 +722,13 @@ namespace Akka.Remote.Transport.DotNetty
         {
             return socketAddress == null
                 ? null
-                : new Address(schemeIdentifier, systemName, SafeMapHostName(hostName) ?? SafeMapIPv6(socketAddress.Address), publicPort ?? socketAddress.Port);
+                : new Address(schemeIdentifier, systemName, SafeMapHostName(hostName) ?? IpExtensions.SafeMapIPv6(socketAddress.Address), publicPort ?? socketAddress.Port);
         }
 
         private static string? SafeMapHostName(string? hostName)
         {
-            return !string.IsNullOrEmpty(hostName) && IPAddress.TryParse(hostName, out var ip) ? SafeMapIPv6(ip) : hostName;
+            return !string.IsNullOrEmpty(hostName) && IPAddress.TryParse(hostName, out var ip) ? IpExtensions.SafeMapIPv6(ip) : hostName;
         }
-
-        private static string SafeMapIPv6(IPAddress ip) => ip.AddressFamily == AddressFamily.InterNetworkV6 ? "[" + ip + "]" : ip.ToString();
 
         public static EndPoint ToEndpoint(Address address)
         {

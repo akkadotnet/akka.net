@@ -666,6 +666,8 @@ namespace Akka.Streams.Dsl
 
             private int _activeConsumer;
             private bool _initialized;
+            private Exception _failure;
+            private bool _completedNormally;
 
             public HubLogic(BroadcastHub<T> stage) : base(stage.Shape)
             {
@@ -741,7 +743,7 @@ namespace Akka.Streams.Dsl
                                         var result = await _callbackCompletion.Task;
                                         result(new UnRegister(consumer.Id, startFrom, startFrom));
                                     }
-                                    catch
+                                    catch // slopwatch-ignore: SW003 best-effort undo for a consumer that already stopped; if the hub has stopped too there is nothing left to unregister
                                     {
                                         // no-op
                                     }
@@ -764,7 +766,7 @@ namespace Akka.Streams.Dsl
                         if (_activeConsumer == 0)
                         {
                             if (IsClosed(_stage.In))
-                                CompleteStage();
+                                CompleteHub();
                             else if (_head != unregister.FinalOffset)
                             {
                                 // If our final consumer goes away, we roll forward the buffer so a subsequent consumer does not
@@ -831,24 +833,8 @@ namespace Akka.Streams.Dsl
 
             public override void OnUpstreamFailure(Exception e)
             {
-                var failMessage = new HubCompleted(e);
-
-                // Notify pending consumers and set tombstone
-                var open = (Open)State.GetAndSet(new Closed(e));
-                open.Registrations.ForEach(c => c.Callback.Invoke(failMessage));
-
-                // Notify registered consumers. Slot order is not semantically significant: every registered
-                // consumer receives the same terminal signal. Callback invocation enqueues work onto the
-                // consumer stages and does not mutate this wheel synchronously while the dictionary is enumerated.
-                foreach (var slot in _consumerWheel)
-                {
-                    if (slot is null)
-                        continue;
-
-                    foreach (var consumer in slot.Values)
-                        consumer.Callback.Invoke(failMessage);
-                }
-
+                // consumers are notified (and the tombstone is set) in PostStop
+                _failure = e;
                 FailStage(e);
             }
 
@@ -955,28 +941,50 @@ namespace Akka.Streams.Dsl
                 if (_activeConsumer == 0)
                 {
                     // Existing consumers have already consumed all elements and will see completion status in the queue
-                    CompleteStage();
+                    CompleteHub();
                 }
+            }
+
+            private void CompleteHub()
+            {
+                _completedNormally = true;
+                CompleteStage();
             }
 
             public override void PostStop()
             {
+                var cause = _failure ?? (_completedNormally ? null : new AbruptStageTerminationException(this));
+                var terminal = new HubCompleted(cause);
                 while (true)
                 {
                     // Notify pending consumers and set tombstone
                     if (State.Value is Open open)
                     {
-                        if (State.CompareAndSet(open, new Closed()))
+                        if (State.CompareAndSet(open, new Closed(cause)))
                         {
-                            var completedMessage = new HubCompleted();
                             foreach (var consumer in open.Registrations)
-                                consumer.Callback.Invoke(completedMessage);
+                                consumer.Callback.Invoke(terminal);
                         }
                         else
                             continue;
                     }
                     // Already closed, ignore
                     break;
+                }
+
+                // The hub only completes normally once no consumer is registered anymore, so any consumer still in
+                // the wheel here would wait forever: fail it with the upstream failure, or with an abrupt
+                // termination if the hub was torn down for another reason.
+                // Slot order is not semantically significant: every registered consumer receives the same terminal
+                // signal. Callback invocation enqueues work onto the consumer stages and does not mutate this wheel
+                // synchronously while the dictionary is enumerated.
+                foreach (var slot in _consumerWheel)
+                {
+                    if (slot is null)
+                        continue;
+
+                    foreach (var consumer in slot.Values)
+                        consumer.Callback.Invoke(terminal);
                 }
             }
 
@@ -1620,6 +1628,8 @@ namespace Akka.Streams.Dsl
             private ConsumerInfo _consumerInfo;
             private readonly Dictionary<long, Consumer> _needWakeup = new();
             private long _callbackCount;
+            private Exception _failure;
+            private bool _completedNormally;
 
             public PartitionSinkLogic(PartitionHub<T> hub) : base(hub.Shape)
             {
@@ -1663,8 +1673,19 @@ namespace Akka.Streams.Dsl
                 }
                 else
                 {
-                    var id = _materializedPartitioner(_consumerInfo, element);
-                    _queue.Offer(id, element);
+                    long id;
+                    try
+                    {
+                        id = _materializedPartitioner(_consumerInfo, element);
+                        _queue.Offer(id, element);
+                    }
+                    catch (Exception ex)
+                    {
+                        // remembered so PostStop can fail the registered consumers with the actual cause
+                        _failure = ex;
+                        throw;
+                    }
+
                     Wakeup(id);
                 }
             }
@@ -1681,7 +1702,7 @@ namespace Akka.Streams.Dsl
             public override void OnUpstreamFinish()
             {
                 if (_consumerInfo.Consumers.Count == 0)
-                    CompleteStage();
+                    CompleteHub();
                 else
                 {
                     foreach (var consumer in _consumerInfo.Consumers)
@@ -1731,7 +1752,12 @@ namespace Akka.Streams.Dsl
 
                         consumer.Callback(Initialize.Instance);
 
-                        if (_initialized && _pending.Count != 0)
+                        // Existing consumers may still be draining the queues they received before completion.
+                        if (IsClosed(_hub.In))
+                        {
+                            Complete(consumer.Id);
+                        }
+                        else if (_initialized && _pending.Count != 0)
                         {
                             foreach (var p in _pending)
                                 Publish(p);
@@ -1750,7 +1776,7 @@ namespace Akka.Streams.Dsl
                     if (newConsumers.IsEmpty)
                     {
                         if (IsClosed(_hub.In))
-                            CompleteStage();
+                            CompleteHub();
                     }
                     else
                         TryPull();
@@ -1759,37 +1785,42 @@ namespace Akka.Streams.Dsl
 
             public override void OnUpstreamFailure(Exception e)
             {
-                var failMessage = new HubCompleted(e);
-
-                // Notify pending consumers and set tombstone
-                var o = (Open)State.GetAndSet(new Closed(e));
-                foreach (var consumer in o.Registrations)
-                    consumer.Callback(failMessage);
-
-                // Notify registered consumers
-                foreach (var consumer in _consumerInfo.Consumers)
-                    consumer.Callback(failMessage);
-
+                // consumers are notified (and the tombstone is set) in PostStop
+                _failure = e;
                 FailStage(e);
+            }
+
+            private void CompleteHub()
+            {
+                _completedNormally = true;
+                CompleteStage();
             }
 
             public override void PostStop()
             {
+                var cause = _failure ?? (_completedNormally ? null : new AbruptStageTerminationException(this));
+                var terminal = new HubCompleted(cause);
                 // Notify pending consumers and set tombstone
-
-                var s = State.Value;
-                if (s is Open o)
+                while (true)
                 {
-                    if (State.CompareAndSet(o, new Closed(null)))
+                    if (State.Value is Open o)
                     {
-                        var completeMessage = new HubCompleted(null);
+                        if (!State.CompareAndSet(o, new Closed(cause)))
+                            continue;
+
                         foreach (var consumer in o.Registrations)
-                            consumer.Callback(completeMessage);
+                            consumer.Callback(terminal);
                     }
-                    else
-                        PostStop();
+
+                    // Already closed, ignore
+                    break;
                 }
-                // Already closed, ignore
+
+                // The hub only completes normally once every consumer has unregistered, so any consumer still
+                // registered here would wait forever for elements: fail it with the cause (upstream failure,
+                // partitioner exception, ...) or with an abrupt termination if the hub was torn down.
+                foreach (var consumer in _consumerInfo.Consumers)
+                    consumer.Callback(terminal);
             }
 
             // Consumer API

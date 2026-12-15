@@ -97,8 +97,13 @@ namespace Akka.Remote.Serialization
         private Create CreateFromProto(byte[] bytes)
         {
             var proto = Proto.Msg.CreateData.Parser.ParseFrom(bytes);
-            var payload = (ActorInitializationException)_exceptionSupport.ExceptionFromProto(proto.Cause);
-            return new Create(payload);
+            var cause = _exceptionSupport.ExceptionFromProto(proto.Cause);
+            return new Create(cause switch
+            {
+                null => null,
+                ActorInitializationException failure => failure,
+                _ => new ActorInitializationException(cause.Message, cause)
+            });
         }
 
         //

@@ -8,6 +8,7 @@
 #nullable enable
 using System;
 using System.Buffers;
+using System.Text;
 using System.Threading.Tasks;
 using Akka.Actor;
 using FluentAssertions;
@@ -62,10 +63,54 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
         RoundTrip(heartbeatRsp).Should().Be(heartbeatRsp);
 
         var bytes = _serializer.ToBinary(heartbeat);
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
+        using var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
         reader.ReadMapHeader().Should().Be(0);
-        reader.Consumed.Should().Be(bytes.Length);
+        reader.BytesConsumed.Should().Be(bytes.Length);
         bytes.Should().HaveCount(1, because: "an empty MessagePack map header is a single byte (0x80)");
+        _serializer.Serialize(heartbeat, new ArrayBufferWriter<byte>()).Should().Be(1);
+
+        // A static Instance that cannot be replaced (property or readonly field) is returned by both
+        // Deserialize overloads; a replaceable one is not shared.
+        var empty = new ReadOnlySequence<byte>(new byte[] { 0x80 });
+        foreach (var (manifest, shared) in new (string, object)[] { (GapSharedPing.ManifestName, GapSharedPing.Instance), ("gap-field-ping-v1", GapFieldPing.Instance) })
+        {
+            _serializer.Deserialize(empty, manifest).Should().BeSameAs(shared, manifest);
+            _serializer.Deserialize(empty, new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes(manifest))).Should().BeSameAs(shared, manifest);
+        }
+
+        _serializer.Deserialize(empty, "gap-settable-ping-v1").Should().NotBeSameAs(GapSettablePing.Instance);
+    }
+
+    [Fact(DisplayName = "Should_PreserveDerivedFields_When_BaseMessageIsFieldless")]
+    public void Should_preserve_derived_fields_when_base_message_is_fieldless()
+    {
+        var emptyMap = new byte[] { 0x80 };
+        var buffer = new ArrayBufferWriter<byte>();
+
+        _serializer.Serialize(new GapOpenPing(), buffer).Should().Be(1);
+        buffer.WrittenSpan.ToArray().Should().Equal(emptyMap);
+        var child = new GapOpenPingChild { Note = "hello" };
+        _serializer.ToBinary(child).Should().NotEqual(emptyMap);
+        RoundTrip(child).Note.Should().Be("hello");
+    }
+
+    [Fact(DisplayName = "Should_WriteAnEmptyMap_ForEveryFieldlessType")]
+    public void Should_write_an_empty_map_for_every_fieldless_type()
+    {
+        var emptyMap = new byte[] { 0x80 };
+
+        foreach (IGapFixProtocol message in new IGapFixProtocol[]
+                 {
+                     new GapHeartbeat(), new GapHeartbeatRsp(), GapSharedPing.Instance, GapFieldPing.Instance,
+                     GapSettablePing.Instance, new GapOpenPing(), new GapFillerPing1(), new GapFillerPing2(),
+                     new GapFillerPing3(), new GapFillerPing4(), new GapStructPing()
+                 })
+        {
+            var buffer = new ArrayBufferWriter<byte>();
+
+            _serializer.Serialize(message, buffer).Should().Be(1, message.GetType().Name);
+            _serializer.FromBinary(emptyMap, _serializer.Manifest(message)).Should().BeOfType(message.GetType());
+        }
     }
 
     [Fact(DisplayName = "AllowEmpty fieldless messages should report exact size hints")]
@@ -82,19 +127,25 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
         // A future sender version adds fields to what is, on this reader, still a fieldless
         // message. The skip-loop read must tolerate them rather than choke on a non-zero map header.
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(2);
-        writer.Write(1);
-        writer.Write("future-field-value");
-        writer.Write(99);
+        writer.WriteInt32(1);
+        writer.WriteString("future-field-value");
+        writer.WriteInt32(99);
         writer.WriteArrayHeader(2);
-        writer.Write("nested");
-        writer.Write(7);
-        writer.Flush();
+        writer.WriteString("nested");
+        writer.WriteInt32(7);
+        writer.WriteTo(buffer);
 
         var deserialized = _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), GapHeartbeat.ManifestName);
 
         deserialized.Should().Be(new GapHeartbeat());
+
+        // The non-empty map takes the slow path and still returns a shared Instance.
+        _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), GapSharedPing.ManifestName)
+            .Should().BeSameAs(GapSharedPing.Instance);
+        _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes(GapSharedPing.ManifestName)))
+            .Should().BeSameAs(GapSharedPing.Instance);
     }
 
     [Fact(DisplayName = "Fieldless message without AllowEmpty behavior is unaffected: existing non-empty messages still round-trip")]
@@ -103,6 +154,23 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
         var message = new GapPlainMessage("hello");
 
         RoundTrip(message).Should().Be(message);
+
+        // 0x80 is only special for fieldless manifests: a message with a required field still reports it missing.
+        Action empty = () => _serializer.Deserialize(new ReadOnlySequence<byte>(new byte[] { 0x80 }), "gap-plain-v1");
+        empty.Should().Throw<System.Runtime.Serialization.SerializationException>();
+
+        // A type whose only [AkkaField] is a FIELD is not fieldless, even with a shareable Instance:
+        // it writes its value (not the bare 0x80) and reads back a new object, not the Instance.
+        var withField = new GapFieldOnlyMessage("kept");
+        _serializer.ToBinary(withField).Should().NotEqual(new byte[] { 0x80 });
+        var readBack = RoundTrip(withField);
+        readBack.Value.Should().Be("kept");
+        readBack.Should().NotBeSameAs(GapFieldOnlyMessage.Instance);
+
+        // Likewise a type whose only [AkkaField] member is inherited.
+        var inherited = new InhOnlyInherited { Name = "only" };
+        _serializer.ToBinary(inherited).Should().NotEqual(new byte[] { 0x80 });
+        RoundTrip(inherited).Name.Should().Be("only");
     }
 
     [Fact(DisplayName = "Required [AkkaSerializable] struct nested field should compile and round-trip")]
@@ -122,7 +190,7 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
         var message = new GapHandshakeMessage(from);
 
         var bytes = _serializer.ToBinary(message);
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
+        using var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
 
         reader.ReadMapHeader().Should().Be(1);
         reader.ReadInt32().Should().Be(1);
@@ -138,7 +206,7 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
         reader.ReadInt32().Should().Be(2552);
         reader.ReadInt32().Should().Be(2);
         reader.ReadInt64().Should().Be(17L);
-        reader.Consumed.Should().Be(bytes.Length);
+        reader.BytesConsumed.Should().Be(bytes.Length);
     }
 
     [Fact(DisplayName = "Required [AkkaSerializable] struct nested field should report exact size hints")]
@@ -164,12 +232,12 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
     {
         var message = new GapOptionalHandshakeMessage(null);
         var bytes = _serializer.ToBinary(message);
-        var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
+        using var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
 
         reader.ReadMapHeader().Should().Be(1);
         reader.ReadInt32().Should().Be(1);
         reader.TryReadNil().Should().BeTrue();
-        reader.Consumed.Should().Be(bytes.Length);
+        reader.BytesConsumed.Should().Be(bytes.Length);
 
         _serializer.SizeHint(message).Should().Be(bytes.Length);
 
@@ -181,9 +249,9 @@ public sealed class FieldlessAndStructFieldSpec : IAsyncLifetime
     public void Optional_struct_nested_field_should_allow_missing_field_on_read()
     {
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(0);
-        writer.Flush();
+        writer.WriteTo(buffer);
 
         var deserialized = _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), GapOptionalHandshakeMessage.ManifestName);
 
@@ -252,6 +320,69 @@ public sealed record GapHeartbeatRsp : IGapFixProtocol
     public const string ManifestName = "gap-heartbeat-rsp-v1";
 }
 
+[AkkaSerializable(Manifest = ManifestName, AllowEmpty = true)]
+public sealed class GapSharedPing : IGapFixProtocol
+{
+    public const string ManifestName = "gap-shared-ping-v1";
+
+    private GapSharedPing()
+    {
+    }
+
+    public static GapSharedPing Instance { get; } = new();
+}
+
+[AkkaSerializable(Manifest = "gap-field-ping-v1", AllowEmpty = true)]
+public sealed class GapFieldPing : IGapFixProtocol
+{
+    internal static readonly GapFieldPing Instance = new();
+
+    private GapFieldPing()
+    {
+    }
+}
+
+/// <summary>The only [AkkaField] is a readonly field: not fieldless, so the shared Instance and the empty-map read shortcut must not apply.</summary>
+[AkkaSerializable(Manifest = "gap-field-only-v1")]
+public sealed class GapFieldOnlyMessage : IGapFixProtocol
+{
+    public static readonly GapFieldOnlyMessage Instance = new(string.Empty);
+
+    public GapFieldOnlyMessage(string value)
+    {
+        Value = value;
+    }
+
+    [AkkaField(1)] public readonly string Value;
+}
+
+/// <summary>An Instance anyone can replace is not shared.</summary>
+[AkkaSerializable(Manifest = "gap-settable-ping-v1", AllowEmpty = true)]
+public sealed class GapSettablePing : IGapFixProtocol
+{
+    public static GapSettablePing Instance { get; set; } = new();
+}
+
+// Declared before its base: the generated type switch matches in declaration order.
+[AkkaSerializable(Manifest = "gap-open-ping-child-v1")]
+public sealed class GapOpenPingChild : GapOpenPing
+{
+    [AkkaField(1)]
+    public string Note { get; init; } = string.Empty;
+}
+
+/// <summary>An unsealed fieldless type: the write check must match it by exact type.</summary>
+[AkkaSerializable(Manifest = "gap-open-ping-v1", AllowEmpty = true)]
+public class GapOpenPing : IGapFixProtocol
+{
+}
+
+[AkkaSerializable(Manifest = "gap-struct-ping-v1", AllowEmpty = true)] public readonly record struct GapStructPing : IGapFixProtocol;
+[AkkaSerializable(Manifest = "gap-filler-1-v1", AllowEmpty = true)] public sealed record GapFillerPing1 : IGapFixProtocol;
+[AkkaSerializable(Manifest = "gap-filler-2-v1", AllowEmpty = true)] public sealed record GapFillerPing2 : IGapFixProtocol;
+[AkkaSerializable(Manifest = "gap-filler-3-v1", AllowEmpty = true)] public sealed record GapFillerPing3 : IGapFixProtocol;
+[AkkaSerializable(Manifest = "gap-filler-4-v1", AllowEmpty = true)] public sealed record GapFillerPing4 : IGapFixProtocol;
+
 [AkkaSerializable(Manifest = "gap-plain-v1")]
 public sealed record GapPlainMessage(
     [property: AkkaField(1)] string Value) : IGapFixProtocol;
@@ -280,6 +411,14 @@ public sealed record GapOptionalHandshakeMessage(
 {
     public const string ManifestName = "gap-optional-handshake-v1";
 }
+
+#pragma warning disable AKKASG056
+/// <summary>No own [AkkaField]: the inherited one makes it a message with a field, not a fieldless one.</summary>
+[AkkaSerializable(Manifest = "inh-only-inherited-v1")]
+public sealed class InhOnlyInherited : InhMutableBase, IGapFixProtocol
+{
+}
+#pragma warning restore AKKASG056
 
 [AkkaSerializer<IGapFixProtocol>("gap-fix", 120801)]
 [AkkaSerializerFormatter<Address, AddressFormatter>]

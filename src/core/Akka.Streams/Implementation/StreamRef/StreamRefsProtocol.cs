@@ -12,6 +12,8 @@ using System.Text;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Event;
+using Akka.Serialization.V2;
+using Akka.Streams.Serialization;
 using Reactive.Streams;
 
 namespace Akka.Streams.Implementation.StreamRef
@@ -25,9 +27,13 @@ namespace Akka.Streams.Implementation.StreamRef
     /// 
     /// Sequence numbers start from `0`.
     /// </summary>
+    [AkkaSerializable(Manifest = StreamRefSerializer.SequencedOnNextManifest)]
     internal sealed class SequencedOnNext : IStreamRefsProtocol, IDeadLetterSuppression
     {
+        [AkkaField(1)]
         public long SeqNr { get; }
+
+        [AkkaField(2)]
         public object Payload { get; }
 
         public SequencedOnNext(long seqNr, object payload)
@@ -40,6 +46,7 @@ namespace Akka.Streams.Implementation.StreamRef
     /// <summary>
     /// Initial message sent to remote side to establish partnership between origin and remote stream refs.
     /// </summary>
+    [AkkaSerializable(Manifest = StreamRefSerializer.OnSubscribeHandshakeManifest)]
     internal sealed class OnSubscribeHandshake : IStreamRefsProtocol, IDeadLetterSuppression
     {
         public OnSubscribeHandshake(IActorRef targetRef)
@@ -47,12 +54,14 @@ namespace Akka.Streams.Implementation.StreamRef
             TargetRef = targetRef;
         }
 
+        [AkkaField(1)]
         public IActorRef TargetRef { get; }
     }
 
     /// <summary>
     /// Sent to a the receiver side of a stream ref, once the sending side of the SinkRef gets signalled a Failure.
     /// </summary>
+    [AkkaSerializable(Manifest = StreamRefSerializer.RemoteSinkFailureManifest)]
     internal sealed class RemoteStreamFailure : IStreamRefsProtocol
     {
         public RemoteStreamFailure(string message)
@@ -60,12 +69,14 @@ namespace Akka.Streams.Implementation.StreamRef
             Message = message;
         }
 
+        [AkkaField(1)]
         public string Message { get; }
     }
 
     /// <summary>
     /// Sent to a the receiver side of a stream ref, once the sending side of the SinkRef gets signalled a completion.
     /// </summary>
+    [AkkaSerializable(Manifest = StreamRefSerializer.RemoteSinkCompletedManifest)]
     internal sealed class RemoteStreamCompleted : IStreamRefsProtocol
     {
         public RemoteStreamCompleted(long seqNr)
@@ -73,6 +84,7 @@ namespace Akka.Streams.Implementation.StreamRef
             SeqNr = seqNr;
         }
 
+        [AkkaField(1)]
         public long SeqNr { get; }
     }
 
@@ -81,6 +93,7 @@ namespace Akka.Streams.Implementation.StreamRef
     /// 
     /// This message may be re-delivered.
     /// </summary>
+    [AkkaSerializable(Manifest = StreamRefSerializer.CumulativeDemandManifest)]
     internal sealed class CumulativeDemand : IStreamRefsProtocol, IDeadLetterSuppression
     {
         public CumulativeDemand(long seqNr)
@@ -89,6 +102,7 @@ namespace Akka.Streams.Implementation.StreamRef
             SeqNr = seqNr;
         }
 
+        [AkkaField(1)]
         public long SeqNr { get; }
     }
 }

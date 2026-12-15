@@ -18,6 +18,8 @@
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.DistributedData")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.DistributedData.Tests")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.Docs.Tests")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.Hosting.TestKit.Xunit2")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.Hosting.TestKit.Xunit2.Tests")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.MultiNodeTestRunner.Shared.Tests")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.Persistence")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.Persistence.Query")]
@@ -2586,6 +2588,10 @@ namespace Akka.Delivery
             public Akka.Actor.IActorRef DeliverTo { get; }
         }
     }
+    public static class DeliverySerialization
+    {
+        public static void Register<T>(Akka.Actor.ActorSystem system) { }
+    }
     public static class DurableProducerQueue
     {
         public const string NoQualifier = "";
@@ -4213,6 +4219,7 @@ namespace Akka.IO
         public Akka.IO.TlsClientSettings WithHandshakeTimeout(System.TimeSpan value) { }
         public Akka.IO.TlsClientSettings WithProtocols(System.Security.Authentication.SslProtocols value) { }
         public Akka.IO.TlsClientSettings WithTargetHost(string value) { }
+        public static Akka.IO.TlsClientSettings Mutual(Akka.IO.TlsCertificateSource certificateSource, Akka.IO.TlsPeerPolicy serverValidation) { }
         public static Akka.IO.TlsClientSettings Mutual(System.Security.Cryptography.X509Certificates.X509Certificate2 clientCertificate, Akka.IO.TlsPeerPolicy serverValidation) { }
         public static Akka.IO.TlsClientSettings ServerOnly(Akka.IO.TlsPeerPolicy serverValidation) { }
     }
@@ -4232,7 +4239,9 @@ namespace Akka.IO
         public System.Security.Authentication.SslProtocols Protocols { get; }
         public Akka.IO.TlsServerSettings WithHandshakeTimeout(System.TimeSpan value) { }
         public Akka.IO.TlsServerSettings WithProtocols(System.Security.Authentication.SslProtocols value) { }
+        public static Akka.IO.TlsServerSettings Mutual(Akka.IO.TlsCertificateSource certificateSource, Akka.IO.TlsPeerPolicy clientValidation) { }
         public static Akka.IO.TlsServerSettings Mutual(System.Security.Cryptography.X509Certificates.X509Certificate2 serverCertificate, Akka.IO.TlsPeerPolicy clientValidation) { }
+        public static Akka.IO.TlsServerSettings ServerOnly(Akka.IO.TlsCertificateSource certificateSource) { }
         public static Akka.IO.TlsServerSettings ServerOnly(System.Security.Cryptography.X509Certificates.X509Certificate2 serverCertificate) { }
     }
     public class Udp : Akka.Actor.ExtensionIdProvider<Akka.IO.UdpExt>
@@ -5408,7 +5417,7 @@ namespace Akka.Serialization
 }
 namespace Akka.Serialization.V2
 {
-    [System.AttributeUsage(System.AttributeTargets.Property, AllowMultiple=false, Inherited=false)]
+    [System.AttributeUsage(System.AttributeTargets.Property | System.AttributeTargets.Field, AllowMultiple=false, Inherited=false)]
     public sealed class AkkaFieldAttribute : System.Attribute
     {
         public AkkaFieldAttribute(int index) { }

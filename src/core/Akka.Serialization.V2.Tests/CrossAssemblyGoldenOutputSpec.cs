@@ -163,6 +163,59 @@ public sealed class CrossAssemblyGoldenOutputSpec
             "a metadata-derived schema must generate byte-identical code to the same declaration made locally");
     }
 
+    [Fact(DisplayName = "Should generate identical output when members are fields or properties")]
+    public void Should_MatchPropertyOutput_When_MembersAreFields()
+    {
+        static string Declare(bool fields)
+        {
+            string Member(int index, string type, string name, bool settable)
+                => fields ? $"[AkkaField({index})] {(settable ? "public" : "public readonly")} {type} {name};"
+                    : $"[AkkaField({index})] public {type} {name} {(settable ? "{ get; set; }" : "{ get; }")}";
+
+            return $$"""
+                #nullable enable
+                using Akka.Serialization.V2;
+                namespace TwinShapes;
+                public interface IProtocol { }
+                [AkkaSerializable] public sealed class Inner { public Inner(string v) { V = v; } {{Member(1, "string", "V", false)}} }
+                [AkkaSerializable] public readonly struct Pt { public Pt(int x) { X = x; } {{Member(1, "int", "X", false)}} }
+                [AkkaSerializable] public sealed class Wrapper<T> { public Wrapper(T value) { Value = value; } {{Member(1, "T", "Value", false)}} }
+                [AkkaSerializable(Manifest = "twin-v1")]
+                public sealed class Twin : IProtocol
+                {
+                    public Twin(string name, int? count, Inner inner, Pt pt, object? state, Wrapper<int> wrapped, string? note)
+                    { Name = name; Count = count; Inner = inner; Pt = pt; State = state; Wrapped = wrapped; Note = note; }
+                    {{Member(1, "string", "Name", false)}}
+                    {{Member(2, "int?", "Count", false)}}
+                    {{Member(3, "Inner", "Inner", false)}}
+                    {{Member(4, "Pt", "Pt", false)}}
+                    {{Member(5, "object?", "State", false)}}
+                    {{Member(6, "Wrapper<int>", "Wrapped", false)}}
+                    {{Member(7, "string?", "Note", false)}}
+                    {{Member(8, "long", "Mutable", true)}}
+                    {{(fields ? "[AkkaField(9)] internal string Tag = \"\";" : "[AkkaField(9)] internal string Tag { get; set; } = \"\";")}}
+                }
+                [AkkaSerializer<IProtocol>("twin", 190002)]
+                [AkkaSerializerIncludes<Wrapper<int>>(Manifest = "wrapper-int-v1")]
+                public sealed partial class TwinSerializer : AkkaSerializer
+                { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
+                """;
+        }
+
+        var fieldResult = GeneratorTestHarness.Run(Declare(fields: true));
+        var propertyResult = GeneratorTestHarness.Run(Declare(fields: false));
+
+        foreach (var result in new[] { fieldResult, propertyResult })
+        {
+            result.GeneratorDiagnostics.Should().BeEmpty();
+            result.CompileDiagnostics.Where(d => d.Severity >= DiagnosticSeverity.Warning && d.Id != "CS1701")
+                .Select(d => d.ToString()).Should().BeEmpty();
+        }
+
+        fieldResult.GeneratedSources["TwinSerializer.AkkaSerialization.g.cs"].Should().Be(
+            propertyResult.GeneratedSources["TwinSerializer.AkkaSerialization.g.cs"]);
+    }
+
     private static string GetGoldenDirectory([CallerFilePath] string sourceFilePath = "")
     {
         return Path.Combine(Path.GetDirectoryName(sourceFilePath)!, "GoldenOutput");

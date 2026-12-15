@@ -36,25 +36,33 @@ namespace Akka.Streams.Tests.IO
         {
         }
 
-        [Fact(DisplayName = "Should exchange bytes over an authenticated mutual TLS Streams graph")]
-        public async Task Should_exchange_bytes_over_an_authenticated_mutual_tls_streams_graph()
+        [Theory(DisplayName = "Should exchange bytes over an authenticated mutual TLS Streams graph")]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Should_exchange_bytes_over_an_authenticated_mutual_tls_streams_graph(bool useCertificateSources)
         {
             using var serverCertificate = CreateCertificate("localhost", server: true);
             using var clientCertificate = CreateCertificate("client", server: false);
             var serverValidatorCalls = 0;
             SslPolicyErrors? observedServerErrors = null;
             SslPolicyErrors? observedClientErrors = null;
-            var serverTls = TlsServerSettings.Mutual(serverCertificate, TlsPeerPolicy.CustomTrust((certificate, _, _, errors, _) =>
+            var clientTrust = TlsPeerPolicy.CustomTrust((certificate, _, _, errors, _) =>
             {
                 Interlocked.Increment(ref serverValidatorCalls);
                 observedServerErrors = errors;
                 return certificate?.Thumbprint == clientCertificate.Thumbprint;
-            }));
-            var clientTls = TlsClientSettings.Mutual(clientCertificate, TlsPeerPolicy.CustomTrust((certificate, _, _, errors, _) =>
+            });
+            var serverTrust = TlsPeerPolicy.CustomTrust((certificate, _, _, errors, _) =>
             {
                 observedClientErrors = errors;
                 return certificate?.Thumbprint == serverCertificate.Thumbprint;
-            })).WithTargetHost("localhost");
+            });
+            var serverTls = useCertificateSources
+                ? TlsServerSettings.Mutual(TlsCertificateSource.FromCallback(() => serverCertificate), clientTrust)
+                : TlsServerSettings.Mutual(serverCertificate, clientTrust);
+            var clientTls = useCertificateSources
+                ? TlsClientSettings.Mutual(TlsCertificateSource.FromCallback(() => clientCertificate), serverTrust)
+                : TlsClientSettings.Mutual(clientCertificate, serverTrust);
 
             var binding = await Sys.TcpStream().BindAndHandleTls(Flow.Create<ReadOnlySequence<byte>>(), Materializer,
                     "127.0.0.1", 0, serverTls)
@@ -63,7 +71,8 @@ namespace Akka.Streams.Tests.IO
             {
                 var payload = Encoding.UTF8.GetBytes("authenticated Streams echo");
                 var received = await Source.Single(new ReadOnlySequence<byte>(payload))
-                    .ViaMaterialized(Sys.TcpStream().OutgoingConnectionTls(binding.LocalAddress, clientTls), Keep.Right)
+                    .ViaMaterialized(Sys.TcpStream().OutgoingConnectionTls(binding.LocalAddress,
+                        clientTls.WithTargetHost("localhost")), Keep.Right)
                     .RunWith(Sink.First<ReadOnlySequence<byte>>(), Materializer)
                     .WaitAsync(TestTimeout);
 

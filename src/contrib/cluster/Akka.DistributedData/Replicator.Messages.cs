@@ -11,6 +11,7 @@ using System.Collections.Immutable;
 using System.Runtime.ExceptionServices;
 using System.Runtime.Serialization;
 using Akka.Actor;
+using Akka.Serialization.V2;
 
 namespace Akka.DistributedData
 {
@@ -72,17 +73,35 @@ namespace Akka.DistributedData
     /// or maintain local correlation data structures.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "A")]
     public sealed class Get : ICommand, IEquatable<Get>, IReplicatorMessage
     {
-        public IKey Key { get; }
+        private readonly IKey _key;
+        private readonly object _request;
+
+        [AkkaField(1)]
+        internal object WireKey => Key;
+
+#nullable enable
+        [AkkaField(3)]
+        internal object? WireRequest => _request;
+
+        internal Get(object wireKey, IReadConsistency consistency, object? wireRequest = null)
+            : this((IKey)wireKey, consistency, wireRequest)
+        {
+        }
+#nullable restore
+
+        public IKey Key => _key;
+        [AkkaField(2)]
         public IReadConsistency Consistency { get; }
-        public object Request { get; }
+        public object Request => _request;
 
         public Get(IKey key, IReadConsistency consistency, object request = null)
         {
-            Key = key;
+            _key = key;
             Consistency = consistency;
-            Request = request;
+            _request = request;
         }
 
         
@@ -165,20 +184,41 @@ namespace Akka.DistributedData
     }
 
     [Serializable]
+    [AkkaSerializable(Manifest = "B")]
     public sealed class GetSuccess : IGetResponse, IEquatable<GetSuccess>, IReplicatorMessage
     {
-        public IKey Key { get; }
-        public object Request { get; }
-        public IReplicatedData Data { get; }
+        private readonly IReplicatedData _data;
+        private readonly IKey _key;
+        private readonly object _request;
+
+        [AkkaField(1)]
+        internal object WireKey => Key;
+
+        [AkkaField(3)]
+        internal object WireData => Data;
+
+#nullable enable
+        [AkkaField(2)]
+        internal object? WireRequest => _request;
+
+        internal GetSuccess(object wireKey, object? wireRequest, object wireData)
+            : this((IKey)wireKey, wireRequest, (IReplicatedData)wireData)
+        {
+        }
+#nullable restore
+
+        public IKey Key => _key;
+        public object Request => _request;
+        public IReplicatedData Data => _data;
 
         /// <summary>
         /// Reply from <see cref="Get"/>. The data value is retrieved with <see cref="Data"/>.
         /// </summary>
         public GetSuccess(IKey key, object request, IReplicatedData data)
         {
-            Key = key;
-            Request = request;
-            Data = data;
+            _key = key;
+            _request = request;
+            _data = data;
         }
 
         
@@ -221,16 +261,33 @@ namespace Akka.DistributedData
     }
 
     [Serializable]
+    [AkkaSerializable(Manifest = "C")]
     public sealed class NotFound : IGetResponse, IEquatable<NotFound>, IReplicatorMessage
     {
-        public IKey Key { get; }
+        private readonly IKey _key;
+        private readonly object _request;
 
-        public object Request { get; }
+        [AkkaField(1)]
+        internal object WireKey => Key;
+
+#nullable enable
+        [AkkaField(2)]
+        internal object? WireRequest => _request;
+
+        internal NotFound(object wireKey, object? wireRequest)
+            : this((IKey)wireKey, wireRequest)
+        {
+        }
+#nullable restore
+
+        public IKey Key => _key;
+
+        public object Request => _request;
 
         public NotFound(IKey key, object request)
         {
-            Key = key;
-            Request = request;
+            _key = key;
+            _request = request;
         }
 
         public bool Equals(NotFound other)
@@ -271,15 +328,32 @@ namespace Akka.DistributedData
     /// <see cref="IReadConsistency"/> level and <see cref="IReadConsistency.Timeout"/> timeout.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "D")]
     public sealed class GetFailure : IGetResponse, IEquatable<GetFailure>, IReplicatorMessage
     {
-        public IKey Key { get; }
-        public object Request { get; }
+        private readonly IKey _key;
+        private readonly object _request;
+
+        [AkkaField(1)]
+        internal object WireKey => Key;
+
+#nullable enable
+        [AkkaField(2)]
+        internal object? WireRequest => _request;
+
+        internal GetFailure(object wireKey, object? wireRequest)
+            : this((IKey)wireKey, wireRequest)
+        {
+        }
+#nullable restore
+
+        public IKey Key => _key;
+        public object Request => _request;
 
         public GetFailure(IKey key, object request)
         {
-            Key = key;
-            Request = request;
+            _key = key;
+            _request = request;
         }
 
         
@@ -330,15 +404,27 @@ namespace Akka.DistributedData
     /// If the key is deleted the subscriber is notified with a <see cref="DataDeleted"/> message.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "E")]
     public sealed class Subscribe : IReplicatorMessage, IEquatable<Subscribe>
     {
-        public IKey Key { get; }
+        private readonly IKey _key;
 
+        [AkkaField(1)]
+        internal object WireKey => Key;
+
+        internal Subscribe(object wireKey, IActorRef subscriber)
+            : this((IKey)wireKey, subscriber)
+        {
+        }
+
+        public IKey Key => _key;
+
+        [AkkaField(2)]
         public IActorRef Subscriber { get; }
 
         public Subscribe(IKey key, IActorRef subscriber)
         {
-            Key = key;
+            _key = key;
             Subscriber = subscriber;
         }
 
@@ -372,14 +458,26 @@ namespace Akka.DistributedData
     /// </summary>
     /// <seealso cref="Subscribe"/>
     [Serializable]
+    [AkkaSerializable(Manifest = "F")]
     public sealed class Unsubscribe : IEquatable<Unsubscribe>, IReplicatorMessage
     {
-        public IKey Key { get; }
+        private readonly IKey _key;
+
+        [AkkaField(1)]
+        internal object WireKey => Key;
+
+        internal Unsubscribe(object wireKey, IActorRef subscriber)
+            : this((IKey)wireKey, subscriber)
+        {
+        }
+
+        public IKey Key => _key;
+        [AkkaField(2)]
         public IActorRef Subscriber { get; }
 
         public Unsubscribe(IKey key, IActorRef subscriber)
         {
-            Key = key;
+            _key = key;
             Subscriber = subscriber;
         }
 
@@ -419,14 +517,26 @@ namespace Akka.DistributedData
     /// </summary>
     /// <seealso cref="Subscribe"/>
     [Serializable]
+    [AkkaSerializable(Manifest = "G")]
     public sealed class Changed : IChanged, IEquatable<Changed>, IReplicatorMessage
     {
-        public IKey Key { get; }
+        private readonly IKey _key;
+
+        [AkkaField(1)]
+        internal object WireKey => Key;
+
+        internal Changed(object wireKey, object data)
+            : this((IKey)wireKey, data)
+        {
+        }
+
+        public IKey Key => _key;
+        [AkkaField(2)]
         public object Data { get; }
 
         public Changed(IKey key, object data)
         {
-            Key = key;
+            _key = key;
             Data = data;
         }
 

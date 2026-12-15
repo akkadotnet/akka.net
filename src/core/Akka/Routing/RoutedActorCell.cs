@@ -12,6 +12,7 @@ using Akka.Actor;
 using Akka.Actor.Internal;
 using Akka.Actor.Scheduler;
 using Akka.Dispatch;
+using Akka.Event;
 using Akka.Util;
 using Akka.Util.Internal;
 
@@ -195,11 +196,19 @@ namespace Akka.Routing
                 base.SendMessage(envelope);
             else
             {
+                var router = Router;
+                if (router == null)
+                {
+                    // the router failed to start, so it has no routing logic to use
+                    System.DeadLetters.Tell(new DeadLetter(envelope.Message, envelope.Sender, Self), envelope.Sender);
+                    return;
+                }
+
                 // Bugfix: https://github.com/akkadotnet/akka.net/issues/7247 
                 if(envelope.Message is IScheduledTellMsg scheduledTellMsg)
-                    Router.Route(scheduledTellMsg.Message, envelope.Sender);
+                    router.Route(scheduledTellMsg.Message, envelope.Sender);
                 else
-                    Router.Route(envelope.Message, envelope.Sender);
+                    router.Route(envelope.Message, envelope.Sender);
             }
                
         }

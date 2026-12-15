@@ -15,7 +15,7 @@ Akka.Reminders provides a reliable way to schedule reminders (time-delayed messa
 
 - ✅ **Single and recurring reminders** - Schedule one-time or repeating time-based messages
 - ✅ **SQL storage backends** - Production-ready SQL Server, PostgreSQL, and SQLite support
-- ✅ **Automatic retries** - Failed deliveries retry with exponential backoff
+- ✅ **Automatic retries** - A timeout on the initial attempt gets a prompt retry. Later timeouts, nacks, and missing shard regions use capped exponential backoff.
 - ✅ **Cluster singleton** - Reminder scheduler with automatic failover
 - ✅ **Akka.Hosting integration** - First-class configuration API
 - ✅ **Testable** - Uses `ITimeProvider` abstraction for deterministic testing
@@ -133,6 +133,9 @@ builder.Services.AddAkka("MySystem", (configBuilder, provider) =>
 });
 ```
 
+The nodes that host the scheduler (`reminder-host` above) must reach every shard region they deliver to.
+Either host the region on those nodes or start a proxy for it there with `WithShardRegionProxy`.
+
 ### Using Reminders in Actors
 
 ```csharp
@@ -192,6 +195,12 @@ public class MyEntityActor : ReceiveActor
 ## Configuration
 
 ### SQL Server Storage
+
+SQL Server allows up to 255 UTF-16 code units per column and 446 in total across
+`ShardRegionName`, `EntityId`, and `ReminderKey`.
+The schedule call throws `ArgumentException` with the measured lengths before any write if a key exceeds these limits.
+SQL Server's table-creation warning about the declared maximum key size is expected.
+These limits match the table that `SqlServer-Create.sql` creates; the check does not read your table's actual column sizes.
 
 `using Akka.Reminders.SqlServer.Hosting;`
 `using Akka.Reminders.SqlServer.Configuration;`
@@ -255,6 +264,12 @@ For production environments, you may prefer to manually create the database sche
 ```
 
 ### PostgreSQL Storage
+
+`ShardRegionName`, `EntityId`, and `ReminderKey` each allow up to 255 characters, measured
+as Unicode code points. The primary-key index also limits the three fields to 2,670 UTF-8 bytes
+combined, which fits three full-length fields of ASCII, most accented text, or common CJK characters.
+The schedule call throws `ArgumentException` with the measured lengths before any write if a key exceeds either limit.
+These limits match the table that `PostgreSql-Create.sql` creates; the check does not read your table's actual column sizes.
 
 `using Akka.Reminders.PostgreSql.Hosting;`
 `using Akka.Reminders.PostgreSql.Configuration;`
@@ -398,7 +413,7 @@ Configure reminder behavior and performance characteristics:
         // Lower values reduce duplicate blast radius during write outages.
         DeliveryCommitChunkSize = 100,
 
-        // Base delay for exponential backoff on retries
+        // Base delay for exponential backoff on nacks, missing shard regions, and later ack timeouts
         // Retries are also bounded by each occurrence's delivery deadline.
         RetryBackoffBase = TimeSpan.FromSeconds(60),
 
@@ -408,8 +423,11 @@ Configure reminder behavior and performance characteristics:
         // How long to wait for a recipient ack before retrying delivery.
         // This also controls the Deadline on delivered ReminderEnvelope<T> messages —
         // when another retry is possible, the envelope deadline equals the ack timeout
-        // so recipients know exactly how long until the next delivery replaces this one.
-        AckTimeout = TimeSpan.FromSeconds(10)
+        // so recipients know when this attempt can time out.
+        AckTimeout = TimeSpan.FromSeconds(10),
+
+        // Fixed delay when the initial attempt times out, including timeouts found at startup
+        AckTimeoutRedeliveryDelay = TimeSpan.FromSeconds(2)
     }))
 ```
 
@@ -573,7 +591,9 @@ Task<ReminderAckResponse> AckAsync(
     CancellationToken cancellationToken = default)
 ```
 
-Acknowledges receipt of a delivered reminder. Must be called after processing a `ReminderEnvelope<T>`. If this call faults or times out, the scheduler will redeliver the reminder after `AckTimeout` elapses, subject to the occurrence deadline.
+Acknowledges receipt of a delivered reminder. Call it after processing the `ReminderEnvelope<T>`.
+If the acknowledgement did not reach storage, the scheduler can retry after `AckTimeout` plus the
+applicable retry delay, subject to the attempt limit and occurrence deadline.
 
 #### Reject Reminder
 
@@ -617,7 +637,7 @@ Reminders are wrapped in `ReminderEnvelope<T>` before delivery. The envelope car
 
 The `Deadline` tells the recipient how long the current delivery is relevant:
 
-- **When another retry is possible** (attempts remain and the next backoff fits within the occurrence deadline): the deadline equals the ack timeout for this attempt (`now + AckTimeout`). A new delivery will replace this one when the deadline passes.
+- **When another timeout retry is possible** (attempts remain and the applicable delay fits within the occurrence deadline), the envelope deadline equals `now + AckTimeout`.
 - **When this is the final attempt** (max attempts reached, or backoff would exceed the occurrence deadline): the deadline equals the occurrence-level delivery deadline.
 - **When there is no occurrence deadline and no more retries**: the deadline is `ReminderDeadline.Infinite`.
 
@@ -643,7 +663,7 @@ ReceiveAsync<ReminderEnvelope<DoSomething>>(async envelope =>
     var ack = await _reminders.AckAsync(envelope);
     if (ack.ResponseCode != ReminderAckResponseCode.Success)
     {
-        // Log the failure; the scheduler will retry after AckTimeout
+        // Log the failure. The scheduler can retry after the ack deadline and redelivery delay.
         Log.Warning("Ack failed: {0}", ack.Message);
     }
 });
@@ -655,10 +675,14 @@ ReceiveAsync<ReminderEnvelope<DoSomething>>(async envelope =>
 |---------|-------------------|
 | `AckAsync` succeeds | Current occurrence marked Delivered |
 | `NackAsync` succeeds | Current attempt fails and the normal retry policy runs immediately |
-| `AckAsync` times out or returns Error | Reminder retried after `AckTimeout` (default: 10s) with exponential backoff while it is still before the occurrence deadline |
+| A delivery remains unacknowledged | After `AckTimeout` (10s by default), the scheduler applies the timeout retry delay, within the attempt limit and occurrence deadline |
 | Retry attempts exhausted (`MaxDeliveryAttempts`) | Reminder marked Failed |
 | Reminder exceeds its deadline | Reminder marked Expired and will not be retried |
 | Ack received for a stale or superseded occurrence | Scheduler returns `NotFound`; the ack is a harmless no-op |
+
+The timeout retry delay is `AckTimeoutRedeliveryDelay` (2s by default) when the initial attempt
+times out. A timeout on any later attempt uses `RetryBackoffBase` and `MaxRetryBackoff`. The backoff
+uses the occurrence's prior failed attempt count, including nacks and missing shard regions.
 
 Because duplicates are possible whenever an ack is lost or times out, **consumers must be idempotent**.
 For recurring reminders, dedupe by `(ReminderEntity, ReminderKey, DueTimeUtc)`.
@@ -683,9 +707,9 @@ if (scheduled.ResponseCode != ReminderScheduleResponseCode.Success)
 ```
 
 The existing overload retains `MaxDeliveryAttempts`. `UntilAcknowledged` is supported for one-off
-reminders and keeps retrying missing-region failures, acknowledgement timeouts, and negative
-acknowledgements with the configured exponential backoff and cap. The policy survives scheduler
-restarts and singleton handoff. Consumers must remain idempotent.
+reminders and uses the same retry delays. After repeated timeouts reach the cap, each new attempt
+is due after the previous attempt's `AckTimeout` plus `MaxRetryBackoff`. The policy survives
+scheduler restarts and singleton handoff. Consumers must remain idempotent.
 
 **Delivery windows still apply.** Passing `maxDeliveryWindow: null` inherits
 `DefaultMaxDeliveryWindow`. For indefinite retries, leave both unset. Explicit cancellation or
@@ -729,8 +753,9 @@ retain their required members.
 
 **ReminderScheduleResponseCode:**
 - `Success`: Reminder scheduled successfully
-- `ShardRegionNotFound`: Target shard region doesn't exist
+- `ShardRegionNotFound`: The scheduler's node neither hosts the target shard region nor has a proxy for it
 - `Error`: Unexpected error occurred
+- `InvalidKey`: The storage provider rejected the key length. The client throws `ArgumentException` for this reply.
 
 **ReminderCancelResponseCode:**
 - `Success`: Reminder(s) cancelled successfully
@@ -917,15 +942,15 @@ To test this behavior on the JIT before you publish, turn the switch off in your
 5. When due, the scheduler persists the occurrence's delivery state (and any next recurring occurrence) before sending
 6. Message wrapped in `ReminderEnvelope<T>` and delivered to the target shard region via `Tell`
 7. Recipient calls `IReminderClient.AckAsync(envelope)` to confirm receipt for that specific `DueTimeUtc`
-8. If ack times out: delivery retried with exponential backoff while the occurrence remains before deadline
+8. If the ack times out, delivery retries after `AckTimeoutRedeliveryDelay` on the initial attempt and capped exponential backoff on later attempts, while the budget and occurrence deadline allow
 9. Recurring reminders are latest-only; older occurrences expire when a later occurrence is delivered or the next one becomes due
 10. Completed/cancelled/expired reminders are pruned periodically based on PruneInterval setting
 
 ### Reliability Features
 
-- **At-least-once delivery with acknowledgement**: Reminders are wrapped in `ReminderEnvelope<T>` and delivered via `Tell`. Recipients call `IReminderClient.AckAsync(envelope)` to confirm receipt. Unacknowledged reminders are retried with exponential backoff until they expire or exhaust attempts. Consumers must be idempotent.
+- **At-least-once delivery with acknowledgement**: Reminders are wrapped in `ReminderEnvelope<T>` and delivered via `Tell`. Recipients call `IReminderClient.AckAsync(envelope)` to confirm receipt. Unacknowledged reminders retry until they expire or exhaust attempts. Consumers must be idempotent.
 - **Durable persistence**: Reminders survive actor restarts and cluster failures
-- **Deadline-bounded retries**: Failed deliveries retry with exponential backoff inside each occurrence's absolute delivery deadline
+- **Deadline-bounded retries**: All retry paths respect the occurrence's absolute delivery deadline.
 - **Cluster singleton**: Single scheduler instance with automatic failover
 - **Occurrence identity**: Reminders track delivery attempts, deadlines, and due-time identity per occurrence
 - **Periodic pruning**: Automatic cleanup of old completed/cancelled reminders

@@ -37,6 +37,7 @@ internal readonly record struct SourceFile(string Path, string Text);
 internal sealed record GeneratorRunResult(
     GeneratorDriver Driver,
     GeneratorDriverRunResult RunResult,
+    Compilation InputCompilation,
     Compilation OutputCompilation,
     ImmutableArray<Diagnostic> GeneratorDiagnostics,
     ImmutableArray<Diagnostic> CompileDiagnostics,
@@ -88,7 +89,7 @@ internal static class GeneratorTestHarness
     public static ImmutableArray<MetadataReference> BaseReferences => LazyBaseReferences.Value;
 
     public static CSharpParseOptions ParseOptions { get; } =
-        CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp12);
+        CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp13);
 
     /// <summary>
     /// Preview language version: lets a spec write real C# 15 syntax (<c>closed record</c>,
@@ -262,6 +263,7 @@ internal static class GeneratorTestHarness
         return new GeneratorRunResult(
             ranDriver,
             runResult,
+            compilation,
             outputCompilation,
             generatorDiagnostics,
             compileDiagnostics,
@@ -292,7 +294,8 @@ internal static class GeneratorTestHarness
             typeof(ActorSystem).Assembly,
             typeof(AkkaSerializerAttribute<>).Assembly,
             typeof(SerializerV2).Assembly,
-            typeof(global::MessagePack.MessagePackWriter).Assembly,
+            typeof(global::MessagePack.MessagePackReader).Assembly,
+            typeof(global::SerializerFoundation.BufferWriterWriteBuffer).Assembly,
             typeof(ImmutableHashSet<>).Assembly,
             Assembly.GetExecutingAssembly()
         };

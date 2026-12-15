@@ -508,6 +508,8 @@ namespace Akka.Remote.Artery
                 if (_state == State.Completed)
                     return;
 
+                // Read before the state: the generation advances only after the state is published.
+                var generation = _stage.Context.HandshakeGeneration;
                 var state = _stage.Context.AssociationState;
 
                 if (state.UniqueRemoteAddress is not { } remote ||
@@ -530,7 +532,7 @@ namespace Akka.Remote.Artery
                 // that has since restarted under a new uid and start flowing traffic to it before
                 // it has ever actually handshaked THIS connection (design.md group 9's reconnect
                 // correctness suite is what surfaced this -- see ForceReqOnStart's remarks).
-                if (_stage.Context.HandshakeGeneration <= _handshakeGenerationBaseline)
+                if (generation <= _handshakeGenerationBaseline)
                     return;
 
                 _state = State.Completed;

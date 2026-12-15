@@ -130,6 +130,10 @@ namespace Akka.Cluster
                     "The `keep-majority` split brain resolver will be used instead. See https://getakka.net/articles/cluster/split-brain-resolver.html for more details.");
             }
 
+            // The V2 row only takes over when the serialization-v2 switch is on and no pin keeps the legacy serializer.
+            WarnWhenLegacyHeartbeatIsIgnoredByV2(_log, Settings.UseLegacyHeartbeatMessage,
+                system.Serialization.FindSerializerForType(typeof(ClusterHeartbeatSender.Heartbeat)).Identifier == Serialization.ClusterMessagePackSerializer.SerializerId);
+
 
             CurrentInfoLogger = new InfoLogger(_log, Settings, SelfAddress);
 
@@ -156,6 +160,20 @@ namespace Akka.Cluster
             _readView = new ClusterReadView(this);
 
             system.RegisterOnTermination(Shutdown);
+        }
+
+        /// <summary>
+        /// INTERNAL API. The V2 Cluster serializer always writes the current heartbeat manifests, so
+        /// <c>use-legacy-heartbeat-message</c> only affects the legacy serializer. Say so once when both are on.
+        /// </summary>
+        internal static void WarnWhenLegacyHeartbeatIsIgnoredByV2(ILoggingAdapter log, bool useLegacyHeartbeatMessage, bool v2WritesHeartbeats)
+        {
+            if (useLegacyHeartbeatMessage && v2WritesHeartbeats)
+            {
+                log.Warning(
+                    "akka.cluster.use-legacy-heartbeat-message is ignored for Cluster heartbeats because they are serialized by the " +
+                    "V2 Cluster serializer (id 45), which always writes the current heartbeat manifests.");
+            }
         }
 
         /// <summary>

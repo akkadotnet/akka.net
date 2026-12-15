@@ -277,7 +277,10 @@ namespace Akka.Remote.Tests.Artery
             ActorSystem? restartedSystemB = null;
             try
             {
-                systemA = ActorSystem.Create("ArteryTlsRestartA", MutualTlsSetup(certificate, trust, trust));
+                var survivorConfig = ConfigurationFactory.ParseString("akka.remote.artery.advanced.flush-wait-on-shutdown = 2m")
+                    .WithFallback(ArteryConfig());
+                systemA = ActorSystem.Create("ArteryTlsRestartA", MutualTlsSetup(certificate, trust, trust)
+                    .And(BootstrapSetup.Create().WithConfig(survivorConfig)));
                 InitializeLogger(systemA, "[A] ");
                 systemB = ActorSystem.Create(peerName, MutualTlsSetup(certificate, trust, trust));
                 InitializeLogger(systemB, "[B] ");

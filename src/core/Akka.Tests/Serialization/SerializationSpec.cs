@@ -661,6 +661,17 @@ namespace Akka.Tests.Serialization
         }
 
         [Fact]
+        public void Missing_serializer_hint_should_only_be_given_for_unregistered_ids()
+        {
+            Sys.Serialization.GetMissingSerializerHint(1).Should().BeEmpty();
+            Sys.Serialization.GetMissingSerializerHint(18).Should().Contain("Could not find any internal Akka.NET serializer with Id [18]");
+            // built-in V2 ids have rows too
+            SerializerErrorCode.GetErrorForSerializerId(45).Should().Contain("ClusterMessagePackSerializer");
+            SerializerErrorCode.GetErrorForSerializerId(50).Should().Contain("ClusterMetricsMessagePackSerializer");
+            SerializerErrorCode.GetErrorForSerializerId(23).Should().Contain("ArteryControlMessageSerializer");
+        }
+
+        [Fact]
         public void Missing_custom_serializer_id_should_append_help_message()
         {
             var serializer = Sys.Serialization;

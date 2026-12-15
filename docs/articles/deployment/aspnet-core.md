@@ -5,31 +5,15 @@ title: ASP.NET Core
 
 # ASP.NET Core
 
-<!-- markdownlint-disable MD033 -->
-<iframe width="560" height="315" src="https://www.youtube.com/embed/_BVC9Is8Tnk" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
-<!-- markdownlint-enable MD033 -->
+Use [Akka.Hosting](xref:akka-hosting) to run Akka.NET in an ASP.NET Core application. Call `AddAkka` on `builder.Services` before building the web application. Akka.Hosting starts and stops the `ActorSystem` with the ASP.NET Core host.
 
-## The Bridge
+Use `WithActors` in your `AddAkka` configuration to start the actors your application needs and register their references in the `ActorRegistry` under type keys. See [Configuring Akka.Hosting](xref:hosting-configuration-builder) for an example.
 
-When deploying Akka.NET in ASP.NET Core, one major concern is how to expose `actor` in an ASP.NET Core controllers. We will design an `interface` for this!
-
-[!code-csharp[Main](../../../src/examples/AspNetCore/Akka.AspNetCore/IActorBridge.cs?name=actor-bridge)]
-
-## Akka.NET with `IHostedService`
-
-With the `IActorBridge` created, next is to host Akka.NET with `IHostedService` which will also implement the `IActorBridge`:
-
-[!code-csharp[Main](../../../src/examples/AspNetCore/Akka.AspNetCore/AkkaService.cs?name=akka-aspnet-core-service)]
-
-## Interaction Between Controllers and Akka.NET
-
-[!code-csharp[Main](../../../src/examples/AspNetCore/Akka.AspNetCore/Controllers/AkkaController.cs?name=akka-aspnet-core-controllers)]
-
-### Wire up Akka.NET and ASP.NET Core
-
-We need to replace the default `IHostedService` with `AkkaService` and also inject `IActorBridge`.
-
-[!code-csharp[Main](../../../src/examples/AspNetCore/Akka.AspNetCore/Program.cs?name=akka-asp-net-program)]
+Inject `IRequiredActor<T>` into a controller constructor or declare it as a parameter on a minimal API handler. Use its `ActorRef` property to get the actor registered under the type key `T`. You can also inject `ActorRegistry` and call `Get<T>()` to look up the same actor reference. See [Akka.Hosting Dependency Injection](xref:hosting-dependency-injection) for registration and lookup examples.
 
 > [!NOTE]
-> Visit our site's blog post for [Best Practices for Integrating Akka.NET with ASP.NET Core and SignalR](https://petabridge.com/blog/akkadotnet-aspnetcore)
+> The video and the [companion article on ASP.NET Core and SignalR](https://petabridge.com/blog/akkadotnet-aspnetcore/) show how to integrate actors with SignalR using a manually implemented `IHostedService`.
+
+<!-- markdownlint-disable MD033 -->
+<iframe width="560" height="315" src="https://www.youtube.com/embed/_BVC9Is8Tnk" title="Best Practices for Integrating Akka.NET and ASP.NET Core" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
+<!-- markdownlint-enable MD033 -->

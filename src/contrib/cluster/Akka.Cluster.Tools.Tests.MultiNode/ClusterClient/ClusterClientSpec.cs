@@ -21,7 +21,6 @@ using Akka.Event;
 using Akka.MultiNode.TestAdapter;
 using Akka.Remote.TestKit;
 using Akka.Remote.Transport;
-using Akka.Util.Internal;
 using FluentAssertions;
 using FluentAssertions.Extensions;
 
@@ -62,6 +61,14 @@ public class ClusterClientSpecConfig : MultiNodeConfig
             ")
             .WithFallback(ClusterClientReceptionist.DefaultConfig())
             .WithFallback(DistributedPubSub.DefaultConfig());
+
+        // Classic's test throttler can swallow the socket-close notification. If the shutdown
+        // frame is also lost, use a 13s silence threshold instead of 124s. It stays above the partition
+        // phase's ~7s blackhole, which must not trip the detector.
+        NodeConfig([Client], [ConfigurationFactory.ParseString(@"
+            akka.remote.transport-failure-detector.heartbeat-interval = 1s
+            akka.remote.transport-failure-detector.acceptable-heartbeat-pause = 12s
+        ")]);
 
         TestTransport = true;
     }
@@ -663,15 +670,14 @@ public class ClusterClientSpec : MultiNodeClusterSpec
 
     public async Task ClusterClient_must_reestablish_connection_to_receptionist_after_server_restart()
     {
-        // No umbrella Within on this phase. It ends in a barrier, and EnterBarrier's budget is
-        // RemainingOr(barrier-timeout): inside a Within the rendezvous inherits whatever is left of
-        // the umbrella and starves as the phase runs long, so the spec reports a barrier failure
-        // instead of naming the wait that actually overran. Every wait below carries its own bound,
-        // derived from the cadence it is waiting on.
+        // Keep this phase outside Within so the final barrier gets its full timeout.
+        // Each wait has its own bound.
         await RunOnAsync(async () =>
         {
             _remainingServerRoleNames.Count.Should().Be(1);
-            var remainingContacts = _remainingServerRoleNames.Select(r => Node(r) / "system" / "receptionist").ToImmutableHashSet();
+            var server = _remainingServerRoleNames.Single();
+            using var addressTimeout = new CancellationTokenSource(10.Seconds());
+            var remainingContacts = ImmutableHashSet.Create(await NodeAsync(server, addressTimeout.Token) / "system" / "receptionist");
             var c = Sys.ActorOf(ClusterClient.Props(ClusterClientSettings.Create(Sys).WithInitialContacts(remainingContacts)), "client4");
 
             c.Tell(new ClusterClient.Send("/user/service2", "bonjour4", localAffinity: true));
@@ -679,87 +685,48 @@ public class ClusterClientSpec : MultiNodeClusterSpec
             reply.Msg.Should().Be("bonjour4-ack");
             reply.Node.Should().Be(remainingContacts.First().Address);
 
-            var logSource = $"{Sys.AsInstanceOf<ExtendedActorSystem>().Provider.DefaultAddress}/user/client4";
+            using var shutdownTimeout = new CancellationTokenSource(10.Seconds());
+            await TestConductor.ShutdownAsync(server, cancellationToken: shutdownTimeout.Token);
 
-            // Both filters take an explicit budget. Left implicit, EventFilter falls back to
-            // RemainingOrDefault - under the old umbrella that meant "whatever is left of the 60s",
-            // so the filter and the umbrella expired at the same instant and the umbrella's
-            // "Block was still running" won the race, hiding WHICH log line never arrived.
-            //
-            // Inner window, "Lost contact". Clock starts when the conductor kills the server:
-            //   the client's DeadlineFailureDetector trips at
-            //     heartbeat-interval (1s) + acceptable-heartbeat-pause (3s)                = 4s
-            //   and is only consulted on a HeartbeatTick, so detection lands within one
-            //     further heartbeat-interval                                               = 1s
-            //   plus the conductor round trip carrying the shutdown and the server's own
-            //     CoordinatedShutdown (flush-wait-on-shutdown is 2s on classic)           ~= 2s
-            //   = 7s of real cadence -> 10s.
-            //
-            // Outer window, "Connected to". EventFilter starts its clock AFTER the inner block
-            // returns, so this budget is measured from the moment "Lost contact" fired:
-            //   the client's association to the dead incarnation is gated for
-            //     akka.remote.retry-gate-closed-for                                        = 5s
-            //   and an Identify sent into a closed gate is dropped, so it takes up to
-            //     3 x establishing-get-contacts-interval (3s)                              = 9s
-            //   to land one after the gate reopens. The restarted server's rebind, Join and
-            //   RegisterService (~3s) run inside that same window.
-            //   = 14s of real cadence -> 20s, so a loaded agent may slip a retry cycle.
-            await EventFilter.Info(start: "Connected to", source: logSource).ExpectOneAsync(20.Seconds(), async () =>
-            {
-                await EventFilter.Info(start: "Lost contact", source: logSource).ExpectOneAsync(10.Seconds(), async () =>
-                {
-                    // shutdown server
-                    await TestConductor.ShutdownAsync(_remainingServerRoleNames.First());
-                });
-            });
-
-            // "Connected to" only proves the client found the restarted receptionist. Prove the
-            // round trip too: ClusterClientReceptionist.Get(sys2) and RegisterService(service2) are
-            // two separate messages on the server, so the client can connect between them.
-            // 10s = 10 attempts at the 1s per-attempt expect below; the connection is already up,
-            // so one retry is the realistic worst case.
+            // Allow 30s for association expiry (13s), the 5s retry gate, and several 3s contact retries.
+            var probe = CreateTestProbe();
             await AwaitAssertAsync(async () =>
             {
-                var probe = CreateTestProbe();
                 c.Tell(new ClusterClient.Send("/user/service2", "bonjour5", localAffinity: true), probe.Ref);
-                var reply2 = await probe.ExpectMsgAsync<ClusterClientSpecConfig.Reply>(1.Seconds());
-                reply2.Msg.Should().Be("bonjour5-ack");
-            }, 10.Seconds());
+                var reply2 = await probe.ExpectMsgAsync<string>(1.Seconds());
+                reply2.Should().Be("bonjour5");
+            }, 30.Seconds());
 
-            // Reconnection after restart is now proven. Release the restarted server.
-            await EnterBarrierAsync("reconnection-verified");
+            using var barrierTimeout = new CancellationTokenSource(TestConductor.Settings.BarrierTimeout);
+            await EnterBarrierAsync(barrierTimeout.Token, "reconnection-verified");
         }, _config.Client);
 
         await RunOnAsync(async () =>
         {
-            // Bound on the old system releasing the wire address the fresh system rebinds below:
-            // flush-wait-on-shutdown (2s) plus the CoordinatedShutdown phases, observed at ~2s on
-            // classic and ~0.03s on artery. 20s names the dependency without inviting a hang.
+            // Give the old system up to 20s to release its wire address before the new system rebinds it.
             await Sys.WhenTerminated.WaitAsync(20.Seconds());
 
-            // StartNewSystemAsync, not a hand-rolled ActorSystem.Create. It does two things this
-            // phase cannot work without:
-            //   1. it pins the fresh system to the SAME host:port on BOTH transports. The old code
-            //      set only akka.remote.dot-netty.tcp.port, which is inert under
-            //      AKKA_MNTR_TRANSPORT=artery, so the replacement bound a random canonical port and
-            //      the client - still polling the address it was handed - could never reconnect.
-            //   2. it attaches a fresh TestConductor. TestConductor.Shutdown took the old Sys down
-            //      and the conductor client went with it, so until a new one is attached this node
-            //      has no barrier to rendezvous on at all.
-            var sys2 = await StartNewSystemAsync();
-            Cluster.Get(sys2).Join(Cluster.Get(sys2).SelfAddress);
-            var service2 = sys2.ActorOf(Props.Create(() => new ClusterClientSpecConfig.TestService(TestActor)), "service2");
-            ClusterClientReceptionist.Get(sys2).RegisterService(service2);
+            // StartNewSystemAsync preserves the original host:port on both transports
+            // and attaches the fresh TestConductor this node needs to enter the barrier.
+            using var startupTimeout = new CancellationTokenSource(20.Seconds());
+            var sys2 = await StartNewSystemAsync(startupTimeout.Token);
+            try
+            {
+                Cluster.Get(sys2).Join(Cluster.Get(sys2).SelfAddress);
+                // TestService returns a typed ack. Only the restarted node registers the echo Service,
+                // so the client's string reply proves it reached the restarted node.
+                var service2 = sys2.ActorOf(Props.Create(() => new ClusterClientSpecConfig.Service()), "service2");
+                ClusterClientReceptionist.Get(sys2).RegisterService(service2);
 
-            // A real rendezvous now: this node parks here while the client proves it reconnected,
-            // and that is what keeps sys2 alive long enough for the client to reach it. Before the
-            // conductor was re-attached this await could never complete on this node, while on the
-            // client side the conductor had already dropped this role - so the same barrier passed
-            // in ~1ms without synchronizing anything.
-            await EnterBarrierAsync("reconnection-verified");
-
-            // Terminate sys2 directly - don't rely on ClusterClient message delivery
-            await sys2.Terminate();
+                // With both roles participating, the barrier keeps sys2 alive until the client proves reconnection.
+                using var barrierTimeout = new CancellationTokenSource(TestConductor.Settings.BarrierTimeout);
+                await EnterBarrierAsync(barrierTimeout.Token, "reconnection-verified");
+            }
+            finally
+            {
+                // Terminate sys2 directly so cleanup works even if ClusterClient delivery fails.
+                await sys2.Terminate().WaitAsync(20.Seconds());
+            }
         }, _remainingServerRoleNames.ToArray());
     }
 }

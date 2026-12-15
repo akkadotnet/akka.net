@@ -104,11 +104,12 @@ public sealed class ReminderClientExtension : IExtension
     /// <param name="maxDeliveryWindow">Optional maximum amount of time the reminder occurrence remains actionable after its due time.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>A task that completes when the reminder is scheduled.</returns>
+    /// <exception cref="ArgumentException">The region name, entity ID, or reminder key exceeds the configured storage limits.</exception>
     /// <remarks>
     /// This is a convenience method for scheduling reminders without creating a client first.
     /// Useful for bulk scheduling operations where you don't need to retain a client instance.
     /// </remarks>
-    public Task<ReminderProtocol.ReminderScheduled> ScheduleSingleReminderAsync(
+    public async Task<ReminderProtocol.ReminderScheduled> ScheduleSingleReminderAsync(
         ReminderEntity entity,
         ReminderKey key,
         DateTimeOffset when,
@@ -123,13 +124,14 @@ public sealed class ReminderClientExtension : IExtension
             message,
             RepeatInterval: null,
             MaxDeliveryWindow: maxDeliveryWindow);
-        return SendToSchedulerAsync<ReminderProtocol.ScheduleReminder, ReminderProtocol.ReminderScheduled>(
+        var response = await SendToSchedulerAsync<ReminderProtocol.ScheduleReminder, ReminderProtocol.ReminderScheduled>(
             command,
             ct,
             errorMessage => new ReminderProtocol.ReminderScheduled(
                 command,
                 ReminderScheduleResponseCode.Error,
                 errorMessage));
+        return response.EnsureValidKey();
     }
 
     /// <summary>
@@ -143,6 +145,7 @@ public sealed class ReminderClientExtension : IExtension
     /// <param name="maxDeliveryWindow">Optional maximum amount of time the reminder occurrence remains actionable after its due time.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>A task that completes when the reminder is scheduled.</returns>
+    /// <exception cref="ArgumentException">The region name, entity ID, or reminder key exceeds the configured storage limits.</exception>
     /// <remarks>
     /// This is a convenience method for scheduling reminders without creating a client first.
     /// Useful for bulk scheduling operations where you don't need to retain a client instance.
@@ -176,11 +179,12 @@ public sealed class ReminderClientExtension : IExtension
     /// <param name="maxDeliveryWindow">Optional maximum amount of time each recurring occurrence remains actionable after its due time.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>A task that completes when the reminder is scheduled.</returns>
+    /// <exception cref="ArgumentException">The region name, entity ID, or reminder key exceeds the configured storage limits.</exception>
     /// <remarks>
     /// This is a convenience method for scheduling recurring reminders without creating a client first.
     /// Useful for bulk scheduling operations where you don't need to retain a client instance.
     /// </remarks>
-    public Task<ReminderProtocol.ReminderScheduled> ScheduleRecurringReminderAsync(
+    public async Task<ReminderProtocol.ReminderScheduled> ScheduleRecurringReminderAsync(
         ReminderEntity entity,
         ReminderKey key,
         DateTimeOffset firstOccurrence,
@@ -196,13 +200,14 @@ public sealed class ReminderClientExtension : IExtension
             message,
             RepeatInterval: interval,
             MaxDeliveryWindow: maxDeliveryWindow);
-        return SendToSchedulerAsync<ReminderProtocol.ScheduleReminder, ReminderProtocol.ReminderScheduled>(
+        var response = await SendToSchedulerAsync<ReminderProtocol.ScheduleReminder, ReminderProtocol.ReminderScheduled>(
             command,
             ct,
             errorMessage => new ReminderProtocol.ReminderScheduled(
                 command,
                 ReminderScheduleResponseCode.Error,
                 errorMessage));
+        return response.EnsureValidKey();
     }
 
     /// <summary>
@@ -217,6 +222,7 @@ public sealed class ReminderClientExtension : IExtension
     /// <param name="maxDeliveryWindow">Optional maximum amount of time each recurring occurrence remains actionable after its due time.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>A task that completes when the reminder is scheduled.</returns>
+    /// <exception cref="ArgumentException">The region name, entity ID, or reminder key exceeds the configured storage limits.</exception>
     /// <remarks>
     /// This is a convenience method for scheduling recurring reminders without creating a client first.
     /// Useful for bulk scheduling operations where you don't need to retain a client instance.

@@ -65,8 +65,10 @@ public sealed record ReminderSettings
 
     /// <summary>
     /// Base delay for exponential backoff when retrying failed reminders.
-    /// Actual delay = min(RetryBackoffBase * (2 ^ attemptCount), MaxRetryBackoff)
-    /// Applies to both infrastructure failures (shard region not found) and ack timeouts.
+    /// The delay is <c>min(RetryBackoffBase * 2^AttemptCount, MaxRetryBackoff)</c>,
+    /// where <c>AttemptCount</c> counts prior failed attempts for the occurrence.
+    /// Applies to negative acknowledgements, missing shard regions, and acknowledgement
+    /// timeouts once the occurrence has a prior failed attempt.
     /// </summary>
     public TimeSpan RetryBackoffBase { get; init; } = TimeSpan.FromSeconds(60);
 
@@ -85,6 +87,13 @@ public sealed record ReminderSettings
     public static readonly TimeSpan DefaultAckTimeout = TimeSpan.FromSeconds(10);
 
     public TimeSpan AckTimeout { get; init; } = DefaultAckTimeout;
+
+    /// <summary>
+    /// Delay before the first retry when an occurrence's initial attempt times out.
+    /// Defaults to two seconds. Timeouts on later attempts use <see cref="RetryBackoffBase"/>
+    /// and <see cref="MaxRetryBackoff"/>.
+    /// </summary>
+    public TimeSpan AckTimeoutRedeliveryDelay { get; init; } = TimeSpan.FromSeconds(2);
 
     /// <summary>
     /// Maximum number of acknowledgements to flush in a single storage batch.
@@ -106,6 +115,9 @@ public sealed record ReminderSettings
         if (AckFlushBatchSize < 1)
             throw new ArgumentOutOfRangeException(nameof(AckFlushBatchSize),
                 "AckFlushBatchSize must be greater than or equal to 1.");
+        if (AckTimeoutRedeliveryDelay <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(AckTimeoutRedeliveryDelay),
+                "AckTimeoutRedeliveryDelay must be greater than zero.");
         if (DefaultMaxDeliveryWindow is { } defaultWindow && defaultWindow <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(DefaultMaxDeliveryWindow),
                 "DefaultMaxDeliveryWindow must be greater than zero, or null to leave reminders without a delivery deadline.");
@@ -169,6 +181,16 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     /// is found.
     /// </summary>
     private DateTimeOffset? _nextAckTimeoutAt;
+
+    /// <summary>
+    /// Set when a completed ack-timeout scan left rows behind that had timed out before it started.
+    /// Storage skips a timed-out row whose payload it cannot read, so such a row keeps its old ack
+    /// deadline. A deadline at or before this time belongs to those rows, and the next check for it
+    /// waits until <see cref="_skippedAckTimeoutRetryAt"/> instead of running at once, which would
+    /// repeat in a tight loop.
+    /// </summary>
+    private DateTimeOffset? _skippedAckTimeoutsBefore;
+    private DateTimeOffset _skippedAckTimeoutRetryAt;
 
     // Storage uncertainty needs a fetch even when the cached overview is empty. Keep this
     // separate from ack deadlines: acknowledging the last delivered row cannot cancel recovery.
@@ -235,6 +257,20 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
         public static readonly CheckAckTimeouts Instance = new();
 
         private CheckAckTimeouts()
+        {
+        }
+    }
+
+    /// <summary>
+    /// Sent by the cluster singleton manager, in place of a <see cref="PoisonPill"/>, when the scheduler
+    /// must stop for a handover or shutdown. The scheduler writes the acknowledgements it has buffered,
+    /// then stops.
+    /// </summary>
+    internal sealed class StopScheduler : INoSerializationVerificationNeeded
+    {
+        public static readonly StopScheduler Instance = new();
+
+        private StopScheduler()
         {
         }
     }
@@ -338,6 +374,9 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     /// </summary>
     private void ScheduleAckTimeoutCheck(DateTimeOffset ackDeadlineUtc)
     {
+        if (_skippedAckTimeoutsBefore is { } skippedBefore && ackDeadlineUtc <= skippedBefore)
+            ackDeadlineUtc = _skippedAckTimeoutRetryAt;
+
         // Already have an earlier or equal deadline scheduled — no need to reschedule.
         if (_nextAckTimeoutAt.HasValue && _nextAckTimeoutAt.Value <= ackDeadlineUtc)
             return;
@@ -362,10 +401,28 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             ScheduleAckTimeoutCheck(nextDeadline);
     }
 
-    private async Task RefreshAckTimeoutScheduleFromStorageAsync()
+    /// <param name="scanStartedAt">
+    /// Set after a timeout scan that completed without errors. A row still awaiting an ack whose
+    /// deadline is at or before this time was seen by the scan and skipped, so its next check is delayed.
+    /// </param>
+    private async Task RefreshAckTimeoutScheduleFromStorageAsync(DateTimeOffset? scanStartedAt = null)
     {
         using var cts = new CancellationTokenSource(Settings.StorageTimeout);
         var nextAckDeadline = await Storage.GetNextAwaitingAckDeadlineAsync(cts.Token);
+
+        if (scanStartedAt.HasValue)
+        {
+            if (nextAckDeadline <= scanStartedAt)
+            {
+                _skippedAckTimeoutsBefore = scanStartedAt;
+                _skippedAckTimeoutRetryAt = TimeProvider.Now.Add(Settings.StorageTimeout * 2);
+                _log.Debug("Unreadable timed-out reminder occurrence(s) remain; checking again at {0}", _skippedAckTimeoutRetryAt);
+            }
+            else
+            {
+                _skippedAckTimeoutsBefore = null;
+            }
+        }
 
         if (nextAckDeadline.HasValue)
             ScheduleAckTimeoutCheck(nextAckDeadline.Value);
@@ -414,7 +471,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
         DateTimeOffset? nextAttemptAtUtc = null;
         int attemptCount;
 
-        if (TryCreateRetryReminder(reminder, now, nack.Reason, out var retryReminder, out var terminalStatus))
+        if (TryCreateRetryReminder(reminder, now, RetryBackoff(reminder), nack.Reason, out var retryReminder, out var terminalStatus))
         {
             pendingUpserts.Add(retryReminder);
             responseCode = ReminderNackResponseCode.RetryScheduled;
@@ -485,7 +542,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     /// buffered senders — the occurrence stays AwaitingAck and will be retried
     /// after the ack timeout fires.
     /// </summary>
-    private async Task FlushBufferedAcksAsync()
+    private async Task FlushBufferedAcksAsync(bool refreshAckTimeoutSchedule = true)
     {
         var shouldRefreshAckTimeoutSchedule = false;
 
@@ -549,7 +606,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             }
         }
 
-        if (shouldRefreshAckTimeoutSchedule)
+        if (refreshAckTimeoutSchedule && shouldRefreshAckTimeoutSchedule)
             await RefreshAckTimeoutScheduleFromStorageAsync();
     }
 
@@ -591,6 +648,11 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                 // TODO: fail after we've tried to load the reminder overview too many times
                 _log.Info("Retrying storage initialization...");
                 _ = LoadReminderOverview();
+                break;
+            case StopScheduler:
+                // Nothing is buffered before initialization finishes; acks are still stashed.
+                // Stop now: waiting for a storage load that may keep failing would block the handover.
+                Context.Stop(Self);
                 break;
             default:
                 // Stash messages that arrive during initialization so they can be processed once ready
@@ -664,6 +726,14 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                     }
                     try
                     {
+                        if (Storage is IReminderKeyLimitStorage keyLimitStorage &&
+                            keyLimitStorage.ValidateKey(reminder.Entity, reminder.Key) is { } validationError)
+                        {
+                            replyTo.Tell(new ReminderProtocol.ReminderScheduled(scheduleSingle,
+                                ReminderScheduleResponseCode.InvalidKey, validationError), ActorRefs.NoSender);
+                            return;
+                        }
+
                         // validate that the ShardRegion exists
                         var shardRegion = ShardRegionResolver.TryResolve(reminder.Entity);
                         if (shardRegion is null)
@@ -919,12 +989,34 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                 if (_bufferedAcknowledgements.Count == 0)
                     break;
 
-                RunTask(FlushBufferedAcksAsync);
+                RunTask(() => FlushBufferedAcksAsync());
+                break;
+            }
+            // Messages that arrive after this one, including acks, are dropped when the scheduler
+            // stops. Their occurrences stay AwaitingAck, and the next scheduler retries them.
+            case StopScheduler:
+            {
+                RunTask(async () =>
+                {
+                    try
+                    {
+                        // No timer refresh: this actor is about to stop
+                        await FlushBufferedAcksAsync(refreshAckTimeoutSchedule: false);
+                    }
+                    catch (Exception ex)
+                    {
+                        _log.Error(ex, "Failed to write buffered acknowledgements before stopping");
+                    }
+                    finally
+                    {
+                        Context.Stop(Self);
+                    }
+                });
                 break;
             }
             // Fired by a deadline-driven one-shot timer (not periodic). Scans storage
             // for AwaitingAck rows whose ack deadline has elapsed, and either retries
-            // them (back to Pending with backoff) or marks them terminal (Failed/Expired).
+            // them after the timeout retry delay or marks them terminal (Failed/Expired).
             // Flushes buffered acks first so we don't retry an occurrence that was
             // actually acked but not yet flushed.
             case CheckAckTimeouts:
@@ -1066,10 +1158,10 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     /// <see cref="ReminderEnvelope"/>. This tells the recipient how long the
     /// current delivery attempt is relevant:
     ///
-    /// - If another retry is possible (attempts remain and backoff fits within
+    /// - If another retry is possible (attempts remain and the next timeout retry delay fits within
     ///   the occurrence deadline), the deadline is the ack timeout for this attempt
     ///   (<paramref name="ackDeadline"/>), because a new delivery will replace this one.
-    /// - If this is the final attempt (max attempts reached, or the next backoff
+    /// - If this is the final attempt (max attempts reached, or the next timeout retry
     ///   would exceed the occurrence deadline), the deadline is the occurrence-level
     ///   <see cref="ScheduledReminder.DeliveryDeadlineUtc"/>, or
     ///   <see cref="ReminderDeadline.Infinite"/> if none exists.
@@ -1084,12 +1176,11 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
 
         if (hasMoreAttempts)
         {
-            // Check whether the next backoff would land before the occurrence deadline.
+            // Check whether the next timeout retry would land before the occurrence deadline.
             // If the occurrence has no deadline, there's always room for another attempt.
             if (reminder.DeliveryDeadlineUtc.HasValue)
             {
-                var nextBackoff = RetryBackoff(reminder);
-                var nextRetryAt = ackDeadline.Add(nextBackoff);
+                var nextRetryAt = ackDeadline.Add(AckTimeoutRetryDelay(reminder));
 
                 if (nextRetryAt >= reminder.DeliveryDeadlineUtc.Value)
                 {
@@ -1240,13 +1331,13 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     /// the reminder has exhausted its retry budget (MaxDeliveryAttempts) or its
     /// delivery deadline has passed — in those cases, the caller should mark it terminal.
     ///
-    /// The retry uses exponential backoff: when_utc is pushed forward by
-    /// RetryBackoffBase * 2^AttemptCount (capped by MaxRetryBackoff). The DueTimeUtc
-    /// (occurrence identity) stays fixed so the ack still matches the original occurrence.
+    /// The retry delay sets when_utc. The DueTimeUtc (occurrence identity)
+    /// stays fixed so the ack still matches the original occurrence.
     /// </summary>
     private bool TryCreateRetryReminder(
         ScheduledReminder reminder,
         DateTimeOffset now,
+        TimeSpan delay,
         string failureReason,
         out ScheduledReminder retryReminder,
         out ReminderCompletionStatus terminalStatus)
@@ -1268,10 +1359,9 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             return false;
         }
 
-        var backoff = RetryBackoff(reminder);
-        var retryAt = now.Add(backoff);
+        var retryAt = now.Add(delay);
 
-        // Backoff would land after the deadline — expire instead of scheduling a doomed retry.
+        // The retry would land after the deadline.
         if (reminder.DeliveryDeadlineUtc.HasValue && retryAt >= reminder.DeliveryDeadlineUtc.Value)
         {
             terminalStatus = ReminderCompletionStatus.Expired;
@@ -1294,6 +1384,9 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     private static int NextAttemptCount(ScheduledReminder reminder)
         => reminder.AttemptCount == int.MaxValue ? int.MaxValue : reminder.AttemptCount + 1;
 
+    private TimeSpan AckTimeoutRetryDelay(ScheduledReminder reminder)
+        => reminder.AttemptCount == 0 ? Settings.AckTimeoutRedeliveryDelay : RetryBackoff(reminder);
+
     private TimeSpan RetryBackoff(ScheduledReminder reminder)
     {
         // Double only until the cap. This avoids overflow/NaN after indefinitely many attempts.
@@ -1314,6 +1407,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
 
     private async Task ProcessAckTimeouts()
     {
+        var scanStartedAt = TimeProvider.Now;
         var totalRetried = 0;
         var totalFailed = 0;
         var totalExpired = 0;
@@ -1325,8 +1419,9 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             try
             {
                 using var readCts = new CancellationTokenSource(Settings.StorageTimeout);
+                // Every page uses the scan start, so a row due at or before it is one this scan saw
                 timedOut = await Storage.GetTimedOutAckRemindersAsync(
-                    TimeProvider.Now,
+                    scanStartedAt,
                     new ReminderBatchSize(Settings.MaxBatchSize),
                     readCts.Token);
             }
@@ -1350,7 +1445,8 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             foreach (var reminder in timedOut)
             {
                 const string failureReason = "Ack timeout";
-                if (TryCreateRetryReminder(reminder, now, failureReason, out var retryReminder, out var terminalStatus))
+                if (TryCreateRetryReminder(reminder, now, AckTimeoutRetryDelay(reminder), failureReason,
+                        out var retryReminder, out var terminalStatus))
                 {
                     AddUpsert(occurrencesToUpsert, retryReminder);
                     batchRetried += 1;
@@ -1418,7 +1514,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
         if (processingFailed)
             ScheduleAckTimeoutCheck(TimeProvider.Now.Add(Settings.StorageTimeout * 2));
         else
-            await RefreshAckTimeoutScheduleFromStorageAsync();
+            await RefreshAckTimeoutScheduleFromStorageAsync(scanStartedAt);
 
         // Mutations may have created Pending retries even when the commit reported failure.
         // An empty timeout pass needs no pending aggregate read.
@@ -1555,6 +1651,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                         if (TryCreateRetryReminder(
                                 reminder,
                                 completedAt,
+                                RetryBackoff(reminder),
                                 failureReason,
                                 out var retryReminder,
                                 out var terminalStatus))

@@ -144,7 +144,16 @@ namespace Akka.Actor
         /// at any time.
         /// </summary>
         /// <exception cref="IllegalStateException">This exception is thrown if the underlying cell is undefined.</exception>
-        public void Point()
+        public void Point() => Point(catchFailures: false);
+
+        /// <summary>
+        /// Same as <see cref="Point()"/>. When <paramref name="catchFailures"/> is <c>true</c>, an exception
+        /// thrown while the cell starts (for example while a router creates its routees) fails only this
+        /// actor, and its supervisor handles it. Otherwise it would escape into the supervisor itself.
+        /// Only routers benefit: an ordinary actor's cell only attaches its dispatcher when it starts, so there is
+        /// nothing for the catch to handle. A router whose start failed restarts without routees.
+        /// </summary>
+        internal void Point(bool catchFailures)
         {
             var underlying = Underlying;
             if (underlying == null)
@@ -160,7 +169,14 @@ namespace Akka.Actor
                 // routees.
                 var cell = NewCell();
                 SwapLookup(cell);
-                cell.Start();
+                try
+                {
+                    cell.Start();
+                }
+                catch (Exception e) when (catchFailures)
+                {
+                    cell.StartWithFailure(e);
+                }
                 unstartedCell.ReplaceWith(cell);
             }
             // underlying not being UnstartedCell happens routinely for things which were created async=false

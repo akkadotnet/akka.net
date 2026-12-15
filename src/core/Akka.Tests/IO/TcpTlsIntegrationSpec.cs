@@ -219,6 +219,208 @@ namespace Akka.Tests.IO
             await listenerHandler.ExpectMsgAsync<Tcp.Unbound>(TestTimeout);
         }
 
+        [Fact(DisplayName = "Should_Accept_The_First_TLS_Connection_With_A_Folder_Certificate_Source")]
+        public async Task Should_accept_the_first_tls_connection_with_a_folder_certificate_source()
+        {
+            using var folder = new Pkcs12FolderFixture();
+            var certificate = folder.Make(-1, 60, rsa: true, TlsTestCertificates.ServerAuth);
+            folder.Add(certificate);
+            var listener = CreateTestProbe();
+            listener.Send(Sys.Tcp(), new Tcp.Bind(listener.Ref, new IPEndPoint(IPAddress.Loopback, 0))
+            {
+                Tls = TlsServerSettings.ServerOnly(folder.Source).WithProtocols(SslProtocols.Tls12)
+            });
+            var bound = await listener.ExpectMsgAsync<Tcp.Bound>(TestTimeout);
+            var listenerActor = listener.LastSender;
+            var commander = CreateTestProbe();
+            commander.Send(Sys.Tcp(), new Tcp.Connect(bound.LocalAddress)
+            {
+                Tls = TlsClientSettings.ServerOnly(TlsPeerPolicy.PinnedCertificates(certificate.Thumbprint))
+            });
+
+            await commander.ExpectMsgAsync<Tcp.Connected>(TestTimeout);
+            await listener.ExpectMsgAsync<Tcp.Connected>(TestTimeout);
+            await AbortConnectionAsync(commander, commander.LastSender);
+            listener.Send(listenerActor, Tcp.Unbind.Instance);
+            await listener.ExpectMsgAsync<Tcp.Unbound>(TestTimeout);
+        }
+
+        [Fact(DisplayName = "Should_Refresh_An_Idle_TLS_Listener_Certificate")]
+        public async Task Should_refresh_an_idle_tls_listener_certificate()
+        {
+            using var folder = new Pkcs12FolderFixture();
+            var source = folder.Source;
+            var now = DateTime.UtcNow;
+            source.UtcNow = () => now;
+            folder.Add(folder.Make(-1, 1, rsa: true, TlsTestCertificates.ServerAuth));
+            var system = ActorSystem.Create("idle-tls-listener",
+                @"akka.scheduler.implementation = ""Akka.TestKit.TestScheduler, Akka.TestKit""");
+            try
+            {
+                var commander = CreateTestProbe(system);
+                commander.Send(system.Tcp(), new Tcp.Bind(commander.Ref, new IPEndPoint(IPAddress.Loopback, 0))
+                {
+                    Tls = TlsServerSettings.ServerOnly(source)
+                });
+                await commander.ExpectMsgAsync<Tcp.Bound>(TestTimeout);
+
+                var renewed = folder.Make(-1, 60, rsa: true, TlsTestCertificates.ServerAuth);
+                folder.Add(renewed);
+                source.UtcNow = () => now.AddMinutes(2);
+                ((TestScheduler)system.Scheduler).Advance(TlsCertificateRotation.PollInterval);
+                await AwaitAssertAsync(() => Assert.Equal(2, source.ScanCount), TestTimeout);
+                await source.LastRefresh.WaitAsync(TestTimeout);
+                Assert.Equal(renewed.Thumbprint, source.GetCertificateWithoutLogging(TlsCertificateRole.Server).Thumbprint);
+            }
+            finally
+            {
+                await ShutdownAsync(system, TestTimeout);
+            }
+        }
+
+        [Theory(DisplayName = "Should_Fail_A_Folder_TLS_Bind_Without_A_Server_Certificate")]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Should_fail_a_folder_tls_bind_without_a_server_certificate(bool addClientCertificate)
+        {
+            using var folder = new Pkcs12FolderFixture();
+            if (addClientCertificate)
+                folder.Add(folder.Make(-1, 60, rsa: true, TlsTestCertificates.ClientAuth));
+
+            var commander = CreateTestProbe();
+            commander.Send(Sys.Tcp(), new Tcp.Bind(commander.Ref, new IPEndPoint(IPAddress.Loopback, 0))
+            {
+                Tls = TlsServerSettings.ServerOnly(folder.Source)
+            });
+
+            await commander.ExpectMsgAsync<Tcp.CommandFailed>(TestTimeout);
+        }
+
+        [Fact(DisplayName = "Should_Unbind_And_Stop_While_The_Initial_Certificate_Lookup_Is_Pending")]
+        public async Task Should_unbind_and_stop_while_the_initial_certificate_lookup_is_pending()
+        {
+            using var folder = new Pkcs12FolderFixture();
+            folder.Add(folder.Make(-1, 60, rsa: true, TlsTestCertificates.ServerAuth));
+            using var lookup = new BlockingGate();
+            var source = folder.Source;
+            var open = source.OpenFile;
+            source.OpenFile = path => lookup.Block(open(path));
+            var commander = CreateTestProbe();
+            var bind = new Tcp.Bind(commander.Ref, new IPEndPoint(IPAddress.Loopback, 0))
+            {
+                Tls = TlsServerSettings.ServerOnly(source)
+            };
+            var tcp = Tcp.For(Sys);
+            var listener = Sys.ActorOf(Props.Create(() => new Akka.IO.TcpListener(tcp, commander.Ref, bind)));
+
+            try
+            {
+                await lookup.EnteredAsync();
+                var stats = CreateTestProbe();
+                commander.Send(listener, new Tcp.SubscribeToTcpListenerStats(stats.Ref));
+                await stats.ExpectMsgAsync<Tcp.TcpListenerStatistics>(TestTimeout);
+
+                await WatchAsync(listener);
+                commander.Send(listener, Tcp.Unbind.Instance);
+                await commander.ExpectMsgAsync<Tcp.Unbound>(TestTimeout);
+                await ExpectTerminatedAsync(listener, TestTimeout);
+                Assert.False(commander.HasMessages);
+            }
+            finally
+            {
+                lookup.Release();
+                await source.LastRefresh.WaitAsync(TestTimeout);
+            }
+        }
+
+        [Theory(DisplayName = "Should_Present_The_Current_Folder_Certificate_On_An_Outgoing_Mutual_TLS_Connection")]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Should_present_the_current_folder_certificate_on_an_outgoing_mutual_tls_connection(bool expiredPick)
+        {
+            using var certificate = CreateCertificate("localhost", server: true);
+            using var folder = new Pkcs12FolderFixture();
+            if (expiredPick)
+            {
+                var now = DateTime.UtcNow;
+                folder.Source.UtcNow = () => now;
+                folder.Add(folder.Make(-60, 1, rsa: true, TlsTestCertificates.ClientAuth));
+                await folder.RefreshAsync().WaitAsync(TestTimeout);
+                folder.Source.UtcNow = () => now.AddMinutes(2);
+            }
+
+            var clientCertificate = folder.Make(-1, 60, rsa: true, TlsTestCertificates.ClientAuth);
+            folder.Add(clientCertificate);
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var observedClient = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var peer = AcceptMutualTlsClientAsync(listener, certificate, observedClient);
+            var commander = CreateTestProbe();
+            commander.Send(Sys.Tcp(), new Tcp.Connect(listener.LocalEndpoint)
+            {
+                Tls = TlsClientSettings.Mutual(folder.Source, TlsPeerPolicy.PinnedCertificates(certificate.Thumbprint))
+                    .WithTargetHost("localhost")
+            });
+
+            await commander.ExpectMsgAsync<Tcp.Connected>(TestTimeout);
+            Assert.Equal(clientCertificate.Thumbprint, await observedClient.Task.WaitAsync(TestTimeout));
+            await AbortConnectionAsync(commander, commander.LastSender);
+            await peer.WaitAsync(TestTimeout);
+        }
+
+        [Theory(DisplayName = "Should_Present_The_Current_Source_Certificate_On_Each_New_Connection")]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Should_present_the_current_source_certificate_on_each_new_connection(bool mutualTls)
+        {
+            using var originalCertificate = CreateCertificate("localhost", server: true);
+            using var renewedCertificate = CreateCertificate("localhost", server: true);
+            using var clientCertificate = CreateCertificate("client", server: false);
+            var sourceCalls = 0;
+            var serverSource = TlsCertificateSource.FromCallback(() =>
+                Interlocked.Increment(ref sourceCalls) == 1 ? originalCertificate : renewedCertificate);
+            var serverTls = mutualTls
+                ? TlsServerSettings.Mutual(serverSource, TlsPeerPolicy.PinnedCertificates(clientCertificate.Thumbprint))
+                : TlsServerSettings.ServerOnly(serverSource);
+            Assert.Throws<InvalidOperationException>(() => serverTls.Certificate);
+            var listener = CreateTestProbe();
+            listener.Send(Sys.Tcp(), new Tcp.Bind(listener.Ref, new IPEndPoint(IPAddress.Loopback, 0))
+            {
+                Tls = serverTls.WithProtocols(SslProtocols.Tls12)
+            });
+            var bound = await listener.ExpectMsgAsync<Tcp.Bound>(TestTimeout);
+            var listenerActor = listener.LastSender;
+            Assert.Equal(0, Volatile.Read(ref sourceCalls));
+            var clientSource = TlsCertificateSource.FromCallback(() => clientCertificate);
+            var commander = CreateTestProbe();
+
+            foreach (var expectedCertificate in new[] { originalCertificate, renewedCertificate })
+            {
+                var observedThumbprint = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var serverTrust = TlsPeerPolicy.CustomTrust((certificate, _, _, _, _) =>
+                {
+                    observedThumbprint.TrySetResult(certificate!.Thumbprint);
+                    return true;
+                });
+                var clientTls = mutualTls
+                    ? TlsClientSettings.Mutual(clientSource, serverTrust)
+                    : TlsClientSettings.ServerOnly(serverTrust);
+                Assert.Null(clientTls.Certificate);
+                commander.Send(Sys.Tcp(), new Tcp.Connect(bound.LocalAddress)
+                {
+                    Tls = clientTls.WithTargetHost("localhost")
+                });
+                await commander.ExpectMsgAsync<Tcp.Connected>(TestTimeout);
+                await listener.ExpectMsgAsync<Tcp.Connected>(TestTimeout);
+                Assert.Equal(expectedCertificate.Thumbprint, await observedThumbprint.Task.WaitAsync(TestTimeout));
+                await AbortConnectionAsync(commander, commander.LastSender);
+            }
+
+            Assert.Equal(2, Volatile.Read(ref sourceCalls));
+            listener.Send(listenerActor, Tcp.Unbind.Instance);
+            await listener.ExpectMsgAsync<Tcp.Unbound>(TestTimeout);
+        }
+
         [Fact(DisplayName = "Should_Reject_Missing_Mutual_TLS_Certificate_Even_When_Custom_Validator_Accepts")]
         public async Task Should_reject_missing_mutual_tls_certificate_even_when_custom_validator_accepts()
         {
@@ -473,6 +675,37 @@ namespace Akka.Tests.IO
             failure.Data.Count.Should().Be(0, "the provider's own exception is not changed");
             listenerHandler.Send(listenerActor, Tcp.Unbind.Instance);
             await listenerHandler.ExpectMsgAsync<Tcp.Unbound>(TestTimeout);
+        }
+
+        [Fact(DisplayName = "Should_Time_Out_An_Outgoing_Handshake_While_The_Certificate_Lookup_Is_Pending")]
+        public async Task Should_time_out_an_outgoing_handshake_while_the_certificate_lookup_is_pending()
+        {
+            using var folder = new Pkcs12FolderFixture();
+            folder.Add(folder.Make(-1, 60, rsa: true, TlsTestCertificates.ClientAuth));
+            using var lookup = new BlockingGate();
+            var source = folder.Source;
+            var open = source.OpenFile;
+            source.OpenFile = path => lookup.Block(open(path));
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var commander = CreateTestProbe();
+            commander.Send(Sys.Tcp(), new Tcp.Connect(listener.LocalEndpoint)
+            {
+                Tls = TlsClientSettings.Mutual(source, TlsPeerPolicy.SystemTrust())
+                    .WithHandshakeTimeout(TimeSpan.FromSeconds(1))
+            });
+
+            try
+            {
+                await lookup.EnteredAsync();
+                var failure = await commander.ExpectMsgAsync<Tcp.CommandFailed>(TestTimeout);
+                Assert.IsType<TimeoutException>(failure.Cause.Value);
+            }
+            finally
+            {
+                lookup.Release();
+                await source.LastRefresh.WaitAsync(TestTimeout);
+            }
         }
 
         [Fact(DisplayName = "Should_Time_Out_A_Stalled_Handshake_While_A_Later_Connection_Authenticates")]

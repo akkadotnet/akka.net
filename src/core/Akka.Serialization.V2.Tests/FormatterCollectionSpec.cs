@@ -15,6 +15,7 @@ using System.Threading.Tasks;
 using Akka.Actor;
 using FluentAssertions;
 using MessagePack;
+using SerializerFoundation;
 using Xunit;
 
 namespace Akka.Serialization.V2.Tests;
@@ -147,10 +148,10 @@ public sealed class FormatterCollectionSpec : IAsyncLifetime
     {
         var message = new ListOfAddressMessage(new List<Address> { Local, NoHost });
 
-        var expected = WriteBytes((ref MessagePackWriter writer) =>
+        var expected = WriteBytes((ref BufferWriterWriteBuffer writer) =>
         {
             writer.WriteMapHeader(1);
-            writer.Write(1);
+            writer.WriteInt32(1);
             writer.WriteArrayHeader(2);
             new AddressFormatter().Write(ref writer, Local);
             new AddressFormatter().Write(ref writer, NoHost);
@@ -245,12 +246,12 @@ public sealed class FormatterCollectionSpec : IAsyncLifetime
         var path = Akka.Serialization.Serialization.SerializedActorPath(_system.DeadLetters);
         var message = new NativeRefListMessage(new List<IActorRef> { _system.DeadLetters });
 
-        var expected = WriteBytes((ref MessagePackWriter writer) =>
+        var expected = WriteBytes((ref BufferWriterWriteBuffer writer) =>
         {
             writer.WriteMapHeader(1);
-            writer.Write(1);
+            writer.WriteInt32(1);
             writer.WriteArrayHeader(1);
-            writer.Write(path); // native: a bare serialized-path string
+            writer.WriteString(path); // native: a bare serialized-path string
         });
 
         _nativeRefSerializer.ToBinary(message).Should().Equal(expected);
@@ -287,14 +288,14 @@ public sealed class FormatterCollectionSpec : IAsyncLifetime
     {
         var message = new MixedMessage(new List<string> { "x", "y" }, new List<Address> { Local });
 
-        var expected = WriteBytes((ref MessagePackWriter writer) =>
+        var expected = WriteBytes((ref BufferWriterWriteBuffer writer) =>
         {
             writer.WriteMapHeader(2);
-            writer.Write(1);
+            writer.WriteInt32(1);
             writer.WriteArrayHeader(2);
-            writer.Write("x");
-            writer.Write("y");
-            writer.Write(2);
+            writer.WriteString("x");
+            writer.WriteString("y");
+            writer.WriteInt32(2);
             writer.WriteArrayHeader(1);
             new AddressFormatter().Write(ref writer, Local);
         });
@@ -329,13 +330,13 @@ public sealed class FormatterCollectionSpec : IAsyncLifetime
     private static byte[] WriteBytes(WriteAction write)
     {
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        var writer = new BufferWriterWriteBuffer(buffer);
         write(ref writer);
         writer.Flush();
-        return buffer.WrittenMemory.ToArray();
+        return buffer.WrittenSpan.ToArray();
     }
 
-    private delegate void WriteAction(ref MessagePackWriter writer);
+    private delegate void WriteAction(ref BufferWriterWriteBuffer writer);
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -359,7 +360,7 @@ public sealed record PositionTag(string Value);
 
 public sealed class PositionTagFormatter : IAkkaMessagePackFormatter<PositionTag>
 {
-    public void Write(ref MessagePackWriter writer, PositionTag value) => writer.Write("tag:" + value.Value);
+    public void Write(ref BufferWriterWriteBuffer writer, PositionTag value) => writer.WriteString("tag:" + value.Value);
 
     public PositionTag Read(ref MessagePackReader reader)
     {
@@ -379,7 +380,7 @@ public sealed class PositionCelsiusFormatter : IAkkaMessagePackFormatter<Positio
     {
     }
 
-    public void Write(ref MessagePackWriter writer, PositionCelsius value) => writer.Write(value.Degrees);
+    public void Write(ref BufferWriterWriteBuffer writer, PositionCelsius value) => writer.WriteDouble(value.Degrees);
 
     public PositionCelsius Read(ref MessagePackReader reader) => new(reader.ReadDouble());
 
@@ -396,11 +397,11 @@ public sealed class PositionRefFormatter : IAkkaMessagePackFormatter<IActorRef>
         _system = system;
     }
 
-    public void Write(ref MessagePackWriter writer, IActorRef value)
+    public void Write(ref BufferWriterWriteBuffer writer, IActorRef value)
     {
         writer.WriteArrayHeader(2);
-        writer.Write("ref");
-        writer.Write(Akka.Serialization.Serialization.SerializedActorPath(value));
+        writer.WriteString("ref");
+        writer.WriteString(Akka.Serialization.Serialization.SerializedActorPath(value));
     }
 
     public IActorRef Read(ref MessagePackReader reader)
@@ -515,7 +516,7 @@ public sealed record UnsizedTag(string Value);
 
 public sealed class UnsizedTagFormatter : IAkkaMessagePackFormatter<UnsizedTag>
 {
-    public void Write(ref MessagePackWriter writer, UnsizedTag value) => writer.Write(value.Value);
+    public void Write(ref BufferWriterWriteBuffer writer, UnsizedTag value) => writer.WriteString(value.Value);
 
     public UnsizedTag Read(ref MessagePackReader reader) => new(reader.ReadString() ?? string.Empty);
 

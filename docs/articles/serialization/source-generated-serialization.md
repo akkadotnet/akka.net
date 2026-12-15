@@ -23,7 +23,8 @@ writes the encoding code for you, at compile time. That buys four things:
 
 * **A compile-time schema.** Every field is declared with `[AkkaField(index)]`. A typo, a missing
   field, or a duplicate index is a build error, not a runtime surprise.
-* **No reflection.** Generated code calls `MessagePackWriter`/`MessagePackReader` directly. It
+* **No reflection.** Generated code writes into the destination through `BufferWriterWriteBuffer`
+  and decodes through `MessagePackReader`. It
   never calls `PropertyInfo.GetValue`. It adds no boxing beyond what MessagePack itself needs. It
   never scans assemblies at runtime to find serializable types.
 * **AOT- and trimming-friendly registration.** Serializers register through a generated static
@@ -39,9 +40,12 @@ guarantees on the wire schema. Use it when you care about allocation-free, refle
 serialization, such as a hot message path in your own actors, or a subsystem like Akka.Remote's
 Artery control-message serializer. See [Getting started](#getting-started). Reach for the classic
 [`SerializerWithStringManifest`](xref:serialization) instead in three cases. The type is a
-third-party type you cannot annotate, and it has no [hand-written formatter](#hand-written-formatters).
+third-party type you cannot annotate, and you don't want to write a
+[formatter](#including-a-type-you-dont-own) for it.
 The payloads are genuinely open-ended, with no closed set of shapes. Or you are prototyping and do
 not want to declare a schema up front.
+
+For F# protocols, see [Serializing F# Types](fsharp.md) for C# bridge setup and supported shapes.
 
 ## Getting Started
 
@@ -99,19 +103,22 @@ public sealed record SubmitOrder(
 > generated property. Without it, C# targets the constructor parameter and rejects the attribute.
 > See [Records and Init-only Properties](#records-and-init-only-properties) for an example.
 
+Can't edit the message type because it comes from a NuGet package? You can still send it. See
+[Including a Type You Don't Own](#including-a-type-you-dont-own).
+
 ### The Serializer Class
 
 Declare a `sealed partial class` that derives from `AkkaSerializer`. Annotate it with
-`[AkkaSerializer<TProtocol>("name", id)]`. Declare a `static partial` `CreateSerializerDetails(system)`
-method. The generator fills in its body:
+`[AkkaSerializer<TProtocol>("name", id)]`. The generator adds the public static
+`CreateSerializerDetails(system)` factory.
 
 ```csharp
 [AkkaSerializer<IOrderBenchmarkProtocol>("order-benchmark", 120001)]
-public sealed partial class OrderBenchmarkSerializer : AkkaSerializer
-{
-    public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
-}
+public sealed partial class OrderBenchmarkSerializer : AkkaSerializer;
 ```
+
+The generator still accepts and implements an explicit `public static partial` declaration of
+`CreateSerializerDetails`.
 
 `Name` and `SerializerId` are both required, positional, and always explicit. There is no
 auto-assigned id or alias. A generator's registration order across a compilation is
@@ -218,9 +225,24 @@ formatter. Nil reads back as `None`. `Option<Option<T>>`, `Option<T?>`, `Option<
 So do `Option<ImmutableArray<T>>` and an `Option` over a C# 15 `union`: both write nil for their
 default value, so `Some(default)` would be indistinguishable from `None` on the wire.
 
+When nullable annotations are enabled, a reference-typed member that is not declared nullable (`string`, not
+`string?`) cannot be null on write: the generated serializer throws `SerializationException` naming the message
+type and the member. Nullable members (`T?`), members in a `#nullable disable` context, and members whose type is
+an unconstrained generic type parameter write nil for null. The rule reads the `?` annotation only, so
+`[MaybeNull]` and `[AllowNull]` are not honored: declare the member `T?` if null is valid. A member with a
+hand-written formatter is different: null goes to the formatter, which owns its representation, and a null it
+returns on read is accepted.
+
+On read, nil returns null for any reference-typed member whatever its annotation, so bytes that are already
+stored can still be recovered. Only a missing key for a required member throws. A message read from older data
+can hold a null in a non-nullable field, and writing it again (a snapshot, a forward) then throws; the fix is to
+declare the field nullable. Local messages are not serialized, so a null bug can pass local tests; set
+`akka.actor.serialize-messages = on` in tests to catch it. The rule covers fields only: a null collection element
+or dictionary value is written as nil.
+
 ### Records and Init-only Properties
 
-The generator matches constructor parameters to `[AkkaField]` properties by name. It does not match
+The generator matches constructor parameters to `[AkkaField]` properties or fields by name. It does not match
 by declared position or field index. The match is case-insensitive. This is why the common C#
 record shape works with zero extra ceremony:
 
@@ -234,7 +256,7 @@ public sealed record ShipmentMessage(
 > [!NOTE]
 > **Record attribute targets:** Use `[property: AkkaField(n)]` on positional parameters of
 > record classes and record structs. Without `property:`, C# targets the constructor parameter
-> and reports that `AkkaField` is only valid on properties. This is a C# compiler error, not a
+> and reports that `AkkaField` is only valid on properties and fields. This is a C# compiler error, not a
 > source-generator diagnostic.
 
 For example, a strongly typed session identity can retain its positional declaration, conversion
@@ -279,17 +301,103 @@ public sealed class MixedShapeMessage : IGeneratedTestProtocol
 }
 ```
 
+`[AkkaField]` also works on a public or internal instance field, `readonly` or not. A `readonly`
+field is supplied through a constructor parameter with the same name (case-insensitive), exactly
+like a get-only property. A mutable field that no parameter covers is assigned through the object
+initializer, like a settable property. This lets a type whose state lives in fields carry the
+attribute directly:
+
+```csharp
+[AkkaSerializable(Manifest = "failure-v1")]
+public sealed class FailureMessage : IGeneratedTestProtocol
+{
+    [AkkaField(1)] public readonly string Reason;
+    [AkkaField(2)] public readonly object? State;
+
+    public FailureMessage(string reason, object? state)
+    {
+        Reason = reason;
+        State = state;
+    }
+}
+```
+
+Static, `const`, private and protected fields cannot carry `[AkkaField]` (**AKKASG028**). Neither can
+the compiler-generated backing field of an auto-property: write `[property: AkkaField(n)]`, not
+`[field: AkkaField(n)]`.
+
 Three diagnostics guard this matching. **AKKASG026** fires when no constructor covers every
-required `[AkkaField]` property: one that is non-nullable with no default. Then the type cannot be
+required `[AkkaField]` property or field: one that is non-nullable with no default. Then the type cannot be
 reconstructed on deserialize. **AKKASG027**, a warning, fires when a defaulted constructor
-parameter has no covering `[AkkaField]` property. It then silently resets to its default on every
-deserialize. **AKKASG028** fires when an `[AkkaField]` property is not an accessible instance
-property, such as a static property or a getter the generated code cannot reach.
+parameter has no covering `[AkkaField]` property or field. It then silently resets to its default on every
+deserialize. **AKKASG028** fires when an `[AkkaField]` member is not an accessible instance
+property or field, such as a static member, a constant, or a getter the generated code cannot reach.
 
 The same reach rule applies to the message type itself. The generated serializer is a separate
 class, so it cannot name a type declared `private` or `protected`, or nested inside one. A message
 nested in another class must be `internal` or `public`, and so must every type that contains it.
 **AKKASG045** reports a violation at the type declaration.
+
+### Inherited Members
+
+A class also serializes the `[AkkaField]` members it inherits. The generator walks the base chain up
+to `object`, and the base class does not need `[AkkaSerializable]`. A base in a referenced assembly,
+including core `Akka`, works the same way:
+
+```csharp
+public abstract class PoolBase
+{
+    protected PoolBase(int nrOfInstances) { NrOfInstances = nrOfInstances; }
+
+    [AkkaField(1)] public int NrOfInstances { get; }
+}
+
+[AkkaSerializable(Manifest = "my-pool-v1")]
+public sealed class MyPool : PoolBase
+{
+    public MyPool(int nrOfInstances, double metric = 0) : base(nrOfInstances) { Metric = metric; }
+
+    [AkkaField(2)] public double Metric { get; }
+}
+```
+
+* **One index space.** Base and derived members share a single set of indices. A clash is
+  **AKKASG005**, reported at the derived type.
+* **Same rules as declared members.** Inherited members must be accessible to the generated
+  serializer, so a `protected` base member is **AKKASG028**. A get-only inherited member must be
+  covered by a constructor parameter of the derived type (matched by name, exactly like a declared
+  member); a settable one can be assigned in the object initializer.
+* **Hiding and overriding.** When the derived type re-declares a member with the same name (`new` or
+  `override`), only the most-derived declaration counts. An `override` without its own `[AkkaField]`
+  inherits the base annotation. If both declarations carry `[AkkaField]`, it fails the build with
+  **AKKASG055**; keep the annotation on one of them. A `new` member without `[AkkaField]` removes the
+  base member from the message and reports **AKKASG057**; annotate the new member to keep the value.
+* **Unmarked bases.** AKKASG046 does not apply to inherited members, and AKKASG047 does not fire for an
+  abstract class, or for a concrete class that an `[AkkaSerializable]` type in the same project derives
+  from.
+
+Earlier 1.6 betas ignored inherited members, so a type that inherits `[AkkaField]` members changed its
+bytes. The temporary warning **AKKASG056** names each affected type.
+
+#### Migration Prompt for Coding Agents
+
+Paste this into a coding agent working in your repository to review every affected type.
+
+```text
+In this Akka.NET 1.6 beta (the one whose release notes contain this text), `[AkkaField]` members declared on a base class are serialized as part of every derived `[AkkaSerializable]` type. Earlier 1.6 betas ignored them, so the bytes of those types change. Migrate this repository:
+
+1. Find every affected type. Run `dotnet build --no-incremental -p:TreatWarningsAsErrors=false` and collect AKKASG005, AKKASG026, AKKASG028, AKKASG055, AKKASG056 and AKKASG057. An error stops dependent projects from building, so fix and rebuild until everything compiles. The warning does not cover everything: types included from a referenced assembly, and closed generic constructions, are not reported. So also list every `[AkkaSerializable]` type that has an annotated base class, or overrides an annotated member, at any level, and treat each as affected whether or not it warned.
+2. Resolve clashes between base and derived members (AKKASG005, AKKASG055). The derived member's index is already in existing bytes: never change it. Change the base member's index (AKKASG005) or remove its annotation (AKKASG055); this affects every type deriving from it. If the base type is itself sent or stored, either choice breaks existing bytes: let the human decide. AKKASG028 on an inherited member means the generated code cannot read it (for example it is `protected`); it was silently ignored before. Do not change the base's visibility or remove its annotation yourself: let the human decide. AKKASG057 means a `new` member without `[AkkaField]` hides an annotated base member and drops its data: put `[AkkaField]` with the base member's index on the `new` member.
+3. Fix constructors that miss an inherited member (AKKASG026): add a constructor parameter named like the member (matching is case-insensitive), or make the member settable in its declaring class (only where you own that class). List the required inherited members: a member is optional on read if its type is nullable (`T?` with nullable reference types enabled, or a nullable value type) or its constructor parameter has a default value, which is used when the key is missing. A new reader throws on old bytes that lack any other required member.
+4. Ask the human; do not decide yourself: are all nodes upgraded together, is it a rolling upgrade, and is any of this data persisted (journal, snapshots, durable state)?
+   - Upgraded together and nothing persisted: no further change.
+   - Rolling upgrade, nothing persisted: make required inherited members and their constructor parameters nullable, and handle null. They may become required again once every node is upgraded.
+   - Persisted data, however nodes are upgraded: make them nullable, and keep them nullable for as long as any old record can be read. Upgrading nodes does not rewrite stored bytes.
+   - The base class is in an assembly you do not own, so you cannot make its members nullable: leave it alone. Either keep the old bytes by registering a formatter for the derived type, or do not upgrade the nodes or data that exchange it. Ask the human which.
+5. Verify: no new build diagnostics, and serialization tests pass. Expect wire snapshots of affected types to change; review each diff.
+
+Do not suppress AKKASG056 before reviewing a type. After review, use `#pragma warning disable`, `NoWarn` or `.editorconfig`. Do not remove any other `[AkkaField]` to silence it.
+```
 
 ### Structs
 
@@ -304,13 +412,12 @@ public readonly record struct GapUniqueAddress(
     [property: AkkaField(2)] long Uid);
 ```
 
-Public auto-properties and positional record properties without `[AkkaField]` produce
-AKKASG046 at the property declaration, even without a serializer. Such properties are not
+Public auto-properties, positional record properties and public instance fields without
+`[AkkaField]` produce AKKASG046 at the member declaration, even without a serializer. Such members are not
 serialized. Constructors or initializers can restore their initial values during deserialization.
 Add `[AkkaField(n)]` to preserve the state, or use standard diagnostic suppression for an
 intentional omission. `AllowEmpty` permits fieldless messages but does not suppress AKKASG046.
-Computed properties and public fields are outside this diagnostic. `[AkkaField]` supports
-properties only.
+Computed properties, static members and non-public fields are outside this diagnostic.
 
 Type-shape checks run as soon as you mark a type with `[AkkaSerializable]`, even before
 its serializer exists. Missing fields, duplicate indices, inaccessible marked getters, and
@@ -320,7 +427,7 @@ continue to report in that context.
 
 ### Fieldless Messages and `AllowEmpty`
 
-By default, an `[AkkaSerializable]` type with no `[AkkaField]` properties is rejected at compile
+By default, an `[AkkaSerializable]` type with no `[AkkaField]` properties or fields is rejected at compile
 time (**AKKASG004**). This is almost always a forgotten `[AkkaField]`. Some protocol messages are
 legitimately fieldless, though. A heartbeat's arrival *is* the signal, with nothing to carry. Opt
 in with `AllowEmpty = true`:
@@ -333,6 +440,29 @@ public sealed record GapHeartbeat : IGapFixProtocol;
 This generates an empty-map write, a single `0x80` byte. It also generates a skip-loop read that
 still tolerates unknown fields. A future sender can add fields to what this reader still treats as
 fieldless.
+
+A fieldless message is written as that single byte and, when the payload is exactly that byte,
+read back without creating a MessagePack reader. If the message type declares a static field or
+property named `Instance` whose type is the message type itself, the generated read code returns
+that shared instance instead of calling a constructor. The member must be declared on the type
+(not inherited), be public, internal or protected internal, and not be annotated nullable
+(`Ping?`). A field must be `readonly` and a property must have no accessible setter; a replaceable
+`Instance` is ignored and each read creates a new object. The type may keep its constructor
+private. The shortcut applies even when a public constructor exists, and it applies when the type
+is read as a nested field or a union member, so every read shares one object and any state the
+type holds outside its `[AkkaField]` fields is shared and never serialized. Abstract types never
+use it. There is no attribute for this. Without an `Instance` member, each read creates a new
+object.
+
+```csharp
+[AkkaSerializable(Manifest = "gap-heartbeat-v1", AllowEmpty = true)]
+public sealed class GapHeartbeat : IGapFixProtocol
+{
+    private GapHeartbeat() { }
+
+    public static GapHeartbeat Instance { get; } = new();
+}
+```
 
 ### Nested `[AkkaSerializable]` Value Objects
 
@@ -356,7 +486,7 @@ public sealed record ShippingAddress(
 
 | Kind | Types | Notes |
 |---|---|---|
-| Scalars | `string`, `int`, `long`, `bool`, `double`, `float`, `short`, `byte`, `sbyte`, `ushort`, `uint`, `ulong`, `char`, `decimal`, `Guid`, `DateTime`, `DateTimeOffset`, `TimeSpan` | Native `MessagePackWriter`/`Reader` calls; see [Scalar encodings](#scalar-encodings) for the encoding each one uses. |
+| Scalars | `string`, `int`, `long`, `bool`, `double`, `float`, `short`, `byte`, `sbyte`, `ushort`, `uint`, `ulong`, `char`, `decimal`, `Guid`, `DateTime`, `DateTimeOffset`, `TimeSpan` | MessagePack write buffer extensions and `MessagePackReader` calls; see [Scalar encodings](#scalar-encodings) for the encoding each one uses. |
 | Raw bytes | `byte[]` | Encoded as a MessagePack `bin`, not an array of integers. |
 | Enums | Any `enum` backed by `sbyte`, `byte`, `short`, `ushort`, or `int` | Written as an `int32`. A `long`- or `uint`-backed enum fails compilation with **AKKASG014**. |
 | Nullable | `Nullable<T>` for any supported value type, plus nullable reference types | See [Nullable fields](#nullable-fields). |
@@ -401,7 +531,8 @@ cannot hold, such as `70000` read into a `short` or `-1` read into a `ulong`, th
 ## Unions
 
 A property typed as an interface, an abstract class, a closed hierarchy, or a C# 15 `union` is a
-**union field**. The generator works out its members from the type, with no attribute. Unlike
+**union field**, and so is a collection of one (see [Unions as Collection Elements](#unions-as-collection-elements)).
+The generator works out its members from the type, with no attribute. Unlike
 [envelope payloads](#envelope-payloads), a union is encoded structurally inline, at compile time:
 each value is written as its own manifest plus its fields. No runtime serializer lookup is involved.
 
@@ -455,8 +586,32 @@ Some types are never unions:
 * `object` is always an [envelope payload](#envelope-payloads).
 * Framework types (the `System` namespace, such as `Stream` or `IComparable`, and Akka.NET's own
   core types, such as `ActorPath`) and collection
-  interfaces report **AKKASG003**. So does an interface or abstract class used as a collection
-  element, dictionary key, or dictionary value: only a property's own type can be a union.
+  interfaces report **AKKASG003**. So does an interface or abstract class used as a dictionary
+  key: a key can be a union nowhere. (A collection element or dictionary value can; see below.)
+
+### Unions as Collection Elements
+
+An element of an array, `List<T>`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>`, `ImmutableArray<T>`,
+`ImmutableList<T>`, or `ImmutableHashSet<T>`, and the value of a `Dictionary<TKey, TValue>`,
+`IReadOnlyDictionary<TKey, TValue>`, or `ImmutableDictionary<TKey, TValue>`, can be any of the union
+types above, and collections of collections work too:
+
+```csharp
+[AkkaSerializable(Manifest = "order-history-v1")]
+public sealed record OrderHistory(
+    [property: AkkaField(1)] IOrderEvent[] Events,
+    [property: AkkaField(2)] Dictionary<string, IOrderEvent?> LastEventByOrder) : IUnionTestProtocol;
+```
+
+Each element is written exactly as a union-typed property is: the same `{1: manifest, 2: payload}`
+frame, with `nil` for a null element. A one-element array of a union holds the same bytes a union
+property holding that value does. A union used as both a property and an element of the same
+serializer shares one generated dispatch helper. The member rules above apply unchanged, and their
+diagnostics (**AKKASG015** through **AKKASG019**, **AKKASG025**, **AKKASG036**, **AKKASG048**) are
+reported at the field that holds the collection. Dispatch still matches the exact runtime type, so
+an element whose type is not a member fails the write with a `SerializationException`.
+
+A dictionary **key** can never be a union; it reports **AKKASG003**.
 
 To leave a type out of a union, don't implement the union's interface on it. A narrower interface,
 implemented only by the members you want, gives a narrower union.
@@ -575,8 +730,8 @@ public sealed record PeriodCovered([property: AkkaField(1)] long SubscriptionId,
 
 Write dispatch matches the exact runtime type of the case the union holds. `default(Coverage)`, which
 holds no case, is written as MessagePack nil and reads back as `default`. A `Coverage?` property works
-too, but `null` and a `default(Coverage)` value both write nil, so both read back as `null`. A held
-case is written exactly as the same type would be written in a class-hierarchy union field, so a held case
+too, but `null` and a `default(Coverage)` value both write nil, so both read back as `null`; so does a
+`List<Coverage?>` element. A held case is written exactly as the same type would be written in a class-hierarchy union field, so a held case
 written with a closed record hierarchy reads back into a union of the same cases, and the other way
 around. `default(Coverage)` has no hierarchy equivalent: its nil only reads back into a nullable field.
 
@@ -601,8 +756,8 @@ therefore needs a migration for top-level messages. Generic unions require a reg
 manifest for each closed construction using `[AkkaSerializerIncludes<T>]`.
 
 A formatter registered for the union type with `[AkkaSerializerFormatter<TUnion, TFormatter>]` takes
-precedence for fields. Not supported yet: union classes, and unions as collection elements or
-dictionary values (`List<Coverage>` reports **AKKASG003**, as a collection of an interface does).
+precedence for fields, collection elements, and dictionary values. Not supported yet: union classes.
+A union can be a collection element or dictionary value, but never a dictionary key (**AKKASG003**).
 
 C# unions need the C# 15 compiler, which ships with the .NET 11 SDK. Akka.NET itself needs no
 `net11.0` target: a project that targets `net10.0` declares `System.Runtime.CompilerServices.UnionAttribute`
@@ -630,10 +785,7 @@ public sealed record ChatResponse([property: AkkaField(0)] ChatResponseCode Resp
 
 [AkkaSerializer<IWithUserId>("user-serializer", 120001)]
 [AkkaSerializerIncludes<ChatResponse>]
-public sealed partial class ChatSerializer : AkkaSerializer
-{
-    public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
-}
+public sealed partial class ChatSerializer : AkkaSerializer;
 ```
 
 The two attributes do different jobs. `[AkkaSerializable]` describes the type: its fields and its
@@ -645,35 +797,123 @@ implement the protocol the serializer is bound to.
 
 Three rules apply, checked at build time:
 
-* The included type must be `[AkkaSerializable]` (or have a registered formatter, see below), with its field schema readable from here,
-  wherever it lives (including a referenced assembly).
-* A non-generic type's manifest comes from its own `[AkkaSerializable(Manifest = ...)]`, the one
-  place it is declared. Setting `Manifest` on `[AkkaSerializerIncludes<T>]` for a non-generic
-  type fails the build (**AKKASG053**). A closed generic construction is the exception: it has no
-  declaration of its own, so it takes its manifest from the include (see
-  [Closed Generic Registrations](#closed-generic-registrations)).
+* The included type must be `[AkkaSerializable]`, with its field schema readable from here,
+  wherever it lives (including a referenced assembly). The other way in is a type you don't own,
+  with a registered formatter (see [Including a Type You Don't Own](#including-a-type-you-dont-own)).
+* A non-generic `[AkkaSerializable]` type's manifest comes from its own
+  `[AkkaSerializable(Manifest = ...)]`, the one place it is declared. Setting `Manifest` on
+  `[AkkaSerializerIncludes<T>]` for it fails the build (**AKKASG053**). Two kinds of include have
+  no declaration of their own, so they take the manifest from the include: a closed generic
+  construction (see [Closed Generic Registrations](#closed-generic-registrations)) and a type you
+  don't own (`Manifest` is required there, **AKKASG006**).
 * One type, one owner. A message type belongs to only one serializer's closed set in a compilation.
   See [The One-Owner Rule](#the-one-owner-rule).
 
 ### Including a Type You Don't Own
 
-A type with no `[AkkaSerializable]` can be included too, if the same serializer registers an
-`[AkkaSerializerFormatter<T, TFormatter>]` for exactly that type. The formatter decides the bytes,
-so the generator infers nothing from the type's shape:
+Say your actor receives a `Money` from a NuGet package. You can't put `[AkkaSerializable]` on it,
+because you can't edit the package. Write a formatter that turns `Money` into bytes and register it
+on the serializer. `Money` then works as a message on its own and as a field of your own messages.
+If you own the type, annotate it instead, as in [A Message](#a-message). If `Money` is only ever a
+field, register the formatter and skip the include (see
+[Hand-Written Formatters](#hand-written-formatters)).
 
-```csharp
-[AkkaSerializer<IOrderProtocol>("orders", 1001)]
-[AkkaSerializerIncludes<ThirdParty.Money>(Manifest = "money")]
-[AkkaSerializerFormatter<ThirdParty.Money, MoneyFormatter>]
-public sealed partial class OrdersSerializer : AkkaSerializer;
-```
+The example is compiled and tested in `src/core/Akka.Docs.Tests/Serialization`. The snippets use
+`System.Runtime.Serialization`, `System.Collections.Immutable`, `MessagePack`, `Akka.Serialization`
+and `Akka.Serialization.V2`.
 
-`Money` becomes a top-level message like any other: it is dispatched by its manifest, bound in
-`CreateSerializerDetails(system)`, and written, read and sized by `MoneyFormatter`. The payload is
-exactly what the formatter writes, with no map header around it. `Manifest` is required on the
-include, since the type has no `[AkkaSerializable]` to declare one; leaving it out is **AKKASG006**.
-Without the formatter the include is **AKKASG020**. A field of type `Money` elsewhere in the same
-serializer uses the same formatter.
+#### Step 1: The Type You Don't Own
+
+A plain class with no Akka attributes. It stands in for the package type:
+
+[!code-csharp[ExternalType](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=ExternalType)]
+
+#### Step 2: Write a Formatter
+
+This formatter writes a map with integer keys: `1` for the amount and `2` for the currency.
+
+[!code-csharp[MoneyFormatter](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=Formatter)]
+
+`DecimalCodec` writes a decimal as its four `int` parts, which is culture-independent and keeps
+the scale (`1.50m` stays `1.50m`). The generator writes its own `decimal` fields the same way.
+
+#### Step 3: Use, Declare and Register
+
+A field of type `Money` uses the formatter once the serializer registers it:
+
+[!code-csharp[Invoice](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=Messages)]
+
+[!code-csharp[BillingSerializer](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=Serializer)]
+
+* `[AkkaSerializerIncludes<Money>(Manifest = "money-v1")]` makes `Money` a top-level message of this
+  serializer. `Manifest` is required, because `Money` has no `[AkkaSerializable]` to hold one. It is
+  stored with the bytes and picks the decoder on the receiving side, so changing it makes old
+  payloads unreadable.
+* `[AkkaSerializerFormatter<Money, MoneyFormatter>]` names the formatter. The include is accepted
+  only when the same serializer has this attribute for exactly the same type.
+* Register it like any generated serializer. `CreateSerializerDetails` also binds `Money` itself. In
+  HOCON, add a `serialization-bindings` row for `Money` next to the protocol interface's, or `Money`
+  silently falls back to the default serializer.
+
+[!code-csharp[Registration](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=Registration)]
+
+A `Money` sent on its own travels under `money-v1`, and its payload is exactly the bytes the
+formatter writes, with no map header around them.
+
+#### Rules for Your Formatter
+
+You own these bytes, and the generator can't check them. The contract is in
+[Hand-Written Formatters](#hand-written-formatters). Beyond it:
+
+* **After a release, never change what a key means, reuse a key number, or change how a value is
+  encoded.** The bytes are in journals and on the wire between nodes of different versions.
+* **Skip keys you don't know**, as the `default` branch does, from the first version.
+* **Throw a `SerializationException` for a missing required value, and for a null in `Write` and
+  `SizeOf`.** `Write` must never produce bytes that `Read` rejects, or a persisted event can't be
+  recovered.
+* **Don't depend on the machine**: no culture-dependent `ToString()` or `Parse`, no time zone.
+
+#### Adding a Field Later
+
+Say a package update adds an optional memo to `Money`. The compiler won't notice: the new property
+is silently dropped until you edit the formatter. Give it a new key (`3`), write it only when
+present, and read it as optional. The example uses a separate `MoneyWithMemo` class so both versions
+compile side by side. The changes:
+
+[!code-csharp[MemoWrite](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=MemoWrite)]
+
+[!code-csharp[MemoSize](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=MemoSize)]
+
+[!code-csharp[MemoRead](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=MemoRead)]
+
+The old reader skips key `3` and the new reader sees no memo in old bytes.
+
+#### Base Classes and Subclasses
+
+A formatter receives the actual object, so if the package type isn't sealed it can handle
+subclasses itself. Write a tag that says which type it was, then the fields, and have `Read` build
+the matching type.
+
+[!code-csharp[ExternalHierarchy](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=ExternalHierarchy)]
+
+[!code-csharp[HierarchyFormatter](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=HierarchyFormatter)]
+
+* A formatter that ignores subclasses still accepts them. It writes only the base type's fields, and
+  the receiver gets a plain base object. Nothing warns you.
+* So compare the exact type, as `TagOf` does, and refuse one you don't know: `Write`, `SizeOf` and
+  `Read` (for an unknown tag) throw a `SerializationException`. A refused message isn't sent over
+  remoting and an error is logged. For a persisted event, the write fails or is rejected.
+* A new subclass is a new tag. Upgrade every node that reads before any node writes it, as in
+  [Versioning and Rolling Upgrades](#versioning-and-rolling-upgrades).
+* A struct, an abstract class or an interface can also be the formatter's target, and the formatter
+  then has to cope with every implementation. If two included types are related, list the subclass
+  first: with `[AkkaSerializerIncludes<Charge>]` before `[AkkaSerializerIncludes<RecurringCharge>]`,
+  the generated code doesn't compile. Don't bind one type to two serializers that both match it.
+
+A generic target such as `Box<int>` is rejected (**AKKASG011**). The generator writes `nil` itself
+for a null `?` field or collection element, and Akka.NET never sends a null message, so the
+formatter never sees those. A null in a non-nullable field does reach it. For the other errors, such
+as a missing `Manifest` or formatter, see the [Diagnostics Reference](#diagnostics-reference).
 
 ## Closed Generic Registrations
 
@@ -691,10 +931,7 @@ public sealed record Wrapper<T>(
 [AkkaSerializer<IClosedGenericTestProtocol>("closed-generic-test", 120404)]
 [AkkaSerializerIncludes<Wrapper<OrderRequest>>(Manifest = "wrap-request-v1")]
 [AkkaSerializerIncludes<Wrapper<OrderReceipt>>(Manifest = "wrap-receipt-v1")]
-public sealed partial class ClosedGenericTestSerializer : AkkaSerializer
-{
-    public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
-}
+public sealed partial class ClosedGenericTestSerializer : AkkaSerializer;
 ```
 
 A closed construction has no declaration of its own to carry a manifest, so it takes one from its
@@ -754,10 +991,7 @@ public sealed record Envelope<T>(
 
 [AkkaSerializer<ICommsMessage>("comms", 8677751)]
 [AkkaSerializerIncludes<Envelope<ICommsMessage>>(ManifestPrefix = "env")]
-public sealed partial class CommsSerializer : AkkaSerializer
-{
-    public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
-}
+public sealed partial class CommsSerializer : AkkaSerializer;
 ```
 
 This one attribute registers `Envelope<AcceptCassette>` and `Envelope<OrderCancelled>` -- one
@@ -840,9 +1074,9 @@ without this rule it would be **AKKASG003**. The closed set is the same one `Man
 expands over, and the wire frame is the same union frame any other union uses -- a discriminator
 manifest, then the member's own fields.
 
-As for any union, only the field's *own* static type counts: a collection of the protocol interface
-(`List<ICommsMessage>`) still reports **AKKASG003**. Unmarked implementors of the protocol report
-**AKKASG029** at the serializer, not **AKKASG048** at each field.
+The same holds at collection element and dictionary value position: `List<ICommsMessage>` is a list
+of that union. Unmarked implementors of the protocol report **AKKASG029** at the serializer, not
+**AKKASG048** at each field.
 
 ### The One-Owner Rule
 
@@ -879,10 +1113,7 @@ public interface IOrderEvent { }
 
 // Wire.dll (references Contracts.dll and Messages.dll). The serializer lives here.
 [AkkaSerializer<IOrderEvent>("orders", 4001)]
-public sealed partial class OrderSerializer : AkkaSerializer
-{
-    public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
-}
+public sealed partial class OrderSerializer : AkkaSerializer;
 // OrderPlaced and OrderCancelled both get a Manifest dispatch arm, a typeof() binding, and their
 // own Write/Read/SizeOf helpers, even though neither is declared in Wire.dll.
 ```
@@ -915,7 +1146,7 @@ granted there. The same rule applies to each of its own `[AkkaField]` properties
 **AKKASG015** (union member), the same diagnostics a same-assembly gap already uses. A type that
 carries the attribute but that the generator's own assembly cannot fully read fails instead with
 **AKKASG039**: the type itself might be internal with no `InternalsVisibleTo` grant, or one of its
-`[AkkaField]` properties might be. The problem can also sit one level down, inside the referenced
+`[AkkaField]` properties or fields might be. The problem can also sit one level down, inside the referenced
 type's own nested field or union member; the message names the type and member that is actually
 inaccessible, wherever it sits. A top-level implementor the walk cannot see or read simply does not
 join the closed set; there is no local reference site to report an accessibility failure against,
@@ -1020,18 +1251,30 @@ public sealed record BenchmarkInnerEnvelope(
 var inner = (BenchmarkInnerEnvelope)outer.Inner;
 ```
 
-The wire frame is a 3-entry map: `{1: serializerId, 2: manifest, 3: bytes}`. This is deliberately
-different from a union's `{1: manifest, 2: member fields}` frame. A union member is encoded inline
-at compile time. An envelope payload instead goes through Akka's ordinary serializer lookup at
-runtime. This is the same contract `Akka.Remote`'s `WrappedPayloadSupport` and
-`Akka.Persistence`'s wrapper messages already use for opaque payloads.
+The wire frame is a 3-entry map, and the payload entry has two forms. When the payload's serializer is
+a source-generated serializer that gets the fast manifest read, the payload is written inline: `{1: serializerId, 2: manifest, 4: payload}`,
+where `payload` is the nested message as one MessagePack value, with no length prefix or separate payload buffer. A generated
+serializer gets the fast manifest read when its declaration is `sealed`, it has no user
+`Deserialize(ReadOnlySequence<byte>, ReadOnlySequence<byte>)` override, and it has 1 to 128 messages. For any
+other serializer (a generated one that does not qualify, a hand-written `SerializerV2` or a classic
+`Serializer`) the payload is opaque bytes: `{1: serializerId, 2: manifest, 3: bytes}`. Readers always accept
+both forms. This is deliberately different from a
+union's `{1: manifest, 2: member fields}` frame. A union member is encoded inline at compile time. An
+envelope payload instead goes through Akka's ordinary serializer lookup at runtime. The key-3 form is the same
+contract `Akka.Remote`'s `WrappedPayloadSupport` and `Akka.Persistence`'s wrapper messages already use for
+opaque payloads; the inline key-4 form is specific to generated serializers.
+
+Because an inline payload has no length prefix, the reader trusts the payload's own encoding to find where
+it ends. A top-level type backed by an `[AkkaFormatter]` therefore must have its `Read` consume exactly one
+MessagePack value, as its `Write` writes exactly one. Under key 3 a formatter that read too little was bounded
+by the `bin` length; inline, it would leave the outer reader in the wrong place.
 
 That runtime lookup has a real cost. This is why an envelope payload is not the default choice. It
-needs a serializer lookup on every write and read. It needs a staging buffer, since the inner
-payload's byte length must be measured before the outer `bin` field is written. It can also report
-an [`UnknownSize`](xref:Akka.Serialization.SerializerV2) hint, whenever the inner serializer cannot
-report an exact size. Unknown size is transitive. One unknown-size payload makes every enclosing
-serializer's `SizeHint` report unknown too.
+needs a serializer lookup on every write and read. An opaque-bytes payload also needs a staging buffer,
+since the inner payload's byte length must be measured before the outer `bin` field is written; an inline
+payload does not. An envelope can also report an [`UnknownSize`](xref:Akka.Serialization.SerializerV2)
+hint, whenever the inner serializer cannot report an exact size. Unknown size is transitive. One
+unknown-size payload makes every enclosing serializer's `SizeHint` report unknown too.
 
 Envelope payloads legitimately nest a level or two. A delivery message might wrap a user payload
 that is itself enveloped. Unbounded nesting is only reachable when a message type declares itself,
@@ -1044,7 +1287,23 @@ behavior. That spec also proves the depth counter always unwinds after a failure
 
 ## Hand-Written Formatters
 
-Some types cannot be annotated with `[AkkaSerializable]`. A core Akka type like
+Serialization V2 uses MessagePack 4. Libraries compiled against MessagePack 2.x or 3.x,
+including the ASP.NET Core SignalR MessagePack protocol 10.0.16, can fail at runtime when
+NuGet resolves MessagePack 4. Projects that compile Akka.NET's generated serializers need C# 13 or later.
+Formatters take `ref BufferWriterWriteBuffer` from the `SerializerFoundation` namespace.
+Import `MessagePack` for the token-writing extensions. The serializer flushes the buffer after
+writing the message. If serialization throws after a span has been committed, discard the partial
+payload or roll back to the previous writer position.
+
+Rebuild custom formatters against MessagePack 4. Migrate v3's overloaded `Write(x)` to the
+corresponding typed `WriteX` method. In v3, `WriteInt16`, `WriteInt32`, `WriteInt64`,
+`WriteUInt16`, `WriteUInt32`, and `WriteUInt64` wrote fixed widths. In v4 those names
+write the smallest encoding. Migrate those v3 calls to the corresponding `WriteForced*`
+methods to keep the same bytes.
+
+Some types cannot be annotated with `[AkkaSerializable]`. If you need to send one by itself as a
+message, see [Including a Type You Don't Own](#including-a-type-you-dont-own), which builds on
+this section. A core Akka type like
 `Akka.Actor.Address` is the most common case. It lives in an assembly that cannot reference
 `Akka.Serialization.V2` without creating a dependency cycle. Apply
 `[AkkaSerializerFormatter<TTarget, TFormatter>]` to the `[AkkaSerializer]` class instead. It routes
@@ -1054,11 +1313,16 @@ type `TTarget`, through a hand-written `IAkkaMessagePackFormatter<TTarget>` impl
 ```csharp
 public interface IAkkaMessagePackFormatter<T>
 {
-    void Write(ref MessagePackWriter writer, T value);
+    void Write(ref BufferWriterWriteBuffer writer, T value);
     T Read(ref MessagePackReader reader);
+    T Read(ref MessagePackReader reader, in ReadOnlySequence<byte> source) => Read(ref reader);
     int SizeOf(T value);
 }
 ```
+
+The second `Read` overload is optional. It receives the sequence backing the reader when
+available. Treat it as borrowed for the duration of the call. An empty sequence means only
+the reader is available.
 
 The contract has four rules. `Write` and `Read` must be symmetric, reproducing an equivalent
 value. `Write` must produce exactly **one** top-level MessagePack value. Wrap several values in a
@@ -1083,11 +1347,11 @@ public sealed class TestUniqueAddressFormatter : IAkkaMessagePackFormatter<TestU
 {
     private readonly AddressFormatter _addressFormatter = new();
 
-    public void Write(ref MessagePackWriter writer, TestUniqueAddress value)
+    public void Write(ref BufferWriterWriteBuffer writer, TestUniqueAddress value)
     {
         writer.WriteArrayHeader(2);
         _addressFormatter.Write(ref writer, value.Address);
-        writer.Write(value.Uid);
+        writer.WriteInt64(value.Uid);
     }
 
     public TestUniqueAddress Read(ref MessagePackReader reader)
@@ -1122,10 +1386,7 @@ Register a formatter on the serializer class alongside `[AkkaSerializer<TProtoco
 [AkkaSerializerFormatter<Address, AddressFormatter>]
 [AkkaSerializerFormatter<TestUniqueAddress, TestUniqueAddressFormatter>]
 [AkkaSerializerFormatter<ActorPath, ActorPathFormatter>]
-public sealed partial class ControlMirrorSerializer : AkkaSerializer
-{
-    public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
-}
+public sealed partial class ControlMirrorSerializer : AkkaSerializer;
 ```
 
 ### Formatters Inside Collections
@@ -1166,6 +1427,35 @@ single transport-aware string. It follows the same convention the generator appl
 the owning system's default address, when constructed with an `ExtendedActorSystem`. Otherwise it
 uses the path's own address.
 
+### Formatter Defaults on a Message
+
+An `[AkkaMessageFormatter<TTarget, TFormatter>]` declaration supplies a default for matching
+fields on an `[AkkaSerializable]` message. It also applies to matching collection elements,
+keys and values on that message. An explicit registration for the same target on the serializer
+takes precedence. When a serializer embeds a message from another assembly, it can use the
+default declared in that message's schema. Each nested message supplies its own defaults.
+
+When the project references Akka.Streams, the generator handles `ISourceRef<T>` and
+`ISinkRef<T>` fields on its own, including collections of them. It uses `SourceRefFormatter<T>`
+and `SinkRefFormatter<T>` for the field's element type. No attribute is needed. A serializer
+for `IOrderProtocol` can include the following message as written.
+
+```csharp
+using Akka.Serialization.V2;
+using Akka.Streams;
+
+[AkkaSerializable(Manifest = "orders-available")]
+public sealed record OrdersAvailable(
+    [property: AkkaField(1)] ISourceRef<Order> Orders) : IOrderProtocol;
+```
+
+The formatter writes the partner actor path. The reader resolves it through the receiving
+actor system and constructs the reference with the field's element type. This typed path
+supports dynamic type loading disabled. An `[AkkaMessageFormatter]` for the same type on the
+message replaces this default, and a registration on the serializer replaces both. An `object`
+field uses the runtime serializer envelope, and a bare stream reference sent with `Tell` uses the
+stream ref serializer. Both need dynamic type loading.
+
 ## Wire Format
 
 Every generated message writes a MessagePack **map**. Its keys are the field indexes from
@@ -1194,14 +1484,14 @@ Every write and read pair the generator emits follows the same shape. This examp
 a generated serializer's golden output, for a message with one required `string` field:
 
 ```csharp
-private void WriteMiniMessage(ref MessagePackWriter writer, MiniMessage message)
+private void WriteMiniMessage(ref BufferWriterWriteBuffer writer, MiniMessage message)
 {
     writer.WriteMapHeader(1);
-    writer.Write(1);
-    writer.Write(message.Text);
+    writer.WriteInt32(1);
+    writer.WriteString(message.Text);
 }
 
-private MiniMessage ReadMiniMessage(ref MessagePackReader reader)
+private MiniMessage ReadMiniMessage(ref MessagePackReader reader, in ReadOnlySequence<byte> source)
 {
     var fieldCount = reader.ReadMapHeader();
     string? text = null;
@@ -1221,7 +1511,7 @@ private MiniMessage ReadMiniMessage(ref MessagePackReader reader)
         }
     }
 
-    if (!hasText || text is null)
+    if (!hasText)
         throw new SerializationException("Missing required field [Text] with index [1] while deserializing [MiniMessage].");
     return new MiniMessage(Text: text!);
 }
@@ -1231,13 +1521,25 @@ private MiniMessage ReadMiniMessage(ref MessagePackReader reader)
 
 Two separate rules cover the two ways a message shape can change during a rolling upgrade.
 
-**Adding a field to an existing message.** Make it nullable. Older readers run code that predates
-the field. They skip the unknown key, using the `default: reader.Skip()` branch shown above, and
-never see it. Newer code might read a message an old node wrote. It sees the field simply absent.
-A nullable field deserializes that as `null` instead of throwing. A **non-nullable** new field
-breaks this. An old message, read by code that now expects the field, throws
-`"Missing required field [Name] with index [1] while deserializing [...]."` This is why a new
-field must be nullable, not the other way around.
+**Adding a field to an existing message.** Give it a constructor default or make it nullable. Older
+readers run code that predates the field. They skip the unknown key, using the
+`default: reader.Skip()` branch shown above, and never see it. Newer code might read a message an
+old node wrote. It sees the field simply absent. A missing key reads as the constructor parameter's
+default if there is one, else `null` if the field is nullable, else it throws
+`"Missing required field [Name] with index [1] while deserializing [...]."`
+
+```csharp
+[AkkaSerializable(Manifest = "order-placed")]
+public sealed record OrderPlaced(
+    [property: AkkaField(1)] string OrderId,
+    [property: AkkaField(2)] int Retries = 3);   // added later; old data reads as 3
+```
+
+Defaults come from constructor parameters, including positional record parameters, not from
+property initializers. A default applies only when the parameter type matches the field type, and a
+`null` default on a non-nullable field is ignored, so that field stays required. The default covers
+only a **missing** key. A key present with an explicit nil still reads as `null`, as before. Writes
+are unchanged: the actual value is always written.
 
 **Adding a new message type or a new union member.** Deploy the code that can *read* it to every
 node before any node *sends* it. The same rule covers writes for a persisted message, one written
@@ -1268,15 +1570,15 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 |---|---|---|---|
 | AKKASG001 | Error | Serializer name must be a non-empty string | The `Name` argument to `[AkkaSerializer<T>]` is null, empty, or whitespace. |
 | AKKASG002 | Error | Serializer id must be a positive integer | The `SerializerId` argument is zero or negative. |
-| AKKASG003 | Error | Unsupported field type | An `[AkkaField]` property's type isn't one the generator can encode, or it is a collection with an element, key, or value that neither the generator nor a registered formatter can encode. On a framework interface or abstract class, a collection element, or a type parameter, the message adds a hint: only a property's own interface or abstract class type is a [union](#unions); type the property as `object` for an envelope payload. |
-| AKKASG004 | Error | No serializable fields | An `[AkkaSerializable]` type has no `[AkkaField]` properties and didn't opt in with `AllowEmpty`. Reports at the type declaration even without a serializer. |
+| AKKASG003 | Error | Unsupported field type | An `[AkkaField]` property's type isn't one the generator can encode, or it is a collection with an element, key, or value that neither the generator nor a registered formatter can encode. On a framework interface or abstract class, a dictionary key, or a type parameter, the message adds a hint: an interface or abstract class property, collection element, or dictionary value is a [union](#unions), but a framework type or a dictionary key is not; type the property as `object` for an envelope payload. |
+| AKKASG004 | Error | No serializable fields | An `[AkkaSerializable]` type has no `[AkkaField]` properties or fields and didn't opt in with `AllowEmpty`. Reports at the type declaration even without a serializer. |
 | AKKASG005 | Error | Duplicate field index | Two `[AkkaField]` properties on the same type share an index. |
 | AKKASG006 | Error | Top-level message manifest is required | A top-level message has no `Manifest`: a type implementing the serializer's protocol, or an unannotated type included with a registered formatter. |
 | AKKASG007 | Error | Nested value object serialization definition is required | A field's type isn't `[AkkaSerializable]` with its own `[AkkaField]`s and has no registered formatter. For a type declared in another assembly (including the BCL), the message names the assembly and offers a formatter, or `[AkkaSerializable]` in the type's own assembly. |
 | AKKASG008 | Error | Formatter type must not be abstract | A registered `TFormatter` is abstract and can't be instantiated. |
-| AKKASG009 | Error | Duplicate formatter registration | A serializer registers more than one formatter for the same target type. |
+| AKKASG009 | Error | Duplicate formatter registration | A serializer or message declares more than one formatter for the same target type in its own scope. |
 | AKKASG010 | Error | Formatter constructor not usable | A formatter has neither a public parameterless constructor nor one taking `ExtendedActorSystem`. |
-| AKKASG011 | Error | Formatter target type is not supported | A formatter's target type is generic, an array, or otherwise not a plain named type. |
+| AKKASG011 | Error | Formatter target type is not supported | Use a closed named type. For `Nullable<T>` fields, register a formatter for the underlying `T`. |
 | AKKASG012 | Error | Duplicate top-level message manifest | Two top-level messages on the same serializer share a manifest. |
 | AKKASG013 | Error | Duplicate serializer id | Two `[AkkaSerializer]` classes in the compilation declare the same `SerializerId`. |
 | AKKASG014 | Error | Enum underlying type is not supported | An enum field's underlying type isn't fully `int32`-representable (for example `long` or `uint`). |
@@ -1290,12 +1592,12 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG023 | Error | Closed generic field type is not registered | A field uses a closed generic construction that was never registered with `[AkkaSerializerIncludes<T>]`. |
 | AKKASG024 | Error | Generated member name collision | Two distinct type identities produced the same generated member name despite their stable suffixes. Report the generator collision with both declarations. |
 | AKKASG025 | Warning | Union member type is not sealed | An undeclared subtype of this (concrete, non-sealed) member will fail serialization if it's ever sent. |
-| AKKASG026 | Error | No matching constructor | No constructor covers every required `[AkkaField]` property, so the type can't be reconstructed. |
-| AKKASG027 | Warning | Constructor parameter not covered by [AkkaField] | A defaulted constructor parameter has no matching `[AkkaField]` property and silently resets on every deserialize. |
-| AKKASG028 | Error | [AkkaField] must be on an accessible instance property | The property is static, or otherwise unreachable from the generated code. |
+| AKKASG026 | Error | No matching constructor | No constructor covers every required `[AkkaField]` property or field, so the type can't be reconstructed. |
+| AKKASG027 | Warning | Constructor parameter not covered by [AkkaField] | A defaulted constructor parameter has no matching `[AkkaField]` property or field and silently resets on every deserialize. |
+| AKKASG028 | Error | [AkkaField] must be on an accessible instance property or field | The member is static, a constant, private or protected, has no accessible getter, or is the backing field of an auto-property (`[field: AkkaField]`). |
 | AKKASG029 | Error | Protocol message type is not [AkkaSerializable] | A type implements the serializer's protocol but isn't `[AkkaSerializable]`, so it's invisible to the generated dispatch. |
 | AKKASG031 | Error | Protocol interface bound by multiple serializers | Two `[AkkaSerializer]` classes bind the same protocol interface. Extended across assemblies: also fires when a local serializer's protocol is bound by a serializer declared in a referenced assembly. See [Serializer Placement](#serializer-placement). |
-| AKKASG032 | Error | Serializer class shape is invalid | The `[AkkaSerializer]` class isn't `partial`, is generic, or doesn't derive from `AkkaSerializer`. |
+| AKKASG032 | Error | Serializer class shape is invalid | The `[AkkaSerializer]` class isn't `partial`, is generic, doesn't derive from `AkkaSerializer`, or has an invalid `CreateSerializerDetails` declaration. Remove the explicit factory declaration or use the signature given in the diagnostic. |
 | AKKASG033 | Error | Protocol type must be an interface | The `TProtocol` type argument to `[AkkaSerializer<TProtocol>]` isn't an interface. |
 | AKKASG036 | Warning | Union member type is abstract | An abstract union member can never be the exact runtime type, so its dispatch branch is dead code. |
 | AKKASG037 | Info | Manifest on a generic [AkkaSerializable] definition is ignored | A `Manifest` set on the *open* generic definition is ignored; only closed constructions carry one. |
@@ -1306,12 +1608,16 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG043 | Error | Protocol is owned by an upstream serializer | A type declared here implements a protocol that a serializer in a referenced assembly already binds; that assembly can never see this type. See [Serializer Placement](#serializer-placement). |
 | AKKASG044 | Warning | Serializer has no messages | A serializer has no messages here, in any referenced assembly, or in its own registrations -- often a sign the serializer is placed upstream of its messages. See [Serializer Placement](#serializer-placement). |
 | AKKASG045 | Error | Message type is not accessible to generated code | An `[AkkaSerializable]` type, or a type that contains it, is `private`, `protected`, or `private protected`. The generated serializer cannot name it. Make it `internal` or `public`. |
-| AKKASG046 | Warning | Stored property is not serialized | A public declared auto-property or positional record property has no `[AkkaField]`. Add a field index, or suppress this diagnostic if omission is intentional. Computed properties, static members, inherited members, and fields are outside this check. |
-| AKKASG047 | Warning | Field annotations on an unmarked type are ignored | A type declares `[AkkaField]` properties without `[AkkaSerializable]`. Add the type marker, including for nested payloads. If a custom formatter handles the type, remove the unused annotations or suppress the warning. |
+| AKKASG046 | Warning | Stored property or field is not serialized | A public declared auto-property, positional record property or public instance field has no `[AkkaField]`. Add a field index, or suppress this diagnostic if omission is intentional. Computed properties, static members, non-public fields, and inherited members are outside this check. |
+| AKKASG047 | Warning | Field annotations on an unmarked type are ignored | A type declares `[AkkaField]` properties or fields without `[AkkaSerializable]`. Add the type marker, including for nested payloads. If a custom formatter handles the type, remove the unused annotations or suppress the warning. Abstract classes, and concrete classes with an `[AkkaSerializable]` subclass in the same project, are exempt because their annotations are [inherited](#inherited-members). |
 | AKKASG048 | Error | Union implementor is not [AkkaSerializable] | A concrete type in this compilation derives from or implements a union property's type but isn't `[AkkaSerializable]`, so the union leaves it out and it fails when first serialized. See [Member Requirements](#member-requirements). |
 | AKKASG051 | Error | A C# union requires a manifest | Set an explicit `Manifest` on `[AkkaSerializable]` when marking a C# 15 union declaration. |
-| AKKASG052 | Error | Nested value type has subclasses | A property writes a concrete `[AkkaSerializable]` class that is not sealed as a nested value (as its own type, or as a collection element, key, or value), and a class in this compilation derives from it. A nested value is written as the base class's own fields, so a subclass value would lose its own. Seal the class; for the property's own type you can instead make it abstract and remove its `[AkkaSerializable]` so the property becomes a [union](#unions). |
-| AKKASG053 | Error | Manifest belongs on the included type | `[AkkaSerializerIncludes<T>]` sets `Manifest`, but `T` is not generic. A non-generic type declares its manifest on its own `[AkkaSerializable]`; remove `Manifest` from the include and declare it there. See [Including Messages Outside the Protocol](#including-messages-outside-the-protocol). |
+| AKKASG052 | Error | Nested value type has subclasses | A property writes a concrete `[AkkaSerializable]` class that is not sealed as a nested value (as its own type, or as a collection element, key, or value), and a class in this compilation derives from it. A nested value is written as the base class's own fields, so a subclass value would lose its own. Seal the class; for the property's own type, a collection element, or a dictionary value you can instead make it abstract and remove its `[AkkaSerializable]` so it becomes a [union](#unions). |
+| AKKASG053 | Error | Manifest belongs on the included type | `[AkkaSerializerIncludes<T>]` sets `Manifest` on an include of a non-generic `[AkkaSerializable]` type. Such a type declares its manifest on its own `[AkkaSerializable]`; remove `Manifest` from the include and declare it there. See [Including Messages Outside the Protocol](#including-messages-outside-the-protocol). |
+| AKKASG054 | Error | Selected formatter cannot be named by the generated serializer | Make the formatter type accessible to the generated serializer or register an accessible override for the same target on the serializer. |
+| AKKASG055 | Error | Annotated member re-declares an annotated base member | A `new` or `override` member has `[AkkaField]` and so does the base member it re-declares. Keep one annotation. See [Inherited Members](#inherited-members). |
+| AKKASG056 | Warning | Inherited `[AkkaField]` members are now serialized | An `[AkkaSerializable]` type inherits `[AkkaField]` members from a base class, so its bytes now include them; earlier 1.6 betas ignored inherited members. One warning per derived type lists every inherited member by declaring type. **Temporary**: removed before the 1.6 release candidate. Suppress it like any warning (`#pragma warning disable AKKASG056`, `NoWarn`, or `.editorconfig`) once you have accounted for the wire change. See [Inherited Members](#inherited-members). |
+| AKKASG057 | Warning | Member hides an annotated base member | A `new` member without `[AkkaField]` has the name of a base member that has one, so the base member is no longer serialized and its data is dropped. Put `[AkkaField]` on the new member (same index) or rename it. See [Inherited Members](#inherited-members). |
 
 ## Limitations Today and Planned Changes
 

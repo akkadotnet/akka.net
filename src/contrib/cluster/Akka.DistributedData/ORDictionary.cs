@@ -5,6 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable warnings
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -407,7 +408,7 @@ namespace Akka.DistributedData
             if (ReferenceEquals(other, null)) return false;
             if (ReferenceEquals(this, other)) return true;
 
-            return Equals(KeySet, other.KeySet) && ValueMap.SequenceEqual(other.ValueMap);
+            return Equals(KeySet, other.KeySet) && ReplicatedDataEquality.MapEquals(ValueMap, other.ValueMap);
         }
 
         
@@ -421,7 +422,7 @@ namespace Akka.DistributedData
         {
             unchecked
             {
-                return ((KeySet.GetHashCode() * 397) ^ ValueMap.GetHashCode());
+                return (KeySet.GetHashCode() * 397) ^ ReplicatedDataEquality.MapHashCode(ValueMap);
             }
         }
 
@@ -614,7 +615,7 @@ namespace Akka.DistributedData
                 if (ReferenceEquals(this, op)) return true;
                 if (op is UpdateDeltaOperation update)
                 {
-                    return Underlying.Equals(update.Underlying) && Values.SequenceEqual(update.Values);
+                    return Underlying.Equals(update.Underlying) && ReplicatedDataEquality.MapEquals(Values, update.Values);
                 }
                 return false;
             }
@@ -623,13 +624,7 @@ namespace Akka.DistributedData
             {
                 unchecked
                 {
-                    var hash = Underlying.GetHashCode();
-                    foreach (var data in Values)
-                    {
-                        hash = (hash * 397) ^ data.Key.GetHashCode();
-                        hash = (hash * 397) ^ data.Value.GetHashCode();
-                    }
-                    return hash;
+                    return (Underlying.GetHashCode() * 397) ^ ReplicatedDataEquality.MapHashCode(Values);
                 }
             }
         }

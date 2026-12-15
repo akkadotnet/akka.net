@@ -1,3 +1,5 @@
+#nullable enable
+
 namespace Akka.Reminders.Tests.Model;
 
 /// <summary>
@@ -33,7 +35,10 @@ public sealed class ModelRegressionSpecs
     // successor (due +10 s) is delivered early and acked at +9 s; the retry of the first occurrence at
     // +9.3 s resets it, and it is delivered a second time at +10 s.
     [Fact(DisplayName = "Should_NotRedeliverAnAckedOccurrence_When_AnOlderOccurrenceIsRetried")]
-    public Task AckedOccurrenceIsNotResetByOlderRetry() => RunStrictAsync(new ModelSettings(1000, 3000, 100, 100, 10, 1000, 100, 256),
+    public Task AckedOccurrenceIsNotResetByOlderRetry() => RunStrictAsync(new ModelSettings(1000, 3000, 100, 100, 10, 1000, 100, 256)
+    {
+        AckTimeoutRedeliveryDelay = TimeSpan.FromMilliseconds(100)
+    },
         new SetRecipient(0, Recipient.Ignore),
         new ScheduleRecurring(0, 0, 0, 10000, null),
         new Tick(8900),
@@ -47,7 +52,7 @@ public sealed class ModelRegressionSpecs
     public Task OnlyTheNewestDeliveredOccurrenceStaysLive() => RunStrictAsync(new ModelSettings(5000, 2000, 1000, 1000, 3, 1, 2, 256),
         new SetRecipient(0, Recipient.Ignore),
         new ScheduleRecurring(0, 0, 0, 1000, null),
-        new Tick(3000));
+        new Tick(4000));
 
     // #8965: with the interval far below MaxSlippage and the region missing, every slot in the window is
     // written back as its own retry row. Older rows back off longer, so the fetch returns the newest first.
@@ -335,7 +340,7 @@ public sealed class ModelRegressionSpecs
         var first = Assert.Single(history.Deliveries.Take(1));
         var retry = history.Deliveries.Skip(1).FirstOrDefault();
         Assert.NotNull(retry);
-        var retryDue = first.At + settings.AckTimeout + settings.Backoff(0);
+        var retryDue = first.At + settings.AckTimeout + settings.AckTimeoutRedeliveryDelay;
         var recoveredBy = history.TroubleOver(first.Entity, retryDue);
         Assert.True(retry.At <= recoveredBy, $"the retry went out at {Journal.T(retry.At)}; recovery was owed by {Journal.T(recoveredBy)}");
     }

@@ -59,6 +59,7 @@
       <Build Solution="*|x86" Project="false" />
     </Project>
     <Project Path="src/contrib/cluster/Akka.DistributedData.LightningDB/Akka.DistributedData.LightningDB.csproj" />
+    <Project Path="src/contrib/cluster/Akka.DistributedData.TestMessages/Akka.DistributedData.TestMessages.csproj" />
     <Project Path="src/contrib/cluster/Akka.DistributedData.Tests.MultiNode/Akka.DistributedData.Tests.MultiNode.csproj">
       <Build Solution="*|x64" Project="false" />
       <Build Solution="*|x86" Project="false" />
@@ -226,6 +227,7 @@
       <Build Solution="*|x64" Project="false" />
       <Build Solution="*|x86" Project="false" />
     </Project>
+    <Project Path="src/core/Akka.Serialization.V2.FSharp.TestTypes/Akka.Serialization.V2.FSharp.TestTypes.fsproj" />
     <Project Path="src/core/Akka.Serialization.V2.Tests/Akka.Serialization.V2.Tests.csproj" />
     <Project Path="src/core/Akka.Serialization.V2.Generators/Akka.Serialization.V2.Generators.csproj" />
     <Project Path="src/core/Akka.Serialization.V2/Akka.Serialization.V2.csproj" />
@@ -283,7 +285,6 @@
   <Folder Name="/Docs/" />
   <Folder Name="/Examples/" />
   <Folder Name="/Examples/AspNetCore/">
-    <Project Path="src/examples/AspNetCore/Akka.AspNetCore/Akka.AspNetCore.csproj" />
     <Project Path="src/examples/AspNetCore/Samples.Akka.AspNetCore/Samples.Akka.AspNetCore.csproj" />
   </Folder>
   <Folder Name="/Examples/Chat/">

@@ -869,13 +869,22 @@
       "baselinedAt": "2026-11-17T13:42:20.1134681+00:00"
     },
     {
-      "hash": "eafe7ce6ad6a83fd",
+      "hash": "5fe9d61ebf105ab4",
       "ruleId": "SW003",
       "filePath": "src/core/Akka/Actor/Scheduler/HashedWheelTimerScheduler.cs",
-      "lineNumber": 755,
+      "lineNumber": 199,
+      "codeSnippet": "catch (OperationCanceledException) when (token.IsCancellationRequested)\n            {\n                // ignore\n            }",
+      "message": "Empty catch block swallows exceptions without handling",
+      "baselinedAt": "2026-12-10T19:27:54.004318+00:00"
+    },
+    {
+      "hash": "08e00ba2b5f39618",
+      "ruleId": "SW003",
+      "filePath": "src/core/Akka/Actor/Scheduler/HashedWheelTimerScheduler.cs",
+      "lineNumber": 664,
       "codeSnippet": "catch\n                                {\n                                    // suppress any errors thrown during logging\n                                }",
       "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-17T13:42:20.1134735+00:00"
+      "baselinedAt": "2026-12-10T19:27:54.0043264+00:00"
     },
     {
       "hash": "921a1cbef0450f21",

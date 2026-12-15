@@ -76,6 +76,30 @@ namespace Akka.Tests.IO
             });
         }
 
+        [Fact(DisplayName = nameof(Should_CloseConnection_When_SelfRegisteredClientStops))]
+        public async Task Should_CloseConnection_When_SelfRegisteredClientStops()
+        {
+            var server = CreateTestProbe();
+            server.Send(Sys.Tcp(), new Tcp.Bind(server.Ref, new IPEndPoint(IPAddress.Loopback, 0)));
+            var bound = await server.ExpectMsgAsync<Tcp.Bound>(TimeSpan.FromSeconds(3));
+
+            var client = CreateTestProbe();
+            client.Send(Sys.Tcp(), new Tcp.Connect(bound.LocalAddress));
+            await client.ExpectMsgAsync<Tcp.Connected>(TimeSpan.FromSeconds(3));
+            var connection = client.LastSender;
+            client.Send(connection, new Tcp.Register(client.Ref));
+
+            await server.ExpectMsgAsync<Tcp.Connected>(TimeSpan.FromSeconds(3));
+            server.Reply(new Tcp.Register(server.Ref));
+
+            // Wait for a write acknowledgment so the client is registered before it stops.
+            client.Send(connection, Tcp.Write.Create(new byte[] { 42 }, Ack.Instance));
+            await client.ExpectMsgAsync<Ack>(TimeSpan.FromSeconds(3));
+            await WatchAsync(connection);
+            Sys.Stop(client.Ref);
+            await ExpectTerminatedAsync(connection, TimeSpan.FromSeconds(3));
+        }
+
         [Fact]
         public async Task The_TCP_transport_implementation_should_properly_handle_connection_abort_from_client_side()
         {

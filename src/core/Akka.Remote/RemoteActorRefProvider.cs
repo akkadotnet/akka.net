@@ -20,6 +20,7 @@ using Akka.Remote.Artery;
 using Akka.Remote.Configuration;
 using Akka.Remote.Serialization;
 using Akka.Serialization;
+using Akka.Util;
 using Akka.Util.Internal;
 using Akka.Configuration;
 
@@ -645,7 +646,15 @@ namespace Akka.Remote
         {
             _log.Debug("[{0}] Instantiating Remote Actor [{1}]", RootPath, actor.Path);
             IActorRef remoteNode = ResolveActorRef(new RootActorPath(actor.Path.Address) / "remote");
-            remoteNode.Tell(new DaemonMsgCreate(props, deploy, actor.Path.ToSerializationFormat(), supervisor));
+
+            // The receiving node would have to resolve the actor type by name and construct it by reflection.
+            // Nothing may throw here: for a router this runs while its routees are being created. The watch below
+            // still goes out, so the supervisor finds out that the child does not exist.
+            if (AkkaFeatures.IsDynamicTypeLoadingSupported)
+                remoteNode.Tell(new DaemonMsgCreate(props, deploy, actor.Path.ToSerializationFormat(), supervisor));
+            else
+                _log.Error("{0}", AkkaFeatures.RemoteDeploymentUnsupported(actor.Path.ToString()));
+
             _remoteDeploymentWatcher.Tell(new RemoteDeploymentWatcher.WatchRemote(actor, supervisor));
         }
 

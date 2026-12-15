@@ -128,4 +128,21 @@ namespace Akka.Remote.Artery
             }
         }
     }
+
+    /// <summary>
+    /// A numbered system message with its destination incarnation as local metadata.
+    /// Only <see cref="Message"/> is serialized as the payload.
+    /// </summary>
+    internal sealed class OutboundSystemMessageEnvelope(SystemMessageEnvelope message, int incarnation) : IOutboundEnvelope
+    {
+        public object Message { get; } = message;
+        public int Incarnation { get; } = incarnation;
+        public string? SenderPath => null;
+        public Akka.Actor.ActorPath? SenderActorPath => null;
+        public string? RecipientPath => null;
+        public bool IsControl => true;
+        public long SenderId => 0;
+        public long RecipientId => 0;
+        public byte[]? RecipientPathUtf8 => null;
+    }
 }

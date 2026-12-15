@@ -91,6 +91,32 @@ namespace Akka.Cluster.Tools.Tests.Singleton
             }
         }
 
+        [Fact(DisplayName = "ClusterSingletonProxy should identify an available singleton without reporting a timeout")]
+        public async Task Should_IdentifySingletonWithoutReportingTimeout_When_SingletonIsAvailable()
+        {
+            var system = new ActorSys(config: "akka.cluster.min-nr-of-members = 1", output: Output);
+            try
+            {
+                system.Cluster.Join(system.Cluster.SelfAddress);
+                await system.AwaitSingletonIdentifiedAsync(30.Seconds());
+
+                var events = system.CreateTestProbe();
+                system.Sys.EventStream.Subscribe<ClusterSingletonProxy.IdentifySingletonResult>(events.Ref);
+
+                var settings = ClusterSingletonProxySettings.Create(system.Sys)
+                    .WithSingletonIdentificationFailureDuration(3.Seconds());
+                system.Sys.ActorOf(ClusterSingletonProxy.Props("user/singletonmanager", settings));
+
+                // the first result must be Success: the old timer published a Timeout before any Identify round trip
+                await events.ExpectMsgAsync<ClusterSingletonProxy.IdentifySingletonResult>(
+                    result => result.Result == ClusterSingletonProxy.IdentifyResult.Success, 5.Seconds());
+            }
+            finally
+            {
+                await system.Sys.Terminate();
+            }
+        }
+
         [Fact(DisplayName = "ClusterSingletonProxy should detect if its associated singleton failed to start after a period")]
         public async Task ClusterSingletonProxySingletonTimeoutTest()
         {
@@ -307,8 +333,7 @@ namespace Akka.Cluster.Tools.Tests.Singleton
             /// Waits until this node's proxy has resolved the singleton. Membership alone does not prove
             /// that: a proxy with no singleton reference buffers what it is sent, and with BufferSize 0
             /// it drops it outright, so a send before this point can be lost with no trace.
-            /// The proxy also publishes Timeout results on a timer that starts with no initial delay,
-            /// so fish for the Success rather than reading the first result off the queue.
+            /// The proxy may publish Timeout results before the singleton becomes available.
             /// </summary>
             public async Task AwaitSingletonIdentifiedAsync(TimeSpan max)
             {

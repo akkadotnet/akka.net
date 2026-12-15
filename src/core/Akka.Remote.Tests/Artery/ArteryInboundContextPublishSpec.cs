@@ -7,6 +7,8 @@
 
 #nullable enable
 
+using System.Net.Sockets;
+using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Actor.Setup;
@@ -21,33 +23,7 @@ using Xunit;
 namespace Akka.Remote.Tests.Artery
 {
     /// <summary>
-    /// P5 regression guard: <c>ArteryRemoting.Start</c> must publish <c>_localUniqueAddress</c> and
-    /// <c>_inboundContext</c> before anything else that runs once the bound port is known.
-    /// <c>HandleIncomingConnection</c> wires the inbound context into every accepted connection's
-    /// <c>InboundHandshakeStage</c>/<c>InboundQuarantineCheckStage</c>/<c>SystemMessageAckerStage</c>
-    /// the moment it is dispatched, and the underlying <c>ConnectionSourceStage</c> already asked
-    /// the TCP manager to resume accepting as part of the SAME "Bound" message turn that completes
-    /// the bind's own promise -- so a peer already dialing this (possibly pinned) port can have a
-    /// connection accepted and dispatched on a different thread concurrently with this one resuming
-    /// past the blocking bind-completion wait. Before the fix, several unrelated statements
-    /// (<c>_defaultAddress</c>/<c>_addresses</c>, <c>SubscribeControl</c>, a log line) ran between
-    /// "the port is known" and "the inbound context is published", widening that window; a
-    /// concurrent accept in it dereferences a null inbound context (design.md group 9's Linux
-    /// residue: <c>DistributedPubSubRestartSpec</c>'s "Bind commander died, stopping listener").
-    ///
-    /// <para>
-    /// The actual OS-level race is not reproducible deterministically in a unit test (that is
-    /// exactly what makes it a bug), so this spec observes the ORDERING directly via
-    /// <see cref="ArteryTransportSetup.OnBoundPortKnown"/>, a test-observability hook invoked in
-    /// <see cref="ArteryRemoting.Start"/> AFTER <c>_defaultAddress</c>/<c>_addresses</c> are
-    /// published (see that method's remarks), passed <c>_inboundContext is not null</c> read at
-    /// that point. That makes the hook's argument order-dependent rather than tautological: it
-    /// reads <see langword="true"/> only because <c>_localUniqueAddress</c>/<c>_inboundContext</c>
-    /// were assigned earlier in the method, and would read <see langword="false"/> here if those
-    /// two assignments were ever moved back down after <c>_defaultAddress</c>/<c>_addresses</c> --
-    /// exactly the same technique <c>ArteryInboundLanesSpec</c>/<c>ArteryInboundLanesQuarantineSpec</c>
-    /// use for the lane-count hook.
-    /// </para>
+    /// Verifies that Artery initializes the inbound context before handling accepted connections.
     /// </summary>
     public class ArteryInboundContextPublishSpec : AkkaSpec
     {
@@ -62,7 +38,7 @@ namespace Akka.Remote.Tests.Artery
             akka.remote.artery.canonical.port = 0
             """);
 
-        [Fact(DisplayName = "P5: the inbound context must already be published by the time Start() learns the bound port, before any other startup work runs")]
+        [Fact(DisplayName = "Artery should publish the inbound context before reporting the bound address")]
         public async Task InboundContext_should_be_published_before_bound_port_is_reported()
         {
             bool? publishedAlready = null;
@@ -72,15 +48,47 @@ namespace Akka.Remote.Tests.Artery
             var system = ActorSystem.Create("ArteryInboundContextPublishSpecSystem", setup);
             try
             {
-                publishedAlready.Should().NotBeNull("ArteryTransportSetup.OnBoundPortKnown must fire once during Start()");
-                publishedAlready!.Value.Should().BeTrue(
-                    "_localUniqueAddress/_inboundContext must already be assigned by the time the bound port is " +
-                    "known -- an accepted connection's HandleIncomingConnection dereferences them the moment it " +
-                    "is dispatched, and the listener can already be accepting connections by this point");
+                publishedAlready.Should().BeTrue();
             }
             finally
             {
                 await system.Terminate().AwaitWithTimeout(10.Seconds());
+            }
+        }
+
+        [Fact(DisplayName = "Artery should still accept associations when a TCP connection arrives before the inbound context is ready")]
+        public async Task Artery_should_keep_listening_when_a_connection_arrives_during_startup()
+        {
+            using var client = new TcpClient();
+            var config = ConfigurationFactory.ParseString("akka.remote.artery.advanced.inbound-lanes = 2")
+                .WithFallback(ArteryConfig());
+            var setup = BootstrapSetup.Create().WithConfig(config)
+                .And(new ArteryTransportSetup(beforeInboundContextInitialized: async (endpoint, firstConnectionReached) =>
+                {
+                    using var timeout = new CancellationTokenSource(10.Seconds());
+                    await client.ConnectAsync(endpoint, timeout.Token).ConfigureAwait(false);
+                    await firstConnectionReached.WaitAsync(timeout.Token).ConfigureAwait(false);
+                }));
+
+            var peer = ActorSystem.Create("ArteryStartupPeer", ArteryConfig());
+            try
+            {
+                var system = ActorSystem.Create("ArteryStartupListener", setup);
+                try
+                {
+                    var probe = CreateTestProbe(system);
+                    var address = RARP.For(system).Provider.DefaultAddress;
+                    peer.ActorSelection(probe.Ref.Path.ToStringWithAddress(address)).Tell("after startup");
+                    await probe.ExpectMsgAsync("after startup", 10.Seconds());
+                }
+                finally
+                {
+                    await system.Terminate().WaitAsync(10.Seconds());
+                }
+            }
+            finally
+            {
+                await peer.Terminate().WaitAsync(10.Seconds());
             }
         }
     }

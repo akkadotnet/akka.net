@@ -17,6 +17,7 @@ using Akka.Coordination;
 using Akka.Dispatch;
 using Akka.Event;
 using Akka.Remote;
+using Akka.Serialization.V2;
 using Akka.Util.Internal;
 using static Akka.Cluster.ClusterEvent;
 
@@ -35,6 +36,7 @@ namespace Akka.Cluster.Tools.Singleton
     /// are expected replies.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "A", AllowEmpty = true)]
     internal sealed class HandOverToMe : IClusterSingletonMessage, IDeadLetterSuppression
     {
         public static HandOverToMe Instance { get; } = new();
@@ -50,6 +52,7 @@ namespace Akka.Cluster.Tools.Singleton
     /// started.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "B", AllowEmpty = true)]
     internal sealed class HandOverInProgress : IClusterSingletonMessage
     {
         public static HandOverInProgress Instance { get; } = new();
@@ -65,6 +68,7 @@ namespace Akka.Cluster.Tools.Singleton
     /// completed.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "C", AllowEmpty = true)]
     internal sealed class HandOverDone : IClusterSingletonMessage
     {
         public static HandOverDone Instance { get; } = new();
@@ -82,6 +86,7 @@ namespace Akka.Cluster.Tools.Singleton
     /// oldest.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "D", AllowEmpty = true)]
     internal sealed class TakeOverFromMe : IClusterSingletonMessage, IDeadLetterSuppression
     {
         public static TakeOverFromMe Instance { get; } = new();

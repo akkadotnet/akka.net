@@ -13,7 +13,9 @@ namespace Akka.Serialization.V2.Tests;
 
 public sealed class OmittedPropertyDiagnosticsSpec
 {
-    [Theory(DisplayName = "Should warn on each unmarked stored property before serializer registration")]
+    [Theory(DisplayName = "Should warn on each unmarked stored property or field before serializer registration")]
+    [InlineData("public string Author;")]
+    [InlineData("public readonly string Author = string.Empty;")]
     [InlineData("public string Author { get; init; } = string.Empty;")]
     [InlineData("public string Author { get; set; } = string.Empty;")]
     [InlineData("public string Author { get; } = string.Empty;")]
@@ -45,7 +47,7 @@ public sealed class OmittedPropertyDiagnosticsSpec
         result.GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG046");
     }
 
-    [Fact(DisplayName = "Should not warn on computed or static properties or fields")]
+    [Fact(DisplayName = "Should not warn on computed properties, static members, private fields or annotated fields")]
     public void Should_NotWarn_When_MembersAreNotStoredInstanceProperties()
     {
         var result = GeneratorTestHarness.Run("""
@@ -56,7 +58,9 @@ public sealed class OmittedPropertyDiagnosticsSpec
                 public int Length => Content.Length;
                 public int OtherLength { get { return Content.Length; } }
                 public static string Category { get; set; } = "message";
-                public string Field = "unserialized";
+                public static string StaticField = "static";
+                private string _privateField = "private";
+                [AkkaField(1)] public string Annotated = "annotated";
                 private string PrivateState { get; set; } = "private";
             }
             """);

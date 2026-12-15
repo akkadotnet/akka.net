@@ -6,7 +6,6 @@
 //-----------------------------------------------------------------------
 
 using System;
-using System.Runtime.Serialization;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Configuration;
@@ -55,7 +54,7 @@ akka.remote.dot-netty.tcp.port = {port}";
 
             var fail = await selector.Ask<Status.Failure>("doesn't matter");
             fail.Cause.Should().NotBeNull();
-            fail.Cause.Should().BeOfType<TestException>();
+            fail.Cause.Should().BeOfType<RemoteException>().Which.OriginalTypeName.Should().Contain(nameof(TestException));
             fail.Cause.Message.Should().Be("BOOM");
         }
         
@@ -69,7 +68,7 @@ akka.remote.dot-netty.tcp.port = {port}";
             (await Awaiting(async () =>
             {
                 await selector.Ask<string>("doesn't matter");
-            }).Should().ThrowAsync<TestException>()).And.Message.Should().Be("BOOM");
+            }).Should().ThrowAsync<RemoteException>()).And.Message.Should().Be("BOOM");
         }
         
         [Fact(DisplayName = "Ask operation using deployment to a remote actor that expects Status.Failure should return Status.Failure")]
@@ -83,7 +82,7 @@ akka.remote.dot-netty.tcp.port = {port}";
 
             var fail = await remote.Ask<Status.Failure>("doesn't matter");
             fail.Cause.Should().NotBeNull();
-            fail.Cause.Should().BeOfType<TestException>();
+            fail.Cause.Should().BeOfType<RemoteException>().Which.OriginalTypeName.Should().Contain(nameof(TestException));
             fail.Cause.Message.Should().Be("BOOM");
         }
         
@@ -99,7 +98,7 @@ akka.remote.dot-netty.tcp.port = {port}";
             (await Awaiting(async () =>
             {
                 await remote.Ask<string>("doesn't matter");
-            }).Should().ThrowAsync<TestException>()).And.Message.Should().Be("BOOM");
+            }).Should().ThrowAsync<RemoteException>()).And.Message.Should().Be("BOOM");
         }
         
         private class FailActor: ReceiveActor
@@ -128,12 +127,6 @@ akka.remote.dot-netty.tcp.port = {port}";
             public TestException()
             {
             }
-
-#pragma warning disable SYSLIB0051 // Exception serialization needs to be enabled for this test
-            protected TestException(SerializationInfo info, StreamingContext context) : base(info, context)
-            {
-            }
-#pragma warning restore SYSLIB0051
 
             public TestException(string message) : base(message)
             {

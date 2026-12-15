@@ -72,7 +72,8 @@ namespace Akka.MultiNode.TestAdapter
                 yield break;
             
             test.Load();
-            yield return test.InitializationException == null 
+            // A spec that is skipped on purpose stays skipped, even when its roles cannot be worked out
+            yield return test.InitializationException == null || !string.IsNullOrEmpty(test.SkipReason)
                 ? (IXunitTestCase) test 
                 : new ExecutionErrorTestCase(
                     DiagnosticMessageSink,

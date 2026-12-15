@@ -6,6 +6,7 @@
 //-----------------------------------------------------------------------
 
 using Akka.Actor;
+using Akka.Cluster;
 using Akka.DistributedData.Internal;
 using System;
 using System.Collections.Immutable;
@@ -15,8 +16,8 @@ namespace Akka.DistributedData
 {
     internal class ReadAggregator : ReadWriteAggregator
     {
-        internal static Props Props(IKey key, IReadConsistency consistency, object req, IImmutableList<Address> nodes, IImmutableSet<Address> unreachable, bool shuffle, DataEnvelope localValue, IActorRef replyTo) =>
-            Actor.Props.Create(() => new ReadAggregator(key, consistency, req, nodes, unreachable, shuffle, localValue, replyTo)).WithDeploy(Deploy.Local);
+        internal static Props Props(IKey key, IReadConsistency consistency, object req, IImmutableList<Address> nodes, IImmutableSet<Address> unreachable, bool shuffle, DataEnvelope localValue, IActorRef replyTo, UniqueAddress selfUniqueAddress) =>
+            Actor.Props.Create(() => new ReadAggregator(key, consistency, req, nodes, unreachable, shuffle, localValue, replyTo, selfUniqueAddress)).WithDeploy(Deploy.Local);
 
         private readonly IKey _key;
         private readonly IReadConsistency _consistency;
@@ -26,7 +27,7 @@ namespace Akka.DistributedData
 
         private DataEnvelope _result;
 
-        public ReadAggregator(IKey key, IReadConsistency consistency, object req, IImmutableList<Address> nodes, IImmutableSet<Address> unreachable, bool shuffle, DataEnvelope localValue, IActorRef replyTo)
+        public ReadAggregator(IKey key, IReadConsistency consistency, object req, IImmutableList<Address> nodes, IImmutableSet<Address> unreachable, bool shuffle, DataEnvelope localValue, IActorRef replyTo, UniqueAddress selfUniqueAddress)
             : base(nodes, unreachable, consistency.Timeout, shuffle)
         {
             _key = key;
@@ -34,7 +35,7 @@ namespace Akka.DistributedData
             _req = req;
             _replyTo = replyTo;
             _result = localValue;
-            _read = new Read(key.Id);
+            _read = new Read(key.Id, selfUniqueAddress);
             DoneWhenRemainingSize = GetDoneWhenRemainingSize();
         }
         protected override int DoneWhenRemainingSize { get; }

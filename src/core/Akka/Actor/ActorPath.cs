@@ -155,6 +155,10 @@ public abstract class ActorPath : IEquatable<ActorPath>, IComparable<ActorPath>,
 
     private readonly int _depth;
 
+    // UTF-8 byte count of the path elements plus the '#uid' fragment, computed on first use. Zero means not computed
+    // yet; a computed value is never zero. A racing recompute stores the same value, so no synchronization is needed.
+    private int _elementsWithUidUtf8Length;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="ActorPath" /> class as root.
     /// </summary>
@@ -665,6 +669,43 @@ public abstract class ActorPath : IEquatable<ActorPath>, IComparable<ActorPath>,
             name.CopyTo(buffer.Slice(offset + 1, name.Length));
             p = p.Parent;
         }
+    }
+
+    /// <summary>
+    /// INTERNAL API. The number of UTF-8 bytes in the path elements (<c>/user/a/b</c>, or <c>/</c> for a root),
+    /// followed by <c>#uid</c> when the uid is defined. This is the part of the serialized form that follows the
+    /// address. The result is cached because paths are immutable.
+    /// </summary>
+    internal int ElementsWithUidUtf8Length
+    {
+        get
+        {
+            var length = _elementsWithUidUtf8Length;
+            if (length == 0)
+                _elementsWithUidUtf8Length = length = ComputeElementsWithUidUtf8Length();
+            return length;
+        }
+    }
+
+    private int ComputeElementsWithUidUtf8Length()
+    {
+        if (_depth == 0)
+            return 1;
+
+        var total = 0;
+        var p = this;
+        while (p!._depth > 0)
+        {
+            // '/' + element name
+            total += global::System.Text.Encoding.UTF8.GetByteCount(p.Name) + 1;
+            p = p.Parent;
+        }
+
+        // '#' + ASCII digits of the uid
+        if (Uid != ActorCell.UndefinedUid)
+            total += SpanHacks.Int64SizeInCharacters(Uid) + 1;
+
+        return total;
     }
 
     /// <summary>

@@ -623,6 +623,11 @@ namespace Akka.Persistence
 
             void Inv(object o) => handler((TEvent)o);
             var enumerable = events as TEvent[] ?? events.ToArray();
+            if (enumerable.Length == 0)
+            {
+                return;
+            }
+
             foreach (var @event in enumerable)
             {
                 _pendingInvocations.AddLast(new AsyncHandlerInvocation(@event, Inv));
@@ -699,6 +704,11 @@ namespace Akka.Persistence
             Func<object, Task> Inv(Func<TEvent, Task> h) => o => h((TEvent)o);
             var asyncInv = Inv(handler);
             var enumerable = events as TEvent[] ?? events.ToArray();
+            if (enumerable.Length == 0)
+            {
+                return;
+            }
+
             foreach (var @event in enumerable)
             {
                 _pendingInvocations.AddLast(new AsyncAsyncHandlerInvocation(@event, asyncInv));

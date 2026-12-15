@@ -24,4 +24,9 @@
     <Protobuf Access="internal" Include="../../../protobuf/ReplicatorMessages.proto" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="../../../core/Akka.Serialization.V2/Akka.Serialization.V2.csproj" />
+    <ProjectReference Include="../../../core/Akka.Serialization.V2.Generators/Akka.Serialization.V2.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+
 </Project>

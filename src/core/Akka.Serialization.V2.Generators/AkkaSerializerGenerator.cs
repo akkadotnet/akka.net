@@ -189,6 +189,7 @@ public sealed partial class AkkaSerializerGenerator : IIncrementalGenerator
         var ignoredFieldDeclarations = context.SyntaxProvider
             .CreateSyntaxProvider(
                 static (node, _) => node is PropertyDeclarationSyntax { AttributeLists.Count: > 0 }
+                    or VariableDeclaratorSyntax { Parent.Parent: FieldDeclarationSyntax { AttributeLists.Count: > 0 } }
                     or IndexerDeclarationSyntax { AttributeLists.Count: > 0 }
                     or ParameterSyntax { AttributeLists.Count: > 0, Parent.Parent: RecordDeclarationSyntax },
                 static (ctx, cancellationToken) => ExtractIgnoredFieldDeclaration(ctx, cancellationToken))
@@ -198,8 +199,13 @@ public sealed partial class AkkaSerializerGenerator : IIncrementalGenerator
 
         context.RegisterSourceOutput(ignoredFieldDeclarations.Combine(context.CompilationProvider), static (ctx, pair) =>
         {
+            var knownTypes = GetKnownTypes(pair.Right);
             foreach (var declaration in pair.Left.GroupBy(d => d.Key).Select(group => group.First()))
             {
+                // A concrete base whose annotations exist to be inherited by an [AkkaSerializable]
+                // subclass in this compilation is not "ignored".
+                if (HasSerializableDerivedType(pair.Right, declaration.Key, knownTypes))
+                    continue;
                 var diagnostic = new DiagnosticSpec(DiagnosticKey.IgnoredFieldAnnotations,
                     new LocationKey(declaration.Key, string.Empty), ToDisplayName(declaration.Key.DisplayName));
                 ctx.ReportDiagnostic(DiagnosticRegistry.ToDiagnostic(diagnostic, declaration.Locations, pair.Right));

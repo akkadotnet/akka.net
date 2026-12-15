@@ -63,6 +63,15 @@ public abstract class MultiNodeConfig
         StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
+    /// Set <c>AKKA_MNTR_SERIALIZATION_V2=on</c> (case-insensitive) to enable Serialization V2
+    /// as a fallback that specs can override.
+    /// </summary>
+    private static readonly bool UseSerializationV2 = string.Equals(
+        Environment.GetEnvironmentVariable("AKKA_MNTR_SERIALIZATION_V2"),
+        "on",
+        StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Register a common base config for all test participants, if so desired.
     /// </summary>
     public Config CommonConfig
@@ -197,6 +206,8 @@ public abstract class MultiNodeConfig
             builder.Add(transportConfig);
             builder.Add(MultiNodeSpec.NodeConfig);
             builder.Add(arteryConfig);
+            if (UseSerializationV2)
+                builder.Add(ConfigurationFactory.ParseString("akka.actor.serialization-v2 = on"));
             builder.Add(MultiNodeSpec.BaseConfig);
 
             return builder.ToImmutable().Aggregate((a, b) => a.WithFallback(b));

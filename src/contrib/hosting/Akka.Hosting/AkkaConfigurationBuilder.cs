@@ -104,6 +104,7 @@ namespace Akka.Hosting
 
         private readonly List<ActorStarter> _actorStarters = new();
         private readonly List<StartupTask> _startupTasks = new();
+        private HashSet<string>? _remotingConfigurationMethods;
         private bool _complete;
 
         public AkkaConfigurationBuilder(IServiceCollection serviceCollection, string actorSystemName)
@@ -123,7 +124,9 @@ namespace Akka.Hosting
                     Configuration = Configuration.HasValue
                         ? Configuration.FlatSelect<Config>(c => bootstrapSetup.Config.Value.WithFallback(c))
                         : bootstrapSetup.Config;
-                ActorRefProvider = bootstrapSetup.ActorRefProvider;
+                // a BootstrapSetup that carries only config must not clear a provider chosen earlier
+                if (bootstrapSetup.ActorRefProvider.HasValue)
+                    ActorRefProvider = bootstrapSetup.ActorRefProvider;
                 return this;
             }
 
@@ -146,6 +149,12 @@ namespace Akka.Hosting
             return this;
         }
 
+        internal void RegisterRemotingConfiguration(string methodName)
+        {
+            if (_complete) return;
+            (_remotingConfigurationMethods ??= new(StringComparer.Ordinal)).Add(methodName);
+        }
+
         internal AkkaConfigurationBuilder AddHoconConfiguration(HoconConfigurator configurator, Config newHocon)
         {
             if (newHocon == null)
@@ -164,7 +173,7 @@ namespace Akka.Hosting
             {
                 HoconAddMode.Append => AddHoconConfiguration((config, add) => config.WithFallback(add), newHocon),
                 HoconAddMode.Prepend => AddHoconConfiguration((config, add) => add.WithFallback(config), newHocon),
-                HoconAddMode.Replace => AddHoconConfiguration((config, add) => add.WithFallback(config), newHocon),
+                HoconAddMode.Replace => AddHoconConfiguration((_, add) => add, newHocon),
                 _ => throw new ArgumentOutOfRangeException(nameof(addMode), addMode, null)
             };
         }
@@ -429,6 +438,9 @@ namespace Akka.Hosting
             return sp =>
             {
                 var config = sp.GetRequiredService<AkkaConfigurationBuilder>();
+                if (config._remotingConfigurationMethods is { Count: > 1 } methods)
+                    throw new InvalidOperationException(
+                        $"An actor system supports one remoting transport. Keep only one of {string.Join(" and ", methods.Order(StringComparer.Ordinal))}.");
 
                 /*
                  * Build setups
