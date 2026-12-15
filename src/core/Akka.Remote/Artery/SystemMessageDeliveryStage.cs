@@ -79,7 +79,8 @@ namespace Akka.Remote.Artery
         /// </summary>
         public bool ClearQuarantined(AssociationState association)
         {
-            if (association.UniqueRemoteAddress is not { } peer || !association.IsQuarantined(peer.Uid) ||
+            if (association.UniqueRemoteAddress is not { } peer ||
+                !(association.IsQuarantined(peer.Uid) || association.IsClosed(peer.Uid)) ||
                 association.Incarnation <= _clearedQuarantineIncarnation)
                 return false;
 
@@ -362,7 +363,8 @@ namespace Akka.Remote.Artery
 
                     case ISystemMessage systemMessage:
                         var association = _stage.Context.AssociationState;
-                        if (association.UniqueRemoteAddress is not { } peer || !association.IsQuarantined(peer.Uid))
+                        if (association.UniqueRemoteAddress is not { } peer ||
+                            !(association.IsQuarantined(peer.Uid) || association.IsClosed(peer.Uid)))
                             EnqueueSystemMessage(systemMessage, elem);
                         break;
 

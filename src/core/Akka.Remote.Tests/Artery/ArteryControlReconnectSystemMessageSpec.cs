@@ -9,11 +9,13 @@
 
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Actor.Setup;
 using Akka.Configuration;
+using Akka.Dispatch.SysMsg;
 using Akka.Remote.Artery;
 using Akka.TestKit;
 using Akka.TestKit.Extensions;
@@ -66,10 +68,13 @@ namespace Akka.Remote.Tests.Artery
             public Address Address => RARP.For(System).Provider.DefaultAddress;
             public Association AssociationTo(Node other) => ((ArteryRemoting)RARP.For(System).Provider.Transport).Registry.AssociationFor(other.Address);
 
-            public static Node Create(string name, int port = 0)
+            public static Node Create(string name, int port = 0, bool flushOnShutdown = true)
             {
                 var node = new Node();
-                var setup = ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(ArteryConfig(port)))
+                var config = ArteryConfig(port);
+                if (!flushOnShutdown)
+                    config = ConfigurationFactory.ParseString("akka.remote.artery.advanced.flush-wait-on-shutdown = 0s").WithFallback(config);
+                var setup = ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(config))
                     .WithSetup(new ArteryTransportSetup(
                         dropOutboundControlMessage: node.OnControl,
                         onOutboundControlStarted: (_, abort) =>
@@ -133,6 +138,71 @@ namespace Akka.Remote.Tests.Artery
 
         private async Task AwaitDrainedAsync(Node sender, Node receiver) =>
             await AwaitAssertAsync(() => sender.AssociationTo(receiver).SystemMessageDeliveryState.Buffer.Count.Should().Be(0), 10.Seconds());
+
+        [Fact(DisplayName = "Closing a departed association retires pending reconnects and allows a replacement on the same port")]
+        public async Task Should_Stop_Reconnecting_When_Association_Is_Closed()
+        {
+            var cancellation = TestContext.Current.CancellationToken;
+            var a = Node.Create("QuarantineReconnectA");
+            var b = Node.Create("QuarantineReconnectB", flushOnShutdown: false);
+            Node? replacement = null;
+            try
+            {
+                b.DropAcks = true;
+                var (_, probe) = await WatchAsync(a, b, "old");
+                var old = await a.System.ActorSelection($"{b.Address}/user/old").ResolveOne(5.Seconds(), cancellation);
+                var association = a.AssociationTo(b);
+                var uid = association.CurrentState.UniqueRemoteAddress!.Value.Uid;
+                await AwaitAssertAsync(() => association.SystemMessageDeliveryState.Buffer.Count.Should().BeGreaterThan(0),
+                    5.Seconds(), cancellationToken: cancellation);
+                var port = b.Address.Port!.Value;
+                await b.System.Terminate().WaitAsync(10.Seconds(), cancellation);
+                var attempts = a.Connections;
+                await AwaitAssertAsync(() => a.Connections.Should().BeGreaterThan(attempts),
+                    5.Seconds(), cancellationToken: cancellation);
+
+                // Leave work in both channel queues while the previous peer is gone.
+                old.Tell("old ordinary traffic", probe.Ref);
+                association.TryEnqueueControl(new OutboundEnvelope(new Terminate(), null, old.Path.ToString())).Should().BeTrue();
+                var retiredStreams = new List<Task>();
+                association.CollectOutboundStreamCompletions(retiredStreams);
+                association.Close(uid).Should().BeTrue();
+                association.IsClosed(uid).Should().BeTrue();
+                association.IsQuarantined(uid).Should().BeFalse();
+
+                await AwaitAssertAsync(() =>
+                {
+                    retiredStreams.Should().OnlyContain(stream => stream.IsCompleted);
+                    association.IsControlOutboundMaterialized.Should().BeFalse();
+                    association.IsOutboundMaterialized.Should().BeFalse();
+                    association.SystemMessageDeliveryState.Buffer.Count.Should().Be(0);
+                    association.ControlQueueCount.Should().Be(0);
+                    association.HasQueuedOutbound.Should().BeFalse();
+                }, 5.Seconds(), cancellationToken: cancellation);
+                attempts = a.Connections;
+                a.System.ActorSelection($"{b.Address}/system/remote-watcher").Tell(RemoteWatcher.Heartbeat.Instance);
+                var backoff = a.System.Settings.Config.GetTimeSpan("akka.remote.artery.advanced.outbound-restart-backoff");
+                var reconnected = await AwaitConditionNoThrowAsync(() => a.Connections != attempts,
+                    3 * backoff, cancellationToken: cancellation);
+                reconnected.Should().BeFalse("a remote-watch heartbeat must not reopen the closed association");
+                a.Connections.Should().Be(attempts);
+                association.IsOutboundMaterialized.Should().BeFalse();
+
+                replacement = Node.Create("QuarantineReconnectB", port);
+                await ExpectRealTerminatedAsync(a, replacement, "new");
+                var replacementAddress = association.CurrentState.UniqueRemoteAddress!.Value;
+                replacementAddress.Uid.Should().NotBe(uid);
+                association.Close(uid).Should().BeFalse("repeating a close must leave the replacement alone");
+                association.CompleteOutboundHandshake(new UniqueAddress(b.Address, uid))
+                    .Updated.UniqueRemoteAddress.Should().Be(replacementAddress, "a late handshake from the old UID must not revive it");
+            }
+            finally
+            {
+                await a.System.Terminate().AwaitWithTimeout(10.Seconds());
+                if (replacement is not null) await replacement.System.Terminate().AwaitWithTimeout(10.Seconds());
+                await b.System.Terminate().AwaitWithTimeout(10.Seconds());
+            }
+        }
 
         [Theory(DisplayName = "Should_DeliverTerminated_When_ControlConnectionIsDropped")]
         [InlineData(1)]

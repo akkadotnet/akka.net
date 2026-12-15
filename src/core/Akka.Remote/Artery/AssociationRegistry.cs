@@ -267,6 +267,7 @@ namespace Akka.Remote.Artery
         /// </para>
         /// </summary>
         private volatile IKillSwitch? _outboundKillSwitch;
+        private volatile IKillSwitch? _controlKillSwitch;
 
         /// <summary>
         /// The <see cref="UniqueKillSwitch"/> of the CURRENT materialization of this association's
@@ -664,6 +665,8 @@ namespace Akka.Remote.Artery
         /// </summary>
         public void SetOutboundKillSwitch(IKillSwitch killSwitch) => _outboundKillSwitch = killSwitch;
 
+        internal void SetControlKillSwitch(IKillSwitch killSwitch) => _controlKillSwitch = killSwitch;
+
         /// <summary>
         /// Publishes the write-side completion task of <paramref name="streamId"/>'s current
         /// materialization so <see cref="ArteryRemoting.Shutdown"/> can wait on it while flushing
@@ -769,6 +772,13 @@ namespace Akka.Remote.Artery
             return attempt;
         }
 
+        internal int OutboundRestartFaultCount(ArteryStreamId streamId) => streamId switch
+        {
+            ArteryStreamId.Control => Volatile.Read(ref _controlRestartFaults),
+            ArteryStreamId.Large => Volatile.Read(ref _largeRestartFaults),
+            _ => Volatile.Read(ref _outboundRestartFaults)
+        };
+
         /// <summary>
         /// How long <paramref name="streamId"/>'s current outage has been going, measured from the
         /// timestamp <see cref="RegisterOutboundRestartFault"/> captured on its first fault.
@@ -817,17 +827,14 @@ namespace Akka.Remote.Artery
         /// reconnect normally.
         /// </summary>
         public bool ShouldRestartOutbound() =>
-            !_outboundShutDown && !(CurrentState.UniqueRemoteAddress is { } peer && IsQuarantined(peer.Uid));
+            !_outboundShutDown && !(CurrentState.UniqueRemoteAddress is { } peer && (IsQuarantined(peer.Uid) || IsClosed(peer.Uid)));
 
         /// <summary>
         /// Whether the CONTROL outbound stream is permitted to (re-)materialize. Unlike
-        /// <see cref="ShouldRestartOutbound"/>, quarantine status is irrelevant here -- the
-        /// control stream restarts regardless of quarantine (design.md: "quarantined associations
-        /// still restart their CONTROL stream -- piercing requires a live control channel"). The
-        /// only thing that permanently stops it is this stream's own shutdown. A failed stream
-        /// with no pending work may remain dormant until the next producer checks its gate.
+        /// <see cref="ShouldRestartOutbound"/>, real quarantine allows control to restart so
+        /// it can send the notice. A closed UID stops automatic restarts.
         /// </summary>
-        public bool ShouldRestartControl() => !_controlShutDown;
+        public bool ShouldRestartControl() => !_controlShutDown && !CurrentState.IsCurrentPeerClosed;
 
         /// <summary>
         /// Whether the LARGE-MESSAGE outbound stream should be (re-)materialized right now (task
@@ -836,7 +843,7 @@ namespace Akka.Remote.Artery
         /// exactly the same way.
         /// </summary>
         public bool ShouldRestartLargeOutbound() =>
-            !_largeShutDown && !(CurrentState.UniqueRemoteAddress is { } peer && IsQuarantined(peer.Uid));
+            !_largeShutDown && !(CurrentState.UniqueRemoteAddress is { } peer && (IsQuarantined(peer.Uid) || IsClosed(peer.Uid)));
 
         /// <summary>
         /// Discards obsolete best-effort control traffic before a failed control stream is
@@ -921,7 +928,8 @@ namespace Akka.Remote.Artery
         {
             lock (_laneCarryOver)
             {
-                if (lane == ControlCarrySlot ? _controlShutDown : lane == LargeCarrySlot ? _largeShutDown : _outboundShutDown)
+                if (CurrentState.IsCurrentPeerClosed ||
+                    (lane == ControlCarrySlot ? _controlShutDown : lane == LargeCarrySlot ? _largeShutDown : _outboundShutDown))
                     return false;
 
                 if (generation != _carryGeneration[lane])
@@ -1047,6 +1055,9 @@ namespace Akka.Remote.Artery
         /// </summary>
         public bool ShouldSendControl(IOutboundEnvelope element)
         {
+            if (CurrentState.IsCurrentPeerClosed && element.Message is not HandshakeReq)
+                return false;
+
             // A handshake can already hold a reliable envelope when quarantine is published.
             // The delivery owner cannot retract that element; reject it at the final wire gate.
             if (element.Message is SystemMessageEnvelope)
@@ -1330,6 +1341,9 @@ namespace Akka.Remote.Artery
             while (true)
             {
                 var current = _state;
+                if (current.IsClosed(peer.Uid))
+                    return (current, current);
+
                 var updated = transition(current, peer);
 
                 if (ReferenceEquals(updated, current))
@@ -1368,12 +1382,12 @@ namespace Akka.Remote.Artery
         /// CAS loop applying <see cref="AssociationState.Quarantine"/>. Returns <c>false</c> when
         /// <paramref name="uid"/> is stale or repeating the request should have no side effects.
         /// </summary>
-        public bool Quarantine(long uid, bool harmless = false)
+        public bool Quarantine(long uid)
         {
             while (true)
             {
                 var current = _state;
-                var (updated, acted) = current.Quarantine(uid, harmless);
+                var (updated, acted) = current.Quarantine(uid);
 
                 if (!acted)
                     return false;
@@ -1384,6 +1398,42 @@ namespace Akka.Remote.Artery
                 // Reference comparison -- see the matching note in Transition.
                 if (ReferenceEquals(Interlocked.CompareExchange(ref _state, updated, current), current))
                     return true;
+            }
+        }
+
+        internal bool IsClosed(long uid) => _state.IsClosed(uid);
+
+        internal bool Close(long uid, Action<IOutboundEnvelope>? onDropped = null)
+        {
+            while (true)
+            {
+                var current = _state;
+                if (current.IsClosed(uid))
+                    return false;
+
+                var closesCurrent = current.UniqueRemoteAddress is { } peer && peer.Uid == uid;
+                var updated = current with
+                {
+                    ClosedUids = current.ClosedUids.Add(uid),
+                    OutboundHandshakeCompleted = !closesCurrent && current.OutboundHandshakeCompleted
+                };
+                if (!ReferenceEquals(Interlocked.CompareExchange(ref _state, updated, current), current))
+                    continue;
+
+                if (closesCurrent)
+                {
+                    TripOutboundKillSwitch();
+                    TripLargeOutboundKillSwitch();
+                    _controlKillSwitch?.Shutdown();
+
+                    // The delivery stage or stopped-stream control cleanup clears the reliable
+                    // buffer; it is owned by the stream and must not be mutated from here.
+                    onDropped ??= static _ => { };
+                    DrainOutboundToDropped(onDropped);
+                    DrainLargeToDropped(onDropped);
+                    DrainControlToDropped(onDropped);
+                }
+                return true;
             }
         }
 
@@ -1527,6 +1577,8 @@ namespace Akka.Remote.Artery
             (AssociationState Previous, AssociationState Updated) transition)
         {
             var (previous, updated) = transition;
+            if (updated.IsClosed(peer.Uid))
+                return updated;
 
             if (!ReferenceEquals(previous, updated) &&
                 previous.UniqueRemoteAddress is { } previousPeer &&

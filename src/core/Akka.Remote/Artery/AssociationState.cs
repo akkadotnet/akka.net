@@ -95,7 +95,11 @@ namespace Akka.Remote.Artery
         /// </summary>
         public ImmutableHashSet<long> QuarantinedUids { get; init; }
 
-        public ImmutableHashSet<long> HarmlessQuarantinedUids { get; private init; } = ImmutableHashSet<long>.Empty;
+        internal ImmutableHashSet<long> ClosedUids { get; init; } = ImmutableHashSet<long>.Empty;
+
+        internal bool IsClosed(long uid) => !ClosedUids.IsEmpty && ClosedUids.Contains(uid);
+
+        internal bool IsCurrentPeerClosed => UniqueRemoteAddress is { } peer && IsClosed(peer.Uid);
 
         /// <summary>
         /// Whether <paramref name="uid"/> has been quarantined.
@@ -158,24 +162,22 @@ namespace Akka.Remote.Artery
         /// if <paramref name="uid"/> equals the current <see cref="UniqueRemoteAddress"/>'s uid —
         /// a stale-uid request (from a superseded incarnation) is ignored. The caller
         /// (<see cref="Association.Quarantine"/>) uses <c>Acted</c> to decide whether to log or
-        /// notify. Repeat requests retain the first quarantine's kind and only a repeat of a
-        /// failure quarantine may notify again.
+        /// notify. A repeat request may notify again unless the UID has since closed.
         /// </summary>
-        public (AssociationState NewState, bool Acted) Quarantine(long uid, bool harmless = false)
+        public (AssociationState NewState, bool Acted) Quarantine(long uid)
         {
-            if (UniqueRemoteAddress is not { } current || current.Uid != uid)
+            if (UniqueRemoteAddress is not { } current || current.Uid != uid || IsClosed(uid))
                 return (this, false);
 
             if (QuarantinedUids.Contains(uid))
-                return (this, !harmless && !HarmlessQuarantinedUids.Contains(uid));
+                return (this, true);
 
             // OutboundHandshakeCompleted is cleared with the incarnation it describes: this uid is
             // cut off, so no later stream may trust "the peer knows us" on its behalf.
             return (this with
             {
                 OutboundHandshakeCompleted = false,
-                QuarantinedUids = QuarantinedUids.Add(uid),
-                HarmlessQuarantinedUids = harmless ? HarmlessQuarantinedUids.Add(uid) : HarmlessQuarantinedUids
+                QuarantinedUids = QuarantinedUids.Add(uid)
             }, true);
         }
     }

@@ -5,13 +5,17 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Akka.Actor;
 using Akka.Dispatch;
 using Akka.Event;
 using Akka.Remote;
+using Akka.Remote.Artery;
 
 namespace Akka.Cluster
 {
@@ -24,7 +28,7 @@ namespace Akka.Cluster
     /// over responsibility from `RemoteWatcher` if a watch is added before a node is member
     /// of the cluster and then later becomes cluster member.
     /// </summary>
-    internal class ClusterRemoteWatcher : RemoteWatcher
+    internal class ClusterRemoteWatcher : RemoteWatcher, IWithTimers
     {
         /// <summary>
         /// Factory method for <see cref="Akka.Remote.RemoteWatcher"/>
@@ -51,7 +55,13 @@ namespace Akka.Cluster
         }
 
         private readonly Cluster _cluster;
+        private readonly ArteryRemoting? _artery;
+        private readonly Dictionary<Address, UniqueAddress> _pendingCloses = new();
         private ImmutableHashSet<Address> _clusterNodes = ImmutableHashSet.Create<Address>();
+
+        public ITimerScheduler Timers { get; set; } = null!;
+
+        private sealed record DelayedAssociationClose(UniqueAddress Member) : INoSerializationVerificationNeeded;
 
         /// <summary>
         /// Creates a watcher that delegates non-cluster address monitoring to <see cref="RemoteWatcher"/> and tracks cluster membership.
@@ -67,6 +77,7 @@ namespace Akka.Cluster
             TimeSpan heartbeatExpectedResponseAfter) :base(failureDetector, heartbeatInterval, unreachableReaperInterval, heartbeatExpectedResponseAfter)
         {
             _cluster = Cluster.Get(Context.System);
+            _artery = RARP.For(Context.System).Provider.Transport as ArteryRemoting;
         }
 
         /// <summary>
@@ -104,11 +115,17 @@ namespace Akka.Cluster
                 case ClusterEvent.MemberUp up:
                     MemberUp(up.Member);
                     return;
+                case ClusterEvent.MemberJoined joined:
+                    CloseOldIncarnation(joined.Member);
+                    return;
                 case ClusterEvent.MemberWeaklyUp weaklyUp:
                     MemberUp(weaklyUp.Member);
                     return;
                 case ClusterEvent.MemberRemoved removed:
                     MemberRemoved(removed.Member, removed.PreviousStatus);
+                    return;
+                case DelayedAssociationClose delayed:
+                    CloseRemovedAssociation(delayed.Member);
                     return;
                 case ClusterEvent.IMemberEvent _:
                     return; // not interesting
@@ -121,6 +138,7 @@ namespace Akka.Cluster
         {
             if (!member.Address.Equals(_cluster.SelfAddress))
             {
+                CloseOldIncarnation(member);
                 _clusterNodes = _clusterNodes.Add(member.Address);
                 TakeOverResponsibility(member.Address);
                 Unreachable.Remove(member.Address);
@@ -136,7 +154,30 @@ namespace Akka.Cluster
                 {
                     Quarantine(member.Address, member.UniqueAddress.Uid);
                 }
+                else if (_artery is not null)
+                {
+                    _pendingCloses[member.Address] = member.UniqueAddress;
+                    Timers.StartSingleTimer(member.Address, new DelayedAssociationClose(member.UniqueAddress),
+                        _cluster.Settings.QuarantineRemovedNodeAfter);
+                }
                 PublishAddressTerminated(member.Address);
+            }
+        }
+
+        private void CloseOldIncarnation(Member member)
+        {
+            // Closing the current old UID drains its queued work, as in Pekko's quarantineOldIncarnation.
+            if (_pendingCloses.TryGetValue(member.Address, out var previous) && !previous.Equals(member.UniqueAddress))
+                CloseRemovedAssociation(previous);
+        }
+
+        private void CloseRemovedAssociation(UniqueAddress member)
+        {
+            if (_pendingCloses.TryGetValue(member.Address, out var pending) && pending.Equals(member))
+            {
+                _pendingCloses.Remove(member.Address);
+                Timers.Cancel(member.Address);
+                _artery?.CloseAssociation(member.Address, member.Uid, "the cluster member was removed");
             }
         }
 

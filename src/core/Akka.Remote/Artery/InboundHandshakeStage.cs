@@ -220,8 +220,9 @@ namespace Akka.Remote.Artery
                     return;
                 }
 
-                _stage.Context.CompleteHandshake(req.From);
-                _stage.Context.SendControl(req.From.Address, new HandshakeRsp(_stage.Context.LocalAddress));
+                var state = _stage.Context.CompleteHandshake(req.From);
+                if (!state.IsClosed(req.From.Uid))
+                    _stage.Context.SendControl(req.From.Address, new HandshakeRsp(_stage.Context.LocalAddress));
             }
 
             // CompleteOutboundHandshake, not CompleteHandshake: a Rsp is the only proof that the

@@ -997,7 +997,10 @@ namespace Akka.Remote.Artery
                 //   - Only frames from a quarantined uid get this far, so a healthy connection
                 //     never runs this code.
                 //   - ShouldNotifyOrigin must examine the message to decide about the notice.
-                if (_stage.InboundContext!.IsQuarantined(decoded.Header.OriginUid))
+                if (_stage.InboundContext!.IsClosed(decoded.Header.OriginUid))
+                    return true;
+
+                if (_stage.InboundContext.IsQuarantined(decoded.Header.OriginUid))
                 {
                     var quarantinedOrigin = _stage.InboundContext!.TryResolveOriginAddress(decoded.Header.OriginUid);
                     object quarantinedMessage;

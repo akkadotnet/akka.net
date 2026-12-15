@@ -25,13 +25,13 @@ namespace Akka.Remote.Tests.Artery
         private static readonly UniqueAddress Local = new(new Address("akka", "sys", "host-a", 2551), 1L);
         private const long RemoteUid = 42L;
 
-        private static (AssociationRegistryInboundContext Context, Association Association) QuarantinedPeer(bool harmless = false)
+        private static (AssociationRegistryInboundContext Context, Association Association) QuarantinedPeer(bool close = false)
         {
             var registry = new AssociationRegistry();
             var context = new AssociationRegistryInboundContext(registry, Local, static (_, _) => { });
             context.CompleteHandshake(new UniqueAddress(Remote, RemoteUid));
             var association = registry.AssociationFor(Remote);
-            association.Quarantine(RemoteUid, harmless).Should().BeTrue();
+            (close ? association.Close(RemoteUid) : association.Quarantine(RemoteUid)).Should().BeTrue();
             return (context, association);
         }
 
@@ -93,12 +93,12 @@ namespace Akka.Remote.Tests.Artery
             InboundQuarantineCheckStage.ShouldNotifyOrigin(new ArteryHeartbeat(), context, RemoteUid + 1).Should().BeFalse();
         }
 
-        [Fact(DisplayName = "A harmlessly quarantined UID receives no quarantine notices for later traffic")]
-        public void Should_SuppressQuarantineNotices_When_QuarantineIsHarmless()
+        [Fact(DisplayName = "A closed UID receives no quarantine notices for later traffic")]
+        public void Should_SuppressQuarantineNotices_When_AssociationIsClosed()
         {
-            var (context, _) = QuarantinedPeer(harmless: true);
+            var (context, _) = QuarantinedPeer(close: true);
 
-            context.IsQuarantined(RemoteUid).Should().BeTrue();
+            context.IsQuarantined(RemoteUid).Should().BeFalse();
             InboundQuarantineCheckStage.ShouldNotifyOrigin(new ArteryHeartbeat(), context, RemoteUid).Should().BeFalse();
             InboundQuarantineCheckStage.ShouldNotifyOrigin("hello", context, RemoteUid).Should().BeFalse();
         }
