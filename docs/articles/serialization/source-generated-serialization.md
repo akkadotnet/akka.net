@@ -906,9 +906,9 @@ the matching type.
 * A new subclass is a new tag. Upgrade every node that reads before any node writes it, as in
   [Versioning and Rolling Upgrades](#versioning-and-rolling-upgrades).
 * A struct, an abstract class or an interface can also be the formatter's target, and the formatter
-  then has to cope with every implementation. If two included types are related, list the subclass
-  first: with `[AkkaSerializerIncludes<Charge>]` before `[AkkaSerializerIncludes<RecurringCharge>]`,
-  the generated code doesn't compile. Don't bind one type to two serializers that both match it.
+  then has to cope with every implementation. When included types are related, generated dispatch
+  checks the subclass before its base type regardless of registration order. Don't bind one type to
+  two serializers that both match it.
 
 A generic target such as `Box<int>` is rejected (**AKKASG011**). The generator writes `nil` itself
 for a null `?` field or collection element, and Akka.NET never sends a null message, so the
