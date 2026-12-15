@@ -1,3 +1,5 @@
+#nullable enable
+
 using Akka.Reminders.Storage;
 
 namespace Akka.Reminders.Tests.Model;
@@ -41,7 +43,7 @@ public enum FaultKind
 /// that fires is written to the <see cref="Journal"/> as <see cref="Trouble"/>. Slow calls move the
 /// virtual clock, so "slow storage" is deterministic.
 /// </summary>
-public sealed class FaultyRecordingStorage : IConditionalReminderMutationStorage
+public sealed class FaultyRecordingStorage : IConditionalReminderMutationStorage, IConditionalReminderRetryStorage
 {
     /// <summary>Entity used by the harness's own probe queries; never counted or faulted.</summary>
     public static readonly ReminderEntity ProbeEntity = new("__probe", "__probe");
@@ -60,8 +62,9 @@ public sealed class FaultyRecordingStorage : IConditionalReminderMutationStorage
     public FaultyRecordingStorage(IReminderStorage inner, VirtualClock clock, Journal journal, HarnessSignals signals, TimeSpan recovery)
     {
         // A wrapper must not advertise conditional mutations unless its provider actually supports them.
-        _inner = inner as IConditionalReminderMutationStorage ??
-                 throw new ArgumentException("The model requires conditional recurring mutations from its inner storage.", nameof(inner));
+        if (inner is not (IConditionalReminderMutationStorage and IConditionalReminderRetryStorage))
+            throw new ArgumentException("The model requires conditional mutations from its inner storage.", nameof(inner));
+        _inner = inner;
         _clock = clock;
         _journal = journal;
         _signals = signals;

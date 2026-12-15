@@ -452,7 +452,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
         await FlushBufferedAcksIfAnyAsync();
 
         var reminder = await GetAwaitingAckOccurrenceAsync(nack.Entity, nack.Key, nack.DueTimeUtc);
-        if (reminder is null)
+        if (reminder is null || (Storage is IConditionalReminderRetryStorage && reminder.AckDeadlineUtc is null))
         {
             replyTo.Tell(new ReminderProtocol.ReminderNackResponse(
                 nack.Entity,
@@ -467,39 +467,30 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
         var now = TimeProvider.Now;
         var pendingUpserts = new List<ScheduledReminder>();
         var completions = new List<CompletedReminder>();
+        List<ConditionalReminderRetry>? conditionalRetries = null;
         ReminderNackResponseCode responseCode;
         DateTimeOffset? nextAttemptAtUtc = null;
-        int attemptCount;
 
-        if (TryCreateRetryReminder(reminder, now, RetryBackoff(reminder), nack.Reason, out var retryReminder, out var terminalStatus))
+        if (TryCreateRetryReminder(reminder, now, RetryBackoff(reminder), nack.Reason, out var updated, out var terminalStatus))
         {
-            pendingUpserts.Add(retryReminder);
             responseCode = ReminderNackResponseCode.RetryScheduled;
-            nextAttemptAtUtc = retryReminder.When;
-            attemptCount = retryReminder.AttemptCount;
+            nextAttemptAtUtc = updated.When;
         }
         else
         {
-            var terminalAttempt = CreateTerminalAttempt(reminder, nack.Reason);
-            pendingUpserts.Add(terminalAttempt);
-            completions.Add(new CompletedReminder(
-                reminder.Entity,
-                reminder.Key,
-                reminder.DueTimeUtc,
-                now,
-                terminalStatus));
+            updated = CreateTerminalAttempt(reminder, nack.Reason);
             responseCode = terminalStatus == ReminderCompletionStatus.Expired
                 ? ReminderNackResponseCode.Expired
                 : ReminderNackResponseCode.Failed;
-            attemptCount = terminalAttempt.AttemptCount;
         }
+        AddRetryMutation(reminder, updated, terminalStatus, now, pendingUpserts, completions, ref conditionalRetries);
 
         bool committed;
         try
         {
             using var mutationCts = new CancellationTokenSource(Settings.StorageTimeout);
             committed = await Storage.CommitReminderMutationsAsync(
-                new ReminderMutationBatch(pendingUpserts, completions, []),
+                new ReminderMutationBatch(pendingUpserts, completions, []) { ConditionalRetries = conditionalRetries ?? [] },
                 mutationCts.Token);
         }
         catch (Exception ex)
@@ -530,7 +521,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             nack.Key,
             nack.DueTimeUtc,
             responseCode,
-            attemptCount,
+            updated.AttemptCount,
             nextAttemptAtUtc,
             nack.Reason), ActorRefs.NoSender);
     }
@@ -1405,6 +1396,22 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             LastFailureReason = failureReason
         };
 
+    private void AddRetryMutation(ScheduledReminder observed, ScheduledReminder updated, ReminderCompletionStatus status,
+        DateTimeOffset now, List<ScheduledReminder> upserts, List<CompletedReminder> completions,
+        ref List<ConditionalReminderRetry>? conditionalRetries)
+    {
+        if (Storage is IConditionalReminderRetryStorage)
+        {
+            (conditionalRetries ??= []).Add(new ConditionalReminderRetry(observed, updated.When, updated.AttemptCount,
+                updated.LastFailureReason!, status, status == ReminderCompletionStatus.Pending ? null : now));
+            return;
+        }
+
+        AddUpsert(upserts, updated);
+        if (status != ReminderCompletionStatus.Pending)
+            completions.Add(new CompletedReminder(observed.Entity, observed.Key, observed.DueTimeUtc, now, status));
+    }
+
     private async Task ProcessAckTimeouts()
     {
         var scanStartedAt = TimeProvider.Now;
@@ -1437,6 +1444,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
 
             var occurrencesToUpsert = new List<ScheduledReminder>();
             var terminalReminders = new List<CompletedReminder>();
+            List<ConditionalReminderRetry>? conditionalRetries = null;
             var now = TimeProvider.Now;
             var batchRetried = 0;
             var batchFailed = 0;
@@ -1448,24 +1456,17 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                 if (TryCreateRetryReminder(reminder, now, AckTimeoutRetryDelay(reminder), failureReason,
                         out var retryReminder, out var terminalStatus))
                 {
-                    AddUpsert(occurrencesToUpsert, retryReminder);
                     batchRetried += 1;
                 }
                 else
                 {
-                    AddUpsert(occurrencesToUpsert, CreateTerminalAttempt(reminder, failureReason));
-                    terminalReminders.Add(new CompletedReminder(
-                        reminder.Entity,
-                        reminder.Key,
-                        reminder.DueTimeUtc,
-                        now,
-                        terminalStatus));
-
+                    retryReminder = CreateTerminalAttempt(reminder, failureReason);
                     if (terminalStatus == ReminderCompletionStatus.Expired)
                         batchExpired += 1;
                     else
                         batchFailed += 1;
                 }
+                AddRetryMutation(reminder, retryReminder, terminalStatus, now, occurrencesToUpsert, terminalReminders, ref conditionalRetries);
             }
 
             var writeFailed = false;
@@ -1473,7 +1474,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             var mutationBatch = new ReminderMutationBatch(
                 occurrencesToUpsert,
                 terminalReminders,
-                []);
+                []) { ConditionalRetries = conditionalRetries ?? [] };
 
             if (!mutationBatch.IsEmpty)
             {
@@ -1487,10 +1488,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                 catch (Exception ex)
                 {
                     _log.Error(ex,
-                        "Failed to commit [{0}] ack-timeout mutation(s) with [{1}] retry upsert(s) and [{2}] terminal completion(s)",
-                        occurrencesToUpsert.Count + terminalReminders.Count,
-                        occurrencesToUpsert.Count,
-                        terminalReminders.Count);
+                        "Failed to commit ack-timeout mutations for [{0}] reminder occurrence(s)", timedOut.Count);
                     writeFailed = true;
                 }
             }
@@ -1609,6 +1607,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                 var occurrencesToUpsert = new List<ScheduledReminder>();
                 var pendingInserts = new List<ScheduledReminder>();
                 var activeCompletions = new List<CompletedReminder>();
+                List<ConditionalReminderRetry>? conditionalRetries = null;
                 // Rows upserted only to record their last attempt; this commit also ends them.
                 var finalAttempts = new HashSet<ScheduledReminder>(ReferenceEqualityComparer.Instance);
                 var terminalReminders = new List<CompletedReminder>();
@@ -1656,7 +1655,8 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                                 out var retryReminder,
                                 out var terminalStatus))
                         {
-                            AddUpsert(occurrencesToUpsert, retryReminder);
+                            AddRetryMutation(reminder, retryReminder, terminalStatus, completedAt,
+                                occurrencesToUpsert, terminalReminders, ref conditionalRetries);
                             _log.Info("Scheduling retry for reminder {0} at {1}", reminder.Key, retryReminder.When);
                             chunkRetried += 1;
 
@@ -1668,14 +1668,10 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                         else
                         {
                             var finalAttempt = CreateTerminalAttempt(reminder, failureReason);
-                            AddUpsert(occurrencesToUpsert, finalAttempt);
-                            finalAttempts.Add(finalAttempt);
-                            terminalReminders.Add(new CompletedReminder(
-                                reminder.Entity,
-                                reminder.Key,
-                                reminder.DueTimeUtc,
-                                completedAt,
-                                terminalStatus));
+                            AddRetryMutation(reminder, finalAttempt, terminalStatus, completedAt,
+                                occurrencesToUpsert, terminalReminders, ref conditionalRetries);
+                            if (conditionalRetries is null)
+                                finalAttempts.Add(finalAttempt);
 
                             if (reminder.RepeatInterval.HasValue)
                                 AddNextOccurrence(reminder, completedAt, occurrencesToUpsert, pendingInserts, supersededOccurrences);
@@ -1713,7 +1709,9 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                                     continue;
 
                                 // This commit already ends it (a final attempt, or an expired stale row).
-                                if (terminalReminders.Exists(t => ToOccurrenceKey(t.Entity, t.Key, t.DueTimeUtc) == older))
+                                if (terminalReminders.Exists(t => ToOccurrenceKey(t.Entity, t.Key, t.DueTimeUtc) == older) ||
+                                    conditionalRetries?.Exists(r => r.Status != ReminderCompletionStatus.Pending &&
+                                        ToOccurrenceKey(r.Observed.Entity, r.Observed.Key, r.Observed.DueTimeUtc) == older) == true)
                                     continue;
 
                                 (ended ??= []).Add(older);
@@ -1728,6 +1726,8 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                                 deliveries.RemoveAll(d => ended.Contains(ToOccurrenceKey(d.Reminder.Entity, d.Reminder.Key, d.Reminder.DueTimeUtc)));
                                 remindersToAwaitAck.RemoveAll(a => ended.Contains(ToOccurrenceKey(a.Entity, a.Key, a.DueTimeUtc)));
                                 occurrencesToUpsert.RemoveAll(u => ended.Contains(ToOccurrenceKey(u.Entity, u.Key, u.DueTimeUtc)));
+                                conditionalRetries?.RemoveAll(r => ended.Contains(ToOccurrenceKey(
+                                    r.Observed.Entity, r.Observed.Key, r.Observed.DueTimeUtc)));
                                 pendingInserts.RemoveAll(i => ended.Contains(ToOccurrenceKey(i.Entity, i.Key, i.DueTimeUtc)));
                             }
                         }
@@ -1744,6 +1744,16 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                     }
                 }
 
+                // A stale recurring slot can roll forward onto a slot this chunk is already retrying.
+                // An unconditional successor upsert could undo the concurrent change the retry checks for.
+                if (conditionalRetries is { Count: > 0 } && (occurrencesToUpsert.Count > 0 || pendingInserts.Count > 0))
+                {
+                    var retryKeys = new HashSet<(ReminderEntity Entity, ReminderKey Key, DateTimeOffset DueTimeUtc)>(
+                        conditionalRetries.Select(r => ToOccurrenceKey(r.Observed.Entity, r.Observed.Key, r.Observed.DueTimeUtc)));
+                    occurrencesToUpsert.RemoveAll(r => retryKeys.Contains(ToOccurrenceKey(r.Entity, r.Key, r.DueTimeUtc)));
+                    pendingInserts.RemoveAll(r => retryKeys.Contains(ToOccurrenceKey(r.Entity, r.Key, r.DueTimeUtc)));
+                }
+
                 // Phase 3: Commit all mutations in a single atomic batch BEFORE delivery.
                 // This is the key correctness boundary — if the write fails, nothing is
                 // delivered, so there are zero duplicate deliveries on first failure.
@@ -1754,7 +1764,8 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                     remindersToAwaitAck)
                 {
                     PendingInserts = pendingInserts,
-                    ActiveCompletions = activeCompletions
+                    ActiveCompletions = activeCompletions,
+                    ConditionalRetries = conditionalRetries ?? []
                 };
 
                 if (!mutationBatch.IsEmpty)
@@ -1796,13 +1807,15 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                 }
 
                 hasConditionalInserts |= pendingInserts.Count > 0;
+                // A conditional retry can be skipped. Reconcile the pending overview once per pass.
+                needsOverviewReload |= conditionalRetries?.Exists(r => r.Status == ReminderCompletionStatus.Pending) == true;
                 totalRetried += chunkRetried;
                 totalFailed += chunkFailed;
                 totalExpired += chunkExpired;
 
                 // Update the in-memory overview incrementally from upserted reminders
                 // (next recurring occurrences, retries). Avoids an extra storage query
-                // per chunk — the overview is only reloaded from storage on failure.
+                // per chunk — reload once if a write fails or a conditional retry may have been skipped.
                 if (occurrencesToUpsert.Count > 0)
                 {
                     // A row this commit also ends (Failed/Expired) is not pending work.
