@@ -123,6 +123,25 @@ public sealed record AwaitingAckReminder(
     DateTimeOffset AckDeadline);
 
 /// <summary>
+/// Updates the timing and attempt metadata of an observed occurrence, optionally completing it.
+/// With an acknowledgement deadline, the occurrence must still be AwaitingAck with that deadline.
+/// Otherwise it must still be Pending with the observed scheduled time and attempt count.
+/// </summary>
+/// <param name="Observed">The occurrence as read before deciding to retry.</param>
+/// <param name="When">The new scheduled time, or the observed time for a terminal attempt.</param>
+/// <param name="AttemptCount">The new attempt count.</param>
+/// <param name="FailureReason">The reason for the failed attempt.</param>
+/// <param name="Status">Pending for a retry, or the terminal completion status.</param>
+/// <param name="CompletedAt">The completion time for a terminal attempt.</param>
+public sealed record ConditionalReminderRetry(
+    ScheduledReminder Observed,
+    DateTimeOffset When,
+    int AttemptCount,
+    string FailureReason,
+    ReminderCompletionStatus Status = ReminderCompletionStatus.Pending,
+    DateTimeOffset? CompletedAt = null);
+
+/// <summary>
 /// Batched mutation set applied by the scheduler inside a single storage commit.
 /// </summary>
 public sealed record ReminderMutationBatch(
@@ -138,8 +157,11 @@ public sealed record ReminderMutationBatch(
     /// <summary>Complete occurrences only while Pending or AwaitingAck; absent and terminal rows are unchanged.</summary>
     public IReadOnlyList<CompletedReminder> ActiveCompletions { get; init; } = [];
 
+    /// <summary>Apply retries only to occurrences that still match the observed attempt. A mismatch is a successful no-op.</summary>
+    public IReadOnlyList<ConditionalReminderRetry> ConditionalRetries { get; init; } = [];
+
     public bool IsEmpty => PendingUpserts.Count == 0 && CompletedReminders.Count == 0 && AwaitingAckReminders.Count == 0
-                           && PendingInserts.Count == 0 && ActiveCompletions.Count == 0;
+                           && PendingInserts.Count == 0 && ActiveCompletions.Count == 0 && ConditionalRetries.Count == 0;
 }
 
 /// <summary>
@@ -184,6 +206,12 @@ public sealed record AckResult(
 /// <see cref="ReminderMutationBatch.ActiveCompletions"/>. Required for recurring reminder processing.
 /// </summary>
 public interface IConditionalReminderMutationStorage : IReminderStorage;
+
+/// <summary>
+/// Declares atomic support for <see cref="ReminderMutationBatch.ConditionalRetries"/>.
+/// AwaitingAck reads must populate <see cref="ScheduledReminder.AckDeadlineUtc"/>.
+/// </summary>
+public interface IConditionalReminderRetryStorage : IReminderStorage;
 
 /// <summary>
 /// Declares that the provider durably preserves <see cref="ScheduledReminder.RetryPolicy"/>

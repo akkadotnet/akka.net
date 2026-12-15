@@ -1,3 +1,6 @@
+#nullable enable
+
+using System.Collections.Concurrent;
 using Akka.Actor;
 using Akka.Reminders.Storage;
 
@@ -5,6 +8,67 @@ namespace Akka.Reminders.Tests;
 
 public partial class ReminderSchedulerTimingSpecs
 {
+    [Theory(DisplayName = "Should_PreserveConcurrentCompletion_When_RetryWrites (#9081)")]
+    [InlineData("inmem", "timeout", false, 3)]
+    [InlineData("inmem", "timeout", true, 3)]
+    [InlineData("sqlite", "timeout", false, 3)]
+    [InlineData("sqlite", "timeout", true, 3)]
+    [InlineData("sqlite", "nack", false, 3)]
+    [InlineData("sqlite", "nack", true, 3)]
+    [InlineData("sqlite", "timeout", false, 1)]
+    [InlineData("sqlite", "timeout", true, 1)]
+    [InlineData("sqlite", "missing-region", true, 3)]
+    [InlineData("sqlite", "missing-region", true, 1)]
+    public async Task Should_PreserveConcurrentCompletion_When_RetryWrites(string provider, string trigger, bool cancel, int attempts)
+    {
+        var inner = CreateStorage(provider);
+        var fetchSizes = new ConcurrentQueue<int>();
+        var storage = new FailableReminderStorage(inner) { OnFetch = size => fetchSizes.Enqueue(size.Value) };
+        var settings = DedicatedSettings(attempts, TimeSpan.FromSeconds(10)) with { MaxSlippage = TimeSpan.Zero };
+        var (scheduler, entity, region) = Setup("retry-race", storage, settings);
+        var key = new ReminderKey("retry");
+        var due = VirtualTime.Now.AddSeconds(5);
+        await ScheduleAsync(scheduler, entity, key, due, interval: null);
+
+        if (trigger == "missing-region")
+            Assert.True(_resolver.UnregisterShardRegion(entity.ShardRegionName));
+        else
+        {
+            VirtualTime.Advance(TimeSpan.FromSeconds(5));
+            Assert.Equal(due, await NextDeliveryAsync(region));
+        }
+
+        var completedBeforeWrite = new TaskCompletionSource<ReminderCompletionStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+        storage.BeforeNextCommitAsync = async ct =>
+        {
+            if (cancel)
+                await inner.CancelReminderAsync(entity, key, ct);
+            else
+                await inner.AcknowledgeReminderAsync(entity, key, due, VirtualTime.Now, ct);
+
+            var state = await inner.GetReminderOccurrenceStatusAsync(entity, key, due, ct);
+            completedBeforeWrite.SetResult(state!.CompletionStatus);
+        };
+
+        if (trigger == "nack")
+            await scheduler.Ask<ReminderProtocol.ReminderNackResponse>(
+                new ReminderProtocol.ReminderNack(entity, key, due, "busy"), ReplyTimeout, Ct);
+        else
+            VirtualTime.Advance(trigger == "timeout" ? settings.AckTimeout : TimeSpan.FromSeconds(5));
+
+        var expected = cancel ? ReminderCompletionStatus.Cancelled : ReminderCompletionStatus.Delivered;
+        Assert.Equal(expected, await completedBeforeWrite.Task.WaitAsync(ReplyTimeout, Ct));
+        Assert.Equal(expected, (await StatusAsync(scheduler, entity, key, due))?.CompletionStatus);
+
+        // A later delivery proves the scheduler fetched past the stale retry's due time.
+        _resolver.RegisterShardRegion(entity.ShardRegionName, region);
+        var later = new ReminderKey("later");
+        await ScheduleAsync(scheduler, entity, later, VirtualTime.Now.AddSeconds(5), interval: null);
+        VirtualTime.Advance(TimeSpan.FromSeconds(5));
+        Assert.Equal(later, (await region.ExpectMsgAsync<ReminderEnvelope<string>>(ReplyTimeout, cancellationToken: Ct)).Key);
+        Assert.All(fetchSizes, size => Assert.Equal(settings.MaxBatchSize, size));
+    }
+
     [Fact]
     public async Task Should_PrepareRecurringRetriesAndEarlySends_WithoutOccurrenceStatusReads()
     {
@@ -50,6 +114,9 @@ public partial class ReminderSchedulerTimingSpecs
         VirtualTime.Advance(TimeSpan.FromSeconds(1) + TimeSpan.FromTicks(1));
         var envelope = await region.ExpectMsgAsync<ReminderEnvelope<string>>(ReplyTimeout, cancellationToken: Ct);
         Assert.Equal(new ReminderKey("one-off"), envelope.Key);
+
+        VirtualTime.Advance(DedicatedSettings().AckTimeout);
+        await AwaitStatusAsync(scheduler, entity, envelope.Key, envelope.DueTimeUtc, ReminderCompletionStatus.Pending);
     }
 
     // Forward only the original interface to simulate an existing provider without conditional-mutation support.

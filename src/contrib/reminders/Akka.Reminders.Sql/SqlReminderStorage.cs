@@ -12,7 +12,7 @@ namespace Akka.Reminders.Sql;
 /// <summary>
 /// Compatibility wrapper for SQL storage providers.
 /// </summary>
-public sealed class SqlReminderStorage : IConditionalReminderMutationStorage, IReminderRetryPolicyStorage, IReminderKeyLimitStorage
+public sealed class SqlReminderStorage : IConditionalReminderMutationStorage, IConditionalReminderRetryStorage, IReminderRetryPolicyStorage, IReminderKeyLimitStorage
 {
     private readonly IReminderStorage _storage;
 

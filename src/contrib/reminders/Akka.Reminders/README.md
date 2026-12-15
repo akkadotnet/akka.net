@@ -621,7 +621,9 @@ Official storage providers support status queries without a schema migration.
 
 For 0.7 recurring reminders, custom storage providers must implement `IConditionalReminderMutationStorage` and
 honor the insert-only successors and active-only completions in `ReminderMutationBatch` atomically. Existing
-`IReminderStorage` providers continue to support one-off reminders. See [the storage contract](https://github.com/akkadotnet/akka.net/blob/dev/src/contrib/reminders/docs/design/failure-modes.md#custom-storage-providers).
+`IReminderStorage` providers continue to support one-off reminders. Providers should also implement
+`IConditionalReminderRetryStorage`, so a retry cannot overwrite an acknowledgement or cancellation that commits
+while the retry is being written. See [the storage contract](https://github.com/akkadotnet/akka.net/blob/dev/src/contrib/reminders/docs/design/failure-modes.md#custom-storage-providers).
 
 The new delivery-control messages use new serializer manifests. Upgrade the
 reminder scheduler before a consumer calls this API. A 0.6 scheduler cannot

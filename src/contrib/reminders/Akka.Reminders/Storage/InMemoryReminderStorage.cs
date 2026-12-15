@@ -11,7 +11,7 @@ namespace Akka.Reminders.Storage;
 /// Thread-safe implementation using concurrent collections. Suitable for testing and single-node scenarios.
 /// Not suitable for distributed scenarios as state is not shared across nodes.
 /// </remarks>
-public sealed class InMemoryReminderStorage : IConditionalReminderMutationStorage, IReminderRetryPolicyStorage
+public sealed class InMemoryReminderStorage : IConditionalReminderMutationStorage, IConditionalReminderRetryStorage, IReminderRetryPolicyStorage
 {
     private readonly object _sync = new();
     private readonly ConcurrentDictionary<(ReminderEntity Entity, ReminderKey Key, DateTimeOffset DueTimeUtc), ScheduledReminder> _pendingReminders = new();
@@ -75,7 +75,7 @@ public sealed class InMemoryReminderStorage : IConditionalReminderMutationStorag
             var reminderKey = ToKey(reminder);
             _completedReminders.TryRemove(reminderKey, out _);
             _completedReminderDetails.TryRemove(reminderKey, out _);
-            _pendingReminders[reminderKey] = reminder;
+            _pendingReminders[reminderKey] = ClearAckDeadline(reminder);
         }
 
         return Task.FromResult(new ReminderProtocol.ReminderScheduled(
@@ -93,7 +93,7 @@ public sealed class InMemoryReminderStorage : IConditionalReminderMutationStorag
             foreach (var reminder in reminders)
             {
                 var key = ToKey(reminder);
-                _pendingReminders[key] = reminder;
+                _pendingReminders[key] = ClearAckDeadline(reminder);
                 _awaitingAckReminders.TryRemove(key, out _);
             }
         }
@@ -118,16 +118,50 @@ public sealed class InMemoryReminderStorage : IConditionalReminderMutationStorag
             {
                 var key = ToKey(reminder);
                 if (!pending.ContainsKey(key) && !awaiting.ContainsKey(key) && !completed.ContainsKey(key))
-                    pending[key] = reminder;
+                    pending[key] = ClearAckDeadline(reminder);
             }
 
             foreach (var reminder in mutationBatch.PendingUpserts)
             {
                 var key = ToKey(reminder);
-                pending[key] = reminder;
+                pending[key] = ClearAckDeadline(reminder);
                 awaiting.Remove(key);
                 completed.Remove(key);
                 completedDetails.Remove(key);
+            }
+
+            foreach (var retry in mutationBatch.ConditionalRetries)
+            {
+                var observed = retry.Observed;
+                var key = ToKey(observed);
+                ScheduledReminder? current;
+                if (observed.AckDeadlineUtc is { } ackDeadline)
+                {
+                    if (!awaiting.TryGetValue(key, out var delivery) || delivery.State.AckDeadline != ackDeadline)
+                        continue;
+                    current = delivery.Reminder;
+                    awaiting.Remove(key);
+                }
+                else if (!pending.TryGetValue(key, out current) ||
+                         current.When != observed.When || current.AttemptCount != observed.AttemptCount)
+                    continue;
+
+                var updated = current with
+                {
+                    When = retry.When,
+                    AttemptCount = retry.AttemptCount,
+                    LastFailureReason = retry.FailureReason,
+                    OccurrenceDueTimeUtc = observed.DueTimeUtc
+                };
+                if (retry.Status == ReminderCompletionStatus.Pending)
+                    pending[key] = updated;
+                else
+                {
+                    pending.Remove(key);
+                    completedDetails[key] = updated;
+                    completed[key] = new CompletedReminder(observed.Entity, observed.Key, observed.DueTimeUtc,
+                        retry.CompletedAt!.Value, retry.Status);
+                }
             }
 
             foreach (var reminder in mutationBatch.CompletedReminders)
@@ -494,7 +528,7 @@ public sealed class InMemoryReminderStorage : IConditionalReminderMutationStorag
             .ThenBy(v => v.Reminder.Key.Name, StringComparer.Ordinal)
             .ThenBy(v => v.Reminder.DueTimeUtc)
             .Take(maxCount.Value)
-            .Select(v => v.Reminder)
+            .Select(v => v.Reminder with { AckDeadlineUtc = v.State.AckDeadline })
             .ToList();
 
         return Task.FromResult<IReadOnlyList<ScheduledReminder>>(timedOut);
@@ -510,7 +544,7 @@ public sealed class InMemoryReminderStorage : IConditionalReminderMutationStorag
         var occurrenceKey = (entity, key, dueTimeUtc.ToUniversalTime());
         return Task.FromResult(
             _awaitingAckReminders.TryGetValue(occurrenceKey, out var awaiting)
-                ? awaiting.Reminder
+                ? awaiting.Reminder with { AckDeadlineUtc = awaiting.State.AckDeadline }
                 : null);
     }
 
@@ -652,6 +686,9 @@ public sealed class InMemoryReminderStorage : IConditionalReminderMutationStorag
 
         return Task.FromResult<ReminderOccurrenceStatus?>(null);
     }
+
+    private static ScheduledReminder ClearAckDeadline(ScheduledReminder reminder)
+        => reminder.AckDeadlineUtc is null ? reminder : reminder with { AckDeadlineUtc = null };
 
     /// <summary>
     /// Orders by <c>When</c>, then by entity, key and due time. Rows with the same <c>When</c> come back

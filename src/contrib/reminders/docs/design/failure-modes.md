@@ -408,6 +408,13 @@ Forwarding providers must preserve these lists and declare the marker only when 
 the contract. One-off reminders continue to support plain `IReminderStorage`; unsupported recurring schedules
 return an error before persistence, and previously stored recurring rows are not delivered through unsupported providers.
 
+Providers should also implement `IConditionalReminderRetryStorage`. It applies `ReminderMutationBatch.ConditionalRetries`
+only to occurrences that still match what the scheduler read: an AwaitingAck row with the same acknowledgement
+deadline, or a Pending row with the same scheduled time and attempt count. A mismatch is a successful no-op. Reads of
+AwaitingAck rows must populate `ScheduledReminder.AckDeadlineUtc`. Without the marker, retries are written
+unconditionally, and a retry can overwrite an acknowledgement or cancellation that committed after the scheduler
+read the row.
+
 Upgrade a custom provider before starting the scheduler against a store containing recurring reminders. Existing
 recurring rows on an unsupported provider cannot be committed or delivered, and can block later one-off work in
 that store; accepting a new one-off schedule does not remove this compatibility requirement.

@@ -1,3 +1,5 @@
+#nullable enable
+
 using Akka.Reminders.Storage;
 
 namespace Akka.Reminders.Tests;
@@ -6,7 +8,7 @@ namespace Akka.Reminders.Tests;
 /// Wraps an <see cref="IReminderStorage"/> and allows selectively failing write operations
 /// to test circuit breaker and failure recovery behavior.
 /// </summary>
-internal sealed class FailableReminderStorage : IConditionalReminderMutationStorage, IReminderKeyLimitStorage
+internal sealed class FailableReminderStorage : IConditionalReminderMutationStorage, IConditionalReminderRetryStorage, IReminderKeyLimitStorage
 {
     private readonly IReminderStorage _inner;
     private readonly TaskCompletionSource _firstCommitMutationFailure = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -34,6 +36,10 @@ internal sealed class FailableReminderStorage : IConditionalReminderMutationStor
     /// Runs before each mutation commit is forwarded, e.g. to inspect it or to let time pass.
     /// </summary>
     public Action<ReminderMutationBatch>? OnCommit { get; set; }
+
+    public Func<CancellationToken, Task>? BeforeNextCommitAsync { get; set; }
+
+    public Action<ReminderBatchSize>? OnFetch { get; set; }
 
     /// <summary>
     /// When true, all write operations (MarkRemindersAsCompleted, ScheduleReminder) throw.
@@ -145,10 +151,14 @@ internal sealed class FailableReminderStorage : IConditionalReminderMutationStor
         return _inner.UpsertReminderOccurrencesAsync(reminders, ct);
     }
 
-    public Task<bool> CommitReminderMutationsAsync(ReminderMutationBatch mutationBatch, CancellationToken ct = default)
+    public async Task<bool> CommitReminderMutationsAsync(ReminderMutationBatch mutationBatch, CancellationToken ct = default)
     {
         Interlocked.Increment(ref _commitMutationAttempts);
         OnCommit?.Invoke(mutationBatch);
+        var beforeCommit = BeforeNextCommitAsync;
+        BeforeNextCommitAsync = null;
+        if (beforeCommit is not null)
+            await beforeCommit(ct);
         if (FailWrites || FailScheduleWrites || FailMarkCompletedWrites)
         {
             _firstCommitMutationFailure.TrySetResult();
@@ -158,9 +168,9 @@ internal sealed class FailableReminderStorage : IConditionalReminderMutationStor
         {
             var throws = ApplyNextCommitThenThrow;
             ApplyNextCommitThenReportFailure = ApplyNextCommitThenThrow = false;
-            return ApplyThenFailAsync(mutationBatch, throws, ct);
+            return await ApplyThenFailAsync(mutationBatch, throws, ct);
         }
-        return _inner.CommitReminderMutationsAsync(mutationBatch, ct);
+        return await _inner.CommitReminderMutationsAsync(mutationBatch, ct);
     }
 
     private async Task<bool> ApplyThenFailAsync(ReminderMutationBatch mutationBatch, bool throws, CancellationToken ct)
@@ -205,6 +215,7 @@ internal sealed class FailableReminderStorage : IConditionalReminderMutationStor
         ReminderBatchSize maxCount, CancellationToken ct = default)
     {
         Interlocked.Increment(ref _fetches);
+        OnFetch?.Invoke(maxCount);
         if (FailFetchAndOverview || FailFetchReads)
             throw new TimeoutException("Simulated fetch read timeout");
         return _inner.GetNextRemindersAsync(untilDeadline, now, maxCount, ct);
