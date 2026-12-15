@@ -21,6 +21,41 @@ using Microsoft.CodeAnalysis.Text;
 namespace Akka.Serialization.V2.Generators;
 public sealed partial class AkkaSerializerGenerator
 {
+    private static void ReportMessageDeclarationDiagnostics(SourceProductionContext context,
+        ImmutableArray<ExtractedMessage> declarations, ImmutableArray<ResolvedSerializer> serializers, Compilation compilation)
+    {
+        var reported = new HashSet<DiagnosticSpec>();
+        HashSet<string>? locallySerializedTypes = null;
+        foreach (var declaration in declarations)
+        foreach (var diagnostic in declaration.DeclarationDiagnostics)
+        {
+            if (diagnostic.Key == DiagnosticKey.FieldNotPublic && diagnostic.At is { } at)
+            {
+                locallySerializedTypes ??= CollectLocallySerializedTypes(serializers);
+                if (locallySerializedTypes.Contains(at.Owner.MetadataName))
+                    continue;
+            }
+
+            if (reported.Add(diagnostic))
+                context.ReportDiagnostic(DiagnosticRegistry.ToDiagnostic(diagnostic, declaration.Locations, compilation));
+        }
+    }
+
+    private static HashSet<string> CollectLocallySerializedTypes(ImmutableArray<ResolvedSerializer> serializers)
+    {
+        // The warning lives on the declaration. A closed generic schema covers its definition's
+        // declaration site, so match by metadata name (including arity) without type arguments.
+        var covered = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var serializer in serializers.Where(CanEmitSerializer))
+        foreach (var message in serializer.ReachableMessages)
+        {
+            if (message.ForeignAssemblyName.Length == 0 && !message.IsFormatterBacked)
+                covered.Add(message.Key.MetadataName);
+        }
+
+        return covered;
+    }
+
     // AkkaSerializerAttribute<TProtocol>(string name, int serializerId) requires both arguments at
     // every call site -- there is no longer a way to OMIT Name or SerializerId, so AKKASG001/002
     // no longer guard "missing" registration. They still guard the argument VALUES: a caller can
@@ -302,7 +337,7 @@ public sealed partial class AkkaSerializerGenerator
     private static readonly DiagnosticDescriptor ProtocolMessageNotSerializable = new(
         "AKKASG029",
         "Protocol message type is not [AkkaSerializable]",
-        "Type '{0}' implements protocol '{1}' of serializer '{2}' but is not [AkkaSerializable]; it is invisible to the generated Manifest/Serialize/Deserialize switches and fails only at runtime, when it is first sent",
+        "Type '{0}' implements protocol '{1}' of serializer '{2}' but is not [AkkaSerializable]; sending it throws, even if it derives from a registered message. Mark the type [AkkaSerializable] to register it.",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -541,13 +576,13 @@ public sealed partial class AkkaSerializerGenerator
     /// <summary>
     /// A property typed as a concrete, non-sealed <c>[AkkaSerializable]</c> class is a nested value:
     /// it is written as that class's own fields, never as a union (inferring one would change the
-    /// wire format the moment a subclass appeared). When a class in this compilation derives from it,
-    /// a value of that subclass would silently lose its own fields on the wire. Reported at the field.
+    /// wire format the moment a subclass appeared). A known subclass is reported at the field
+    /// because writing it would fail the runtime type check.
     /// </summary>
     private static readonly DiagnosticDescriptor NestedValueHasSubclasses = new(
         "AKKASG052",
         "Nested value type has subclasses",
-        "Property '{0}' on type '{1}' writes '{2}' as a nested value, but '{2}' is not sealed and {3} derive from it. A nested value is written as '{2}''s own fields, so a subclass value would lose its own fields. {4}.",
+        "Property '{0}' on type '{1}' writes '{2}' as a nested value, but '{2}' is not sealed and {3} derive from it. Writing a subclass as a nested value throws. {4}.",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -598,6 +633,22 @@ public sealed partial class AkkaSerializerGenerator
         "AKKASG057",
         "Member hides an annotated base member",
         "Member '{0}' on type '{1}' hides a member of '{2}' that has [AkkaField], so the base member is not serialized. Put [AkkaField] on '{0}' (reusing the index) to keep the value, or rename it.",
+        "Akka.Serialization.V2",
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor FieldNotPublic = new(
+        "AKKASG058",
+        "[AkkaField] member of a public type is not publicly readable",
+        "[AkkaField] member '{0}' on public type '{1}' is not publicly readable, and no serializer in this assembly covers the type. Make it public or generate the serializer in this assembly.",
+        "Akka.Serialization.V2",
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor NestedValueNotSealed = new(
+        "AKKASG059",
+        "Nested value type is not sealed",
+        "Property '{0}' on type '{1}' uses unsealed nested value type '{2}'. Writing a subclass value here throws. Seal '{2}' to prevent subclass values.",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
@@ -668,6 +719,8 @@ public sealed partial class AkkaSerializerGenerator
             DiagnosticKey.RedeclaredAnnotatedMember => RedeclaredAnnotatedMember,
             DiagnosticKey.InheritedFieldMembersSerialized => InheritedFieldMembersSerialized,
             DiagnosticKey.HidesAnnotatedMember => HidesAnnotatedMember,
+            DiagnosticKey.FieldNotPublic => FieldNotPublic,
+            DiagnosticKey.NestedValueNotSealed => NestedValueNotSealed,
             DiagnosticKey.FormatterTypeNotAccessible => FormatterTypeNotAccessible,
             _ => throw new ArgumentOutOfRangeException(nameof(key), key, "Unknown DiagnosticKey: add a case mapping it to its DiagnosticDescriptor.")
         };

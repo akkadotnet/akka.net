@@ -953,6 +953,7 @@ public sealed partial class AkkaSerializerGenerator
             var name = GetMemberName(member);
             AddLocationEntry(locations, new LocationKey(key, name), GetMemberReportLocation(member, symbol));
             AddRedeclaredAnnotatedDiagnostic(member, key, knownTypes, diagnostics);
+            AddNonPublicFieldDiagnostic(member, symbol, key, diagnostics);
             var invalidReason = GetInvalidFieldReason(member, compilation);
             if (invalidReason.Length > 0)
                 invalidFields.Add(new InvalidFieldInfo(name, invalidReason));
@@ -968,6 +969,25 @@ public sealed partial class AkkaSerializerGenerator
         diagnostics.AddRange(ValidateMessageShape(key, new LocationKey(key, string.Empty), indices, allowEmpty,
             DescribeInaccessibleDeclaration(symbol), invalidFields.ToImmutable()));
         return diagnostics.ToImmutable();
+    }
+
+    private static void AddNonPublicFieldDiagnostic(
+        ISymbol member, INamedTypeSymbol symbol, TypeKey key, ImmutableArray<DiagnosticSpec>.Builder diagnostics)
+    {
+        var reader = member is IPropertySymbol property ? property.GetMethod : member;
+        // Private and protected members are already AKKASG028 errors.
+        if (reader is null || reader.IsStatic || reader.DeclaredAccessibility is not (Accessibility.Internal or Accessibility.ProtectedOrInternal)
+            || member is IFieldSymbol { AssociatedSymbol: not null })
+            return;
+
+        for (var type = symbol; type != null; type = type.ContainingType)
+        {
+            if (type.DeclaredAccessibility != Accessibility.Public)
+                return;
+        }
+
+        diagnostics.Add(new DiagnosticSpec(DiagnosticKey.FieldNotPublic, new LocationKey(key, GetMemberName(member)),
+            GetMemberName(member), ToDisplayName(key.DisplayName ?? string.Empty)));
     }
 
     /// <summary>
@@ -1433,7 +1453,10 @@ public sealed partial class AkkaSerializerGenerator
             // Re-declaring (new/override) a member that is itself annotated is ambiguous: report it
             // and carry on with the most-derived declaration.
             if (declarationDiagnostics != null)
+            {
                 AddRedeclaredAnnotatedDiagnostic(member, key, knownTypes, declarationDiagnostics);
+                AddNonPublicFieldDiagnostic(member, symbol, key, declarationDiagnostics);
+            }
 
             // A static or getter-inaccessible [AkkaField] property can never be read by the
             // generated Write path (`message.Property`) -- record it as invalid (AKKASG028) instead

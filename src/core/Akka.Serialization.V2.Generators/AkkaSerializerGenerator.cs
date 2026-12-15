@@ -237,17 +237,6 @@ public sealed partial class AkkaSerializerGenerator : IIncrementalGenerator
                 static (ctx, cancellationToken) => ExtractMessage(ctx, cancellationToken))
             .WithTrackingName(TrackingNames.ExtractedMessages);
 
-        context.RegisterSourceOutput(extractedMessages.Collect().Combine(context.CompilationProvider), static (ctx, pair) =>
-        {
-            var reported = new HashSet<DiagnosticSpec>();
-            foreach (var declaration in pair.Left)
-            foreach (var diagnostic in declaration.DeclarationDiagnostics)
-            {
-                if (reported.Add(diagnostic))
-                    ctx.ReportDiagnostic(DiagnosticRegistry.ToDiagnostic(diagnostic, declaration.Locations, pair.Right));
-            }
-        });
-
         var messageSchemas = extractedMessages
             .Select(static (extracted, _) => extracted.Info)
             .WithTrackingName(TrackingNames.MessageSchemas);
@@ -391,6 +380,12 @@ public sealed partial class AkkaSerializerGenerator : IIncrementalGenerator
         // location-only edit: this stage never combines the location bag, so it stays Cached exactly
         // when it always did.
         context.RegisterSourceOutput(resolvedSerializers, static (ctx, resolved) => EmitResolvedSerializer(ctx, resolved));
+
+        // Declaration diagnostics also run when there are no serializers. AKKASG058 needs the
+        // complete local reachability set to tell which message schemas have a generated writer.
+        context.RegisterSourceOutput(
+            extractedMessages.Collect().Combine(resolvedSerializers.Collect()).Combine(context.CompilationProvider),
+            static (ctx, pair) => ReportMessageDeclarationDiagnostics(ctx, pair.Left.Left, pair.Left.Right, pair.Right));
 
         // S6 "locations": ALL diagnostic reporting for a resolved serializer's own gate/validation
         // diagnostics moved OUT of EmitResolvedSerializer and into this diagnostics-only output, so it

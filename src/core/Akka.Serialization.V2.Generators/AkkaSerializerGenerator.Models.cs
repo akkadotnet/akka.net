@@ -2199,6 +2199,8 @@ public sealed partial class AkkaSerializerGenerator
         RedeclaredAnnotatedMember,
         InheritedFieldMembersSerialized,
         HidesAnnotatedMember,
+        FieldNotPublic,
+        NestedValueNotSealed,
         FormatterTypeNotAccessible
     }
 

@@ -354,17 +354,13 @@ public sealed partial class AkkaSerializerGenerator
     /// </summary>
     private static void EmitResolvedSerializer(SourceProductionContext context, ResolvedSerializer resolved)
     {
-        if (!resolved.IsEmittable)
-            return;
-
-        // Emission is suppressed by an ERROR-severity diagnostic only -- a Warning (e.g. AKKASG025,
-        // AKKASG027) still lets the serializer generate normally, exactly as the old
-        // isValid-returning Validate* chain already behaved (see ValidateResolved).
-        if (resolved.ValidationDiagnostics.Any(diagnostic => DiagnosticRegistry.Resolve(diagnostic.Key).DefaultSeverity == DiagnosticSeverity.Error))
-            return;
-
-        context.AddSource(resolved.Serializer.ClassName + ".AkkaSerialization.g.cs", Generate(resolved));
+        if (CanEmitSerializer(resolved))
+            context.AddSource(resolved.Serializer.ClassName + ".AkkaSerialization.g.cs", Generate(resolved));
     }
+
+    private static bool CanEmitSerializer(ResolvedSerializer resolved)
+        => resolved.IsEmittable && !resolved.ValidationDiagnostics.Any(diagnostic =>
+            DiagnosticRegistry.Resolve(diagnostic.Key).DefaultSeverity == DiagnosticSeverity.Error);
 
     /// <summary>
     /// Reports a resolved serializer's own diagnostics (gate, then validation -- the same order the
@@ -853,20 +849,29 @@ public sealed partial class AkkaSerializerGenerator
             w.Raw("public override int Identifier => ").Number(serializer.SerializerId).Line(";");
             w.BlankLine();
             GenerateRegistration(w, serializer);
-            GenerateManifest(w, resolved.TopLevelMessages, serializer.CompilationAssemblyName);
+            var exactTypes = new HashSet<TypeKey>(resolved.ReachableMessages
+                .Where(message => !message.IsSealed && !message.IsValueType && !message.IsTopLevelUnion && !message.IsFormatterBacked)
+                .Select(message => message.Key));
+            var topLevel = resolved.TopLevelMessages.Members;
+            var exactBaseNames = new HashSet<string>(topLevel.Where(member => exactTypes.Contains(member.Key))
+                .Select(member => member.TypeFullName), StringComparer.Ordinal);
+            // Registered subclasses must be handled before their bases can reject them.
+            var writeDispatch = topLevel.OrderByDescending(member =>
+                resolved.ResolvedMessagesByType[member.Key].BaseTypeNames.Count(exactBaseNames.Contains)).ToArray();
+            GenerateManifest(w, writeDispatch, exactTypes, serializer.CompilationAssemblyName);
             GenerateTypeDispatch(w, resolved);
             GenerateSerialize(w);
             // Inline writing is only on when the read hook is emitted too: a serializer without the hook would
             // write inline and then read through the slower raw-value copy.
             var emitsInlineHooks = serializer.CanGenerateUtf8Deserialize && Utf8Candidates(resolved.TopLevelMessages).Length > 0;
-            GenerateSerializeMessagePack(w, resolved.TopLevelMessages, serializer.CompilationAssemblyName, emitsInlineHooks);
+            GenerateSerializeMessagePack(w, writeDispatch, exactTypes, serializer.CompilationAssemblyName, emitsInlineHooks);
             GenerateDeserialize(w, resolved.TopLevelMessages);
             if (serializer.CanGenerateUtf8Deserialize)
             {
                 GenerateUtf8Deserialize(w, resolved.TopLevelMessages, inlineRead: false);
                 GenerateUtf8Deserialize(w, resolved.TopLevelMessages, inlineRead: true);
             }
-            GenerateSizeHint(w, resolved.TopLevelMessages);
+            GenerateSizeHint(w, writeDispatch, exactTypes);
             GenerateFieldlessReadHelper(w, resolved.TopLevelMessages);
 
             // The union plan was already resolved to (signature -> helper name) once, in
@@ -877,9 +882,9 @@ public sealed partial class AkkaSerializerGenerator
             foreach (var message in resolved.ReachableMessages)
             {
                 GenerateSizeMessage(w, message, unionHelpers);
-                GenerateWriteMessage(w, message, unionHelpers);
+                GenerateWriteMessage(w, message, unionHelpers, exactTypes);
                 if (serializer.OrdinalStringCollectionWriters.Contains(message.Key))
-                    GenerateWriteMessage(w, message, unionHelpers, ordinalStringCollections: true);
+                    GenerateWriteMessage(w, message, unionHelpers, exactTypes, ordinalStringCollections: true);
                 GenerateReadMessage(w, message, unionHelpers);
             }
 
@@ -895,8 +900,8 @@ public sealed partial class AkkaSerializerGenerator
     /// <see cref="GenerateSerializeMessagePack"/>, <see cref="GenerateDeserialize"/>, and
     /// <see cref="GenerateSizeHint"/> need for top-level dispatch, and nothing more (in particular,
     /// no <see cref="FieldInfo"/>, so the top-level set stays cheap to hold in the cached
-    /// <see cref="ResolvedSerializer"/> model). Preserves <paramref name="messages"/>'s exact order --
-    /// the same order the dispatch switches have always emitted in.
+    /// <see cref="ResolvedSerializer"/> model). Preserves <paramref name="messages"/>'s order
+    /// for deserialization. Write dispatch orders registered subclasses before their bases.
     /// </summary>
     private static ClosedSet BuildClosedSet(ImmutableArray<MessageInfo> messages)
     {
@@ -1046,7 +1051,33 @@ public sealed partial class AkkaSerializerGenerator
             "This serializer was generated in assembly '" + generatingAssemblyText + "', which does not recognize this type.\"";
     }
 
-    private static void GenerateManifest(CodeWriter w, ClosedSet messages, string generatingAssemblyName)
+    private static void EmitSubclassException(CodeWriter w, ValueExpr value, string typeName, WriteFieldSite? site = null)
+    {
+        var suffix = $"] cannot be written as [{typeName.Replace("global::", string.Empty)}]";
+        if (site is { } field)
+            suffix += $" for property [{field.Name}] on [{field.ContainingType.Replace("global::", string.Empty)}]";
+
+        suffix += ". Seal the declared type" + (site switch
+        {
+            null => ", or mark the subclass with [AkkaSerializable] to register it",
+            { IsDictionaryKey: true } => string.Empty,
+            _ => ", or mark the subclass with [AkkaSerializable] and use a union"
+        });
+        w.Raw("throw new global::System.Runtime.Serialization.SerializationException(").StringLiteral("Runtime type [")
+            .Raw(" + ((object)").Value(value).Raw(").GetType() + ").StringLiteral(suffix + ".").Raw(")");
+    }
+
+    private static void EmitRejectSubclass(CodeWriter w, ValueExpr value, string typeName, WriteFieldSite? site = null)
+    {
+        w.Raw("if (((object)").Value(value).Raw(").GetType() != typeof(").Type(TypeName.Global(typeName)).Line("))");
+        using (w.Indented())
+        {
+            EmitSubclassException(w, value, typeName, site);
+            w.Line(";");
+        }
+    }
+
+    private static void GenerateManifest(CodeWriter w, IEnumerable<ClosedSetMember> messages, HashSet<TypeKey> exactTypes, string generatingAssemblyName)
     {
         w.Line("public override string Manifest(object obj)");
         using (w.Block())
@@ -1054,8 +1085,22 @@ public sealed partial class AkkaSerializerGenerator
             w.Line("return obj switch");
             using (w.ExpressionBlock())
             {
-                foreach (var message in messages.Members)
-                    w.Type(TypeName.Global(message.TypeFullName)).Raw(" => ").StringLiteral(message.Manifest).Line(",");
+                foreach (var message in messages)
+                {
+                    w.Type(TypeName.Global(message.TypeFullName)).Raw(" => ");
+                    if (exactTypes.Contains(message.Key))
+                    {
+                        w.Raw("obj.GetType() == typeof(").Type(TypeName.Global(message.TypeFullName))
+                            .Raw(") ? ").StringLiteral(message.Manifest).Raw(" : ");
+                        EmitSubclassException(w, ValueExpr.GeneratorOwned("obj"), message.TypeFullName);
+                    }
+                    else
+                    {
+                        w.StringLiteral(message.Manifest);
+                    }
+
+                    w.Line(",");
+                }
                 w.Raw("_ => throw new global::System.ArgumentException(").Raw(BuildUnsupportedTypeExceptionMessage(generatingAssemblyName)).Line(", nameof(obj))");
             }
         }
@@ -1144,7 +1189,8 @@ public sealed partial class AkkaSerializerGenerator
         w.BlankLine();
     }
 
-    private static void GenerateSerializeMessagePack(CodeWriter w, ClosedSet messages, string generatingAssemblyName, bool writesInlinePayload)
+    private static void GenerateSerializeMessagePack(CodeWriter w, IEnumerable<ClosedSetMember> messages, HashSet<TypeKey> exactTypes,
+        string generatingAssemblyName, bool writesInlinePayload)
     {
         if (writesInlinePayload)
         {
@@ -1158,10 +1204,12 @@ public sealed partial class AkkaSerializerGenerator
             w.Line("switch (obj)");
             using (var sw = w.Switch())
             {
-                foreach (var message in messages.Members)
+                foreach (var message in messages)
                 {
                     using (sw.CaseTypePattern(TypeName.Global(message.TypeFullName), "message"))
                     {
+                        if (exactTypes.Contains(message.Key))
+                            EmitRejectSubclass(w, ValueExpr.GeneratorOwned("message"), message.TypeFullName);
                         w.Raw("Write").Identifier(message.MethodName).Line("(ref writer, message);");
                         w.Line("break;");
                     }
@@ -1486,7 +1534,7 @@ public sealed partial class AkkaSerializerGenerator
         }
     }
 
-    private static void GenerateSizeHint(CodeWriter w, ClosedSet messages)
+    private static void GenerateSizeHint(CodeWriter w, IEnumerable<ClosedSetMember> messages, HashSet<TypeKey> exactTypes)
     {
         w.Line("public override int SizeHint(object obj)");
         using (w.Block())
@@ -1494,8 +1542,13 @@ public sealed partial class AkkaSerializerGenerator
             w.Line("return obj switch");
             using (w.ExpressionBlock())
             {
-                foreach (var message in messages.Members)
-                    w.Type(TypeName.Global(message.TypeFullName)).Raw(" message => SizeOf").Identifier(message.MethodName).Line("(message),");
+                foreach (var message in messages)
+                {
+                    w.Type(TypeName.Global(message.TypeFullName)).Raw(" message");
+                    if (exactTypes.Contains(message.Key))
+                        w.Raw(" when obj.GetType() == typeof(").Type(TypeName.Global(message.TypeFullName)).Raw(")");
+                    w.Raw(" => SizeOf").Identifier(message.MethodName).Line("(message),");
+                }
                 w.Line("_ => global::Akka.Serialization.SerializerV2.UnknownSize");
             }
         }
@@ -1823,7 +1876,7 @@ public sealed partial class AkkaSerializerGenerator
     // The scoped sharding statistics format uses this partial overload to preserve ordinal shard ID order.
     private const string OrdinalStringCollectionWriter = "WriteWithOrdinalStringCollections";
 
-    private static void GenerateWriteMessage(CodeWriter w, MessageInfo message, ImmutableDictionary<string, string> unionHelpers,
+    private static void GenerateWriteMessage(CodeWriter w, MessageInfo message, ImmutableDictionary<string, string> unionHelpers, HashSet<TypeKey> exactTypes,
         bool ordinalStringCollections = false)
     {
         if (ordinalStringCollections)
@@ -1852,7 +1905,7 @@ public sealed partial class AkkaSerializerGenerator
             w.Raw("writer.WriteMapHeader(").Number(message.Fields.Length).Line(");");
             var alloc = new NameAlloc();
             foreach (var field in message.Fields)
-                GenerateWriteField(w, unionHelpers, message, field, alloc, ordinalStringCollections);
+                GenerateWriteField(w, unionHelpers, message, field, alloc, exactTypes, ordinalStringCollections);
         }
 
         w.BlankLine();
@@ -2365,10 +2418,13 @@ public sealed partial class AkkaSerializerGenerator
         }
     }
 
+    private readonly record struct WriteFieldSite(string Name, string ContainingType, HashSet<TypeKey> ExactTypes, bool IsDictionaryKey = false);
+
     private static void GenerateWriteField(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, MessageInfo message, FieldInfo field,
-        NameAlloc alloc, bool ordinalStringCollections)
+        NameAlloc alloc, HashSet<TypeKey> exactTypes, bool ordinalStringCollections)
     {
         var value = ValueExpr.GeneratorOwned("message").Member(field.Name);
+        var site = new WriteFieldSite(field.Name, message.FullyQualifiedName, exactTypes);
         EmitRejectNull(w, message, field, value);
 
         w.Raw("writer.WriteInt32(").Number(field.Index).Line(");");
@@ -2380,7 +2436,7 @@ public sealed partial class AkkaSerializerGenerator
                 w.Line("writer.WriteNil();");
             w.Line("else");
             using (w.Block())
-                GenerateWriteFieldValue(w, unionHelpers, field.AsOptionInner(), value.Member("Value"), alloc, ordinalStringCollections);
+                GenerateWriteFieldValue(w, unionHelpers, field.AsOptionInner(), value.Member("Value"), alloc, site, ordinalStringCollections);
             return;
         }
 
@@ -2391,25 +2447,25 @@ public sealed partial class AkkaSerializerGenerator
                 w.Line("writer.WriteNil();");
             w.Line("else");
             using (w.Indented())
-                GenerateWriteFieldValue(w, unionHelpers, field, value.Member("Value"), alloc, ordinalStringCollections);
+                GenerateWriteFieldValue(w, unionHelpers, field, value.Member("Value"), alloc, site, ordinalStringCollections);
             return;
         }
 
-        GenerateWriteFieldValue(w, unionHelpers, field, value, alloc, ordinalStringCollections);
+        GenerateWriteFieldValue(w, unionHelpers, field, value, alloc, site, ordinalStringCollections);
     }
 
     private static void GenerateWriteFieldValue(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, FieldInfo field, ValueExpr value,
-        NameAlloc alloc, bool ordinalStringCollections)
+        NameAlloc alloc, WriteFieldSite site, bool ordinalStringCollections)
     {
         if (IsFixedShape(field.Mapping.Kind))
         {
-            EmitWriteFixedShape(w, unionHelpers, field.Mapping.AsCollectionElement(field.TypeFullName, field.IsNullable), value, alloc);
+            EmitWriteFixedShape(w, unionHelpers, field.Mapping.AsCollectionElement(field.TypeFullName, field.IsNullable), value, alloc, site);
             return;
         }
 
         if (IsCollectionKind(field.Mapping.Kind))
         {
-            EmitWriteCollectionBody(w, unionHelpers, field.Mapping, value, alloc, ordinalStringCollections);
+            EmitWriteCollectionBody(w, unionHelpers, field.Mapping, value, alloc, site, ordinalStringCollections);
             return;
         }
 
@@ -2463,24 +2519,9 @@ public sealed partial class AkkaSerializerGenerator
                 w.Raw("writer.WriteInt32((int)").Value(value).Line(");");
                 break;
             case FieldKind.Object:
-                // Mirrors FieldKind.Formatted below: when the nested type is a value type, a
-                // nullable field was already unwrapped to its non-nullable .Value by the caller
-                // (GenerateWriteField's IsNullableValueField branch), so no further null-check is
-                // possible (or needed) here -- only a genuinely nullable REFERENCE nested type
-                // needs the runtime "is null" guard.
-                if ((field.IsNullable || !field.RejectsNull) && IsReferenceLike(field))
-                {
-                    w.Raw("if (").Value(value).Line(" is null)");
-                    using (w.Indented())
-                        w.Line("writer.WriteNil();");
-                    w.Line("else");
-                    using (w.Indented())
-                        w.Raw("Write").Identifier(GetObjectMethodName(field.Mapping)).Raw("(ref writer, ").Value(Bridged(field.Mapping, value)).Line(");");
-                }
-                else
-                {
-                    w.Raw("Write").Identifier(GetObjectMethodName(field.Mapping)).Raw("(ref writer, ").Value(Bridged(field.Mapping, value)).Line(");");
-                }
+                // GenerateWriteField already unwrapped nullable structs.
+                EmitWriteObject(w, field.Mapping, value, alloc, site,
+                    checkNull: (field.IsNullable || !field.RejectsNull) && IsReferenceLike(field));
                 break;
             case FieldKind.Formatted:
                 if (field.IsNullable && IsReferenceLike(field))
@@ -2811,8 +2852,49 @@ public sealed partial class AkkaSerializerGenerator
 
     // ----- WRITE -----
 
+    private static void EmitWriteObject(CodeWriter w, TypeMapping mapping, ValueExpr value, NameAlloc alloc,
+        WriteFieldSite site, bool checkNull)
+    {
+        var checkExactType = site.ExactTypes.Contains(mapping.Key);
+        if (checkExactType)
+        {
+            // Compare and write the very same value, even when the getter computes it.
+            var nestedValue = alloc.Next("nestedValue");
+            w.Raw("var ").Local(nestedValue).Raw(" = ").Value(value).Line(";");
+            value = nestedValue;
+        }
+
+        void WriteValue(ValueExpr payload)
+        {
+            if (checkExactType)
+                EmitRejectSubclass(w, payload, mapping.TypeFullName, site);
+            w.Raw("Write").Identifier(GetObjectMethodName(mapping)).Raw("(ref writer, ").Value(Bridged(mapping, payload)).Line(");");
+        }
+
+        if (!checkNull)
+        {
+            WriteValue(value);
+            return;
+        }
+
+        w.Raw("if (").Value(value).Line(" is null)");
+        using (w.Indented())
+            w.Line("writer.WriteNil();");
+        w.Line("else");
+        if (checkExactType)
+        {
+            using (w.Block())
+                WriteValue(value);
+        }
+        else
+        {
+            using (w.Indented())
+                WriteValue(mapping.IsValueType ? value.Member("Value") : value);
+        }
+    }
+
     private static void EmitWriteCollectionBody(CodeWriter w, ImmutableDictionary<string, string> unionHelpers,
-        TypeMapping mapping, ValueExpr value, NameAlloc alloc, bool ordinalStringCollections = false)
+        TypeMapping mapping, ValueExpr value, NameAlloc alloc, WriteFieldSite site, bool ordinalStringCollections = false)
     {
         w.Raw("if (").Value(value).Line(IsStructCollectionKind(mapping.Kind) ? ".IsDefault)" : " is null)");
         using (w.Block())
@@ -2824,28 +2906,28 @@ public sealed partial class AkkaSerializerGenerator
             if (ordinalStringCollections && (isMap || mapping.Kind is FieldKind.ImmutableHashSet or FieldKind.IImmutableSet)
                 && mapping.TypeArguments[0].Kind == FieldKind.String)
             {
-                EmitWriteOrdinalStringCollection(w, unionHelpers, mapping, value, alloc, isMap);
+                EmitWriteOrdinalStringCollection(w, unionHelpers, mapping, value, alloc, site, isMap);
             }
             else if (isMap)
             {
                 w.Raw("writer.WriteMapHeader(").Value(value).Line(".Count);");
                 EmitMapEntries(w, mapping, value, alloc, kvp =>
                 {
-                    EmitWriteElement(w, unionHelpers, mapping.TypeArguments[0], ((ValueExpr)kvp).Member("Key"), alloc);
-                    EmitWriteElement(w, unionHelpers, mapping.TypeArguments[1], ((ValueExpr)kvp).Member("Value"), alloc);
+                    EmitWriteElement(w, unionHelpers, mapping.TypeArguments[0], ((ValueExpr)kvp).Member("Key"), alloc, site with { IsDictionaryKey = true });
+                    EmitWriteElement(w, unionHelpers, mapping.TypeArguments[1], ((ValueExpr)kvp).Member("Value"), alloc, site);
                 });
             }
             else
             {
                 w.Raw("writer.WriteArrayHeader(").Value(value.Member(CollectionCountMember(mapping.Kind))).Line(");");
                 EmitCollectionElements(w, mapping, value, alloc,
-                    item => EmitWriteElement(w, unionHelpers, mapping.TypeArguments[0], item, alloc));
+                    item => EmitWriteElement(w, unionHelpers, mapping.TypeArguments[0], item, alloc, site));
             }
         }
     }
 
     private static void EmitWriteOrdinalStringCollection(CodeWriter w, ImmutableDictionary<string, string> unionHelpers,
-        TypeMapping mapping, ValueExpr value, NameAlloc alloc, bool isMap)
+        TypeMapping mapping, ValueExpr value, NameAlloc alloc, WriteFieldSite site, bool isMap)
     {
         w.Raw(isMap ? "writer.WriteMapHeader(" : "writer.WriteArrayHeader(").Value(value.Member("Count")).Line(");");
         var item = alloc.Next("item");
@@ -2855,12 +2937,12 @@ public sealed partial class AkkaSerializerGenerator
         {
             if (isMap)
             {
-                EmitWriteElement(w, unionHelpers, mapping.TypeArguments[0], ((ValueExpr)item).Member("Key"), alloc);
-                EmitWriteElement(w, unionHelpers, mapping.TypeArguments[1], ((ValueExpr)item).Member("Value"), alloc);
+                EmitWriteElement(w, unionHelpers, mapping.TypeArguments[0], ((ValueExpr)item).Member("Key"), alloc, site with { IsDictionaryKey = true });
+                EmitWriteElement(w, unionHelpers, mapping.TypeArguments[1], ((ValueExpr)item).Member("Value"), alloc, site);
             }
             else
             {
-                EmitWriteElement(w, unionHelpers, mapping.TypeArguments[0], item, alloc);
+                EmitWriteElement(w, unionHelpers, mapping.TypeArguments[0], item, alloc, site);
             }
         }
     }
@@ -2966,11 +3048,11 @@ public sealed partial class AkkaSerializerGenerator
             emitElement(item);
     }
 
-    private static void EmitWriteElement(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, TypeMapping mapping, ValueExpr value, NameAlloc alloc)
+    private static void EmitWriteElement(CodeWriter w, ImmutableDictionary<string, string> unionHelpers, TypeMapping mapping, ValueExpr value, NameAlloc alloc, WriteFieldSite site)
     {
         if (IsFixedShape(mapping.Kind))
         {
-            EmitWriteFixedShape(w, unionHelpers, mapping, value, alloc);
+            EmitWriteFixedShape(w, unionHelpers, mapping, value, alloc, site);
             return;
         }
 
@@ -2985,29 +3067,17 @@ public sealed partial class AkkaSerializerGenerator
                     w.Line("writer.WriteNil();");
                 w.Line("else");
                 using (w.Block())
-                    EmitWriteCollectionBody(w, unionHelpers, mapping, value.Member("Value"), alloc);
+                    EmitWriteCollectionBody(w, unionHelpers, mapping, value.Member("Value"), alloc, site);
                 return;
             }
 
-            EmitWriteCollectionBody(w, unionHelpers, mapping, value, alloc);
+            EmitWriteCollectionBody(w, unionHelpers, mapping, value, alloc, site);
             return;
         }
 
         if (mapping.Kind == FieldKind.Object)
         {
-            if (mapping.IsValueType && !mapping.IsNullable)
-            {
-                w.Raw("Write").Identifier(GetObjectMethodName(mapping)).Raw("(ref writer, ").Value(Bridged(mapping, value)).Line(");");
-                return;
-            }
-
-            var writeValue = mapping.IsValueType ? value.Member("Value") : value;
-            w.Raw("if (").Value(value).Line(" is null)");
-            using (w.Indented())
-                w.Line("writer.WriteNil();");
-            w.Line("else");
-            using (w.Indented())
-                w.Raw("Write").Identifier(GetObjectMethodName(mapping)).Raw("(ref writer, ").Value(Bridged(mapping, writeValue)).Line(");");
+            EmitWriteObject(w, mapping, value, alloc, site, checkNull: !mapping.IsValueType || mapping.IsNullable);
             return;
         }
 

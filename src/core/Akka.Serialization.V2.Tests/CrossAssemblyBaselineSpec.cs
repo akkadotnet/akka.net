@@ -40,7 +40,10 @@ public sealed class CrossAssemblyBaselineSpec
             namespace CrossAssemblyBaseline.Case1.AssemblyA;
 
             [AkkaSerializable]
-            public sealed record Money([property: AkkaField(1)] long Cents);
+            public record Money([property: AkkaField(1)] long Cents);
+
+            [AkkaSerializable(Manifest = "holder-v1")]
+            public sealed record Holder([property: AkkaField(1)] Money Amount);
 
             [AkkaSerializable]
             public sealed class Stamp
@@ -65,6 +68,7 @@ public sealed class CrossAssemblyBaselineSpec
             public sealed record Pay([property: AkkaField(1)] Money Amount, [property: AkkaField(2)] Stamp Stamp) : IShop;
 
             [AkkaSerializer<IShop>("shop", 130001)]
+            [AkkaSerializerIncludes<Holder>]
             public sealed partial class ShopSerializer : AkkaSerializer
             { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
             """;
@@ -103,6 +107,8 @@ public sealed class CrossAssemblyBaselineSpec
         // generator run would have produced for the same declaration.
         all.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         all.Should().NotContain(d => d.Id == "AKKASG007" || d.Id == "AKKASG023" || d.Id == "AKKASG039");
+        generatorDiagnostics.Should().NotContain(d => d.Id == "AKKASG059");
+        generatedSource.Should().Contain(".GetType() != typeof(global::CrossAssemblyBaseline.Case1.AssemblyA.Money)");
         generatedSource.Should().Contain("WriteMoney").And.Contain("ReadMoney");
         // A's readonly [AkkaField] fields are read from metadata like properties.
         generatedSource.Should().Contain("ReadStamp").And.Contain("Issuer").And.Contain("Serial");
@@ -406,7 +412,7 @@ public sealed class CrossAssemblyBaselineSpec
     // this decision, so there is no "before" behavior to pin.
     // ------------------------------------------------------------------------------------------
 
-    [Theory(DisplayName = "AKKASG039: a nested field type whose own [AkkaField] member is internal-only (no InternalsVisibleTo) fails AKKASG039 naming that member, not just the type")]
+    [Theory(DisplayName = "Should_WarnForNonPublicAkkaFields_When_NoLocalSerializerCoversTheType")]
     [InlineData("""
         public sealed class Money
         {
@@ -454,14 +460,7 @@ public sealed class CrossAssemblyBaselineSpec
             {{money}}
             """;
 
-        const string sourceB = """
-            #nullable enable
-            using Akka.Actor;
-            using Akka.Serialization.V2;
-            using CrossAssemblyBaseline.Case7.AssemblyA;
-
-            namespace CrossAssemblyBaseline.Case7.AssemblyB;
-
+        const string shopSerializer = """
             public interface IShop { }
 
             [AkkaSerializable(Manifest = "pay-v1")]
@@ -471,6 +470,15 @@ public sealed class CrossAssemblyBaselineSpec
             public sealed partial class ShopSerializer : AkkaSerializer
             { public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system); }
             """;
+
+        const string sourceB = """
+            #nullable enable
+            using Akka.Actor;
+            using Akka.Serialization.V2;
+            using CrossAssemblyBaseline.Case7.AssemblyA;
+
+            namespace CrossAssemblyBaseline.Case7.AssemblyB;
+            """ + "\n" + shopSerializer;
 
         var assemblyA = CompileAssemblyAToReference(sourceA, "CrossAssemblyBaseline.Case7.A");
         var (generatorDiagnostics, compileDiagnostics, generatedSource) = RunGeneratorAgainstB(sourceB, assemblyA, "CrossAssemblyBaseline.Case7.B");
@@ -487,6 +495,16 @@ public sealed class CrossAssemblyBaselineSpec
             d.GetMessage(null).Contains(reason, StringComparison.Ordinal) &&
             d.GetMessage(null).Contains("ShopSerializer", StringComparison.Ordinal));
         generatedSource.Should().BeEmpty("AKKASG039 is an error, so the pipeline skips AddSource for ShopSerializer");
+
+        var owner = GeneratorTestHarness.RunIncremental(sourceA, sourceA + "\n" + shopSerializer);
+        var warning = owner.Before.GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG058").Which;
+        warning.Severity.Should().Be(DiagnosticSeverity.Warning);
+        warning.GetMessage().Should().Contain("Secret").And.Contain("Money").And.Contain("public");
+        warning.Location.SourceTree!.GetText().ToString(warning.Location.SourceSpan).Should().Be("Secret");
+
+        owner.After.GeneratorDiagnostics.Should().NotContain(d => d.Id == "AKKASG058");
+        owner.After.CompileDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        owner.After.GeneratedSources["ShopSerializer.AkkaSerialization.g.cs"].Should().Contain("message.Secret");
     }
 
     [Theory(DisplayName = "Cross-assembly baseline: a protected internal [AkkaField] member on a base class in a referenced assembly is serialized only with InternalsVisibleTo, else AKKASG028")]
