@@ -28,6 +28,7 @@ public sealed class InheritanceDispatchOrderingSpec
         using Akka.Actor;
         using Akka.Serialization.V2;
         using MessagePack;
+        using SerializerFoundation;
 
         namespace InheritanceOrdering;
 
@@ -45,15 +46,23 @@ public sealed class InheritanceDispatchOrderingSpec
 
         public sealed class FormatterBaseFormatter : IAkkaMessagePackFormatter<FormatterBase>
         {
-            public void Write(ref MessagePackWriter writer, FormatterBase value) => writer.Write(0);
-            public FormatterBase Read(ref MessagePackReader reader) => new FormatterBase();
+            public void Write(ref BufferWriterWriteBuffer writer, FormatterBase value) => writer.WriteByte(0);
+            public FormatterBase Read(ref MessagePackReader reader)
+            {
+                reader.ReadByte();
+                return new FormatterBase();
+            }
             public int SizeOf(FormatterBase value) => 1;
         }
 
         public sealed class FormatterSubFormatter : IAkkaMessagePackFormatter<FormatterSub>
         {
-            public void Write(ref MessagePackWriter writer, FormatterSub value) => writer.Write(0);
-            public FormatterSub Read(ref MessagePackReader reader) => new FormatterSub();
+            public void Write(ref BufferWriterWriteBuffer writer, FormatterSub value) => writer.WriteByte(0);
+            public FormatterSub Read(ref MessagePackReader reader)
+            {
+                reader.ReadByte();
+                return new FormatterSub();
+            }
             public int SizeOf(FormatterSub value) => 1;
         }
 
