@@ -92,10 +92,11 @@ public static class ShardingProducerController
         /// <param name="cancellationToken">Optional - a CancellationToken.
         /// 
         /// Note: this token only cancels the receipt of the Ack (long) - it does not stop the message from being delivered.</param>
-        /// <returns>A task that will complete once the message has been successfully persisted by the <see cref="ProducerController"/>.</returns>
+        /// <returns>A task that will complete once the message has been successfully persisted by the <see cref="ProducerController"/>.
+        /// <c>akka.actor.ask-timeout</c> does not apply.</returns>
         public Task<long> AskNextTo(EntityId entityId, T msg, CancellationToken cancellationToken = default)
         {
-            return AskNextToRef.Ask<long>(Wrapper, cancellationToken: cancellationToken, timeout: null);
+            return AskNextToRef.Ask<long>(Wrapper, Timeout.InfiniteTimeSpan, cancellationToken);
 
             MessageWithConfirmation<T> Wrapper(IActorRef r)
             {

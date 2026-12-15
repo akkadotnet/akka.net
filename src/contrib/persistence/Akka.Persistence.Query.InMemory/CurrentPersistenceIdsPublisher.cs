@@ -43,7 +43,7 @@ namespace Akka.Persistence.Query.InMemory
                 case Request _:
                     Become(Initializing);
                     _journalRef
-                        .Ask<MemoryJournal.CurrentPersistenceIds>(new MemoryJournal.SelectCurrentPersistenceIds(0, Self))
+                        .Ask<MemoryJournal.CurrentPersistenceIds>(replyTo => new MemoryJournal.SelectCurrentPersistenceIds(0, replyTo), null, default)
                         .PipeTo(Self);
                     return true;
                 
@@ -89,7 +89,7 @@ namespace Akka.Persistence.Query.InMemory
                     }
                     
                     _journalRef
-                        .Ask<MemoryJournal.CurrentPersistenceIds>(new MemoryJournal.SelectCurrentPersistenceIds(0, Self))
+                        .Ask<MemoryJournal.CurrentPersistenceIds>(replyTo => new MemoryJournal.SelectCurrentPersistenceIds(0, replyTo), null, default)
                         .PipeTo(Self);
                     return true;
                     
@@ -175,7 +175,7 @@ namespace Akka.Persistence.Query.InMemory
                 case Request _:
                     Become(Waiting);
                     _journalRef
-                        .Ask<MemoryJournal.CurrentPersistenceIds>(new MemoryJournal.SelectCurrentPersistenceIds(_lastOrderingOffset, Self))
+                        .Ask<MemoryJournal.CurrentPersistenceIds>(replyTo => new MemoryJournal.SelectCurrentPersistenceIds(_lastOrderingOffset, replyTo), null, default)
                         .PipeTo(Self);
                     return true;
                 
@@ -246,7 +246,7 @@ namespace Akka.Persistence.Query.InMemory
                 case Continue _:
                     Become(Waiting);
                     _journalRef
-                        .Ask<MemoryJournal.CurrentPersistenceIds>(new MemoryJournal.SelectCurrentPersistenceIds(_lastOrderingOffset, Self))
+                        .Ask<MemoryJournal.CurrentPersistenceIds>(replyTo => new MemoryJournal.SelectCurrentPersistenceIds(_lastOrderingOffset, replyTo), null, default)
                         .PipeTo(Self);
                     return true;
                 

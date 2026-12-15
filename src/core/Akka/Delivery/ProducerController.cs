@@ -219,7 +219,8 @@ public static class ProducerController
         /// <param name="cancellationToken">Optional - a CancellationToken.
         ///
         /// Note: this token only cancels the receipt of the Ack (long) - it does not stop the message from being delivered.</param>
-        /// <returns>A task that will complete once the message has been successfully persisted by the <see cref="ProducerController"/>.</returns>
+        /// <returns>A task that will complete once the message has been successfully persisted by the <see cref="ProducerController"/>.
+        /// <c>akka.actor.ask-timeout</c> does not apply.</returns>
         public Task<long> AskNextTo(T msg, CancellationToken cancellationToken = default)
         {
             MessageWithConfirmation<T> Wrapper(IActorRef r)
@@ -227,7 +228,7 @@ public static class ProducerController
                 return new MessageWithConfirmation<T>(msg, r);
             }
 
-            return SendNextTo.Ask<long>(Wrapper, cancellationToken: cancellationToken, timeout: null);
+            return SendNextTo.Ask<long>(Wrapper, Timeout.InfiniteTimeSpan, cancellationToken);
         }
 
         /// <summary>

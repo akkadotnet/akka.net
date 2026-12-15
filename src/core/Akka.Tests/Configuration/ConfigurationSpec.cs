@@ -55,7 +55,7 @@ namespace Akka.Tests.Configuration
             settings.ProviderClass.ShouldBe(ProviderSelection.Local.Instance.Fqn);
             settings.SupervisorStrategyClass.ShouldBe(typeof (DefaultSupervisorStrategy).FullName);
             settings.CreationTimeout.Seconds.ShouldBe(20);
-            settings.AskTimeout.ShouldBe(Timeout.InfiniteTimeSpan);
+            settings.AskTimeout.ShouldBe(TimeSpan.FromSeconds(5));
             settings.SerializeAllMessages.ShouldBeFalse();
             settings.SerializeAllCreators.ShouldBeFalse();
             settings.UnstartedPushTimeout.Seconds.ShouldBe(10);
