@@ -63,8 +63,8 @@ namespace Akka.Remote.Tests.Artery
             public Echo() => ReceiveAny(message => Sender.Tell(message));
         }
 
-        [Fact(DisplayName = "An idle Artery peer harmlessly quarantines a gracefully terminated incarnation and accepts its replacement")]
-        public async Task Should_QuarantineOldUid_When_PeerTerminatesWithoutFurtherTraffic()
+        [Fact(DisplayName = "An idle Artery peer closes a gracefully terminated incarnation and accepts its replacement")]
+        public async Task Should_CloseOldUid_When_PeerTerminatesWithoutFurtherTraffic()
         {
             var cancellation = TestContext.Current.CancellationToken;
             var quarantineEffects = CreateTestProbe();
@@ -95,12 +95,12 @@ namespace Akka.Remote.Tests.Artery
                 await peer.Terminate().WaitAsync(10.Seconds(), cancellation);
 
                 // Do not send anything to the peer after the warmup. Only the shutdown notice
-                // should quarantine this UID, without a reconnect or a remote DeathWatch.
-                await AwaitAssertAsync(() => association.IsQuarantined(peerUid).Should().BeTrue(
+                // should close this UID, without a reconnect or a remote DeathWatch.
+                await AwaitAssertAsync(() => association.IsClosed(peerUid).Should().BeTrue(
                         "the peer should announce its shutdown without further traffic"),
                     5.Seconds(), cancellationToken: cancellation);
 
-                // A later failure-detector request must leave the first quarantine harmless.
+                // A later failure-detector request must leave the orderly close in place.
                 TransportFor(survivor).Quarantine(peerAddress, peerUid);
 
                 replacement = ActorSystem.Create(peerName, ConfigFor(peerAddress.Port!.Value));
@@ -117,7 +117,8 @@ namespace Akka.Remote.Tests.Artery
                     await survivorProbe.ExpectMsgAsync("replacement", 2.Seconds(), cancellationToken: cancellation);
                 }, 15.Seconds(), cancellationToken: cancellation);
                 association.CurrentState.UniqueRemoteAddress!.Value.Uid.Should().Be(replacementUid);
-                association.IsQuarantined(peerUid).Should().BeTrue();
+                association.IsClosed(peerUid).Should().BeTrue();
+                association.IsQuarantined(peerUid).Should().BeFalse();
                 association.IsQuarantined(replacementUid).Should().BeFalse();
 
                 // Includes the wire notice that would cause the SBR-triggering event on the peer.

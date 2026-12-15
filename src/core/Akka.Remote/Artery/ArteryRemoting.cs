@@ -204,7 +204,7 @@ namespace Akka.Remote.Artery
         /// Read once from <see cref="ArteryTransportSetup"/> in <see cref="Start"/>; <see langword="null"/>
         /// (production default) disables it entirely.
         /// </summary>
-        private Func<object, bool>? _dropOutboundControlMessage;
+        internal Func<object, bool>? DropOutboundControlMessage { private get; set; }
 
         /// <summary>
         /// Bounded retry-resolve for REMOTE-DEPLOYED inbound recipients (Pekko <c>Codecs.scala</c>
@@ -416,7 +416,7 @@ namespace Akka.Remote.Artery
             // (e.g. the poison pool) still overrides this.
             var encodePoolOverride = arteryTransportSetup.Select(s => s.EncodeBufferPool).GetOrElse(null);
             _encodeBufferPool = encodePoolOverride ?? ArrayPool<byte>.Create();
-            _dropOutboundControlMessage = arteryTransportSetup.Select(s => s.DropOutboundControlMessage).GetOrElse(null);
+            DropOutboundControlMessage = arteryTransportSetup.Select(s => s.DropOutboundControlMessage).GetOrElse(null);
             _onInboundLanesInitialized = arteryTransportSetup.Select(s => s.OnInboundLanesInitialized).GetOrElse(null);
             _onBoundPortKnown = arteryTransportSetup.Select(s => s.OnBoundPortKnown).GetOrElse(null);
             _onOutboundControlStarted = arteryTransportSetup.Select(s => s.OnOutboundControlStarted).GetOrElse(null);
@@ -603,7 +603,7 @@ namespace Akka.Remote.Artery
             {
                 association.CompleteOutbound();
                 if (notice is not null && association.IsControlOutboundMaterialized &&
-                    association.CurrentState is { UniqueRemoteAddress: { } peer } state && !state.IsQuarantined(peer.Uid))
+                    association.CurrentState is { UniqueRemoteAddress: { } peer } state && !state.IsQuarantined(peer.Uid) && !state.IsClosed(peer.Uid))
                     association.TryEnqueueControl(new OutboundEnvelope(notice, null, null));
                 association.CompleteControlOutbound();
                 association.CompleteLargeOutbound();
@@ -872,8 +872,22 @@ namespace Akka.Remote.Artery
             // as ordinary messages -- see SystemMessageDeliveryStage's give-up remarks for why this
             // is safe (nothing more will be sent under the given-up incarnation, so its immediate
             // local seqNo/buffer reset cannot desync a still-active peer).
-            if (association.CurrentState.UniqueRemoteAddress is { } peer &&
-                association.IsQuarantined(peer.Uid) &&
+            var state = association.CurrentState;
+            if (state.IsCurrentPeerClosed)
+            {
+                // Remote-watch heartbeats use actor selection but must not restart a closed peer.
+                if (message is ActorSelectionMessage { Message: RemoteWatcher.Heartbeat })
+                    return;
+
+                if (message is not ActorSelectionMessage)
+                {
+                    System.DeadLetters.Tell(message, sender);
+                    return;
+                }
+            }
+
+            if (state.UniqueRemoteAddress is { } peer &&
+                state.IsQuarantined(peer.Uid) &&
                 message is not ActorSelectionMessage)
             {
                 if (association.ShouldLogQuarantineDrop(peer.Uid))
@@ -1019,6 +1033,22 @@ namespace Akka.Remote.Artery
                     "Quarantine requested for [{0}] without a uid; full non-uid quarantine semantics land at " +
                     "gate G3. No action taken.", address);
             }
+        }
+
+        internal void CloseAssociation(Address address, long uid, string reason)
+        {
+            if (_isShutdown)
+                return;
+
+            var association = _registry.AssociationFor(address);
+            if (association.Close(uid, envelope =>
+                {
+                    if (envelope.Message is not IArteryControlMessage)
+                        System.EventStream.Publish(new Dropped(envelope.Message,
+                            $"Outbound Artery association to [{address}] with uid [{uid}] closed",
+                            System.DeadLetters));
+                }))
+                _log.Info("Association to [{0}] with uid [{1}] closed: {2}", address, uid, reason);
         }
 
         private void HandleIncomingConnection(Tcp.IncomingConnection connection, TaskCompletionSource? firstConnectionReached)
@@ -1598,11 +1628,8 @@ namespace Akka.Remote.Artery
                 case ActorSystemTerminating { From: var from } when !_isShutdown && from.Uid == originUid &&
                     _registry.TryGetByUid(originUid) is { } departing && departing.CurrentState.UniqueRemoteAddress == from:
                     // Give the departing system time to flush its remaining streams.
-                    System.Scheduler.Advanced.ScheduleOnce(_settings.FlushWaitOnShutdown, () =>
-                    {
-                        if (!_isShutdown && departing.Quarantine(from.Uid, harmless: true))
-                            _log.Info("Association to [{0}] with uid [{1}] stopped because the peer terminated.", from.Address, from.Uid);
-                    });
+                    System.Scheduler.Advanced.ScheduleOnce(_settings.FlushWaitOnShutdown,
+                        () => CloseAssociation(from.Address, from.Uid, "the peer terminated"));
                     break;
             }
         }
@@ -1822,7 +1849,7 @@ namespace Akka.Remote.Artery
             // Fault-injection test hook (design.md gate G3 correctness suite -- induced ack loss /
             // DeathWatch-under-loss). Production default is null (disabled) -- see
             // ArteryTransportSetup.DropOutboundControlMessage.
-            if (_dropOutboundControlMessage?.Invoke(message) == true)
+            if (DropOutboundControlMessage?.Invoke(message) == true)
             {
                 _log.Debug(
                     "Test hook: dropping outbound Artery control message of type [{0}] to [{1}] (simulated loss).",
@@ -1831,6 +1858,9 @@ namespace Akka.Remote.Artery
             }
 
             var association = _registry.AssociationFor(remoteAddress);
+
+            if (association.CurrentState.IsCurrentPeerClosed && message is not HandshakeReq)
+                return;
 
             // Early shutdown guard -- see EnqueueSystemMessage's matching guard for the full
             // rationale (same race, same quiet drop-to-dead-letters path).
@@ -2636,8 +2666,7 @@ namespace Akka.Remote.Artery
             // the CONTROL stream -- which detects peer death RELIABLY via its periodic heartbeat,
             // unlike the keep-alive-less ordinary stream -- can drive it down when control's own
             // connection fails, instead of leaving an idle ordinary stream stranded on a dead socket
-            // (design.md group 9's canonical reconnect fix; see Association._outboundKillSwitch). The
-            // control stream itself needs no such switch -- it IS the reliable detector. Control also
+            // (design.md group 9's canonical reconnect fix; see Association._outboundKillSwitch). Control also
             // captures its OutgoingConnection materialized task: when that connection is ESTABLISHED
             // it arms the once-per-death ordinary trip (MarkControlHealthy); a connection-refused
             // reconnect attempt faults that task instead, so the edge-detector stays disarmed and the
@@ -2649,12 +2678,11 @@ namespace Akka.Remote.Artery
             {
                 if (isControlStream)
                 {
-                    if (_onOutboundControlStarted is { } onControlStarted)
-                    {
-                        var connectionSwitch = KillSwitches.Shared($"arteryOutboundControlTestSwitch-{remoteAddress}");
-                        preambleAndFrames = preambleAndFrames.Via(connectionSwitch.Flow<ReadOnlySequence<byte>>());
-                        onControlStarted(remoteAddress, () => connectionSwitch.Abort(new IOException("Artery control connection aborted by test hook.")));
-                    }
+                    var connectionSwitch = KillSwitches.Shared($"arteryOutboundControl-{remoteAddress}");
+                    association.SetControlKillSwitch(connectionSwitch);
+                    preambleAndFrames = preambleAndFrames.Via(connectionSwitch.Flow<ReadOnlySequence<byte>>());
+                    _onOutboundControlStarted?.Invoke(remoteAddress,
+                        () => connectionSwitch.Abort(new IOException("Artery control connection aborted by test hook.")));
 
                     // halfClose: false on every outbound connection: upstream completion then
                     // sends Tcp.Close, which drains and closes, instead of ConfirmedClose (#8629).
@@ -2865,12 +2893,12 @@ namespace Akka.Remote.Artery
         {
             if (streamId == ArteryStreamId.Control)
             {
-                if (!association.ShouldRestartControl())
+                if (association.IsControlShutDown)
                     return;
 
                 System.Scheduler.Advanced.ScheduleOnce(_settings.OutboundRestartBackoff, () =>
                 {
-                    if (!association.ShouldRestartControl())
+                    if (association.IsControlShutDown)
                         return;
 
                     // Open the gate HERE, not before the backoff. EnqueueControl materializes on
@@ -2881,7 +2909,8 @@ namespace Akka.Remote.Artery
                     // configured 1/second (build 131174, attempts 10 -> 230 in 42.7s).
                     var hasUnacknowledgedMessages = association.PrepareControlRestart();
                     association.ResetControlGate();
-                    if (hasUnacknowledgedMessages || association.ControlQueueCount > 0 || association.HasCarryOver(association.ControlCarrySlot))
+                    if (association.ShouldRestartControl() &&
+                        (hasUnacknowledgedMessages || association.ControlQueueCount > 0 || association.HasCarryOver(association.ControlCarrySlot)))
                         association.EnsureControlOutboundMaterialized(a => MaterializeControlOutbound(remoteAddress, a, isRestart: a.HasControlEverRestarted));
                 });
 

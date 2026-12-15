@@ -39,6 +39,32 @@ namespace Akka.Remote.Tests.Artery
             association.ShouldRestartControl().Should().BeTrue();
         }
 
+        [Fact(DisplayName = "Closing a UID before the first handshake records it without draining the association")]
+        public void Should_Record_Close_Without_Draining_Before_Handshake()
+        {
+            var registry = new AssociationRegistry();
+            var remote = NewRemote();
+            var association = registry.AssociationFor(remote);
+            var queued = new OutboundEnvelope("pending", null, null);
+            association.TryEnqueueOutbound(queued).Should().BeTrue();
+            association.TryEnqueueLarge(queued).Should().BeTrue();
+            association.TryEnqueueControl(queued).Should().BeTrue();
+
+            association.Close(42L, _ => throw new InvalidOperationException("No queue should be drained")).Should().BeTrue();
+            association.IsClosed(42L).Should().BeTrue();
+            association.CurrentState.UniqueRemoteAddress.Should().BeNull();
+            association.ShouldRestartOutbound().Should().BeTrue();
+            association.ShouldRestartLargeOutbound().Should().BeTrue();
+            association.ShouldRestartControl().Should().BeTrue();
+            association.OutboundQueueCount.Should().Be(1);
+            association.LargeQueueCount.Should().Be(1);
+            association.ControlQueueCount.Should().Be(1);
+
+            registry.CompleteHandshake(remote, new UniqueAddress(remote, 42L)).UniqueRemoteAddress.Should().BeNull();
+            var replacement = new UniqueAddress(remote, 43L);
+            registry.CompleteHandshake(remote, replacement).UniqueRemoteAddress.Should().Be(replacement);
+        }
+
         [Fact(DisplayName = "Quarantining the CURRENT peer uid stops ShouldRestartOutbound but NOT ShouldRestartControl (design.md group 9: control pierces quarantine, ordinary stays gated)")]
         public void Quarantine_of_current_uid_gates_ordinary_restart_only()
         {

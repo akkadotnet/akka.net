@@ -215,6 +215,7 @@ namespace Akka.Cluster
         public System.TimeSpan PeriodicTasksInitialDelay { get; }
         public System.TimeSpan PruneGossipTombstonesAfter { get; }
         public System.TimeSpan? PublishStatsInterval { get; }
+        public System.TimeSpan QuarantineRemovedNodeAfter { get; }
         public int ReduceGossipDifferentViewProbability { get; }
         public System.TimeSpan? RetryUnsuccessfulJoinAfter { get; }
         public System.Collections.Immutable.ImmutableHashSet<string> Roles { get; }
