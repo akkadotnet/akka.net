@@ -107,6 +107,7 @@ namespace Akka.Actor
         private readonly object _startStopLock = new();
 
         private int _disposed;
+        private volatile int _workerThreadId;
 
         // Test-only hook for pausing before or after the registration is enqueued.
         internal Action<Action>? EnqueueHook;
@@ -184,6 +185,8 @@ namespace Akka.Actor
             {
                 while (await timer.WaitForNextTickAsync(token))
                 {
+                    // The async loop can resume on a different thread after each wait.
+                    _workerThreadId = Environment.CurrentManagedThreadId;
                     var deadline = Util.MonotonicClock.GetTicksHighRes() - _startTime;
                     var clockDrift = deadline - _tickDuration * _tick;
                     
@@ -202,6 +205,8 @@ namespace Akka.Actor
                         
                         clockDrift = deadline - _tickDuration * _tick;
                     }
+
+                    _workerThreadId = 0;
                 }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -214,6 +219,7 @@ namespace Akka.Actor
             }
             finally
             {
+                _workerThreadId = 0;
                 timer.Dispose();
                 CompleteShutdown();
             }
@@ -236,6 +242,8 @@ namespace Akka.Actor
         /// </summary>
         private void Run()
         {
+            // This loop owns its thread for its whole life.
+            _workerThreadId = Environment.CurrentManagedThreadId;
             try
             {
                 while (Volatile.Read(ref _workerState) != WORKER_STATE_SHUTDOWN)
@@ -260,6 +268,7 @@ namespace Akka.Actor
             }
             finally
             {
+                _workerThreadId = 0;
                 CompleteShutdown();
             }
         }
@@ -450,15 +459,15 @@ namespace Akka.Actor
         }
 
         /// <summary>
-        /// Stops the scheduler and runs outstanding work. Concurrent callers return immediately
-        /// while the first call completes shutdown and runs the remaining work.
+        /// Stops the scheduler and runs outstanding work. When called from a scheduled action, or when the
+        /// shutdown wait times out, outstanding work runs on the thread pool once the timer loop exits, which
+        /// can be after this method returns. Concurrent callers return immediately.
         /// </summary>
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
                 return;
 
-            HashSet<SchedulerRegistration>? unprocessed = null;
             try
             {
                 var previousState = BeginShutdown();
@@ -470,15 +479,41 @@ namespace Akka.Actor
                     _cts.Cancel();
 #endif
 
+                if (_workerThreadId == Environment.CurrentManagedThreadId)
+                {
+                    RunOutstandingWorkAfterStop();
+                    return;
+                }
+
                 var stopped = _stopped.Task;
                 if (!stopped.Wait(_shutdownTimeout))
                 {
+                    RunOutstandingWorkAfterStop();
                     Log.Warning("Failed to shutdown scheduler within {0}", _shutdownTimeout);
                     return;
                 }
 
-                // Execute all outstanding work items
-                unprocessed = stopped.GetAwaiter().GetResult();
+                RunOutstandingWork(stopped.GetAwaiter().GetResult());
+            }
+            finally
+            {
+#if NET6_0_OR_GREATER
+                _timer?.Dispose();
+                _cts.Dispose();
+#endif
+            }
+        }
+
+        private void RunOutstandingWorkAfterStop()
+        {
+            _ = _stopped.Task.ContinueWith(stopped => RunOutstandingWork(stopped.GetAwaiter().GetResult()),
+                TaskScheduler.Default);
+        }
+
+        private void RunOutstandingWork(HashSet<SchedulerRegistration> unprocessed)
+        {
+            try
+            {
                 foreach (var task in unprocessed)
                 {
                     try
@@ -486,9 +521,8 @@ namespace Akka.Actor
                         if (!task.Cancelled)
                             task.Run();
                     }
-                    catch (SchedulerException)
+                    catch (SchedulerException) // slopwatch-ignore: SW003 the target actor has already terminated, so there is nothing to deliver to
                     {
-                        // ignore, this is from terminated actors
                     }
                     catch (Exception ex)
                     {
@@ -503,12 +537,7 @@ namespace Akka.Actor
             }
             finally
             {
-                unprocessed?.Clear();
-                
-#if NET6_0_OR_GREATER
-                _timer?.Dispose();
-                _cts.Dispose();
-#endif
+                unprocessed.Clear();
             }
         }
 
