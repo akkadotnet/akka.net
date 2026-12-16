@@ -287,17 +287,17 @@ namespace Akka.Tests.Actor.Scheduler
             var logger = new TickFailureLogger();
             using var scheduler = new HashedWheelTimerScheduler(config, logger);
             var actions = (IActionScheduler)scheduler;
-            var workerReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var resumeWorker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var leftoverRan = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var workerReached = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var resumeWorker = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var leftoverRan = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            actions.ScheduleOnce(TimeSpan.FromDays(1), () => leftoverRan.SetResult());
+            actions.ScheduleOnce(TimeSpan.FromDays(1), () => leftoverRan.SetResult(true));
             actions.ScheduleOnce(TimeSpan.Zero, () =>
             {
                 if (disposeFromWorker)
                     scheduler.Dispose();
 
-                workerReached.SetResult();
+                workerReached.SetResult(true);
                 if (!disposeFromWorker)
                     resumeWorker.Task.WaitAsync(TestTimeout).GetAwaiter().GetResult();
             });
@@ -317,7 +317,7 @@ namespace Akka.Tests.Actor.Scheduler
             }
             finally
             {
-                resumeWorker.SetResult();
+                resumeWorker.SetResult(true);
             }
 
             Assert.True(await leftoverRan.Task.AwaitWithTimeout(TestTimeout), "The accepted callback should run during shutdown.");
