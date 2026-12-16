@@ -716,6 +716,23 @@ namespace Akka.Streams.Tests.Dsl
         }
 
         [Fact]
+        public async Task PartitionHub_must_deliver_buffered_elements_to_a_consumer_that_attaches_after_upstream_completed()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var items = Enumerable.Range(1, 3).ToList();
+                var (upstreamDone, source) = Source.From(items)
+                    .WatchTermination(Keep.Right)
+                    .ToMaterialized(PartitionHub.Sink<int>((_, _) => 0, 0, 8), Keep.Both)
+                    .Run(Materializer);
+
+                await upstreamDone.WaitAsync(3.Seconds());
+                var result = await source.RunWith(Sink.Seq<int>(), Materializer).WaitAsync(3.Seconds());
+                result.Should().Equal(items);
+            }, Materializer);
+        }
+
+        [Fact]
         public async Task PartitionHub_must_work_in_the_happy_case_with_two_streams()
         {
             await this.AssertAllStagesStoppedAsync(async () =>
@@ -1106,6 +1123,26 @@ namespace Akka.Streams.Tests.Dsl
             var late = hub.RunWith(this.SinkProbe<int>(), Materializer);
             await late.RequestAsync(1);
             (await late.ExpectErrorAsync()).Should().BeSameAs(cause);
+        }
+
+        [Fact(DisplayName = "Should fail late PartitionHub consumers when an undrained hub is shut down")]
+        public async Task Should_FailLatePartitionHubConsumer_When_UndrainedHubShutsDown()
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            using var hubMaterializer = ActorMaterializer.Create(Sys, ActorMaterializerSettings.Create(Sys));
+            var (producerDone, hub) = Source.Single(1)
+                .WatchTermination(Keep.Right)
+                .ToMaterialized(PartitionHub.Sink<int>((_, _) => 0, startAfterNrOfConsumers: 0, bufferSize: 8), Keep.Both)
+                .Run(hubMaterializer);
+
+            await producerDone.WaitAsync(3.Seconds(), cancellationToken);
+            Watch(hubMaterializer.Supervisor);
+            hubMaterializer.Shutdown();
+            await ExpectTerminatedAsync(hubMaterializer.Supervisor, 3.Seconds(), cancellationToken: cancellationToken);
+
+            var late = hub.RunWith(this.SinkProbe<int>(), Materializer);
+            await late.RequestAsync(1);
+            (await late.ExpectErrorAsync(cancellationToken)).Should().BeOfType<AbruptStageTerminationException>();
         }
 
         [Fact(DisplayName = "Should complete late PartitionHub consumers while an earlier consumer is still attached")]
