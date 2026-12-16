@@ -41,12 +41,16 @@ namespace Akka.Tests.Actor.Scheduler
             public override bool IsDebugEnabled => false;
             public override bool IsErrorEnabled => true;
             public override bool IsInfoEnabled => false;
-            public override bool IsWarningEnabled => false;
+            public override bool IsWarningEnabled => true;
+            public bool ShutdownTimedOut { get; private set; }
 
             protected override void NotifyLog(LogLevel logLevel, object message, Exception? cause)
             {
                 if (cause is not null)
                     Failure.TrySetResult((cause, message));
+                if (logLevel == LogLevel.WarningLevel &&
+                    message.ToString()?.StartsWith("Failed to shutdown scheduler within", StringComparison.Ordinal) == true)
+                    ShutdownTimedOut = true;
             }
         }
 
@@ -271,6 +275,52 @@ namespace Akka.Tests.Actor.Scheduler
             ((IActionScheduler)scheduler).ScheduleOnce(TimeSpan.FromDays(1), () => runs++);
             scheduler.Dispose();
             Assert.Equal(1, runs);
+        }
+
+        [Theory(DisplayName = nameof(Should_RunLeftovers_When_DisposeCannotWaitForWorker))]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task Should_RunLeftovers_When_DisposeCannotWaitForWorker(bool disposeFromWorker)
+        {
+            var config = ConfigurationFactory.ParseString("akka.scheduler.shutdown-timeout = 0ms")
+                .WithFallback(SchedulerConfig);
+            var logger = new TickFailureLogger();
+            using var scheduler = new HashedWheelTimerScheduler(config, logger);
+            var actions = (IActionScheduler)scheduler;
+            var workerReached = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var resumeWorker = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var leftoverRan = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            actions.ScheduleOnce(TimeSpan.FromDays(1), () => leftoverRan.SetResult(true));
+            actions.ScheduleOnce(TimeSpan.Zero, () =>
+            {
+                if (disposeFromWorker)
+                    scheduler.Dispose();
+
+                workerReached.SetResult(true);
+                if (!disposeFromWorker)
+                    resumeWorker.Task.WaitAsync(TestTimeout).GetAwaiter().GetResult();
+            });
+
+            try
+            {
+                await workerReached.Task.WaitAsync(TestTimeout);
+                if (!disposeFromWorker)
+                    scheduler.Dispose();
+
+                if (disposeFromWorker)
+                    Assert.False(logger.ShutdownTimedOut, "Dispose should return to the scheduled action without waiting for the worker.");
+                else
+                    Assert.True(logger.ShutdownTimedOut, "Dispose should time out while the scheduled action holds the worker.");
+
+                Assert.Throws<SchedulerException>(() => actions.ScheduleOnce(TimeSpan.Zero, () => { }));
+            }
+            finally
+            {
+                resumeWorker.SetResult(true);
+            }
+
+            Assert.True(await leftoverRan.Task.AwaitWithTimeout(TestTimeout), "The accepted callback should run during shutdown.");
         }
 
         [Fact(DisplayName = nameof(Should_RunEachLeftoverOnce_When_DisposeCallsOverlap))]
