@@ -1,9 +1,9 @@
-﻿// -----------------------------------------------------------------------
-//  <copyright file="UnfoldResourceValueTaskAsyncSourceSpec.cs" company="Akka.NET Project">
-//      Copyright (C) 2009-2024 Lightbend Inc. <http://www.lightbend.com>
-//      Copyright (C) 2013-2024 .NET Foundation <https://github.com/akkadotnet/akka.net>
-//  </copyright>
-// -----------------------------------------------------------------------
+﻿//-----------------------------------------------------------------------
+// <copyright file="UnfoldResourceValueTaskAsyncSourceSpec.cs" company="Akka.NET Project">
+//     Copyright (C) 2009-2022 Lightbend Inc. <http://www.lightbend.com>
+//     Copyright (C) 2013-2025 .NET Foundation <https://github.com/akkadotnet/akka.net>
+// </copyright>
+//-----------------------------------------------------------------------
 
 using System;
 using System.Collections;
@@ -15,7 +15,6 @@ using Akka.Streams.Dsl;
 using Akka.Streams.Implementation;
 using Akka.Streams.Supervision;
 using Akka.Streams.TestKit;
-using Akka.Streams.Tests.Util;
 using Akka.Streams.Util;
 using Akka.TestKit;
 using Akka.TestKit.Extensions;
@@ -24,7 +23,6 @@ using Akka.Util.Internal;
 using FluentAssertions;
 using FluentAssertions.Extensions;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Akka.Streams.Tests.Dsl;
 
@@ -104,18 +102,18 @@ public class UnfoldResourceValueTaskAsyncSourceSpec : AkkaSpec
                 .RunWith(Sink.FromSubscriber(probe), Materializer);
 
             await probe.RequestAsync(1);
-            await resource.Created.ShouldCompleteWithin(3.Seconds());
+            await resource.Created.WaitAsync(3.Seconds());
             await probe.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(200));
             createPromise.SetResult(Done.Instance);
 
             foreach (var i in values)
             {
-                await resource.FirstElementRead.ShouldCompleteWithin(3.Seconds());
+                await resource.FirstElementRead.WaitAsync(3.Seconds());
                 (await probe.ExpectNextAsync()).ShouldBe(i);
                 await probe.RequestAsync(1);
             }
 
-            await resource.Closed.ShouldCompleteWithin(3.Seconds());
+            await resource.Closed.WaitAsync(3.Seconds());
             closePromise.SetResult(Done.Instance);
 
             await probe.ExpectCompleteAsync();
@@ -138,13 +136,13 @@ public class UnfoldResourceValueTaskAsyncSourceSpec : AkkaSpec
                 .RunWith(Sink.FromSubscriber(probe), Materializer);
 
             await probe.RequestAsync(1L);
-            await resource.FirstElementRead.ShouldCompleteWithin(3.Seconds());
+            await resource.FirstElementRead.WaitAsync(3.Seconds());
             // we cancel before we complete first read (racy)
             await probe.CancelAsync();
             await Task.Delay(100);
             firtRead.SetResult(Done.Instance);
 
-            await resource.Closed.ShouldCompleteWithin(3.Seconds());
+            await resource.Closed.WaitAsync(3.Seconds());
         }, Materializer);
     }
 
@@ -255,7 +253,7 @@ public class UnfoldResourceValueTaskAsyncSourceSpec : AkkaSpec
                 .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
                 .RunWith(Sink.Seq<int>(), Materializer);
 
-            var r = await result.ShouldCompleteWithin(3.Seconds());
+            var r = await result.WaitAsync(3.Seconds());
             r.ShouldBe(new[] { 1, 2, 3 });
         }, Materializer);
     }
@@ -289,7 +287,7 @@ public class UnfoldResourceValueTaskAsyncSourceSpec : AkkaSpec
                 .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
                 .RunWith(Sink.Seq<int>(), Materializer);
 
-            var r = await result.ShouldCompleteWithin(3.Seconds());
+            var r = await result.WaitAsync(3.Seconds());
             r.ShouldBe(new[] { 1, 2, 3 });
         }, Materializer);
     }
@@ -324,7 +322,7 @@ public class UnfoldResourceValueTaskAsyncSourceSpec : AkkaSpec
                 .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.RestartingDecider))
                 .RunWith(Sink.Seq<int>(), Materializer);
 
-            var r = await result.ShouldCompleteWithin(3.Seconds());
+            var r = await result.WaitAsync(3.Seconds());
             r.ShouldBe(new[] { 1, 2, 3 });
             startCount.Current.ShouldBe(2);
         }, Materializer);
@@ -360,7 +358,7 @@ public class UnfoldResourceValueTaskAsyncSourceSpec : AkkaSpec
                 .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.RestartingDecider))
                 .RunWith(Sink.Seq<int>(), Materializer);
 
-            var r = await result.ShouldCompleteWithin(3.Seconds());
+            var r = await result.WaitAsync(3.Seconds());
             r.ShouldBe(new[] { 1, 2, 3 });
             startCount.Current.ShouldBe(2);
         }, Materializer);
@@ -472,11 +470,11 @@ public class UnfoldResourceValueTaskAsyncSourceSpec : AkkaSpec
         var c = this.CreateManualSubscriberProbe<string>();
         p.Subscribe(c);
         await c.ExpectSubscriptionAsync();
-            
+
         materializer.Shutdown();
         materializer.IsShutdown.Should().BeTrue();
-            
-        var r = await closePromise.Task.ShouldCompleteWithin(3.Seconds());
+
+        var r = await closePromise.Task.WaitAsync(3.Seconds());
         r.Should().Be("Closed");
     }
 
@@ -497,8 +495,8 @@ public class UnfoldResourceValueTaskAsyncSourceSpec : AkkaSpec
                 .RunWith(this.SinkProbe<string>(), Materializer);
 
             await probe.CancelAsync();
-                
-            var r = await closePromise.Task.ShouldCompleteWithin(3.Seconds());
+
+            var r = await closePromise.Task.WaitAsync(3.Seconds());
             r.Should().Be("Closed");
         }, Materializer);
     }
@@ -524,7 +522,7 @@ public class UnfoldResourceValueTaskAsyncSourceSpec : AkkaSpec
                 })
                 .RunWith(Sink.Cancelled<string>(), Materializer);
 
-            var r = await closePromise.Task.ShouldCompleteWithin(3.Seconds());
+            var r = await closePromise.Task.WaitAsync(3.Seconds());
             r.Should().Be("Closed");
         }, Materializer);
     }
@@ -551,7 +549,7 @@ public class UnfoldResourceValueTaskAsyncSourceSpec : AkkaSpec
             await probe.RequestAsync(1L);
             await probe.ExpectErrorAsync();
 
-            var r = await closePromise.Task.ShouldCompleteWithin(3.Seconds());
+            var r = await closePromise.Task.WaitAsync(3.Seconds());
             r.Should().Be("Closed");
         }, Materializer);
     }
@@ -580,8 +578,175 @@ public class UnfoldResourceValueTaskAsyncSourceSpec : AkkaSpec
             await probe.RequestAsync(1L);
             await probe.ExpectErrorAsync();
 
-            var r = await closePromise.Task.ShouldCompleteWithin(3.Seconds());
+            var r = await closePromise.Task.WaitAsync(3.Seconds());
             r.Should().Be("Closed");
+        }, Materializer);
+    }
+
+    /// <summary>
+    /// A cancelled task, either right away or after the stage has started waiting for it.
+    /// </summary>
+    private static async ValueTask<T> Cancelled<T>(bool alreadyCompleted)
+    {
+        if (!alreadyCompleted)
+            await Task.Delay(20);
+        throw new OperationCanceledException("cancelled");
+    }
+
+    private static async ValueTask Cancelled(bool alreadyCompleted) => await Cancelled<Done>(alreadyCompleted);
+
+    private static ValueTask<Option<int>> ReadNext(IEnumerator<int> iterator)
+        => new(iterator.MoveNext() ? Option<int>.Create(iterator.Current) : Option<int>.None);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_UnfoldResourceValueTaskAsyncSource_must_fail_when_create_is_cancelled(bool alreadyCompleted)
+    {
+        await this.AssertAllStagesStoppedAsync(async () =>
+        {
+            var probe = Source.UnfoldResourceValueTaskAsync<int, IEnumerator<int>>(
+                    () => Cancelled<IEnumerator<int>>(alreadyCompleted),
+                    ReadNext,
+                    _ => default)
+                .RunWith(this.SinkProbe<int>(), Materializer);
+
+            await probe.EnsureSubscriptionAsync();
+            (await probe.ExpectErrorAsync()).Should().BeAssignableTo<OperationCanceledException>();
+        }, Materializer);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_UnfoldResourceValueTaskAsyncSource_must_fail_and_close_the_resource_when_read_is_cancelled(bool alreadyCompleted)
+    {
+        await this.AssertAllStagesStoppedAsync(async () =>
+        {
+            var closed = new TaskCompletionSource<Done>();
+            var probe = Source.UnfoldResourceValueTaskAsync(
+                    () => new ValueTask<TaskCompletionSource<Done>>(closed),
+                    _ => Cancelled<Option<int>>(alreadyCompleted),
+                    tcs =>
+                    {
+                        tcs.TrySetResult(Done.Instance);
+                        return default;
+                    })
+                .RunWith(this.SinkProbe<int>(), Materializer);
+
+            await probe.RequestAsync(1);
+            (await probe.ExpectErrorAsync()).Should().BeAssignableTo<OperationCanceledException>();
+            await closed.Task.WaitAsync(3.Seconds());
+        }, Materializer);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_UnfoldResourceValueTaskAsyncSource_must_continue_when_strategy_is_resume_and_read_is_cancelled(bool alreadyCompleted)
+    {
+        await this.AssertAllStagesStoppedAsync(async () =>
+        {
+            var reads = 0;
+            var result = await Source.UnfoldResourceValueTaskAsync(
+                    () => new ValueTask<IEnumerator<int>>(Enumerable.Range(1, 3).GetEnumerator()),
+                    iterator => ++reads == 2 ? Cancelled<Option<int>>(alreadyCompleted) : ReadNext(iterator),
+                    _ => default)
+                .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
+                .RunWith(Sink.Seq<int>(), Materializer)
+                .WaitAsync(3.Seconds());
+
+            result.Should().Equal(1, 2, 3);
+        }, Materializer);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_UnfoldResourceValueTaskAsyncSource_must_reopen_the_resource_when_strategy_is_restart_and_read_is_cancelled(bool alreadyCompleted)
+    {
+        await this.AssertAllStagesStoppedAsync(async () =>
+        {
+            var reads = 0;
+            var created = 0;
+            var result = await Source.UnfoldResourceValueTaskAsync(
+                    () =>
+                    {
+                        created++;
+                        return new ValueTask<IEnumerator<int>>(Enumerable.Range(1, 3).GetEnumerator());
+                    },
+                    iterator => ++reads == 2 ? Cancelled<Option<int>>(alreadyCompleted) : ReadNext(iterator),
+                    _ => default)
+                .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.RestartingDecider))
+                .RunWith(Sink.Seq<int>(), Materializer)
+                .WaitAsync(3.Seconds());
+
+            result.Should().Equal(1, 1, 2, 3);
+            created.Should().Be(2);
+        }, Materializer);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_UnfoldResourceValueTaskAsyncSource_must_fail_when_close_is_cancelled(bool alreadyCompleted)
+    {
+        await this.AssertAllStagesStoppedAsync(async () =>
+        {
+            var probe = Source.UnfoldResourceValueTaskAsync(
+                    () => new ValueTask<IEnumerator<int>>(Enumerable.Range(1, 1).GetEnumerator()),
+                    ReadNext,
+                    _ => Cancelled(alreadyCompleted))
+                .RunWith(this.SinkProbe<int>(), Materializer);
+
+            await probe.RequestAsync(2);
+            await probe.ExpectNextAsync(1);
+            (await probe.ExpectErrorAsync()).Should().BeAssignableTo<OperationCanceledException>();
+        }, Materializer);
+    }
+
+    [Fact]
+    public async Task A_UnfoldResourceValueTaskAsyncSource_must_not_apply_the_supervision_strategy_when_close_throws()
+    {
+        await this.AssertAllStagesStoppedAsync(async () =>
+        {
+            var probe = Source.UnfoldResourceValueTaskAsync(
+                    () => new ValueTask<IEnumerator<int>>(Enumerable.Empty<int>().GetEnumerator()),
+                    ReadNext,
+                    _ => throw new TestException("close-error"))
+                .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
+                .RunWith(this.SinkProbe<int>(), Materializer);
+
+            await probe.RequestAsync(1);
+            (await probe.ExpectErrorAsync()).Message.Should().Be("close-error");
+        }, Materializer);
+    }
+
+    [Fact]
+    public async Task A_UnfoldResourceValueTaskAsyncSource_must_close_a_resource_that_is_created_after_the_stream_stopped()
+    {
+        await this.AssertAllStagesStoppedAsync(async () =>
+        {
+            var created = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var closed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var (done, probe) = Source.UnfoldResourceValueTaskAsync(
+                    () => new ValueTask<string>(created.Task),
+                    _ => new ValueTask<Option<int>>(Option<int>.None),
+                    resource =>
+                    {
+                        closed.TrySetResult(resource);
+                        return default;
+                    })
+                .WatchTermination(Keep.Right)
+                .ToMaterialized(this.SinkProbe<int>(), Keep.Both)
+                .Run(Materializer);
+
+            await probe.CancelAsync();
+            await done.WaitAsync(3.Seconds());
+            created.SetResult("late");
+
+            (await closed.Task.WaitAsync(3.Seconds())).Should().Be("late");
         }, Materializer);
     }
 }

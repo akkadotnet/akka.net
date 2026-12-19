@@ -12,7 +12,6 @@ using System.Linq;
 using System.Threading.Tasks;
 using Akka.Streams.Dsl;
 using Akka.Streams.TestKit;
-using Akka.Streams.Tests.Util;
 using Akka.Streams.Util;
 using Akka.TestKit.Extensions;
 using Akka.TestKit;
@@ -380,23 +379,59 @@ namespace Akka.Streams.Tests.Dsl
                 return ints;
             }, Materializer).Result.Should().Equal(Expected);
         }
-        
-        [Fact]
-        public void UnfoldValueTask_Source_must_generate_a_finite_fibonacci_sequence_asynchronously()
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task UnfoldValueTaskAsync_Source_must_generate_a_finite_fibonacci_sequence(bool alreadyCompleted)
         {
-            Source.UnfoldValueTaskAsync((0, 1), tuple =>
+            var result = await Source.UnfoldValueTaskAsync((0, 1), async tuple =>
             {
-                var a = tuple.Item1;
-                var b = tuple.Item2;
-                if (a > 10000000)
-                    return Task.FromResult(Option<((int, int), int)>.None).ToValueTask();
-                
-                return Task.FromResult(((b, a + b), a).AsOption()).ToValueTask();
+                var (a, b) = tuple;
+                if (!alreadyCompleted)
+                    await Task.Yield();
+
+                return a > 10000000 ? Option<((int, int), int)>.None : ((b, a + b), a).AsOption();
             }).RunAggregate(new LinkedList<int>(), (ints, i) =>
             {
                 ints.AddFirst(i);
                 return ints;
-            }, Materializer).Result.Should().Equal(Expected);
+            }, Materializer).WaitAsync(TimeSpan.FromSeconds(3));
+
+            result.Should().Equal(Expected);
+        }
+
+        [Theory]
+        [InlineData(true, true)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(false, false)]
+        public async Task UnfoldValueTaskAsync_Source_must_fail_when_the_task_is_cancelled_or_fails(bool cancelled, bool alreadyCompleted)
+        {
+            Exception error = cancelled ? new OperationCanceledException("cancelled") : new TestException("failed");
+            var probe = Source.UnfoldValueTaskAsync<int, int>(0, async state =>
+                {
+                    if (state == 0)
+                        return (1, 42);
+                    if (!alreadyCompleted)
+                        await Task.Delay(20);
+                    throw error;
+                })
+                .RunWith(this.SinkProbe<int>(), Materializer);
+
+            await probe.RequestAsync(2);
+            await probe.ExpectNextAsync(42);
+            (await probe.ExpectErrorAsync()).Should().BeSameAs(error);
+        }
+
+        [Fact]
+        public async Task UnfoldValueTaskAsync_Source_must_fail_when_the_function_throws()
+        {
+            var probe = Source.UnfoldValueTaskAsync<int, int>(0, _ => throw new TestException("thrown"))
+                .RunWith(this.SinkProbe<int>(), Materializer);
+
+            await probe.RequestAsync(1);
+            (await probe.ExpectErrorAsync()).Message.Should().Be("thrown");
         }
 
         [Fact]

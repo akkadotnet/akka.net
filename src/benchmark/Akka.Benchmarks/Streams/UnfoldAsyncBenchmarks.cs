@@ -1,9 +1,9 @@
-﻿// //-----------------------------------------------------------------------
-// // <copyright file="UnfoldAsyncBenchmarks.cs" company="Akka.NET Project">
-// //     Copyright (C) 2009-2024 Lightbend Inc. <http://www.lightbend.com>
-// //     Copyright (C) 2013-2024 .NET Foundation <https://github.com/akkadotnet/akka.net>
-// // </copyright>
-// //-----------------------------------------------------------------------
+﻿//-----------------------------------------------------------------------
+// <copyright file="UnfoldAsyncBenchmarks.cs" company="Akka.NET Project">
+//     Copyright (C) 2009-2022 Lightbend Inc. <http://www.lightbend.com>
+//     Copyright (C) 2013-2025 .NET Foundation <https://github.com/akkadotnet/akka.net>
+// </copyright>
+//-----------------------------------------------------------------------
 
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -32,7 +32,6 @@ public class UnfoldAsyncBenchmarks
     private ActorSystem system;
     private ActorMaterializer materializer;
 
-    private IRunnableGraph<Task> simpleGraph;
     private Task<Done> selectAsyncStub;
     private Channel<IntOrCompletion> asyncNoYieldCh;
     private Task<Done> selectValueTaskAsyncStub;
@@ -48,11 +47,11 @@ public class UnfoldAsyncBenchmarks
         system = ActorSystem.Create("system");
         materializer = system.Materializer();
         asyncNoYieldCh = Channel.CreateUnbounded<IntOrCompletion>();
-            
+
         asyncYieldCh = Channel.CreateUnbounded<IntOrCompletion>();
-            
+
         vtAsyncYieldCh = Channel.CreateUnbounded<IntOrCompletion>();
-            
+
         unfoldAsyncSyncStub = Source.UnfoldAsync<ChannelReader<IntOrCompletion>,int>(asyncYieldCh.Reader, async r =>
             {
                 var i = await r.ReadAsync();
@@ -67,7 +66,7 @@ public class UnfoldAsyncBenchmarks
                 }
             })
             .RunWith(Sink.Ignore<int>(), materializer);
-            
+
         selectAsyncValueTaskSyncStub = Source.UnfoldValueTaskAsync<ChannelReader<IntOrCompletion>,int>(vtAsyncYieldCh.Reader, async r =>
             {
                 var i = await r.ReadAsync();
@@ -93,13 +92,10 @@ public class UnfoldAsyncBenchmarks
             }
             else
             {
-                //await Task.Yield();
-                //        await Task.Delay(0);
                 return (r, a.IntValue);
             }
         }).RunWith(Sink.Ignore<int>(), materializer);
         vtAsyncCh = Channel.CreateUnbounded<IntOrCompletion>();
-        int vta = 0;
         selectValueTaskAsyncStub = Source.UnfoldValueTaskAsync<ChannelReader<IntOrCompletion>,int>(vtAsyncCh.Reader,async r =>
         {
             await Task.Yield();
@@ -111,8 +107,6 @@ public class UnfoldAsyncBenchmarks
             }
             else
             {
-                //await Task.Yield();
-                //await Task.Delay(0);
                 return (r, a.IntValue);
             }
         }).RunWith(Sink.Ignore<int>(), materializer);
@@ -124,7 +118,7 @@ public class UnfoldAsyncBenchmarks
         materializer.Dispose();
         system.Dispose();
     }
-        
+
     [Benchmark]
     public async Task UnfoldAsyncYieldInConsume()
     {
@@ -139,8 +133,8 @@ public class UnfoldAsyncBenchmarks
         await completion.Task;
 
     }
-        
-        
+
+
     [Benchmark]
     public async Task UnfoldValueTaskAsyncYieldInConsume()
     {
@@ -155,7 +149,7 @@ public class UnfoldAsyncBenchmarks
         await completion.Task;
 
     }
-        
+
     [Benchmark]
     public async Task UnfoldAsyncYieldInPush()
     {
@@ -171,8 +165,8 @@ public class UnfoldAsyncBenchmarks
         await completion.Task;
 
     }
-        
-        
+
+
     [Benchmark]
     public async Task UnfoldValueTaskAsyncYieldInPush()
     {

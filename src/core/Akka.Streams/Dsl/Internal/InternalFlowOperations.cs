@@ -305,7 +305,33 @@ namespace Akka.Streams.Dsl.Internal
         {
             return flow.Via(new Fusing.SelectAsync<TIn, TOut>(parallelism, asyncMapper));
         }
-        
+
+        /// <summary>
+        /// Same as <see cref="SelectAsync{TIn,TOut,TMat}"/>, but takes a function that returns a <see cref="ValueTask{TResult}"/>.
+        /// Prefer it when <paramref name="asyncMapper"/> often completes synchronously or is backed by pooled value tasks.
+        /// Elements are emitted in the order they were received, and failed or cancelled tasks are handled by the
+        /// supervision strategy just like in <see cref="SelectAsync{TIn,TOut,TMat}"/>.
+        /// <para>
+        /// Emits when the task returned by the provided function finishes for the next element in sequence
+        /// </para>
+        /// <para>
+        /// Backpressures when the number of tasks reaches the configured parallelism and the downstream
+        /// backpressures or the first task is not completed
+        /// </para>
+        /// <para>
+        /// Completes when upstream completes and all tasks has been completed and all elements has been emitted
+        /// </para>
+        /// <para>
+        /// Cancels when downstream cancels
+        /// </para>
+        /// </summary>
+        /// <typeparam name="TIn">The type of incoming elements.</typeparam>
+        /// <typeparam name="TOut">The type of mapped elements.</typeparam>
+        /// <typeparam name="TMat">The type of the materialized value.</typeparam>
+        /// <param name="flow">The flow to extend.</param>
+        /// <param name="parallelism">The maximum number of tasks that run at the same time.</param>
+        /// <param name="asyncMapper">Maps one element.</param>
+        /// <returns>The flow with mapped elements.</returns>
         public static IFlow<TOut, TMat> SelectValueTaskAsync<TIn, TOut, TMat>(this IFlow<TIn, TMat> flow, int parallelism,
             Func<TIn, ValueTask<TOut>> asyncMapper)
         {

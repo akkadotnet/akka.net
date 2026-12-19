@@ -258,6 +258,9 @@ namespace Akka.Streams.Implementation.Stages
         /// Provides the default stage attribute named `unfoldAsync`.
         /// </summary>
         public static readonly Attributes UnfoldAsync = Attributes.CreateName("unfoldAsync");
+        /// <summary>
+        /// Provides the default stage attribute named `unfoldValueTaskAsync`.
+        /// </summary>
         public static readonly Attributes UnfoldValueTaskAsync = Attributes.CreateName("unfoldValueTaskAsync");
         /// <summary>
         /// Provides the default stage attribute named `unfoldInf`.
@@ -272,8 +275,8 @@ namespace Akka.Streams.Implementation.Stages
         /// </summary>
         public static readonly Attributes UnfoldResourceSourceAsync = Attributes.CreateName("unfoldResourceSourceAsync").And(IODispatcher);
         /// <summary>
-        /// This, unlike normal UnfoldResourceSource,
-        /// does -not- use IODispatcher. 
+        /// Provides the default stage attribute named `unfoldResourceSourceValueTaskAsync`.
+        /// Unlike <see cref="UnfoldResourceSourceAsync"/>, it does not select the blocking IO dispatcher.
         /// </summary>
         public static readonly Attributes UnfoldResourceSourceValueTaskAsync = Attributes.CreateName("unfoldResourceSourceValueTaskAsync");
         /// <summary>
