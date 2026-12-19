@@ -1025,21 +1025,13 @@ namespace Akka.Serialization
             if (writer == null)
                 throw new ArgumentNullException(nameof(writer));
 
-            var previous = CurrentTransportInformation;
-            try
+            return WithTransport(() =>
             {
-                if (previous == null)
-                    CurrentTransportInformation = SerializationInfo;
-
                 var serializer = FindSerializerV2For(o);
                 var manifest = ManifestFor(serializer, o);
                 var bytesWritten = serializer.Serialize(o, writer);
                 return new SerializedPayloadMetadata(serializer.Identifier, manifest, bytesWritten);
-            }
-            finally
-            {
-                CurrentTransportInformation = previous;
-            }
+            });
         }
 
         /// <summary>

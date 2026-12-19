@@ -9,7 +9,6 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using System.Runtime.Serialization;
 using Akka.Actor;
 using Akka.Persistence.Serialization.Proto.Msg;
@@ -42,7 +41,7 @@ internal ref struct PersistencePayloadCodec(ExtendedActorSystem system)
             if (!string.IsNullOrEmpty(manifest))
                 payload.PayloadManifest = ByteString.CopyFromUtf8(manifest);
 
-            if (serializer is SerializerV2 v2 && Bridges.For(v2).Write)
+            if (serializer is SerializerV2 v2 and not SerializerV1Adapter)
             {
                 var writer = new PooledPayloadWriter();
                 if (_first is null)
@@ -72,7 +71,7 @@ internal ref struct PersistencePayloadCodec(ExtendedActorSystem system)
     public static object Decode(SerializationSystem serialization, PersistentPayload payload)
     {
         var serializer = serialization.TryGetSerializerById(payload.SerializerId);
-        if (serializer is not null and not SerializerV1Adapter && Bridges.For(serializer).Read)
+        if (serializer is not null and not SerializerV1Adapter)
             return serialization.Deserialize(new ReadOnlySequence<byte>(payload.Payload.Memory),
                 payload.SerializerId, new ReadOnlySequence<byte>(payload.PayloadManifest.Memory));
 
@@ -86,22 +85,5 @@ internal ref struct PersistencePayloadCodec(ExtendedActorSystem system)
         if (_additional is not null)
             foreach (var writer in _additional)
                 writer.Dispose();
-    }
-
-    // A custom array override can define the stored format. Only bypass the default
-    // SerializerV2 bridges, independently for reads and writes. Inspect each instance once.
-    private sealed class Bridges
-    {
-        private static readonly ConditionalWeakTable<SerializerV2, Bridges> Cache = new();
-        public static Bridges For(SerializerV2 serializer) => Cache.GetValue(serializer, static s => new Bridges(s));
-
-        public readonly bool Write;
-        public readonly bool Read;
-
-        private Bridges(SerializerV2 serializer)
-        {
-            Write = new Func<object, byte[]>(serializer.ToBinary).Method.DeclaringType == typeof(SerializerV2);
-            Read = new Func<byte[], string, object>(serializer.FromBinary).Method.DeclaringType == typeof(SerializerV2);
-        }
     }
 }
