@@ -6,7 +6,6 @@
 //-----------------------------------------------------------------------
 
 using System;
-using System.Buffers;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -25,7 +24,6 @@ namespace Akka.Persistence.Journal
     {
         protected readonly bool CanPublish;
         private readonly CircuitBreaker _breaker;
-        private readonly Akka.Serialization.Serialization _serialization;
         
         private readonly ReplayFilterMode _replayFilterMode;
         private readonly bool _isReplayFilterEnabled;
@@ -56,7 +54,6 @@ namespace Akka.Persistence.Journal
                 throw new ArgumentException("Couldn't initialize AsyncWriteJournal instance, because associated Persistence extension has not been used in current actor system context.");
             }
 
-            _serialization = Context.System.Serialization;
             CanPublish = extension.Settings.Internal.PublishPluginCommands;
             var config = extension.ConfigFor(Self);
             _breaker = new CircuitBreaker(
@@ -180,27 +177,6 @@ namespace Akka.Persistence.Journal
         /// <param name="messages">The set of messages to write.</param>
         /// <param name="cancellationToken"><see cref="CancellationToken"/> used to signal cancelled snapshot operation</param> 
         protected abstract Task<IImmutableList<Exception>> WriteMessagesAsync(IEnumerable<AtomicWrite> messages, CancellationToken cancellationToken);
-
-#nullable enable
-        /// <summary>
-        /// Writes a payload selected by the journal to a plugin-owned buffer using its configured
-        /// serializer. Native V2 serializers write directly. Legacy serializers use the V1 adapter.
-        /// </summary>
-        /// <param name="payload">The object to store, after event adaptation and any plugin-specific tag handling.</param>
-        /// <param name="writer">The destination. The plugin owns its lifetime through storage completion.</param>
-        /// <returns>The serializer ID, serializer manifest and number of bytes appended. Store the
-        /// event adapter manifest separately.</returns>
-        /// <remarks>
-        /// This method uses the V2 writer contract even if a V2 serializer overrides its byte-array
-        /// methods. Verify byte and manifest compatibility before migrating existing storage.
-        /// If serialization fails, discard or roll back partial output before reusing the writer.
-        /// </remarks>
-        protected (int SerializerId, string Manifest, int BytesWritten) SerializePayload(object payload, IBufferWriter<byte> writer)
-        {
-            var metadata = _serialization.Serialize(payload, writer);
-            return (metadata.SerializerId, metadata.Manifest, metadata.BytesWritten);
-        }
-#nullable restore
 
         /// <summary>
         /// Asynchronously deletes all persistent messages up to inclusive <paramref name="toSequenceNr"/>

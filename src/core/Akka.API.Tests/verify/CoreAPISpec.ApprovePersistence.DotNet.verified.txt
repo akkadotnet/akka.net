@@ -940,11 +940,6 @@ namespace Akka.Persistence.Journal
         protected virtual bool ReceivePluginInternal(object message) { }
         protected bool ReceiveWriteJournal(object message) { }
         public abstract System.Threading.Tasks.Task ReplayMessagesAsync(Akka.Actor.IActorContext context, string persistenceId, long fromSequenceNr, long toSequenceNr, long max, System.Action<Akka.Persistence.IPersistentRepresentation> recoveryCallback);
-        [return: System.Runtime.CompilerServices.TupleElementNames(new string[] {
-                "SerializerId",
-                "Manifest",
-                "BytesWritten"})]
-        protected System.ValueTuple<int, string, int> SerializePayload(object payload, System.Buffers.IBufferWriter<byte> writer) { }
         protected abstract System.Threading.Tasks.Task<System.Collections.Immutable.IImmutableList<System.Exception>> WriteMessagesAsync(System.Collections.Generic.IEnumerable<Akka.Persistence.AtomicWrite> messages, System.Threading.CancellationToken cancellationToken);
         protected static System.Exception TryUnwrapException(System.Exception e) { }
     }

@@ -31,11 +31,9 @@ namespace Akka.Persistence.Tests.Serialization
             akka.actor {
                 serializers {
                     split-v2 = "{{typeof(SplitPayloadSerializer).AssemblyQualifiedName}}"
-                    override-v2 = "{{typeof(OverridePayloadSerializer).AssemblyQualifiedName}}"
                 }
                 serialization-bindings {
                     "{{typeof(SplitPayload).AssemblyQualifiedName}}" = split-v2
-                    "{{typeof(OverridePayload).AssemblyQualifiedName}}" = override-v2
                 }
             }
             """, output)
@@ -92,19 +90,6 @@ namespace Akka.Persistence.Tests.Serialization
             _snapshots.FromBinary<SnapshotEnvelope>(_snapshots.ToBinary(new SnapshotEnvelope(payload))).Data.Should().Be(payload);
         }
 
-        [Fact(DisplayName = "Persistence envelopes respect overridden V2 byte-array hooks")]
-        public void Should_UseByteArrayHooks_When_V2SerializerOverridesThem()
-        {
-            var payload = new OverridePayload("value");
-            var message = _messages.ToBinary(new Persistent(payload));
-            var snapshot = _snapshots.ToBinary(new SnapshotEnvelope(payload));
-
-            PersistentProto.Parser.ParseFrom(message).Payload.Payload.ToStringUtf8().Should().Be("override:value");
-            PayloadProto.Parser.ParseFrom(snapshot).Payload.ToStringUtf8().Should().Be("override:value");
-            _messages.FromBinary<Persistent>(message).Payload.Should().Be(payload);
-            _snapshots.FromBinary<SnapshotEnvelope>(snapshot).Data.Should().Be(payload);
-        }
-
         public sealed record SplitPayload(string Value, bool ThrowAfterFirstAdvance = false);
 
         public sealed class SplitPayloadSerializer : SerializerV2
@@ -143,29 +128,6 @@ namespace Akka.Persistence.Tests.Serialization
                 var written = Encoding.UTF8.GetBytes(value, writer.GetSpan(Encoding.UTF8.GetByteCount(value)));
                 writer.Advance(written);
                 return written;
-            }
-        }
-
-        public sealed record OverridePayload(string Value);
-
-        public sealed class OverridePayloadSerializer : SerializerV2
-        {
-            public OverridePayloadSerializer(ExtendedActorSystem system) : base(system)
-            {
-            }
-
-            public override int Identifier => 77126;
-            public override string Manifest(object obj) => "override";
-            public override int Serialize(object obj, IBufferWriter<byte> writer) => throw new NotSupportedException();
-            public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest) => throw new NotSupportedException();
-
-            public override byte[] ToBinary(object obj) =>
-                Encoding.UTF8.GetBytes("override:" + ((OverridePayload)obj).Value);
-
-            public override object FromBinary(byte[] bytes, string manifest)
-            {
-                manifest.Should().Be("override");
-                return new OverridePayload(Encoding.UTF8.GetString(bytes)["override:".Length..]);
             }
         }
     }
