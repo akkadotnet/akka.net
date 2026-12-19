@@ -1,9 +1,9 @@
-﻿// //-----------------------------------------------------------------------
-// // <copyright file="PooledAwaitOutGraphStageLogic.cs" company="Akka.NET Project">
-// //     Copyright (C) 2009-2024 Lightbend Inc. <http://www.lightbend.com>
-// //     Copyright (C) 2013-2024 .NET Foundation <https://github.com/akkadotnet/akka.net>
-// // </copyright>
-// //-----------------------------------------------------------------------
+﻿//-----------------------------------------------------------------------
+// <copyright file="PooledAwaitOutGraphStageLogic.cs" company="Akka.NET Project">
+//     Copyright (C) 2009-2022 Lightbend Inc. <http://www.lightbend.com>
+//     Copyright (C) 2013-2025 .NET Foundation <https://github.com/akkadotnet/akka.net>
+// </copyright>
+//-----------------------------------------------------------------------
 
 using System;
 using System.Threading;
@@ -11,40 +11,44 @@ using System.Threading.Tasks;
 using Akka.Streams.Implementation.Fusing;
 using Akka.Streams.Stage;
 
+#nullable enable
+
 namespace Akka.Streams.Implementation;
 
 /// <summary>
-/// Semi-unsafe Helper intermediate for <see cref="OutGraphStageLogic"/>
-/// that allows for a ValueTask Wait to be pooled.
+/// INTERNAL API
+///
+/// Helper base for <see cref="OutGraphStageLogic"/> that reuses one continuation for all the
+/// <see cref="ValueTask{TResult}"/>s a stage waits for.
 /// <para/>
-/// Inheritors are expected to utilize the <see cref="SetPooledCompletionCallback"/>
-/// and call `base.PreStart()` in their `PreStart` conditions.
+/// Inheritors are expected to call <see cref="SetPooledCompletionCallback"/> in their constructor
+/// and `base.PreStart()` in their `PreStart`.
 /// <para/>
-/// Additionally, if inheritors have their own 'restart' logic,
-/// They should utilize the `ResetHolder()` method,
-/// to avoid callback clashes.
-///  
+/// Inheritors that abandon a pending task, for example in their own restart logic, should call
+/// <see cref="ResetHolder"/> so that its late completion is ignored.
 /// </summary>
-/// <typeparam name="T"></typeparam>
+/// <typeparam name="T">The result type of the awaited tasks.</typeparam>
 internal abstract class PooledAwaitOutGraphStageLogic<T> : OutGraphStageLogic
 {
-    private UnsafeSlimHolder<T> _unsafeSlimHolder;
-    protected Action<SlimResult<T>> _completedCallback;
+    private UnsafeSlimHolder<T>? _unsafeSlimHolder;
+    private Action<SlimResult<T>> _completedCallback;
+
     protected PooledAwaitOutGraphStageLogic(Shape shape) : base(shape)
     {
-        _completedCallback = GetAsyncCallback<SlimResult<T>>(t =>
+        _completedCallback = GetAsyncCallback<SlimResult<T>>(_ =>
         {
-            FailStage(new Exception("Callback was not set!"));
+            FailStage(new InvalidOperationException("Callback was not set!"));
         });
     }
 
+    /// <summary>
+    /// Sets the handler that receives the outcome of every task passed to <see cref="SetContinuation"/>.
+    /// It runs inside the stage, so it can safely use the stage's state.
+    /// </summary>
+    /// <param name="completedCallback">The handler.</param>
     protected void SetPooledCompletionCallback(Action<SlimResult<T>> completedCallback)
     {
-        if (_completedCallback == null)
-        {
-            throw new ArgumentNullException(
-                nameof(completedCallback));
-        }
+        ArgumentNullException.ThrowIfNull(completedCallback);
         _completedCallback = GetAsyncCallback(completedCallback);
     }
 
@@ -52,41 +56,29 @@ internal abstract class PooledAwaitOutGraphStageLogic<T> : OutGraphStageLogic
     {
         ResetHolder();
     }
-        
+
     /// <summary>
-    /// Sets a ValueTask to wire up the callback,
-    /// set via <see cref="SetPooledCompletionCallback"/>.
-    /// If <see cref="SetPooledCompletionCallback"/> has not been called,
-    /// The continuation will fail the stage!
+    /// Waits for <paramref name="valueTask"/> and passes its outcome to the handler set with
+    /// <see cref="SetPooledCompletionCallback"/>. If no handler was set, the stage fails.
+    /// Only one task may be pending at a time.
     /// </summary>
-    /// <param name="valueTask"></param>
-    protected void SetContinuation(ValueTask<T> valueTask, bool configureAwait = true)
+    /// <param name="valueTask">The task to wait for.</param>
+    protected void SetContinuation(ValueTask<T> valueTask)
     {
-        _unsafeSlimHolder.SetContinuation(valueTask, configureAwait);
+        _unsafeSlimHolder!.SetContinuation(valueTask);
     }
 
     /// <summary>
-    /// Use at own risk!
+    /// Installs a fresh continuation. The outcome of a task that is still pending is ignored.
     /// </summary>
-    protected void SetHolder(UnsafeSlimHolder<T> holder)
-    {
-        Interlocked.Exchange(ref _unsafeSlimHolder, holder);
-    }
-
-    public void ResetHolder()
+    protected void ResetHolder()
     {
         Interlocked.Exchange(ref _unsafeSlimHolder, new UnsafeSlimHolder<T>(this));
     }
 
-    internal void RunIfSame(UnsafeSlimHolder<T> unsafeSlimHolder, ValueTask<T> vt)
+    internal void RunIfSame(UnsafeSlimHolder<T> unsafeSlimHolder, SlimResult<T> result)
     {
-        //We are explicitly using referenceEquals here,
-        //since we are explicitly resetting things.
-        if (object.ReferenceEquals(_unsafeSlimHolder, unsafeSlimHolder))
-        {
-            _completedCallback(vt.IsCompletedSuccessfully
-                ? SlimResult<T>.ForSuccess(vt.Result)
-                : SlimResult<T>.FromTask(vt.AsTask()));
-        }
+        if (ReferenceEquals(Volatile.Read(ref _unsafeSlimHolder), unsafeSlimHolder))
+            _completedCallback(result);
     }
 }

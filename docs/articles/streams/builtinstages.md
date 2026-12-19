@@ -875,7 +875,7 @@ If a Task fails, the stream also fails (unless a different supervision strategy 
 
 ### SelectValueTaskAsync
 
-Version of ``SelectAsync`` that is optimized for ValueTask returns. Prefer this over ``SelectAsync`` if your work may be synchronus or is primarily waiting on ``ValueTask``
+Version of ``SelectAsync`` that takes a function returning a ``ValueTask``. Prefer it over ``SelectAsync`` when the work often completes synchronously or is backed by a pooled ``ValueTask``. Failed and cancelled tasks are handled by the supervision strategy, as in ``SelectAsync``.
 
 **emits** when the ``ValueTask`` returned by the provided function finishes for the next element in sequence
 

@@ -1,13 +1,14 @@
-﻿// -----------------------------------------------------------------------
-//  <copyright file="FlowSelectValueTaskAsyncSpec.cs" company="Akka.NET Project">
-//      Copyright (C) 2009-2024 Lightbend Inc. <http://www.lightbend.com>
-//      Copyright (C) 2013-2024 .NET Foundation <https://github.com/akkadotnet/akka.net>
-//  </copyright>
-// -----------------------------------------------------------------------
+﻿//-----------------------------------------------------------------------
+// <copyright file="FlowSelectValueTaskAsyncSpec.cs" company="Akka.NET Project">
+//     Copyright (C) 2009-2022 Lightbend Inc. <http://www.lightbend.com>
+//     Copyright (C) 2013-2025 .NET Foundation <https://github.com/akkadotnet/akka.net>
+// </copyright>
+//-----------------------------------------------------------------------
 
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
@@ -17,14 +18,11 @@ using Akka.Streams.Supervision;
 using Akka.Streams.TestKit;
 using Akka.TestKit;
 using Akka.TestKit.Extensions;
-using Akka.TestKit.Internal;
-using Akka.TestKit.Xunit2.Attributes;
 using Akka.Util;
 using Akka.Util.Internal;
 using FluentAssertions;
 using FluentAssertions.Extensions;
 using Xunit;
-using Xunit.Abstractions;
 using Directive = Akka.Streams.Supervision.Directive;
 
 namespace Akka.Streams.Tests.Dsl;
@@ -41,7 +39,7 @@ public class FlowSelectValueTaskAsyncSpec : AkkaSpec
     }
 
     [Fact]
-    public async Task A_Flow_with_SelectValueTaskAsyncValueTask_must_produce_task_elements()
+    public async Task A_Flow_with_SelectValueTaskAsync_must_produce_task_elements()
     {
         await this.AssertAllStagesStoppedAsync(async() => {
             var c = this.CreateManualSubscriberProbe<int>();
@@ -62,7 +60,7 @@ public class FlowSelectValueTaskAsyncSpec : AkkaSpec
     }
 
     [Fact]
-    public async void A_Flow_with_SelectValueTaskAsync_must_produce_task_elements_in_order()
+    public async Task A_Flow_with_SelectValueTaskAsync_must_produce_task_elements_in_order()
     {
         var c = this.CreateManualSubscriberProbe<int>();
         Source.From(Enumerable.Range(1, 50))
@@ -82,11 +80,9 @@ public class FlowSelectValueTaskAsyncSpec : AkkaSpec
         sub.Request(1000);
         foreach (var n in Enumerable.Range(1, 50))
             await c.ExpectNextAsync(n);
-        //Enumerable.Range(1, 50).ForEach(n => c.ExpectNext(n));
         await c.ExpectCompleteAsync();
     }
 
-    // Turning this on in CI/CD for now
     [Fact]
     public async Task A_Flow_with_SelectValueTaskAsync_must_not_run_more_futures_than_requested_parallelism()
     {
@@ -94,7 +90,7 @@ public class FlowSelectValueTaskAsyncSpec : AkkaSpec
         {
             var probe = CreateTestProbe();
             var c = this.CreateManualSubscriberProbe<int>();
-                
+
             Source.From(Enumerable.Range(1, 20))
                 .SelectValueTaskAsync(8, async n =>  
                 {
@@ -117,18 +113,17 @@ public class FlowSelectValueTaskAsyncSpec : AkkaSpec
 
             foreach (var n in Enumerable.Range(1, 13))
                 await c.ExpectNextAsync(n);
-            
+
             await c.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(200));
-        }, Materializer).ShouldCompleteWithin(RemainingOrDefault);
+        }, Materializer).WaitAsync(RemainingOrDefault);
     }
 
-    // Turning this on in CI/CD for now
     [Fact]
     public async Task A_Flow_with_parallel_execution_SelectValueTaskAsync_must_signal_task_failure()
     {
         await this.AssertAllStagesStoppedAsync(async() => {
             var c = this.CreateManualSubscriberProbe<int>();
-                
+
             Source.From(Enumerable.Range(1, 5))
                 .SelectValueTaskAsync(4, async n =>
                 {
@@ -139,13 +134,13 @@ public class FlowSelectValueTaskAsyncSpec : AkkaSpec
                     return n;
                 })
                 .To(Sink.FromSubscriber(c)).Run(Materializer);
-                
+
             var sub = await c.ExpectSubscriptionAsync();
             sub.Request(10);
 
             var exception = await c.ExpectErrorAsync();
             exception.Message.Should().Be("err1");
-        }, Materializer).ShouldCompleteWithin(RemainingOrDefault);
+        }, Materializer).WaitAsync(RemainingOrDefault);
     }
 
     [Fact]
@@ -162,30 +157,21 @@ public class FlowSelectValueTaskAsyncSpec : AkkaSpec
                     return n;
                 })
                 .RunWith(this.SinkProbe<int>(), Materializer);
-                
+
             var exception = await probe.AsyncBuilder()
                 .Request(10)
                 .ExpectNextN(new[]{1, 2})
                 .ExpectErrorAsync()
-                .ShouldCompleteWithin(RemainingOrDefault);
+                .WaitAsync(RemainingOrDefault);
             exception.Message.Should().Be("err1");
         }, Materializer);
     }
-        
+
     [Fact]
     public async Task A_Flow_with_SelectValueTaskAsync_must_signal_task_failure_asap()
     {
         await this.AssertAllStagesStoppedAsync(async () => {
-            var latch = CreateTestLatch();
             var done = Source.From(Enumerable.Range(1, 5))
-                .Select(n =>
-                {
-                    //if (n != 1)
-                        // slow upstream should not block the error
-                        //latch.Ready(TimeSpan.FromSeconds(10));
-
-                    return n;
-                })
                 .SelectValueTaskAsync(4, n =>
                 {
                     if (n == 1)
@@ -200,9 +186,7 @@ public class FlowSelectValueTaskAsyncSpec : AkkaSpec
             await FluentActions.Awaiting(async () => await done).Should()
                 .ThrowAsync<Exception>()
                 .WithMessage("err1")
-                .ShouldCompleteWithin(RemainingOrDefault);
-                
-            latch.CountDown();
+                .WaitAsync(RemainingOrDefault);
         }, Materializer);
     }
 
@@ -226,7 +210,7 @@ public class FlowSelectValueTaskAsyncSpec : AkkaSpec
                 .RunWith(Sink.FromSubscriber(c), Materializer);
             var sub = await c.ExpectSubscriptionAsync();
             sub.Request(10);
-            c.ExpectError().Message.Should().Be("err2");
+            (await c.ExpectErrorAsync()).Message.Should().Be("err2");
         }, Materializer);
     }
 
@@ -284,7 +268,7 @@ public class FlowSelectValueTaskAsyncSpec : AkkaSpec
     [Fact]
     public async Task A_Flow_with_SelectValueTaskAsync_must_resume_after_multiple_failures()
     {
-        await this.AssertAllStagesStoppedAsync(() => {
+        await this.AssertAllStagesStoppedAsync(async () => {
             var futures = new[]
             {
                 Task.Run(() => { throw new TestException("failure1"); return "";}),
@@ -300,9 +284,7 @@ public class FlowSelectValueTaskAsyncSpec : AkkaSpec
                 .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
                 .RunWith(Sink.First<string>(), Materializer);
 
-            t.Wait(TimeSpan.FromSeconds(3)).Should().BeTrue();
-            t.Result.Should().Be("happy");
-            return Task.CompletedTask;
+            (await t.WaitAsync(3.Seconds())).Should().Be("happy");
         }, Materializer);
     }
 
@@ -321,8 +303,8 @@ public class FlowSelectValueTaskAsyncSpec : AkkaSpec
                 .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
                 .Grouped(10)
                 .RunWith(Sink.First<IEnumerable<int>>(), Materializer);
-                
-            var complete = await t.ShouldCompleteWithin(3.Seconds());
+
+            var complete = await t.WaitAsync(3.Seconds());
             complete.Should().BeEquivalentTo(new[] { 1, 2 });
         }, Materializer);
     }
@@ -358,7 +340,7 @@ public class FlowSelectValueTaskAsyncSpec : AkkaSpec
 
         var sub = await c.ExpectSubscriptionAsync();
         sub.Request(10);
-        c.ExpectError().Message.Should().StartWith(ReactiveStreamsCompliance.ElementMustNotBeNullMsg);
+        (await c.ExpectErrorAsync()).Message.Should().StartWith(ReactiveStreamsCompliance.ElementMustNotBeNullMsg);
     }
 
     [Fact]
@@ -396,66 +378,107 @@ public class FlowSelectValueTaskAsyncSpec : AkkaSpec
         }, Materializer);
     }
 
-    [LocalFact(SkipLocal = "Racy on Azure DevOps")]
+    [Fact]
     public async Task A_Flow_with_SelectValueTaskAsync_must_not_run_more_futures_than_configured()
     {
-        await this.AssertAllStagesStoppedAsync(async() =>
+        await this.AssertAllStagesStoppedAsync(async () =>
         {
             const int parallelism = 8;
+            const int n = 10000;
             var counter = new AtomicCounter();
-            var queue = new BlockingQueue<(TaskCompletionSource<int>, long)>();
-            var cancellation = new CancellationTokenSource();
-#pragma warning disable CS4014 // Because this call is not awaited, execution of the current method continues before the call is completed
-            Task.Factory.StartNew(() =>
-            {
-                var delay = 500; // 50000 nanoseconds
-                var count = 0;
-                var cont = true;
-                while (cont)
+
+            var result = await Source.From(Enumerable.Range(1, n))
+                .SelectValueTaskAsync(parallelism, async _ =>
                 {
-                    try
-                    {
-                        var t = queue.Take(cancellation.Token);
-                        var promise = t.Item1;
-                        var enqueued = t.Item2;
-                        var wakeup = enqueued + delay;
-                        while (DateTime.Now.Ticks < wakeup) { }
-                        counter.Decrement();
-                        promise.SetResult(count);
-                        count++;
-                    }
-                    catch
-                    {
-                        cont = false;
-                    }
-                }
-            }, cancellation.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-#pragma warning restore CS4014 // Because this call is not awaited, execution of the current method continues before the call is completed
+                    if (counter.IncrementAndGet() > parallelism)
+                        throw new Exception("Parallelism exceeded");
 
-            Func<ValueTask<int>> deferred = () =>
-            {
-                var promise = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-                if (counter.IncrementAndGet() > parallelism)
-                    promise.SetException(new Exception("parallelism exceeded"));
-                else
-                    queue.Enqueue((promise, DateTime.Now.Ticks));
-                return new ValueTask<int>(promise.Task);
-            };
+                    await Task.Yield();
+                    counter.Decrement();
+                    return 1;
+                })
+                .RunAggregate(0, (acc, i) => acc + i, Materializer)
+                .WaitAsync(10.Seconds());
 
-            try
-            {
-                const int n = 10000;
-                var task = Source.From(Enumerable.Range(1, n))
-                    .SelectValueTaskAsync(parallelism, _ => deferred())
-                    .RunAggregate(0, (c, _) => c + 1, Materializer);
+            result.Should().Be(n);
+        }, Materializer);
+    }
 
-                var complete = await task.ShouldCompleteWithin(3.Seconds());
-                complete.Should().Be(n);
-            }
-            finally
-            {
-                cancellation.Cancel(false);
-            }
+    /// <summary>
+    /// A cancelled task, either right away or after the stage has started waiting for it.
+    /// </summary>
+    private static async ValueTask<int> Cancelled(bool alreadyCompleted)
+    {
+        if (!alreadyCompleted)
+            await Task.Delay(20);
+        throw new OperationCanceledException("cancelled");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_Flow_with_SelectValueTaskAsync_must_fail_when_a_task_is_cancelled(bool alreadyCompleted)
+    {
+        await this.AssertAllStagesStoppedAsync(async () =>
+        {
+            var probe = Source.From(Enumerable.Range(1, 3))
+                .SelectValueTaskAsync(1, n => n == 2 ? Cancelled(alreadyCompleted) : new ValueTask<int>(n))
+                .RunWith(this.SinkProbe<int>(), Materializer);
+
+            await probe.RequestAsync(10);
+            await probe.ExpectNextAsync(1);
+            (await probe.ExpectErrorAsync()).Should().BeAssignableTo<OperationCanceledException>();
+        }, Materializer);
+    }
+
+    [Theory]
+    [InlineData(true, Directive.Resume)]
+    [InlineData(false, Directive.Resume)]
+    [InlineData(true, Directive.Restart)]
+    [InlineData(false, Directive.Restart)]
+    public async Task A_Flow_with_SelectValueTaskAsync_must_drop_a_cancelled_task_when_the_decider_continues(bool alreadyCompleted, Directive directive)
+    {
+        await this.AssertAllStagesStoppedAsync(async () =>
+        {
+            var causes = new List<Exception>();
+            var result = await Source.From(Enumerable.Range(1, 5))
+                .SelectValueTaskAsync(4, n => n == 3 ? Cancelled(alreadyCompleted) : new ValueTask<int>(n))
+                .WithAttributes(ActorAttributes.CreateSupervisionStrategy(cause =>
+                {
+                    causes.Add(cause);
+                    return directive;
+                }))
+                .RunWith(Sink.Seq<int>(), Materializer)
+                .WaitAsync(3.Seconds());
+
+            result.Should().Equal(1, 2, 4, 5);
+            causes.Should().ContainSingle().Which.Should().BeAssignableTo<OperationCanceledException>();
+        }, Materializer);
+    }
+
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    private static async ValueTask<(long, long, long)> PooledTriple(int n)
+    {
+        if (n % 3 != 0)
+            await Task.Yield();
+        if (n % 7 == 0)
+            throw new TestException("dropped");
+        return (n, n, n);
+    }
+
+    [Fact]
+    public async Task A_Flow_with_SelectValueTaskAsync_must_keep_order_and_values_when_reusing_pooled_value_tasks()
+    {
+        await this.AssertAllStagesStoppedAsync(async () =>
+        {
+            const int count = 5000;
+            var result = await Source.From(Enumerable.Range(1, count))
+                .SelectValueTaskAsync(8, PooledTriple)
+                .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
+                .RunWith(Sink.Seq<(long, long, long)>(), Materializer)
+                .WaitAsync(20.Seconds());
+
+            result.Should().Equal(Enumerable.Range(1, count).Where(n => n % 7 != 0).Select(n => ((long)n, (long)n, (long)n)));
         }, Materializer);
     }
 }
