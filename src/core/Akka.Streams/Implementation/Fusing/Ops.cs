@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -2571,6 +2572,256 @@ namespace Akka.Streams.Implementation.Fusing
     }
     
     #nullable enable
+
+    /// <summary>
+    /// INTERNAL API
+    ///
+    /// Marks a <see cref="SlimResult{T}"/> whose operation has not finished yet. It is never thrown.
+    /// </summary>
+    [InternalApi]
+    public sealed class NotYetThereSentinel : Exception
+    {
+        /// <summary>
+        /// The only instance that is compared against.
+        /// </summary>
+        public static readonly NotYetThereSentinel Instance = new();
+    }
+
+    /// <summary>
+    /// INTERNAL API
+    /// </summary>
+    /// <typeparam name="TIn">The type of incoming elements.</typeparam>
+    /// <typeparam name="TOut">The type of mapped elements.</typeparam>
+    [InternalApi]
+    public sealed class SelectValueTaskAsync<TIn, TOut> : GraphStage<FlowShape<TIn, TOut>>
+    {
+        #region internal classes
+
+        private sealed class Logic : InAndOutGraphStageLogic
+        {
+            /// <summary>
+            /// A slot in the output buffer, which is also the reusable continuation of the task that fills it.
+            /// </summary>
+            private sealed class Holder
+            {
+                private readonly Action<Holder> _callback;
+                private readonly Action _continuation;
+                private ValueTask<TOut> _pending;
+                private SlimResult<TOut> _completed;
+
+                public Holder(Action<Holder> callback)
+                {
+                    _callback = callback;
+                    _continuation = OnTaskCompleted;
+                    Element = SlimResult<TOut>.NotYetReady;
+                }
+
+                /// <summary>
+                /// The outcome as seen by the stage. Only the stage itself may read or write it.
+                /// </summary>
+                public SlimResult<TOut> Element { get; set; }
+
+                public void SetContinuation(ValueTask<TOut> task)
+                {
+                    _pending = task;
+                    task.GetAwaiter().OnCompleted(_continuation);
+                }
+
+                // Runs on whichever thread completes the task, so it must not touch Element: the stage could be
+                // looking at it. The async callback hands _completed over to the stage.
+                private void OnTaskCompleted()
+                {
+                    var task = _pending;
+                    _pending = default;
+                    _completed = SlimResult<TOut>.FromValueTask(task);
+                    _callback(this);
+                }
+
+                public SlimResult<TOut> TakeCompleted()
+                {
+                    var completed = _completed;
+                    _completed = default;
+                    return completed;
+                }
+            }
+
+            private readonly SelectValueTaskAsync<TIn, TOut> _stage;
+            private readonly Decider _decider;
+            private IBuffer<Holder> _buffer = null!; // gets initialized in PreStart
+            private readonly Action<Holder> _taskCallback;
+
+            // Holders that left the buffer, ready to be used again. Never more than the parallelism.
+            private readonly Stack<Holder> _freeHolders = new();
+
+            public Logic(Attributes inheritedAttributes, SelectValueTaskAsync<TIn, TOut> stage) : base(stage.Shape)
+            {
+                _stage = stage;
+                var attr = inheritedAttributes.GetAttribute<ActorAttributes.SupervisionStrategy>();
+                _decider = attr != null ? attr.Decider : Deciders.StoppingDecider;
+
+                _taskCallback = GetAsyncCallback<Holder>(holder => HolderCompleted(holder, holder.TakeCompleted()));
+
+                SetHandlers(stage.In, stage.Out, this);
+            }
+
+            private Holder RentHolder() => _freeHolders.TryPop(out var holder) ? holder : new Holder(_taskCallback);
+
+            public override void OnPush()
+            {
+                var message = Grab(_stage.In);
+                try
+                {
+                    var task = _stage._mapFunc(message);
+                    var holder = RentHolder();
+                    _buffer.Enqueue(holder);
+
+                    // We dispatch the task if it's ready to optimize away
+                    // scheduling it to an execution context
+                    if (task.IsCompleted)
+                        HolderCompleted(holder, SlimResult<TOut>.FromValueTask(task));
+                    else
+                        holder.SetContinuation(task);
+                }
+                catch (Exception e)
+                {
+                    var strategy = _decider(e);
+                    Log.Error(e, "An exception occured inside SelectValueTaskAsync while processing message [{0}]. Supervision strategy: {1}", message, strategy);
+                    switch (strategy)
+                    {
+                        case Directive.Stop:
+                            FailStage(e);
+                            break;
+
+                        case Directive.Resume:
+                        case Directive.Restart:
+                            break;
+
+                        default:
+                            throw new ArgumentOutOfRangeException($"Unknown SupervisionStrategy directive: {strategy}", e);
+                    }
+                }
+
+                PullIfNeeded();
+            }
+
+            public override void OnUpstreamFinish()
+            {
+                if (_buffer.IsEmpty)
+                    CompleteStage();
+            }
+
+            public override void OnPull() => PushOne();
+
+            public override void PreStart() => _buffer = Buffer.Create<Holder>(_stage._parallelism, Materializer);
+
+            private void PushOne()
+            {
+                // an unfinished element at the head blocks the ones behind it, to keep the order
+                while (!_buffer.IsEmpty && _buffer.Peek()!.Element.IsDone())
+                {
+                    var holder = _buffer.Dequeue()!;
+                    var result = holder.Element;
+
+                    // The holder's task has completed and its callback has run, so nothing else refers to it
+                    holder.Element = SlimResult<TOut>.NotYetReady;
+                    _freeHolders.Push(holder);
+
+                    // A failure only gets here if the supervision strategy, applied in HolderCompleted, was to drop it
+                    if (!result.IsSuccess())
+                        continue;
+
+                    Push(_stage.Out, result.Result);
+                    break;
+                }
+
+                PullIfNeeded();
+            }
+
+            private void PullIfNeeded()
+            {
+                if (IsClosed(_stage.In) && _buffer.IsEmpty)
+                    CompleteStage();
+                else if (_buffer.Used < _stage._parallelism && !HasBeenPulled(_stage.In))
+                    TryPull(_stage.In);
+                // else already pulled and waiting for next element
+            }
+
+            private void HolderCompleted(Holder holder, SlimResult<TOut> result)
+            {
+                // we may not be at the front of the line right now, so save the result for later
+                holder.Element = result;
+                if (!result.IsSuccess())
+                {
+                    var exception = result.Error!;
+                    var strategy = _decider(exception);
+                    Log.Error(exception, "An exception occured inside SelectValueTaskAsync while executing Task. Supervision strategy: {0}", strategy);
+                    switch (strategy)
+                    {
+                        case Directive.Stop:
+                            FailStage(exception);
+                            return;
+
+                        case Directive.Resume:
+                        case Directive.Restart:
+                            break;
+
+                        default:
+                            throw new ArgumentOutOfRangeException($"Unknown SupervisionStrategy directive: {strategy}", exception);
+                    }
+                }
+
+                if (IsAvailable(_stage.Out))
+                    PushOne();
+            }
+
+            public override string ToString() => $"SelectValueTaskAsync.Logic(buffer={_buffer})";
+        }
+
+        #endregion
+
+        private readonly int _parallelism;
+        private readonly Func<TIn, ValueTask<TOut>> _mapFunc;
+
+        /// <summary>
+        /// The inlet that receives the elements to map.
+        /// </summary>
+        public readonly Inlet<TIn> In = new("SelectValueTaskAsync.in");
+
+        /// <summary>
+        /// The outlet that emits mapped elements in input order.
+        /// </summary>
+        public readonly Outlet<TOut> Out = new("SelectValueTaskAsync.out");
+
+        /// <summary>
+        /// Creates a stage that maps elements with a <see cref="ValueTask{TResult}"/>-returning function and keeps their order.
+        /// </summary>
+        /// <param name="parallelism">The maximum number of tasks that run at the same time.</param>
+        /// <param name="mapFunc">Maps one element.</param>
+        public SelectValueTaskAsync(int parallelism, Func<TIn, ValueTask<TOut>> mapFunc)
+        {
+            _parallelism = parallelism;
+            _mapFunc = mapFunc;
+            Shape = new FlowShape<TIn, TOut>(In, Out);
+        }
+
+        /// <summary>
+        /// The default attributes for this stage.
+        /// </summary>
+        protected override Attributes InitialAttributes { get; } = Attributes.CreateName("selectValueTaskAsync");
+
+        /// <summary>
+        /// The flow shape connecting input elements to mapped elements.
+        /// </summary>
+        public override FlowShape<TIn, TOut> Shape { get; }
+
+        /// <summary>
+        /// Creates logic that runs mapping tasks concurrently and emits results in input order.
+        /// </summary>
+        /// <param name="inheritedAttributes">The attributes used to select the supervision strategy.</param>
+        /// <returns>The stage logic.</returns>
+        protected override GraphStageLogic CreateLogic(Attributes inheritedAttributes)
+            => new Logic(inheritedAttributes, this);
+    }
 
     /// <summary>
     /// INTERNAL API

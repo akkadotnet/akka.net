@@ -8,6 +8,7 @@
 using System;
 using System.Threading.Tasks;
 using Akka.Annotations;
+using Akka.Streams.Implementation.Fusing;
 using Akka.Streams.Stage;
 using Akka.Streams.Util;
 using Akka.Util;
@@ -93,6 +94,106 @@ namespace Akka.Streams.Implementation
     /// </summary>
     /// <typeparam name="TState">The state passed from one unfolding step to the next.</typeparam>
     /// <typeparam name="TElement">The type of elements emitted by the source.</typeparam>
+    [InternalApi]
+    public class UnfoldValueTaskAsync<TState, TElement> : GraphStage<SourceShape<TElement>>
+    {
+        #region stage logic
+        private sealed class Logic : PooledAwaitOutGraphStageLogic<Option<(TState, TElement)>>
+        {
+            private readonly UnfoldValueTaskAsync<TState, TElement> _stage;
+            private TState _state;
+
+            public Logic(UnfoldValueTaskAsync<TState, TElement> stage) : base(stage.Shape)
+            {
+                _stage = stage;
+                _state = _stage.State;
+
+                SetPooledCompletionCallback(OnUnfolded);
+                SetHandler(_stage.Out, this);
+            }
+
+            public override void OnPull()
+            {
+                ValueTask<Option<(TState, TElement)>> task;
+                try
+                {
+                    task = _stage.UnfoldFunc(_state);
+                }
+                catch (Exception e)
+                {
+                    Fail(_stage.Out, e);
+                    return;
+                }
+
+                if (task.IsCompleted)
+                    OnUnfolded(SlimResult<Option<(TState, TElement)>>.FromValueTask(task));
+                else
+                    SetContinuation(task);
+            }
+
+            private void OnUnfolded(SlimResult<Option<(TState, TElement)>> result)
+            {
+                if (!result.IsSuccess())
+                {
+                    Fail(_stage.Out, result.Error);
+                    return;
+                }
+
+                var option = result.Result;
+                if (!option.HasValue)
+                    Complete(_stage.Out);
+                else
+                {
+                    Push(_stage.Out, option.Value.Item2);
+                    _state = option.Value.Item1;
+                }
+            }
+        }
+        #endregion
+
+        /// <summary>
+        /// Gets the initial state for this source.
+        /// </summary>
+        public readonly TState State;
+        /// <summary>
+        /// Asynchronously computes the next state and element, or returns no value to complete the source.
+        /// </summary>
+        public readonly Func<TState, ValueTask<Option<(TState, TElement)>>> UnfoldFunc;
+        /// <summary>
+        /// Gets the source outlet.
+        /// </summary>
+        public readonly Outlet<TElement> Out = new("UnfoldValueTaskAsync.out");
+
+        /// <summary>
+        /// Creates a source that asynchronously computes one state transition for each downstream pull.
+        /// </summary>
+        /// <param name="state">The initial state supplied to <paramref name="unfoldFunc"/>.</param>
+        /// <param name="unfoldFunc">Returns a task with the next state and element, or no value to finish.</param>
+        public UnfoldValueTaskAsync(TState state, Func<TState, ValueTask<Option<(TState, TElement)>>> unfoldFunc)
+        {
+            State = state;
+            UnfoldFunc = unfoldFunc;
+            Shape = new SourceShape<TElement>(Out);
+        }
+
+        /// <summary>
+        /// Gets the outlet-only source shape.
+        /// </summary>
+        public override SourceShape<TElement> Shape { get; }
+
+        /// <summary>
+        /// Creates the logic that evaluates the asynchronous unfolding function on demand.
+        /// </summary>
+        /// <param name="inheritedAttributes">Attributes applied to the stage.</param>
+        /// <returns>Logic that evaluates and awaits one step whenever downstream pulls.</returns>
+        protected override GraphStageLogic CreateLogic(Attributes inheritedAttributes) => new Logic(this);
+    }
+
+    /// <summary>
+    /// INTERNAL API
+    /// </summary>
+    /// <typeparam name="TState">TBD</typeparam>
+    /// <typeparam name="TElement">TBD</typeparam>
     [InternalApi]
     public class UnfoldAsync<TState, TElement> : GraphStage<SourceShape<TElement>>
     {
