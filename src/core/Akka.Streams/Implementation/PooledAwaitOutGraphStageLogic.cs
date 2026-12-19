@@ -6,7 +6,6 @@
 //-----------------------------------------------------------------------
 
 using System;
-using System.Threading;
 using System.Threading.Tasks;
 using Akka.Streams.Implementation.Fusing;
 using Akka.Streams.Stage;
@@ -31,14 +30,12 @@ namespace Akka.Streams.Implementation;
 internal abstract class PooledAwaitOutGraphStageLogic<T> : OutGraphStageLogic
 {
     private UnsafeSlimHolder<T>? _unsafeSlimHolder;
-    private Action<SlimResult<T>> _completedCallback;
+    private readonly Action<UnsafeSlimHolder<T>> _holderCallback;
+    private Action<SlimResult<T>>? _completedCallback;
 
     protected PooledAwaitOutGraphStageLogic(Shape shape) : base(shape)
     {
-        _completedCallback = GetAsyncCallback<SlimResult<T>>(_ =>
-        {
-            FailStage(new InvalidOperationException("Callback was not set!"));
-        });
+        _holderCallback = GetAsyncCallback<UnsafeSlimHolder<T>>(OnHolderCompleted);
     }
 
     /// <summary>
@@ -49,7 +46,7 @@ internal abstract class PooledAwaitOutGraphStageLogic<T> : OutGraphStageLogic
     protected void SetPooledCompletionCallback(Action<SlimResult<T>> completedCallback)
     {
         ArgumentNullException.ThrowIfNull(completedCallback);
-        _completedCallback = GetAsyncCallback(completedCallback);
+        _completedCallback = completedCallback;
     }
 
     public override void PreStart()
@@ -73,12 +70,20 @@ internal abstract class PooledAwaitOutGraphStageLogic<T> : OutGraphStageLogic
     /// </summary>
     protected void ResetHolder()
     {
-        Interlocked.Exchange(ref _unsafeSlimHolder, new UnsafeSlimHolder<T>(this));
+        _unsafeSlimHolder = new UnsafeSlimHolder<T>(_holderCallback);
     }
 
-    internal void RunIfSame(UnsafeSlimHolder<T> unsafeSlimHolder, SlimResult<T> result)
+    // runs inside the stage
+    private void OnHolderCompleted(UnsafeSlimHolder<T> holder)
     {
-        if (ReferenceEquals(Volatile.Read(ref _unsafeSlimHolder), unsafeSlimHolder))
+        // the stage has stopped waiting for this one, see ResetHolder
+        if (!ReferenceEquals(_unsafeSlimHolder, holder))
+            return;
+
+        var result = holder.TakeCompleted();
+        if (_completedCallback == null)
+            FailStage(new InvalidOperationException("Callback was not set!"));
+        else
             _completedCallback(result);
     }
 }
