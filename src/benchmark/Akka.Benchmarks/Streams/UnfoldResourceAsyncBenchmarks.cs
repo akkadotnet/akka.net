@@ -6,6 +6,7 @@
 //-----------------------------------------------------------------------
 
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -133,7 +134,7 @@ public class UnfoldResourceAsyncBenchmarks
         straightTask = Task.Run(async () =>
         {
             static async IAsyncEnumerable<int> GetEnumerator(
-                ChannelReader<IntOrCompletion> reader, CancellationToken token)
+                ChannelReader<IntOrCompletion> reader, [EnumeratorCancellation] CancellationToken token)
             {
                 while (token.IsCancellationRequested == false)
                 {
@@ -163,7 +164,7 @@ public class UnfoldResourceAsyncBenchmarks
         straightYieldTask = Task.Run(async () =>
         {
             static async IAsyncEnumerable<int> GetEnumerator(
-                ChannelReader<IntOrCompletion> reader, CancellationToken token)
+                ChannelReader<IntOrCompletion> reader, [EnumeratorCancellation] CancellationToken token)
             {
                 while (token.IsCancellationRequested == false)
                 {
