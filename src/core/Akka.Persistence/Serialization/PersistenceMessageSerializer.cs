@@ -5,6 +5,8 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
@@ -38,17 +40,25 @@ namespace Akka.Persistence.Serialization
 
         public override byte[] ToBinary(object obj)
         {
-            if (obj is IPersistentRepresentation repr) return GetPersistentMessage(repr).ToByteArray();
-            if (obj is AtomicWrite aw) return GetAtomicWrite(aw).ToByteArray();
-            if (obj is AtLeastOnceDeliverySnapshot snap) return GetAtLeastOnceDeliverySnapshot(snap).ToByteArray();
-            if (obj is PersistentFSM.StateChangeEvent stateEvent) return GetStateChangeEvent(stateEvent).ToByteArray();
-            if (obj.GetType().IsGenericType
-                && obj.GetType().GetGenericTypeDefinition() == typeof(PersistentFSM.PersistentFSMSnapshot<>)) return GetPersistentFSMSnapshot(obj).ToByteArray();
+            var codec = new PersistencePayloadCodec(system);
+            try
+            {
+                if (obj is IPersistentRepresentation repr) return GetPersistentMessage(repr, ref codec).ToByteArray();
+                if (obj is AtomicWrite aw) return GetAtomicWrite(aw, ref codec).ToByteArray();
+                if (obj is AtLeastOnceDeliverySnapshot snap) return GetAtLeastOnceDeliverySnapshot(snap, ref codec).ToByteArray();
+                if (obj is PersistentFSM.StateChangeEvent stateEvent) return GetStateChangeEvent(stateEvent).ToByteArray();
+                if (obj.GetType().IsGenericType
+                    && obj.GetType().GetGenericTypeDefinition() == typeof(PersistentFSM.PersistentFSMSnapshot<>)) return GetPersistentFSMSnapshot(obj);
 
-            throw new ArgumentException($"Can't serialize object of type [{obj.GetType()}] in [{GetType()}]");
+                throw new ArgumentException($"Can't serialize object of type [{obj.GetType()}] in [{GetType()}]");
+            }
+            finally
+            {
+                codec.Dispose();
+            }
         }
 
-        private PersistentMessage GetPersistentMessage(IPersistentRepresentation persistent)
+        private PersistentMessage GetPersistentMessage(IPersistentRepresentation persistent, ref PersistencePayloadCodec codec)
         {
             var message = new PersistentMessage();
 
@@ -58,57 +68,24 @@ namespace Akka.Persistence.Serialization
             if (persistent.Sender != null) message.Sender = Akka.Serialization.Serialization.SerializedActorPath(persistent.Sender);
             if (persistent.Timestamp > 0L) message.Timestamp = persistent.Timestamp;
 
-            message.Payload = GetPersistentPayload(persistent.Payload);
+            message.Payload = codec.Encode(persistent.Payload);
             message.SequenceNr = persistent.SequenceNr;
             message.Deleted = persistent.IsDeleted;
 
             return message;
         }
 
-        private PersistentPayload GetPersistentPayload(object obj)
-        {
-            PersistentPayload BuildPayload()
-            {
-                var serializer = system.Serialization.FindSerializerFor(obj);
-                var payload = new PersistentPayload();
-
-                var manifest = Akka.Serialization.Serialization.ManifestFor(serializer, obj);
-                if (!string.IsNullOrEmpty(manifest))
-                {
-                    payload.PayloadManifest = ByteString.CopyFromUtf8(manifest);
-                }
-
-                payload.Payload = UnsafeByteOperations.UnsafeWrap(serializer.ToBinary(obj) ?? throw new SerializationException($"Serializer {serializer.GetType()} returned null for {obj?.GetType()}"));
-                payload.SerializerId = serializer.Identifier;
-
-                return payload;
-            }
-
-            var oldInfo = Akka.Serialization.Serialization.CurrentTransportInformation;
-            try
-            {
-                if (oldInfo == null)
-                    Akka.Serialization.Serialization.CurrentTransportInformation =
-                        system.Provider.SerializationInformation;
-                return BuildPayload();
-            }
-            finally
-            {
-                Akka.Serialization.Serialization.CurrentTransportInformation = oldInfo;
-            }
-        }
-
-        private Proto.Msg.AtomicWrite GetAtomicWrite(AtomicWrite write)
+        private Proto.Msg.AtomicWrite GetAtomicWrite(AtomicWrite write, ref PersistencePayloadCodec codec)
         {
             var message = new Proto.Msg.AtomicWrite();
             foreach (var pr in (IImmutableList<IPersistentRepresentation>)write.Payload)
             {
-                message.Payload.Add(GetPersistentMessage(pr));
+                message.Payload.Add(GetPersistentMessage(pr, ref codec));
             }
             return message;
         }
 
-        private Proto.Msg.AtLeastOnceDeliverySnapshot GetAtLeastOnceDeliverySnapshot(AtLeastOnceDeliverySnapshot snapshot)
+        private Proto.Msg.AtLeastOnceDeliverySnapshot GetAtLeastOnceDeliverySnapshot(AtLeastOnceDeliverySnapshot snapshot, ref PersistencePayloadCodec codec)
         {
             var message = new Proto.Msg.AtLeastOnceDeliverySnapshot
             {
@@ -121,7 +98,7 @@ namespace Akka.Persistence.Serialization
                 {
                     DeliveryId = unconfirmed.DeliveryId,
                     Destination = unconfirmed.Destination.ToString(),
-                    Payload = GetPersistentPayload(unconfirmed.Message)
+                    Payload = codec.Encode(unconfirmed.Message)
                 });
             }
             return message;
@@ -140,21 +117,22 @@ namespace Akka.Persistence.Serialization
             return message;
         }
 
-        private PersistentFSMSnapshot GetPersistentFSMSnapshot(object obj)
+        private byte[] GetPersistentFSMSnapshot(object obj)
         {
+            using var codec = new PersistencePayloadCodec(system);
             Type type = obj.GetType();
 
             var message = new PersistentFSMSnapshot
             {
-                StateIdentifier = (string)type.GetProperty("StateIdentifier")?.GetValue(obj),
-                Data = GetPersistentPayload(type.GetProperty("Data")?.GetValue(obj))
+                StateIdentifier = (string)type.GetProperty("StateIdentifier")!.GetValue(obj)!,
+                Data = codec.Encode(type.GetProperty("Data")?.GetValue(obj))
             };
             TimeSpan? timeout = (TimeSpan?)type.GetProperty("Timeout")?.GetValue(obj);
             if (timeout.HasValue)
             {
                 message.TimeoutMillis = (long)timeout.Value.TotalMilliseconds;
             }
-            return message;
+            return message.ToByteArray();
         }
 
         public override object FromBinary(byte[] bytes, Type type)
@@ -177,7 +155,7 @@ namespace Akka.Persistence.Serialization
 
         private IPersistentRepresentation GetPersistentRepresentation(PersistentMessage message)
         {
-            IActorRef sender = ActorRefs.NoSender;
+            IActorRef? sender = ActorRefs.NoSender;
             if (message.Sender != null)
             {
                 sender = system.Provider.ResolveActorRef(message.Sender);
@@ -196,12 +174,7 @@ namespace Akka.Persistence.Serialization
         }
 
         private object GetPayload(PersistentPayload payload)
-        {
-            string manifest = "";
-            if (payload.PayloadManifest != null) manifest = payload.PayloadManifest.ToStringUtf8();
-
-            return system.Serialization.Deserialize(payload.Payload.ToByteArray(), payload.SerializerId, manifest);
-        }
+            => PersistencePayloadCodec.Decode(system.Serialization, payload);
 
         private AtomicWrite GetAtomicWrite(byte[] bytes)
         {
@@ -251,9 +224,9 @@ namespace Akka.Persistence.Serialization
 
             // use reflection to create the generic type of PersistentFSM.PersistentFSMSnapshot
             Type[] types = { typeof(string), type.GenericTypeArguments[0], typeof(TimeSpan?) };
-            object[] arguments = { message.StateIdentifier, GetPayload(message.Data), timeout };
+            object?[] arguments = { message.StateIdentifier, GetPayload(message.Data), timeout };
 
-            return type.GetConstructor(types).Invoke(arguments);
+            return type.GetConstructor(types)!.Invoke(arguments);
         }
     }
 }
