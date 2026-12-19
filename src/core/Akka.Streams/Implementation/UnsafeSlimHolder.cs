@@ -24,18 +24,20 @@ namespace Akka.Streams.Implementation;
 /// <typeparam name="T">The result type of the awaited tasks.</typeparam>
 internal sealed class UnsafeSlimHolder<T>
 {
-    private readonly PooledAwaitOutGraphStageLogic<T> _parent;
+    private readonly Action<UnsafeSlimHolder<T>> _callback;
     private readonly Action _continuation;
     private ValueTask<T> _pending;
+    private SlimResult<T> _completed;
 
-    public UnsafeSlimHolder(PooledAwaitOutGraphStageLogic<T> logic)
+    /// <param name="callback">The stage's async callback, called with this holder when a task completes.</param>
+    public UnsafeSlimHolder(Action<UnsafeSlimHolder<T>> callback)
     {
-        _parent = logic;
+        _callback = callback;
         _continuation = OnTaskCompleted;
     }
 
     /// <summary>
-    /// Passes the outcome of <paramref name="task"/> to the owning stage once it completes.
+    /// Notifies the owning stage once <paramref name="task"/> completes. The stage then calls <see cref="TakeCompleted"/>.
     /// </summary>
     /// <param name="task">The task to wait for.</param>
     public void SetContinuation(ValueTask<T> task)
@@ -49,6 +51,18 @@ internal sealed class UnsafeSlimHolder<T>
         var task = _pending;
         _pending = default;
         // always consume the task, so that a fault is observed even when the stage no longer wants the result
-        _parent.RunIfSame(this, SlimResult<T>.FromValueTask(task));
+        _completed = SlimResult<T>.FromValueTask(task);
+        // async callbacks take their argument as an object, so passing the result itself would box it every time
+        _callback(this);
+    }
+
+    /// <summary>
+    /// Returns the outcome of the completed task and clears it. Only to be called from the stage's async callback.
+    /// </summary>
+    public SlimResult<T> TakeCompleted()
+    {
+        var completed = _completed;
+        _completed = default;
+        return completed;
     }
 }
