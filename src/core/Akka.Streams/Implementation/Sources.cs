@@ -994,12 +994,11 @@ namespace Akka.Streams.Implementation
                     }
                     catch (Exception ex)
                     {
-                        ErrorHandler(ex);
-                        return;
+                        task = ValueTask.FromException<Option<TOut>>(ex);
                     }
 
-                    // Failed tasks always take the asynchronous path, so that a resource that keeps returning them
-                    // to a resuming decider does not recurse through ErrorHandler
+                    // Failures always take the asynchronous path, so that a resource that keeps failing with a
+                    // resuming decider does not recurse through ErrorHandler
                     if (task.IsCompletedSuccessfully)
                         OnRead(SlimResult<Option<TOut>>.FromValueTask(task));
                     else
@@ -1015,8 +1014,17 @@ namespace Akka.Streams.Implementation
 
             public override void PostStop()
             {
-                if (_state.HasValue)
-                    _stage._close(_state.Value);
+                if (!_state.HasValue)
+                    return;
+
+                // Stopping does not wait for the resource to close, but the task still has to be consumed: it may be
+                // pooled, and nobody else is left to see it fail
+                var log = Log;
+                _ = NotifyClosed(_stage._close(_state.Value), closed =>
+                {
+                    if (!closed.IsSuccess)
+                        log.Error(closed.Failure.Value, "Failed to close the resource of a stopped UnfoldResourceValueTaskAsync");
+                });
             }
 
             private void RestartResource()

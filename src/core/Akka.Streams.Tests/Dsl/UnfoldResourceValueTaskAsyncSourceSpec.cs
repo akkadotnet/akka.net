@@ -9,7 +9,9 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
+using System.Threading.Tasks.Sources;
 using Akka.Pattern;
 using Akka.Streams.Dsl;
 using Akka.Streams.Implementation;
@@ -747,6 +749,111 @@ public class UnfoldResourceValueTaskAsyncSourceSpec : AkkaSpec
             created.SetResult("late");
 
             (await closed.Task.WaitAsync(3.Seconds())).Should().Be("late");
+        }, Materializer);
+    }
+
+    [Fact]
+    public async Task A_UnfoldResourceValueTaskAsyncSource_must_not_recurse_when_strategy_is_resume_and_read_keeps_throwing()
+    {
+        await this.AssertAllStagesStoppedAsync(async () =>
+        {
+            const int failures = 20_000;
+            var reads = 0;
+            var stackRanLow = false;
+            var result = await Source.UnfoldResourceValueTaskAsync(
+                    () => new ValueTask<IEnumerator<int>>(Enumerable.Range(1, 3).GetEnumerator()),
+                    iterator =>
+                    {
+                        // stop throwing before a stack overflow takes down the test process
+                        stackRanLow |= !RuntimeHelpers.TryEnsureSufficientExecutionStack();
+                        return ++reads <= failures && !stackRanLow ? throw new TestException("read-error") : ReadNext(iterator);
+                    },
+                    _ => default)
+                .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
+                .RunWith(Sink.Seq<int>(), Materializer)
+                .WaitAsync(10.Seconds());
+
+            result.Should().Equal(1, 2, 3);
+            stackRanLow.Should().BeFalse("retrying a read that throws must not use up the stack");
+        }, Materializer);
+    }
+
+    /// <summary>
+    /// A close operation that can only be reused once its result has been taken, like a pooled one.
+    /// </summary>
+    private sealed class PooledClose : IValueTaskSource
+    {
+        private readonly TaskCompletionSource<Done> _consumed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private ManualResetValueTaskSourceCore<Done> _core;
+
+        public Task Consumed => _consumed.Task;
+
+        public ValueTask Task => new(this, _core.Version);
+
+        public void Complete(Exception error)
+        {
+            if (error == null)
+                _core.SetResult(Done.Instance);
+            else
+                _core.SetException(error);
+        }
+
+        public void GetResult(short token)
+        {
+            _consumed.TrySetResult(Done.Instance);
+            _core.GetResult(token);
+        }
+
+        public ValueTaskSourceStatus GetStatus(short token) => _core.GetStatus(token);
+
+        public void OnCompleted(Action<object> continuation, object state, short token, ValueTaskSourceOnCompletedFlags flags)
+            => _core.OnCompleted(continuation, state, token, flags);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task A_UnfoldResourceValueTaskAsyncSource_must_consume_the_close_task_when_the_stream_is_cancelled(bool alreadyCompleted, bool fails)
+    {
+        await this.AssertAllStagesStoppedAsync(async () =>
+        {
+            var closeCalled = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var close = new PooledClose();
+            var error = fails ? new TestException("close-error") : null;
+            if (alreadyCompleted)
+                close.Complete(error);
+
+            var (done, probe) = Source.UnfoldResourceValueTaskAsync(
+                    () => new ValueTask<IEnumerator<int>>(Enumerable.Range(1, 3).GetEnumerator()),
+                    ReadNext,
+                    _ =>
+                    {
+                        closeCalled.TrySetResult(Done.Instance);
+                        return close.Task;
+                    })
+                .WatchTermination(Keep.Right)
+                .ToMaterialized(this.SinkProbe<int>(), Keep.Both)
+                .Run(Materializer);
+
+            await probe.RequestAsync(1);
+            await probe.ExpectNextAsync(1);
+
+            async Task CancelAndClose()
+            {
+                await probe.CancelAsync();
+                await done.WaitAsync(3.Seconds()); // stopping does not wait for the close task
+                await closeCalled.Task.WaitAsync(3.Seconds());
+                if (!alreadyCompleted)
+                    close.Complete(error);
+                await close.Consumed.WaitAsync(3.Seconds());
+            }
+
+            if (fails)
+                await EventFilter.Exception<TestException>("close-error").ExpectOneAsync(CancelAndClose);
+            else
+                await CancelAndClose();
         }, Materializer);
     }
 }
