@@ -9,6 +9,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Pattern;
@@ -23,6 +24,7 @@ using Akka.Util.Internal;
 using FluentAssertions.Extensions;
 using FluentAssertions;
 using Xunit;
+using Directive = Akka.Streams.Supervision.Directive;
 
 namespace Akka.Streams.Tests.Dsl
 {
@@ -611,6 +613,191 @@ namespace Akka.Streams.Tests.Dsl
 
                 var r = await closePromise.Task.WaitAsync(3.Seconds());
                 r.Should().Be("Closed");
+            }, Materializer);
+        }
+
+        private static Task<Option<int>> ReadNext(IEnumerator<int> iterator)
+            => Task.FromResult(iterator.MoveNext() ? iterator.Current : Option<int>.None);
+
+        /// <summary>
+        /// A cancelled task, either right away or after the stage has started waiting for it.
+        /// </summary>
+        private static async Task<T> Cancelled<T>(bool alreadyCompleted)
+        {
+            if (!alreadyCompleted)
+                await Task.Delay(20);
+
+            throw new OperationCanceledException("cancelled");
+        }
+
+        [Fact]
+        public async Task A_UnfoldResourceAsyncSource_must_not_recurse_when_strategy_is_resume_and_read_keeps_throwing()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                const int failures = 20_000;
+                var reads = 0;
+                var stackRanLow = false;
+                var result = await Source.UnfoldResourceAsync(
+                        () => Task.FromResult(Enumerable.Range(1, 3).GetEnumerator()),
+                        iterator =>
+                        {
+                            // stop throwing before a stack overflow takes down the test process
+                            stackRanLow |= !RuntimeHelpers.TryEnsureSufficientExecutionStack();
+                            return ++reads <= failures && !stackRanLow ? throw new TestException("read-error") : ReadNext(iterator);
+                        },
+                        _ => Task.FromResult(Done.Instance))
+                    .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
+                    .RunWith(Sink.Seq<int>(), Materializer)
+                    .WaitAsync(10.Seconds());
+
+                result.Should().Equal(1, 2, 3);
+                stackRanLow.Should().BeFalse("retrying a read that throws must not use up the stack");
+            }, Materializer);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task A_UnfoldResourceAsyncSource_must_fail_when_create_is_cancelled(bool alreadyCompleted)
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var probe = Source.UnfoldResourceAsync(
+                        () => Cancelled<IEnumerator<int>>(alreadyCompleted),
+                        ReadNext,
+                        _ => Task.FromResult(Done.Instance))
+                    .RunWith(this.SinkProbe<int>(), Materializer);
+
+                await probe.RequestAsync(1);
+                (await probe.ExpectErrorAsync()).Should().BeAssignableTo<OperationCanceledException>()
+                    .Which.Message.Should().Be("cancelled");
+            }, Materializer);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task A_UnfoldResourceAsyncSource_must_fail_and_close_the_resource_when_read_is_cancelled(bool alreadyCompleted)
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var closed = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var probe = Source.UnfoldResourceAsync(
+                        () => Task.FromResult(Enumerable.Range(1, 3).GetEnumerator()),
+                        _ => Cancelled<Option<int>>(alreadyCompleted),
+                        _ =>
+                        {
+                            closed.TrySetResult(Done.Instance);
+                            return Task.FromResult(Done.Instance);
+                        })
+                    .RunWith(this.SinkProbe<int>(), Materializer);
+
+                await probe.RequestAsync(1);
+                (await probe.ExpectErrorAsync()).Should().BeAssignableTo<OperationCanceledException>();
+                await closed.Task.WaitAsync(3.Seconds());
+            }, Materializer);
+        }
+
+        [Theory]
+        [InlineData(true, Directive.Resume)]
+        [InlineData(false, Directive.Resume)]
+        [InlineData(true, Directive.Restart)]
+        [InlineData(false, Directive.Restart)]
+        public async Task A_UnfoldResourceAsyncSource_must_apply_the_supervision_strategy_when_read_is_cancelled(bool alreadyCompleted, Directive directive)
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var reads = 0;
+                var result = await Source.UnfoldResourceAsync(
+                        () => Task.FromResult(Enumerable.Range(1, 3).GetEnumerator()),
+                        iterator => ++reads == 2 ? Cancelled<Option<int>>(alreadyCompleted) : ReadNext(iterator),
+                        _ => Task.FromResult(Done.Instance))
+                    .WithAttributes(ActorAttributes.CreateSupervisionStrategy(_ => directive))
+                    .RunWith(Sink.Seq<int>(), Materializer)
+                    .WaitAsync(3.Seconds());
+
+                if (directive == Directive.Resume)
+                    result.Should().Equal(1, 2, 3);
+                else
+                    result.Should().Equal(1, 1, 2, 3);
+            }, Materializer);
+        }
+
+        [Theory]
+        [InlineData(true, false)]
+        [InlineData(false, false)]
+        [InlineData(true, true)]
+        [InlineData(false, true)]
+        public async Task A_UnfoldResourceAsyncSource_must_fail_when_close_is_cancelled(bool alreadyCompleted, bool restarting)
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var probe = Source.UnfoldResourceAsync(
+                        () => Task.FromResult(Enumerable.Empty<int>().GetEnumerator()),
+                        iterator => restarting ? throw new TestException("read-error") : ReadNext(iterator),
+                        _ => Cancelled<Done>(alreadyCompleted))
+                    .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.RestartingDecider))
+                    .RunWith(this.SinkProbe<int>(), Materializer);
+
+                await probe.RequestAsync(1);
+                (await probe.ExpectErrorAsync()).Should().BeAssignableTo<OperationCanceledException>();
+            }, Materializer);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task A_UnfoldResourceAsyncSource_must_log_a_failed_close_when_the_stream_is_cancelled(bool alreadyCompleted)
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var close = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (alreadyCompleted)
+                    close.SetException(new TestException("close-error"));
+
+                var (done, probe) = Source.UnfoldResourceAsync(
+                        // more elements than the buffer behind the source holds, so that it is still open when cancelled
+                        () => Task.FromResult(Enumerable.Range(1, 10_000).GetEnumerator()),
+                        ReadNext,
+                        _ => close.Task)
+                    .WatchTermination(Keep.Right)
+                    .ToMaterialized(this.SinkProbe<int>(), Keep.Both)
+                    .Run(Materializer);
+
+                await probe.RequestAsync(1);
+                await probe.ExpectNextAsync(1);
+
+                await EventFilter.Exception<TestException>("close-error").ExpectOneAsync(async () =>
+                {
+                    await probe.CancelAsync();
+                    await done.WaitAsync(3.Seconds()); // stopping does not wait for the close task
+                    close.TrySetException(new TestException("close-error"));
+                });
+            }, Materializer);
+        }
+
+        [Fact]
+        public async Task A_UnfoldResourceAsyncSource_must_log_a_failed_close_when_the_resource_is_created_after_the_stream_is_cancelled()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var create = new TaskCompletionSource<IEnumerator<int>>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var (done, probe) = Source.UnfoldResourceAsync(
+                        () => create.Task,
+                        ReadNext,
+                        _ => Task.FromException<Done>(new TestException("close-error")))
+                    .WatchTermination(Keep.Right)
+                    .ToMaterialized(this.SinkProbe<int>(), Keep.Both)
+                    .Run(Materializer);
+
+                await EventFilter.Exception<TestException>("close-error").ExpectOneAsync(async () =>
+                {
+                    await probe.RequestAsync(1);
+                    await probe.CancelAsync();
+                    await done.WaitAsync(3.Seconds());
+                    create.SetResult(Enumerable.Range(1, 3).GetEnumerator());
+                });
             }, Materializer);
         }
     }

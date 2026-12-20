@@ -107,7 +107,7 @@ namespace Akka.Util.Internal
 #endif
 
         /// <summary>
-        /// When this Task is completed, either through an exception or a value, invoke the provided function.
+        /// When this Task is completed, either through an exception, cancellation or a value, invoke the provided function.
         /// If the Task has already been completed, this will either be applied immediately or be scheduled asynchronously.
         /// </summary>
         /// <param name="source">The task whose completion is observed.</param>
@@ -124,15 +124,19 @@ namespace Akka.Util.Internal
 
                     f(new Try<Done>(exception));
                 }
+                else if (t.IsCanceled)
+                {
+                    f(new Try<Done>(GetCancellation(t)));
+                }
                 else
                 {
                     f(new Try<Done>(Done.Instance));
                 }
-            }, TaskContinuationOptions.NotOnCanceled);
+            });
         }
 
         /// <summary>
-        /// When this Task is completed, either through an exception or a value, invoke the provided function.
+        /// When this Task is completed, either through an exception, cancellation or a value, invoke the provided function.
         /// If the Task has already been completed, this will either be applied immediately or be scheduled asynchronously.
         /// </summary>
         /// <param name="source">The task whose completion and result are observed.</param>
@@ -149,11 +153,32 @@ namespace Akka.Util.Internal
 
                     f(new Try<TSource>(exception));
                 }
+                else if (t.IsCanceled)
+                {
+                    f(new Try<TSource>(GetCancellation(t)));
+                }
                 else
                 {
                     f(new Try<TSource>(t.Result));
                 }
-            }, TaskContinuationOptions.NotOnCanceled);
+            });
+        }
+
+        /// <summary>
+        /// Gets the exception that awaiting a cancelled task throws, which is the one it was cancelled with if it has one.
+        /// </summary>
+        private static Exception GetCancellation(Task cancelled)
+        {
+            try
+            {
+                cancelled.GetAwaiter().GetResult();
+            }
+            catch (OperationCanceledException ex)
+            {
+                return ex;
+            }
+
+            return new TaskCanceledException(cancelled);
         }
     }
 }

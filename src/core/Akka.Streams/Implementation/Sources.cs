@@ -11,6 +11,7 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Annotations;
+using Akka.Event;
 using Akka.Pattern;
 using Akka.Streams.Dsl;
 using Akka.Streams.Implementation.Stages;
@@ -18,6 +19,7 @@ using Akka.Streams.Stage;
 using Akka.Streams.Supervision;
 using Akka.Util;
 using Akka.Util.Internal;
+using Debug = System.Diagnostics.Debug;
 
 namespace Akka.Streams.Implementation
 {
@@ -738,7 +740,9 @@ namespace Akka.Streams.Implementation
                     }
                     catch (Exception ex)
                     {
-                        ErrorHandler(ex);
+                        // Handled asynchronously, like a failed task, so that a resource that keeps throwing with a
+                        // resuming decider does not recurse through ErrorHandler
+                        ReadCallback(new Try<Option<TOut>>(ex));
                     }
                 }
                 else
@@ -752,8 +756,16 @@ namespace Akka.Streams.Implementation
             public override void PostStop()
             {
                 if (_state.HasValue)
-                    _stage._close(_state.Value);
+                    CloseAfterStop(_state.Value, Log);
             }
+
+            // Stopping does not wait for the resource to close, and nobody else is left to see it fail
+            private void CloseAfterStop(TSource resource, ILoggingAdapter log)
+                => _stage._close(resource).OnComplete(done =>
+                {
+                    if (!done.IsSuccess)
+                        log.Error(done.Failure.Value, "Failed to close the resource of a stopped UnfoldResourceAsync");
+                });
 
             private void RestartResource()
             {
@@ -773,6 +785,7 @@ namespace Akka.Streams.Implementation
 
             private void CreateResource()
             {
+                var log = Log; // not safe to get from the callback below, which does not run inside the stage
                 _stage._create().OnComplete(resource =>
                 {
                     async Task InvokeCallback()
@@ -787,9 +800,7 @@ namespace Akka.Streams.Implementation
                             // to close the resource if it is was opened, to not leak it
                             if (resource.IsSuccess)
                             {
-#pragma warning disable CS4014 // Because this call is not awaited - fire-and-forget is intentional for cleanup
-                                _stage._close(resource.Success.Value);
-#pragma warning restore CS4014
+                                CloseAfterStop(resource.Success.Value, log);
                             }
                             else
                             {
