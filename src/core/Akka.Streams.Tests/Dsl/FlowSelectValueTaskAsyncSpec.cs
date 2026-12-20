@@ -481,4 +481,87 @@ public class FlowSelectValueTaskAsyncSpec : AkkaSpec
             result.Should().Equal(Enumerable.Range(1, count).Where(n => n % 7 != 0).Select(n => ((long)n, (long)n, (long)n)));
         }, Materializer);
     }
+
+    [Theory]
+    [InlineData(true, Directive.Resume)]
+    [InlineData(false, Directive.Resume)]
+    [InlineData(true, Directive.Restart)]
+    [InlineData(false, Directive.Restart)]
+    public async Task A_Flow_with_SelectValueTaskAsync_must_complete_without_further_demand_when_the_last_element_is_dropped(bool alreadyCompleted, Directive directive)
+    {
+        await this.AssertAllStagesStoppedAsync(async () =>
+        {
+            var probe = Source.From(Enumerable.Range(1, 2))
+                .SelectValueTaskAsync(2, n => n == 2 ? Cancelled(alreadyCompleted) : new ValueTask<int>(n))
+                .WithAttributes(ActorAttributes.CreateSupervisionStrategy(_ => directive))
+                .RunWith(this.SinkProbe<int>(), Materializer);
+
+            await probe.RequestAsync(1);
+            await probe.ExpectNextAsync(1);
+            await probe.ExpectCompleteAsync();
+        }, Materializer);
+    }
+
+    [Fact]
+    public async Task A_Flow_with_SelectValueTaskAsync_must_complete_without_further_demand_when_dropped_elements_wait_behind_the_last_one()
+    {
+        await this.AssertAllStagesStoppedAsync(async () =>
+        {
+            var first = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var dropped = new AtomicCounter(0);
+            var probe = Source.From(Enumerable.Range(1, 3))
+                .SelectValueTaskAsync(3, n => n == 1 ? new ValueTask<int>(first.Task) : Cancelled(true))
+                .WithAttributes(ActorAttributes.CreateSupervisionStrategy(_ =>
+                {
+                    dropped.IncrementAndGet();
+                    return Directive.Resume;
+                }))
+                .RunWith(this.SinkProbe<int>(), Materializer);
+
+            await probe.RequestAsync(1);
+            await AwaitConditionAsync(() => Task.FromResult(dropped.Current == 2), 3.Seconds());
+            first.SetResult(1);
+            await probe.ExpectNextAsync(1);
+            await probe.ExpectCompleteAsync();
+        }, Materializer);
+    }
+
+    [Fact]
+    public async Task A_Flow_with_SelectValueTaskAsync_must_keep_a_result_until_there_is_demand()
+    {
+        await this.AssertAllStagesStoppedAsync(async () =>
+        {
+            var probe = Source.From(Enumerable.Range(1, 4))
+                .SelectValueTaskAsync(4, n => n % 2 == 0 ? Cancelled(true) : new ValueTask<int>(n))
+                .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
+                .RunWith(this.SinkProbe<int>(), Materializer);
+
+            await probe.RequestAsync(1);
+            await probe.ExpectNextAsync(1);
+            await probe.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(200));
+            await probe.RequestAsync(1);
+            await probe.ExpectNextAsync(3);
+            await probe.ExpectCompleteAsync();
+        }, Materializer);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_Flow_with_SelectValueTaskAsync_must_fail_when_the_decider_throws(bool alreadyCompleted)
+    {
+        await this.AssertAllStagesStoppedAsync(async () =>
+        {
+            var calls = new AtomicCounter(0);
+            var probe = Source.From(Enumerable.Range(1, 3))
+                .SelectValueTaskAsync(1, _ => Cancelled(alreadyCompleted))
+                .WithAttributes(ActorAttributes.CreateSupervisionStrategy(_ =>
+                    calls.IncrementAndGet() == 1 ? throw new TestException("decider") : Directive.Resume))
+                .RunWith(this.SinkProbe<int>(), Materializer);
+
+            await probe.RequestAsync(1);
+            (await probe.ExpectErrorAsync()).Message.Should().Be("decider");
+            calls.Current.Should().Be(1);
+        }, Materializer);
+    }
 }

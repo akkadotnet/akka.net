@@ -2669,18 +2669,10 @@ namespace Akka.Streams.Implementation.Fusing
             public override void OnPush()
             {
                 var message = Grab(_stage.In);
+                ValueTask<TOut> task;
                 try
                 {
-                    var task = _stage._mapFunc(message);
-                    var holder = RentHolder();
-                    _buffer.Enqueue(holder);
-
-                    // We dispatch the task if it's ready to optimize away
-                    // scheduling it to an execution context
-                    if (task.IsCompleted)
-                        HolderCompleted(holder, SlimResult<TOut>.FromValueTask(task));
-                    else
-                        holder.SetContinuation(task);
+                    task = _stage._mapFunc(message);
                 }
                 catch (Exception e)
                 {
@@ -2699,7 +2691,22 @@ namespace Akka.Streams.Implementation.Fusing
                         default:
                             throw new ArgumentOutOfRangeException($"Unknown SupervisionStrategy directive: {strategy}", e);
                     }
+
+                    PullIfNeeded();
+                    return;
                 }
+
+                var holder = RentHolder();
+                _buffer.Enqueue(holder);
+
+                // We dispatch the task if it's ready to optimize away
+                // scheduling it to an execution context.
+                // This is outside the try block above, so that an exception thrown by the decider fails the stage
+                // instead of being passed to the decider again.
+                if (task.IsCompleted)
+                    HolderCompleted(holder, SlimResult<TOut>.FromValueTask(task));
+                else
+                    holder.SetContinuation(task);
 
                 PullIfNeeded();
             }
@@ -2719,19 +2726,21 @@ namespace Akka.Streams.Implementation.Fusing
                 // an unfinished element at the head blocks the ones behind it, to keep the order
                 while (!_buffer.IsEmpty && _buffer.Peek()!.Element.IsDone())
                 {
+                    // A value has to wait for demand. A dropped failure does not: if it stayed in the buffer, the
+                    // stage could not complete until downstream asked for an element that will never come.
+                    var result = _buffer.Peek()!.Element;
+                    if (result.IsSuccess() && !IsAvailable(_stage.Out))
+                        break;
+
                     var holder = _buffer.Dequeue()!;
-                    var result = holder.Element;
 
                     // The holder's task has completed and its callback has run, so nothing else refers to it
                     holder.Element = SlimResult<TOut>.NotYetReady;
                     _freeHolders.Push(holder);
 
                     // A failure only gets here if the supervision strategy, applied in HolderCompleted, was to drop it
-                    if (!result.IsSuccess())
-                        continue;
-
-                    Push(_stage.Out, result.Result);
-                    break;
+                    if (result.IsSuccess())
+                        Push(_stage.Out, result.Result);
                 }
 
                 PullIfNeeded();
@@ -2770,8 +2779,7 @@ namespace Akka.Streams.Implementation.Fusing
                     }
                 }
 
-                if (IsAvailable(_stage.Out))
-                    PushOne();
+                PushOne();
             }
 
             public override string ToString() => $"SelectValueTaskAsync.Logic(buffer={_buffer})";
