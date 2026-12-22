@@ -9,6 +9,7 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using Akka.Actor;
 using Akka.Persistence.Serialization.Proto.Msg;
@@ -20,7 +21,7 @@ namespace Akka.Persistence.Serialization;
 
 /// <summary>
 /// One synchronous protobuf envelope. Its ByteStrings borrow the nested payloads until
-/// the outer message has been copied into the plugin's owned byte array.
+/// the outer message has been copied into the serializer's final byte array.
 /// </summary>
 internal ref struct PersistencePayloadCodec(ExtendedActorSystem system)
 {
@@ -75,8 +76,13 @@ internal ref struct PersistencePayloadCodec(ExtendedActorSystem system)
             return serialization.Deserialize(new ReadOnlySequence<byte>(payload.Payload.Memory),
                 payload.SerializerId, new ReadOnlySequence<byte>(payload.PayloadManifest.Memory));
 
-        return serialization.Deserialize(payload.Payload.ToByteArray(), payload.SerializerId,
-            payload.PayloadManifest.ToStringUtf8());
+        // A parsed ByteString owns an exact-size array, and the parsed message is discarded after
+        // this call, so a V1 serializer can take that array without another copy.
+        var bytes = MemoryMarshal.TryGetArray(payload.Payload.Memory, out var segment)
+                    && segment.Offset == 0 && segment.Count == segment.Array!.Length
+            ? segment.Array
+            : payload.Payload.ToByteArray();
+        return serialization.Deserialize(bytes, payload.SerializerId, payload.PayloadManifest.ToStringUtf8());
     }
 
     public void Dispose()

@@ -48,7 +48,7 @@ namespace Akka.Persistence.Serialization
                 if (obj is AtLeastOnceDeliverySnapshot snap) return GetAtLeastOnceDeliverySnapshot(snap, ref codec).ToByteArray();
                 if (obj is PersistentFSM.StateChangeEvent stateEvent) return GetStateChangeEvent(stateEvent).ToByteArray();
                 if (obj.GetType().IsGenericType
-                    && obj.GetType().GetGenericTypeDefinition() == typeof(PersistentFSM.PersistentFSMSnapshot<>)) return GetPersistentFSMSnapshot(obj, ref codec).ToByteArray();
+                    && obj.GetType().GetGenericTypeDefinition() == typeof(PersistentFSM.PersistentFSMSnapshot<>)) return GetPersistentFSMSnapshot((PersistentFSM.IPersistentFSMSnapshot)obj, ref codec).ToByteArray();
 
                 throw new ArgumentException($"Can't serialize object of type [{obj.GetType()}] in [{GetType()}]");
             }
@@ -117,19 +117,16 @@ namespace Akka.Persistence.Serialization
             return message;
         }
 
-        private PersistentFSMSnapshot GetPersistentFSMSnapshot(object obj, ref PersistencePayloadCodec codec)
+        private PersistentFSMSnapshot GetPersistentFSMSnapshot(PersistentFSM.IPersistentFSMSnapshot snapshot, ref PersistencePayloadCodec codec)
         {
-            Type type = obj.GetType();
-
             var message = new PersistentFSMSnapshot
             {
-                StateIdentifier = (string)type.GetProperty("StateIdentifier")!.GetValue(obj)!,
-                Data = codec.Encode(type.GetProperty("Data")?.GetValue(obj))
+                StateIdentifier = snapshot.StateIdentifier,
+                Data = codec.Encode(snapshot.Data)
             };
-            TimeSpan? timeout = (TimeSpan?)type.GetProperty("Timeout")?.GetValue(obj);
-            if (timeout.HasValue)
+            if (snapshot.Timeout.HasValue)
             {
-                message.TimeoutMillis = (long)timeout.Value.TotalMilliseconds;
+                message.TimeoutMillis = (long)snapshot.Timeout.Value.TotalMilliseconds;
             }
             return message;
         }
