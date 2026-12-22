@@ -48,7 +48,7 @@ namespace Akka.Persistence.Serialization
                 if (obj is AtLeastOnceDeliverySnapshot snap) return GetAtLeastOnceDeliverySnapshot(snap, ref codec).ToByteArray();
                 if (obj is PersistentFSM.StateChangeEvent stateEvent) return GetStateChangeEvent(stateEvent).ToByteArray();
                 if (obj.GetType().IsGenericType
-                    && obj.GetType().GetGenericTypeDefinition() == typeof(PersistentFSM.PersistentFSMSnapshot<>)) return GetPersistentFSMSnapshot(obj);
+                    && obj.GetType().GetGenericTypeDefinition() == typeof(PersistentFSM.PersistentFSMSnapshot<>)) return GetPersistentFSMSnapshot(obj, ref codec).ToByteArray();
 
                 throw new ArgumentException($"Can't serialize object of type [{obj.GetType()}] in [{GetType()}]");
             }
@@ -117,9 +117,8 @@ namespace Akka.Persistence.Serialization
             return message;
         }
 
-        private byte[] GetPersistentFSMSnapshot(object obj)
+        private PersistentFSMSnapshot GetPersistentFSMSnapshot(object obj, ref PersistencePayloadCodec codec)
         {
-            using var codec = new PersistencePayloadCodec(system);
             Type type = obj.GetType();
 
             var message = new PersistentFSMSnapshot
@@ -132,7 +131,7 @@ namespace Akka.Persistence.Serialization
             {
                 message.TimeoutMillis = (long)timeout.Value.TotalMilliseconds;
             }
-            return message.ToByteArray();
+            return message;
         }
 
         public override object FromBinary(byte[] bytes, Type type)
