@@ -54,6 +54,7 @@ internal static class BuiltInCodecScenarios
         Require(AppContext.TryGetSwitch("Akka.DynamicTypeLoading", out var enabled) && !enabled,
             "Built-in codec checks require Akka.DynamicTypeLoading=false.");
 
+        await VerifyDaemonDeploymentGuardAsync();
         await VerifyBindingsAsync("default", "", expectedV2: false);
         await VerifyBindingsAsync("v2", "akka.actor.serialization-v2 = on", expectedV2: true);
         await VerifyBindingsAsync("pinned", """
@@ -151,6 +152,41 @@ internal static class BuiltInCodecScenarios
             var expected = new Publish("orders", "hello", sendOneMessageToEachGroup: true);
             Require(expected.Equals(legacyMessage) && expected.Equals(v2Message), $"{fixture.Name}: nested payload changed.");
         }
+    }
+
+    private static async Task VerifyDaemonDeploymentGuardAsync()
+    {
+        // A remote deployment rejection emits an error. Keep this expected event outside the
+        // watchdog systems, which check for unexpected warnings during bootstrap.
+        var system = ActorSystem.Create("daemon-guard", ConfigurationFactory.ParseString("akka.loglevel = OFF"));
+        try
+        {
+            foreach (var (id, manifest, bytes) in new[]
+                     {
+                         (3, "", Convert.FromHexString("0A6A121140104A02434660FFFFFFFFFFFFFFFFFF011A55416B6B612E52656D6F74652E54657374732E53657269616C697A6174696F6E2E4461656D6F6E4D73674372656174655632537065632B466978747572654163746F722C20416B6B612E52656D6F74652E5465737473121140104A02434660FFFFFFFFFFFFFFFFFF011A0E2F72656D6F74652F66726F7A656E2200")),
+                         (43, "a", Convert.FromHexString("84018301D955416B6B612E52656D6F74652E54657374732E53657269616C697A6174696F6E2E4461656D6F6E4D73674372656174655632537065632B466978747572654163746F722C20416B6B612E52656D6F74652E5465737473028701A00283011002A2434603C40003C004C005A006FF07A00390028701A00283011002A2434603C40003C004C005A006FF07A003AE2F72656D6F74652F66726F7A656E04A0"))
+                     })
+            {
+                Require(system.Serialization.GetSerializerById(id).Identifier == id,
+                    $"Daemon serializer {id} was not registered with dynamic loading disabled.");
+                try
+                {
+                    system.Serialization.Deserialize(new ReadOnlySequence<byte>(bytes), id, manifest);
+                }
+                catch (SerializationException ex) when (ex.Message.Contains("Akka.DynamicTypeLoading", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                throw new InvalidOperationException($"Daemon serializer {id} bypassed the dynamic-loading guard.");
+            }
+        }
+        finally
+        {
+            await system.Terminate().WaitAsync(StopTimeout);
+        }
+
+        Console.WriteLine("[built-in-codecs] remote deployment guard OK");
     }
 
     private static void VerifyBareStreamRefGuard(ActorSystem system)

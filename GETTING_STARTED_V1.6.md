@@ -242,6 +242,27 @@ conflict at compile time (for example, two serializers binding the same protocol
 
 Full details: [Source-Generated MessagePack Serialization](docs/articles/serialization/source-generated-serialization.md).
 
+## Remote deployment wire format
+
+Akka.Remote registers two readers for remote deployment. The default writer, `daemon-create`,
+sends Protobuf with serializer ID 3 and an empty manifest. Once all peers can read ID 43, turn on
+`akka.actor.serialization-v2` to write MessagePack with the `daemon-create-v2` serializer and
+manifest `a`. Systems that already have V2 enabled begin writing ID 43 when they upgrade.
+
+Pin the daemon binding to Protobuf when any peer still requires ID 3.
+
+```hocon
+akka.actor.serialization-bindings {
+    "Akka.Remote.DaemonMsgCreate, Akka.Remote" = daemon-create
+}
+```
+
+The V2 format carries mailbox selections from both deployment records. Configure named
+mailboxes on the destination. Constructor arguments still use their registered serializers.
+Remote deployment requires resolving the actor type on the receiving node. With
+`Akka.DynamicTypeLoading` disabled, create the actor locally on the destination and send it
+messages.
+
 ## Enabling Artery
 
 Moving an existing deployment? Follow [Migrating From DotNetty to Artery](docs/articles/remoting/dotnetty-to-artery.md)
