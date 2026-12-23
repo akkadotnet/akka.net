@@ -1,10 +1,12 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Cluster.Sharding;
 using Akka.Hosting;
 using Akka.Remote.Hosting;
+using Akka.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -101,11 +103,24 @@ public class ShardedDaemonProcessProxySpecs: Akka.Hosting.TestKit.TestKit
             
             var proxyRouter = await proxySystem.Host.Services
                 .GetRequiredService<ActorRegistry>().GetAsync<ShardedDaemonRouter>();
-            
+
+            // Each worker is its own shard, so the first message to each one makes the proxy ask the
+            // coordinator where that shard lives. Broadcast once so every shard home is resolved in one
+            // wave, and check that every worker answers through the proxy before asking them one by one.
+            var probe = proxySystem.CreateTestProbe();
+            proxyRouter.Tell(new Broadcast("ready"), probe.Ref);
+            var workers = new HashSet<IActorRef>();
+            for (var i = 0; i < NumWorkers; i++)
+            {
+                await probe.ExpectMsgAsync("ready", TimeSpan.FromSeconds(30));
+                workers.Add(probe.LastSender);
+            }
+            Assert.Equal(NumWorkers, workers.Count);
+
             // ping some of the workers via the proxy
             for(var i = 0; i < NumWorkers; i++)
             {
-                var result = await proxyRouter.Ask<int>(i);
+                var result = await proxyRouter.Ask<int>(i, TimeSpan.FromSeconds(10));
                 Assert.Equal(i, result);
             }
         }
