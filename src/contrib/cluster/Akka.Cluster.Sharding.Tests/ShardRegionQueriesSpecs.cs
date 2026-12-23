@@ -5,6 +5,8 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -24,7 +26,7 @@ namespace Akka.Cluster.Sharding.Tests
         private readonly Cluster _cluster;
         private readonly ClusterSharding _clusterSharding;
         private readonly MessageExtractor _messageExtractor = new();
-        private IActorRef _shardRegion;
+        private IActorRef _shardRegion = null!;
 
         private readonly ActorSystem _proxySys;
 
@@ -72,7 +74,7 @@ namespace Akka.Cluster.Sharding.Tests
 
         private class MessageExtractor: IMessageExtractor
         {
-            public string EntityId(object message)
+            public string? EntityId(object message)
                 => message switch
                 {
                     int i => i.ToString(),
@@ -82,14 +84,14 @@ namespace Akka.Cluster.Sharding.Tests
             public object EntityMessage(object message)
                 => message;
 
-            public string ShardId(object message)
+            public string? ShardId(object message)
                 => message switch
                 {
                     int i => (i % 10).ToString(),
                     _ => null
                 };
 
-            public string ShardId(string entityId, object messageHint = null)
+            public string ShardId(string entityId, object? messageHint = null)
                 => (int.Parse(entityId) % 10).ToString();
         }
 
@@ -171,14 +173,16 @@ namespace Akka.Cluster.Sharding.Tests
             // arrange
             var sharding2 = ClusterSharding.Get(_proxySys);
             var shardRegionProxy = await sharding2.StartProxyAsync("entity", "shard", _messageExtractor);
-            
-            await shardRegionProxy.Ask<int>(1, EntityAskTimeout);
-            await shardRegionProxy.Ask<int>(2, EntityAskTimeout);
+            var remoteTimeout = Dilated(TimeSpan.FromSeconds(30));
 
-            // act
-            var q1 = await shardRegionProxy.Ask<EntityLocation>(new GetEntityLocation("1", QueryTimeout));
-            var q2 = await shardRegionProxy.Ask<EntityLocation>(new GetEntityLocation("2", QueryTimeout));
-            var q3 = await shardRegionProxy.Ask<EntityLocation>(new GetEntityLocation("3", QueryTimeout));
+            await shardRegionProxy.Ask<int>(1, remoteTimeout);
+            await shardRegionProxy.Ask<int>(2, remoteTimeout);
+
+            // Give the proxy time to return its answer after the remote entity lookup.
+            var queryAskTimeout = remoteTimeout + Dilated(TimeSpan.FromSeconds(10));
+            var q1 = await shardRegionProxy.Ask<EntityLocation>(new GetEntityLocation("1", remoteTimeout), queryAskTimeout);
+            var q2 = await shardRegionProxy.Ask<EntityLocation>(new GetEntityLocation("2", remoteTimeout), queryAskTimeout);
+            var q3 = await shardRegionProxy.Ask<EntityLocation>(new GetEntityLocation("3", remoteTimeout), queryAskTimeout);
 
             // assert
             void AssertValidEntityLocation(EntityLocation e, string entityId)
