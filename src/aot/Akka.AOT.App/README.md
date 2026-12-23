@@ -88,9 +88,9 @@ only the feature switch and the first few tables it dies inside `ActorSystem.Cre
 `Activator` to call. The canary and its CI job therefore must not be merged ahead of the rest of the
 stack.
 
-The unrooted publish emits four `IL2xxx` warnings from `src/core/Akka/`; the rooted one
-(`-p:RootAkka=true`) emits twelve. Both are recorded in `aot-warnings.baseline.txt` next to this
-file, each with a note saying what it is.
+The unrooted publish emits no trim warnings from `src/core/Akka/`. The rooted publish
+(`-p:RootAkka=true`) also analyzes the legacy Props and JSON deserialization paths.
+See [the warning baseline](aot-warnings.baseline.txt) for each remaining diagnostic.
 
 ## In CI
 

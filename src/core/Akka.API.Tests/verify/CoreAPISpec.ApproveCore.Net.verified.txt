@@ -5471,13 +5471,6 @@ namespace Akka.Util
         public bool TryAdd(T item) { }
         public bool TryRemove(T item) { }
     }
-    [Akka.Annotations.InternalApi]
-    public static class DynamicAccess
-    {
-        [Akka.Annotations.InternalApi]
-        public static Akka.Util.Try<TResult> CreateInstanceFor<TResult>(string typeName, params object[] args)
-            where TResult :  class { }
-    }
     public static class Either
     {
         public static Akka.Util.Left<T> Left<T>(T value) { }

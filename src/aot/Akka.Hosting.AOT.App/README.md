@@ -18,6 +18,8 @@ explicit legacy bindings for PubSub and Reliable Delivery. The typed stream-ref 
 bare-ref fixtures reach the legacy dynamic-type-loading guard.
 
 The Artery TCP scenario starts two hosted cluster nodes on loopback with different write bindings.
+It loads the default Cluster.Metrics supervision strategy and samples the local node with the
+default collector while dynamic type loading is disabled.
 Both nodes observe the pair as `Up`, exchange generated requests and replies over TCP, and verify
 remote DeathWatch by stopping a live remote actor. Both members leave before their hosts shut
 down the TCP transports. Artery's experimental transport warning remains visible in the log.
