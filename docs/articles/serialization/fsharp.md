@@ -86,8 +86,28 @@ let serialization =
 let system = ActorSystem.Create("sensors", BootstrapSetup.Create().And(serialization))
 ```
 
-See [Getting Started](source-generated-serialization.md#getting-started) for HOCON and Akka.Hosting
-registration.
+With Akka.Hosting, wrap the generated method in `Func<_, _>` before you pass it to
+`WithCustomSerializer`.
+
+```fsharp
+open System
+open Akka.Hosting
+open Microsoft.Extensions.Hosting
+
+let builder = Host.CreateApplicationBuilder()
+
+builder.Services.AddAkka("sensors", fun akka ->
+    akka.WithCustomSerializer(Func<_, _>(ProtocolSerializer.CreateSerializerDetails)) |> ignore)
+|> ignore
+```
+
+C# passes `ProtocolSerializer.CreateSerializerDetails` straight to `WithCustomSerializer`. F#
+converts lambdas and function values to delegate arguments, but it doesn't convert a method name
+by itself. Without the wrapper, the call fails with `error FS0002: This function takes too many
+arguments, or is used in a context where a function is not expected`. A lambda also works:
+`akka.WithCustomSerializer(fun system -> ProtocolSerializer.CreateSerializerDetails system)`.
+
+See [Getting Started](source-generated-serialization.md#getting-started) for HOCON registration.
 
 ## Discriminated Unions
 
