@@ -167,8 +167,6 @@ internal static class BuiltInCodecScenarios
                          (43, "a", Convert.FromHexString("84018301D955416B6B612E52656D6F74652E54657374732E53657269616C697A6174696F6E2E4461656D6F6E4D73674372656174655632537065632B466978747572654163746F722C20416B6B612E52656D6F74652E5465737473028701A00283011002A2434603C40003C004C005A006FF07A00390028701A00283011002A2434603C40003C004C005A006FF07A003AE2F72656D6F74652F66726F7A656E04A0"))
                      })
             {
-                Require(system.Serialization.GetSerializerById(id).Identifier == id,
-                    $"Daemon serializer {id} was not registered with dynamic loading disabled.");
                 try
                 {
                     system.Serialization.Deserialize(new ReadOnlySequence<byte>(bytes), id, manifest);

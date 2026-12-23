@@ -211,10 +211,18 @@ public sealed class DaemonMsgCreateV2Spec : AkkaSpec
             var message = new DaemonMsgCreate(Props.Create(typeof(ArgumentActor), "custom", 1, payload),
                 new Deploy(), "/remote/custom-buffer", ActorRefs.NoSender);
             node.Serialization.FindSerializerFor(payload).Identifier.Should().Be(9844);
+            var argumentWriter = (UserBufferSerializer)node.Serialization.GetSerializerById(9844);
             foreach (var id in new[] { 3, 43 })
             {
                 var serializer = node.Serialization.GetSerializerById(id);
-                AssertMessage(message, node.Serialization.Deserialize(serializer.ToBinary(message), id, id == 3 ? "" : "a"));
+                var previous = Akka.Serialization.Serialization.CurrentTransportInformation;
+                var bytes = Akka.Serialization.Serialization.WithTransport((ExtendedActorSystem)node,
+                    () => serializer.ToBinary(message));
+                argumentWriter.WriteContext.Should().BeSameAs(((ExtendedActorSystem)node).Provider.SerializationInformation);
+                Akka.Serialization.Serialization.CurrentTransportInformation.Should().BeSameAs(previous);
+                AssertMessage(message, node.Serialization.Deserialize(bytes, id, id == 3 ? "" : "a"));
+                argumentWriter.ReadContext.Should().BeSameAs(((ExtendedActorSystem)node).Provider.SerializationInformation);
+                Akka.Serialization.Serialization.CurrentTransportInformation.Should().BeSameAs(previous);
             }
         }
         finally
@@ -334,16 +342,22 @@ public sealed class DaemonMsgCreateV2Spec : AkkaSpec
 
     private sealed class UserBufferSerializer(ExtendedActorSystem system) : SerializerV2(system)
     {
+        public Information? WriteContext { get; private set; }
+        public Information? ReadContext { get; private set; }
         public override int Identifier => 9844;
         public override string Manifest(object obj) => "user-buffer";
         public override int Serialize(object obj, IBufferWriter<byte> writer)
         {
+            WriteContext = Akka.Serialization.Serialization.GetCurrentTransportInformation();
             var bytes = Encoding.UTF8.GetBytes(((UserArgument)obj).Value);
             writer.Write(bytes);
             return bytes.Length;
         }
-        public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest) =>
-            new UserArgument(Encoding.UTF8.GetString(bytes.ToArray()));
+        public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
+        {
+            ReadContext = Akka.Serialization.Serialization.GetCurrentTransportInformation();
+            return new UserArgument(Encoding.UTF8.GetString(bytes.ToArray()));
+        }
     }
 
     public sealed class FixtureActor : UntypedActor
