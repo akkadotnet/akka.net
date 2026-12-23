@@ -1235,9 +1235,11 @@ namespace Akka.Actor
     {
         object Message { get; }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="ID")]
     public sealed class Identify : Akka.Actor.IAutoReceivedMessage, Akka.Actor.INotInfluenceReceiveTimeout
     {
         public Identify(object messageId) { }
+        [Akka.Serialization.V2.AkkaField(1)]
         public object MessageId { get; }
         public override bool Equals(object obj) { }
         public override int GetHashCode() { }
@@ -1274,6 +1276,7 @@ namespace Akka.Actor
     {
         public IntentionalActorRestartException() { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(AllowEmpty=true, Manifest="IR")]
     public sealed class IntentionalRestart : Akka.Actor.IAutoReceivedMessage
     {
         public static Akka.Actor.IntentionalRestart Instance { get; }
@@ -1309,6 +1312,7 @@ namespace Akka.Actor
         public InvalidMessageException(string message) { }
         protected InvalidMessageException(System.Runtime.Serialization.SerializationInfo info, System.Runtime.Serialization.StreamingContext context) { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(AllowEmpty=true, Manifest="K")]
     public sealed class Kill : Akka.Actor.IAutoReceivedMessage
     {
         public static Akka.Actor.Kill Instance { get; }
@@ -1376,6 +1380,7 @@ namespace Akka.Actor
         public LocalOnlyDecider(System.Func<System.Exception, Akka.Actor.Directive> decider) { }
         public Akka.Actor.Directive Decide(System.Exception cause) { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(AllowEmpty=true, Manifest="LS")]
     public class LocalScope : Akka.Actor.Scope, Akka.Util.ISurrogated
     {
         public static Akka.Actor.LocalScope Instance { get; }
@@ -1466,6 +1471,7 @@ namespace Akka.Actor
         public static System.Threading.Tasks.Task PipeTo<T>(this System.Threading.Tasks.Task<T> taskToPipe, Akka.Actor.ICanTell recipient, bool useConfigureAwait, Akka.Actor.IActorRef sender = null, System.Func<T, object> success = null, System.Func<System.Exception, object> failure = null) { }
         public static System.Threading.Tasks.Task PipeTo<T>(this System.Threading.Tasks.ValueTask<T> taskToPipe, Akka.Actor.ICanTell recipient, bool useConfigureAwait, Akka.Actor.IActorRef sender = null, System.Func<T, object> success = null, System.Func<System.Exception, object> failure = null) { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(AllowEmpty=true, Manifest="PP")]
     public sealed class PoisonPill : Akka.Actor.IAutoReceivedMessage, Akka.Actor.IPossiblyHarmful, Akka.Event.IDeadLetterSuppression
     {
         public static Akka.Actor.PoisonPill Instance { get; }
@@ -1814,8 +1820,10 @@ namespace Akka.Actor
             public Failure(System.Exception cause, object state) { }
             public override string ToString() { }
         }
+        [Akka.Serialization.V2.AkkaSerializable(Manifest="STS")]
         public sealed class Success : Akka.Actor.Status
         {
+            [Akka.Serialization.V2.AkkaField(1)]
             public readonly object Status;
             public static readonly Akka.Actor.Status.Success Instance;
             public Success(object status) { }
@@ -4664,6 +4672,7 @@ namespace Akka.Routing
             public Akka.Util.ISurrogated FromSurrogate(Akka.Actor.ActorSystem system) { }
         }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="ROBP")]
     public sealed class BroadcastPool : Akka.Routing.Pool
     {
         public BroadcastPool(Akka.Configuration.Config config) { }
@@ -4753,12 +4762,14 @@ namespace Akka.Routing
             public Akka.Util.ISurrogated FromSurrogate(Akka.Actor.ActorSystem system) { }
         }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="ROCHP")]
     public sealed class ConsistentHashingPool : Akka.Routing.Pool
     {
         public ConsistentHashingPool(Akka.Configuration.Config config) { }
         public ConsistentHashingPool(int nrOfInstances) { }
         public ConsistentHashingPool(int nrOfInstances, Akka.Routing.ConsistentHashMapping hashMapping) { }
         public ConsistentHashingPool(int nrOfInstances, Akka.Routing.Resizer resizer, Akka.Actor.SupervisorStrategy supervisorStrategy, string routerDispatcher, bool usePoolDispatcher = false, int virtualNodesFactor = 0, Akka.Routing.ConsistentHashMapping hashMapping = null) { }
+        [Akka.Serialization.V2.AkkaField(5)]
         public int VirtualNodesFactor { get; }
         public override Akka.Routing.Router CreateRouter(Akka.Actor.ActorSystem system) { }
         public override int GetNrOfInstances(Akka.Actor.ActorSystem system) { }
@@ -4938,6 +4949,7 @@ namespace Akka.Routing
         public RandomLogic() { }
         public override Akka.Routing.Routee Select(object message, Akka.Routing.Routee[] routees) { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="RORP")]
     public sealed class RandomPool : Akka.Routing.Pool
     {
         public RandomPool(Akka.Configuration.Config config) { }
@@ -4995,6 +5007,7 @@ namespace Akka.Routing
             public Akka.Util.ISurrogated FromSurrogate(Akka.Actor.ActorSystem system) { }
         }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="RORRP")]
     public sealed class RoundRobinPool : Akka.Routing.Pool
     {
         public RoundRobinPool(Akka.Configuration.Config config) { }
@@ -5112,12 +5125,14 @@ namespace Akka.Routing
             public Akka.Util.ISurrogated FromSurrogate(Akka.Actor.ActorSystem system) { }
         }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="ROSGP")]
     public sealed class ScatterGatherFirstCompletedPool : Akka.Routing.Pool
     {
         public ScatterGatherFirstCompletedPool(Akka.Configuration.Config config) { }
         public ScatterGatherFirstCompletedPool(int nrOfInstances) { }
         public ScatterGatherFirstCompletedPool(int nrOfInstances, System.TimeSpan within) { }
         public ScatterGatherFirstCompletedPool(int nrOfInstances, Akka.Routing.Resizer resizer, System.TimeSpan within, Akka.Actor.SupervisorStrategy supervisorStrategy, string routerDispatcher, bool usePoolDispatcher = false) { }
+        [Akka.Serialization.V2.AkkaField(5)]
         public System.TimeSpan Within { get; }
         public override Akka.Routing.Router CreateRouter(Akka.Actor.ActorSystem system) { }
         public override int GetNrOfInstances(Akka.Actor.ActorSystem system) { }
@@ -5203,12 +5218,15 @@ namespace Akka.Routing
             public Akka.Util.ISurrogated FromSurrogate(Akka.Actor.ActorSystem system) { }
         }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="ROTCP")]
     public sealed class TailChoppingPool : Akka.Routing.Pool
     {
         public TailChoppingPool(Akka.Configuration.Config config) { }
         public TailChoppingPool(int nrOfInstances, System.TimeSpan within, System.TimeSpan interval) { }
         public TailChoppingPool(int nrOfInstances, Akka.Routing.Resizer resizer, Akka.Actor.SupervisorStrategy supervisorStrategy, string routerDispatcher, System.TimeSpan within, System.TimeSpan interval, bool usePoolDispatcher = false) { }
+        [Akka.Serialization.V2.AkkaField(6)]
         public System.TimeSpan Interval { get; }
+        [Akka.Serialization.V2.AkkaField(5)]
         public System.TimeSpan Within { get; }
         public override Akka.Routing.Router CreateRouter(Akka.Actor.ActorSystem system) { }
         public override int GetNrOfInstances(Akka.Actor.ActorSystem system) { }

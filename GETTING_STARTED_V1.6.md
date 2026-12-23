@@ -275,9 +275,10 @@ Systems that already have V2 enabled select ID 56 on upgrade. To keep writing ID
 enabled for other protocols, explicitly pin all of the `akka-misc` bindings to that alias.
 
 The MessagePack writer preserves configured virtual node counts in consistent-hashing pools.
-Both readers apply the same remote exception rules to `Status.Failure`, preserving the
-original type name, message, source, stack trace, and causes. Correlation IDs, status
-payloads, and custom resizers continue to use their configured serializers.
+Both readers apply the same remote exception rules to `Status.Failure`. A cause represented
+by `RemoteException` records the original type name along with the message, source, stack
+trace, and inner exception. Correlation IDs, status payloads, and custom resizers continue
+to use their configured serializers.
 
 ## Enabling Artery
 

@@ -9,9 +9,9 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Akka.Actor;
-using Akka.Serialization.V2;
 using Akka.Configuration;
 using Akka.Dispatch;
+using Akka.Serialization.V2;
 using Akka.Util;
 using Akka.Util.Internal;
 
@@ -156,10 +156,17 @@ namespace Akka.Routing
     [AkkaSerializable(Manifest = "ROTCP")]
     public sealed class TailChoppingPool : Pool
     {
-        internal TailChoppingPool(int nrOfInstances, Resizer wireResizer, string routerDispatcher, bool usePoolDispatcher, TimeSpan within, TimeSpan interval)
-            : this(nrOfInstances, wireResizer, DefaultSupervisorStrategy, NormalizeRouterDispatcher(routerDispatcher), within, interval, usePoolDispatcher)
+#nullable enable
+        internal TailChoppingPool(int wireInstances, Resizer? wireResizer, string wireDispatcher, bool wireUsePoolDispatcher, TimeSpan within, TimeSpan interval)
+            : this(wireInstances, wireResizer, DefaultSupervisorStrategy, NormalizeRouterDispatcher(wireDispatcher), within, interval, wireUsePoolDispatcher)
         {
         }
+
+        [AkkaField(1)] internal int WireInstances => NrOfInstances;
+        [AkkaField(2)] internal Resizer? WireResizer => Resizer;
+        [AkkaField(3)] internal string WireDispatcher => RouterDispatcher;
+        [AkkaField(4)] internal bool WireUsePoolDispatcher => UsePoolDispatcher;
+#nullable restore
 
         /// <summary>
         /// Initializes a new instance of the <see cref="TailChoppingPool"/> class.

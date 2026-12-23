@@ -10,9 +10,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Akka.Actor;
-using Akka.Serialization.V2;
 using Akka.Configuration;
 using Akka.Dispatch;
+using Akka.Serialization.V2;
 using Akka.Util;
 using Akka.Util.Internal;
 
@@ -115,10 +115,17 @@ namespace Akka.Routing
     [AkkaSerializable(Manifest = "ROSGP")]
     public sealed class ScatterGatherFirstCompletedPool : Pool
     {
-        internal ScatterGatherFirstCompletedPool(int nrOfInstances, Resizer wireResizer, string routerDispatcher, bool usePoolDispatcher, TimeSpan within)
-            : this(nrOfInstances, wireResizer, within, DefaultSupervisorStrategy, NormalizeRouterDispatcher(routerDispatcher), usePoolDispatcher)
+#nullable enable
+        internal ScatterGatherFirstCompletedPool(int wireInstances, Resizer? wireResizer, string wireDispatcher, bool wireUsePoolDispatcher, TimeSpan within)
+            : this(wireInstances, wireResizer, within, DefaultSupervisorStrategy, NormalizeRouterDispatcher(wireDispatcher), wireUsePoolDispatcher)
         {
         }
+
+        [AkkaField(1)] internal int WireInstances => NrOfInstances;
+        [AkkaField(2)] internal Resizer? WireResizer => Resizer;
+        [AkkaField(3)] internal string WireDispatcher => RouterDispatcher;
+        [AkkaField(4)] internal bool WireUsePoolDispatcher => UsePoolDispatcher;
+#nullable restore
 
         /// <summary>
         /// Initializes a new instance of the <see cref="ScatterGatherFirstCompletedPool"/> class.
