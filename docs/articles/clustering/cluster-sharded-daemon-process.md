@@ -36,7 +36,8 @@ This cluster tool is intended for small numbers of consumers and will not scale 
 
 ## Push-Based Communication
 
-[`ShardedDaemonProcess`](xref:Akka.Cluster.Sharding.ShardedDaemonProcess) also supports push-based communication not too dissimilar from a round-robin `Router`:
+[`ShardedDaemonProcess`](xref:Akka.Cluster.Sharding.ShardedDaemonProcess) distributes ordinary messages among its workers in round-robin order.
+The examples use an `askTimeout` of `TimeSpan.FromSeconds(30)` for each request so the first messages have time to start the shards.
 
 [!code-csharp[IActorRef returned by ShardedDaemonProcess](../../../src/contrib/cluster/Akka.Cluster.Sharding.Tests/ShardedDaemonProcessProxySpec.cs?name=PushDaemon)]
 

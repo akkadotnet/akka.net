@@ -5,6 +5,8 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -75,20 +77,21 @@ public class ShardedDaemonProcessProxySpec : AkkaSpec
             Cluster.Get(_proxySystem).State.Members.Count(x => x.Status == MemberStatus.Up).Should().Be(2);
         }, TimeSpan.FromSeconds(30));
         
+        var askTimeout = Dilated(TimeSpan.FromSeconds(30));
+
         // <PushDaemon>
         // start the daemon process on the host
         var name = "daemonTest";
         var targetRole = "workers";
         var numWorkers = 10;
         var settings = ShardedDaemonProcessSettings.Create(Sys).WithRole(targetRole);
-        IActorRef host = ShardedDaemonProcess.Get(Sys).Init(name, numWorkers, EchoActor.EchoProps, settings, PoisonPill.Instance);
+        var host = ShardedDaemonProcess.Get(Sys).Init(name, numWorkers, EchoActor.EchoProps, settings, PoisonPill.Instance);
+        Assert.NotNull(host);
         
-        // ping some of the workers via the host
-        for(var i = 0; i < numWorkers; i++)
-        {
-            var result = await host.Ask<int>(i);
-            result.Should().Be(i);
-        }
+        // Send one message per worker without waiting for each shard to start in turn.
+        var messages = Enumerable.Range(0, numWorkers).ToArray();
+        var hostReplies = await Task.WhenAll(messages.Select(message => host.Ask<int>(message, askTimeout)));
+        hostReplies.Should().Equal(messages);
         // </PushDaemon>
         
         // <PushDaemonProxy>
@@ -98,24 +101,21 @@ public class ShardedDaemonProcessProxySpec : AkkaSpec
 
         // Each worker is its own shard, so the first message to each one makes the proxy ask the
         // coordinator where that shard lives. Broadcast once so every shard home is resolved in one
-        // wave, and check that every worker answers through the proxy before asking them one by one.
+        // wave, and check that every worker answers through the proxy before testing ordinary messages.
         var probe = CreateTestProbe(_proxySystem);
         proxy.Tell(new Broadcast("ready"), probe.Ref);
         var workers = new HashSet<IActorRef>();
-        for (var i = 0; i < numWorkers; i++)
+        await foreach (var reply in probe.ReceiveNAsync(numWorkers, TimeSpan.FromSeconds(60)))
         {
-            await probe.ExpectMsgAsync("ready", TimeSpan.FromSeconds(30));
+            reply.Should().Be("ready");
             workers.Add(probe.LastSender);
         }
         workers.Count.Should().Be(numWorkers);
 
         // <PushDaemonProxyAsk>
-        // ping some of the workers via the proxy
-        for(var i = 0; i < numWorkers; i++)
-        {
-            var result = await proxy.Ask<int>(i, TimeSpan.FromSeconds(10));
-            result.Should().Be(i);
-        }
+        // Each Ask has its own reply address. WhenAll returns results in request order.
+        var proxyReplies = await Task.WhenAll(messages.Select(message => proxy.Ask<int>(message, askTimeout)));
+        proxyReplies.Should().Equal(messages);
         // </PushDaemonProxyAsk>
     }
 

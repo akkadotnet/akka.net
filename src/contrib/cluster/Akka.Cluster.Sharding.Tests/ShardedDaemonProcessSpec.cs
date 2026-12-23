@@ -5,14 +5,17 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
-using System.Linq;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Cluster.Tools.Singleton;
 using Akka.Configuration;
 using Akka.Event;
 using Akka.TestKit;
-using FluentAssertions;
 using Xunit;
 
 namespace Akka.Cluster.Sharding.Tests
@@ -83,60 +86,84 @@ namespace Akka.Cluster.Sharding.Tests
                 .WithFallback(ClusterSingletonProxy.DefaultConfig());
         }
 
-        public ShardedDaemonProcessSpec()
-            : base(GetConfig())
+        public ShardedDaemonProcessSpec(ITestOutputHelper output)
+            : base(GetConfig(), output)
         {
         }
 
         [Fact]
-        public void ShardedDaemonProcess_must_have_a_single_node_cluster_running_first()
+        public async Task ShardedDaemonProcess_must_have_a_single_node_cluster_running_first()
         {
+            await JoinClusterAsync();
+
+            // The cluster read view can observe MemberUp after the join callback completes.
+            await AwaitAssertAsync(() => Assert.Equal(MemberStatus.Up, Cluster.Get(Sys).SelfMember.Status),
+                TimeSpan.FromSeconds(30));
+        }
+
+        [Fact]
+        public async Task ShardedDaemonProcess_must_start_N_actors_with_unique_ids()
+        {
+            await JoinClusterAsync();
+
+            const int actorCount = 5;
             var probe = CreateTestProbe();
-            Cluster.Get(Sys).Join(Cluster.Get(Sys).SelfAddress);
-            probe.AwaitAssert(() => Cluster.Get(Sys).SelfMember.Status.ShouldBe(MemberStatus.Up),
-                TimeSpan.FromSeconds(3));
+            ShardedDaemonProcess.Get(Sys).Init("a", actorCount, id => MyActor.Props(id, probe.Ref));
+
+            await ReceiveStartedActorsAsync(probe, actorCount);
+            await probe.ExpectNoMsgAsync(TimeSpan.FromSeconds(3));
         }
 
         [Fact]
-        public void ShardedDaemonProcess_must_start_N_actors_with_unique_ids()
+        public async Task ShardedDaemonProcess_must_restart_actors_if_they_stop()
         {
-            Cluster.Get(Sys).Join(Cluster.Get(Sys).SelfAddress);
+            await JoinClusterAsync();
 
+            const int actorCount = 2;
             var probe = CreateTestProbe();
-            ShardedDaemonProcess.Get(Sys).Init("a", 5, id => MyActor.Props(id, probe.Ref));
+            ShardedDaemonProcess.Get(Sys).Init("stop", actorCount, id => MyActor.Props(id, probe.Ref));
 
-            var started = probe.ReceiveN(5);
-            started.Count.ShouldBe(5);
-            probe.ExpectNoMsg();
+            var started = await ReceiveStartedActorsAsync(probe, actorCount);
+            foreach (var actor in started.Values)
+                actor.Tell(Stop.Instance);
+
+            var restarted = await ReceiveStartedActorsAsync(probe, actorCount);
+            foreach (var (id, actor) in started)
+                Assert.NotEqual(actor, restarted[id]);
         }
 
         [Fact]
-        public void ShardedDaemonProcess_must_restart_actors_if_they_stop()
+        public async Task ShardedDaemonProcess_must_not_run_if_the_role_does_not_match_node_role()
         {
-            Cluster.Get(Sys).Join(Cluster.Get(Sys).SelfAddress);
-
-            var probe = CreateTestProbe();
-            ShardedDaemonProcess.Get(Sys).Init("stop", 2, id => MyActor.Props(id, probe.Ref));
-
-            foreach (var started in Enumerable.Range(0, 2).Select(_ => probe.ExpectMsg<Started>()))
-                started.SelfRef.Tell(Stop.Instance);
-
-            // periodic ping every 1s makes it restart
-            Enumerable.Range(0, 2).Select(_ => probe.ExpectMsg<Started>(TimeSpan.FromSeconds(3)));
-        }
-
-        [Fact]
-        public void ShardedDaemonProcess_must_not_run_if_the_role_does_not_match_node_role()
-        {
-            Cluster.Get(Sys).Join(Cluster.Get(Sys).SelfAddress);
+            await JoinClusterAsync();
 
             var probe = CreateTestProbe();
             var settings = ShardedDaemonProcessSettings.Create(Sys).WithRole("workers");
             var actorRef = ShardedDaemonProcess.Get(Sys).Init("roles", 3, id => MyActor.Props(id, probe.Ref), settings,
                 PoisonPill.Instance);
-            actorRef.Should().BeNull();
+            Assert.Null(actorRef);
 
-            probe.ExpectNoMsg();
+            await probe.ExpectNoMsgAsync(TimeSpan.FromSeconds(3));
+        }
+
+        private async Task JoinClusterAsync()
+        {
+            var cluster = Cluster.Get(Sys);
+            using var timeout = new CancellationTokenSource(Dilated(TimeSpan.FromSeconds(30)));
+            await cluster.JoinAsync(cluster.SelfAddress, timeout.Token);
+        }
+
+        private static async Task<Dictionary<int, IActorRef>> ReceiveStartedActorsAsync(TestProbe probe, int actorCount)
+        {
+            var actors = new Dictionary<int, IActorRef>(actorCount);
+            await foreach (var message in probe.ReceiveNAsync(actorCount, TimeSpan.FromSeconds(15)))
+            {
+                var started = Assert.IsType<Started>(message);
+                Assert.InRange(started.Id, 0, actorCount - 1);
+                Assert.True(actors.TryAdd(started.Id, started.SelfRef), $"Daemon actor {started.Id} started more than once.");
+            }
+
+            return actors;
         }
 
         // only used in documentation
