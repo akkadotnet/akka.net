@@ -9,6 +9,7 @@ using System;
 using Akka.Actor.Internal;
 using Akka.Actor.Scheduler;
 using Akka.Event;
+using Akka.Serialization.V2;
 
 namespace Akka.Actor
 {
@@ -21,6 +22,7 @@ namespace Akka.Actor
         /// <summary>
         /// Indicates the success of some operation which has been performed
         /// </summary>
+        [AkkaSerializable(Manifest = "STS")]
         public sealed class Success : Status
         {
             public static readonly Success Instance = new(null);
@@ -28,6 +30,7 @@ namespace Akka.Actor
             /// <summary>
             /// An optional value supplied by the operation that completed successfully.
             /// </summary>
+            [AkkaField(1)]
             public readonly object Status;
 
             /// <summary>

@@ -1,0 +1,8 @@
+﻿case: remote-scope-null-port
+message-type: RemoteScope
+manifest: RS
+serializer-id: 56
+byte-count: 23
+
+0000  94 a4 61 6b 6b 61 ab 69  70 76 36 2d 73 79 73 74  |..akka.ipv6-syst|
+0010  65 6d a3 3a 3a 31 c0                              |em.::1.|

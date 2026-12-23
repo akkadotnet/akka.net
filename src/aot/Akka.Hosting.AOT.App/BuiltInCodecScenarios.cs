@@ -16,6 +16,8 @@ using Akka.Cluster.Tools.PublishSubscribe;
 using Akka.Configuration;
 using Akka.Delivery;
 using Akka.Event;
+using Akka.Remote.Routing;
+using Akka.Routing;
 using Akka.Serialization;
 
 namespace Akka.Hosting.AOT.App;
@@ -42,6 +44,9 @@ internal static class BuiltInCodecScenarios
         new("Reliable Delivery state", "h", 36,
             "080410021A09080212017118BFC407226C0803120171180120C0C4072A320A077061796C6F616410111A2553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C69623001380142270A2553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C69622A270A2553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C6962", 76,
             "8501040202039183010202A17103CE0001E23F049187010302A17103C304CE0001E2400583011102D92553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C696203C4077061796C6F616406C007D92553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C696205D92553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C6962"),
+        new("Remote watcher heartbeat", "RWHB", 16, "", 56, "80"),
+        new("Remote identify", "ID", 16, "0A2E0A040000008010111A2453797374656D2E496E7433322C2053797374656D2E507269766174652E436F72654C6962", 56, "810183011102D92453797374656D2E496E7433322C2053797374656D2E507269766174652E436F72654C696203C40400000080"),
+        new("Remote status failure", "STF", 16, "0AAB010A3353797374656D2E4170706C69636174696F6E457863657074696F6E2C2053797374656D2E507269766174652E436F72654C6962120B6170706C69636174696F6E220E666978747572652D736F757263652A4D0A3853797374656D2E496E76616C69644F7065726174696F6E457863657074696F6E2C2053797374656D2E507269766174652E436F72654C69621205696E6E65722A003A086D73636F726C69623A086D73636F726C696212300A05737461746510111A2553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C6962", 56, "9295D93353797374656D2E4170706C69636174696F6E457863657074696F6E2C2053797374656D2E507269766174652E436F72654C6962AB6170706C69636174696F6EAE666978747572652D736F75726365C095D93853797374656D2E496E76616C69644F7065726174696F6E457863657074696F6E2C2053797374656D2E507269766174652E436F72654C6962A5696E6E6572C0C0C083011102D92553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C696203C4057374617465"),
         new("Stream element", "A", 30,
             "081112300A0568656C6C6F10111A2553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C6962", 70,
             "8201110283011102D92553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C696203C40568656C6C6F"),
@@ -82,6 +87,7 @@ internal static class BuiltInCodecScenarios
                 VerifyFixture(system, fixture, expectedId);
             }
 
+            VerifyMiscRouter(system, expectedV2 ? 56 : 16);
             VerifyBareStreamRefGuard(system);
             if (expectedV2)
                 CrdtTypeWitnessScenarios.Verify(system);
@@ -128,11 +134,23 @@ internal static class BuiltInCodecScenarios
                 Require(written == buffer.WrittenCount && buffer.WrittenSpan.SequenceEqual(expectedBytes),
                     $"{fixture.Name}: V2 writer changed the wire bytes.");
             }
+            else if (fixture.LegacyId == 16 && fixture.Manifest == "STF")
+            {
+                // The Protobuf reader retains the portable exception state. Rewriting that
+                // state omits CLR-specific metadata from the captured original exception.
+                VerifyMiscFailure(serialization.Deserialize(writer.ToBinary(message), expectedWriterId, fixture.Manifest));
+            }
             else
             {
                 Require(writer.ToBinary(message).AsSpan().SequenceEqual(expectedBytes),
                     $"{fixture.Name}: legacy writer changed the wire bytes.");
             }
+        }
+
+        if (fixture.LegacyId == 16 && fixture.Manifest == "STF")
+        {
+            VerifyMiscFailure(legacyMessage);
+            VerifyMiscFailure(v2Message);
         }
 
         if (fixture.LegacyId == 10)
@@ -185,6 +203,45 @@ internal static class BuiltInCodecScenarios
         }
 
         Console.WriteLine("[built-in-codecs] remote deployment guard OK");
+    }
+
+    private static void VerifyMiscFailure(object message)
+    {
+        Require(message is Status.Failure
+            {
+                State: "state",
+                Cause: Akka.Remote.RemoteException
+                {
+                    Message: "application", Source: "fixture-source",
+                    InnerException: Akka.Remote.RemoteException { Message: "inner" }
+                }
+            }, "Remote status failure lost its portable exception state.");
+    }
+
+    private static void VerifyMiscRouter(ActorSystem system, int expectedId)
+    {
+        var nodes = new[]
+        {
+            new Address("akka.tcp", "first", "127.0.0.1", 2552),
+            new Address("akka.tcp", "second", "::1")
+        };
+        var resizer = new DefaultResizer(2, 10, 3, 0.4, 0.2, 0.1, 17);
+        var pool = new RoundRobinPool(5, resizer, Pool.DefaultSupervisorStrategy, "custom-dispatcher", true);
+        var message = new RemoteRouterConfig(pool, nodes);
+        var serialization = system.Serialization;
+        var writer = serialization.FindSerializerFor(message);
+        Require(writer.Identifier == expectedId, $"Remote router expected writer {expectedId}, got {writer.Identifier}.");
+
+        var decoded = (RemoteRouterConfig)serialization.Deserialize(
+            new ReadOnlySequence<byte>(writer.ToBinary(message)), expectedId, "RORRC");
+        var surrogate = (RemoteRouterConfig.RemoteRouterConfigSurrogate)decoded.ToSurrogate(system);
+        Require(surrogate.Nodes.SequenceEqual(nodes) &&
+                surrogate.Local is RoundRobinPool
+                {
+                    NrOfInstances: 5, RouterDispatcher: "custom-dispatcher", UsePoolDispatcher: true,
+                    Resizer: DefaultResizer decodedResizer
+                } && decodedResizer.Equals(resizer),
+            "Remote router pool, resizer or destination list changed.");
     }
 
     private static void VerifyBareStreamRefGuard(ActorSystem system)

@@ -12,6 +12,7 @@ using Akka.Actor;
 using Akka.Annotations;
 using Akka.Configuration;
 using Akka.Dispatch;
+using Akka.Serialization.V2;
 using Akka.Util;
 using Akka.Util.Internal;
 
@@ -52,6 +53,7 @@ namespace Akka.Routing
         /// <summary>
         /// Dispatcher ID to use for running the "head" actor, which handles supervision, death watch and router management messages.
         /// </summary>
+        [AkkaField(3)]
         public virtual string RouterDispatcher { get; }
 
         /// <summary>
@@ -232,6 +234,10 @@ namespace Akka.Routing
     /// </summary>
     public abstract class Pool : RouterConfig, IEquatable<Pool>
     {
+        // Reconstruct the dispatcher default used by the legacy pool wire protocol.
+        internal static string NormalizeRouterDispatcher(string routerDispatcher) =>
+            string.IsNullOrEmpty(routerDispatcher) ? Dispatchers.DefaultDispatcherId : routerDispatcher;
+
         /// <summary>
         /// Initializes a new instance of the <see cref="Pool"/> class.
         /// <note>
@@ -260,6 +266,7 @@ namespace Akka.Routing
         /// <summary>
         /// Retrieves the current number of routees in the pool.
         /// </summary>
+        [AkkaField(1)]
         public int NrOfInstances { get; }
 
         /// <summary>
@@ -273,6 +280,7 @@ namespace Akka.Routing
         /// Retrieve whether or not to use the pool dispatcher. The dispatcher is defined in the
         /// 'pool-dispatcher' configuration property in the deployment section of the router.
         /// </summary>
+        [AkkaField(4)]
         public virtual bool UsePoolDispatcher { get; } = false;
 
         /// <summary>
@@ -313,6 +321,11 @@ namespace Akka.Routing
         /// Retrieve the resizer to use when dynamically allocating routees to the pool.
         /// </summary>
         public virtual Resizer Resizer { get; }
+
+#nullable enable annotations
+        [AkkaField(2)]
+        internal Resizer? WireResizer => Resizer;
+#nullable restore annotations
 
         /// <summary>
         /// Retrieve the strategy to use when supervising the pool.

@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using Akka.Actor;
+using Akka.Serialization.V2;
 using Akka.Configuration;
 using Akka.Dispatch;
 using Akka.Util;
@@ -71,8 +72,14 @@ namespace Akka.Routing
     /// For concurrent calls, round robin is just a best effort.
     /// </note>
     /// </summary>
+    [AkkaSerializable(Manifest = "RORRP")]
     public sealed class RoundRobinPool : Pool
     {
+        internal RoundRobinPool(int nrOfInstances, Resizer wireResizer, string routerDispatcher, bool usePoolDispatcher)
+            : this(nrOfInstances, wireResizer, DefaultSupervisorStrategy, NormalizeRouterDispatcher(routerDispatcher), usePoolDispatcher)
+        {
+        }
+
         /// <summary>
         /// Initializes a new instance of the <see cref="RoundRobinPool"/> class.
         /// </summary>

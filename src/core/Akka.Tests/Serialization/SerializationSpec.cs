@@ -669,6 +669,7 @@ namespace Akka.Tests.Serialization
             SerializerErrorCode.GetErrorForSerializerId(43).Should().Contain("DaemonMsgCreateMessagePackSerializer");
             SerializerErrorCode.GetErrorForSerializerId(45).Should().Contain("ClusterMessagePackSerializer");
             SerializerErrorCode.GetErrorForSerializerId(50).Should().Contain("ClusterMetricsMessagePackSerializer");
+            SerializerErrorCode.GetErrorForSerializerId(56).Should().Contain("MiscMessageMessagePackSerializer");
             SerializerErrorCode.GetErrorForSerializerId(23).Should().Contain("ArteryControlMessageSerializer");
         }
 

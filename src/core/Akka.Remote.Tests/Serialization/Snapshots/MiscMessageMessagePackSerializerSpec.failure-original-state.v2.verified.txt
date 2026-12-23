@@ -1,0 +1,19 @@
+﻿case: failure-original-state
+message-type: Failure
+manifest: STF
+serializer-id: 56
+byte-count: 202
+
+0000  92 95 d9 33 53 79 73 74  65 6d 2e 41 70 70 6c 69  |...3System.Appli|
+0010  63 61 74 69 6f 6e 45 78  63 65 70 74 69 6f 6e 2c  |cationException,|
+0020  20 53 79 73 74 65 6d 2e  50 72 69 76 61 74 65 2e  | System.Private.|
+0030  43 6f 72 65 4c 69 62 ab  61 70 70 6c 69 63 61 74  |CoreLib.applicat|
+0040  69 6f 6e ae 66 69 78 74  75 72 65 2d 73 6f 75 72  |ion.fixture-sour|
+0050  63 65 c0 95 d9 38 53 79  73 74 65 6d 2e 49 6e 76  |ce...8System.Inv|
+0060  61 6c 69 64 4f 70 65 72  61 74 69 6f 6e 45 78 63  |alidOperationExc|
+0070  65 70 74 69 6f 6e 2c 20  53 79 73 74 65 6d 2e 50  |eption, System.P|
+0080  72 69 76 61 74 65 2e 43  6f 72 65 4c 69 62 a5 69  |rivate.CoreLib.i|
+0090  6e 6e 65 72 c0 c0 c0 83  01 11 02 d9 25 53 79 73  |nner........%Sys|
+00a0  74 65 6d 2e 53 74 72 69  6e 67 2c 20 53 79 73 74  |tem.String, Syst|
+00b0  65 6d 2e 50 72 69 76 61  74 65 2e 43 6f 72 65 4c  |em.Private.CoreL|
+00c0  69 62 03 c4 05 73 74 61  74 65                    |ib...state|

@@ -13,10 +13,12 @@ builds a boundary type reflectively again, the run fails with `MissingMethodExce
 `WatchdogLoggerProvider` fails the run on any Warning/Error logged anywhere in the host.
 
 The same binary checks both reader IDs and exact wire bytes for Cluster, Metrics gossip, PubSub,
-Singleton, Reliable Delivery, and the stream-ref protocol. Local actor systems exercise defaults, the V2 opt-in, and an
+Singleton, Reliable Delivery, the miscellaneous remoting protocol, and stream refs. Local actor systems exercise defaults, the V2 opt-in, and an
 explicit legacy bindings for PubSub and Reliable Delivery. The typed stream-ref scenario runs both materialized ends, and the
 bare-ref fixtures reach the legacy dynamic-type-loading guard. The remote deployment fixtures
 verify that both serializer IDs resolve and reject actor type loading with the switch off.
+The miscellaneous protocol also round-trips remote router destinations, pool options, and a
+resizer through the selected writer.
 
 The Artery TCP scenario starts two hosted cluster nodes on loopback with different write bindings.
 It loads the default Cluster.Metrics supervision strategy and samples the local node with the

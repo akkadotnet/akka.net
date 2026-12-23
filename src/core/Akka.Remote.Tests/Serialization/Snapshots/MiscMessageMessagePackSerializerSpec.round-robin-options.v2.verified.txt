@@ -1,0 +1,11 @@
+﻿case: round-robin-options
+message-type: RoundRobinPool
+manifest: RORRP
+serializer-id: 56
+byte-count: 70
+
+0000  84 01 05 02 83 01 10 02  a2 44 52 03 c4 23 08 02  |.........DR..#..|
+0010  10 0a 18 03 21 9a 99 99  99 99 99 d9 3f 29 9a 99  |....!.......?)..|
+0020  99 99 99 99 c9 3f 31 9a  99 99 99 99 99 b9 3f 38  |.....?1.......?8|
+0030  11 03 b1 63 75 73 74 6f  6d 2d 64 69 73 70 61 74  |...custom-dispat|
+0040  63 68 65 72 04 c3                                 |cher..|

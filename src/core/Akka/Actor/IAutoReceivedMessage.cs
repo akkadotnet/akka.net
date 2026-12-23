@@ -7,6 +7,7 @@
 
 using System;
 using Akka.Event;
+using Akka.Serialization.V2;
 
 namespace Akka.Actor
 {
@@ -87,6 +88,7 @@ namespace Akka.Actor
     /// <summary>
     /// Request to an <see cref="ICanTell"/> to get back the identity of the underlying actors.
     /// </summary>
+    [AkkaSerializable(Manifest = "ID")]
     public sealed class Identify : IAutoReceivedMessage, INotInfluenceReceiveTimeout
     {
         /// <summary>
@@ -101,6 +103,7 @@ namespace Akka.Actor
         /// <summary>
         /// A correlating ID used to distinguish multiple <see cref="Identify"/> requests to the same receiver.
         /// </summary>
+        [AkkaField(1)]
         public object MessageId { get; }
 
         #region Equals
@@ -197,6 +200,7 @@ namespace Akka.Actor
     /// it processes the message, which gets handled using the normal supervisor mechanism, and
     /// <see cref="IActorContext.Stop"/> which causes the actor to stop without processing any more messages. </para>
     /// </summary>
+    [AkkaSerializable(Manifest = "PP", AllowEmpty = true)]
     public sealed class PoisonPill : IAutoReceivedMessage, IPossiblyHarmful, IDeadLetterSuppression
     {
         private PoisonPill() { }
@@ -217,6 +221,7 @@ namespace Akka.Actor
     /// Sending a <see cref="IntentionalRestart"/> message will force it to throw a <see cref="IntentionalActorRestartException"/>
     /// when it processes the message.
     /// </summary>
+    [AkkaSerializable(Manifest = "IR", AllowEmpty = true)]
     public sealed class IntentionalRestart : IAutoReceivedMessage
     {
         private IntentionalRestart() { }
@@ -235,6 +240,7 @@ namespace Akka.Actor
     /// is processed, without throwing an exception, and 
     /// <see cref="IActorContext.Stop"/> which causes the actor to stop without processing any more messages. </para>
     /// </summary>
+    [AkkaSerializable(Manifest = "K", AllowEmpty = true)]
     public sealed class Kill : IAutoReceivedMessage
     {
         private Kill() { }

@@ -1,0 +1,13 @@
+﻿case: actor-identity
+message-type: ActorIdentity
+manifest: AID
+serializer-id: 56
+byte-count: 99
+
+0000  92 83 01 11 02 d9 25 53  79 73 74 65 6d 2e 53 74  |......%System.St|
+0010  72 69 6e 67 2c 20 53 79  73 74 65 6d 2e 50 72 69  |ring, System.Pri|
+0020  76 61 74 65 2e 43 6f 72  65 4c 69 62 03 c4 02 69  |vate.CoreLib...i|
+0030  64 d9 30 61 6b 6b 61 2e  74 63 70 3a 2f 2f 66 69  |d.0akka.tcp://fi|
+0040  78 74 75 72 65 40 31 32  37 2e 30 2e 30 2e 31 3a  |xture@127.0.0.1:|
+0050  32 35 35 32 2f 75 73 65  72 2f 63 68 69 6c 64 23  |2552/user/child#|
+0060  31 32 33                                          |123|

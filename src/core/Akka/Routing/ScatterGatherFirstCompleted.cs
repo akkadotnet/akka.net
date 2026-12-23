@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Akka.Actor;
+using Akka.Serialization.V2;
 using Akka.Configuration;
 using Akka.Dispatch;
 using Akka.Util;
@@ -111,8 +112,14 @@ namespace Akka.Routing
     /// This process has the router send a message to all of its routees. The first response is used and the remaining are discarded. If the none of the
     /// routees respond within a specified time limit, a timeout failure occurs.
     /// </summary>
+    [AkkaSerializable(Manifest = "ROSGP")]
     public sealed class ScatterGatherFirstCompletedPool : Pool
     {
+        internal ScatterGatherFirstCompletedPool(int nrOfInstances, Resizer wireResizer, string routerDispatcher, bool usePoolDispatcher, TimeSpan within)
+            : this(nrOfInstances, wireResizer, within, DefaultSupervisorStrategy, NormalizeRouterDispatcher(routerDispatcher), usePoolDispatcher)
+        {
+        }
+
         /// <summary>
         /// Initializes a new instance of the <see cref="ScatterGatherFirstCompletedPool"/> class.
         /// </summary>
@@ -178,6 +185,7 @@ namespace Akka.Routing
         /// <summary>
         /// The amount of time to wait for a response.
         /// </summary>
+        [AkkaField(5)]
         public TimeSpan Within { get; }
 
         /// <summary>

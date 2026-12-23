@@ -26,7 +26,9 @@ namespace Akka.Remote.Serialization
         private static readonly Config PrimitiveDefaults = ConfigurationFactory.ParseString("use-legacy-behavior = on");
 
         public override ImmutableDictionary<string, string> Supersedes { get; } =
-            ImmutableDictionary<string, string>.Empty.Add("daemon-create-v2", "daemon-create");
+            ImmutableDictionary<string, string>.Empty
+                .Add("daemon-create-v2", "daemon-create")
+                .Add("akka-misc-v2", "akka-misc");
 
         public override ImmutableHashSet<SerializerDetails> Create(ExtendedActorSystem system) => ImmutableHashSet.Create(
             SerializerDetails.Create("akka-containers", new MessageContainerSerializer(system),
@@ -54,6 +56,7 @@ namespace Akka.Remote.Serialization
                     typeof(RemoteWatcher.Heartbeat),
                     typeof(RemoteWatcher.HeartbeatRsp),
                     typeof(RemoteRouterConfig))),
+            SerializerDetails.Create("akka-misc-v2", new MiscMessageMessagePackSerializer(system), ImmutableHashSet<Type>.Empty),
             // the only built-in serializer with its own settings block; without Remote.conf, use the same default Remote.conf sets
             SerializerDetails.Create("primitive",
                 new PrimitiveSerializers(system,
