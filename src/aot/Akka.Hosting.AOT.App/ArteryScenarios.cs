@@ -9,6 +9,7 @@
 using Akka.Actor;
 using Akka.Cluster;
 using Akka.Cluster.Metrics;
+using Akka.Dispatch.SysMsg;
 using Akka.Event;
 using Akka.Remote;
 using Akka.Serialization;
@@ -50,6 +51,9 @@ internal static class ArteryScenarios
             Require(legacySystem.Serialization.FindSerializerForType(typeof(IClusterMessage)).Identifier == 5
                     && v2System.Serialization.FindSerializerForType(typeof(IClusterMessage)).Identifier == 45,
                 "The two cluster nodes must use different wire formats for cluster messages.");
+            Require(legacySystem.Serialization.FindSerializerForType(typeof(Watch)).Identifier == 22
+                    && v2System.Serialization.FindSerializerForType(typeof(Watch)).Identifier == 62,
+                "The two cluster nodes must use different wire formats for system messages.");
 
             var v2Removed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var legacyMembership = ObserveMembership(legacy, v2.SelfAddress, v2Removed);
@@ -73,11 +77,8 @@ internal static class ArteryScenarios
             await VerifyEchoAsync(remoteLegacy, "legacy", cancellationToken);
             await VerifyEchoAsync(remoteV2, "v2", cancellationToken);
 
-            var terminated = new TaskCompletionSource<Terminated>(TaskCreationOptions.RunContinuationsAsynchronously);
-            legacySystem.ActorOf(Props.Create(() => new WatchAndStopActor(remoteV2, terminated)));
-            var result = await terminated.Task.WaitAsync(cancellationToken);
-            Require(result.ActorRef.Equals(remoteV2) && result.ExistenceConfirmed && !result.AddressTerminated,
-                $"Remote DeathWatch reported {result} for {remoteV2}, address terminated: {result.AddressTerminated}.");
+            await VerifyDeathWatchAsync(legacySystem, remoteV2, cancellationToken);
+            await VerifyDeathWatchAsync(v2System, remoteLegacy, cancellationToken);
 
             legacySystem.Log.Info(Marker);
             v2System.Log.Info(Marker);
@@ -96,7 +97,7 @@ internal static class ArteryScenarios
 
         v2Logs.ThrowIfAnyProblems("Artery V2 shutdown");
         legacyLogs.ThrowIfAnyProblems("Artery legacy shutdown");
-        Console.WriteLine("[artery-aot] OK members=2 round-trips=2 deathwatch=1");
+        Console.WriteLine("[artery-aot] OK members=2 round-trips=2 deathwatch=2");
     }
 
     private static async Task StopAsync(IHost host, ActorSystem? system)
@@ -166,6 +167,16 @@ internal static class ArteryScenarios
         var nonce = Guid.NewGuid().ToString("N");
         var response = await remote.Ask<ProbeReply>(new ProbeRequest(nonce), Timeout, cancellationToken);
         Require(response == new ProbeReply(peer, nonce), $"Unexpected response from {peer}: {response}.");
+    }
+
+    private static async Task VerifyDeathWatchAsync(ActorSystem system, IActorRef remote,
+        CancellationToken cancellationToken)
+    {
+        var terminated = new TaskCompletionSource<Terminated>(TaskCreationOptions.RunContinuationsAsynchronously);
+        system.ActorOf(Props.Create(() => new WatchAndStopActor(remote, terminated)));
+        var result = await terminated.Task.WaitAsync(cancellationToken);
+        Require(result.ActorRef.Equals(remote) && result.ExistenceConfirmed && !result.AddressTerminated,
+            $"Remote DeathWatch reported {result} for {remote}, address terminated: {result.AddressTerminated}.");
     }
 
     private static void Require(bool condition, string message)

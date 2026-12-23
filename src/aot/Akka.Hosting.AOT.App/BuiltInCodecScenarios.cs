@@ -62,6 +62,7 @@ internal static class BuiltInCodecScenarios
             akka.actor.serialization-bindings {
                 "Akka.Cluster.Tools.PublishSubscribe.IDistributedPubSubMessage, Akka.Cluster.Tools" = akka-pubsub
                 "Akka.Delivery.Internal.IDeliverySerializable, Akka" = reliable-delivery
+                "Akka.Dispatch.SysMsg.SystemMessage, Akka" = akka-system-msg
             }
             """, expectedV2: true, pinLegacy: true);
     }
@@ -82,6 +83,7 @@ internal static class BuiltInCodecScenarios
                 VerifyFixture(system, fixture, expectedId);
             }
 
+            SystemMessageScenarios.Verify(system, expectedV2 && !pinLegacy);
             VerifyBareStreamRefGuard(system);
             if (expectedV2)
                 CrdtTypeWitnessScenarios.Verify(system);

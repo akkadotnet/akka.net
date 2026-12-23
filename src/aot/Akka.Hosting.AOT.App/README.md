@@ -13,17 +13,20 @@ builds a boundary type reflectively again, the run fails with `MissingMethodExce
 `WatchdogLoggerProvider` fails the run on any Warning/Error logged anywhere in the host.
 
 The same binary checks both reader IDs and exact wire bytes for Cluster, Metrics gossip, PubSub,
-Singleton, Reliable Delivery, and the stream-ref protocol. Local actor systems exercise defaults, the V2 opt-in, and an
-explicit legacy bindings for PubSub and Reliable Delivery. The typed stream-ref scenario runs both materialized ends, and the
-bare-ref fixtures reach the legacy dynamic-type-loading guard. The remote deployment fixtures
+Singleton, Reliable Delivery, and the stream-ref protocol. The system-message scenario reads
+frozen Protobuf and MessagePack records and verifies the selected writer. Local actor systems
+exercise defaults, the V2 opt-in, and explicit legacy bindings for PubSub, Reliable Delivery, and
+system messages. The typed stream-ref scenario runs both materialized ends, and the
+bare-ref fixtures reach the legacy dynamic-type-loading guard.
+The remote deployment fixtures
 verify that both serializer IDs resolve and reject actor type loading with the switch off.
 
 The Artery TCP scenario starts two hosted cluster nodes on loopback with different write bindings.
 It loads the default Cluster.Metrics supervision strategy and samples the local node with the
 default collector while dynamic type loading is disabled.
 Both nodes observe the pair as `Up`, exchange generated requests and replies over TCP, and verify
-remote DeathWatch by stopping a live remote actor. Both members leave before their hosts shut
-down the TCP transports. Artery's experimental transport warning remains visible in the log.
+remote DeathWatch in both directions by stopping a live remote actor on each node. Both members
+leave before their hosts shut down the TCP transports. Artery's experimental transport warning remains visible in the log.
 
 `Resources/Canary.cs.resx` supplies the `cs` satellite assembly for the MAUI detection regression
 check (#8782). Under `InvariantGlobalization`, `Assembly.GetName()` throws
