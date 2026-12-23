@@ -146,8 +146,14 @@ With Akka.Hosting, pass the generated method directly:
 builder.WithCustomSerializer(OrderBenchmarkSerializer.CreateSerializerDetails);
 ```
 
-F# doesn't convert a method name to a delegate argument, so F# code wraps the method in
-`Func<_, _>`. See [Serializing F# Types](xref:fsharp-serialization).
+You can also pass the serializer type. This form is available in releases after 1.6.0-beta10:
+
+```csharp
+builder.WithCustomSerializer<OrderBenchmarkSerializer>();
+```
+
+F# code uses the type form because F# doesn't convert a method name to a delegate argument. See
+[Serializing F# Types](xref:fsharp-serialization).
 
 Without Hosting, compose one or more generated factories through core `SerializationSetup`:
 

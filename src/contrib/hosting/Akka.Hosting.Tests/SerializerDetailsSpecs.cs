@@ -48,6 +48,34 @@ namespace Akka.Hosting.Tests
             }
         }
 
+        public sealed class WrongFactorySerializer : SerializerWithStringManifest
+        {
+            public WrongFactorySerializer(ExtendedActorSystem system) : base(system)
+            {
+            }
+
+            // Right name and parameter, wrong return type.
+            public static Serializer CreateSerializerDetails(ExtendedActorSystem system) =>
+                new WrongFactorySerializer(system);
+
+            public override int Identifier => 436;
+
+            public override byte[] ToBinary(object obj)
+            {
+                throw new NotImplementedException();
+            }
+
+            public override object FromBinary(byte[] bytes, string manifest)
+            {
+                throw new NotImplementedException();
+            }
+
+            public override string Manifest(object o)
+            {
+                throw new NotImplementedException();
+            }
+        }
+
         [Fact(DisplayName = "Should_RegisterGeneratedBindings_When_ComposedWithCustomSerializer")]
         public void Should_RegisterGeneratedBindings_When_ComposedWithCustomSerializer()
         {
@@ -67,6 +95,51 @@ namespace Akka.Hosting.Tests
             serializer.Identifier.Should().Be(120001);
             system.Serialization.FindSerializerFor(new HostingAdditionalMessage()).Should().BeSameAs(serializer);
             system.Serialization.FindSerializerFor(CustomSerializedMessage.Instance).Should().BeOfType<CustomSerializer>();
+        }
+
+        [Fact(DisplayName = "Should_RoundTripMessages_When_GeneratedSerializerPassedAsTypeArgument")]
+        public void Should_RoundTripMessages_When_GeneratedSerializerPassedAsTypeArgument()
+        {
+            var services = new ServiceCollection();
+            services.AddAkka("GenericSerializerSys", builder =>
+            {
+                builder.WithCustomSerializer<HostingGeneratedSerializer>().Should().BeSameAs(builder);
+            });
+
+            using var provider = services.BuildServiceProvider();
+            using var system = provider.GetRequiredService<ActorSystem>();
+            var message = new HostingGreeting("hello");
+            var serializer = system.Serialization.FindSerializerFor(message);
+            serializer.Should().BeOfType<HostingGeneratedSerializer>();
+            serializer.Identifier.Should().Be(120001);
+            system.Serialization.FindSerializerFor(new HostingAdditionalMessage()).Should().BeSameAs(serializer);
+
+            var bytes = serializer.ToBinary(message);
+            var manifest = Akka.Serialization.Serialization.ManifestFor(serializer, message);
+            system.Serialization.Deserialize(bytes, serializer.Identifier, manifest).Should().Be(message);
+        }
+
+        [Fact(DisplayName = "Should_Throw_When_TypeArgumentHasNoSerializerDetailsFactory")]
+        public void Should_Throw_When_TypeArgumentHasNoSerializerDetailsFactory()
+        {
+            var builder = new AkkaConfigurationBuilder(new ServiceCollection(), "test");
+
+            var act = () => builder.WithCustomSerializer<CustomSerializer>();
+
+            act.Should().Throw<InvalidOperationException>()
+                .WithMessage($"{typeof(CustomSerializer).FullName} has no public static method " +
+                             "'SerializerDetails CreateSerializerDetails(ExtendedActorSystem system)'*");
+        }
+
+        [Fact(DisplayName = "Should_Throw_When_SerializerDetailsFactoryHasWrongReturnType")]
+        public void Should_Throw_When_SerializerDetailsFactoryHasWrongReturnType()
+        {
+            var builder = new AkkaConfigurationBuilder(new ServiceCollection(), "test");
+
+            var act = () => builder.WithCustomSerializer<WrongFactorySerializer>();
+
+            act.Should().Throw<InvalidOperationException>()
+                .WithMessage($"{typeof(WrongFactorySerializer).FullName} has no public static method*");
         }
 
         [Fact]
@@ -90,6 +163,9 @@ namespace Akka.Hosting.Tests
 
     [AkkaSerializable(Manifest = "generated", AllowEmpty = true)]
     public sealed class HostingGeneratedMessage : IHostingGeneratedMessage;
+
+    [AkkaSerializable(Manifest = "greeting")]
+    public sealed record HostingGreeting([property: AkkaField(1)] string Text) : IHostingGeneratedMessage;
 
     [AkkaSerializable(Manifest = "additional", AllowEmpty = true)]
     public sealed class HostingAdditionalMessage;
