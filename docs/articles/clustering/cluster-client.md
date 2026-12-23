@@ -119,6 +119,32 @@ The `ClusterClientReceptionist` extension (or `ClusterReceptionistSettings`) can
 
 The 'akka.cluster.client' configuration properties are read by the `ClusterClientSettings` when created with a `ActorSystem` parameter. It is also possible to amend the `ClusterClientSettings` or create it from another config section with the same layout in the reference config. `ClusterClientSettings` is a parameter to the `ClusterClient.Props()` factory method, i.e. each client can be configured with different settings if needed.
 
+### Cluster Client serialization in v1.6
+
+Upgrade all clients and receptionists to a version that can read serializer ID 55 before enabling
+`akka.actor.serialization-v2`. The switch affects other built-in protocols too. Both readers stay
+registered, so a node can read ID 15 (Protobuf) and ID 55 (MessagePack) with either setting.
+
+| Message | V2 off (default) | V2 on |
+| --- | --- | --- |
+| Contact discovery, heartbeats and receptionist shutdown | ID 15 | ID 55 |
+| Client commands and ticks with `akka.cluster.client.use-legacy-serialization = on` (default) | Object serializer | Object serializer |
+| Client commands and ticks with `akka.cluster.client.use-legacy-serialization = off` | ID 15 | ID 55 |
+
+The client setting applies when `ClusterClientSettings.Create(system)` runs. The object serializer
+defaults to JSON when fallback is available. The built-in serializers use the payload's own registered
+serializer for the message inside `Send`, `SendToAll` or `Publish`.
+
+To keep Cluster Client on ID 15 while other protocols use V2, configure both marker interfaces.
+
+```hocon
+akka.cluster.client.use-legacy-serialization = off
+akka.actor.serialization-bindings {
+    "Akka.Cluster.Tools.Client.IClusterClientMessage, Akka.Cluster.Tools" = akka-cluster-client
+    "Akka.Cluster.Tools.Client.IClusterClientProtocolMessage, Akka.Cluster.Tools" = akka-cluster-client
+}
+```
+
 ## Failure Handling
 
 When the cluster client is started it must be provided with a list of initial contacts which are cluster nodes where receptionists are running. It will then repeatedly (with an interval configurable by `establishing-get-contacts-interval`) try to contact those until it gets in contact with one of them. While running, the list of contacts are continuously updated with data from the receptionists (again, with an interval configurable with `refresh-contacts-interval`), so that if there are more receptionists in the cluster than the initial contacts provided to the client, the client will learn about them.
