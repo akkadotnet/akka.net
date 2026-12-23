@@ -668,6 +668,7 @@ namespace Akka.Tests.Serialization
             // built-in V2 ids have rows too
             SerializerErrorCode.GetErrorForSerializerId(43).Should().Contain("DaemonMsgCreateMessagePackSerializer");
             SerializerErrorCode.GetErrorForSerializerId(45).Should().Contain("ClusterMessagePackSerializer");
+            SerializerErrorCode.GetErrorForSerializerId(46).Should().Contain("MessageContainerMessagePackSerializer");
             SerializerErrorCode.GetErrorForSerializerId(50).Should().Contain("ClusterMetricsMessagePackSerializer");
             SerializerErrorCode.GetErrorForSerializerId(23).Should().Contain("ArteryControlMessageSerializer");
         }
