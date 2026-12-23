@@ -1,0 +1,8 @@
+﻿case: binary-payload
+message-type: ActorSelectionMessage
+manifest: a
+serializer-id: 46
+byte-count: 26
+
+0000  83 01 82 01 04 03 c4 04  00 01 7f ff 02 91 82 01  |................|
+0010  00 02 a5 62 79 74 65 73  03 c2                    |...bytes..|

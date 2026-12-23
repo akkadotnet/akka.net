@@ -21,8 +21,9 @@ verify that both serializer IDs resolve and reject actor type loading with the s
 The Artery TCP scenario starts two hosted cluster nodes on loopback with different write bindings.
 It loads the default Cluster.Metrics supervision strategy and samples the local node with the
 default collector while dynamic type loading is disabled.
-Both nodes observe the pair as `Up`, exchange generated requests and replies over TCP, and verify
-remote DeathWatch by stopping a live remote actor. Both members leave before their hosts shut
+Both nodes observe the pair as `Up` and exchange generated requests and replies over TCP. They
+exercise wildcard actor selections with opposite serializer bindings across four inbound lanes and
+verify remote DeathWatch by stopping a live remote actor. Both members leave before their hosts shut
 down the TCP transports. Artery's experimental transport warning remains visible in the log.
 
 `Resources/Canary.cs.resx` supplies the `cs` satellite assembly for the MAUI detection regression

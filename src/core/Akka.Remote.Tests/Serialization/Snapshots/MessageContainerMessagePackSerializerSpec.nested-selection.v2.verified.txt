@@ -1,0 +1,12 @@
+﻿case: nested-selection
+message-type: ActorSelectionMessage
+manifest: a
+serializer-id: 46
+byte-count: 84
+
+0000  83 01 82 01 06 03 c4 3e  0a 30 0a 05 69 6e 6e 65  |.......>.0..inne|
+0010  72 10 11 1a 25 53 79 73  74 65 6d 2e 53 74 72 69  |r...%System.Stri|
+0020  6e 67 2c 20 53 79 73 74  65 6d 2e 50 72 69 76 61  |ng, System.Priva|
+0030  74 65 2e 43 6f 72 65 4c  69 62 12 0a 08 02 12 06  |te.CoreLib......|
+0040  6e 65 73 74 65 64 02 91  82 01 00 02 a5 6f 75 74  |nested.......out|
+0050  65 72 03 c2                                       |er..|

@@ -41,6 +41,7 @@ Serializers for `Akka.Cluster` will be added automatically if you use `akka.acto
 30|StreamRefSerializer|Akka.Streams|ActorMaterializer.DefaultConfig()|ActorSystem.Materializer()
 43|DaemonMsgCreateMessagePackSerializer (V2)|Akka.Remote|RemoteConfigFactory.Default()|
 45|ClusterMessagePackSerializer (V2)|Akka.Cluster|ClusterConfigFactory.Default()|
+46|MessageContainerMessagePackSerializer (V2)|Akka.Remote|RemoteConfigFactory.Default()|
 48|PersistentSnapshotSerializer|Akka.Persistence.Redis|RedisPersistence.DefaultConfig()|RedisPersistence.Get()
 49|DistributedPubSubMessagePackSerializer (V2)|Akka.Cluster.Tools|DistributedPubSub.DefaultConfig()|
 50|ClusterMetricsMessagePackSerializer (V2)|Akka.Cluster.Metrics|ClusterMetrics.DefaultConfig()|ClusterMetrics.Get()
