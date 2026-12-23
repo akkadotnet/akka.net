@@ -33,6 +33,7 @@ namespace Akka.Serialization
             [22] = new(22, "Akka.Remote.Serialization.SystemMessageSerializer, Akka.Remote", "RemoteConfigFactory.Default()", null),
             [23] = new(23, "Akka.Remote.Artery.ArteryControlMessageSerializer, Akka.Remote", "RemoteConfigFactory.Default()", null),
             [30] = new(30, "Akka.Streams.Serialization.StreamRefSerializer, Akka.Streams", "ActorMaterializer.DefaultConfig()", "ActorSystem.Materializer()"),
+            [43] = new(43, "Akka.Remote.Serialization.DaemonMsgCreateMessagePackSerializer, Akka.Remote", "RemoteConfigFactory.Default()", null),
             [45] = new(45, "Akka.Cluster.Serialization.ClusterMessagePackSerializer, Akka.Cluster", "ClusterConfigFactory.Default()", "ClusterSharding.Get()"),
             [48] = new(48, "Akka.Persistence.Redis.Serialization.PersistentSnapshotSerializer, Akka.Persistence.Redis", "RedisPersistence.DefaultConfig()", "RedisPersistence.Get()"),
             [50] = new(50, "Akka.Cluster.Metrics.Serialization.ClusterMetricsMessagePackSerializer, Akka.Cluster.Metrics", "ClusterMetrics.DefaultConfig()", "ClusterMetrics.Get()"),

@@ -92,9 +92,7 @@ public sealed class DaemonMsgCreateV2Spec : AkkaSpec
         foreach (var sample in Corpus)
         {
             var bytes = serializer.ToBinary(sample.Message);
-            var sizeHint = serializer.SizeHint(sample.Message);
-            if (sizeHint != SerializerV2.UnknownSize)
-                sizeHint.Should().Be(bytes.Length);
+            serializer.SizeHint(sample.Message).Should().Be(SerializerV2.UnknownSize);
             var buffer = new ArrayBufferWriter<byte>();
             serializer.Serialize(sample.Message, buffer).Should().Be(bytes.Length);
             buffer.WrittenSpan.ToArray().Should().Equal(bytes);

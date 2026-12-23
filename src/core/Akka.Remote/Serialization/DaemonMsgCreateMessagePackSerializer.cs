@@ -44,8 +44,13 @@ internal sealed class DaemonMsgCreateMessagePackSerializer(ExtendedActorSystem a
     public override int Serialize(object obj, IBufferWriter<byte> writer) =>
         _codec.Serialize(ToWire(RequireDeployment(obj)), writer);
 
-    public override int SizeHint(object obj) =>
-        _codec.SizeHint(ToWire(RequireDeployment(obj)));
+    public override int SizeHint(object obj)
+    {
+        RequireDeployment(obj);
+        // Artery asks before Serialize. Avoid projecting both deployments twice just to
+        // discover that a nested config or argument has no cheap size estimate.
+        return UnknownSize;
+    }
 
     public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
     {
