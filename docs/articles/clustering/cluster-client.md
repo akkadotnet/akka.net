@@ -119,7 +119,7 @@ The `ClusterClientReceptionist` extension (or `ClusterReceptionistSettings`) can
 
 The 'akka.cluster.client' configuration properties are read by the `ClusterClientSettings` when created with a `ActorSystem` parameter. It is also possible to amend the `ClusterClientSettings` or create it from another config section with the same layout in the reference config. `ClusterClientSettings` is a parameter to the `ClusterClient.Props()` factory method, i.e. each client can be configured with different settings if needed.
 
-### Cluster Client serialization in v1.6
+### Cluster Client Serialization
 
 Upgrade all clients and receptionists to a version that can read serializer ID 55 before enabling
 `akka.actor.serialization-v2`. The switch affects other built-in protocols too. Both readers stay
