@@ -144,20 +144,29 @@ An outbound stream's queue SHALL survive connection retries inside a running str
 
 #### Scenario: Stopped stream drops its work
 - **WHEN** an outbound stream stops, for example because the handshake timed out or its retry budget ran out
-- **THEN** every message it queued or held SHALL be published as `Dropped`
+- **THEN** every message it queued or held SHALL be published as `Dropped`, except what was already in flight toward the connection (listed in the design) and system messages that wait for an address that never answered
 - **AND** no stream SHALL run and no connection attempt SHALL be made toward that address until the next send
 
 #### Scenario: Unacknowledged system messages quarantine on stop
 - **WHEN** the control stream stops with system messages that the peer has not acknowledged and the peer's uid is known
-- **THEN** those messages SHALL be sent to dead letters and the peer's uid SHALL be quarantined
+- **THEN** those messages SHALL be published as `Dropped` and the peer's uid SHALL be quarantined
 
 #### Scenario: Housekeeping does not reconnect
 - **WHEN** the control connection fails and only heartbeats, handshake requests, acknowledgements or quarantine notices remain to send
 - **THEN** the control stream SHALL retry no more than the message-stream budget and then stop
 
 #### Scenario: Owed acknowledgement keeps control retrying
-- **WHEN** the control connection fails while a system message waits for its acknowledgement
+- **WHEN** the control connection fails while a system message waits in the control queue or for its acknowledgement
 - **THEN** the control stream SHALL keep retrying until the message is acknowledged or `give-up-system-message-after` quarantines the peer
+
+#### Scenario: System message to an address that never answered
+- **WHEN** the control stream stops on a handshake timeout while system messages wait and no uid is known for the address
+- **THEN** they SHALL wait, with no stream running, and SHALL be delivered when a handshake with the address next completes
+- **AND** they SHALL be published as `Dropped` when the address is closed or quarantined or the transport shuts down
+
+#### Scenario: New incarnation while a message stream runs
+- **WHEN** a handshake installs a new uid for an address while an ordinary or large stream whose handshake completed against the old uid is running
+- **THEN** that stream SHALL stop and publish what it queued as `Dropped`
 
 #### Scenario: Removed cluster member never reached
 - **WHEN** the cluster closes the uid of a removed member that this system never completed a handshake with

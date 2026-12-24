@@ -104,6 +104,7 @@ stream drains its queue and held elements as `Dropped`; only a send starts the n
 - [x] 9.6 Rebuild the outbound lifecycle on Pekko's rules (design.md group 9 rules 1-10): in-stream retry budget per stream, control budget that housekeeping cannot extend, drain then reset then re-check on every stop, unacknowledged system messages quarantine on stop, control stop stops the message streams, new incarnation stops the message streams, quarantine stops every stream after `stop-quarantined-after-idle`, cluster removal before any handshake stops every stream (#9297), system messages wait for a fresh answer after a control reconnect
 - [x] 9.7 Delete the machinery the old rule needed: eager restart scheduling and demand checks, carry-over slots, returning held elements, forced re-handshake, quarantine-notice deadlines, control-driven kill-switch trips
 - [x] 9.8 Outcome tests: `ArteryPeerGoneEndStateSpec`, `ArteryOutboundLifecycleSpec`, `NodeLeavingAndExitingAndBeingRemovedSpec` with a survivor that never completed a handshake
+- [x] 9.9 Review fixes (design.md group 9 rules 3, 4, 6, 8, 10, 11, 12): stop handler on the thread pool; rule 6 per run; remembered quarantine holds traffic and arms the stop at the handshake; the quarantined stop re-armed by control traffic; the system message left from a lost control connection; owed system messages counted for the control budget; system messages to an address that never answered wait for it; one reconnect WARNING per outage
 
 ## 10. Deferred Follow-Ups
 

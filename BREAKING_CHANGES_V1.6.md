@@ -116,14 +116,24 @@ add `Wire` when the bytes on the wire change.
 * **Proposed #9297 (replaces the #8857 note), `Akka.Remote` / Artery (behavior):** outbound
   streams follow Pekko's lifecycle. A stream reconnects inside its run, without limit until
   the peer's uid is known and then up to 3 times in a row; the control stream keeps going
-  while a system message waits for its acknowledgement. A stream that stops publishes what it
-  had queued as `Dropped`, so ordinary messages are at-most-once across a stop, as in Pekko;
-  a lost system message also quarantines the peer. Only a new send starts a stopped stream.
-  Quarantine stops the streams after the new `akka.remote.artery.advanced.stop-quarantined-after-idle`
-  (default `3s`), and a cluster member removed gracefully has its streams stopped. A quarantine
-  of a uid that has not handshaked yet is remembered and applies once it does. There is no
-  public API or wire change. Callers that relied on queued messages surviving a lost
-  connection must resend them, as they would with Pekko.
+  while a system message waits in its queue or for its acknowledgement. Unlike Pekko, a lost
+  connection is opened again at once rather than on the next message, so a peer that dies with
+  nothing to send costs each stream three reconnects over about 12 s; this logs one WARNING per
+  outage, then DEBUG, and one INFO line when a stream gives up. A stream that stops publishes
+  what it had queued as `Dropped`, so ordinary messages are at-most-once across a stop, as in
+  Pekko; a lost system message also quarantines the peer. In flight at a stop, not reported (as
+  before this change): frames already handed to a connection that failed, one element waiting in
+  the connection's restart stage, encoded batches in the lane merge buffer when
+  `outbound-lanes` is above 1, and an element just read when the stream was stopped. Only a new
+  send starts a stopped stream. A peer that restarts at the same address does not receive what
+  was queued for its previous incarnation. System messages (a `Watch`, say) sent to an address
+  that has never answered wait, with nothing running, until it does, and are dropped if the
+  address is closed or quarantined. Quarantine stops the streams after the new
+  `akka.remote.artery.advanced.stop-quarantined-after-idle` (default `3s`), and again after any
+  later traffic to the quarantined peer starts one; a cluster member removed gracefully has its
+  streams stopped. A quarantine of a uid that has not handshaked yet is remembered and applies
+  once it does. There is no public API or wire change. Callers that relied on queued messages
+  surviving a lost connection must resend them, as they would with Pekko.
 
 * **Artery** is new in v1.6 (v1.5.71 has no Artery), so changes to its behavior and settings
   are not listed. Remote.conf always registers its `artery-control` serializer (id 23, inside
