@@ -12,6 +12,7 @@ using Akka.Actor;
 using Akka.Actor.Setup;
 using Akka.AOT.Shared;
 using Akka.Cluster.Metrics.Serialization;
+using Akka.Cluster.Tools.Client;
 using Akka.Cluster.Tools.PublishSubscribe;
 using Akka.Configuration;
 using Akka.Delivery;
@@ -38,6 +39,15 @@ internal static class BuiltInCodecScenarios
             "0A180A076D65747269637312046E6F646518F8132204616B6B61122B0A180A076D65747269637312046E6F646518F8132204616B6B6112036370751A0A107B1A0612040803102A1801",
             50,
             "830194A4616B6B61A76D657472696373A46E6F6465CD09F802820191A36370750291830194A4616B6B61A76D657472696373A46E6F6465CD09F8027B0491820100022A03C3"),
+        new("Cluster Client heartbeat", "C", 15, "", 55, "80"),
+        new("Cluster Client contacts", "A", 15,
+            "0A3A616B6B612E7463703A2F2F636C69656E742D70726F6F66403132372E302E302E313A323535322F73797374656D2F726563657074696F6E697374",
+            55,
+            "810191D93A616B6B612E7463703A2F2F636C69656E742D70726F6F66403132372E302E302E313A323535322F73797374656D2F726563657074696F6E697374"),
+        new("Cluster Client send", "AA", 15,
+            "0A0C2F757365722F776F726B657210011A320A077061796C6F616410111A2553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C6962",
+            55,
+            "8301AC2F757365722F776F726B65720283011102D92553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C696203C4077061796C6F616403C3"),
         new("Singleton handover", "A", 14, "", 54, "80"),
         new("Reliable Delivery state", "h", 36,
             "080410021A09080212017118BFC407226C0803120171180120C0C4072A320A077061796C6F616410111A2553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C69623001380142270A2553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C69622A270A2553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C6962", 76,
@@ -60,6 +70,8 @@ internal static class BuiltInCodecScenarios
         await VerifyBindingsAsync("pinned", """
             akka.actor.serialization-v2 = on
             akka.actor.serialization-bindings {
+                "Akka.Cluster.Tools.Client.IClusterClientMessage, Akka.Cluster.Tools" = akka-cluster-client
+                "Akka.Cluster.Tools.Client.IClusterClientProtocolMessage, Akka.Cluster.Tools" = akka-cluster-client
                 "Akka.Cluster.Tools.PublishSubscribe.IDistributedPubSubMessage, Akka.Cluster.Tools" = akka-pubsub
                 "Akka.Delivery.Internal.IDeliverySerializable, Akka" = reliable-delivery
             }
@@ -69,16 +81,18 @@ internal static class BuiltInCodecScenarios
     private static async Task VerifyBindingsAsync(string name, string config, bool expectedV2, bool pinLegacy = false)
     {
         var watchdog = new LogWatchdogFilter();
-        var setup = ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(ConfigurationFactory.ParseString(config)),
+        var setup = ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(ConfigurationFactory.ParseString(config)
+                .WithFallback(ConfigurationFactory.ParseString("akka.cluster.client.use-legacy-serialization = off"))),
             new LogFilterSetup([watchdog]), CrdtTypeWitnessScenarios.SerializerSetup);
         var system = ActorSystem.Create("codecs-" + name, setup);
         try
         {
             Require(system.Settings.Config.GetBoolean("akka.actor.serialization-v2") == expectedV2, $"{name}: unexpected V2 switch.");
+            ClusterClientSettings.Create(system);
             DeliverySerialization.Register<string>(system);
             foreach (var fixture in Fixtures)
             {
-                var expectedId = expectedV2 && !(pinLegacy && fixture.LegacyId is 9 or 36) ? fixture.V2Id : fixture.LegacyId;
+                var expectedId = expectedV2 && !(pinLegacy && fixture.LegacyId is 9 or 15 or 36) ? fixture.V2Id : fixture.LegacyId;
                 VerifyFixture(system, fixture, expectedId);
             }
 
@@ -145,6 +159,12 @@ internal static class BuiltInCodecScenarios
                 Require(gossip.Reply && node.Timestamp == 123 && metric.Name == "cpu" && metric.Value.LongValue == 42,
                     $"{fixture.Name}: reconstructed metric changed.");
             }
+        }
+
+        if (fixture.LegacyId == 15 && fixture.Manifest == "AA")
+        {
+            var expected = new ClusterClient.Send("/user/worker", "payload", localAffinity: true);
+            Require(expected.Equals(legacyMessage) && expected.Equals(v2Message), $"{fixture.Name}: send fields changed.");
         }
 
         if (fixture.LegacyId == 9)
