@@ -47,4 +47,5 @@ Serializers for `Akka.Cluster` will be added automatically if you use `akka.acto
 50|ClusterMetricsMessagePackSerializer (V2)|Akka.Cluster.Metrics|ClusterMetrics.DefaultConfig()|ClusterMetrics.Get()
 53|ClusterShardingMessagePackSerializer (V2)|Akka.Cluster.Sharding|ClusterSharding.DefaultConfig()|
 54|ClusterSingletonMessagePackSerializer (V2)|Akka.Cluster.Tools|ClusterSingleton.DefaultConfig()|
+55|ClusterClientMessagePackSerializer (V2)|Akka.Cluster.Tools|ClusterClientReceptionist.DefaultConfig()|ClusterClientReceptionist.Get()
 70|StreamRefMessagePackSerializer (V2)|Akka.Streams|ActorMaterializer.DefaultConfig()|
