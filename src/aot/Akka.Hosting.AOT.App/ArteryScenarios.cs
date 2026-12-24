@@ -8,6 +8,7 @@
 #nullable enable
 using Akka.Actor;
 using Akka.Cluster;
+using Akka.Cluster.Metrics;
 using Akka.Event;
 using Akka.Remote;
 using Akka.Serialization;
@@ -56,6 +57,16 @@ internal static class ArteryScenarios
             await legacy.JoinAsync(legacy.SelfAddress, cancellationToken);
             await v2.JoinAsync(legacy.SelfAddress, cancellationToken);
             await Task.WhenAll(legacyMembership, v2Membership).WaitAsync(cancellationToken);
+
+            // Exercise the default providers on a real cluster node with dynamic loading disabled.
+            var metrics = ClusterMetrics.Get(legacySystem);
+            Require(metrics.Strategy.MaxNumberOfRetries == metrics.Settings.SupervisorStrategyConfiguration.GetInt("maxNrOfRetries"),
+                "The default metrics strategy did not use its configured retry limit.");
+            using (var collector = new MetricsCollectorBuilder().Build(legacySystem))
+            {
+                Require(collector.Sample().Address.Equals(legacy.SelfAddress),
+                    "The default metrics collector did not sample the local cluster node.");
+            }
 
             var remoteLegacy = await ResolveProbeAsync(v2System, legacy.SelfAddress, cancellationToken);
             var remoteV2 = await ResolveProbeAsync(legacySystem, v2.SelfAddress, cancellationToken);
