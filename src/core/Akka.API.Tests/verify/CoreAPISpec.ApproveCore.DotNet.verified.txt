@@ -5249,6 +5249,10 @@ namespace Akka.Serialization
         public override int SizeHint(object obj) { }
         public override byte[] ToBinary(object obj) { }
     }
+    public interface ISerializerDetailsFactory
+    {
+        Akka.Serialization.SerializerDetails CreateSerializerDetails(Akka.Actor.ExtendedActorSystem system);
+    }
     [Akka.Annotations.InternalApi]
     public sealed class Information : System.IEquatable<Akka.Serialization.Information>
     {

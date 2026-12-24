@@ -112,7 +112,8 @@ Can't edit the message type because it comes from a NuGet package? You can still
 
 Declare a `sealed partial class` that derives from `AkkaSerializer`. Annotate it with
 `[AkkaSerializer<TProtocol>("name", id)]`. The generator adds the public static
-`CreateSerializerDetails(system)` factory.
+`CreateSerializerDetails(system)` factory and declares that the class implements
+`ISerializerDetailsFactory`.
 
 ```csharp
 [AkkaSerializer<IOrderBenchmarkProtocol>("order-benchmark", 120001)]
@@ -145,6 +146,21 @@ With Akka.Hosting, pass the generated method directly:
 ```csharp
 builder.WithCustomSerializer(OrderBenchmarkSerializer.CreateSerializerDetails);
 ```
+
+You can also pass the serializer type. This form is available in releases after 1.6.0-beta10:
+
+```csharp
+builder.WithCustomSerializer<OrderBenchmarkSerializer>();
+```
+
+Generated serializers implement
+[`ISerializerDetailsFactory`](xref:Akka.Serialization.ISerializerDetailsFactory), which declares
+`CreateSerializerDetails` as a static abstract method. `WithCustomSerializer<TSerializer>()`
+accepts any serializer that implements it, so a hand-written serializer can implement the
+interface to use this overload too.
+
+F# code uses the type form because F# doesn't convert a method name to a delegate argument. See
+[Serializing F# Types](xref:fsharp-serialization).
 
 Without Hosting, compose one or more generated factories through core `SerializationSetup`:
 

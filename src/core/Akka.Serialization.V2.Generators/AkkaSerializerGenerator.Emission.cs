@@ -827,7 +827,10 @@ public sealed partial class AkkaSerializerGenerator
             w.BlankLine();
         }
 
-        w.Raw(GetAccessibilityKeyword(serializer.DeclaredAccessibility)).Raw(" sealed partial class ").Identifier(serializer.ClassName).NewLine();
+        // The generated CreateSerializerDetails (or the user's partial declaration of it) implements
+        // the interface, so Akka.Hosting's WithCustomSerializer<TSerializer>() accepts the class.
+        w.Raw(GetAccessibilityKeyword(serializer.DeclaredAccessibility)).Raw(" sealed partial class ").Identifier(serializer.ClassName)
+            .Raw(" : global::Akka.Serialization.ISerializerDetailsFactory").NewLine();
         using (w.Block())
         {
             GenerateFormatterFields(w, usedFormatters);

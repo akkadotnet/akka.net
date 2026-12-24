@@ -4,7 +4,7 @@ using System;
 using System.Buffers;
 using global::MessagePack;
 
-public sealed partial class RootSerializer
+public sealed partial class RootSerializer : global::Akka.Serialization.ISerializerDetailsFactory
 {
     public RootSerializer(global::Akka.Actor.ExtendedActorSystem system) : base(system)
     {

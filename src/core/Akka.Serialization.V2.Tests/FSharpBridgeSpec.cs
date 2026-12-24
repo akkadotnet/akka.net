@@ -12,6 +12,7 @@ using System.Collections.Immutable;
 using System.Runtime.Serialization;
 using Akka.Actor;
 using Akka.Actor.Setup;
+using Akka.Serialization.V2.FSharp.Bridge;
 using Akka.Serialization.V2.FSharp.TestTypes;
 using Akka.Serialization.V2.Tests.Harness;
 using Akka.TestKit;
@@ -158,16 +159,6 @@ public sealed class FSharpBridgeSpec : AkkaSpec
                 public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
             }
             """);
-}
-
-[AkkaSerializable(Manifest = "csharp-tuple")]
-public sealed record CSharpTuple([property: AkkaField(1)]
-    (int First, int Second, int Third, int Fourth, int Fifth, int Sixth, int Seventh, string? Eighth)? Value) : IProtocol;
-
-[AkkaSerializer<IProtocol>("fsharp-bridge", 130103)]
-public sealed partial class FSharpBridgeSerializer : AkkaSerializer
-{
-    public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
 }
 
 [AkkaSerializer<IOriginal>("fsharp-original", 130104)]
