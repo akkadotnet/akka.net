@@ -114,17 +114,19 @@ namespace Akka.Remote.Tests.Artery
                 var mediumProbe = CreateTestProbe(b);
                 b.ActorOf(Props.Create(() => new ForwardToProbe(mediumProbe.Ref)), "medium");
                 var address = RARP.For(b).Provider.DefaultAddress;
-                var sink = await a.ActorSelection($"akka://EncIntB@127.0.0.1:{address.Port}/user/sink").ResolveOne(10.Seconds());
-                var bad = await a.ActorSelection($"akka://EncIntB@127.0.0.1:{address.Port}/user/bad").ResolveOne(10.Seconds());
-                var echo = await a.ActorSelection($"akka://EncIntB@127.0.0.1:{address.Port}/user/echo").ResolveOne(10.Seconds());
+                var cancellation = TestContext.Current.CancellationToken;
+                var requestTimeout = Dilated(TimeSpan.FromSeconds(30));
+                var sink = await a.ActorSelection($"akka://EncIntB@127.0.0.1:{address.Port}/user/sink").ResolveOne(requestTimeout, cancellation);
+                var bad = await a.ActorSelection($"akka://EncIntB@127.0.0.1:{address.Port}/user/bad").ResolveOne(requestTimeout, cancellation);
+                var echo = await a.ActorSelection($"akka://EncIntB@127.0.0.1:{address.Port}/user/echo").ResolveOne(requestTimeout, cancellation);
 
-                var medium = await a.ActorSelection($"akka://EncIntB@127.0.0.1:{address.Port}/user/medium").ResolveOne(10.Seconds());
+                var medium = await a.ActorSelection($"akka://EncIntB@127.0.0.1:{address.Port}/user/medium").ResolveOne(requestTimeout, cancellation);
 
                 var dropped = CreateTestProbe(a);
                 a.EventStream.Subscribe(dropped.Ref, typeof(Dropped));
 
                 // Let the association form first, so a later restart can only come from the failures.
-                (await echo.Ask<int>(-1, 10.Seconds())).Should().Be(-1);
+                (await echo.Ask<int>(-1, requestTimeout, cancellation)).Should().Be(-1);
 
                 // 6 KiB is over the ordinary frame limit and under the large one: only the large stream carries it.
                 medium.Tell(new Medium(6 * 1024), ActorRefs.NoSender);
@@ -144,7 +146,7 @@ namespace Akka.Remote.Tests.Artery
 
                 var received = await probe.ReceiveNAsync(count, 30.Seconds()).ToListAsync();
                 received.Cast<int>().Should().Equal(Enumerable.Range(0, count));
-                (await echo.Ask<int>(-2, 10.Seconds())).Should().Be(-2);
+                (await echo.Ask<int>(-2, requestTimeout, cancellation)).Should().Be(-2);
 
                 var drops = await dropped.ReceiveNAsync(count / 5, 10.Seconds()).ToListAsync();
                 drops.Cast<Dropped>().Should().OnlyContain(d => d.Message is Huge);

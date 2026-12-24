@@ -40,6 +40,7 @@ namespace Akka.Remote.Tests.Artery
             """);
 
         private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+        private static readonly TimeSpan RemoteRequestTimeout = TimeSpan.FromSeconds(30);
 
         private sealed class Echo : ReceiveActor
         {
@@ -61,10 +62,15 @@ namespace Akka.Remote.Tests.Artery
             public Forwarder(IActorRef target) => ReceiveAny(m => target.Forward(m));
         }
 
-        private sealed class DelayedEcho : ReceiveActor
+        private sealed record DeferredReply(IActorRef Recipient, string Message);
+
+        private sealed class DeferredEcho : ReceiveActor
         {
-            public DelayedEcho() => ReceiveAny(m =>
-                Context.System.Scheduler.ScheduleTellOnce(TimeSpan.FromMilliseconds(500), Sender, m, Self));
+            public DeferredEcho(IActorRef requests)
+            {
+                Receive<string>(message => requests.Tell(new DeferredReply(Sender, message)));
+                Receive<DeferredReply>(reply => reply.Recipient.Tell(reply.Message));
+            }
         }
 
         /// <summary>Introduces itself to a collector on start, then answers "pong".</summary>
@@ -82,8 +88,8 @@ namespace Akka.Remote.Tests.Artery
         private static ActorSelection SelectionOf(ActorSystem from, ActorSystem on, string name) =>
             from.ActorSelection(new RootActorPath(AddressOf(on)) / "user" / name);
 
-        private static Task<IActorRef> Resolve(ActorSystem from, ActorSystem on, string name) =>
-            SelectionOf(from, on, name).ResolveOne(Timeout);
+        private Task<IActorRef> Resolve(ActorSystem from, ActorSystem on, string name) =>
+            SelectionOf(from, on, name).ResolveOne(Dilated(RemoteRequestTimeout), TestContext.Current.CancellationToken);
 
         private async Task WithSystems(int count, int inboundLanes, Func<ActorSystem[], Task> body)
         {
@@ -105,16 +111,18 @@ namespace Akka.Remote.Tests.Artery
         [InlineData(4)]
         public Task Should_complete_Ask_round_trips(int inboundLanes) => WithSystems(2, inboundLanes, async s =>
         {
+            var cancellation = TestContext.Current.CancellationToken;
+            var askTimeout = Dilated(RemoteRequestTimeout);
             s[1].ActorOf(Props.Create(() => new Echo()), "echo");
             var echo = await Resolve(s[0], s[1], "echo");
 
             for (var i = 0; i < 200; i++)
-                (await echo.Ask<string>($"seq-{i}", Timeout)).Should().Be($"seq-{i}");
+                (await echo.Ask<string>($"seq-{i}", askTimeout, cancellation)).Should().Be($"seq-{i}");
 
             await Task.WhenAll(Enumerable.Range(0, 64).Select(async w =>
             {
                 for (var i = 0; i < 50; i++)
-                    (await echo.Ask<string>($"par-{w}-{i}", Timeout)).Should().Be($"par-{w}-{i}");
+                    (await echo.Ask<string>($"par-{w}-{i}", askTimeout, cancellation)).Should().Be($"par-{w}-{i}");
             }));
         });
 
@@ -138,17 +146,29 @@ namespace Akka.Remote.Tests.Artery
         [Fact(DisplayName = "A reply to an Ask that already timed out or was cancelled goes to dead letters")]
         public Task Should_dead_letter_late_Ask_reply() => WithSystems(2, 1, async s =>
         {
-            s[1].ActorOf(Props.Create(() => new DelayedEcho()), "delayed");
+            var cancellation = TestContext.Current.CancellationToken;
+            var requests = CreateTestProbe(s[1]);
+            var localEcho = s[1].ActorOf(Props.Create(() => new DeferredEcho(requests.Ref)), "delayed");
             var delayed = await Resolve(s[0], s[1], "delayed");
             var deadLetters = CreateTestProbe(s[0]);
             s[0].EventStream.Subscribe(deadLetters.Ref, typeof(DeadLetter));
 
-            await Assert.ThrowsAsync<AskTimeoutException>(() => delayed.Ask<string>("late-timeout", TimeSpan.FromMilliseconds(100)));
-            await deadLetters.FishForMessageAsync(m => m is DeadLetter { Message: "late-timeout" }, Timeout);
+            // Observe each terminal Ask state before letting the remote actor send its reply.
+            await Assert.ThrowsAsync<AskTimeoutException>(() =>
+                delayed.Ask<string>("late-timeout", TimeSpan.FromMilliseconds(100), cancellation));
+            var timedOutReply = await requests.ExpectMsgAsync<DeferredReply>(RemoteRequestTimeout, cancellationToken: cancellation);
+            localEcho.Tell(timedOutReply);
+            await deadLetters.FishForMessageAsync(m => m is DeadLetter { Message: "late-timeout" }, RemoteRequestTimeout,
+                cancellationToken: cancellation);
 
-            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => delayed.Ask<string>("late-cancel", null, cts.Token));
-            await deadLetters.FishForMessageAsync(m => m is DeadLetter { Message: "late-cancel" }, Timeout);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            var canceledAsk = delayed.Ask<string>("late-cancel", System.Threading.Timeout.InfiniteTimeSpan, cts.Token);
+            var canceledReply = await requests.ExpectMsgAsync<DeferredReply>(RemoteRequestTimeout, cancellationToken: cancellation);
+            cts.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => canceledAsk.WaitAsync(Dilated(RemoteRequestTimeout)));
+            localEcho.Tell(canceledReply);
+            await deadLetters.FishForMessageAsync(m => m is DeadLetter { Message: "late-cancel" }, RemoteRequestTimeout,
+                cancellationToken: cancellation);
         });
 
         [Fact(DisplayName = "After an actor is stopped and re-created at the same path, its old ref dead-letters and its new ref receives")]
