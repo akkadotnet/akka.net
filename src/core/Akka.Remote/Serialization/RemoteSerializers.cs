@@ -6,6 +6,7 @@
 //-----------------------------------------------------------------------
 
 #nullable enable
+using System;
 using System.Collections.Immutable;
 using Akka.Actor;
 using Akka.Configuration;
@@ -23,6 +24,9 @@ namespace Akka.Remote.Serialization
     internal sealed class RemoteSerializers : ModuleSerializers
     {
         private static readonly Config PrimitiveDefaults = ConfigurationFactory.ParseString("use-legacy-behavior = on");
+
+        public override ImmutableDictionary<string, string> Supersedes { get; } =
+            ImmutableDictionary<string, string>.Empty.Add("daemon-create-v2", "daemon-create");
 
         public override ImmutableHashSet<SerializerDetails> Create(ExtendedActorSystem system) => ImmutableHashSet.Create(
             SerializerDetails.Create("akka-containers", new MessageContainerSerializer(system),
@@ -59,6 +63,8 @@ namespace Akka.Remote.Serialization
                 ImmutableHashSet.Create(typeof(Google.Protobuf.IMessage))),
             SerializerDetails.Create("daemon-create", new DaemonMsgCreateSerializer(system),
                 ImmutableHashSet.Create(typeof(DaemonMsgCreate))),
+            SerializerDetails.Create("daemon-create-v2", new DaemonMsgCreateMessagePackSerializer(system),
+                ImmutableHashSet<Type>.Empty),
             SerializerDetails.Create("akka-system-msg", new SystemMessageSerializer(system),
                 ImmutableHashSet.Create(typeof(SystemMessage))),
             SerializerDetails.Create("artery-control", new ArteryControlMessageSerializer(system),

@@ -666,6 +666,7 @@ namespace Akka.Tests.Serialization
             Sys.Serialization.GetMissingSerializerHint(1).Should().BeEmpty();
             Sys.Serialization.GetMissingSerializerHint(18).Should().Contain("Could not find any internal Akka.NET serializer with Id [18]");
             // built-in V2 ids have rows too
+            SerializerErrorCode.GetErrorForSerializerId(43).Should().Contain("DaemonMsgCreateMessagePackSerializer");
             SerializerErrorCode.GetErrorForSerializerId(45).Should().Contain("ClusterMessagePackSerializer");
             SerializerErrorCode.GetErrorForSerializerId(50).Should().Contain("ClusterMetricsMessagePackSerializer");
             SerializerErrorCode.GetErrorForSerializerId(23).Should().Contain("ArteryControlMessageSerializer");
