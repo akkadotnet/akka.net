@@ -59,6 +59,9 @@ public class ReplicatorRecreatedSpec : AkkaSpec
     {
     }
 
+    private IActorRef RegionOnDepartedNode(int port)
+        => ((ExtendedActorSystem)Sys).Provider.ResolveActorRef($"akka.tcp://{Sys.Name}@departed:{port}/system/sharding/Entity");
+
     private IActorRef StartCoordinator(TestProbe replicator)
         => Sys.ActorOf(DDataShardCoordinator.Props(
             "Entity",
@@ -113,6 +116,71 @@ public class ReplicatorRecreatedSpec : AkkaSpec
         again.Request.Should().Be(lost.Request);
         replicator.Reply(new UpdateSuccess(again.Key, again.Request));
         await region.ExpectMsgAsync<RegisterAck>(3.Seconds());
+    }
+
+    [Fact(DisplayName = "Should_RemoveAllDepartedRegions_When_ReplicatorWasRecreatedOnceDuringStartup")]
+    public async Task Should_RemoveAllDepartedRegions_When_ReplicatorWasRecreatedOnceDuringStartup()
+    {
+        var departed1 = RegionOnDepartedNode(1);
+        var departed2 = RegionOnDepartedNode(2);
+        var departedProxy = RegionOnDepartedNode(3);
+        var state = CoordinatorState.Empty
+            .Updated(new ShardRegionRegistered(departed1))
+            .Updated(new ShardRegionRegistered(departed2))
+            .Updated(new ShardRegionProxyRegistered(departedProxy));
+
+        var replicator = CreateTestProbe();
+        var coordinator = StartCoordinator(replicator);
+        var get = await replicator.ExpectMsgAsync<Get>(3.Seconds());
+        var self = Cluster.Get(Sys).SelfUniqueAddress;
+        replicator.Reply(new GetSuccess(get.Key, get.Request, new LWWRegister<CoordinatorState>(self, state)));
+
+        var region = CreateTestProbe();
+        coordinator.Tell(new Register(region.Ref), region.Ref);
+
+        // one write at a time, so one replacement is enough to send everything that was lost again
+        var lost = await replicator.ExpectMsgAsync<Update>(3.Seconds());
+        await replicator.ExpectNoMsgAsync(500.Milliseconds());
+        Sys.EventStream.Publish(Recreated);
+
+        Update? last = null;
+        for (var i = 0; i < 4; i++)
+        {
+            last = await replicator.ExpectMsgAsync<Update>(3.Seconds());
+            if (i == 0)
+                last.Request.Should().Be(lost.Request);
+            replicator.Reply(new UpdateSuccess(last.Key, last.Request));
+        }
+
+        last!.Request.Should().BeOfType<ShardRegionRegistered>();
+        await region.ExpectMsgAsync<RegisterAck>(3.Seconds());
+
+        // what the last write leaves in the replicator has none of the departed regions
+        var written = ((LWWRegister<CoordinatorState>)last.Modify(null!)).Value;
+        written.Regions.Keys.Should().BeEquivalentTo(new[] { region.Ref });
+        written.RegionProxies.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "Should_IgnoreLateReplies_When_RememberedShardsWereAlreadyLoaded")]
+    public async Task Should_IgnoreLateReplies_When_RememberedShardsWereAlreadyLoaded()
+    {
+        var replicator = CreateTestProbe();
+        var store = Sys.ActorOf(DDataRememberEntitiesCoordinatorStore.Props(
+            "Entity", ClusterShardingSettings.Create(Sys), replicator.Ref, majorityMinCap: 0));
+        var get = await replicator.ExpectMsgAsync<Get>(3.Seconds());
+        store.Tell(RememberEntitiesCoordinatorStore.GetShards.Instance, TestActor);
+        replicator.Reply(new GetSuccess(get.Key, get.Request, GSet.Create("shard-1")));
+        await ExpectMsgAsync<RememberEntitiesCoordinatorStore.RememberedShards>(3.Seconds());
+
+        // a failure doesn't start another read
+        store.Tell(new GetFailure(get.Key, get.Request), replicator.Ref);
+        await replicator.ExpectNoMsgAsync(500.Milliseconds());
+
+        // and a result isn't kept for the next request
+        store.Tell(new GetSuccess(get.Key, get.Request, GSet.Create("shard-1")), replicator.Ref);
+        store.Tell(new NotFound(get.Key, get.Request), replicator.Ref);
+        store.Tell(RememberEntitiesCoordinatorStore.GetShards.Instance, TestActor);
+        await ExpectNoMsgAsync(500.Milliseconds());
     }
 
     [Fact(DisplayName = "Should_LoadRememberedShardsAgain_When_ReplicatorWasRecreated")]

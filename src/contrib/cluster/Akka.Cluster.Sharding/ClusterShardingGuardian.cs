@@ -178,7 +178,8 @@ namespace Akka.Cluster.Sharding
         public ITimerScheduler Timers { get; set; }
 
         /// <summary>
-        /// The DData replicator of one role, and what is needed to replace it when it stops.
+        /// The DData replicator of one role, and what is needed to replace it when it stops. The first shard type
+        /// started for the role supplies the settings, including the back-off.
         /// </summary>
         private sealed class RoleReplicator
         {
@@ -208,7 +209,8 @@ namespace Akka.Cluster.Sharding
             /// <summary>
             /// Records that the replicator stopped and returns how long to wait before replacing it. The first
             /// replacement is immediate. If replacements keep stopping, for instance because the durable store
-            /// can't be opened, the delay grows until one of them outlives the longest delay.
+            /// can't be opened, the delay grows to five times the minimum plus jitter. It starts over once a
+            /// replicator has run for longer than five times the minimum.
             /// </summary>
             public TimeSpan Stopped()
             {

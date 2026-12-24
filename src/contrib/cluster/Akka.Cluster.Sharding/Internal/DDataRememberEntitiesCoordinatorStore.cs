@@ -97,6 +97,10 @@ namespace Akka.Cluster.Sharding.Internal
                     }
                     return true;
 
+                case IGetResponse m when !_loadingAllShards && m.Key.Equals(_allShardsKey):
+                    // the read was sent twice because the replicator was recreated, and this is the other reply
+                    return true;
+
                 case GetSuccess g when g.Key.Equals(_allShardsKey):
                     OnGotAllShards(g.Get(_allShardsKey).Elements);
                     return true;
