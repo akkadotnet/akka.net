@@ -99,9 +99,10 @@ builder.Services.AddAkka("sensors", fun akka ->
 |> ignore
 ```
 
-`WithCustomSerializer<TSerializer>()` calls the generated `CreateSerializerDetails` factory. It
-is available in releases after 1.6.0-beta10. In C#,
-`WithCustomSerializer(ProtocolSerializer.CreateSerializerDetails)` does the same thing.
+Generated serializers implement `ISerializerDetailsFactory`, and `WithCustomSerializer<TSerializer>()`
+calls its `CreateSerializerDetails` factory. The overload is available in releases after
+1.6.0-beta10. In C#, `WithCustomSerializer(ProtocolSerializer.CreateSerializerDetails)` does the
+same thing.
 
 In 1.6.0-beta10 and earlier, wrap the generated method in `Func<_, _>`:
 

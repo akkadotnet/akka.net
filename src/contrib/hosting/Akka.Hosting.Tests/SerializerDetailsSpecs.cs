@@ -48,34 +48,6 @@ namespace Akka.Hosting.Tests
             }
         }
 
-        public sealed class WrongFactorySerializer : SerializerWithStringManifest
-        {
-            public WrongFactorySerializer(ExtendedActorSystem system) : base(system)
-            {
-            }
-
-            // Right name and parameter, wrong return type.
-            public static Serializer CreateSerializerDetails(ExtendedActorSystem system) =>
-                new WrongFactorySerializer(system);
-
-            public override int Identifier => 436;
-
-            public override byte[] ToBinary(object obj)
-            {
-                throw new NotImplementedException();
-            }
-
-            public override object FromBinary(byte[] bytes, string manifest)
-            {
-                throw new NotImplementedException();
-            }
-
-            public override string Manifest(object o)
-            {
-                throw new NotImplementedException();
-            }
-        }
-
         [Fact(DisplayName = "Should_RegisterGeneratedBindings_When_ComposedWithCustomSerializer")]
         public void Should_RegisterGeneratedBindings_When_ComposedWithCustomSerializer()
         {
@@ -117,29 +89,6 @@ namespace Akka.Hosting.Tests
             var bytes = serializer.ToBinary(message);
             var manifest = Akka.Serialization.Serialization.ManifestFor(serializer, message);
             system.Serialization.Deserialize(bytes, serializer.Identifier, manifest).Should().Be(message);
-        }
-
-        [Fact(DisplayName = "Should_Throw_When_TypeArgumentHasNoSerializerDetailsFactory")]
-        public void Should_Throw_When_TypeArgumentHasNoSerializerDetailsFactory()
-        {
-            var builder = new AkkaConfigurationBuilder(new ServiceCollection(), "test");
-
-            var act = () => builder.WithCustomSerializer<CustomSerializer>();
-
-            act.Should().Throw<InvalidOperationException>()
-                .WithMessage($"{typeof(CustomSerializer).FullName} has no public static method " +
-                             "'SerializerDetails CreateSerializerDetails(ExtendedActorSystem system)'*");
-        }
-
-        [Fact(DisplayName = "Should_Throw_When_SerializerDetailsFactoryHasWrongReturnType")]
-        public void Should_Throw_When_SerializerDetailsFactoryHasWrongReturnType()
-        {
-            var builder = new AkkaConfigurationBuilder(new ServiceCollection(), "test");
-
-            var act = () => builder.WithCustomSerializer<WrongFactorySerializer>();
-
-            act.Should().Throw<InvalidOperationException>()
-                .WithMessage($"{typeof(WrongFactorySerializer).FullName} has no public static method*");
         }
 
         [Fact]

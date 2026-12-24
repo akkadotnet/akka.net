@@ -6,7 +6,7 @@ using global::MessagePack;
 
 namespace MarkedUnionGolden.AssemblyB;
 
-public sealed partial class EnvelopeSerializer
+public sealed partial class EnvelopeSerializer : global::Akka.Serialization.ISerializerDetailsFactory
 {
     public EnvelopeSerializer(global::Akka.Actor.ExtendedActorSystem system) : base(system)
     {
