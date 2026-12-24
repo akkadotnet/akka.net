@@ -46,7 +46,7 @@ namespace Akka.Remote.Artery
     /// group 6's control stream: each association materializes TWO independent outbound streams --
     /// ordinary (user messages) and control (handshake, heartbeat, quarantine notice, AND -- new at
     /// group 7 -- reliably-delivered system messages + their Ack/Nack replies) -- each on its own
-    /// bounded queue and its own TCP connection (see <see cref="MaterializeOutboundStream"/>). The
+    /// bounded queue and its own TCP connection (see <see cref="RunOutbound"/>). The
     /// DeathWatch triple (Watch/Unwatch/DeathWatchNotification) + Terminate now ride the control
     /// stream through <see cref="SystemMessageDeliveryStage"/> (outbound) /
     /// <see cref="SystemMessageAckerStage"/> (inbound) for exactly-once, strictly-in-order delivery;
@@ -79,16 +79,11 @@ namespace Akka.Remote.Artery
     /// </para>
     ///
     /// <para>
-    /// <b>Reconnect (design.md group 9, "Association outbound-stream lifecycle: reconnect").</b>
-    /// An outbound stream's TCP connection is no longer a one-shot affair: when either stream
-    /// (ordinary or control) terminates for any reason -- other than this system's own
-    /// <see cref="Shutdown"/> -- <see cref="ScheduleOutboundRestart"/> resets that stream's
-    /// materialize-once gate and schedules re-materialization after <c>outbound-restart-backoff</c>
-    /// (unlimited retries, fixed backoff, no restart-count give-up). The CONTROL stream always
-    /// restarts (it pierces quarantine); the ORDINARY stream does not restart while the
-    /// association's CURRENT peer uid is quarantined (<see cref="Send"/> already gates ordinary
-    /// sends for that uid, so reconnecting would only waste a connection). See
-    /// <see cref="MaterializeOutboundStream"/>'s "Reconnect" remarks for the full mechanism.
+    /// <b>Outbound stream lifecycle (design.md group 9, following Pekko).</b> A send starts a stream
+    /// run when none is running. Inside a run the TCP connection is opened again after a loss, without
+    /// limit while the peer's uid is unknown and up to three times in a row once it is known (control
+    /// keeps going while a system message is owed). A run that stops drops what it queued and held;
+    /// the next send starts a new one. See <see cref="RunOutbound"/>.
     /// </para>
     /// </summary>
     internal sealed class ArteryRemoting : RemoteTransport, IControlMessageSubscriber
@@ -134,7 +129,7 @@ namespace Akka.Remote.Artery
         // Transport-wide shutdown guard + teardown, mirroring Pekko's ArteryTransport (its
         // `hasBeenShutdown` AtomicBoolean + the shared "transportKillSwitch"). _isShutdown is set
         // FIRST in Shutdown() so no NEW outbound stream is materialized once teardown begins (see the
-        // guard at the top of MaterializeOutboundStream). _killSwitch is woven into EVERY inbound and
+        // guard at the top of RunOutbound). _killSwitch is woven into EVERY inbound and
         // outbound stream graph, so a single Shutdown() on it tears them all down at once. Shutdown()
         // DOES call _materializer.Shutdown(), but only after waiting for its streams to stop on their
         // own (see WaitForStreamsToStopAsync) -- see Shutdown's own remarks for why that wait matters.
@@ -194,7 +189,7 @@ namespace Akka.Remote.Artery
         /// <para>
         /// Empty (never indexed) at <c>outbound-lanes = 1</c> -- the ordinary stream at the default
         /// lane count never reads this array; it uses <see cref="_encodeBufferPool"/> via the
-        /// UNCHANGED <see cref="MaterializeOutboundStream"/> path (gate B).
+        /// UNCHANGED <see cref="RunOutbound"/> path (gate B).
         /// </para>
         /// </summary>
         private ArrayPool<byte>[]? _laneEncodeBufferPools;
@@ -273,12 +268,12 @@ namespace Akka.Remote.Artery
         /// </summary>
         private Action<bool>? _onBoundPortKnown;
 
-        /// <summary>Fault-injection hook -- see <see cref="ArteryTransportSetup.OnOutboundControlStarted"/>.</summary>
-        private Action<Address, Action>? _onOutboundControlStarted;
+        /// <summary>Fault-injection hook -- see <see cref="ArteryTransportSetup.OnOutboundConnectionStarted"/>.</summary>
+        private Action<Address, ArteryStreamId, Action>? _onOutboundConnectionStarted;
 
         /// <summary>
         /// Applied to EVERY Artery socket: the accepting <c>Tcp.Bind</c> and both outbound
-        /// <c>Tcp.OutgoingConnection</c> call sites in <see cref="MaterializeOutboundStream"/>.
+        /// <c>Tcp.OutgoingConnection</c> call sites in <see cref="RunOutbound"/>.
         /// Explicitly-pinned large socket buffers prevent the kernel shrinking the receiver's
         /// window below loopback's MSS under memory pressure, which springs a sender-side
         /// silly-window-syndrome stall (rwnd_limited forever, observed as an intermittent
@@ -333,7 +328,7 @@ namespace Akka.Remote.Artery
             // OutboundControlQueueSize / OutboundLargeMessageQueueSize (task 10.2).
             _registry = new AssociationRegistry(
                 _settings.OutboundMessageQueueSize, _settings.OutboundControlQueueSize, _settings.OutboundLargeMessageQueueSize,
-                _settings.OutboundLanes, _settings.HandshakeTimeout);
+                _settings.OutboundLanes);
 
             // advanced.test-mode (Pekko ArteryTransport parity): the shared blackhole state the
             // failure-injection test stages consult. Deliberately NULL (not merely empty) when
@@ -411,7 +406,7 @@ namespace Akka.Remote.Artery
             // thread and returns on the TCP write thread, so under load the cross-thread rent/return
             // traffic thrashes Shared's per-core buckets (measured ~10% throughput loss). A dedicated
             // per-transport pool isolates that traffic. Created ONCE here in Start() (not per outbound
-            // connection -- MaterializeOutboundStream reads this field), so every outbound lane in this
+            // connection -- RunOutbound reads this field), so every outbound lane in this
             // transport shares the one instance. A test-injected ArteryTransportSetup.EncodeBufferPool
             // (e.g. the poison pool) still overrides this.
             var encodePoolOverride = arteryTransportSetup.Select(s => s.EncodeBufferPool).GetOrElse(null);
@@ -419,7 +414,7 @@ namespace Akka.Remote.Artery
             DropOutboundControlMessage = arteryTransportSetup.Select(s => s.DropOutboundControlMessage).GetOrElse(null);
             _onInboundLanesInitialized = arteryTransportSetup.Select(s => s.OnInboundLanesInitialized).GetOrElse(null);
             _onBoundPortKnown = arteryTransportSetup.Select(s => s.OnBoundPortKnown).GetOrElse(null);
-            _onOutboundControlStarted = arteryTransportSetup.Select(s => s.OnOutboundControlStarted).GetOrElse(null);
+            _onOutboundConnectionStarted = arteryTransportSetup.Select(s => s.OnOutboundConnectionStarted).GetOrElse(null);
 
             // Outbound lanes: one DEDICATED ArrayPool<byte>.Create() per lane (never Shared, never
             // reused across lanes) -- see _laneEncodeBufferPools' remarks. A test-injected
@@ -580,7 +575,7 @@ namespace Akka.Remote.Artery
         public override async Task Shutdown()
         {
             // Set the guard FIRST (mirrors Pekko's hasBeenShutdown.compareAndSet at the top of
-            // shutdown()): from here on MaterializeOutboundStream refuses to start new streams, so a
+            // shutdown()): from here on RunOutbound refuses to start new streams, so a
             // late system message racing termination can no longer trigger a materialization.
             _isShutdown = true;
             _certificateSourcePoll?.Cancel();
@@ -704,7 +699,7 @@ namespace Akka.Remote.Artery
             // actors in the heap). Materializer.Shutdown() force-stops those interpreters. This is
             // SAFE against the late-materialization IllegalStateException race that originally
             // motivated removing it, because _isShutdown was set FIRST (above) and
-            // MaterializeOutboundStream both guards on _materializer.IsShutdown and catches the
+            // RunOutbound both guards on _materializer.IsShutdown and catches the
             // residual race around Run().
             _materializer?.Shutdown();
             _log.Info("Artery TCP remoting shut down");
@@ -886,17 +881,21 @@ namespace Akka.Remote.Artery
                 }
             }
 
-            if (state.UniqueRemoteAddress is { } peer &&
-                state.IsQuarantined(peer.Uid) &&
-                message is not ActorSelectionMessage)
+            if (state.UniqueRemoteAddress is { } peer && state.IsQuarantined(peer.Uid))
             {
-                if (association.ShouldLogQuarantineDrop(peer.Uid))
-                    _log.Warning(
-                        "Dropping messages to quarantined association [{0}] (uid [{1}]); further drops for this " +
-                        "association/uid will not be logged individually.", remoteAddress, peer.Uid);
+                // A selection pierces the quarantine and may start a stream, and a uid quarantined
+                // before its handshake may have streams running: stop them again later.
+                ArmQuarantinedStop(remoteAddress, association, peer.Uid);
+                if (message is not ActorSelectionMessage)
+                {
+                    if (association.ShouldLogQuarantineDrop(peer.Uid))
+                        _log.Warning(
+                            "Dropping messages to quarantined association [{0}] (uid [{1}]); further drops for this " +
+                            "association/uid will not be logged individually.", remoteAddress, peer.Uid);
 
-                System.DeadLetters.Tell(message, sender);
-                return;
+                    System.DeadLetters.Tell(message, sender);
+                    return;
+                }
             }
 
             if (message is ISystemMessage systemMessage)
@@ -1016,10 +1015,9 @@ namespace Akka.Remote.Artery
                     // though ordinary sends to `address` are now gated off in Send().
                     EnqueueControl(address, new ArteryQuarantined(_localUniqueAddress, u));
 
-                    // Reliable state is reset by its stage owner (or stopped-stream cleanup)
-                    // observing the quarantined current UID, before replay. A queued clear could
-                    // be obstructed by retained frames or accidentally tagged with a replacement
-                    // incarnation if a new handshake completes here.
+                    // Reliable state is reset by the delivery stage when it sees the quarantined
+                    // current uid. The streams stop once the notice has had time to go out.
+                    ArmQuarantinedStop(address, association, u);
                 }
             }
             else
@@ -1035,20 +1033,47 @@ namespace Akka.Remote.Artery
             }
         }
 
+        /// <summary>
+        /// Stops the outbound streams of a uid that a quarantine left idle (design.md group 9 rule 8;
+        /// Pekko's stop-quarantined-after-idle). One timer per association at a time.
+        /// </summary>
+        private void ArmQuarantinedStop(Address remoteAddress, Association association, long uid)
+        {
+            if (!association.TryArmQuarantinedStop())
+                return;
+
+            System.Scheduler.Advanced.ScheduleOnce(_settings.StopQuarantinedAfterIdle, () =>
+            {
+                association.DisarmQuarantinedStop();
+                var state = association.CurrentState;
+                if (state.UniqueRemoteAddress is not { } peer || peer.Uid != uid || !state.IsQuarantined(uid))
+                    return;
+
+                if (association.StopAllRuns(new OutboundStreamStoppedException($"uid [{uid}] is quarantined")))
+                    _log.Debug("Stopped the outbound streams to quarantined [{0}] uid [{1}].", remoteAddress, uid);
+            });
+        }
+
+        /// <summary>
+        /// Records <paramref name="uid"/> as closed, as the cluster does for a member it removed
+        /// gracefully, and stops the outbound streams if they serve that member (design.md group 9
+        /// rule 9, #9297). Logs at INFO only when a running stream stopped.
+        /// </summary>
         internal void CloseAssociation(Address address, long uid, string reason)
         {
             if (_isShutdown)
                 return;
 
             var association = _registry.AssociationFor(address);
-            if (association.Close(uid, envelope =>
-                {
-                    if (envelope.Message is not IArteryControlMessage)
-                        System.EventStream.Publish(new Dropped(envelope.Message,
-                            $"Outbound Artery association to [{address}] with uid [{uid}] closed",
-                            System.DeadLetters));
-                }))
-                _log.Info("Association to [{0}] with uid [{1}] closed: {2}", address, uid, reason);
+            switch (association.Close(uid, new OutboundStreamStoppedException($"uid [{uid}] was closed: {reason}")))
+            {
+                case true:
+                    _log.Info("Association to [{0}] with uid [{1}] closed: {2}", address, uid, reason);
+                    break;
+                case false:
+                    _log.Debug("Association to [{0}] with uid [{1}] marked closed; no stream was running: {2}", address, uid, reason);
+                    break;
+            }
         }
 
         private void HandleIncomingConnection(Tcp.IncomingConnection connection, TaskCompletionSource? firstConnectionReached)
@@ -1735,25 +1760,20 @@ namespace Akka.Remote.Artery
                     System.DeadLetters));
             }
 
-            // Publish demand before checking the gate: a restart callback may release it and
-            // choose to stay idle concurrently. Either that callback or this producer sees the work.
+            // Enqueue before checking the gate: a stopping run resets the gate and then checks the
+            // queue, so either that run's stop handler or this producer sees the work.
             if (!association.IsOutboundMaterialized)
-                // isRestart is derived from the gate's OWN history (design.md group 9), not a
-                // literal here -- this on-demand path can race ScheduleOutboundRestart's scheduled
-                // callback for who actually wins EnsureOutboundMaterialized after a reset, and
-                // BOTH must agree on whether a fresh handshake is required (see
-                // Association.HasOutboundEverRestarted's remarks).
                 EnsureOutboundMaterialized(remoteAddress, association);
         }
 
         // Kept out of line so the closure capturing remoteAddress is only allocated when materialization is needed.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void EnsureLargeOutboundMaterialized(Address remoteAddress, Association association)
-            => association.EnsureLargeOutboundMaterialized(a => MaterializeLargeOutbound(remoteAddress, a, isRestart: a.HasLargeEverRestarted));
+            => association.EnsureLargeOutboundMaterialized(a => MaterializeLargeOutbound(remoteAddress, a));
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void EnsureOutboundMaterialized(Address remoteAddress, Association association)
-            => association.EnsureOutboundMaterialized(a => MaterializeOutbound(remoteAddress, a, isRestart: a.HasOutboundEverRestarted));
+            => association.EnsureOutboundMaterialized(a => MaterializeOutbound(remoteAddress, a));
 
         /// <summary>
         /// Enqueues <paramref name="message"/> onto <paramref name="remoteAddress"/>'s CONTROL
@@ -1790,7 +1810,7 @@ namespace Akka.Remote.Artery
                 HandleControlOverflow(remoteAddress, association, message);
 
             if (!association.IsControlOutboundMaterialized)
-                association.EnsureControlOutboundMaterialized(a => MaterializeControlOutbound(remoteAddress, a, isRestart: a.HasControlEverRestarted));
+                association.EnsureControlOutboundMaterialized(a => MaterializeControlOutbound(remoteAddress, a));
         }
 
         /// <summary>
@@ -1829,7 +1849,7 @@ namespace Akka.Remote.Artery
                 HandleControlOverflow(remoteAddress, association, message);
 
             if (!association.IsControlOutboundMaterialized)
-                association.EnsureControlOutboundMaterialized(a => MaterializeControlOutbound(remoteAddress, a, isRestart: a.HasControlEverRestarted));
+                association.EnsureControlOutboundMaterialized(a => MaterializeControlOutbound(remoteAddress, a));
         }
 
         /// <summary>
@@ -1877,7 +1897,7 @@ namespace Akka.Remote.Artery
                 HandleControlOverflow(remoteAddress, association, message);
 
             if (!association.IsControlOutboundMaterialized)
-                association.EnsureControlOutboundMaterialized(a => MaterializeControlOutbound(remoteAddress, a, isRestart: a.HasControlEverRestarted));
+                association.EnsureControlOutboundMaterialized(a => MaterializeControlOutbound(remoteAddress, a));
         }
 
         /// <summary>
@@ -1939,89 +1959,6 @@ namespace Akka.Remote.Artery
                 Quarantine(remoteAddress, peer!.Value.Uid);
         }
 
-        /// <summary>
-        /// <see cref="IOutboundContext.ReturnUndelivered"/>'s actual implementation for every
-        /// <see cref="AssociationRegistryOutboundContext"/> this transport constructs: re-offers
-        /// <paramref name="envelope"/> -- an element a gating <see cref="OutboundHandshakeStage"/>
-        /// had already dequeued and was holding when its materialization stopped -- to the SAME
-        /// association-owned channel <paramref name="streamId"/> (and, for the ordinary stream at
-        /// <c>outbound-lanes &gt; 1</c>, <paramref name="lane"/>) reads from. A
-        /// <see cref="SystemMessageEnvelope"/> is already retained by reliable delivery state;
-        /// obsolete best-effort control messages are not returned either, since handshake and
-        /// acknowledgment timers regenerate them without sustaining an idle restart loop. Publishes
-        /// a <see cref="Dropped"/> event, exactly like every other full-queue path in this class, when
-        /// the stream is shut down (or, late, the channel has no room) -- never a silent discard.
-        ///
-        /// <para>
-        /// The element goes back in front of everything in the stream's channel, via the stream's
-        /// carry-over slot (see <see cref="Association.TryCarryOver"/>). If a newer materialization
-        /// has already started, it goes to the channel's tail instead, late and possibly out of order.
-        /// </para>
-        /// </summary>
-        private void ReturnUndeliveredOutboundElement(
-            Address remoteAddress, Association association, ArteryStreamId streamId, IOutboundEnvelope envelope, int carryGeneration, int lane = 0)
-        {
-            // On the CONTROL stream, SystemMessageDeliveryStage sits UPSTREAM of
-            // OutboundHandshakeStage (see MaterializeControlOutbound), so a held element can
-            // already be a SystemMessageEnvelope that stage wrapped and assigned a sequence
-            // number to. That traffic has its own delivery guarantee independent of this
-            // channel -- SystemMessageDeliveryStage's association-owned resend buffer keeps
-            // retransmitting it until the peer's SystemMessageAckerStage acks that sequence
-            // number -- so re-offering it here would only hand the same envelope back to a
-            // fresh SystemMessageDeliveryStage instance on the next materialization, producing
-            // a duplicate for the acker to discard rather than anything useful. This is exactly
-            // what this method's own doc comment on IOutboundContext.ReturnUndelivered already
-            // says is covered elsewhere; skip it here so the code agrees with that rationale.
-            if (envelope.Message is SystemMessageEnvelope ||
-                streamId == ArteryStreamId.Control &&
-                (Association.IsBestEffortControlMessage(envelope.Message) || !association.ShouldSendControl(envelope)))
-                return;
-
-            // The held envelope is older than everything still in its stream's channel, so it goes back
-            // in front of them, as carried-over envelopes do, not behind them.
-            var slot = streamId switch
-            {
-                ArteryStreamId.Control => association.ControlCarrySlot,
-                ArteryStreamId.Large => association.LargeCarrySlot,
-                _ => lane
-            };
-            var requeued = association.TryCarryOver(slot, new Queue<IOutboundEnvelope>(new[] { envelope }), carryGeneration);
-
-            if (requeued)
-            {
-                // A stalled upstream PostStop can return its held message after the backoff
-                // already released an empty gate. Returning accepted work is a producer too:
-                // wake that idle consumer, respecting shutdown and quarantine just like retry.
-                if (!IsTransportTerminating())
-                {
-                    switch (streamId)
-                    {
-                        case ArteryStreamId.Control when association.ShouldRestartControl():
-                            association.EnsureControlOutboundMaterialized(a => MaterializeControlOutbound(remoteAddress, a, a.HasControlEverRestarted));
-                            break;
-                        case ArteryStreamId.Large when association.ShouldRestartLargeOutbound():
-                            association.EnsureLargeOutboundMaterialized(a => MaterializeLargeOutbound(remoteAddress, a, a.HasLargeEverRestarted));
-                            break;
-                        case ArteryStreamId.Ordinary when association.ShouldRestartOutbound():
-                            association.EnsureOutboundMaterialized(a => MaterializeOutbound(remoteAddress, a, a.HasOutboundEverRestarted));
-                            break;
-                    }
-                }
-                return;
-            }
-
-            _log.Debug(
-                "Outbound Artery {0} stream to [{1}] is shut down, so the undelivered {2} held by a stopped " +
-                "handshake-stage materialization cannot be returned; dropping it.",
-                streamId, remoteAddress, envelope.Message.GetType());
-
-            System.EventStream.Publish(new Dropped(
-                envelope.Message,
-                $"Outbound Artery {streamId} stream to [{remoteAddress}] was shut down before an element held by a stopped handshake stage could be returned",
-                ActorRefs.NoSender,
-                System.DeadLetters));
-        }
-
         private void PublishOutboundDrained(Address remoteAddress, IOutboundEnvelope envelope) =>
             System.EventStream.Publish(new Dropped(
                 envelope.Message,
@@ -2030,992 +1967,486 @@ namespace Akka.Remote.Artery
                 System.DeadLetters));
 
         /// <summary>
-        /// Hands the envelopes a stopped <see cref="ArteryBatchEncodeStage"/> still held to the next
-        /// materialization of ordinary lane <paramref name="lane"/> (see <see cref="OrdinaryLaneSource"/>),
-        /// or, once the transport has drained its queues for shutdown, reports each one as dropped
-        /// exactly like that drain does.
+        /// Reports an envelope that a stopped run queued or held and will never write (design.md group 9
+        /// rule 3). Housekeeping control messages are made again when needed, so they go quietly.
         /// </summary>
-        private void CarryOverHeldEnvelopes(
-            Address remoteAddress, Association association, int lane, int carryGeneration, Queue<IOutboundEnvelope> held)
+        /// <returns>Whether <paramref name="envelope"/> carried a system message.</returns>
+        private bool DropOutbound(IOutboundEnvelope envelope, string reason)
         {
-            if (association.TryCarryOver(lane, held, carryGeneration))
+            var message = envelope.Message is SystemMessageEnvelope numbered ? numbered.Message : envelope.Message;
+            if (message is IArteryControlMessage)
+                return false;
+
+            System.EventStream.Publish(new Dropped(message, reason, ActorRefs.NoSender, System.DeadLetters));
+            return message is ISystemMessage;
+        }
+
+        /// <summary>
+        /// Quarantines the current peer after a system message to it was lost, as Pekko does: the two
+        /// systems no longer agree on what was watched or delivered. Not when the uid is unknown,
+        /// closed or already quarantined, and not while the transport shuts down.
+        /// </summary>
+        private void QuarantineForLostSystemMessage(Address remoteAddress, Association association)
+        {
+            if (IsTransportTerminating() ||
+                association.CurrentState is not { UniqueRemoteAddress: { } peer } state ||
+                state.IsQuarantined(peer.Uid) || state.IsClosed(peer.Uid))
                 return;
 
-            foreach (var envelope in held)
-                PublishOutboundDrained(remoteAddress, envelope);
+            _log.Warning(
+                "A system message to [{0}] was dropped when its stream stopped. Quarantining uid [{1}].",
+                remoteAddress, peer.Uid);
+            Quarantine(remoteAddress, peer.Uid);
         }
 
-        /// <summary>
-        /// The source of ordinary lane <paramref name="lane"/>: the lane's channel, preceded by any
-        /// envelopes the previous materialization's encode stage carried over, so they are sent first.
-        /// Carried-over envelopes are taken one per pull, so any not yet taken when this
-        /// materialization stops stay carried over.
-        /// </summary>
-        private static Source<IOutboundEnvelope, NotUsed> OrdinaryLaneSource(Association association, int lane) =>
-            CarryOverSource(association, lane, association.LaneReader(lane));
+        private void MaterializeOutbound(Address remoteAddress, Association association) =>
+            RunOutbound(remoteAddress, association, ArteryStreamId.Ordinary);
 
-        internal static Source<IOutboundEnvelope, NotUsed> CarryOverSource(
-            Association association, int lane, System.Threading.Channels.ChannelReader<IOutboundEnvelope> reader)
+        private void MaterializeControlOutbound(Address remoteAddress, Association association) =>
+            RunOutbound(remoteAddress, association, ArteryStreamId.Control);
+
+        private void MaterializeLargeOutbound(Address remoteAddress, Association association) =>
+            RunOutbound(remoteAddress, association, ArteryStreamId.Large);
+
+        /// <summary>Starts a run of <paramref name="streamId"/> unless one is running.</summary>
+        private void StartOutbound(Address remoteAddress, Association association, ArteryStreamId streamId)
         {
-            var channel = ChannelSource.FromReader(reader);
-            if (!association.HasCarryOver(lane))
-                return channel;
-
-            return Source.Unfold(lane, l => association.TakeCarryOver(l) is { } envelope
-                    ? Option<(int, IOutboundEnvelope)>.Create((l, envelope))
-                    : Option<(int, IOutboundEnvelope)>.None)
-                .Concat(channel);
-        }
-
-        /// <summary>
-        /// Materializes this association's ORDINARY outbound stream. GATE B: at
-        /// <c>association.OutboundLanes &lt;= 1</c> (the shipping default) this is EXACTLY today's
-        /// call -- <see cref="MaterializeOutboundStream"/>, unchanged, no merge/fan-in machinery
-        /// ever materialized. Only at <c>OutboundLanes &gt; 1</c> does this branch into the
-        /// N-lanes-&gt;-one-socket assembly (<see cref="MaterializeOrdinaryOutboundWithLanes"/>).
-        /// Branches on <c>association.OutboundLanes</c> (the actual channel array's own lane
-        /// count), not a separately-read settings snapshot, so this can never drift from the shape
-        /// <see cref="Association"/> was actually constructed with.
-        /// </summary>
-        private void MaterializeOutbound(Address remoteAddress, Association association, bool isRestart = false)
-        {
-            if (association.OutboundLanes <= 1)
+            switch (streamId)
             {
-                MaterializeOutboundStream(remoteAddress, association, ArteryStreamId.Ordinary, isRestart);
-                return;
+                case ArteryStreamId.Control:
+                    association.EnsureControlOutboundMaterialized(a => MaterializeControlOutbound(remoteAddress, a));
+                    break;
+                case ArteryStreamId.Large:
+                    association.EnsureLargeOutboundMaterialized(a => MaterializeLargeOutbound(remoteAddress, a));
+                    break;
+                default:
+                    association.EnsureOutboundMaterialized(a => MaterializeOutbound(remoteAddress, a));
+                    break;
             }
-
-            MaterializeOrdinaryOutboundWithLanes(remoteAddress, association, isRestart);
         }
 
-        private void MaterializeControlOutbound(Address remoteAddress, Association association, bool isRestart = false) =>
-            MaterializeOutboundStream(remoteAddress, association, ArteryStreamId.Control, isRestart);
-
-        private void MaterializeLargeOutbound(Address remoteAddress, Association association, bool isRestart = false) =>
-            MaterializeOutboundStream(remoteAddress, association, ArteryStreamId.Large, isRestart);
-
         /// <summary>
-        /// Materializes this association's ORDINARY outbound stream when <c>outbound-lanes &gt; 1</c>:
-        /// N independent lane chains --
-        /// <c>ChannelSource.FromReader(laneReader) -&gt; OutboundHandshakeStage -&gt; ArteryBatchEncodeStage</c>,
-        /// each with its OWN <see cref="OutboundHandshakeStage"/> instance (Pekko does this too --
-        /// <c>ArteryTransport.scala:791-812</c>) and its OWN dedicated encode buffer pool
-        /// (<see cref="_laneEncodeBufferPools"/>) -- merged via <see cref="MergeHub"/> into the
-        /// SAME preamble/kill-switch/<c>Tcp.OutgoingConnection</c> tail
-        /// <see cref="MaterializeOutboundStream"/> uses for the single-lane case: ONE socket per
-        /// association, regardless of lane count. Frame atomicity is inherent -- <see cref="MergeHub"/>
-        /// merges whole elements, and each <see cref="ArteryBatchEncodeStage"/> element is one or more
-        /// complete framed messages, so interleaving happens only at frame boundaries.
+        /// Runs one outbound stream of <paramref name="association"/> until it stops (design.md group 9).
+        /// Called inside the stream's materialize-once gate, by the send that found the stream not
+        /// running.
         ///
         /// <para>
-        /// <b>One restartable unit (Pekko's <c>streamKillSwitch</c> semantics,
-        /// <c>Association.scala</c>'s <c>runOutboundOrdinaryMessagesStream</c>).</b> A single
-        /// <see cref="SharedKillSwitch"/> (<paramref name="association"/>'s published
-        /// <see cref="Association.SetOutboundKillSwitch"/> value for this materialization) is woven
-        /// into EVERY lane chain AND the merge/socket tail. Whichever piece settles FIRST -- a lane
-        /// chain failing, the merge/socket tail failing, or either completing gracefully -- trips
-        /// this switch, which tears every OTHER piece down too; only once every piece's own
-        /// termination task has then settled does the single overall termination watch fire
-        /// <see cref="ScheduleOutboundRestart"/> for <see cref="ArteryStreamId.Ordinary"/> -- i.e.
-        /// the whole N-lanes-plus-socket assembly restarts together, as Pekko does, never a lone
-        /// lane silently going quiet while its siblings and the socket linger.
+        /// The chain is the stream's queue -> [test stage, not control] -> [heartbeat, control] ->
+        /// [system-message delivery, control] -> handshake -> [test stage, control] -> [last control
+        /// check] -> encode -> the run's TCP connection, which <see cref="ConnectionWithRestart"/> opens
+        /// again after a loss within the retry budget. At <c>outbound-lanes &gt; 1</c> the ordinary
+        /// stream runs one such chain per lane into one connection.
         /// </para>
         ///
         /// <para>
-        /// Lane channels themselves survive this restart exactly the way the single ordinary
-        /// channel does today -- they are <paramref name="association"/>-owned and outlive any one
-        /// materialization (design.md group 9); only the stream graphs reading from them are torn
-        /// down and rebuilt.
+        /// The run stops when its handshake times out, its connection budget runs out, its queue is
+        /// completed by <see cref="Shutdown"/>, or something stops it on purpose (quarantine, cluster
+        /// removal, a new incarnation, the control stream stopping). Once every stage has stopped,
+        /// <see cref="OnRunStopped"/> drops what is left and lets the next send start a new run.
         /// </para>
         /// </summary>
-        private void MaterializeOrdinaryOutboundWithLanes(Address remoteAddress, Association association, bool isRestart)
+        private void RunOutbound(Address remoteAddress, Association association, ArteryStreamId streamId)
         {
-            // Same shutdown/materializer-liveness guard as MaterializeOutboundStream -- see its
-            // remarks for the full rationale (late system message racing teardown; materializer
-            // reclaimed independently of _isShutdown; the materializer's StreamSupervisor is now a
-            // /system actor, see CreateSystemMaterializer, so it does NOT start terminating at
-            // /user teardown the way it used to -- IsTransportTerminating() covers the states that
-            // remain: _isShutdown, materializer shutdown, the supervisor's own cell, Aborting,
-            // WhenTerminated). Deliberately IsTransportTerminating(), not
-            // IsActorSystemTerminating() -- see its remarks: this method is called for reconnects
-            // and fresh associations formed DURING a graceful cluster leave, which runs for tens of
-            // seconds with CoordinatedShutdown.ShutdownReason already set and this transport fully
-            // alive.
+            // A late send during teardown (e.g. RemoteWatcher's last Unwatch) must not start a stream.
+            // IsTransportTerminating, not IsActorSystemTerminating: a graceful cluster leave runs for a
+            // long time with CoordinatedShutdown under way and still needs new streams. The gate is
+            // released so the association is not left latched with nothing running.
             if (IsTransportTerminating())
             {
-                // This callback runs INSIDE MaterializeOnceGate.EnsureStarted, which already
-                // flipped the gate to "started" before invoking it and only resets on throw --
-                // returning quietly here would otherwise latch the gate with NO stream
-                // materialized and NO restart scheduled, the exact permanent wedge the catch
-                // blocks below take care to avoid. Release it here too, same anti-wedge rationale.
-                association.ResetOutboundGate();
-                _log.Debug("Artery {0} outbound lanes stream to [{1}] not materialized: transport is terminating.", ArteryStreamId.Ordinary, remoteAddress);
+                ResetGateFor(association, streamId);
+                _log.Debug("Artery {0} outbound stream to [{1}] not started: transport is terminating.", streamId, remoteAddress);
                 return;
             }
 
-            var lanes = association.OutboundLanes;
+            var run = new OutboundRun(streamId, KillSwitches.Shared($"artery-outbound-{streamId}-{remoteAddress}"),
+                _settings.OutboundRestartBackoff, _settings.GiveUpSystemMessageAfter);
+            association.SetRun(run);
 
-            var outboundContext = new AssociationRegistryOutboundContext(
-                _registry,
-                _localUniqueAddress,
-                remoteAddress,
-                sendControl: message => EnqueueControl(remoteAddress, message),
-                subscribeControl: SubscribeControl,
-                unsubscribeControl: UnsubscribeControl,
-                quarantine: (address, uid) => Quarantine(address, uid));
-
-            var host = remoteAddress.Host
-                ?? throw new RemoteTransportException($"Cannot open an Artery {ArteryStreamId.Ordinary} outbound connection to [{remoteAddress}]: missing host.");
-            var port = remoteAddress.Port
-                ?? throw new RemoteTransportException($"Cannot open an Artery {ArteryStreamId.Ordinary} outbound connection to [{remoteAddress}]: missing port.");
-            var remoteEndpoint = IPAddress.TryParse(host, out var parsedHost)
-                ? (EndPoint)new IPEndPoint(parsedHost, port)
-                : new DnsEndPoint(host, port);
-
-            // ONE switch, shared across every lane chain AND the merge/socket tail below -- see
-            // this method's "one restartable unit" remarks. Named per-association for diagnosability.
-            var laneKillSwitch = KillSwitches.Shared($"arteryOutboundLanesKillSwitch-{remoteAddress}");
-
-            // null! satisfies definite-assignment (same pattern/rationale as MaterializeOutboundStream's
-            // own terminationWatch): the catch clauses below always return, so these are only read
-            // past the try block when it assigned them.
-            Sink<ReadOnlySequence<byte>, NotUsed> mergeSink = null!;
-            Task mergeTailTermination = null!;
-            var laneTerminations = new Task[lanes];
-
+            // Every stage that reports what it held when it stops, plus the write side of the run.
+            var stopped = new List<Task>();
+            Task written;
             try
             {
-                var mergeHubSource = MergeHub.Source<ReadOnlySequence<byte>>();
+                var host = remoteAddress.Host
+                    ?? throw new RemoteTransportException($"Cannot open an Artery {streamId} outbound connection to [{remoteAddress}]: missing host.");
+                var port = remoteAddress.Port
+                    ?? throw new RemoteTransportException($"Cannot open an Artery {streamId} outbound connection to [{remoteAddress}]: missing port.");
 
-                // INNER CONNECTION RESTART (Pekko's connectionFlowWithRestart,
-                // ArteryTcpTransport.scala): the TCP connection ALONE is wrapped in
-                // RestartFlow.OnFailuresWithBackoff so a transient connect/write fault (connection
-                // refused at a fresh materialization, a port-rebind race, a reset mid-burst) retries
-                // the SOCKET -- with backoff, up to 3 times (Pekko's message-stream maxRestarts) --
-                // WITHOUT tearing down the lane chains, the MergeHub, or the handshake stages. This
-                // is the message-loss fix: before this wrapper, a single connect fault tripped the
-                // shared kill switch and discarded every element already dequeued from the
-                // (restart-safe) lane channels into the stream stages. Only after the inner retries
-                // are exhausted does the failure propagate and settle the assembly, handing control
-                // to the OUTER tier (ScheduleOutboundRestart) exactly as before.
-                //
-                // The [streamId] preamble is prepended INSIDE the restart factory -- load-bearing:
-                // every reconnect materializes a fresh flow from this factory, so every new socket
-                // re-sends the connection header first (Pekko does the same, prepending the header
-                // inside its lazyFlow: ArteryTcpTransport.scala's connectionFlowWithRestart).
-                //
-                // OnFailures (NOT plain WithBackoff): our outbound connections are one-way --
-                // the read side EOFs immediately and harmlessly -- and a
-                // GRACEFUL completion (this system's own Shutdown()/CompleteOutbound draining
-                // through) must complete the tail, not re-dial the peer.
-                var restartSettings = RestartSettings.Create(
-                        minBackoff: _settings.OutboundRestartBackoff,
-                        maxBackoff: TimeSpan.FromTicks(_settings.OutboundRestartBackoff.Ticks * 5),
-                        randomFactor: 0.1)
-                    .WithMaxRestarts(OrdinaryConnectionMaxInnerRestarts, _settings.OutboundRestartBackoff);
+                // The (host, port) OutgoingConnection overload takes no socket options, so build the
+                // EndPoint here to reach the overload that does.
+                var remoteEndpoint = IPAddress.TryParse(host, out var parsedHost)
+                    ? (EndPoint)new IPEndPoint(parsedHost, port)
+                    : new DnsEndPoint(host, port);
 
-                // halfClose: false - see WaitForStreamsToStopAsync.
-                var connectionWithRestart = RestartFlow.OnFailuresWithBackoff(
-                    () => Flow.Create<ReadOnlySequence<byte>>()
-                        .Prepend(Source.Single(BuildPreamble(ArteryStreamId.Ordinary)))
-                        .ViaMaterialized(CreateOutgoingConnection(remoteEndpoint), Keep.Right)
-                        .MapMaterializedValue(connectionTask =>
-                        {
-                            // Runs at EVERY (re-)materialization of the socket flow -- including
-                            // the inner RestartFlow retries -- so a successful establish anywhere
-                            // in the retry tiers ends the reconnect-log outage cadence for this
-                            // assembly, same recovery signal as the single-stream path. See
-                            // ReportOutboundConnectionEstablished.
-                            connectionTask.ContinueWith(ct =>
-                            {
-                                if (ct.IsCompletedSuccessfully)
-                                    ReportOutboundConnectionEstablished(association, ArteryStreamId.Ordinary, remoteAddress);
-                            }, TaskContinuationOptions.ExecuteSynchronously);
-                            return NotUsed.Instance;
-                        }),
-                    restartSettings);
-
-                // MergeHub -> transport-wide kill switch (Shutdown() tears every association's
-                // streams down) -> this assembly's OWN shared kill switch -> watch termination
-                // (write-side completion signal, exactly like MaterializeOutboundStream's
-                // "TERMINATION SIGNAL" remarks) -> frame batching (below) -> restart-wrapped
-                // OutgoingConnection (above).
-                //
-                // FRAME BATCHING: crossing into the restart-wrapped connection flow costs
-                // per-ELEMENT, so under load the merge tail collapses whatever already-encoded
-                // frames are immediately available into ONE multi-segment sequence of up to
-                // LaneWriteBatchMaxBytes before crossing (AppendFrameToBatch chains the segments
-                // zero-copy; see its remarks for the ownership-transfer invariant). Wire bytes are
-                // IDENTICAL either way -- the inbound side parses frames off the byte stream and
-                // never sees element boundaries. If bytes are still held (an aggregate or a pending
-                // frame) when the stream stops, the stage reports them: onDropped logs the count and
-                // publishes a Dropped event, because this late in the pipeline -- after encode and
-                // the lane merge -- there is no IOutboundEnvelope left to hand back through
-                // ReturnUndelivered.
-                ((mergeSink, mergeTailTermination), _) = mergeHubSource
-                    .Via(_killSwitch.Flow<ReadOnlySequence<byte>>())
-                    .Via(laneKillSwitch.Flow<ReadOnlySequence<byte>>())
-                    .WatchTermination(Keep.Both)
-                    .Via(Flow.FromGraph(new LaneWriteBatchStage(LaneWriteBatchMaxBytes,
-                        onDropped: bytes =>
-                        {
-                            _log.Debug(
-                                "Outbound Artery ordinary-lanes write batch to [{0}] held {1} bytes of " +
-                                "already-encoded frame data when its stream stopped; dropping it.",
-                                remoteAddress, bytes);
-
-                            System.EventStream.Publish(new Dropped(
-                                $"{bytes} bytes of already-encoded Artery frame data",
-                                $"Outbound Artery ordinary-lanes write batch to [{remoteAddress}] held {bytes} " +
-                                "bytes of already-encoded frame data across one or more lanes when its stream stopped",
-                                ActorRefs.NoSender,
-                                System.DeadLetters));
-                        })))
-                    .Via(connectionWithRestart)
-                    .ToMaterialized(Sink.Ignore<ReadOnlySequence<byte>>(), Keep.Both)
-                    .Run(_materializer!);
-
-                association.SetOutboundKillSwitch(laneKillSwitch);
-
-                for (var i = 0; i < lanes; i++)
+                var connection = ConnectionWithRestart(remoteAddress, association, run, remoteEndpoint);
+                if (streamId == ArteryStreamId.Ordinary && association.OutboundLanes > 1)
                 {
-                    // Captured (not the loop's own `i`) so each lane's ReturnUndelivered closure
-                    // returns to THAT lane's own channel, not whatever lane the loop variable has
-                    // reached by the time a materialization actually stops.
-                    var lane = i;
-                    var carryGeneration = association.BeginCarryGeneration(lane);
-
-                    // A lane-specific context (not the shared outboundContext used for
-                    // OutboundTestStage above/below) purely so ReturnUndelivered targets this
-                    // lane's own channel (association.LaneReader(lane)) -- every other member reads
-                    // through the same registry/remoteAddress either way.
-                    var laneHandshakeContext = new AssociationRegistryOutboundContext(
-                        _registry,
-                        _localUniqueAddress,
-                        remoteAddress,
-                        sendControl: message => EnqueueControl(remoteAddress, message),
-                        subscribeControl: SubscribeControl,
-                        unsubscribeControl: UnsubscribeControl,
-                        quarantine: (address, uid) => Quarantine(address, uid),
-                        returnUndelivered: envelope =>
-                            ReturnUndeliveredOutboundElement(remoteAddress, association, ArteryStreamId.Ordinary, envelope, carryGeneration, lane));
-
-                    var handshakeStage = new OutboundHandshakeStage(
-                        laneHandshakeContext, _settings.HandshakeRetryInterval, _settings.HandshakeTimeout,
-                        _settings.InjectHandshakeInterval, isControlStream: false, forceReqOnStart: isRestart,
-                        timeProvider: System.Scheduler);
-
-                    var encodeStage = new ArteryBatchEncodeStage(
-                        () => System.Serialization, _localUniqueAddress.Uid, OrdinaryEncodeBatchMaxFrames,
-                        LaneWriteBatchMaxBytes, _laneEncodeBufferPools![i],
-                        held => CarryOverHeldEnvelopes(remoteAddress, association, lane, carryGeneration, held), DefaultAddress,
-                        _settings.MaximumFrameSize);
-
-                    // RecoverWithRetries sits AFTER WatchTermination -- the ordering is load-bearing:
-                    // the termination task (upstream of the recovery) must still observe the lane's
-                    // FAILURE, so the trip-all continuation below Aborts the shared kill switch and
-                    // the assembly restarts; while MergeHub (downstream of the recovery) sees only a
-                    // graceful completion and never logs "Upstream producer failed" for a fault the
-                    // assembly is already handling. Pekko does exactly this ("recover to avoid error
-                    // logging by MergeHub", Association.scala's lane construction).
-                    var laneSource = OrdinaryLaneSource(association, lane)
-                        .Via(laneKillSwitch.Flow<IOutboundEnvelope>());
-
-                    // advanced.test-mode failure injection: per-lane OutboundTestStage UPSTREAM of
-                    // the lane's own handshake stage -- Pekko Association.scala's lanes>1
-                    // construction places it identically (kill-switch flow -> outboundTestFlow ->
-                    // outboundLane). Same materialization gating as everywhere else: test-mode off
-                    // composes the identical lane chain.
-                    if (_testState is { } laneTestState)
-                        laneSource = laneSource.Via(Flow.FromGraph(new OutboundTestStage(outboundContext, laneTestState)));
-
-                    var (laneTermination, _) = laneSource
-                        .Via(Flow.FromGraph(handshakeStage))
-                        .Via(Flow.FromGraph(encodeStage))
-                        .WatchTermination(Keep.Right)
-                        .Via(Flow.Create<ReadOnlySequence<byte>>()
-                            .RecoverWithRetries(_ => Source.Empty<ReadOnlySequence<byte>>(), attempts: -1))
-                        .ToMaterialized(mergeSink, Keep.Both)
-                        .Run(_materializer!);
-
-                    laneTerminations[i] = laneTermination;
-                }
-            }
-            catch (Akka.Pattern.IllegalStateException) when (IsTransportTerminating())
-            {
-                // Same shutdown race MaterializeOutboundStream's matching catch documents -- lost
-                // the race with teardown (materializer reclaimed between the guard above and Run()).
-                // Trip the assembly's own kill switch FIRST so any piece a PARTIAL materialization
-                // did manage to run (the merge tail and/or earlier lanes) is torn down
-                // deterministically -- the no-double-consumer property must hold structurally, never
-                // rest on "materialization exception implies the system is terminating".
-                // Then release the materialize-once gate: this catch-and-return path otherwise
-                // leaves the gate latched "started" with NO stream materialized and NO restart
-                // scheduled -- a permanent wedge if the association outlives this race (producers
-                // keep enqueueing, nothing ever drains). Harmless when the system really is dying;
-                // curative when it is not.
-                laneKillSwitch.Shutdown();
-                association.ResetOutboundGate();
-                _log.Debug("Artery {0} outbound lanes stream to [{1}] not materialized: materializer is shutting down.", ArteryStreamId.Ordinary, remoteAddress);
-                return;
-            }
-            catch (InvalidOperationException) when (IsActorSystemTerminating())
-            {
-                // Same second shutdown race MaterializeOutboundStream's matching catch documents --
-                // see its remarks for the full explanation of what this guards now that the
-                // materializer's StreamSupervisor is a /system actor (CreateSystemMaterializer).
-                // Narrowed by actual termination state (see IsActorSystemTerminating): a spurious
-                // InvalidOperationException from a LIVE system propagates instead -- up through
-                // MaterializeOnceGate.EnsureStarted, which resets the gate and rethrows, so the
-                // failure is observable AND the next send can retry. Kill switch tripped before the
-                // gate release -- same structural no-double-consumer teardown as the catch above --
-                // and the gate released for the same anti-wedge rationale.
-                laneKillSwitch.Shutdown();
-                association.ResetOutboundGate();
-                _log.Debug("Artery {0} outbound lanes stream to [{1}] not materialized: actor system is terminating.", ArteryStreamId.Ordinary, remoteAddress);
-                return;
-            }
-
-            // Whichever piece (any lane, or the merge/socket tail) settles FIRST trips the shared
-            // switch, tearing every OTHER piece down too -- see this method's "one restartable unit"
-            // remarks. Idempotent (SharedKillSwitch.Shutdown()/Abort() are both first-caller-wins).
-            var allPieces = new Task[lanes + 1];
-            Array.Copy(laneTerminations, allPieces, lanes);
-            allPieces[lanes] = mergeTailTermination;
-
-            foreach (var piece in allPieces)
-            {
-                piece.ContinueWith(t =>
-                {
-                    if (t.IsFaulted)
-                        laneKillSwitch.Abort(t.Exception!.GetBaseException());
-                    else
-                        laneKillSwitch.Shutdown();
-                }, TaskContinuationOptions.ExecuteSynchronously);
-            }
-
-            // The SINGLE overall termination signal for this assembly: fires ScheduleOutboundRestart
-            // exactly once, only after EVERY lane and the merge/socket tail have all themselves
-            // settled (a direct consequence of the trip-on-first-settle wiring above cascading the
-            // shutdown/abort through every OTHER piece's kill-switch-woven flow). It doubles as
-            // this assembly's "finished writing" signal for the shutdown flush -- see Shutdown's
-            // flush remarks and Association.SetOutboundStreamCompletion.
-            var assemblySettled = Task.WhenAll(allPieces);
-            association.SetOutboundStreamCompletion(ArteryStreamId.Ordinary, assemblySettled);
-
-            assemblySettled.ContinueWith(t =>
-            {
-                if (t.IsFaulted)
-                {
-                    // Same per-outage log cadence as MaterializeOutboundStream's fault continuation
-                    // -- see the remarks there. Each OUTER assembly restart counts as one attempt
-                    // (the inner RestartFlow's own socket retries are not individually counted).
-                    var attempt = association.RegisterOutboundRestartFault(ArteryStreamId.Ordinary);
-                    if (attempt == 1)
-                        _log.Warning(
-                            t.Exception?.GetBaseException(),
-                            "Artery {0} outbound lanes stream to [{1}] failed; this association's ordinary outbound " +
-                            "assembly ({2} lanes) has ended -- pending traffic retries after outbound-restart-backoff; " +
-                            "an idle stream waits for the next send. Further attempts are logged at DEBUG, with a WARNING " +
-                            "every {3} attempts while the outage persists.",
-                            ArteryStreamId.Ordinary, remoteAddress, lanes, ReconnectWarningAttemptInterval);
-                    else if (ShouldWarnReconnectAttempt(attempt))
-                        _log.Warning(
-                            t.Exception?.GetBaseException(),
-                            "Still unable to reconnect Artery {0} outbound lanes stream to [{1}] ({2} lanes): attempt " +
-                            "{3} over {4}; reconnect attempts continue while traffic remains pending.",
-                            ArteryStreamId.Ordinary, remoteAddress, lanes, attempt,
-                            association.OutboundOutageDuration(ArteryStreamId.Ordinary));
-                    else
-                        _log.Debug(
-                            t.Exception?.GetBaseException(),
-                            "Artery {0} outbound lanes stream to [{1}] failed ({2} lanes, reconnect attempt {3}); " +
-                            "pending traffic retries after outbound-restart-backoff; idle streams wait for demand.",
-                            ArteryStreamId.Ordinary, remoteAddress, lanes, attempt);
+                    written = RunOrdinaryLanes(remoteAddress, association, run, connection, stopped);
                 }
                 else
-                    _log.Debug(
-                        "Artery {0} outbound lanes stream to [{1}] completed ({2} lanes); reconnect will be " +
-                        "attempted per outbound-restart-backoff unless shut down or quarantined.",
-                        ArteryStreamId.Ordinary, remoteAddress, lanes);
+                {
+                    var reader = streamId switch
+                    {
+                        ArteryStreamId.Control => association.ControlReader,
+                        ArteryStreamId.Large => association.LargeReader,
+                        _ => association.OutboundReader
+                    };
+                    var pool = streamId == ArteryStreamId.Large ? _largeEncodeBufferPool! : _encodeBufferPool!;
 
-                ScheduleOutboundRestart(remoteAddress, association, ArteryStreamId.Ordinary);
-            }, TaskContinuationOptions.ExecuteSynchronously);
+                    // The transport-wide kill switch lets Shutdown() tear every stream down at once.
+                    // WatchTermination sits on the write side: the read side of an outbound connection
+                    // ends as soon as it opens, because the peer never writes back on it.
+                    written = Frames(remoteAddress, association, run, reader, pool, stopped)
+                        .Via(_killSwitch.Flow<ReadOnlySequence<byte>>())
+                        .WatchTermination(Keep.Right)
+                        .To(connection)
+                        .Run(_materializer!);
+                }
+            }
+            catch (Exception e) when (e is Akka.Pattern.IllegalStateException && IsTransportTerminating() ||
+                                      e is InvalidOperationException && IsActorSystemTerminating())
+            {
+                // Lost the race with teardown: the materializer went away between the check above and
+                // Run(). Stop whatever part of the run did start, then release the gate.
+                run.Stop(new OutboundStreamStoppedException("transport is terminating"));
+                association.ClearRun(run);
+                ResetGateFor(association, streamId);
+                _log.Debug("Artery {0} outbound stream to [{1}] not started: transport is terminating.", streamId, remoteAddress);
+                return;
+            }
+            catch (Exception e)
+            {
+                // Nothing would read the queue until the next send, which may never come, so drop it
+                // now. Drain, release the gate, then drain again: a send that found the gate still
+                // latched is caught by the second drain, a later one starts its own run.
+                run.Stop(new OutboundStreamStoppedException("the stream failed to start"));
+                association.ClearRun(run);
+                _log.Error(e, "Artery {0} outbound stream to [{1}] failed to start. Queued messages are dropped.",
+                    streamId, remoteAddress);
+                var reason = $"Outbound Artery {streamId} stream to [{remoteAddress}] failed to start: {e.Message}";
+                var droppedSystemMessage = false;
+                association.Drain(streamId, envelope => droppedSystemMessage |= DropOutbound(envelope, reason));
+                ResetGateFor(association, streamId);
+                association.Drain(streamId, envelope => droppedSystemMessage |= DropOutbound(envelope, reason));
+                if (droppedSystemMessage)
+                    QuarantineForLostSystemMessage(remoteAddress, association);
+                return;
+            }
+
+            // Shutdown waits on the write side while it flushes; see FlushOutboundStreamsAsync.
+            association.SetOutboundStreamCompletion(streamId, written);
+            stopped.Add(written);
+            // Not inline: the last task may complete inside a stopping stage.
+            Task.WhenAll(stopped).ContinueWith(_ => OnRunStopped(remoteAddress, association, run, written));
         }
 
         /// <summary>
-        /// Materializes ONE outbound stream chain -- shared shape for BOTH the ordinary and
-        /// control streams (design.md task group 6, task 6.1: "factor the shared shape into a
-        /// helper rather than duplicating (both differ only in stream id + channel + handshake
-        /// presence)"):
-        /// <c>ChannelSource.FromReader(reader) -&gt; [control only: ArteryHeartbeatStage] -&gt;
-        /// OutboundHandshakeStage -&gt; encode -&gt; prepend [streamId] preamble -&gt;
-        /// Tcp().OutgoingConnection</c>.
-        ///
-        /// <para>
-        /// Every stream -- control AND ordinary -- gets an <see cref="OutboundHandshakeStage"/>
-        /// instance (task 6.3: "every stream handshakes"); only <paramref name="streamId"/> ==
-        /// <see cref="ArteryStreamId.Control"/>'s instance is told <c>isControlStream: true</c>,
-        /// which is what makes IT (and only it) inject its <see cref="HandshakeReq"/> inline onto
-        /// its own <see cref="OutboundHandshakeStage.Out"/> -- the ordinary stream's instance
-        /// instead routes its Req through <see cref="IOutboundContext.SendControl"/>, i.e. back
-        /// through <see cref="EnqueueControl"/>.
-        /// </para>
-        /// <para>
-        /// <b>Reconnect (design.md group 9, "Association outbound-stream lifecycle: reconnect").</b>
-        /// The channel <paramref name="association"/> exposes (<see cref="Association.OutboundReader"/>/
-        /// <see cref="Association.ControlReader"/>) is Association-owned and outlives any single
-        /// materialization -- so when THIS materialization's completion Task settles (for ANY
-        /// reason: connection refused/reset, <see cref="HandshakeTimeoutException"/>, write
-        /// failure, or even a graceful peer-side close), <see cref="ScheduleOutboundRestart"/>
-        /// resets that stream's materialize-once gate after <c>outbound-restart-backoff</c> and
-        /// calls this method again only while queued or reliable work still needs delivery -- <see cref="ChannelSource.FromReader{T}"/>
-        /// re-attaches a NEW consumer to the SAME channel, so any envelope enqueued but not yet
-        /// dequeued by the old (now-dead) consumer is still there waiting (the "queue survives,
-        /// consumer restarts" invariant this design has relied on since G2). Guarded against
-        /// restarting after this system's own transport <see cref="Shutdown"/> and, for the
-        /// ORDINARY stream only, against restarting while the CURRENT peer uid is quarantined --
-        /// see <see cref="Association.ShouldRestartOutbound"/>/<see cref="Association.ShouldRestartControl"/>.
-        /// </para>
-        /// <para>
-        /// <paramref name="isRestart"/> (design.md group 9) is <see langword="true"/> when THIS
-        /// materialization is (or could be) a reconnect -- it forces <see cref="OutboundHandshakeStage"/>
-        /// to always send a fresh <see cref="HandshakeReq"/> rather than trusting stale "already
-        /// associated" state left over from a possibly-since-restarted peer -- see
-        /// <see cref="OutboundHandshakeStage.ForceReqOnStart"/>'s remarks for why this is required
-        /// for correctness (not merely defensive). Every caller derives this from
-        /// <see cref="Association.HasOutboundEverRestarted"/>/<see cref="Association.HasControlEverRestarted"/>
-        /// AT THE MOMENT its <c>EnsureOutboundMaterialized</c>/<c>EnsureControlOutboundMaterialized</c>
-        /// callback actually runs (never a hardcoded literal) -- <see cref="ScheduleOutboundRestart"/>'s
-        /// scheduled callback is not the ONLY caller that can win the race to materialize after a
-        /// reset; an ordinary producer's on-demand enqueue call can too, and both must agree.
-        /// </para>
+        /// The stages of one outbound chain, from <paramref name="reader"/> to encoded frames. Adds the
+        /// task of each stage that reports what it held on stop to <paramref name="stopped"/>.
         /// </summary>
-        private void MaterializeOutboundStream(Address remoteAddress, Association association, ArteryStreamId streamId, bool isRestart = false)
+        private Source<ReadOnlySequence<byte>, NotUsed> Frames(
+            Address remoteAddress, Association association, OutboundRun run,
+            System.Threading.Channels.ChannelReader<IOutboundEnvelope> reader, ArrayPool<byte> encodeBufferPool,
+            List<Task> stopped)
         {
-            // Transport is tearing down: do not materialize a new stream. A late system message (e.g.
-            // RemoteWatcher's final Unwatch during CoordinatedShutdown) can otherwise reach here after
-            // teardown has begun. Mirrors Pekko's `if (transport.isShutdown) throw ShuttingDown` guard
-            // before run() (Association.scala) -- but we RETURN quietly rather than throw, since our
-            // caller (RemoteActorRef.SendSystemMessage) logs a thrown exception as a noisy ERROR. We
-            // ALSO check the materializer itself via IsTransportTerminating(): CreateSystemMaterializer
-            // hosts the StreamSupervisor as a /system actor precisely so it does NOT get reclaimed by
-            // the ordinary /user teardown, which means _materializer.IsShutdown no longer flips early
-            // the way it used to -- IsTransportTerminating() covers what remains (the supervisor's
-            // own cell, Aborting, WhenTerminated). Deliberately NOT IsActorSystemTerminating(): that
-            // also trips on CoordinatedShutdown.ShutdownReason, which is set at the very first phase
-            // of a graceful leave -- long before this transport, or /user, actually starts tearing
-            // down -- and this method is exactly what a leave needs for a fresh association, a
-            // reconnect after backoff, or a handshake reply while cluster-sharding-shutdown-region/
-            // cluster-leave/cluster-exiting are still running. Refusing then would make graceful
-            // leave undeliverable; see IsTransportTerminating's remarks. The message stays in the
-            // association-owned channel undelivered -- correct, the transport is going away. The
-            // residual race (materializer reclaimed between this check and Run() below) is caught
-            // around Run().
-            if (IsTransportTerminating())
-            {
-                // Same anti-wedge concern as MaterializeOrdinaryOutboundWithLanes' matching guard:
-                // this callback runs inside MaterializeOnceGate.EnsureStarted, which already
-                // latched the gate to "started" before invoking it and only resets on throw. A
-                // quiet return here would leave it latched with no stream and no restart scheduled.
-                ResetGateFor(association, streamId);
-                _log.Debug("Artery {0} outbound stream to [{1}] not materialized: transport is terminating.", streamId, remoteAddress);
-                return;
-            }
-
+            var streamId = run.StreamId;
             var isControlStream = streamId == ArteryStreamId.Control;
-            var isLargeStream = streamId == ArteryStreamId.Large;
-            var reader = streamId switch
-            {
-                ArteryStreamId.Control => association.ControlReader,
-                ArteryStreamId.Large => association.LargeReader,
-                _ => association.OutboundReader
-            };
-
-            var carrySlot = streamId switch
-            {
-                ArteryStreamId.Control => association.ControlCarrySlot,
-                ArteryStreamId.Large => association.LargeCarrySlot,
-                _ => 0
-            };
-            var carryGeneration = association.BeginCarryGeneration(carrySlot);
-
-            var outboundContext = new AssociationRegistryOutboundContext(
+            var dropReason = $"Outbound Artery {streamId} stream to [{remoteAddress}] stopped before writing it";
+            var context = new AssociationRegistryOutboundContext(
                 _registry,
                 _localUniqueAddress,
                 remoteAddress,
                 sendControl: message => EnqueueControl(remoteAddress, message),
                 subscribeControl: SubscribeControl,
                 unsubscribeControl: UnsubscribeControl,
-                quarantine: (address, uid) => Quarantine(address, uid),
-                returnUndelivered: envelope => ReturnUndeliveredOutboundElement(remoteAddress, association, streamId, envelope, carryGeneration));
+                quarantine: (address, uid) =>
+                {
+                    if (!IsTransportTerminating())
+                        Quarantine(address, uid);
+                },
+                dropped: envelope => DropOutbound(envelope, dropReason));
 
-            var handshakeStage = new OutboundHandshakeStage(
-                outboundContext, _settings.HandshakeRetryInterval, _settings.HandshakeTimeout,
-                _settings.InjectHandshakeInterval, isControlStream: isControlStream, forceReqOnStart: isRestart,
-                timeProvider: System.Scheduler);
+            // The run's kill switch at the head: stopping the run fails every stage downstream of it
+            // and cancels the queue reader.
+            var source = ChannelSource.FromReader(reader).Via(run.KillSwitch.Flow<IOutboundEnvelope>());
 
-            var host = remoteAddress.Host
-                ?? throw new RemoteTransportException($"Cannot open an Artery {streamId} outbound connection to [{remoteAddress}]: missing host.");
-            var port = remoteAddress.Port
-                ?? throw new RemoteTransportException($"Cannot open an Artery {streamId} outbound connection to [{remoteAddress}]: missing port.");
+            // Test-mode failure injection. On ordinary and large streams it sits before the handshake
+            // stage, so the stage's own HandshakeReqs are never dropped (Pekko's placement).
+            if (_testState is { } testState && !isControlStream)
+                source = source.Via(Flow.FromGraph(new OutboundTestStage(context, testState)));
 
-            // The (string host, int port) OutgoingConnection convenience overload does not accept
-            // socket options, so build the EndPoint ourselves (mirrors Streams.Dsl.Tcp's own
-            // internal CreateEndpoint, which isn't visible from this assembly) to reach the
-            // overload that does -- see BuildArterySocketOptions/_arterySocketOptions.
-            var remoteEndpoint = IPAddress.TryParse(host, out var parsedHost)
-                ? (EndPoint)new IPEndPoint(parsedHost, port)
-                : new DnsEndPoint(host, port);
+            if (isControlStream)
+            {
+                // The heartbeat and system-message delivery stages sit before the handshake stage, so
+                // what they emit waits for the handshake like everything else.
+                var delivery = new SystemMessageDeliveryStage(
+                    context, association.SystemMessageDeliveryState, _settings.SystemMessageBufferSize,
+                    _settings.SystemMessageResendInterval, _settings.GiveUpSystemMessageAfter);
+                stopped.Add(delivery.Stopped);
+                source = source
+                    .Via(Flow.FromGraph(new ArteryHeartbeatStage(_settings.ControlHeartbeatInterval)))
+                    .Via(Flow.FromGraph(delivery));
+            }
 
-            // Large-message stream (task 10.2) rents from its OWN dedicated, large-sized pool --
-            // see _largeEncodeBufferPool's remarks.
-            // The ordinary stream may hand several frames downstream per element (see
-            // ArteryBatchEncodeStage); control and large streams encode one frame per element.
-            var encodeStage = streamId == ArteryStreamId.Ordinary
+            var handshake = new OutboundHandshakeStage(
+                context, _settings.HandshakeRetryInterval, _settings.HandshakeTimeout,
+                _settings.InjectHandshakeInterval, isControlStream: isControlStream, timeProvider: System.Scheduler);
+            stopped.Add(handshake.Stopped);
+            source = source.Via(Flow.FromGraph(handshake));
+
+            if (isControlStream)
+            {
+                // Control's test stage sits after system-message delivery, so a blackholed system
+                // message stays in the resend buffer (Pekko: "System messages must not be dropped
+                // before the SystemMessageDelivery stage").
+                if (_testState is { } controlTestState)
+                    source = source.Via(Flow.FromGraph(new OutboundTestStage(context, controlTestState)));
+
+                // Last check after the handshake: it may have held a notice for a replaced uid, or a
+                // resend numbered before a quarantine.
+                source = source.Where(association.ShouldSendControl);
+            }
+
+            // The ordinary stream may put several frames in one element; control and large encode one
+            // frame per element.
+            var encode = streamId == ArteryStreamId.Ordinary
                 ? (IGraph<FlowShape<IOutboundEnvelope, ReadOnlySequence<byte>>, NotUsed>)new ArteryBatchEncodeStage(
                     () => System.Serialization, _localUniqueAddress.Uid, OrdinaryEncodeBatchMaxFrames,
-                    LaneWriteBatchMaxBytes, _encodeBufferPool,
-                    held => CarryOverHeldEnvelopes(remoteAddress, association, 0, carryGeneration, held), DefaultAddress,
-                    _settings.MaximumFrameSize)
+                    LaneWriteBatchMaxBytes, encodeBufferPool,
+                    held =>
+                    {
+                        foreach (var envelope in held)
+                            DropOutbound(envelope, dropReason);
+                    },
+                    DefaultAddress, _settings.MaximumFrameSize)
                 : new ArteryEncodeStage(
                     () => System.Serialization, _localUniqueAddress.Uid, DefaultAddress,
-                    isLargeStream ? _settings.MaximumLargeFrameSize : _settings.MaximumFrameSize,
-                    isLargeStream ? _largeEncodeBufferPool : _encodeBufferPool);
+                    streamId == ArteryStreamId.Large ? _settings.MaximumLargeFrameSize : _settings.MaximumFrameSize,
+                    encodeBufferPool);
 
-            var source = CarryOverSource(association, carrySlot, reader);
+            return source.Via(Flow.FromGraph(encode));
+        }
 
-            // advanced.test-mode failure injection, ORDINARY/LARGE placement: the
-            // OutboundTestStage sits UPSTREAM of the handshake stage (Pekko Association.scala's
-            // runOutboundOrdinaryMessagesStream / runOutboundLargeMessagesStream placement), so
-            // the handshake stage's own injected HandshakeReqs enter DOWNSTREAM of the test stage
-            // and are never dropped here. The CONTROL stream's test stage goes immediately before
-            // the encoder instead -- see below. Gated on STAGE INSERTION at materialization:
-            // test-mode off (_testState null, the default) composes the identical chain.
-            var maybeTested = _testState is { } outboundTestState && !isControlStream
-                ? source.Via(Flow.FromGraph(new OutboundTestStage(outboundContext, outboundTestState)))
-                : source;
+        /// <summary>
+        /// The ordinary stream at <c>outbound-lanes &gt; 1</c>: one chain per lane, merged into one
+        /// connection, one socket per association (Pekko does the same). The lanes and the merge tail
+        /// share the run's kill switch, so whichever ends first stops the others.
+        /// </summary>
+        /// <returns>The write side of the merge tail.</returns>
+        private Task RunOrdinaryLanes(
+            Address remoteAddress, Association association, OutboundRun run,
+            Sink<ReadOnlySequence<byte>, NotUsed> connection, List<Task> stopped)
+        {
+            // Crossing into the connection costs per element, so under load the tail joins the frames
+            // already waiting into one element of up to LaneWriteBatchMaxBytes. Bytes still held when
+            // the stream stops are already encoded, so they are reported as a count.
+            var (mergeSink, written) = MergeHub.Source<ReadOnlySequence<byte>>()
+                .Via(_killSwitch.Flow<ReadOnlySequence<byte>>())
+                .Via(run.KillSwitch.Flow<ReadOnlySequence<byte>>())
+                .WatchTermination(Keep.Both)
+                .Via(Flow.FromGraph(new LaneWriteBatchStage(LaneWriteBatchMaxBytes,
+                    onDropped: bytes => System.EventStream.Publish(new Dropped(
+                        $"{bytes} bytes of already-encoded Artery frame data",
+                        $"Outbound Artery ordinary-lanes write batch to [{remoteAddress}] held {bytes} bytes when its stream stopped",
+                        ActorRefs.NoSender,
+                        System.DeadLetters)))))
+                .To(connection)
+                .Run(_materializer!);
 
-            // Heartbeat stage is UPSTREAM of the handshake stage (control stream only) so a
-            // self-generated heartbeat is subject to the exact same "hold until handshake
-            // completes" gating as any other control-stream element -- see ArteryHeartbeatStage's
-            // type-level remarks for why the ordering matters.
-            var withHeartbeat = isControlStream
-                ? maybeTested.Via(Flow.FromGraph(new ArteryHeartbeatStage(_settings.ControlHeartbeatInterval)))
-                : maybeTested;
+            StopRunWhenDone(run, written, "the ordinary lanes' connection");
 
-            // SystemMessageDeliveryStage (design.md gate G3) is CONTROL-STREAM ONLY (invariant 5:
-            // system messages are never hashed onto ordinary lanes) and sits UPSTREAM of the
-            // handshake stage -- so a freshly-wrapped SystemMessageEnvelope is gated by handshake
-            // completion exactly like every other control-stream element (held behind
-            // OutboundHandshakeStage's pendingMessage until the association completes, never
-            // dropped) -- see that stage's own type-level placement remarks. The Association-owned
-            // SystemMessageDeliveryState (design.md group 9 invariant 3) is passed in so a
-            // restarted materialization attaches to the SAME unacked buffer/seqNo, instead of
-            // starting from empty -- see that state type's remarks.
-            var withSystemMessageDelivery = isControlStream
-                ? withHeartbeat.Via(Flow.FromGraph(new SystemMessageDeliveryStage(
-                    outboundContext, association.SystemMessageDeliveryState, _settings.SystemMessageBufferSize,
-                    _settings.SystemMessageResendInterval, _settings.GiveUpSystemMessageAfter)))
-                : withHeartbeat;
-
-            var beforeEncode = withSystemMessageDelivery
-                .Via(Flow.FromGraph(handshakeStage));
-
-            // advanced.test-mode failure injection, CONTROL placement: immediately before the
-            // encoder, DOWNSTREAM of SystemMessageDeliveryStage -- Pekko ArteryTransport's
-            // outboundControl ("note that System messages must not be dropped before the
-            // SystemMessageDelivery stage"): a blackholed system message is already recorded in
-            // the delivery stage's resend buffer, so it is re-delivered once PassThrough heals
-            // the link. Same materialization gating as the ordinary/large insertion above.
-            if (isControlStream && _testState is { } controlTestState)
-                beforeEncode = beforeEncode.Via(Flow.FromGraph(new OutboundTestStage(outboundContext, controlTestState)));
-
-            // Recheck after handshake: it may hold a notice for a replaced UID or reliable
-            // replay emitted before local quarantine. Neither belongs on this peer's wire.
-            if (isControlStream)
-                beforeEncode = beforeEncode.Where(association.ShouldSendControl);
-
-            var frames = beforeEncode.Via(Flow.FromGraph(encodeStage));
-
-            // TERMINATION SIGNAL (design.md group 9 -- empirically corrected from the design's
-            // first-draft "RunWith result / Sink.Ignore task" wording; see the type-level
-            // "Reconnect" remarks and the group 9 report for the full story). Artery's outbound
-            // connections are ONE-WAY BY DESIGN (see the type-level "Connection cardinality"
-            // remarks): the PEER's accepted (inbound) counterpart always writes `Source.Empty`
-            // (see `HandleIncomingConnection`), which completes the INSTANT it materializes. That
-            // makes THIS connection's READ side hit EOF almost immediately after every single
-            // connect -- healthy or not -- so `Sink.Ignore`'s own materialized Task (which only
-            // tracks that READ side) resolves near-instantly on EVERY materialization, including
-            // perfectly healthy ones, which would busy-loop-restart a fine connection forever.
-            // `WatchTermination` placed on the WRITE side (the `frames` source, upstream of
-            // `OutgoingConnection`) instead reports the thing group 9 actually needs: it resolves
-            // ONLY when the association's own channel completes (this system's `Shutdown` calling
-            // `CompleteOutbound`/`CompleteControlOutbound` -- a deliberate, non-restart-worthy
-            // completion) or when the WRITE direction genuinely fails/gets cancelled downstream
-            // (a real connection failure) -- never merely because the read side (which nothing
-            // ever writes to) reached EOF.
-            // Woven through the transport-wide kill switch (same instance as the inbound streams) so
-            // Shutdown() tears every outbound stream down at once -- see _killSwitch. Placed at the
-            // head of the write side so an abort/shutdown propagates down through encode ->
-            // OutgoingConnection and closes the socket.
-            var preambleAndFrames = Source.Single(BuildPreamble(streamId)).Concat(frames)
-                .Via(_killSwitch.Flow<ReadOnlySequence<byte>>());
-
-            // The ORDINARY stream is fitted with a KillSwitch that is published to the Association so
-            // the CONTROL stream -- which detects peer death RELIABLY via its periodic heartbeat,
-            // unlike the keep-alive-less ordinary stream -- can drive it down when control's own
-            // connection fails, instead of leaving an idle ordinary stream stranded on a dead socket
-            // (design.md group 9's canonical reconnect fix; see Association._outboundKillSwitch). Control also
-            // captures its OutgoingConnection materialized task: when that connection is ESTABLISHED
-            // it arms the once-per-death ordinary trip (MarkControlHealthy); a connection-refused
-            // reconnect attempt faults that task instead, so the edge-detector stays disarmed and the
-            // ordinary stream is not churned during a still-dead-peer reconnect loop.
-            // null! satisfies definite-assignment: the catch below always returns, so terminationWatch
-            // is only read past this block when the try assigned it.
-            Task terminationWatch = null!;
-            try
+            for (var lane = 0; lane < association.OutboundLanes; lane++)
             {
-                if (isControlStream)
-                {
-                    var connectionSwitch = KillSwitches.Shared($"arteryOutboundControl-{remoteAddress}");
-                    association.SetControlKillSwitch(connectionSwitch);
-                    preambleAndFrames = preambleAndFrames.Via(connectionSwitch.Flow<ReadOnlySequence<byte>>());
-                    _onOutboundControlStarted?.Invoke(remoteAddress,
-                        () => connectionSwitch.Abort(new IOException("Artery control connection aborted by test hook.")));
+                // RecoverWithRetries after WatchTermination: the lane's own task still sees a failure,
+                // while MergeHub sees a plain completion and does not log it (Pekko does the same).
+                var laneWritten = Frames(remoteAddress, association, run, association.LaneReader(lane), _laneEncodeBufferPools![lane], stopped)
+                    .WatchTermination(Keep.Right)
+                    .Via(Flow.Create<ReadOnlySequence<byte>>()
+                        .RecoverWithRetries(_ => Source.Empty<ReadOnlySequence<byte>>(), attempts: -1))
+                    .To(mergeSink)
+                    .Run(_materializer!);
 
-                    // halfClose: false on every outbound connection: upstream completion then
-                    // sends Tcp.Close, which drains and closes, instead of ConfirmedClose (#8629).
-                    Task connectionTask;
-                    ((terminationWatch, connectionTask), _) = preambleAndFrames
-                        .WatchTermination(Keep.Right)
-                        .ViaMaterialized(CreateOutgoingConnection(remoteEndpoint), Keep.Both)
-                        .ToMaterialized(Sink.Ignore<ReadOnlySequence<byte>>(), Keep.Both)
-                        .Run(_materializer!);
-
-                    connectionTask.ContinueWith(ct =>
-                    {
-                        if (ct.IsCompletedSuccessfully)
-                        {
-                            association.MarkControlHealthy();
-                            ReportOutboundConnectionEstablished(association, streamId, remoteAddress);
-                        }
-                    }, TaskContinuationOptions.ExecuteSynchronously);
-                }
-                else
-                {
-                    // Ordinary AND large-message (task 10.2) streams share this branch -- neither
-                    // has its own heartbeat, so both rely on the CONTROL stream's death detection
-                    // to trip their kill switch (see the ordinary-vs-large kill switch dispatch
-                    // just below, and the termination continuation's trip-both call).
-                    //
-                    // INNER CONNECTION RESTART (same fix, same rationale, and the same backoff
-                    // parameters as MaterializeOrdinaryOutboundWithLanes' connectionWithRestart):
-                    // the TCP connection ALONE is wrapped in RestartFlow.OnFailuresWithBackoff so a
-                    // transient connect/write fault (connection refused at a fresh materialization,
-                    // a port-rebind race, a reset mid-burst) retries the SOCKET -- with backoff, up
-                    // to OrdinaryConnectionMaxInnerRestarts times -- WITHOUT tearing down the
-                    // handshake/encode stages upstream. Before this wrapper, a single connect fault
-                    // tripped this stream's kill switch and discarded whatever the upstream stages
-                    // already had in flight. Only after the inner retries are exhausted does the
-                    // failure propagate and settle this stream, handing control to the OUTER tier
-                    // (ScheduleOutboundRestart) exactly as before.
-                    //
-                    // The [streamId] preamble is prepended INSIDE the restart factory --
-                    // load-bearing, same as the lanes path: every reconnect materializes a fresh
-                    // flow from this factory, so every new socket re-sends the connection header
-                    // first.
-                    var restartSettings = RestartSettings.Create(
-                            minBackoff: _settings.OutboundRestartBackoff,
-                            maxBackoff: TimeSpan.FromTicks(_settings.OutboundRestartBackoff.Ticks * 5),
-                            randomFactor: 0.1)
-                        .WithMaxRestarts(OrdinaryConnectionMaxInnerRestarts, _settings.OutboundRestartBackoff);
-
-                    var connectionWithRestart = RestartFlow.OnFailuresWithBackoff(
-                        () => Flow.Create<ReadOnlySequence<byte>>()
-                            .Prepend(Source.Single(BuildPreamble(streamId)))
-                            .ViaMaterialized(CreateOutgoingConnection(remoteEndpoint), Keep.Right)
-                            .MapMaterializedValue(connectionTask =>
-                            {
-                                // Runs at EVERY (re-)materialization of the socket flow -- including
-                                // the inner RestartFlow retries -- so a successful establish anywhere
-                                // in the retry tiers ends the reconnect-log outage cadence for this
-                                // stream, the same per-stream RECOVERY signal captured before this
-                                // wrapper existed. See ReportOutboundConnectionEstablished.
-                                connectionTask.ContinueWith(ct =>
-                                {
-                                    if (ct.IsCompletedSuccessfully)
-                                        ReportOutboundConnectionEstablished(association, streamId, remoteAddress);
-                                }, TaskContinuationOptions.ExecuteSynchronously);
-                                return NotUsed.Instance;
-                            }),
-                        restartSettings);
-
-                    UniqueKillSwitch killSwitch;
-                    ((killSwitch, terminationWatch), _) = frames
-                        .Via(_killSwitch.Flow<ReadOnlySequence<byte>>())
-                        .ViaMaterialized(KillSwitches.Single<ReadOnlySequence<byte>>(), Keep.Right)
-                        .WatchTermination(Keep.Both)
-                        .Via(connectionWithRestart)
-                        .ToMaterialized(Sink.Ignore<ReadOnlySequence<byte>>(), Keep.Both)
-                        .Run(_materializer!);
-
-                    if (isLargeStream)
-                        association.SetLargeOutboundKillSwitch(killSwitch);
-                    else
-                        association.SetOutboundKillSwitch(killSwitch);
-                }
-            }
-            catch (Akka.Pattern.IllegalStateException) when (IsTransportTerminating())
-            {
-                // Lost the race with teardown: the ActorSystem reclaimed the materializer (its
-                // StreamSupervisor stopped) between the guard at the top of this method and Run() here,
-                // so Materialize() threw. The transport is going away -- drop quietly. Gated on
-                // IsTransportTerminating() so a genuine IllegalStateException from a live, non-terminating
-                // transport still propagates. The stream's materialize-once gate is released first
-                // -- this catch-and-return path otherwise leaves it latched "started" with NO stream
-                // materialized and NO restart scheduled (a permanent wedge if the association
-                // outlives the race: producers keep enqueueing, nothing ever drains).
-                ResetGateFor(association, streamId);
-                _log.Debug("Artery {0} outbound stream to [{1}] not materialized: materializer is shutting down.", streamId, remoteAddress);
-                return;
-            }
-            catch (InvalidOperationException) when (IsActorSystemTerminating())
-            {
-                // A SECOND, DIFFERENT shutdown race (this transport's own flags don't cover it --
-                // read on). CreateSystemMaterializer hosts the StreamSupervisor as a /system actor
-                // (via System.SystemActorOf), so it does NOT start terminating at /user teardown the
-                // way ActorMaterializer.Create(system)'s top-level /user actor used to -- it survives
-                // until ArteryRemoting.Shutdown() runs (gated behind /system's RemotingTerminator
-                // phase) and is reaped there (materializer?.Shutdown()) and again, structurally, when
-                // the /system guardian itself stops. This catch still exists for the residual race
-                // AROUND that teardown: the supervisor's cell can start terminating (ActorCell then
-                // throws InvalidOperationException for any new graph-interpreter child Run() tries to
-                // create) a moment before _isShutdown/_materializer.IsShutdown are set -- so the
-                // filter consults actual termination state (the supervisor's own cell,
-                // CoordinatedShutdown, WhenTerminated) instead of swallowing the whole exception
-                // TYPE (see IsActorSystemTerminating): a spurious InvalidOperationException from a LIVE system
-                // propagates up through MaterializeOnceGate.EnsureStarted (which resets the gate and
-                // rethrows) instead of being silently eaten with the gate latched. Dropping the
-                // message/ack this materialization would have carried is safe: the peer's
-                // SystemMessageDeliveryStage resend/give-up protocol handles a missing ack. Gate
-                // released here too, same anti-wedge rationale as the catch above.
-                ResetGateFor(association, streamId);
-                _log.Debug("Artery {0} outbound stream to [{1}] not materialized: actor system is terminating.", streamId, remoteAddress);
-                return;
+                StopRunWhenDone(run, laneWritten, $"ordinary lane {lane}");
+                stopped.Add(laneWritten);
             }
 
-            // Publish the write-side watch as this stream's "finished writing" signal, so a
-            // graceful Shutdown() can wait on it while flushing -- see Shutdown's flush remarks
-            // and Association.SetOutboundStreamCompletion.
-            association.SetOutboundStreamCompletion(streamId, terminationWatch);
+            return written;
+        }
 
-            terminationWatch.ContinueWith(t =>
+        private static void StopRunWhenDone(OutboundRun run, Task part, string name) =>
+            part.ContinueWith(t =>
             {
                 if (t.IsFaulted)
-                {
-                    // PER-OUTAGE LOG CADENCE (see Association.RegisterOutboundRestartFault): against
-                    // an unreachable peer this continuation fires once per outbound-restart-backoff
-                    // (~1/s at the default) per stream, so an unconditional Warning drowns test
-                    // event filters and real warnings. The FIRST fault of an outage warns, every
-                    // ReconnectWarningAttemptInterval-th attempt warns again with the attempt count
-                    // and outage duration (persistent-failure visibility), and every other attempt
-                    // logs at DEBUG. A successful reconnect resets the cadence and reports at INFO
-                    // -- see ReportOutboundConnectionEstablished.
-                    var attempt = association.RegisterOutboundRestartFault(streamId);
-                    if (attempt == 1)
-                        _log.Warning(
-                            t.Exception?.GetBaseException(),
-                            "Artery {0} outbound connection to [{1}] failed; this association's {0} outbound stream " +
-                            "has ended -- pending traffic retries after outbound-restart-backoff; an idle stream " +
-                            "waits for the next send. Further attempts are logged at DEBUG, with a WARNING " +
-                            "every {2} attempts while the outage persists.",
-                            streamId, remoteAddress, ReconnectWarningAttemptInterval);
-                    else if (ShouldWarnReconnectAttempt(attempt))
-                        _log.Warning(
-                            t.Exception?.GetBaseException(),
-                            "Still unable to reconnect Artery {0} outbound connection to [{1}]: attempt {2} over {3}; " +
-                            "reconnect attempts continue while traffic or reliable delivery remains pending.",
-                            streamId, remoteAddress, attempt, association.OutboundOutageDuration(streamId));
-                    else
-                        _log.Debug(
-                            t.Exception?.GetBaseException(),
-                            "Artery {0} outbound connection to [{1}] failed (reconnect attempt {2}); pending work " +
-                            "retries after outbound-restart-backoff; an idle stream waits for demand.",
-                            streamId, remoteAddress, attempt);
-                }
+                    run.KillSwitch.Abort(t.Exception!.GetBaseException());
                 else
-                    _log.Debug(
-                        "Artery {0} outbound connection to [{1}] completed; pending work retries after " +
-                        "outbound-restart-backoff; an idle stream waits for demand.", streamId, remoteAddress);
-
-                // GROUP 9 canonical reconnect fix: when the CONTROL stream's connection genuinely
-                // FAILS after having been ESTABLISHED (t.IsFaulted AND TryConsumeControlHealthy --
-                // edge-triggered, once per death; a graceful shutdown-completion never faults, and a
-                // connection-refused reconnect attempt against a still-dead peer never armed the
-                // detector), drive the ORDINARY stream (and, task 10.2, the LARGE-MESSAGE stream --
-                // it has no heartbeat of its own either) down ONCE so they reconnect alongside
-                // control rather than lingering on a dead socket after a single write failed to
-                // surface the death. Firing only on the edge avoids churning a healthy consumer
-                // mid-handshake against the revived peer. Idempotent + null-safe when a stream is
-                // not currently materialized. See Association._outboundKillSwitch/_largeOutboundKillSwitch.
-                if (isControlStream && t.IsFaulted && association.TryConsumeControlHealthy())
-                {
-                    association.TripOutboundKillSwitch();
-                    association.TripLargeOutboundKillSwitch();
-                }
-
-                ScheduleOutboundRestart(remoteAddress, association, streamId);
+                    run.KillSwitch.Shutdown();
             }, TaskContinuationOptions.ExecuteSynchronously);
-        }
 
         /// <summary>
-        /// Design.md group 9, "Association outbound-stream lifecycle: reconnect": called every
-        /// time <paramref name="streamId"/>'s outbound stream for <paramref name="association"/>
-        /// terminates (see <see cref="MaterializeOutboundStream"/>'s completion continuation).
-        /// Resets that stream's materialize-once gate and schedules exactly one re-materialization
-        /// call after <c>outbound-restart-backoff</c>, via <see cref="Actor.IActionScheduler.ScheduleOnce(TimeSpan, Action)"/>
-        /// (the system scheduler -- never a raw <c>Thread</c>/<c>Task.Delay</c> loop). Retry while
-        /// accepted traffic or unacknowledged system messages still need delivery. Otherwise leave
-        /// the gate open for the next producer instead of polling a departed peer forever (#8857).
-        /// Producers enqueue before checking the gate, so a send racing this idle decision cannot
-        /// strand an accepted message. No queue is closed and reliable delivery state is retained.
-        ///
-        /// <para>
-        /// Both the pre-schedule AND the post-backoff checks re-consult
-        /// <see cref="Association.ShouldRestartOutbound"/>/<see cref="Association.ShouldRestartControl"/>
-        /// -- this system's own <see cref="Shutdown"/> or (ordinary stream only) a quarantine of the
-        /// current peer uid may happen at any point during the backoff window, and must still take
-        /// effect even though the gate was already reset.
-        /// </para>
+        /// The run's TCP connection, opened again after a loss (design.md group 9 rule 1). Each
+        /// connection sends the stream's preamble first. A connection's read side is ignored; a lost
+        /// write side, clean or not, counts against the budget. Inside the budget nothing upstream
+        /// stops, so a short blip keeps the queue. When the budget runs out the factory throws, which
+        /// fails the run.
         /// </summary>
-        private void ScheduleOutboundRestart(Address remoteAddress, Association association, ArteryStreamId streamId)
+        private Sink<ReadOnlySequence<byte>, NotUsed> ConnectionWithRestart(
+            Address remoteAddress, Association association, OutboundRun run, EndPoint remoteEndpoint)
         {
-            if (streamId == ArteryStreamId.Control)
+            var streamId = run.StreamId;
+            var settings = RestartSettings.Create(
+                minBackoff: _settings.OutboundRestartBackoff,
+                maxBackoff: TimeSpan.FromTicks(_settings.OutboundRestartBackoff.Ticks * 5),
+                randomFactor: 0.1);
+
+            return RestartSink.WithBackoff(() =>
             {
-                if (association.IsControlShutDown)
-                    return;
+                // No retry limit while the peer's uid is unknown (handshake-timeout ends the run), nor
+                // on control while a system message waits for its acknowledgement or is next in the
+                // queue. give-up-system-message-after without a connection ends that, even for a message
+                // the delivery stage never pulled. Heartbeats alone do not count.
+                var unlimited = association.CurrentState.UniqueRemoteAddress is null ||
+                                streamId == ArteryStreamId.Control &&
+                                (association.SystemMessageDeliveryState.Buffer.Count > 0 || association.IsSystemMessageNextInControlQueue);
+                var first = run.Connections == 0;
+                if (!run.TryStartConnection(unlimited))
+                    throw new OutboundStreamStoppedException(
+                        $"its connection was lost {OutboundRun.MaxRestartsAfterHandshake + 1} times in a row",
+                        LogLevel.WarningLevel);
 
-                System.Scheduler.Advanced.ScheduleOnce(_settings.OutboundRestartBackoff, () =>
+                if (!first)
                 {
-                    if (association.IsControlShutDown)
-                        return;
+                    LogReconnectAttempt(remoteAddress, association, streamId);
 
-                    // Open the gate HERE, not before the backoff. EnqueueControl materializes on
-                    // demand through this same gate (IsControlOutboundMaterialized), so resetting
-                    // it early let any control enqueue that landed during the backoff window
-                    // re-materialize immediately and bypass outbound-restart-backoff entirely.
-                    // Measured effect of the early reset: 5.15 control reconnects/second against a
-                    // configured 1/second (build 131174, attempts 10 -> 230 in 42.7s).
-                    var hasUnacknowledgedMessages = association.PrepareControlRestart();
-                    association.ResetControlGate();
-                    if (association.ShouldRestartControl() &&
-                        (hasUnacknowledgedMessages || association.ControlQueueCount > 0 || association.HasCarryOver(association.ControlCarrySlot)))
-                        association.EnsureControlOutboundMaterialized(a => MaterializeControlOutbound(remoteAddress, a, isRestart: a.HasControlEverRestarted));
-                });
-
-                return;
-            }
-
-            if (streamId == ArteryStreamId.Large)
-            {
-                if (!association.ShouldRestartLargeOutbound())
-                {
-                    // Same gate release as the ordinary branch below. See its remarks.
-                    if (!association.IsLargeShutDown)
-                        association.ResetLargeGate();
-                    return;
+                    // The new connection may reach a new incarnation at the same address. System
+                    // messages wait until the peer answers again (design.md group 9 rule 10).
+                    if (streamId == ArteryStreamId.Control)
+                        association.ResetOutboundHandshake();
                 }
 
-                System.Scheduler.Advanced.ScheduleOnce(_settings.OutboundRestartBackoff, () =>
-                {
-                    if (!association.ShouldRestartLargeOutbound())
+                var flow = Flow.Create<ReadOnlySequence<byte>>()
+                    .Prepend(Source.Single(BuildPreamble(streamId)))
+                    .WatchTermination((mat, lost) =>
                     {
-                        // Same anti-wedge release as the pre-schedule check above. Quarantine is
-                        // not permanent, and it (not a shutdown) can be exactly what refused this
-                        // restart when the callback fires -- the peer's uid may have been
-                        // quarantined at any point during the backoff window that just elapsed.
-                        // Returning here with the gate still latched would wedge this stream
-                        // forever: nothing else ever runs to release it, so every later large
-                        // send -- including one to a new incarnation of the peer, once its
-                        // handshake ends the quarantine -- would enqueue into a channel nothing
-                        // drains. See the ordinary branch's longer remarks below.
-                        if (!association.IsLargeShutDown)
-                            association.ResetLargeGate();
-                        return;
-                    }
-
-                    // Same move as the control branch above: open the gate only once the backoff
-                    // has actually elapsed, so an on-demand large-message enqueue during the
-                    // backoff window cannot re-materialize early and bypass outbound-restart-backoff.
-                    association.ResetLargeGate();
-                    if (association.LargeQueueCount > 0 || association.HasCarryOver(association.LargeCarrySlot))
-                        association.EnsureLargeOutboundMaterialized(a => MaterializeLargeOutbound(remoteAddress, a, isRestart: a.HasLargeEverRestarted));
-                });
-
-                return;
-            }
-
-            if (!association.ShouldRestartOutbound())
-            {
-                // The quarantine, and not a shutdown, refused the restart from the timer. Release
-                // the materialize-once gate.
-                //
-                // The gate must not stay latched with no stream behind it. In that condition the
-                // on-demand path in EnqueueOutbound also cannot materialize a stream, because it
-                // tests the same gate. Ordinary sends to this peer then stop permanently. Two sends
-                // must still get through:
-                //   - An ActorSelectionMessage, which Send() lets through a quarantine on purpose.
-                //   - Any send to a new incarnation of the peer. A completed handshake replaces the
-                //     uid, which ends the quarantine.
-                // Neither can dial the peer while the gate is latched.
-                //
-                // The release does not start a reconnect. This method schedules nothing here, so
-                // the transport still does not spend a connection on a quarantined peer. A real
-                // send materializes the stream on demand, does a new handshake, and finds the peer
-                // if it restarted.
-                //
-                // A permanent shutdown keeps the gate latched, because that stream must stay dead.
-                if (!association.IsOutboundShutDown)
-                    association.ResetOutboundGate();
-                return;
-            }
-
-            System.Scheduler.Advanced.ScheduleOnce(_settings.OutboundRestartBackoff, () =>
-            {
-                if (!association.ShouldRestartOutbound())
+                        lost.ContinueWith(_ => run.ConnectionLost(), TaskContinuationOptions.ExecuteSynchronously);
+                        return mat;
+                    });
+                if (_onOutboundConnectionStarted is { } hook)
                 {
-                    // Same anti-wedge release as the pre-schedule check above, and for the same
-                    // reason: the callback runs after the backoff has ALREADY elapsed, and a
-                    // quarantine of the peer's current uid can land at any point during that
-                    // window. ShouldRestartOutbound() being false here is therefore not
-                    // necessarily a permanent shutdown -- it may be exactly the transient
-                    // quarantine case the pre-schedule remarks above describe. Returning with the
-                    // gate still latched and no stream behind it, and nothing left to ever reset
-                    // it, would permanently wedge ordinary sends to this peer -- including the two
-                    // sends that must still get through a quarantine: an ActorSelectionMessage,
-                    // and any send to a new incarnation of the peer once its handshake ends the
-                    // quarantine. A permanent shutdown still keeps the gate latched, same as above.
-                    if (!association.IsOutboundShutDown)
-                        association.ResetOutboundGate();
-                    return;
+                    var connectionSwitch = KillSwitches.Shared($"artery-outbound-connection-{streamId}-{remoteAddress}");
+                    flow = flow.Via(connectionSwitch.Flow<ReadOnlySequence<byte>>());
+                    hook(remoteAddress, streamId,
+                        () => connectionSwitch.Abort(new IOException("Artery outbound connection aborted by test hook.")));
                 }
 
-                // Same move as the control branch above: open the gate only once the backoff has
-                // actually elapsed, so an on-demand ordinary-message enqueue during the backoff
-                // window cannot re-materialize early and bypass outbound-restart-backoff.
-                association.ResetOutboundGate();
-                if (association.HasQueuedOutbound)
-                    association.EnsureOutboundMaterialized(a => MaterializeOutbound(remoteAddress, a, isRestart: a.HasOutboundEverRestarted));
-            });
+                // halfClose: false - see WaitForStreamsToStopAsync.
+                return flow
+                    .ViaMaterialized(CreateOutgoingConnection(remoteEndpoint), Keep.Right)
+                    .ToMaterialized(Sink.Ignore<ReadOnlySequence<byte>>(), Keep.Left)
+                    .MapMaterializedValue(connected =>
+                    {
+                        connected.ContinueWith(ct =>
+                        {
+                            if (!ct.IsCompletedSuccessfully)
+                                return;
+                            run.ConnectionEstablished();
+                            ReportOutboundConnectionEstablished(association, streamId, remoteAddress);
+                        }, TaskContinuationOptions.ExecuteSynchronously);
+                        return NotUsed.Instance;
+                    });
+            }, settings);
+        }
+
+        private void LogReconnectAttempt(Address remoteAddress, Association association, ArteryStreamId streamId)
+        {
+            var attempt = association.RegisterOutboundRestartFault(streamId);
+            if (ShouldWarnReconnectAttempt(attempt))
+                _log.Warning(
+                    "Artery {0} outbound connection to [{1}] lost; reconnecting (attempt {2}, outage {3}). " +
+                    "Further attempts are logged at DEBUG, with a WARNING every {4} attempts.",
+                    streamId, remoteAddress, attempt, association.OutboundOutageDuration(streamId), ReconnectWarningAttemptInterval);
+            else
+                _log.Debug("Artery {0} outbound connection to [{1}] lost; reconnecting (attempt {2}).", streamId, remoteAddress, attempt);
         }
 
         /// <summary>
-        /// Reconnect-fault log cadence: the FIRST faulted restart attempt of an outage logs at
-        /// WARNING, every multiple of this many attempts logs another WARNING (with the attempt
-        /// count and outage duration, so a persistent failure stays visible), and every other
-        /// attempt logs at DEBUG. Deliberately a constant, not a new HOCON key -- same reasoning
-        /// as <see cref="OrdinaryConnectionMaxInnerRestarts"/>.
+        /// Runs once every stage of <paramref name="run"/> has stopped (design.md group 9 rules 2, 3 and
+        /// 5): drops what is still queued, stops the message streams when control stopped, then lets the
+        /// next send start a new run. A send that raced the stop found the gate still latched; the
+        /// re-check after the reset starts the run it needs.
+        /// </summary>
+        private void OnRunStopped(Address remoteAddress, Association association, OutboundRun run, Task written)
+        {
+            association.ClearRun(run);
+            var streamId = run.StreamId;
+            var cause = written.IsFaulted ? written.Exception!.GetBaseException() : null;
+            var shutDown = IsTransportTerminating() || streamId switch
+            {
+                ArteryStreamId.Control => association.IsControlShutDown,
+                ArteryStreamId.Large => association.IsLargeShutDown,
+                _ => association.IsOutboundShutDown
+            };
+
+            LogRunStopped(remoteAddress, streamId, cause, shutDown);
+
+            var reason = cause is null
+                ? $"Outbound Artery {streamId} stream to [{remoteAddress}] stopped"
+                : $"Outbound Artery {streamId} stream to [{remoteAddress}] stopped: {cause.Message}";
+            var droppedSystemMessage = false;
+            association.Drain(streamId, envelope => droppedSystemMessage |= DropOutbound(envelope, reason));
+
+            // Shutdown keeps the gate latched: that stream must stay down.
+            if (shutDown)
+                return;
+
+            if (droppedSystemMessage)
+                QuarantineForLostSystemMessage(remoteAddress, association);
+
+            // The next message-stream run waits for the peer to answer again before it sends.
+            association.ResetOutboundHandshake();
+
+            if (streamId == ArteryStreamId.Control && cause is not HandshakeTimeoutException)
+            {
+                // Only the control stream notices a dead peer (heartbeats); the message streams follow it.
+                // Not after a handshake timeout: no peer answered, and a message run started since has
+                // its own handshake timeout and may be talking to a system that has just started.
+                var controlStopped = new OutboundStreamStoppedException($"the control stream to [{remoteAddress}] stopped");
+                association.StopRun(ArteryStreamId.Ordinary, controlStopped);
+                association.StopRun(ArteryStreamId.Large, controlStopped);
+            }
+
+            ResetGateFor(association, streamId);
+            if (association.HasQueued(streamId))
+                StartOutbound(remoteAddress, association, streamId);
+        }
+
+        private void LogRunStopped(Address remoteAddress, ArteryStreamId streamId, Exception? cause, bool shutDown)
+        {
+            switch (cause)
+            {
+                case null:
+                    _log.Debug("Artery {0} outbound stream to [{1}] completed.", streamId, remoteAddress);
+                    break;
+                case OutboundStreamStoppedException stop when !shutDown:
+                    _log.Log(stop.LogLevel, "Artery {0} outbound stream to [{1}] stopped: {2}. Queued messages are dropped; " +
+                        "the next send starts it again.", new object[] { streamId, remoteAddress, stop.Message });
+                    break;
+                case HandshakeTimeoutException when !shutDown:
+                    _log.Warning("Artery {0} outbound stream to [{1}] stopped: {2} Queued messages are dropped; " +
+                        "the next send starts it again.", streamId, remoteAddress, cause.Message);
+                    break;
+                default:
+                    if (shutDown)
+                        _log.Debug(cause, "Artery {0} outbound stream to [{1}] stopped during shutdown.", streamId, remoteAddress);
+                    else
+                        _log.Warning(cause, "Artery {0} outbound stream to [{1}] failed. Queued messages are dropped; " +
+                            "the next send starts it again.", streamId, remoteAddress);
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// Reconnect-fault log cadence: the first failed reconnect of an outage logs at WARNING, every
+        /// multiple of this many attempts logs another WARNING, and the rest log at DEBUG.
         /// </summary>
         private const int ReconnectWarningAttemptInterval = 10;
 
@@ -3028,29 +2459,8 @@ namespace Akka.Remote.Artery
             attempt == 1 || attempt > 0 && attempt % ReconnectWarningAttemptInterval == 0;
 
         /// <summary>
-        /// RECOVERY signal for the per-outage reconnect-log cadence: called when an outbound
-        /// stream's <c>Tcp.OutgoingConnection</c> materialized task completes successfully, i.e.
-        /// the TCP connection to the peer was actually ESTABLISHED. Resets that stream's
-        /// consecutive-fault counter (<see cref="Association.ResetOutboundRestartFaults"/>) and,
-        /// when the establish ends a real outage (nonzero counter), reports it ONCE at INFO.
-        ///
-        /// <para>
-        /// <b>Why the connection task is the reset point.</b> The restart continuation cannot
-        /// observe recovery: a HEALTHY materialization does not terminate at all, and the only
-        /// non-faulted termination it ever sees is the deliberate channel completion at
-        /// <see cref="Shutdown"/> -- so "next graceful completion" would report recovery exactly
-        /// never (or, worse, at shutdown). Handshake completion is association-level state shared
-        /// across streams (and arrives via the inbound control path), so it cannot be attributed
-        /// to a specific stream's reconnect loop. The <c>OutgoingConnection</c> materialized task
-        /// is already per-stream and per-materialization, is already consulted for exactly this
-        /// establish-vs-refused distinction by the control stream's <see cref="Association.MarkControlHealthy"/>
-        /// edge detector, FAULTS on a connection-refused attempt (so a still-dead peer never
-        /// resets the cadence), and completes precisely when the reconnect loop stops churning --
-        /// the cheapest correct signal available. A post-establish failure (e.g. a handshake
-        /// timeout against a live-but-broken peer) faults the stream again and simply starts a
-        /// NEW outage with a fresh first-fault WARNING -- exactly the persistent-failure
-        /// visibility the cadence exists to preserve.
-        /// </para>
+        /// Called when an outbound TCP connection is established: ends the reconnect-log cadence for
+        /// the stream and, after a real outage, reports the recovery once at INFO.
         /// </summary>
         private void ReportOutboundConnectionEstablished(Association association, ArteryStreamId streamId, Address remoteAddress)
         {
@@ -3060,17 +2470,6 @@ namespace Akka.Remote.Artery
                     "Artery {0} outbound connection to [{1}] reconnected after {2} failed attempt(s).",
                     streamId, remoteAddress, failedAttempts);
         }
-
-        /// <summary>
-        /// Maximum number of INNER connection restarts (the <see cref="RestartFlow"/> wrapped
-        /// around a stream's <c>Tcp.OutgoingConnection</c> -- both the ordinary-lanes assembly's
-        /// merged socket in <see cref="MaterializeOrdinaryOutboundWithLanes"/> and the
-        /// single-lane ordinary/large socket in <see cref="MaterializeOutboundStream"/> use this
-        /// same constant) before the failure is allowed to propagate and settle the whole stream,
-        /// handing control to the OUTER restart tier (<see cref="ScheduleOutboundRestart"/>).
-        /// Deliberately a constant, not a new HOCON key.
-        /// </summary>
-        private const int OrdinaryConnectionMaxInnerRestarts = 3;
 
         /// <summary>Poll interval for <see cref="WaitForStreamsToStopAsync"/>.</summary>
         private static readonly TimeSpan StreamStopPollInterval = TimeSpan.FromMilliseconds(30);
@@ -3095,7 +2494,7 @@ namespace Akka.Remote.Artery
 
         /// <summary>
         /// Aggregate operation used by <see cref="LaneWriteBatchStage"/> on the ordinary-lanes merge tail (see
-        /// <see cref="MaterializeOrdinaryOutboundWithLanes"/>): chains every segment of
+        /// <see cref="RunOrdinaryLanes"/>): chains every segment of
         /// <paramref name="frame"/> onto the tail of <paramref name="batch"/>'s segment chain --
         /// zero-copy, no memcpy anywhere -- and returns a single <see cref="ReadOnlySequence{T}"/>
         /// spanning both. The ownership transfer follows
@@ -3180,8 +2579,8 @@ namespace Akka.Remote.Artery
         /// <summary>
         /// Whether THIS transport's own streams are going away: the materializer/StreamSupervisor
         /// side of termination, deliberately WITHOUT <see cref="CoordinatedShutdown.ShutdownReason"/>.
-        /// Used by the up-front materialize guards (<see cref="MaterializeOrdinaryOutboundWithLanes"/>,
-        /// <see cref="MaterializeOutboundStream"/>) precisely BECAUSE it excludes that broader
+        /// Used by the up-front materialize guards (<see cref="RunOrdinaryLanes"/>,
+        /// <see cref="RunOutbound"/>) precisely BECAUSE it excludes that broader
         /// clause: <c>ShutdownReason</c> is set as the first statement of <c>CoordinatedShutdown.Run</c>
         /// (before phase one), and the whole graceful-leave sequence --
         /// <c>cluster-sharding-shutdown-region</c>, <c>cluster-leave</c>, <c>cluster-exiting</c> --

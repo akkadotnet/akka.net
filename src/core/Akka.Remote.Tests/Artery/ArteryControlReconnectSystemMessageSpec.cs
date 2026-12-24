@@ -77,8 +77,10 @@ namespace Akka.Remote.Tests.Artery
                 var setup = ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(config))
                     .WithSetup(new ArteryTransportSetup(
                         dropOutboundControlMessage: node.OnControl,
-                        onOutboundControlStarted: (_, abort) =>
+                        onOutboundConnectionStarted: (_, streamId, abort) =>
                         {
+                            if (streamId != ArteryStreamId.Control)
+                                return;
                             Volatile.Write(ref node._abort, abort);
                             Interlocked.Increment(ref node._connections);
                         }));
@@ -166,7 +168,7 @@ namespace Akka.Remote.Tests.Artery
                 association.TryEnqueueControl(new OutboundEnvelope(new Terminate(), null, old.Path.ToString())).Should().BeTrue();
                 var retiredStreams = new List<Task>();
                 association.CollectOutboundStreamCompletions(retiredStreams);
-                association.Close(uid).Should().BeTrue();
+                association.Close(uid, new OutboundStreamStoppedException("closed by the test")).Should().NotBeNull();
                 association.IsClosed(uid).Should().BeTrue();
                 association.IsQuarantined(uid).Should().BeFalse();
 
@@ -177,7 +179,7 @@ namespace Akka.Remote.Tests.Artery
                     association.IsOutboundMaterialized.Should().BeFalse();
                     association.SystemMessageDeliveryState.Buffer.Count.Should().Be(0);
                     association.ControlQueueCount.Should().Be(0);
-                    association.HasQueuedOutbound.Should().BeFalse();
+                    association.HasQueued(ArteryStreamId.Ordinary).Should().BeFalse();
                 }, 5.Seconds(), cancellationToken: cancellation);
                 attempts = a.Connections;
                 a.System.ActorSelection($"{b.Address}/system/remote-watcher").Tell(RemoteWatcher.Heartbeat.Instance);
@@ -192,7 +194,7 @@ namespace Akka.Remote.Tests.Artery
                 await ExpectRealTerminatedAsync(a, replacement, "new");
                 var replacementAddress = association.CurrentState.UniqueRemoteAddress!.Value;
                 replacementAddress.Uid.Should().NotBe(uid);
-                association.Close(uid).Should().BeFalse("repeating a close must leave the replacement alone");
+                association.Close(uid, new OutboundStreamStoppedException("closed by the test")).Should().BeNull("repeating a close must leave the replacement alone");
                 association.CompleteOutboundHandshake(new UniqueAddress(b.Address, uid))
                     .Updated.UniqueRemoteAddress.Should().Be(replacementAddress, "a late handshake from the old UID must not revive it");
             }

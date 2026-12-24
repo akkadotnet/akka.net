@@ -321,7 +321,7 @@ namespace Akka.Remote.Tests.Artery
                     TimeSpan.FromSeconds(30));
                 association.IsQuarantined(oldUid).Should().BeFalse();
                 transport.Quarantine(address, oldUid);
-                association.IsQuarantined(oldUid).Should().BeFalse("a stale UID cannot quarantine a new peer incarnation");
+                association.IsQuarantined(oldUid).Should().BeTrue("the old uid is remembered, so it stays cut off");
                 association.IsQuarantined(newUid).Should().BeFalse("a stale UID quarantine leaves the current incarnation usable");
 
                 echoAfterRestart!.Tell("after-restart", probe.Ref);

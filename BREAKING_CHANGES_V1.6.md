@@ -113,13 +113,17 @@ add `Wire` when the bytes on the wire change.
   delivery guarantee. Artery is new in v1.6, so this changes unreleased behavior only.
 
 
-* **Proposed #8857, `Akka.Remote` / Artery (behavior):** a failed stream with no
-  queued traffic or unacknowledged system messages becomes dormant instead of retrying a
-  departed peer forever. Channels and reliable delivery state stay intact; normal sends and
-  `ActorSelection.ResolveOne` wake the association with a fresh handshake. Pending reliable
-  work still retries until acknowledged or its existing give-up policy applies. There is no
-  public API or wire change. Callers observing idle peer reincarnations must initiate demand
-  rather than expect background re-handshakes without any traffic.
+* **Proposed #9297 (replaces the #8857 note), `Akka.Remote` / Artery (behavior):** outbound
+  streams follow Pekko's lifecycle. A stream reconnects inside its run, without limit until
+  the peer's uid is known and then up to 3 times in a row; the control stream keeps going
+  while a system message waits for its acknowledgement. A stream that stops publishes what it
+  had queued as `Dropped`, so ordinary messages are at-most-once across a stop, as in Pekko;
+  a lost system message also quarantines the peer. Only a new send starts a stopped stream.
+  Quarantine stops the streams after the new `akka.remote.artery.advanced.stop-quarantined-after-idle`
+  (default `3s`), and a cluster member removed gracefully has its streams stopped. A quarantine
+  of a uid that has not handshaked yet is remembered and applies once it does. There is no
+  public API or wire change. Callers that relied on queued messages surviving a lost
+  connection must resend them, as they would with Pekko.
 
 * **Artery** is new in v1.6 (v1.5.71 has no Artery), so changes to its behavior and settings
   are not listed. Remote.conf always registers its `artery-control` serializer (id 23, inside

@@ -193,14 +193,18 @@ namespace Akka.Remote.Artery
         public TimeSpan GiveUpSystemMessageAfter { get; }
 
         /// <summary>
-        /// How long to wait before re-materializing an association's outbound stream (ordinary
-        /// or control, independently) after it terminates for any reason other than this
-        /// system's own transport <c>Shutdown()</c> -- design.md group 9, "Association
-        /// outbound-stream lifecycle: reconnect". Pending traffic and unacknowledged system
-        /// messages keep retrying at this backoff. A failed stream with no remaining work waits
-        /// for the next send instead of reconnecting to an idle, departed peer.
+        /// Backoff before an outbound stream opens a new TCP connection after losing one; it grows
+        /// to five times this value. Once the peer's uid is known a stream may reconnect
+        /// <see cref="OutboundRun.MaxRestartsAfterHandshake"/> times in a row, then it stops and
+        /// drops what it queued (design.md group 9 rule 1).
         /// </summary>
         public TimeSpan OutboundRestartBackoff { get; }
+
+        /// <summary>
+        /// How long after a quarantine, or after an actor selection pierces one, the association's
+        /// outbound streams stop (design.md group 9 rule 9; Pekko's key of the same name).
+        /// </summary>
+        public TimeSpan StopQuarantinedAfterIdle { get; }
 
         /// <summary>
         /// How long <see cref="ArteryRemoting.Shutdown"/> may wait for each association's
@@ -404,6 +408,7 @@ namespace Akka.Remote.Artery
             GiveUpSystemMessageAfter = GetPositiveTimeSpan(arteryConfig, "advanced.give-up-system-message-after", TimeSpan.FromHours(6));
 
             OutboundRestartBackoff = GetPositiveTimeSpan(arteryConfig, "advanced.outbound-restart-backoff", TimeSpan.FromSeconds(1));
+            StopQuarantinedAfterIdle = GetPositiveTimeSpan(arteryConfig, "advanced.stop-quarantined-after-idle", TimeSpan.FromSeconds(3));
 
             // Zero is a legal, meaningful value here (unlike every other timeout in this class):
             // it selects the pre-flush behavior of draining straight to Dropped. Only a negative

@@ -18,7 +18,7 @@ namespace Akka.Remote.Artery
     ///
     /// Liveness heartbeat for the Artery control stream (design.md task group 6, "Control
     /// Stream" -- tasks 6.4/6.6). Inserted ONLY into the control outbound pipeline, UPSTREAM of
-    /// <see cref="OutboundHandshakeStage"/> (see <c>ArteryRemoting.MaterializeOutboundStream</c>):
+    /// <see cref="OutboundHandshakeStage"/> (see <c>ArteryRemoting.RunOutbound</c>):
     /// a pass-through <c>GraphStage&lt;FlowShape&lt;IOutboundEnvelope, IOutboundEnvelope&gt;&gt;</c>
     /// that injects an <see cref="ArteryHeartbeat"/> control envelope whenever the stream has been
     /// idle (no element has flowed) for at least <see cref="Interval"/>.

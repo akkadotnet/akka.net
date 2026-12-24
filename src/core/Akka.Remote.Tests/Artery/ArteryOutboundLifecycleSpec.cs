@@ -173,6 +173,63 @@ namespace Akka.Remote.Tests.Artery
             await AssertStaysQuietAsync(this, association, QuietWindow);
         }
 
+        [Fact(DisplayName = "Sends from several threads racing many stream stops are each dropped exactly once; none is left in the queue")]
+        public async Task Should_Account_For_Every_Concurrent_Send_Across_Many_Stops()
+        {
+            const int rounds = 25;
+            const int senders = 4;
+            const int perSender = 50;
+            var cancellation = TestContext.Current.CancellationToken;
+            var silent = SilentAddress(PeerSystemName);
+            var dropped = SubscribeDropped();
+            var association = Transport.Registry.AssociationFor(silent);
+            var target = RARP.For(Sys).Provider.ResolveActorRef($"{silent}/user/target");
+            var reason = new OutboundStreamStoppedException("stopped by the test");
+
+            // Nothing ever connects, so nothing is written: every send must come back as Dropped. Each
+            // stop drains the queue, releases the gate and checks the queue again while senders keep
+            // writing, which is the race the re-check exists for.
+            var stops = 0;
+            for (var round = 0; round < rounds; round++)
+            {
+                var sending = Enumerable.Range(0, senders).Select(sender => Task.Run(async () =>
+                {
+                    for (var i = 0; i < perSender; i++)
+                    {
+                        target.Tell($"r{round}-s{sender}-{i}");
+                        if (i % 5 == 0)
+                            await Task.Yield();
+                    }
+                }, cancellation)).ToArray();
+
+                var all = Task.WhenAll(sending);
+                while (!all.IsCompleted)
+                {
+                    if (association.StopRun(ArteryStreamId.Ordinary, reason))
+                        stops++;
+                    await Task.Yield();
+                }
+
+                await all;
+            }
+
+            stops.Should().BeGreaterThan(rounds, "the test must stop runs while senders write");
+            var expected = rounds * senders * perSender;
+            var seen = new Dictionary<object, int>();
+            await AwaitAssertAsync(async () =>
+            {
+                while (dropped.HasMessages)
+                {
+                    var message = (await dropped.ExpectMsgAsync<Dropped>(cancellationToken: cancellation)).Message;
+                    seen[message] = seen.TryGetValue(message, out var count) ? count + 1 : 1;
+                }
+
+                seen.Count.Should().Be(expected, "every send must be published as Dropped");
+            }, QuietWithin, cancellationToken: cancellation);
+            seen.Values.Should().OnlyContain(count => count == 1, "a send is dropped exactly once");
+            await AwaitAssertAsync(() => AssertNothingPending(association), QuietWithin, cancellationToken: cancellation);
+        }
+
         [Fact(DisplayName = "A send made after a late system starts is delivered; a send made before it started is not")]
         public async Task Should_Deliver_Sends_Made_After_A_Late_System_Starts()
         {
@@ -251,6 +308,38 @@ namespace Akka.Remote.Tests.Artery
             finally
             {
                 await replacement.Terminate().AwaitWithTimeout(10.Seconds());
+            }
+        }
+
+        [Fact(DisplayName = "A connection lost inside the retry budget keeps the queue: every message sent across the blip arrives, in order")]
+        public async Task Should_Keep_The_Queue_When_A_Connection_Is_Lost_Inside_The_Budget()
+        {
+            var cancellation = TestContext.Current.CancellationToken;
+            var a = Node.Create(this, "OutboundLifecycleA");
+            var b = Node.Create(this, "OutboundLifecycleB");
+            try
+            {
+                var received = CreateTestProbe(b.System);
+                b.System.ActorOf(Props.Create(() => new Forward(received.Ref)), "sink");
+                var sink = await a.System.ActorSelection($"{b.Address}/user/sink").ResolveOne(5.Seconds(), cancellation);
+                sink.Tell("before");
+                await received.ExpectMsgAsync("before", 5.Seconds(), cancellationToken: cancellation);
+                var dropped = SubscribeDropped(a.System);
+
+                a.AbortOrdinaryConnection();
+                var across = Enumerable.Range(0, 50).Select(i => $"across-{i}").ToList();
+                foreach (var message in across)
+                    sink.Tell(message);
+
+                foreach (var message in across)
+                    await received.ExpectMsgAsync(message, 10.Seconds(), cancellationToken: cancellation);
+                await dropped.ExpectNoMsgAsync(Backoff * 2, cancellation);
+                a.AssociationTo(b).IsOutboundMaterialized.Should().BeTrue("the run went on across the blip");
+            }
+            finally
+            {
+                await a.System.Terminate().AwaitWithTimeout(10.Seconds());
+                await b.System.Terminate().AwaitWithTimeout(10.Seconds());
             }
         }
 
@@ -392,6 +481,7 @@ namespace Akka.Remote.Tests.Artery
         private sealed class Node
         {
             private Action? _abort;
+            private Action? _abortOrdinary;
             private int _connections;
 
             public volatile bool DropAcks;
@@ -419,8 +509,12 @@ namespace Akka.Remote.Tests.Artery
 
             private ArteryTransportSetup Setup() => new(
                 dropOutboundControlMessage: message => message is SysAck && DropAcks,
-                onOutboundControlStarted: (_, abort) =>
+                onOutboundConnectionStarted: (_, streamId, abort) =>
                 {
+                    if (streamId == ArteryStreamId.Ordinary)
+                        Volatile.Write(ref _abortOrdinary, abort);
+                    if (streamId != ArteryStreamId.Control)
+                        return;
                     Volatile.Write(ref _abort, abort);
                     Interlocked.Increment(ref _connections);
                     if (Blip)
@@ -428,6 +522,8 @@ namespace Akka.Remote.Tests.Artery
                 });
 
             public void AbortControlConnection() => Volatile.Read(ref _abort)?.Invoke();
+
+            public void AbortOrdinaryConnection() => Volatile.Read(ref _abortOrdinary)?.Invoke();
 
             /// <summary>Starts an actor here and has <paramref name="watcher"/> watch it through a probe.</summary>
             public async Task<(IActorRef Target, TestProbe Probe, IActorRef Remote)> WatchedByAsync(TestKitBase kit, Node watcher, string name)
