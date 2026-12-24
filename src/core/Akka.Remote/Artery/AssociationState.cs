@@ -134,7 +134,7 @@ namespace Akka.Remote.Artery
                 {
                     // Returning THIS (not a `with` copy) is load-bearing: the CAS loops in
                     // Association detect "nothing to publish" by reference.
-                    if (!answeredOurReq || OutboundHandshakeCompleted)
+                    if (!answeredOurReq || OutboundHandshakeCompleted || IsQuarantined(peer.Uid))
                         return this;
 
                     return this with { OutboundHandshakeCompleted = true };
@@ -146,14 +146,16 @@ namespace Akka.Remote.Artery
                 {
                     Incarnation = Incarnation + 1,
                     UniqueRemoteAddress = peer,
-                    OutboundHandshakeCompleted = answeredOurReq
+                    OutboundHandshakeCompleted = answeredOurReq && !IsQuarantined(peer.Uid)
                 };
             }
 
+            // A uid quarantined before it handshaked never counts as answered: the message streams
+            // keep what they hold until they stop (design.md group 9 rule 11).
             return this with
             {
                 UniqueRemoteAddress = peer,
-                OutboundHandshakeCompleted = answeredOurReq
+                OutboundHandshakeCompleted = answeredOurReq && !IsQuarantined(peer.Uid)
             };
         }
 

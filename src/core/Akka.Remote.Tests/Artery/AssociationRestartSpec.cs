@@ -202,17 +202,19 @@ namespace Akka.Remote.Tests.Artery
             association.HasQueued(ArteryStreamId.Ordinary).Should().BeFalse();
         }
 
-        [Fact(DisplayName = "Control retries without limit only while a system message is next in its queue")]
-        public void Should_See_A_System_Message_At_The_Head_Of_The_Control_Queue()
+        [Fact(DisplayName = "Control retries without limit while a system message waits anywhere in its queue, not only at the head")]
+        public void Should_See_A_System_Message_Anywhere_In_The_Control_Queue()
         {
             var association = new AssociationRegistry().AssociationFor(NewRemote());
-            association.IsSystemMessageNextInControlQueue.Should().BeFalse();
+            association.IsSystemMessageOwed.Should().BeFalse();
             association.TryEnqueueControl(new OutboundEnvelope(new ArteryHeartbeat(), null, null)).Should().BeTrue();
-            association.IsSystemMessageNextInControlQueue.Should().BeFalse("a heartbeat is housekeeping");
+            association.IsSystemMessageOwed.Should().BeFalse("a heartbeat is housekeeping");
 
-            association.ControlReader.TryRead(out _).Should().BeTrue();
             association.TryEnqueueControl(new OutboundEnvelope(new Watch(ActorRefs.Nobody, ActorRefs.Nobody), null, "/user/target")).Should().BeTrue();
-            association.IsSystemMessageNextInControlQueue.Should().BeTrue();
+            association.IsSystemMessageOwed.Should().BeTrue("a Watch waits behind the heartbeat");
+
+            association.DrainControlToDropped(_ => { });
+            association.IsSystemMessageOwed.Should().BeFalse("the drain took the Watch");
         }
     }
 }

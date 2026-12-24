@@ -225,6 +225,8 @@ namespace Akka.Remote.Artery
                 if (CanSkipOwnHandshake(state))
                 {
                     _state = State.Completed;
+                    if (!_stage.IsControlStream)
+                        _stage.Context.HandshakeCompleted(state.UniqueRemoteAddress!.Value.Uid);
                     _reinjectDue = true;
                     ScheduleRepeatedly(LivenessTimerKey, _stage.InjectHandshakeInterval);
                     return;
@@ -488,6 +490,8 @@ namespace Akka.Remote.Artery
                     return;
 
                 _state = State.Completed;
+                if (!_stage.IsControlStream)
+                    _stage.Context.HandshakeCompleted(remote.Uid);
                 CancelTimer(RetryTimerKey);
                 CancelTimer(TimeoutTimerKey);
                 UnsubscribeHandshakeStateChanged();

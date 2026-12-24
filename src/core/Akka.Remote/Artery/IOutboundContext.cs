@@ -92,6 +92,15 @@ namespace Akka.Remote.Artery
         /// (design.md group 9 rule 3).
         /// </summary>
         void Dropped(IOutboundEnvelope envelope);
+
+        /// <summary>
+        /// Records that this message stream's handshake completed against <paramref name="uid"/>, so a
+        /// new incarnation can stop it (design.md group 9 rule 6).
+        /// </summary>
+        void HandshakeCompleted(long uid);
+
+        /// <summary>Whether the transport is shutting down: a stop then is no disagreement with the peer.</summary>
+        bool IsTransportTerminating { get; }
     }
 
     /// <summary>
@@ -110,6 +119,8 @@ namespace Akka.Remote.Artery
         private readonly Action<IControlMessageSubscriber> _unsubscribeControl;
         private readonly Action<Address, long> _quarantine;
         private readonly Action<IOutboundEnvelope> _dropped;
+        private readonly Action<long> _handshakeCompleted;
+        private readonly Func<bool> _isTransportTerminating;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="AssociationRegistryOutboundContext"/> class.
@@ -132,6 +143,8 @@ namespace Akka.Remote.Artery
         /// Reports an envelope a stopping stage took but never wrote -- see
         /// <see cref="IOutboundContext.Dropped"/>. Defaults to a no-op.
         /// </param>
+        /// <param name="handshakeCompleted">See <see cref="IOutboundContext.HandshakeCompleted"/>. Defaults to a no-op.</param>
+        /// <param name="isTransportTerminating">See <see cref="IOutboundContext.IsTransportTerminating"/>. Defaults to false.</param>
         public AssociationRegistryOutboundContext(
             AssociationRegistry registry,
             UniqueAddress localAddress,
@@ -140,7 +153,9 @@ namespace Akka.Remote.Artery
             Action<IControlMessageSubscriber>? subscribeControl = null,
             Action<IControlMessageSubscriber>? unsubscribeControl = null,
             Action<Address, long>? quarantine = null,
-            Action<IOutboundEnvelope>? dropped = null)
+            Action<IOutboundEnvelope>? dropped = null,
+            Action<long>? handshakeCompleted = null,
+            Func<bool>? isTransportTerminating = null)
         {
             _registry = registry;
             LocalAddress = localAddress;
@@ -150,6 +165,8 @@ namespace Akka.Remote.Artery
             _unsubscribeControl = unsubscribeControl ?? (static _ => { });
             _quarantine = quarantine ?? (static (_, _) => { });
             _dropped = dropped ?? (static _ => { });
+            _handshakeCompleted = handshakeCompleted ?? (static _ => { });
+            _isTransportTerminating = isTransportTerminating ?? (static () => false);
         }
 
         /// <inheritdoc/>
@@ -190,5 +207,11 @@ namespace Akka.Remote.Artery
 
         /// <inheritdoc/>
         public void Dropped(IOutboundEnvelope envelope) => _dropped(envelope);
+
+        /// <inheritdoc/>
+        public void HandshakeCompleted(long uid) => _handshakeCompleted(uid);
+
+        /// <inheritdoc/>
+        public bool IsTransportTerminating => _isTransportTerminating();
     }
 }

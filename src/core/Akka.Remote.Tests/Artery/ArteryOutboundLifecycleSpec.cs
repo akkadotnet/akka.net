@@ -477,6 +477,285 @@ namespace Akka.Remote.Tests.Artery
             }
         }
 
+        [Fact(DisplayName = "A stream started from an actor's async handler still frees the next send after that actor has stopped")]
+        public async Task Should_Not_Strand_The_Next_Send_When_The_Actor_That_Started_The_Stream_Has_Stopped()
+        {
+            var cancellation = TestContext.Current.CancellationToken;
+            var silent = SilentAddress(PeerSystemName);
+            var dropped = SubscribeDropped();
+            var association = Transport.Registry.AssociationFor(silent);
+            var target = RARP.For(Sys).Provider.ResolveActorRef($"{silent}/user/target");
+            var done = CreateTestProbe();
+
+            // The send that starts the stream runs on the actor's own task scheduler, and the actor
+            // stops before the stream does.
+            var sender = Sys.ActorOf(Props.Create(() => new AsyncSender(target)));
+            await done.WatchAsync(sender);
+            sender.Tell("send", done.Ref);
+            await done.ExpectMsgAsync("sent", cancellationToken: cancellation);
+            await done.ExpectTerminatedAsync(sender, cancellationToken: cancellation);
+            await ExpectDroppedAsync(dropped, new object[] { "from-async-handler" });
+
+            target.Tell("after-the-actor-stopped");
+            await ExpectDroppedAsync(dropped, new object[] { "after-the-actor-stopped" });
+            await AwaitAssertAsync(() => AssertNothingPending(association), QuietWithin, cancellationToken: cancellation);
+        }
+
+        [Fact(DisplayName = "A peer restarted at the same address while the streams still run never receives what was queued for the old one")]
+        public async Task Should_Stop_The_Message_Streams_When_The_Peer_Restarts_Under_Them()
+        {
+            var cancellation = TestContext.Current.CancellationToken;
+            // Slow retries, so the streams still run when the new system comes up.
+            var a = Node.Create(this, "OutboundLifecycleA", extra: "akka.remote.artery.advanced.outbound-restart-backoff = 1s");
+            var old = await Node.CreateOnFreePortAsync(this, PeerSystemName);
+            var address = old.Address;
+            ActorSystem? replacement = null;
+            using var hold = new ManualResetEventSlim(false);
+            try
+            {
+                old.System.ActorOf(Props.Create(() => new Echo()), "echo");
+                await ExchangeAsync(this, a.System, address);
+                var association = a.AssociationTo(old);
+                var oldUid = association.CurrentState.UniqueRemoteAddress!.Value.Uid;
+                var target = RARP.For(a.System).Provider.ResolveActorRef($"{address}/user/target");
+
+                // The ordinary stream loses its connection and waits to open the next one, still sure
+                // of the old peer.
+                a.HoldOrdinary = hold;
+                await old.System.Terminate().AwaitWithTimeout(10.Seconds());
+                a.AbortOrdinaryConnection();
+                await a.OrdinaryHeld.Task.WaitAsync(20.Seconds(), cancellation);
+                foreach (var message in new[] { "old-1", "old-2", "old-3" })
+                    target.Tell(message);
+
+                // The control stream reconnects to the new system first and learns its uid.
+                replacement = await CreateOnPortAsync(this, PeerSystemName, NodeConfig(address.Port!.Value));
+                var received = CreateTestProbe(replacement);
+                replacement.ActorOf(Props.Create(() => new Forward(received.Ref)), "target");
+                replacement.ActorOf(Props.Create(() => new Echo()), "echo");
+                await AwaitAssertAsync(() =>
+                {
+                    var state = association.CurrentState;
+                    state.UniqueRemoteAddress!.Value.Uid.Should().NotBe(oldUid);
+                    state.OutboundHandshakeCompleted.Should().BeTrue();
+                }, 30.Seconds(), cancellationToken: cancellation);
+
+                // A send that races the old stream's stop is dropped with it, so the exchange may need a retry.
+                hold.Set();
+                await AwaitAssertAsync(() => ExchangeAsync(this, a.System, address), 30.Seconds(), cancellationToken: cancellation);
+                target.Tell("new-1");
+                await received.ExpectMsgAsync("new-1", 10.Seconds(), cancellationToken: cancellation);
+                await received.ExpectNoMsgAsync(300.Milliseconds(), cancellation);
+            }
+            finally
+            {
+                hold.Set();
+                await a.System.Terminate().AwaitWithTimeout(10.Seconds());
+                await old.System.Terminate().AwaitWithTimeout(10.Seconds());
+                if (replacement is not null)
+                    await replacement.Terminate().AwaitWithTimeout(10.Seconds());
+            }
+        }
+
+        [Fact(DisplayName = "A Watch sent while the control connection is down never reaches a new system at the same address before it answers")]
+        public async Task Should_Not_Send_A_Watch_Left_From_The_Lost_Connection_To_A_New_Incarnation()
+        {
+            var cancellation = TestContext.Current.CancellationToken;
+            // Nothing but the Watch moves on control while the connection is down, and the remote
+            // watcher does not watch again on its own.
+            var a = Node.Create(this, "OutboundLifecycleA", extra: """
+                akka.remote.artery.advanced.outbound-restart-backoff = 5s
+                akka.remote.artery.advanced.control-heartbeat-interval = 1h
+                akka.remote.artery.advanced.inject-handshake-interval = 1h
+                akka.remote.watch-failure-detector.heartbeat-interval = 1h
+                """);
+            var old = await Node.CreateOnFreePortAsync(this, PeerSystemName);
+            var address = old.Address;
+            ActorSystem? replacement = null;
+            try
+            {
+                old.System.ActorOf(Props.Create(() => new Echo()), "echo");
+                old.System.ActorOf(Props.Create(() => new Echo()), "target");
+                await ExchangeAsync(this, a.System, address);
+                var association = a.AssociationTo(old);
+                var oldUid = association.CurrentState.UniqueRemoteAddress!.Value.Uid;
+                var oldTarget = await a.System.ActorSelection($"{address}/user/target").ResolveOne(5.Seconds(), cancellation);
+
+                await old.System.Terminate().AwaitWithTimeout(10.Seconds());
+                a.AbortControlConnection();
+                var watcher = CreateTestProbe(a.System);
+                await watcher.WatchAsync(oldTarget);
+
+                replacement = await CreateOnPortAsync(this, PeerSystemName, NodeConfig(address.Port!.Value));
+                replacement.ActorOf(Props.Create(() => new Echo()), "echo");
+                var watched = replacement.ActorOf(Props.Create(() => new Echo()), "watched");
+                await AwaitAssertAsync(() => association.CurrentState.UniqueRemoteAddress!.Value.Uid.Should().NotBe(oldUid),
+                    30.Seconds(), cancellationToken: cancellation);
+
+                // The new system's acker must take this Watch as the first one of this system.
+                IActorRef remoteWatched = null!;
+                await AwaitAssertAsync(async () =>
+                        remoteWatched = await a.System.ActorSelection($"{address}/user/watched").ResolveOne(2.Seconds(), cancellation),
+                    20.Seconds(), 250.Milliseconds(), cancellation);
+                await watcher.WatchAsync(remoteWatched);
+                watched.Tell(PoisonPill.Instance);
+                var terminated = await watcher.FishForMessageAsync<Terminated>(t => t.ActorRef.Equals(remoteWatched),
+                    10.Seconds(), cancellationToken: cancellation);
+                terminated.AddressTerminated.Should().BeFalse("the Watch must be delivered, not dropped as a duplicate");
+            }
+            finally
+            {
+                await a.System.Terminate().AwaitWithTimeout(10.Seconds());
+                await old.System.Terminate().AwaitWithTimeout(10.Seconds());
+                if (replacement is not null)
+                    await replacement.Terminate().AwaitWithTimeout(10.Seconds());
+            }
+        }
+
+        [Fact(DisplayName = "A quarantined live peer that keeps talking cannot keep this side's control stream running")]
+        public async Task Should_Stop_Control_Again_When_A_Quarantined_Peer_Draws_A_Notice()
+        {
+            var cancellation = TestContext.Current.CancellationToken;
+            var a = Node.Create(this, "OutboundLifecycleA");
+            // The peer sends nothing on its own, so each of its sends below is the only traffic.
+            var b = Node.Create(this, "OutboundLifecycleB", extra: """
+                akka.remote.artery.advanced.control-heartbeat-interval = 1h
+                akka.remote.artery.advanced.inject-handshake-interval = 1h
+                """);
+            try
+            {
+                a.System.ActorOf(Props.Create(() => new Echo()), "echo");
+                b.System.ActorOf(Props.Create(() => new Echo()), "echo");
+                await ExchangeAsync(this, a.System, b.Address);
+                await ExchangeAsync(this, b.System, a.Address);
+                var association = a.AssociationTo(b);
+                var uid = association.CurrentState.UniqueRemoteAddress!.Value.Uid;
+
+                TransportOf(a.System).Quarantine(b.Address, uid);
+                await AwaitAssertAsync(() => AssertNoStream(association), QuietWithin, cancellationToken: cancellation);
+
+                // The peer does not know yet. Its next message draws a quarantine notice, which starts
+                // control again; that run must stop too.
+                var attempts = a.Connections;
+                b.System.ActorSelection($"{a.Address}/user/echo").Tell("after-quarantine");
+                await AwaitAssertAsync(() => a.Connections.Should().BeGreaterThan(attempts), QuietWithin, cancellationToken: cancellation);
+                await AwaitAssertAsync(() => AssertNoStream(association), QuietWithin, cancellationToken: cancellation);
+                await AssertStaysQuietAsync(this, association, QuietWindow);
+            }
+            finally
+            {
+                await a.System.Terminate().AwaitWithTimeout(10.Seconds());
+                await b.System.Terminate().AwaitWithTimeout(10.Seconds());
+            }
+        }
+
+        [Fact(DisplayName = "A Watch queued behind handshake requests keeps control retrying through a long outage; the live peer is not quarantined")]
+        public async Task Should_Keep_Retrying_Control_While_A_Watch_Waits_In_Its_Queue()
+        {
+            var cancellation = TestContext.Current.CancellationToken;
+            // Ordinary traffic puts a handshake request in the control queue every 100 ms.
+            var a = Node.Create(this, "OutboundLifecycleA", extra: "akka.remote.artery.advanced.inject-handshake-interval = 100ms");
+            var b = Node.Create(this, "OutboundLifecycleB");
+            using var stopTraffic = new CancellationTokenSource();
+            Task traffic = Task.CompletedTask;
+            try
+            {
+                var received = CreateTestProbe(b.System);
+                b.System.ActorOf(Props.Create(() => new Forward(received.Ref)), "sink");
+                var target = b.System.ActorOf(Props.Create(() => new Echo()), "target");
+                var sink = await a.System.ActorSelection($"{b.Address}/user/sink").ResolveOne(5.Seconds(), cancellation);
+                var remoteTarget = await a.System.ActorSelection($"{b.Address}/user/target").ResolveOne(5.Seconds(), cancellation);
+                var association = a.AssociationTo(b);
+                var uid = association.CurrentState.UniqueRemoteAddress!.Value.Uid;
+
+                a.Blip = true;
+                a.AbortControlConnection();
+                traffic = Task.Run(async () =>
+                {
+                    for (var i = 0; !stopTraffic.IsCancellationRequested; i++)
+                    {
+                        sink.Tell($"traffic-{i}");
+                        await Task.Delay(50);
+                    }
+                });
+                await Task.Delay(300, cancellation);
+                var watcher = CreateTestProbe(a.System);
+                await watcher.WatchAsync(remoteTarget);
+
+                // More connection attempts than the three restarts of the budget.
+                var before = a.Connections;
+                await AwaitAssertAsync(() => a.Connections.Should().BeGreaterThan(before + 4),
+                    QuietWithin, cancellationToken: cancellation);
+                association.IsQuarantined(uid).Should().BeFalse("a Watch is owed, so control keeps retrying");
+
+                stopTraffic.Cancel();
+                await traffic;
+                a.Blip = false;
+                target.Tell(PoisonPill.Instance);
+                var terminated = await watcher.ExpectMsgAsync<Terminated>(10.Seconds(), cancellationToken: cancellation);
+                terminated.AddressTerminated.Should().BeFalse("the Watch must be delivered, not lost with the stream");
+            }
+            finally
+            {
+                stopTraffic.Cancel();
+                await traffic;
+                await a.System.Terminate().AwaitWithTimeout(10.Seconds());
+                await b.System.Terminate().AwaitWithTimeout(10.Seconds());
+            }
+        }
+
+        [Fact(DisplayName = "A Watch sent before an address ever answered waits with nothing running, and is delivered once it answers")]
+        public async Task Should_Deliver_A_Watch_Sent_Before_The_Address_First_Answered()
+        {
+            var cancellation = TestContext.Current.CancellationToken;
+            // The remote watcher does not watch again on its own, as for a cluster member.
+            var a = Node.Create(this, "OutboundLifecycleA", extra: "akka.remote.watch-failure-detector.heartbeat-interval = 1h");
+            var port = PortOutsideEphemeralRange();
+            var address = new Address("akka", PeerSystemName, "127.0.0.1", port);
+            ActorSystem? late = null;
+            try
+            {
+                var association = TransportOf(a.System).Registry.AssociationFor(address);
+                var remoteTarget = RARP.For(a.System).Provider.ResolveActorRef($"{address}/user/target");
+                var watcher = CreateTestProbe(a.System);
+                await watcher.WatchAsync(remoteTarget);
+
+                await AwaitAssertAsync(() => AssertNoStream(association), QuietWithin, cancellationToken: cancellation);
+                await AssertStaysQuietAsync(this, association, QuietWindow);
+
+                late = await CreateOnPortAsync(this, PeerSystemName, NodeConfig(port));
+                var target = late.ActorOf(Props.Create(() => new Echo()), "target");
+                late.ActorOf(Props.Create(() => new Echo()), "echo");
+                await ExchangeAsync(this, a.System, address);
+
+                target.Tell(PoisonPill.Instance);
+                var terminated = await watcher.ExpectMsgAsync<Terminated>(10.Seconds(), cancellationToken: cancellation);
+                terminated.AddressTerminated.Should().BeFalse("the Watch must be delivered once the address answers");
+            }
+            finally
+            {
+                await a.System.Terminate().AwaitWithTimeout(10.Seconds());
+                if (late is not null)
+                    await late.Terminate().AwaitWithTimeout(10.Seconds());
+            }
+        }
+
+        /// <summary>Sends from inside an async handler, after an await, then stops.</summary>
+        private sealed class AsyncSender : ReceiveActor
+        {
+            public AsyncSender(IActorRef target)
+            {
+                ReceiveAsync<string>(async _ =>
+                {
+                    var replyTo = Sender;
+                    await Task.Yield();
+                    target.Tell("from-async-handler");
+                    replyTo.Tell("sent");
+                    Context.Stop(Self);
+                });
+            }
+        }
+
         /// <summary>A system whose control connections can be failed on demand and whose Acks can be dropped.</summary>
         private sealed class Node
         {
@@ -486,6 +765,12 @@ namespace Akka.Remote.Tests.Artery
 
             public volatile bool DropAcks;
             public volatile bool Blip;
+
+            /// <summary>While set and not signalled, a new ordinary connection waits for it before it opens.</summary>
+            public volatile ManualResetEventSlim? HoldOrdinary;
+
+            /// <summary>Completes when an ordinary connection starts waiting on <see cref="HoldOrdinary"/>.</summary>
+            public TaskCompletionSource OrdinaryHeld { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
             public ActorSystem System { get; private set; } = null!;
             public int Connections => Volatile.Read(ref _connections);
             public Address Address => AddressOf(System);
@@ -512,7 +797,14 @@ namespace Akka.Remote.Tests.Artery
                 onOutboundConnectionStarted: (_, streamId, abort) =>
                 {
                     if (streamId == ArteryStreamId.Ordinary)
+                    {
                         Volatile.Write(ref _abortOrdinary, abort);
+                        if (HoldOrdinary is { } hold)
+                        {
+                            OrdinaryHeld.TrySetResult();
+                            hold.Wait(TimeSpan.FromSeconds(30));
+                        }
+                    }
                     if (streamId != ArteryStreamId.Control)
                         return;
                     Volatile.Write(ref _abort, abort);

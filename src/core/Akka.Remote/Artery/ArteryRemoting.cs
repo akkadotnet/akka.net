@@ -328,7 +328,8 @@ namespace Akka.Remote.Artery
             // OutboundControlQueueSize / OutboundLargeMessageQueueSize (task 10.2).
             _registry = new AssociationRegistry(
                 _settings.OutboundMessageQueueSize, _settings.OutboundControlQueueSize, _settings.OutboundLargeMessageQueueSize,
-                _settings.OutboundLanes);
+                _settings.OutboundLanes,
+                onQuarantinedPeer: association => ArmQuarantinedStop(association.RemoteAddress, association));
 
             // advanced.test-mode (Pekko ArteryTransport parity): the shared blackhole state the
             // failure-injection test stages consult. Deliberately NULL (not merely empty) when
@@ -638,6 +639,11 @@ namespace Akka.Remote.Artery
                     $"Outbound Artery large-message queue to [{remoteAddress}] drained on transport shutdown",
                     ActorRefs.NoSender,
                     System.DeadLetters)));
+
+                // System messages that waited, with no run, for an address that never answered.
+                if (!association.IsControlOutboundMaterialized && association.CurrentState.UniqueRemoteAddress is null)
+                    association.SystemMessageDeliveryState.DropBuffer(envelope => DropOutbound(envelope,
+                        $"System message to [{remoteAddress}] dropped on transport shutdown"));
             }
 
             // Drain the INBOUND remote-deploy retry buffers the same way: first-messages still
@@ -885,7 +891,7 @@ namespace Akka.Remote.Artery
             {
                 // A selection pierces the quarantine and may start a stream, and a uid quarantined
                 // before its handshake may have streams running: stop them again later.
-                ArmQuarantinedStop(remoteAddress, association, peer.Uid);
+                ArmQuarantinedStop(remoteAddress, association);
                 if (message is not ActorSelectionMessage)
                 {
                     if (association.ShouldLogQuarantineDrop(peer.Uid))
@@ -1017,7 +1023,12 @@ namespace Akka.Remote.Artery
 
                     // Reliable state is reset by the delivery stage when it sees the quarantined
                     // current uid. The streams stop once the notice has had time to go out.
-                    ArmQuarantinedStop(address, association, u);
+                    ArmQuarantinedStop(address, association);
+                }
+                else
+                {
+                    // Not the current uid: remembered, and the peer may never have answered.
+                    DropUnansweredSystemMessages(address, association, $"uid [{u}] was quarantined");
                 }
             }
             else
@@ -1027,9 +1038,13 @@ namespace Akka.Remote.Artery
                 // alongside the control stream + reliable system-message delivery -- see design.md
                 // "Reliable system-message delivery (gate G3)". Logging (not throwing) is the
                 // reasonable G2 behavior: a uid-less quarantine request must not crash the caller.
-                _log.Warning(
-                    "Quarantine requested for [{0}] without a uid; full non-uid quarantine semantics land at " +
-                    "gate G3. No action taken.", address);
+                // The remote watcher gives up this way on an address that never answered: system
+                // messages kept for it are dropped, and later ones are not kept.
+                _log.Warning("Quarantine requested for [{0}] without a uid. Only system messages that wait for " +
+                             "it to answer are dropped.", address);
+                var association = _registry.AssociationFor(address);
+                association.GiveUpBeforeUid();
+                DropUnansweredSystemMessages(address, association, "the address was given up before it answered");
             }
         }
 
@@ -1037,7 +1052,11 @@ namespace Akka.Remote.Artery
         /// Stops the outbound streams of a uid that a quarantine left idle (design.md group 9 rule 8;
         /// Pekko's stop-quarantined-after-idle). One timer per association at a time.
         /// </summary>
-        private void ArmQuarantinedStop(Address remoteAddress, Association association, long uid)
+        /// <remarks>
+        /// Armed by every send and control message toward a quarantined uid, and when a uid quarantined
+        /// before its handshake handshakes, so a run that traffic started again stops again.
+        /// </remarks>
+        private void ArmQuarantinedStop(Address remoteAddress, Association association)
         {
             if (!association.TryArmQuarantinedStop())
                 return;
@@ -1046,11 +1065,31 @@ namespace Akka.Remote.Artery
             {
                 association.DisarmQuarantinedStop();
                 var state = association.CurrentState;
-                if (state.UniqueRemoteAddress is not { } peer || peer.Uid != uid || !state.IsQuarantined(uid))
+                if (state.UniqueRemoteAddress is not { } peer || !state.IsQuarantined(peer.Uid))
                     return;
 
-                if (association.StopAllRuns(new OutboundStreamStoppedException($"uid [{uid}] is quarantined")))
-                    _log.Debug("Stopped the outbound streams to quarantined [{0}] uid [{1}].", remoteAddress, uid);
+                if (association.StopAllRuns(new OutboundStreamStoppedException($"uid [{peer.Uid}] is quarantined")))
+                    _log.Debug("Stopped the outbound streams to quarantined [{0}] uid [{1}].", remoteAddress, peer.Uid);
+            });
+        }
+
+        /// <summary>
+        /// Drops the system messages that wait for an address with no known uid to answer (design.md
+        /// group 9 rule 12). Only while no control run owns them; a running one drops them when it stops.
+        /// </summary>
+        private void DropUnansweredSystemMessages(Address remoteAddress, Association association, string reason)
+        {
+            if (association.CurrentState.UniqueRemoteAddress is not null)
+                return;
+
+            association.EnsureControlOutboundMaterialized(a =>
+            {
+                var delivery = a.SystemMessageDeliveryState;
+                delivery.DropBuffer(envelope => DropOutbound(envelope, $"System message to [{remoteAddress}] dropped: {reason}"));
+                delivery.NextSeq = 1;
+                a.ResetControlGate();
+                if (a.HasQueued(ArteryStreamId.Control))
+                    StartOutbound(remoteAddress, a, ArteryStreamId.Control);
             });
         }
 
@@ -1065,7 +1104,9 @@ namespace Akka.Remote.Artery
                 return;
 
             var association = _registry.AssociationFor(address);
-            switch (association.Close(uid, new OutboundStreamStoppedException($"uid [{uid}] was closed: {reason}")))
+            var closed = association.Close(uid, new OutboundStreamStoppedException($"uid [{uid}] was closed: {reason}"));
+            DropUnansweredSystemMessages(address, association, $"uid [{uid}] was closed");
+            switch (closed)
             {
                 case true:
                     _log.Info("Association to [{0}] with uid [{1}] closed: {2}", address, uid, reason);
@@ -1898,6 +1939,11 @@ namespace Akka.Remote.Artery
 
             if (!association.IsControlOutboundMaterialized)
                 association.EnsureControlOutboundMaterialized(a => MaterializeControlOutbound(remoteAddress, a));
+
+            // A notice or a reply to a quarantined peer may have started control again (Pekko arms
+            // its idle stop on every control send).
+            if (association.CurrentState is { UniqueRemoteAddress: { } peer } state && state.IsQuarantined(peer.Uid))
+                ArmQuarantinedStop(remoteAddress, association);
         }
 
         /// <summary>
@@ -2053,8 +2099,8 @@ namespace Akka.Remote.Artery
             // released so the association is not left latched with nothing running.
             if (IsTransportTerminating())
             {
-                ResetGateFor(association, streamId);
                 _log.Debug("Artery {0} outbound stream to [{1}] not started: transport is terminating.", streamId, remoteAddress);
+                DropQueueAndRelease(remoteAddress, association, streamId, "the transport is terminating");
                 return;
             }
 
@@ -2107,28 +2153,21 @@ namespace Akka.Remote.Artery
                                       e is InvalidOperationException && IsActorSystemTerminating())
             {
                 // Lost the race with teardown: the materializer went away between the check above and
-                // Run(). Stop whatever part of the run did start, then release the gate.
+                // Run(). Stop whatever part of the run did start, then drop the queue.
                 run.Stop(new OutboundStreamStoppedException("transport is terminating"));
                 association.ClearRun(run);
-                ResetGateFor(association, streamId);
                 _log.Debug("Artery {0} outbound stream to [{1}] not started: transport is terminating.", streamId, remoteAddress);
+                DropQueueAndRelease(remoteAddress, association, streamId, "the transport is terminating");
                 return;
             }
             catch (Exception e)
             {
-                // Nothing would read the queue until the next send, which may never come, so drop it
-                // now. Drain, release the gate, then drain again: a send that found the gate still
-                // latched is caught by the second drain, a later one starts its own run.
+                // Nothing would read the queue until the next send, which may never come, so drop it now.
                 run.Stop(new OutboundStreamStoppedException("the stream failed to start"));
                 association.ClearRun(run);
                 _log.Error(e, "Artery {0} outbound stream to [{1}] failed to start. Queued messages are dropped.",
                     streamId, remoteAddress);
-                var reason = $"Outbound Artery {streamId} stream to [{remoteAddress}] failed to start: {e.Message}";
-                var droppedSystemMessage = false;
-                association.Drain(streamId, envelope => droppedSystemMessage |= DropOutbound(envelope, reason));
-                ResetGateFor(association, streamId);
-                association.Drain(streamId, envelope => droppedSystemMessage |= DropOutbound(envelope, reason));
-                if (droppedSystemMessage)
+                if (DropQueueAndRelease(remoteAddress, association, streamId, $"the stream failed to start: {e.Message}"))
                     QuarantineForLostSystemMessage(remoteAddress, association);
                 return;
             }
@@ -2136,8 +2175,37 @@ namespace Akka.Remote.Artery
             // Shutdown waits on the write side while it flushes; see FlushOutboundStreamsAsync.
             association.SetOutboundStreamCompletion(streamId, written);
             stopped.Add(written);
-            // Not inline: the last task may complete inside a stopping stage.
-            Task.WhenAll(stopped).ContinueWith(_ => OnRunStopped(remoteAddress, association, run, written));
+
+            // The message runs alive when control's connection side ended. Its stop handler stops only
+            // these, not a run started by a send after the peer came back (design.md group 9 rule 5).
+            Task<(OutboundRun? Ordinary, OutboundRun? Large)>? runsAtStop = null;
+            if (streamId == ArteryStreamId.Control)
+            {
+                runsAtStop = written.ContinueWith(_ => (association.CurrentRun(ArteryStreamId.Ordinary), association.CurrentRun(ArteryStreamId.Large)),
+                    CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                stopped.Add(runsAtStop);
+            }
+            // Not inline: the last task may complete inside a stopping stage. TaskScheduler.Default:
+            // the send that started the run may be running on an actor's task scheduler, and a
+            // continuation queued there is lost when that actor stops, latching the gate for good.
+            Task.WhenAll(stopped).ContinueWith(_ => OnRunStopped(remoteAddress, association, run, written, runsAtStop?.Result),
+                CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        }
+
+        /// <summary>
+        /// Drops what a run that never started left in the queue. Drain, release the gate, then drain
+        /// again: a send that found the gate still latched is caught by the second drain, a later one
+        /// starts its own run (or, while the transport terminates, is dropped the same way).
+        /// </summary>
+        /// <returns>Whether a system message was dropped.</returns>
+        private bool DropQueueAndRelease(Address remoteAddress, Association association, ArteryStreamId streamId, string why)
+        {
+            var reason = $"Outbound Artery {streamId} stream to [{remoteAddress}] not started: {why}";
+            var droppedSystemMessage = false;
+            association.Drain(streamId, envelope => droppedSystemMessage |= DropOutbound(envelope, reason));
+            ResetGateFor(association, streamId);
+            association.Drain(streamId, envelope => droppedSystemMessage |= DropOutbound(envelope, reason));
+            return droppedSystemMessage;
         }
 
         /// <summary>
@@ -2164,7 +2232,15 @@ namespace Akka.Remote.Artery
                     if (!IsTransportTerminating())
                         Quarantine(address, uid);
                 },
-                dropped: envelope => DropOutbound(envelope, dropReason));
+                dropped: envelope => DropOutbound(envelope, dropReason),
+                handshakeCompleted: uid =>
+                {
+                    // Recorded first, then checked: a new incarnation that came in meanwhile either sees
+                    // this uid on the run or is seen here (design.md group 9 rule 6).
+                    run.HandshakeCompleted(uid);
+                    Association.StopIfNotFor(run, association.CurrentState.UniqueRemoteAddress?.Uid ?? uid);
+                },
+                isTransportTerminating: IsTransportTerminating);
 
             // The run's kill switch at the head: stopping the run fails every stage downstream of it
             // and cancels the queue reader.
@@ -2203,8 +2279,14 @@ namespace Akka.Remote.Artery
                     source = source.Via(Flow.FromGraph(new OutboundTestStage(context, controlTestState)));
 
                 // Last check after the handshake: it may have held a notice for a replaced uid, or a
-                // resend numbered before a quarantine.
-                source = source.Where(association.ShouldSendControl);
+                // resend numbered before a quarantine. It also notes whether the element that passed
+                // last was a system message; see ConnectionWithRestart.
+                source = source.Where(element =>
+                {
+                    var send = association.ShouldSendControl(element);
+                    run.LastSentWasSystemMessage = send && element.Message is SystemMessageEnvelope;
+                    return send;
+                });
             }
 
             // The ordinary stream may put several frames in one element; control and large encode one
@@ -2280,7 +2362,7 @@ namespace Akka.Remote.Artery
                     run.KillSwitch.Abort(t.Exception!.GetBaseException());
                 else
                     run.KillSwitch.Shutdown();
-            }, TaskContinuationOptions.ExecuteSynchronously);
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
         /// <summary>
         /// The run's TCP connection, opened again after a loss (design.md group 9 rule 1). Each
@@ -2301,17 +2383,16 @@ namespace Akka.Remote.Artery
             return RestartSink.WithBackoff(() =>
             {
                 // No retry limit while the peer's uid is unknown (handshake-timeout ends the run), nor
-                // on control while a system message waits for its acknowledgement or is next in the
-                // queue. give-up-system-message-after without a connection ends that, even for a message
-                // the delivery stage never pulled. Heartbeats alone do not count.
+                // on control while a system message waits in its queue or for its acknowledgement.
+                // give-up-system-message-after without a connection ends that, even for a message the
+                // delivery stage never pulled. Heartbeats alone do not count.
                 var unlimited = association.CurrentState.UniqueRemoteAddress is null ||
-                                streamId == ArteryStreamId.Control &&
-                                (association.SystemMessageDeliveryState.Buffer.Count > 0 || association.IsSystemMessageNextInControlQueue);
+                                streamId == ArteryStreamId.Control && association.IsSystemMessageOwed;
                 var first = run.Connections == 0;
                 if (!run.TryStartConnection(unlimited))
                     throw new OutboundStreamStoppedException(
                         $"its connection was lost {OutboundRun.MaxRestartsAfterHandshake + 1} times in a row",
-                        LogLevel.WarningLevel);
+                        LogLevel.InfoLevel);
 
                 if (!first)
                 {
@@ -2323,11 +2404,30 @@ namespace Akka.Remote.Artery
                         association.ResetOutboundHandshake();
                 }
 
-                var flow = Flow.Create<ReadOnlySequence<byte>>()
+                var flow = Flow.Create<ReadOnlySequence<byte>>();
+
+                // The first element a new control connection gets may be one the lost connection never
+                // took, left waiting in the restart stage. If it is a numbered system message, it was
+                // passed before this reconnect reset the handshake, and a new incarnation at the address
+                // must not get it before it answers. It stays in the delivery buffer, which sends it again.
+                if (streamId == ArteryStreamId.Control && !first)
+                {
+                    var firstElement = true;
+                    flow = flow.Where(_ =>
+                    {
+                        if (!firstElement)
+                            return true;
+                        firstElement = false;
+                        return !run.LastSentWasSystemMessage;
+                    });
+                }
+
+                flow = flow
                     .Prepend(Source.Single(BuildPreamble(streamId)))
                     .WatchTermination((mat, lost) =>
                     {
-                        lost.ContinueWith(_ => run.ConnectionLost(), TaskContinuationOptions.ExecuteSynchronously);
+                        lost.ContinueWith(_ => run.ConnectionLost(),
+                            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                         return mat;
                     });
                 if (_onOutboundConnectionStarted is { } hook)
@@ -2350,7 +2450,7 @@ namespace Akka.Remote.Artery
                                 return;
                             run.ConnectionEstablished();
                             ReportOutboundConnectionEstablished(association, streamId, remoteAddress);
-                        }, TaskContinuationOptions.ExecuteSynchronously);
+                        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                         return NotUsed.Instance;
                     });
             }, settings);
@@ -2359,11 +2459,10 @@ namespace Akka.Remote.Artery
         private void LogReconnectAttempt(Address remoteAddress, Association association, ArteryStreamId streamId)
         {
             var attempt = association.RegisterOutboundRestartFault(streamId);
-            if (ShouldWarnReconnectAttempt(attempt))
+            if (attempt == 1 && association.TryClaimOutageWarning())
                 _log.Warning(
-                    "Artery {0} outbound connection to [{1}] lost; reconnecting (attempt {2}, outage {3}). " +
-                    "Further attempts are logged at DEBUG, with a WARNING every {4} attempts.",
-                    streamId, remoteAddress, attempt, association.OutboundOutageDuration(streamId), ReconnectWarningAttemptInterval);
+                    "Artery {0} outbound connection to [{1}] lost; reconnecting. Further attempts are logged at DEBUG.",
+                    streamId, remoteAddress);
             else
                 _log.Debug("Artery {0} outbound connection to [{1}] lost; reconnecting (attempt {2}).", streamId, remoteAddress, attempt);
         }
@@ -2374,7 +2473,8 @@ namespace Akka.Remote.Artery
         /// next send start a new run. A send that raced the stop found the gate still latched; the
         /// re-check after the reset starts the run it needs.
         /// </summary>
-        private void OnRunStopped(Address remoteAddress, Association association, OutboundRun run, Task written)
+        private void OnRunStopped(Address remoteAddress, Association association, OutboundRun run, Task written,
+            (OutboundRun? Ordinary, OutboundRun? Large)? runsAtStop)
         {
             association.ClearRun(run);
             var streamId = run.StreamId;
@@ -2392,6 +2492,28 @@ namespace Akka.Remote.Artery
                 ? $"Outbound Artery {streamId} stream to [{remoteAddress}] stopped"
                 : $"Outbound Artery {streamId} stream to [{remoteAddress}] stopped: {cause.Message}";
             var droppedSystemMessage = false;
+            if (streamId == ArteryStreamId.Control && association.CurrentState.UniqueRemoteAddress is null)
+            {
+                // No uid: no peer has seen these system messages. After a handshake timeout they wait
+                // for the address to answer, with nothing running (design.md group 9 rule 12).
+                var delivery = association.SystemMessageDeliveryState;
+                if (!shutDown && cause is HandshakeTimeoutException && association.CanKeepUnansweredSystemMessages)
+                {
+                    association.Drain(streamId, envelope =>
+                    {
+                        if (envelope.Message is ISystemMessage systemMessage && delivery.Buffer.Count < _settings.SystemMessageBufferSize)
+                            delivery.Add(systemMessage, envelope.RecipientPath, _localUniqueAddress);
+                        else
+                            DropOutbound(envelope, reason);
+                    });
+                }
+                else
+                {
+                    delivery.DropBuffer(envelope => DropOutbound(envelope, reason));
+                    delivery.NextSeq = 1;
+                }
+            }
+
             association.Drain(streamId, envelope => droppedSystemMessage |= DropOutbound(envelope, reason));
 
             // Shutdown keeps the gate latched: that stream must stay down.
@@ -2399,7 +2521,13 @@ namespace Akka.Remote.Artery
                 return;
 
             if (droppedSystemMessage)
+            {
                 QuarantineForLostSystemMessage(remoteAddress, association);
+                // The quarantine notice alone must not start control again: the peer learns of its
+                // quarantine from its next message.
+                if (streamId == ArteryStreamId.Control)
+                    association.Drain(streamId, envelope => DropOutbound(envelope, reason));
+            }
 
             // The next message-stream run waits for the peer to answer again before it sends.
             association.ResetOutboundHandshake();
@@ -2410,8 +2538,8 @@ namespace Akka.Remote.Artery
                 // Not after a handshake timeout: no peer answered, and a message run started since has
                 // its own handshake timeout and may be talking to a system that has just started.
                 var controlStopped = new OutboundStreamStoppedException($"the control stream to [{remoteAddress}] stopped");
-                association.StopRun(ArteryStreamId.Ordinary, controlStopped);
-                association.StopRun(ArteryStreamId.Large, controlStopped);
+                runsAtStop?.Ordinary?.Stop(controlStopped);
+                runsAtStop?.Large?.Stop(controlStopped);
             }
 
             ResetGateFor(association, streamId);
@@ -2444,19 +2572,6 @@ namespace Akka.Remote.Artery
             }
         }
 
-        /// <summary>
-        /// Reconnect-fault log cadence: the first failed reconnect of an outage logs at WARNING, every
-        /// multiple of this many attempts logs another WARNING, and the rest log at DEBUG.
-        /// </summary>
-        private const int ReconnectWarningAttemptInterval = 10;
-
-        /// <summary>
-        /// Returns whether a failed reconnect attempt should remain operator-visible at WARNING.
-        /// Attempt one announces the outage; every tenth attempt reports that it is still active.
-        /// Kept pure so the cadence is covered without timing a live reconnect loop.
-        /// </summary>
-        internal static bool ShouldWarnReconnectAttempt(int attempt) =>
-            attempt == 1 || attempt > 0 && attempt % ReconnectWarningAttemptInterval == 0;
 
         /// <summary>
         /// Called when an outbound TCP connection is established: ends the reconnect-log cadence for
@@ -2465,6 +2580,7 @@ namespace Akka.Remote.Artery
         private void ReportOutboundConnectionEstablished(Association association, ArteryStreamId streamId, Address remoteAddress)
         {
             var failedAttempts = association.ResetOutboundRestartFaults(streamId);
+            association.EndOutage();
             if (failedAttempts > 0)
                 _log.Info(
                     "Artery {0} outbound connection to [{1}] reconnected after {2} failed attempt(s).",

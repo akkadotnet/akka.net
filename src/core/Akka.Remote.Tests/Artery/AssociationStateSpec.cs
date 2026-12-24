@@ -197,6 +197,8 @@ namespace Akka.Remote.Tests.Artery
             acted.Should().BeFalse("there is no current peer to notify");
             newState.CompleteHandshake(peer).IsQuarantined(peer.Uid).Should().BeTrue(
                 "a peer the cluster already gave up on must not start a fresh delivery window");
+            newState.CompleteOutboundHandshake(peer).OutboundHandshakeCompleted.Should().BeFalse(
+                "its answer must not release what the message streams hold");
         }
 
         #endregion

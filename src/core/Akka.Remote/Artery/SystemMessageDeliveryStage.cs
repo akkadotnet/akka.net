@@ -9,6 +9,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Akka.Dispatch.SysMsg;
 using Akka.Event;
@@ -48,6 +49,33 @@ namespace Akka.Remote.Artery
         public int CurrentIncarnation { get; set; }
 
         private int _clearedQuarantineIncarnation;
+        private int _queuedForControl;
+
+        /// <summary>System messages in the control queue that no delivery stage has taken yet. Any thread.</summary>
+        public int QueuedForControl => Volatile.Read(ref _queuedForControl);
+
+        /// <summary>A system message went into the control queue.</summary>
+        public void SystemMessageQueued() => Interlocked.Increment(ref _queuedForControl);
+
+        /// <summary>A system message left the control queue: a delivery stage took it, or a drain did.</summary>
+        public void SystemMessageTaken() => Interlocked.Decrement(ref _queuedForControl);
+
+        /// <summary>Numbers <paramref name="message"/> and adds it to <see cref="Buffer"/>. Only its current owner calls this.</summary>
+        public OutboundSystemMessageEnvelope Add(ISystemMessage message, string? recipientPath, UniqueAddress localAddress)
+        {
+            var seq = NextSeq++;
+            var envelope = new SystemMessageEnvelope(message, seq, localAddress, recipientPath ?? string.Empty);
+            var wrapped = new OutboundSystemMessageEnvelope(envelope, CurrentIncarnation);
+            Buffer.Enqueue((seq, wrapped, DateTime.UtcNow));
+            return wrapped;
+        }
+
+        /// <summary>Hands every buffered envelope to <paramref name="dropped"/>. Only its current owner calls this.</summary>
+        public void DropBuffer(Action<IOutboundEnvelope> dropped)
+        {
+            while (Buffer.Count > 0)
+                dropped(Buffer.Dequeue().Envelope);
+        }
 
         /// <summary>
         /// Whether the current uid is quarantined or closed and this incarnation has not been reset for
@@ -249,15 +277,28 @@ namespace Akka.Remote.Artery
                 _stage.Context.UnsubscribeControl(this);
                 _stage.Context.UnsubscribeHandshakeStateChanged(this);
 
+                // A pass-through element (a remote deployment request, say) waiting here was taken from
+                // the queue, so the run's drain cannot see it.
+                while (_outQueue.Count > 0)
+                {
+                    var waiting = _outQueue.Dequeue();
+                    if (waiting.Message is not SystemMessageEnvelope)
+                        _stage.Context.Dropped(waiting);
+                }
+
+                // With no uid known, no peer has seen these numbers; the transport decides whether
+                // they wait for the address to answer (design.md group 9 rule 12).
                 var association = _stage.Context.AssociationState;
-                var owed = State.Buffer.Count;
-                DropBuffer();
                 if (association.UniqueRemoteAddress is not { } peer)
                 {
-                    // No peer ever saw these numbers.
-                    State.NextSeq = 1;
+                    _stage._stopped.TrySetResult(Done.Instance);
+                    return;
                 }
-                else if (owed > 0 && !association.IsQuarantined(peer.Uid) && !association.IsClosed(peer.Uid))
+
+                var owed = State.Buffer.Count;
+                DropBuffer();
+                if (owed > 0 && !_stage.Context.IsTransportTerminating &&
+                    !association.IsQuarantined(peer.Uid) && !association.IsClosed(peer.Uid))
                 {
                     Log.Warning(
                         "Outbound control stream to [{0}] stopped with {1} system message(s) unacknowledged. " +
@@ -328,11 +369,7 @@ namespace Akka.Remote.Artery
                 return false;
             }
 
-            private void DropBuffer()
-            {
-                while (State.Buffer.Count > 0)
-                    _stage.Context.Dropped(State.Buffer.Dequeue().Envelope);
-            }
+            private void DropBuffer() => State.DropBuffer(_stage.Context.Dropped);
 
             /// <inheritdoc/>
             /// <remarks>
@@ -429,6 +466,7 @@ namespace Akka.Remote.Artery
                         break;
 
                     case ISystemMessage systemMessage:
+                        State.SystemMessageTaken();
                         var association = _stage.Context.AssociationState;
                         if (association.UniqueRemoteAddress is not { } peer ||
                             !(association.IsQuarantined(peer.Uid) || association.IsClosed(peer.Uid)))
@@ -454,11 +492,7 @@ namespace Akka.Remote.Artery
                     return;
                 }
 
-                var seq = State.NextSeq++;
-                var envelope = new SystemMessageEnvelope(systemMessage, seq, _stage.Context.LocalAddress, elem.RecipientPath ?? string.Empty);
-                var wrapped = new OutboundSystemMessageEnvelope(envelope, State.CurrentIncarnation);
-                State.Buffer.Enqueue((seq, wrapped, DateTime.UtcNow));
-                _outQueue.Enqueue(wrapped);
+                _outQueue.Enqueue(State.Add(systemMessage, elem.RecipientPath, _stage.Context.LocalAddress));
             }
 
             public void OnPull()

@@ -179,6 +179,12 @@ namespace Akka.Remote.Artery
         // 1 while a quarantined-association stop is scheduled; see TryArmQuarantinedStop.
         private int _quarantinedStopArmed;
 
+        // 1 once a lost connection of the current outage has been logged at WARNING; see TryClaimOutageWarning.
+        private int _outageWarned;
+
+        // Set when the address was given up on before it ever answered; see CanKeepUnansweredSystemMessages.
+        private volatile bool _givenUpBeforeUid;
+
         /// <summary>
         /// The "this materialization has finished writing" task of the CURRENT materialization of
         /// each outbound stream, or <see langword="null"/> if that stream has never been
@@ -538,14 +544,35 @@ namespace Akka.Remote.Artery
         /// <returns>Whether a run was running.</returns>
         public bool StopRun(ArteryStreamId streamId, Exception reason)
         {
-            var run = streamId switch
-            {
-                ArteryStreamId.Control => _controlRun,
-                ArteryStreamId.Large => _largeRun,
-                _ => _ordinaryRun
-            };
+            var run = CurrentRun(streamId);
             run?.Stop(reason);
             return run is not null;
+        }
+
+        /// <summary>The current run of <paramref name="streamId"/>, or <see langword="null"/>.</summary>
+        public OutboundRun? CurrentRun(ArteryStreamId streamId) => streamId switch
+        {
+            ArteryStreamId.Control => _controlRun,
+            ArteryStreamId.Large => _largeRun,
+            _ => _ordinaryRun
+        };
+
+        /// <summary>
+        /// Stops each message run whose handshake completed against a uid other than
+        /// <paramref name="uid"/>: what it queued was meant for an incarnation that has gone
+        /// (design.md group 9 rule 6). A run still waiting for its answer goes on to the new one.
+        /// </summary>
+        public void StopMessageRunsNotFor(long uid)
+        {
+            StopIfNotFor(_ordinaryRun, uid);
+            StopIfNotFor(_largeRun, uid);
+        }
+
+        internal static void StopIfNotFor(OutboundRun? run, long uid)
+        {
+            if (run?.HandshakeUid is { } handshaked && handshaked != 0 && handshaked != uid)
+                run.Stop(new OutboundStreamStoppedException(
+                    $"uid [{handshaked}] was replaced by a new incarnation with uid [{uid}]"));
         }
 
         /// <summary>Stops every outbound stream of this association. See <see cref="StopRun"/>.</summary>
@@ -563,6 +590,28 @@ namespace Akka.Remote.Artery
         /// stop is already scheduled, so a burst of sends to a quarantined peer schedules one timer.
         /// </summary>
         public bool TryArmQuarantinedStop() => Interlocked.CompareExchange(ref _quarantinedStopArmed, 1, 0) == 0;
+
+        /// <summary>
+        /// Whether the caller logs this outage's lost connection at WARNING: true for the first stream
+        /// of the association to lose one, until a connection is established again. The other attempts
+        /// log at DEBUG.
+        /// </summary>
+        public bool TryClaimOutageWarning() => Interlocked.CompareExchange(ref _outageWarned, 1, 0) == 0;
+
+        /// <summary>A connection was established: the next loss starts a new outage.</summary>
+        public void EndOutage() => Volatile.Write(ref _outageWarned, 0);
+
+        /// <summary>Records that the address was given up on (a quarantine without a uid) before it answered.</summary>
+        public void GiveUpBeforeUid() => _givenUpBeforeUid = true;
+
+        /// <summary>
+        /// Whether system messages to this address may wait, with nothing running, for it to answer a
+        /// handshake for the first time (design.md group 9 rule 12): no uid is known, and nothing has
+        /// closed, quarantined or given up on the address.
+        /// </summary>
+        public bool CanKeepUnansweredSystemMessages =>
+            CurrentState is { UniqueRemoteAddress: null } state && state.QuarantinedUids.IsEmpty &&
+            state.ClosedUids.IsEmpty && !_givenUpBeforeUid;
 
         /// <summary>Called by the scheduled stop when it runs; see <see cref="TryArmQuarantinedStop"/>.</summary>
         public void DisarmQuarantinedStop() => Volatile.Write(ref _quarantinedStopArmed, 0);
@@ -689,11 +738,12 @@ namespace Akka.Remote.Artery
         };
 
         /// <summary>
-        /// Whether a system message is next in the control queue. The control connection retries without
-        /// limit while one is (design.md group 9 rule 1). Called only on the control stream's own thread.
+        /// Whether a system message waits in the control queue or for its acknowledgement. The control
+        /// connection retries without limit while one does (design.md group 9 rule 1). Called only on
+        /// the control stream's own thread.
         /// </summary>
-        public bool IsSystemMessageNextInControlQueue =>
-            _controlChannel.Reader.TryPeek(out var head) && head.Message is ISystemMessage;
+        public bool IsSystemMessageOwed =>
+            SystemMessageDeliveryState.QueuedForControl > 0 || SystemMessageDeliveryState.Buffer.Count > 0;
 
         /// <summary>Hands everything in <paramref name="streamId"/>'s queue to <paramref name="onDrained"/>.</summary>
         public void Drain(ArteryStreamId streamId, Action<IOutboundEnvelope> onDrained)
@@ -779,7 +829,18 @@ namespace Akka.Remote.Artery
         /// Non-blocking, same discipline as <see cref="TryEnqueueOutbound(IOutboundEnvelope)"/>. See the type-level
         /// remarks on <see cref="DefaultControlQueueCapacity"/> for the GROUP7 overflow-policy note.
         /// </summary>
-        public bool TryEnqueueControl(IOutboundEnvelope element) => _controlChannel.Writer.TryWrite(element);
+        public bool TryEnqueueControl(IOutboundEnvelope element)
+        {
+            if (element.Message is not ISystemMessage)
+                return _controlChannel.Writer.TryWrite(element);
+
+            // Counted before the write, so the reader can never take it off the count first.
+            SystemMessageDeliveryState.SystemMessageQueued();
+            if (_controlChannel.Writer.TryWrite(element))
+                return true;
+            SystemMessageDeliveryState.SystemMessageTaken();
+            return false;
+        }
 
         /// <summary>
         /// The control stream's last check before encoding. A closed peer gets nothing but a handshake
@@ -941,7 +1002,11 @@ namespace Akka.Remote.Artery
         public void DrainControlToDropped(Action<IOutboundEnvelope> onDrained)
         {
             while (_controlChannel.Reader.TryRead(out var envelope))
+            {
+                if (envelope.Message is ISystemMessage)
+                    SystemMessageDeliveryState.SystemMessageTaken();
                 onDrained(envelope);
+            }
         }
 
         /// <summary>
@@ -1178,6 +1243,7 @@ namespace Akka.Remote.Artery
         private readonly int _controlQueueCapacity;
         private readonly int _largeQueueCapacity;
         private readonly int _outboundLanes;
+        private readonly Action<Association>? _onQuarantinedPeer;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="AssociationRegistry"/> class.
@@ -1199,12 +1265,17 @@ namespace Akka.Remote.Artery
         /// <see cref="ArterySettings.OutboundLanes"/>. Defaults to 1 (today's single-channel shape,
         /// gate B).
         /// </param>
+        /// <param name="onQuarantinedPeer">
+        /// Called when a handshake gives an association a uid that was quarantined before it handshaked.
+        /// </param>
         public AssociationRegistry(
             int outboundQueueCapacity = Association.DefaultOutboundQueueCapacity,
             int controlQueueCapacity = Association.DefaultControlQueueCapacity,
             int largeQueueCapacity = Association.DefaultLargeQueueCapacity,
-            int outboundLanes = 1)
+            int outboundLanes = 1,
+            Action<Association>? onQuarantinedPeer = null)
         {
+            _onQuarantinedPeer = onQuarantinedPeer;
             _outboundQueueCapacity = outboundQueueCapacity;
             _controlQueueCapacity = controlQueueCapacity;
             _largeQueueCapacity = largeQueueCapacity;
@@ -1284,7 +1355,6 @@ namespace Akka.Remote.Artery
                 previous.UniqueRemoteAddress is { } previousPeer &&
                 previousPeer.Uid != peer.Uid)
             {
-                var wasSendingToPrevious = previous.OutboundHandshakeCompleted;
                 // Conditional remove: only removes if the old uid still points at THIS
                 // association (a concurrent, newer mapping is never clobbered).
                 ((ICollection<KeyValuePair<long, Association>>)_byUid).Remove(
@@ -1292,18 +1362,15 @@ namespace Akka.Remote.Artery
 
                 // What the message streams queued was meant for the incarnation that just went away
                 // (design.md group 9 rule 6). Their stop handlers drop it; the next send starts again.
-                // A run still waiting for its handshake answer has sent nothing yet; it goes on to the
-                // new incarnation.
-                if (wasSendingToPrevious)
-                {
-                    var replaced = new OutboundStreamStoppedException(
-                        $"uid [{previousPeer.Uid}] was replaced by a new incarnation with uid [{peer.Uid}]");
-                    association.StopRun(ArteryStreamId.Ordinary, replaced);
-                    association.StopRun(ArteryStreamId.Large, replaced);
-                }
+                association.StopMessageRunsNotFor(peer.Uid);
             }
 
             _byUid[peer.Uid] = association;
+
+            // A uid quarantined before its handshake is cut off now that it has one (rule 11).
+            if (!ReferenceEquals(previous, updated) && previous.UniqueRemoteAddress?.Uid != peer.Uid &&
+                updated.IsQuarantined(peer.Uid))
+                _onQuarantinedPeer?.Invoke(association);
             return updated;
         }
     }

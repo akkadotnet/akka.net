@@ -50,6 +50,8 @@ namespace Akka.Remote.Tests.Artery
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
             public ConcurrentQueue<IOutboundEnvelope> DroppedEnvelopes { get; } = new();
             public int Quarantines => Volatile.Read(ref _quarantines);
+            public bool IsTransportTerminating { get; set; }
+            public void HandshakeCompleted(long uid) { }
 
             public Task ObserveNextRead()
             {
@@ -163,6 +165,57 @@ namespace Akka.Remote.Tests.Artery
                 .Which.Message.Should().BeOfType<SystemMessageEnvelope>().Which.Message.Should().BeOfType<Watch>();
             context.Quarantines.Should().Be(1, "the peer may hold a Watch this side no longer tracks");
             association.SystemMessageDeliveryState.Buffer.Should().BeEmpty("nothing is kept for the next run");
+        }
+
+        [Fact(DisplayName = "A run that stops during transport shutdown owing a Watch reports it and does not quarantine the peer")]
+        public async Task Should_Not_Quarantine_When_A_Run_Stops_Owing_A_Watch_During_Shutdown()
+        {
+            var cancellation = TestContext.Current.CancellationToken;
+            var (_, association, context) = Handshaked();
+            context.IsTransportTerminating = true;
+            var stage = Stage(context, association.SystemMessageDeliveryState);
+            var (pub, sub) = this.SourceProbe<IOutboundEnvelope>()
+                .Via(Flow.FromGraph(stage))
+                .ToMaterialized(this.SinkProbe<IOutboundEnvelope>(), Keep.Both)
+                .Run(ActorMaterializer.Create(Sys));
+
+            await sub.RequestAsync(1);
+            await pub.SendNextAsync(RawWatch());
+            (await sub.ExpectNextAsync(TimeSpan.FromSeconds(3), cancellation)).Message.Should().BeOfType<SystemMessageEnvelope>();
+
+            await pub.SendErrorAsync(new IOException("Injected shutdown."), cancellation);
+            await sub.ExpectErrorAsync(cancellation);
+            await stage.Stopped.WaitAsync(TimeSpan.FromSeconds(3), cancellation);
+
+            context.DroppedEnvelopes.Should().ContainSingle();
+            context.Quarantines.Should().Be(0, "a clean shutdown is not a disagreement with the peer");
+        }
+
+        [Fact(DisplayName = "A run that stops with a remote deployment request waiting in the delivery stage reports it as dropped")]
+        public async Task Should_Drop_A_Pass_Through_Element_Waiting_In_The_Stage_When_The_Run_Stops()
+        {
+            var cancellation = TestContext.Current.CancellationToken;
+            var (registry, association, context) = Handshaked();
+            registry.CompleteOutboundHandshake(Remote, Peer);
+            var stage = Stage(context, association.SystemMessageDeliveryState);
+            var (pub, sub) = this.SourceProbe<IOutboundEnvelope>()
+                .Via(Flow.FromGraph(stage))
+                .ToMaterialized(this.SinkProbe<IOutboundEnvelope>(), Keep.Both)
+                .Run(ActorMaterializer.Create(Sys));
+
+            // The stage asks upstream for an element, then spends the downstream demand on a
+            // HandshakeReq of its own, so the element that arrives next has to wait in the stage.
+            await sub.RequestAsync(1);
+            association.ResetOutboundHandshake();
+            (await sub.ExpectNextAsync(TimeSpan.FromSeconds(3), cancellation)).Message.Should().BeOfType<HandshakeReq>();
+            var deploy = new OutboundEnvelope("remote-deploy-request", null, "/remote");
+            await pub.SendNextAsync(deploy);
+
+            await pub.SendErrorAsync(new IOException("Injected control-stream failure."), cancellation);
+            await sub.ExpectErrorAsync(cancellation);
+            await stage.Stopped.WaitAsync(TimeSpan.FromSeconds(3), cancellation);
+
+            context.DroppedEnvelopes.Should().ContainSingle().Which.Should().BeSameAs(deploy);
         }
 
         [Fact(DisplayName = "A run that stops with everything acknowledged keeps the next sequence number for the same incarnation")]

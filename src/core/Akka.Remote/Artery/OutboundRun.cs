@@ -60,6 +60,17 @@ namespace Akka.Remote.Artery
         /// <summary>Stops the run with <paramref name="reason"/>. Its stop handler drains what it queued and held.</summary>
         public void Stop(Exception reason) => KillSwitch.Abort(reason);
 
+        private long _handshakeUid;
+
+        /// <summary>
+        /// The peer uid this message run's handshake completed against, or 0 while it waits for one. A
+        /// new incarnation stops every run that holds an older uid (design.md group 9 rule 6).
+        /// </summary>
+        public long HandshakeUid => Interlocked.Read(ref _handshakeUid);
+
+        /// <summary>Records the uid this run's handshake completed against. Any thread, once per run.</summary>
+        public void HandshakeCompleted(long uid) => Interlocked.Exchange(ref _handshakeUid, uid);
+
         /// <summary>Records that the run's current connection is established. Any thread.</summary>
         public void ConnectionEstablished() => Interlocked.Exchange(ref _establishedTicks, MonotonicClock.Elapsed.Ticks);
 
@@ -101,6 +112,12 @@ namespace Akka.Remote.Artery
 
             return ++_restarts <= MaxRestartsAfterHandshake;
         }
+
+        /// <summary>
+        /// Control only: whether the last element that passed the control stream's final check was a
+        /// system message. Written and read on the run's own stream thread.
+        /// </summary>
+        public bool LastSentWasSystemMessage { get; set; }
 
         /// <summary>Connection attempts this run has made, the first included.</summary>
         public int Connections => _connections;
