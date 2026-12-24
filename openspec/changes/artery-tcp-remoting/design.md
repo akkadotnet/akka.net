@@ -164,7 +164,7 @@ Verified against Pekko `Handshake.scala` / `Association.scala` / `ArteryTranspor
 
 **Association state machine:** `AssociationRegistry` keyed by remote **Address** (one Association per address, CAS-materialized) + an `association(uid)` reverse lookup (None until handshake completes). Per-association `AssociationState` (volatile, CAS-swapped) with `uniqueRemoteAddress`: **Associating** (UID unknown — gates OutboundHandshake) → **Associated** (`completeHandshake` sets it) → **Quarantined**. A **different** incoming UID (remote restart) → `newIncarnation` + atomic swap + clear outbound compression (UID-change → reset); the old UID is not auto-quarantined.
 
-**Quarantine (UID-scoped):** acts only if the uid matches the current `uniqueRemoteAddress().uid` (stale-UID request ignored); swaps `newQuarantined`, emits `QuarantinedEvent`, clears compression, and sends `ArteryQuarantined`. The reliable-delivery owner (or stopped-stream restart cleanup) observes quarantine in atomic association state and resets its buffer/sequence once for that incarnation before replay, independently of queued control frames. Staged reliable replay is discarded while pass-through controls remain; queued raw system messages cannot repopulate delivery state for the quarantined UID. The final pre-encode gate also filters reliable envelopes already held downstream when the current UID is quarantined. No transport thread mutates the reliable buffer, and no queued clear is tagged from a later incarnation snapshot. `ClearSystemMessageDelivery` remains a supported local-only command. Only `ActorSelectionMessage` pierces ordinary send gating; control frames use the separate control path. The pierce is not uid-checked and may reach the quarantined incarnation itself, which processes it; the inbound quarantine check drops the reply, so the exchange is one-directional. This is deliberate: the sender cannot learn that the peer restarted without sending to it, and the not-restarted case is the price of that discovery. Classic remoting differs -- it refuses the quarantined uid at handshake (`HopelessAssociation` via `refuseUid`), so a pierce there can only ever reach a new incarnation. A **new incarnation re-associates** (keyed by Address; a new UID installs a fresh non-quarantined incarnation while the old UID stays quarantined). Prune after `remove-quarantined-association-after` = 1h. **Implementation gap:** the config key is not parsed and no pruning exists yet -- `QuarantinedUids` accumulates per association for the life of the process (classic bounds the same state with `prune-quarantine-marker-after = 5 d`, documented there as leak GC, not re-admission).
+**Quarantine (UID-scoped):** acts only if the uid matches the current `uniqueRemoteAddress().uid`; any other uid is only recorded (AMENDED by group 9 rule 11: a stale uid stays cut off, a uid that has not handshaked yet is quarantined once it does); swaps `newQuarantined`, emits `QuarantinedEvent`, clears compression, and sends `ArteryQuarantined`. The reliable-delivery owner (or stopped-stream restart cleanup) observes quarantine in atomic association state and resets its buffer/sequence once for that incarnation before replay, independently of queued control frames. Staged reliable replay is discarded while pass-through controls remain; queued raw system messages cannot repopulate delivery state for the quarantined UID. The final pre-encode gate also filters reliable envelopes already held downstream when the current UID is quarantined. No transport thread mutates the reliable buffer, and no queued clear is tagged from a later incarnation snapshot. `ClearSystemMessageDelivery` remains a supported local-only command. Only `ActorSelectionMessage` pierces ordinary send gating; control frames use the separate control path. The pierce is not uid-checked and may reach the quarantined incarnation itself, which processes it; the inbound quarantine check drops the reply, so the exchange is one-directional. This is deliberate: the sender cannot learn that the peer restarted without sending to it, and the not-restarted case is the price of that discovery. Classic remoting differs -- it refuses the quarantined uid at handshake (`HopelessAssociation` via `refuseUid`), so a pierce there can only ever reach a new incarnation. A **new incarnation re-associates** (keyed by Address; a new UID installs a fresh non-quarantined incarnation while the old UID stays quarantined). Prune after `remove-quarantined-association-after` = 1h. **Implementation gap:** the config key is not parsed and no pruning exists yet -- `QuarantinedUids` accumulates per association for the life of the process (classic bounds the same state with `prune-quarantine-marker-after = 5 d`, documented there as leak GC, not re-admission).
 
 **Provider integration:** the `RemoteTransport` seam already exists — `RemoteActorRef.Tell → Remote.Send`; the provider creates refs via `new RemoteActorRef(Transport,…)`; `DefaultAddress` / `LocalAddressForRemote` / `Quarantine` all delegate to the transport. So `ArteryRemoting : RemoteTransport` implements **9 abstract members** (two `ManagementCommand` overloads — the design draft said 8) and needs **no change** to `RemoteActorRef` or the ref-creation path. **The one wiring change:** `RemoteActorRefProvider.CreateInternals()` hard-codes `new Remoting(…)` — add a config switch (`akka.remote.artery.enabled = on` → `ArteryRemoting`, else classic) by making it read `RemoteSettings` or overriding in a subclass. **Two nodes must run the same transport** (wire + scheme differ: classic `akka.tcp://`, Artery `akka://`) — homogeneous cluster; fail fast on a mixed config.
 
@@ -209,7 +209,9 @@ SQ = `SendQueue.scala`.
      run), then 3 restarts; the count resets once a connection has stayed up for
      `outbound-restart-backoff` (T:170-205).
    - control: no limit while a system message waits for its acknowledgement, or is next in the
-     control queue. Otherwise the same budget as the message streams. Heartbeats, handshake
+     control queue, for at most `give-up-system-message-after` without an established connection
+     (a queued message the delivery stage never pulled has no give-up timer of its own). Otherwise
+     the same budget as the message streams. Heartbeats, handshake
      requests, `Ack`/`Nack` and quarantine notices never extend it. This is the rule that keeps
      the 5 s control heartbeat from reconnecting to a departed peer for ever (#8857); Pekko has no
      limit for control at all (T:283-291).
@@ -225,26 +227,32 @@ SQ = `SendQueue.scala`.
    - the queue itself.
 3. **Only a send restarts a stream (A:1369-1395).** Nothing restarts eagerly. After the drain the
    run's gate is reset and the queue checked once more: a send that raced the stop is either
-   drained or starts the next run. The send path stays as it is (enqueue, then one volatile read
+   drained or starts the next run. A stream that fails to start drains its queue, resets the gate
+   and drains once more, so nothing waits for a later send (Pekko leaves it waiting). The send path stays as it is (enqueue, then one volatile read
    of the gate).
 4. **The control stream carries the handshake for all three streams.** When it stops for any
-   reason but shutdown, the association's ordinary and large streams stop with it. Pekko gets the
+   reason but shutdown or a handshake timeout, the association's ordinary and large streams stop
+   with it. After a handshake timeout no peer answered, and a message run started since has its
+   own timeout and may be talking to a system that has just started. Pekko gets the
    same outcome by quarantining the peer when control fails (A:1470-1480).
 5. **Sequence numbers.** The next system-message number stays on the association across runs to
    the same incarnation, so the receiver's acker, which keeps its expectation per sender uid,
    accepts the next message. A new incarnation starts again at 1, and the delivery stage sends
    what it held for the old one to dead letters, as Pekko's `clear()` does (SMD:302-316).
 6. **A new incarnation stops the message streams.** When a handshake installs a different uid in
-   place of a known one, the ordinary and large runs stop, so messages queued for the old
-   incarnation go to dead letters instead of to the new one.
+   place of a known one while the peer had answered one of our requests, the ordinary and large
+   runs stop, so messages queued for the old incarnation go to dead letters instead of to the
+   new one. A run still waiting for its answer has sent nothing; it goes on to the new one.
 7. **Restart after a handshake (H:181-185).** A run that starts with the peer's uid already known
    (for the message streams: answered one of our requests, #8496) completes its handshake at
-   once, but still sends one `HandshakeReq` first, as Pekko does. This is how a peer that
-   restarted at the same address is found. It replaces the forced re-handshake
-   (`ForceReqOnStart`, `HandshakeGeneration`).
+   once, but still sends one `HandshakeReq` first, as Pekko does. Every stop also forgets that the
+   peer answered, so the next message-stream run waits for a fresh answer before it sends: a peer
+   that came back under a new uid never receives frames it cannot place. This costs one round
+   trip after a stop and replaces the forced re-handshake (`ForceReqOnStart`, `HandshakeGeneration`).
 8. **Quarantine stops the streams (A:880-906).** `stop-quarantined-after-idle` (3 s, new key)
    after a quarantine, and again after a send that pierces it, every stream of the association
-   stops, once the quarantine notice has had time to go out.
+   stops, once the quarantine notice has had time to go out. Pekko waits for that long without
+   sends; here the timer runs from the quarantine or the piercing send, so no send pays for it.
 9. **Cluster removal ends the same way (#9277, #9297).** `ClusterRemoteWatcher` still closes a
    gracefully removed member's uid `quarantine-removed-node-after` the removal. The close now
    stops every stream and drains every queue when the uid is the current one **or no uid is known
@@ -252,6 +260,20 @@ SQ = `SendQueue.scala`.
    handshake from it is refused. This is Pekko's harmless quarantine
    (`ClusterRemoteWatcher.scala:143-152`) without the `QuarantinedEvent`; a downed member is
    still quarantined.
+10. **System messages wait for a fresh answer after a reconnect.** When the control stream's
+    connection is opened again inside a run, it may reach a new incarnation at the same address.
+    The association forgets that the peer answered, and the delivery stage keeps its system
+    messages in the buffer, sends a `HandshakeReq` instead, and resends the buffer only once the
+    peer answers. If the answer carries a new uid, rule 5 drops the buffer first. Without this, a
+    new incarnation that has learnt our uid acknowledges a number meant for the old one, and then
+    drops the first real system message to it as a duplicate. Pekko has this gap; Akka.NET's old
+    forced re-handshake did not. Heartbeats, handshake replies and `Ack`/`Nack` are not held, so
+    two systems that dial each other cannot wait on each other.
+11. **A quarantine before the handshake is remembered.** Quarantining a uid that is not the
+    current peer records it. If that uid later completes a handshake, it is quarantined from the
+    start: no delivery window opens, the inbound check tells it so, and its streams stop after
+    `stop-quarantined-after-idle`. Pekko ignores such a request, and resends to that peer can then
+    run until `give-up-system-message-after`.
 
 **Deviations from Pekko's mechanism.**
 
@@ -275,17 +297,26 @@ SQ = `SendQueue.scala`.
   keeps retrying until `give-up-system-message-after`, which quarantines. The delivery stage now
   lives across connection retries, so its give-up timer fires even when connections fail faster
   than `system-message-resend-interval`.
+- **Replies restart control.** As in Pekko, a reply this side owes a live peer (`HandshakeRsp`
+  to its liveness request, a heartbeat reply, an `Ack`) is a send and starts the control stream.
+  A live peer that keeps talking to us therefore keeps prompting reconnects after a stop; a
+  silent or departed peer prompts none.
 - **Not built:** `stop-idle-outbound-after` (rule 4 already stops idle streams to a dead peer;
   a live idle peer keeps its streams, as before), `quarantine-idle-outbound-after`, and
   `remove-quarantined-association-after` (association removal touches the cached send path; left
-  out). `QuarantinedUids` still grows for the life of the process.
+  out). Associations are never removed, so no removal can race a restart. `QuarantinedUids` still grows for the life of the process.
 
-**Known limit.** After a peer restarts at the same address, the inner retry can reconnect to the
-new incarnation and write frames queued for the old one before this side learns the new uid. The
-new system drops envelopes from an origin it does not know until this side's `HandshakeReq`
-reaches it (`InboundHandshakeStage`, Pekko H:362-371), which covers part of the window. Pekko has
-the same gap. Closing it needs a wire change. Once this side learns the new uid, rule 6 drops the
-rest.
+**Known limit.** After a peer restarts at the same address, the inner retry of a run that is
+still going can reconnect to the new incarnation and write ordinary frames queued for the old one
+before this side learns the new uid (rule 10 covers system messages). The new system drops envelopes from an origin it does not know
+until this side's `HandshakeReq` reaches it (`InboundHandshakeStage`, Pekko H:362-371), which
+covers part of the window. Pekko has the same gap. Closing it needs a wire change. Once this side
+learns the new uid, rule 6 drops the rest. A run that started after a stop is not exposed (rule 7).
+
+**Quarantine notices.** A notice dropped with a stopped control stream is not sent again. The
+peer learns of its quarantine the next time it speaks to this system: the inbound quarantine check
+answers with a fresh notice (heartbeats at most once a second). Re-sending on every stop would keep
+a departed peer's control stream starting for ever.
 
 **What a user sees.** Ordinary messages are at-most-once across stream stops: a message queued for
 a peer that never answers is published as `Dropped` after `handshake-timeout` instead of waiting
