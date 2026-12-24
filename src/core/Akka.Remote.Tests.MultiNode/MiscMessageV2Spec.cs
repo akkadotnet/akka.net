@@ -19,6 +19,8 @@ public sealed class MiscMessageV2Config : MultiNodeConfig
     {
         Legacy = Role("legacy");
         Generated = Role("generated");
+        // Keep the writers mixed even when the multi-node runner enables V2 for the suite.
+        NodeConfig([Legacy], [ConfigurationFactory.ParseString("akka.actor.serialization-v2 = off")]);
         NodeConfig([Generated], [ConfigurationFactory.ParseString("akka.actor.serialization-v2 = on")]);
     }
 
