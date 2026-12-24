@@ -2201,7 +2201,8 @@ public sealed partial class AkkaSerializerGenerator
         HidesAnnotatedMember,
         FieldNotPublic,
         NestedValueNotSealed,
-        FormatterTypeNotAccessible
+        FormatterTypeNotAccessible,
+        ObjectSerializationTargetNotSupported
     }
 
     /// <summary>

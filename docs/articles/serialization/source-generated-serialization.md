@@ -1643,6 +1643,7 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG057 | Warning | Member hides an annotated base member | A `new` member without `[AkkaField]` has the name of a base member that has one, so the base member is no longer serialized and its data is dropped. Put `[AkkaField]` on the new member (same index) or rename it. See [Inherited Members](#inherited-members). |
 | AKKASG058 | Warning | [AkkaField] member of a public type is not publicly readable | The type has no generated serializer in its declaring assembly. Make the field or getter public, or generate the serializer there. |
 | AKKASG059 | Warning | Nested value type is not sealed | A field and its unsealed `[AkkaSerializable]` nested value type are declared in this compilation. Seal the nested value type so callers can only assign values the serializer can write. |
+| AKKASG060 | Error | Object cannot be a serialization target | `[AkkaSerializerIncludes<T>]` or `[AkkaSerializerFormatter<TTarget, TFormatter>]` targets `object`. Binding `object` would claim every message no more specific serializer claims; target a concrete message type instead. |
 
 ## Limitations Today and Planned Changes
 
