@@ -1,7 +1,0 @@
-case: refresh-contacts
-message-type: RefreshContactsTick
-manifest: AD
-serializer-id: 15
-byte-count: 0
-
-(zero-byte payload)

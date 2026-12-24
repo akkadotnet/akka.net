@@ -1,7 +1,0 @@
-﻿case: heartbeat-tick
-message-type: HeartbeatTick
-manifest: AE
-serializer-id: 55
-byte-count: 1
-
-0000  80                                                |.|

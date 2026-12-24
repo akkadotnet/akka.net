@@ -63,6 +63,7 @@ public sealed class ClusterClientV2SerializerSpec : V2PortSpec
     protected override SerializerV2 CreateV2(ExtendedActorSystem system) => new ClusterClientMessagePackSerializer(system);
 
     protected override IReadOnlyList<V2PortCase> Cases => Corpus;
+    protected override bool UseCompactGoldenSnapshots => true;
 
     [Fact(DisplayName = "Should_ReadBothDirections_When_TheGlobalSwitchDiffersBetweenNodes")]
     public async Task Should_ReadBothDirections_When_TheGlobalSwitchDiffersBetweenNodes()
