@@ -58,32 +58,55 @@ public sealed class DaemonMsgCreateV2Spec : AkkaSpec
             "/remote/null-config", ActorRefs.NoSender), "", "null-config") { V2Manifest = "a" }
     }.Select(c => c with { AssertEquivalent = AssertMessage }).ToArray();
 
-    public static IEnumerable<object[]> FixtureNames => Corpus.Select(c => new object[] { c.Name });
+    private static readonly V2PortCase MailboxCase = new(
+        new DaemonMsgCreate(Props.Create<FixtureActor>().WithMailbox("props-mailbox"),
+            new Deploy().WithMailbox("message-mailbox"), "/remote/mailboxes", ActorRefs.NoSender),
+        "", "mailboxes") { V2Manifest = "a" };
 
-    [Theory(DisplayName = "Should_PreserveHistoricalBytes_When_LegacySerializes")]
-    [MemberData(nameof(FixtureNames))]
-    public async Task Should_PreserveHistoricalBytes_When_LegacySerializes(string name)
+    [Fact(DisplayName = "Should_PreserveHistoricalBytes_When_LegacySerializes")]
+    public Task Should_PreserveHistoricalBytes_When_LegacySerializes()
+        => VerifySnapshot("legacy", 3, new DaemonMsgCreateSerializer((ExtendedActorSystem)Sys));
+
+    [Fact(DisplayName = "Should_FreezeGeneratedBytes_When_V2Serializes")]
+    public Task Should_FreezeGeneratedBytes_When_V2Serializes()
+        => VerifySnapshot("v2", 43, new DaemonMsgCreateMessagePackSerializer((ExtendedActorSystem)Sys));
+
+    [Theory(DisplayName = "Should_DecodeFrozenBytes_When_NodeHoldsBothSerializers")]
+    [InlineData("legacy", 3)]
+    [InlineData("v2", 43)]
+    public void Should_DecodeFrozenBytes_When_NodeHoldsBothSerializers(string kind, int serializerId)
     {
-        var sample = Corpus.Single(c => c.Name == name);
-        var serializer = new DaemonMsgCreateSerializer((ExtendedActorSystem)Sys);
-        serializer.Identifier.Should().Be(3);
-        serializer.Manifest(sample.Message).Should().BeEmpty();
-        await Verifier.Verify(HexDumpFormatter.Format(name, "DaemonMsgCreate", "", 3, serializer.ToBinary(sample.Message)))
-            .UseDirectory("Snapshots").UseFileName($"DaemonMsgCreateV2Spec.{name}.legacy");
-        AssertMessage(sample.Message, Sys.Serialization.Deserialize(ReadFixture(name, "legacy"), 3, ""));
+        var fixtures = ReadFixtures(kind);
+        foreach (var sample in SnapshotCases(kind))
+        {
+            var hex = fixtures[sample.Name];
+            var bytes = hex == "-" ? Array.Empty<byte>() : Convert.FromHexString(hex);
+            AssertMessage(sample.Message, Sys.Serialization.Deserialize(bytes, serializerId, SnapshotManifest(sample, kind)));
+        }
     }
 
-    [Theory(DisplayName = "Should_FreezeGeneratedBytes_When_V2Serializes")]
-    [MemberData(nameof(FixtureNames))]
-    public async Task Should_FreezeGeneratedBytes_When_V2Serializes(string name)
+    private static async Task VerifySnapshot(string kind, int serializerId, Serializer serializer)
     {
-        var sample = Corpus.Single(c => c.Name == name);
-        var serializer = new DaemonMsgCreateMessagePackSerializer((ExtendedActorSystem)Sys);
-        serializer.Manifest(sample.Message).Should().Be(sample.V2Manifest);
-        await Verifier.Verify(HexDumpFormatter.Format(name, "DaemonMsgCreate", "a", 43, serializer.ToBinary(sample.Message)))
-            .UseDirectory("Snapshots").UseFileName($"DaemonMsgCreateV2Spec.{name}.v2");
-        AssertMessage(sample.Message, Sys.Serialization.Deserialize(ReadFixture(name, "v2"), 43, "a"));
+        serializer.Identifier.Should().Be(serializerId);
+        var snapshot = new StringBuilder().Append("serializer-id: ").AppendLine(serializerId.ToString());
+        foreach (var sample in SnapshotCases(kind).OrderBy(c => c.Name, StringComparer.Ordinal))
+        {
+            var manifest = serializer.Manifest(sample.Message);
+            manifest.Should().Be(SnapshotManifest(sample, kind), "manifest for {0}", sample.Name);
+            var hex = Convert.ToHexString(serializer.ToBinary(sample.Message));
+            snapshot.Append(sample.Name).Append(" | ").Append(manifest.Length == 0 ? "-" : manifest)
+                .Append(" | ").AppendLine(hex.Length == 0 ? "-" : hex);
+        }
+
+        await Verifier.Verify(snapshot.ToString()).UseDirectory("Snapshots")
+            .UseFileName($"{nameof(DaemonMsgCreateV2Spec)}.{kind}");
     }
+
+    private static IEnumerable<V2PortCase> SnapshotCases(string kind)
+        => kind == "legacy" ? Corpus : Corpus.Append(MailboxCase);
+
+    private static string SnapshotManifest(V2PortCase sample, string kind)
+        => kind == "legacy" ? sample.Manifest : sample.V2Manifest ?? sample.Manifest;
 
     [Fact(DisplayName = "Should_PreserveEveryField_When_GeneratedBuffersAreSegmented")]
     public void Should_PreserveEveryField_When_GeneratedBuffersAreSegmented()
@@ -229,19 +252,11 @@ public sealed class DaemonMsgCreateV2Spec : AkkaSpec
         }
     }
 
-    [Fact(DisplayName = "Should_PreserveMailboxSelections_When_WritingBothV2Deploys")]
-    public async Task Should_PreserveMailboxSelections_When_WritingBothV2Deploys()
+    [Fact(DisplayName = "Should_OmitMailboxSelections_When_LegacySerializes")]
+    public void Should_OmitMailboxSelections_When_LegacySerializes()
     {
-        var props = Props.Create<FixtureActor>().WithMailbox("props-mailbox");
-        var deploy = new Deploy().WithMailbox("message-mailbox");
-        var message = new DaemonMsgCreate(props, deploy, "/remote/mailboxes", ActorRefs.NoSender);
-        var serializer = Sys.Serialization.GetSerializerById(43);
-
-        await Verifier.Verify(HexDumpFormatter.Format("mailboxes", "DaemonMsgCreate", "a", 43, serializer.ToBinary(message)))
-            .UseDirectory("Snapshots").UseFileName("DaemonMsgCreateV2Spec.mailboxes.v2");
-        AssertMessage(message, Sys.Serialization.Deserialize(ReadFixture("mailboxes", "v2"), 43, "a"));
         var legacy = Sys.Serialization.GetSerializerById(3);
-        var legacyMessage = (DaemonMsgCreate)Sys.Serialization.Deserialize(legacy.ToBinary(message), 3, "");
+        var legacyMessage = (DaemonMsgCreate)Sys.Serialization.Deserialize(legacy.ToBinary(MailboxCase.Message), 3, "");
         legacyMessage.Props.Deploy.Mailbox.Should().Be(Deploy.NoMailboxGiven);
         legacyMessage.Deploy.Mailbox.Should().Be(Deploy.NoMailboxGiven);
     }
@@ -287,11 +302,11 @@ public sealed class DaemonMsgCreateV2Spec : AkkaSpec
         actual.StashCapacity.Should().Be(expected.StashCapacity > 0 ? expected.StashCapacity : Deploy.NoStashSize);
     }
 
-    private static byte[] ReadFixture(string name, string kind, [CallerFilePath] string source = "") =>
-        File.ReadLines(Path.Combine(Path.GetDirectoryName(source)!, "Snapshots", $"DaemonMsgCreateV2Spec.{name}.{kind}.verified.txt"))
-            .Where(line => line.Length > 6 && Uri.IsHexDigit(line[0]) && line[4] == ' ')
-            .SelectMany(line => line.Split('|')[0][6..].Split(' ', StringSplitOptions.RemoveEmptyEntries))
-            .Select(hex => Convert.ToByte(hex, 16)).ToArray();
+    private static Dictionary<string, string> ReadFixtures(string kind, [CallerFilePath] string source = "") =>
+        File.ReadLines(Path.Combine(Path.GetDirectoryName(source)!, "Snapshots", $"{nameof(DaemonMsgCreateV2Spec)}.{kind}.verified.txt"))
+            .Skip(1)
+            .Select(line => line.Split(" | "))
+            .ToDictionary(columns => columns[0], columns => columns[2], StringComparer.Ordinal);
 
     private static ReadOnlySequence<byte> Split(byte[] bytes, int offset)
     {
