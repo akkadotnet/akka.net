@@ -4,7 +4,10 @@
 //  </copyright>
 // -----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -43,23 +46,13 @@ namespace Akka.Hosting.TestKit
                 if (_host is null)
                     throw new XunitException("Test has not been initialized yet");
 
-                // Ensure implicit sender is set on current thread when accessing Host
-                EnsureImplicitSender();
                 return _host;
             }
         }
 
         public ActorRegistry ActorRegistry => Host.Services.GetRequiredService<ActorRegistry>();
 
-        /// <summary>
-        /// Ensures the implicit sender is set on the current thread.
-        /// Called automatically when accessing Host or Sys.
-        /// </summary>
-        private void EnsureImplicitSender()
-        {
-            if (this is not INoImplicitSender && InternalCurrentActorCellKeeper.Current == null && TestActor != null)
-                InternalCurrentActorCellKeeper.Current = (ActorCell)((ActorRefWithCell)TestActor).Underlying;
-        }
+        private IActorRef? _ambientTestActor;
 
         public TimeSpan StartupTimeout { get; }
         public string ActorSystemName { get; }
@@ -118,30 +111,8 @@ namespace Akka.Hosting.TestKit
                 // This ensures TestProbe is available for any actors that depend on IRequiredActor<TestProbe>
                 builder.StartActors((actorSystem, actorRegistry) =>
                 {
-                    // base.InitializeTest -> Akka.TestKit.TestKitBase.InitializeTest unconditionally calls
-                    // SynchronizationContext.SetSynchronizationContext(new ActorCellKeepingSynchronizationContext(...)).
-                    // This delegate runs on a host-startup thread inside _host.StartAsync(); SetSynchronizationContext
-                    // is per-thread and is NOT unwound by await, and nothing here scrubs it. Left unbracketed, that
-                    // SynchronizationContext leaks onto pool threads, escapes InitializeAsyncCore, and is captured by
-                    // xUnit v3's CreateTestClassInstance -> [AkkaCleanAmbientContext].Before, which then pins the
-                    // next sequentially-run test's continuations onto this (disposed) test's ActorCell.
-                    // This delegate is synchronous, so same-thread save/restore fully contains the mutation. The
-                    // correct per-test SynchronizationContext is installed later by [AkkaCleanAmbientContext].Before.
-                    var savedContext = SynchronizationContext.Current;
-                    try
-                    {
-                        // Initialize TestActor here to ensure it's available before user actors start
-                        base.InitializeTest(actorSystem, (ActorSystemSetup)null!, null, null);
-                        actorRegistry.Register<TestProbe>(GetOrCreateRegisteredTestProbe(actorSystem));
-
-                        // Set implicit sender on initialization thread
-                        if (this is not INoImplicitSender)
-                            InternalCurrentActorCellKeeper.Current = (ActorCell)((ActorRefWithCell)TestActor).Underlying;
-                    }
-                    finally
-                    {
-                        SynchronizationContext.SetSynchronizationContext(savedContext);
-                    }
+                    InitializeHostedTestActor(actorSystem);
+                    actorRegistry.Register<TestProbe>(GetOrCreateRegisteredTestProbe(actorSystem));
                 });
 
                 // User configuration comes AFTER TestProbe registration
@@ -256,11 +227,33 @@ namespace Akka.Hosting.TestKit
                 // here (race-free) if it did not. See EnsureTestActorAliveAsync.
                 await EnsureTestActorAliveAsync();
 
+                // The registered TestProbe bridge has been buffering every message since host startup so none
+                // of them reach a TestActor that was about to be replaced. The TestActor is final now: flush.
+                // Tell, not Ask: the mailbox orders Activate before anything sent after this point, and awaiting
+                // a reply would move the remainder of init onto a pool thread for no benefit.
+                GetOrCreateRegisteredTestProbe(Sys).Tell(new StableTestProbeRef.Activate(TestActor), ActorRefs.NoSender);
+
                 await BeforeTestStart();
             }
             finally
             {
                 SynchronizationContext.SetSynchronizationContext(entryContext);
+            }
+        }
+
+        private void InitializeHostedTestActor(ActorSystem system)
+        {
+            var savedContext = SynchronizationContext.Current;
+            var savedCell = InternalCurrentActorCellKeeper.Current;
+            try
+            {
+                base.InitializeTest(system, (ActorSystemSetup)null!, null, null);
+                Volatile.Write(ref _ambientTestActor, this is INoImplicitSender ? null : TestActor);
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(savedContext);
+                InternalCurrentActorCellKeeper.Current = savedCell;
             }
         }
 
@@ -292,17 +285,7 @@ namespace Akka.Hosting.TestKit
                     "TestActor [{0}] did not survive host startup; re-creating it (attempt {1}/{2}).",
                     TestActor.Path, attempt + 1, maxAttempts);
 
-                // base.InitializeTest installs an ActorCellKeepingSynchronizationContext on the current
-                // thread; bracket it the same way the original call site does so it cannot leak.
-                var savedContext = SynchronizationContext.Current;
-                try
-                {
-                    base.InitializeTest(Sys, (ActorSystemSetup)null!, null, null);
-                }
-                finally
-                {
-                    SynchronizationContext.SetSynchronizationContext(savedContext);
-                }
+                InitializeHostedTestActor(Sys);
 
                 await RetargetRegisteredTestProbeAsync(Sys);
                 ActorRegistry.Register<TestProbe>(GetOrCreateRegisteredTestProbe(Sys), overwrite: true);
@@ -340,15 +323,7 @@ namespace Akka.Hosting.TestKit
 
         internal async Task ForceReinitializeTestActorAsync()
         {
-            var savedContext = SynchronizationContext.Current;
-            try
-            {
-                base.InitializeTest(Sys, (ActorSystemSetup)null!, null, null);
-            }
-            finally
-            {
-                SynchronizationContext.SetSynchronizationContext(savedContext);
-            }
+            InitializeHostedTestActor(Sys);
 
             await RetargetRegisteredTestProbeAsync(Sys);
             ActorRegistry.Register<TestProbe>(GetOrCreateRegisteredTestProbe(Sys), overwrite: true);
@@ -377,17 +352,57 @@ namespace Akka.Hosting.TestKit
                 public IActorRef Target { get; }
             }
 
+            /// <summary>
+            /// Sent once the TestActor is final. Ends buffering and flushes everything buffered so far.
+            /// </summary>
+            public sealed class Activate
+            {
+                public Activate(IActorRef target)
+                {
+                    Target = target;
+                }
+
+                public IActorRef Target { get; }
+            }
+
             private IActorRef _target;
+
+            private readonly List<(object Message, IActorRef Sender)> _buffer = new();
 
             public StableTestProbeRef(IActorRef initialTarget)
             {
                 _target = initialTarget;
+                Buffering();
+            }
 
+            // Messages sent during host startup may arrive before the TestActor is known to be alive and final,
+            // so hold them until Activate instead of forwarding them to a TestActor that may be replaced.
+            private void Buffering()
+            {
                 Receive<UpdateTarget>(update =>
                 {
                     _target = update.Target;
                     Sender.Tell(Done.Instance);
                 });
+                Receive<Activate>(activate =>
+                {
+                    _target = activate.Target;
+                    Become(Forwarding);
+                    foreach (var (message, sender) in _buffer)
+                        _target.Tell(message, sender);
+                    _buffer.Clear();
+                });
+                ReceiveAny(message => _buffer.Add((message, Sender)));
+            }
+
+            private void Forwarding()
+            {
+                Receive<UpdateTarget>(update =>
+                {
+                    _target = update.Target;
+                    Sender.Tell(Done.Instance);
+                });
+                Receive<Activate>(activate => _target = activate.Target);
                 ReceiveAny(message => _target.Forward(message));
             }
         }
@@ -399,13 +414,12 @@ namespace Akka.Hosting.TestKit
         }
 
         /// <summary>
-        /// Override Sys property to ensure implicit sender is set when accessing the actor system
+        /// Gets the hosted actor system.
         /// </summary>
         public new ActorSystem Sys
         {
             get
             {
-                EnsureImplicitSender();
                 return base.Sys;
             }
         }

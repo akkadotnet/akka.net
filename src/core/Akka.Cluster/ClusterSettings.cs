@@ -5,6 +5,8 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
@@ -70,6 +72,10 @@ namespace Akka.Cluster
                 ) ? TimeSpan.Zero :
                 clusterConfig.GetTimeSpan("down-removal-margin", null);
 
+            QuarantineRemovedNodeAfter = clusterConfig.GetTimeSpan("quarantine-removed-node-after", null);
+            if (QuarantineRemovedNodeAfter <= TimeSpan.Zero)
+                throw new ConfigurationException("akka.cluster.quarantine-removed-node-after must be > 0.");
+
             Roles = clusterConfig.GetStringList("roles", new string[] { }).ToImmutableHashSet();
             AppVersion = Util.AppVersion.Create(clusterConfig.GetString("app-version"));
 
@@ -103,7 +109,7 @@ namespace Akka.Cluster
                         "Akka.Cluster.TestKit.AutoDowning from Akka.Cluster.TestKit for tests.");
                 }
 
-                DowningProviderType = Type.GetType(downingProviderClassName, true);
+                DowningProviderType = DowningProvider.ResolveType(downingProviderClassName);
             }
 
             RunCoordinatedShutdownWhenDown = clusterConfig.GetBoolean("run-coordinated-shutdown-when-down", false);
@@ -215,6 +221,11 @@ namespace Akka.Cluster
         /// above the longest partition the cluster is expected to heal from. Defaults to 24 hours.
         /// </summary>
         public TimeSpan PruneGossipTombstonesAfter { get; }
+
+        /// <summary>
+        /// The delay before Artery closes an association to a gracefully removed member.
+        /// </summary>
+        public TimeSpan QuarantineRemovedNodeAfter { get; }
 
         /// <summary>
         /// The interval at which the cluster checks the failure detector and updates local reachability observations for members.

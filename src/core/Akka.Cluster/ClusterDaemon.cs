@@ -14,6 +14,7 @@ using Akka.Actor;
 using Akka.Dispatch;
 using Akka.Event;
 using Akka.Remote;
+using Akka.Serialization.V2;
 using Akka.Util;
 using Akka.Util.Internal;
 using Akka.Util.Internal.Collections;
@@ -50,6 +51,7 @@ namespace Akka.Cluster
             /// <summary>
             /// The address targeted by this command.
             /// </summary>
+            [AkkaField(1)]
             public Address Address { get; }
 
             /// <summary>
@@ -97,7 +99,11 @@ namespace Akka.Cluster
         /// <summary>
         /// Command to instruct a node to leave the cluster.
         /// </summary>
+        // AKKASG056 reports the inherited Address as a byte change; this message has no earlier V2 bytes.
+#pragma warning disable AKKASG056
+        [AkkaSerializable(Manifest = Serialization.ClusterMessageSerializer.LeaveManifest)]
         internal sealed class Leave : BaseClusterUserAction, IClusterMessage
+#pragma warning restore AKKASG056
         {
             public Leave(Address address)
                 : base(address)
@@ -108,7 +114,11 @@ namespace Akka.Cluster
         /// Command to mark node as down. This will remove it from the cluster membership
         /// even if there's no unanimous decision.
         /// </summary>
+        // AKKASG056 reports the inherited Address as a byte change; this message has no earlier V2 bytes.
+#pragma warning disable AKKASG056
+        [AkkaSerializable(Manifest = Serialization.ClusterMessageSerializer.DownManifest)]
         internal sealed class Down : BaseClusterUserAction, IClusterMessage
+#pragma warning restore AKKASG056
         {
             public Down(Address address)
                 : base(address)
@@ -125,6 +135,7 @@ namespace Akka.Cluster
         /// <summary>
         /// Internal message carrying a request for a node to join, including its roles and application version.
         /// </summary>
+        [AkkaSerializable(Manifest = Serialization.ClusterMessageSerializer.JoinManifest)]
         internal sealed class Join : IClusterMessage
         {
             private readonly UniqueAddress _node;
@@ -146,12 +157,22 @@ namespace Akka.Cluster
             /// <summary>
             /// The unique identity of the joining node.
             /// </summary>
+            [AkkaField(1)]
             public UniqueAddress Node { get { return _node; } }
             /// <summary>
             /// The roles requested by the joining node.
             /// </summary>
             public ImmutableHashSet<string> Roles { get { return _roles; } }
 
+            // The wire view of the roles: the same set, written in a fixed order. See SortedRolesFormatter.
+            [AkkaField(2)]
+            internal Serialization.SortedRoles WireRoles => new(_roles);
+
+            internal Join(UniqueAddress node, Serialization.SortedRoles wireRoles, AppVersion appVersion) : this(node, wireRoles.Roles, appVersion)
+            {
+            }
+
+            [AkkaField(3)]
             public AppVersion AppVersion { get; }
 
             /// <inheritdoc/>
@@ -187,6 +208,7 @@ namespace Akka.Cluster
         /// <summary>
         /// Reply to Join
         /// </summary>
+        [AkkaSerializable(Manifest = Serialization.ClusterMessageSerializer.WelcomeManifest)]
         internal sealed class Welcome : IClusterMessage
         {
             private readonly UniqueAddress _from;
@@ -206,11 +228,13 @@ namespace Akka.Cluster
             /// <summary>
             /// The unique address of the node sending this welcome response.
             /// </summary>
+            [AkkaField(1)]
             public UniqueAddress From { get { return _from; } }
 
             /// <summary>
             /// The gossip state supplied with this welcome response.
             /// </summary>
+            [AkkaField(2)]
             public Gossip Gossip { get { return _gossip; } }
 
             /// <inheritdoc/>
@@ -276,7 +300,8 @@ namespace Akka.Cluster
         }
 
         /// <inheritdoc cref="JoinSeenNode"/>
-        internal class InitJoin : IClusterMessage, IDeadLetterSuppression
+        [AkkaSerializable(Manifest = Serialization.ClusterMessageSerializer.InitJoinManifest, AllowEmpty = true)]
+        internal sealed class InitJoin : IClusterMessage, IDeadLetterSuppression
         {
             /// <inheritdoc/>
             public override bool Equals(object obj)
@@ -284,7 +309,7 @@ namespace Akka.Cluster
                 return obj is InitJoin;
             }
 
-            protected bool Equals(InitJoin other)
+            private bool Equals(InitJoin other)
             {
                 return true;
             }
@@ -296,6 +321,7 @@ namespace Akka.Cluster
         }
 
         /// <inheritdoc cref="JoinSeenNode"/>
+        [AkkaSerializable(Manifest = Serialization.ClusterMessageSerializer.InitJoinAckManifest)]
         internal sealed class InitJoinAck : IClusterMessage, IDeadLetterSuppression
         {
             private readonly Address _address;
@@ -312,6 +338,7 @@ namespace Akka.Cluster
             /// <summary>
             /// The address of the seed node that acknowledged the probe.
             /// </summary>
+            [AkkaField(1)]
             public Address Address
             {
                 get { return _address; }
@@ -338,6 +365,7 @@ namespace Akka.Cluster
         }
 
         /// <inheritdoc cref="JoinSeenNode"/>
+        [AkkaSerializable(Manifest = Serialization.ClusterMessageSerializer.InitJoinNackManifest)]
         internal sealed class InitJoinNack : IClusterMessage, IDeadLetterSuppression
         {
             private readonly Address _address;
@@ -354,6 +382,7 @@ namespace Akka.Cluster
             /// <summary>
             /// The address of the seed node that rejected the probe.
             /// </summary>
+            [AkkaField(1)]
             public Address Address
             {
                 get { return _address; }
@@ -382,6 +411,7 @@ namespace Akka.Cluster
         /// <summary>
         /// Signals that a member is confirmed to be exiting the cluster
         /// </summary>
+        [AkkaSerializable(Manifest = Serialization.ClusterMessageSerializer.ExitingConfirmedManifest)]
         internal sealed class ExitingConfirmed : IClusterMessage, IDeadLetterSuppression
         {
             public ExitingConfirmed(UniqueAddress address)
@@ -392,6 +422,7 @@ namespace Akka.Cluster
             /// <summary>
             /// The member's address
             /// </summary>
+            [AkkaField(1)]
             public UniqueAddress Address { get; }
 
             private bool Equals(ExitingConfirmed other)

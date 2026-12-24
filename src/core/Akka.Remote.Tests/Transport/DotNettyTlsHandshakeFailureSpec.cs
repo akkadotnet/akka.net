@@ -7,6 +7,7 @@
 
 using System;
 using System.IO;
+using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -148,6 +149,62 @@ namespace Akka.Remote.Tests.Transport
             }
             finally
             {
+                if (client != null)
+                    Shutdown(client, TimeSpan.FromSeconds(10));
+                if (server != null)
+                    Shutdown(server, TimeSpan.FromSeconds(10));
+            }
+        }
+
+        [Fact(DisplayName = "Client should NOT shutdown when the TLS handshake fails because the peer closes the connection")]
+        public async Task Client_transport_level_tls_handshake_failure_should_not_shutdown_client()
+        {
+            ActorSystem server = null;
+            ActorSystem client = null;
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+
+            try
+            {
+                server = ActorSystem.Create("ServerSystem", CreateConfig(true, ValidCertPath, Password, suppressValidation: true));
+                server.ActorOf(Props.Create(() => new EchoActor()), "echo");
+                var serverAddr = RARP.For(server).Provider.DefaultAddress;
+
+                // validation is suppressed so the only possible handshake failure is the peer closing the socket
+                client = ActorSystem.Create("ClientSystem",
+                    ConfigurationFactory.ParseString("akka.remote.retry-gate-closed-for = 200ms")
+                        .WithFallback(CreateConfig(true, ValidCertPath, Password, suppressValidation: true)));
+
+                var logProbe = CreateTestProbe();
+                client.EventStream.Subscribe(logProbe.Ref, typeof(Warning));
+
+                // a peer that accepts the TCP connection and slams it shut before any TLS bytes are exchanged
+                listener.Start();
+                var badPort = ((IPEndPoint)listener.LocalEndpoint).Port;
+                var accepting = Task.Run(async () =>
+                {
+                    using var socket = await listener.AcceptSocketAsync();
+                    socket.Close();
+                });
+
+                var badPath = new RootActorPath(new Address(serverAddr.Protocol, "ServerSystem", "127.0.0.1", badPort)) / "user" / "echo";
+                client.ActorSelection(badPath).Tell("hello");
+                await accepting;
+
+                // the handshake failure was classified as transport-level: warned and retried, not shut down
+                await logProbe.FishForMessageAsync<Warning>(
+                    w => w.Message.ToString().Contains("failed due to a transport error"),
+                    TimeSpan.FromSeconds(15));
+                Assert.False(client.WhenTerminated.IsCompleted, "Client must not shut down on a transport-level handshake failure");
+
+                // and it can still associate with a healthy TLS peer
+                var echoPath = new RootActorPath(serverAddr) / "user" / "echo";
+                var echo = await client.ActorSelection(echoPath).ResolveOne(TimeSpan.FromSeconds(15));
+                Assert.Equal("hi", await echo.Ask<string>("hi", TimeSpan.FromSeconds(15)));
+                Assert.False(client.WhenTerminated.IsCompleted);
+            }
+            finally
+            {
+                listener.Stop();
                 if (client != null)
                     Shutdown(client, TimeSpan.FromSeconds(10));
                 if (server != null)

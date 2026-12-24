@@ -43,6 +43,7 @@ internal static class Program
         {
             await RunPersistenceAsync();
             await RunUnregisteredAsync();
+            await RemoteExceptionScenario.RunAsync();
 
             Console.WriteLine("[canary-persistence] OK");
             return 0;

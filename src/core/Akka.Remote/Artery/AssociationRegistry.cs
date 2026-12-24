@@ -10,6 +10,8 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Concurrent;
+using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -189,6 +191,15 @@ namespace Akka.Remote.Artery
         // WHICH lane a given send's envelope lands in (<see cref="SelectLane"/>, cached per
         // <see cref="RemoteActorRef"/>) and which lane(s) a materialized stream reads from.
         private readonly Channel<IOutboundEnvelope>[] _laneChannels;
+
+        // Per lane: envelopes the lane's ArteryBatchEncodeStage had taken from the channel but not
+        // sent when its materialization stopped. The next materialization emits them before reading
+        // the channel, so the lane keeps its order; transport shutdown drains them with the channel.
+        // Two more slots after the lanes do the same for the control and the large-message streams,
+        // whose handshake stage can hand back the one envelope it held. Guarded by locking the array itself.
+        private readonly Queue<IOutboundEnvelope>?[] _laneCarryOver;
+        // Per slot: how many materializations of that stream have begun. Guarded by locking _laneCarryOver.
+        private readonly int[] _carryGeneration;
         private readonly Channel<IOutboundEnvelope> _controlChannel;
 
         /// <summary>
@@ -256,6 +267,7 @@ namespace Akka.Remote.Artery
         /// </para>
         /// </summary>
         private volatile IKillSwitch? _outboundKillSwitch;
+        private volatile IKillSwitch? _controlKillSwitch;
 
         /// <summary>
         /// The <see cref="UniqueKillSwitch"/> of the CURRENT materialization of this association's
@@ -369,6 +381,41 @@ namespace Akka.Remote.Artery
         /// </summary>
         private readonly ConcurrentDictionary<long, bool> _quarantineDropLogged = new();
 
+        private sealed class QuarantineNotificationDeadline(TimeSpan expiresAt)
+        {
+            public TimeSpan ExpiresAt { get; } = expiresAt;
+        }
+
+        // Weak keys preserve envelope identity and original expiry without retaining sent notices.
+        private readonly ConditionalWeakTable<IOutboundEnvelope, QuarantineNotificationDeadline> _quarantineNotifications = new();
+        private readonly TimeSpan _quarantineNotificationTimeout;
+        private readonly Func<TimeSpan> _monotonicClock;
+
+        // Monotonic ticks of the last heartbeat-triggered quarantine notice; long.MinValue = never.
+        private long _lastHeartbeatQuarantineNoticeTicks = long.MinValue;
+
+        /// <summary>
+        /// Rate limit for the quarantine notices that heartbeats from a quarantined peer trigger
+        /// (see <see cref="InboundQuarantineCheckStage.ShouldNotifyOrigin"/>). Returns
+        /// <see langword="true"/> at most once per <paramref name="interval"/>, across every inbound
+        /// stream and lane of this association. See #9010.
+        /// </summary>
+        /// <param name="interval">The minimum time between two heartbeat-triggered notices.</param>
+        /// <returns><see langword="true"/> if the caller may send a notice now.</returns>
+        public bool TryClaimHeartbeatQuarantineNotice(TimeSpan interval)
+        {
+            var now = _monotonicClock().Ticks;
+            while (true)
+            {
+                var last = Volatile.Read(ref _lastHeartbeatQuarantineNoticeTicks);
+                if (last != long.MinValue && now - last < interval.Ticks)
+                    return false;
+
+                if (Interlocked.CompareExchange(ref _lastHeartbeatQuarantineNoticeTicks, now, last) == last)
+                    return true;
+            }
+        }
+
         /// <summary>
         /// Initializes a new instance of the <see cref="Association"/> class.
         /// </summary>
@@ -383,13 +430,19 @@ namespace Akka.Remote.Artery
         /// shape (gate B). Clamped to a minimum of 1 defensively; <see cref="ArterySettings"/>
         /// already rejects a configured value below 1 at parse time.
         /// </param>
+        /// <param name="quarantineNotificationTimeout">Bounded best-effort retention, configured from handshake-timeout.</param>
+        /// <param name="monotonicClock">Monotonic clock; injectable for deadline tests.</param>
         public Association(
             Address remoteAddress,
             int outboundQueueCapacity = DefaultOutboundQueueCapacity,
             int controlQueueCapacity = DefaultControlQueueCapacity,
             int largeQueueCapacity = DefaultLargeQueueCapacity,
-            int outboundLanes = 1)
+            int outboundLanes = 1,
+            TimeSpan? quarantineNotificationTimeout = null,
+            Func<TimeSpan>? monotonicClock = null)
         {
+            _quarantineNotificationTimeout = quarantineNotificationTimeout ?? TimeSpan.FromSeconds(20);
+            _monotonicClock = monotonicClock ?? (() => Akka.Util.MonotonicClock.Elapsed);
             RemoteAddress = remoteAddress;
             OutboundQueueCapacity = outboundQueueCapacity;
             ControlQueueCapacity = controlQueueCapacity;
@@ -398,6 +451,8 @@ namespace Akka.Remote.Artery
             _state = AssociationState.Create();
 
             _laneChannels = new Channel<IOutboundEnvelope>[OutboundLanes];
+            _laneCarryOver = new Queue<IOutboundEnvelope>?[OutboundLanes + 2];
+            _carryGeneration = new int[OutboundLanes + 2];
             for (var i = 0; i < OutboundLanes; i++)
             {
                 _laneChannels[i] = Channel.CreateBounded<IOutboundEnvelope>(new BoundedChannelOptions(outboundQueueCapacity)
@@ -545,6 +600,26 @@ namespace Akka.Remote.Artery
         /// </summary>
         public SystemMessageDeliveryState SystemMessageDeliveryState => _systemMessageDeliveryState;
 
+        private InboundSequenceEntry? _inboundSequence;
+
+        /// <summary>
+        /// The receiver-side system-message expectation for peer incarnation <paramref name="uid"/>. One entry per
+        /// association: a new incarnation replaces the previous one's entry, so nothing is kept for dead peers.
+        /// </summary>
+        public InboundSequenceEntry InboundSequenceFor(long uid)
+        {
+            while (true)
+            {
+                var current = Volatile.Read(ref _inboundSequence);
+                if (current != null && current.Uid == uid)
+                    return current;
+
+                var fresh = new InboundSequenceEntry(uid);
+                if (ReferenceEquals(Interlocked.CompareExchange(ref _inboundSequence, fresh, current), current))
+                    return fresh;
+            }
+        }
+
         /// <summary>
         /// Whether this association's ORDINARY outbound stream has been permanently torn down by
         /// <see cref="CompleteOutbound"/> (transport <see cref="ArteryRemoting.Shutdown"/>) -- design.md
@@ -589,6 +664,8 @@ namespace Akka.Remote.Artery
         /// each time the ordinary stream is (re-)materialized -- see <see cref="_outboundKillSwitch"/>.
         /// </summary>
         public void SetOutboundKillSwitch(IKillSwitch killSwitch) => _outboundKillSwitch = killSwitch;
+
+        internal void SetControlKillSwitch(IKillSwitch killSwitch) => _controlKillSwitch = killSwitch;
 
         /// <summary>
         /// Publishes the write-side completion task of <paramref name="streamId"/>'s current
@@ -695,6 +772,13 @@ namespace Akka.Remote.Artery
             return attempt;
         }
 
+        internal int OutboundRestartFaultCount(ArteryStreamId streamId) => streamId switch
+        {
+            ArteryStreamId.Control => Volatile.Read(ref _controlRestartFaults),
+            ArteryStreamId.Large => Volatile.Read(ref _largeRestartFaults),
+            _ => Volatile.Read(ref _outboundRestartFaults)
+        };
+
         /// <summary>
         /// How long <paramref name="streamId"/>'s current outage has been going, measured from the
         /// timestamp <see cref="RegisterOutboundRestartFault"/> captured on its first fault.
@@ -732,7 +816,7 @@ namespace Akka.Remote.Artery
         }
 
         /// <summary>
-        /// Whether the ORDINARY outbound stream should be (re-)materialized right now (design.md
+        /// Whether the ORDINARY outbound stream is permitted to (re-)materialize (design.md
         /// group 9): <see langword="false"/> once this stream has been shut down for good
         /// (<see cref="IsOutboundShutDown"/>), OR while the CURRENT peer uid is quarantined --
         /// <see cref="RemoteTransport.Send"/> already gates every ordinary send for a quarantined
@@ -743,16 +827,14 @@ namespace Akka.Remote.Artery
         /// reconnect normally.
         /// </summary>
         public bool ShouldRestartOutbound() =>
-            !_outboundShutDown && !(CurrentState.UniqueRemoteAddress is { } peer && IsQuarantined(peer.Uid));
+            !_outboundShutDown && !(CurrentState.UniqueRemoteAddress is { } peer && (IsQuarantined(peer.Uid) || IsClosed(peer.Uid)));
 
         /// <summary>
-        /// Whether the CONTROL outbound stream should be (re-)materialized right now. Unlike
-        /// <see cref="ShouldRestartOutbound"/>, quarantine status is irrelevant here -- the
-        /// control stream restarts regardless of quarantine (design.md: "quarantined associations
-        /// still restart their CONTROL stream -- piercing requires a live control channel"). The
-        /// only thing that ever permanently stops it is this stream's own shutdown.
+        /// Whether the CONTROL outbound stream is permitted to (re-)materialize. Unlike
+        /// <see cref="ShouldRestartOutbound"/>, real quarantine allows control to restart so
+        /// it can send the notice. A closed UID stops automatic restarts.
         /// </summary>
-        public bool ShouldRestartControl() => !_controlShutDown;
+        public bool ShouldRestartControl() => !_controlShutDown && !CurrentState.IsCurrentPeerClosed;
 
         /// <summary>
         /// Whether the LARGE-MESSAGE outbound stream should be (re-)materialized right now (task
@@ -761,7 +843,134 @@ namespace Akka.Remote.Artery
         /// exactly the same way.
         /// </summary>
         public bool ShouldRestartLargeOutbound() =>
-            !_largeShutDown && !(CurrentState.UniqueRemoteAddress is { } peer && IsQuarantined(peer.Uid));
+            !_largeShutDown && !(CurrentState.UniqueRemoteAddress is { } peer && (IsQuarantined(peer.Uid) || IsClosed(peer.Uid)));
+
+        /// <summary>
+        /// Discards obsolete best-effort control traffic before a failed control stream is
+        /// restarted. Called only after its previous materialization stopped and while its gate
+        /// is still held, so delivery state has no active stream owner. Reliable envelopes and
+        /// their original sequence numbers remain intact; a queued local clear is applied in order.
+        /// </summary>
+        /// <returns>Whether unacknowledged reliable messages still require a consumer.</returns>
+        public bool PrepareControlRestart()
+        {
+            _systemMessageDeliveryState.ClearQuarantined(CurrentState);
+            lock (_laneCarryOver)
+                if (_laneCarryOver[ControlCarrySlot] is { } carried)
+                    _laneCarryOver[ControlCarrySlot] = new Queue<IOutboundEnvelope>(carried.Where(ShouldSendControl));
+            while (_controlChannel.Reader.TryPeek(out var element))
+            {
+                if (element.Message is ClearSystemMessageDelivery clear)
+                {
+                    _controlChannel.Reader.TryRead(out _);
+                    if (clear.Incarnation >= _systemMessageDeliveryState.CurrentIncarnation)
+                    {
+                        _systemMessageDeliveryState.Buffer.Clear();
+                        _systemMessageDeliveryState.NextSeq = 1;
+                        _systemMessageDeliveryState.CurrentIncarnation = clear.Incarnation;
+                    }
+                }
+                else if (IsBestEffortControlMessage(element.Message) || !ShouldSendControl(element))
+                    _controlChannel.Reader.TryRead(out _);
+                else
+                    break;
+            }
+
+            return _systemMessageDeliveryState.Buffer.Count > 0;
+        }
+
+        /// <summary>Housekeeping traffic must not keep a departed peer's restart loop alive.</summary>
+        public static bool IsBestEffortControlMessage(object message) => message is
+            HandshakeReq or HandshakeRsp or ArteryHeartbeat or ArteryHeartbeatRsp or Ack or Nack;
+
+        /// <summary>Whether any ordinary lane still contains accepted user traffic, carried over or in its channel.</summary>
+        public bool HasQueuedOutbound
+        {
+            get
+            {
+                lock (_laneCarryOver)
+                    for (var lane = 0; lane < OutboundLanes; lane++)
+                        if (_laneCarryOver[lane] is { Count: > 0 })
+                            return true;
+                return Array.Exists(_laneChannels, channel => channel.Reader.Count > 0);
+            }
+        }
+
+        /// <summary>
+        /// Marks the start of a new materialization of the stream that owns carry-over slot
+        /// <paramref name="slot"/> and returns its generation. The materialization passes the generation
+        /// back to <see cref="TryCarryOver"/> for anything its stages hand back when they stop.
+        /// </summary>
+        public int BeginCarryGeneration(int slot)
+        {
+            lock (_laneCarryOver)
+                return ++_carryGeneration[slot];
+        }
+
+        /// <summary>
+        /// Keeps <paramref name="held"/> -- envelopes a stopped stage of the stream that owns
+        /// <paramref name="lane"/> (an ordinary lane or the control or large slot) took from the channel
+        /// and never sent, oldest first -- for the next materialization of that stream. Returns
+        /// <see langword="false"/> once the stream is shut down; the caller then reports whatever is
+        /// left in <paramref name="held"/> as dropped.
+        /// </summary>
+        /// <remarks>
+        /// Order: the next materialization emits the slot before its channel, which is right only
+        /// because whatever is returned here is older than anything still in the slot or the channel.
+        /// An element the handshake stage holds exists only while the handshake is incomplete, so
+        /// nothing has yet reached the encode stage within that materialization and the two never
+        /// return together; when both did, a later return would go in front of an older one.
+        /// If <paramref name="generation"/> is not the stream's current one, a newer materialization
+        /// has already read the slot and nothing would read it until a later restart, so the
+        /// envelopes go to the stream's channel instead (late, possibly out of order, never stranded).
+        /// </remarks>
+        public bool TryCarryOver(int lane, Queue<IOutboundEnvelope> held, int generation)
+        {
+            lock (_laneCarryOver)
+            {
+                if (CurrentState.IsCurrentPeerClosed ||
+                    (lane == ControlCarrySlot ? _controlShutDown : lane == LargeCarrySlot ? _largeShutDown : _outboundShutDown))
+                    return false;
+
+                if (generation != _carryGeneration[lane])
+                {
+                    var writer = lane == ControlCarrySlot ? _controlChannel.Writer
+                        : lane == LargeCarrySlot ? _largeChannel.Writer
+                        : _laneChannels[lane].Writer;
+                    while (held.Count > 0 && writer.TryWrite(held.Peek()))
+                        held.Dequeue();
+                    return held.Count == 0;
+                }
+
+                // What is still carried is newer than `held` (see the remarks), so it goes behind it.
+                if (_laneCarryOver[lane] is { } older)
+                    foreach (var envelope in older)
+                        held.Enqueue(envelope);
+
+                _laneCarryOver[lane] = held;
+                return true;
+            }
+        }
+
+        /// <summary>The carry-over slot of the control stream, which has no lanes; pass it as <c>lane</c> to the carry-over methods.</summary>
+        public int ControlCarrySlot => OutboundLanes;
+
+        /// <summary>The carry-over slot of the large-message stream; pass it as <c>lane</c> to the carry-over methods.</summary>
+        public int LargeCarrySlot => OutboundLanes + 1;
+
+        /// <summary>Whether ordinary lane <paramref name="lane"/> has carried-over envelopes.</summary>
+        public bool HasCarryOver(int lane)
+        {
+            lock (_laneCarryOver)
+                return _laneCarryOver[lane] is { Count: > 0 };
+        }
+
+        /// <summary>Takes the oldest carried-over envelope of ordinary lane <paramref name="lane"/>, or <see langword="null"/>.</summary>
+        public IOutboundEnvelope? TakeCarryOver(int lane)
+        {
+            lock (_laneCarryOver)
+                return _laneCarryOver[lane] is { Count: > 0 } carried ? carried.Dequeue() : null;
+        }
 
         /// <summary>
         /// Attempts to enqueue <paramref name="element"/> onto ordinary-outbound LANE 0. Non-blocking
@@ -804,16 +1013,68 @@ namespace Akka.Remote.Artery
         /// uid into <c>[0, lanes)</c> -- functionally equivalent to "abs mod lanes" for partitioning
         /// purposes, just crash-proof.
         /// </para>
+        ///
+        /// <para>
+        /// The uid is multiplied by a 64-bit odd constant and the high 32 bits of the product are
+        /// taken before the modulo. Under Artery, actor UIDs come from a per-system counter, so actors
+        /// created in a repeating pattern (an actor and its peer, created in turn) have UIDs with a
+        /// fixed stride; a plain <c>uid % lanes</c> would put all of them on the same few lanes.
+        /// The same uid always maps to the same lane, so per-recipient ordering is unchanged; the
+        /// cost is one multiply and a shift per send.
+        /// </para>
         /// </summary>
         public static int SelectLane(long recipientUid, int lanes) =>
-            lanes <= 1 ? 0 : (int)(unchecked((ulong)recipientUid) % (ulong)lanes);
+            lanes <= 1 ? 0 : (int)((unchecked((ulong)recipientUid * 0x9E3779B97F4A7C15UL) >> 32) % (ulong)lanes);
+
+        /// <summary>
+        /// The lane for a message that carries both a sender and a recipient id, on the outbound
+        /// side and on the inbound reader alike: a mix of the two ids, so one pair's messages always
+        /// share a lane while different senders to the same recipient spread across lanes.
+        /// </summary>
+        public static int SelectPairLane(long senderId, long recipientId, int lanes) =>
+            SelectLane(unchecked(senderId * -7046029254386353131L + recipientId), lanes);
 
         /// <summary>
         /// Attempts to enqueue <paramref name="element"/> for the CONTROL outbound stream to send.
         /// Non-blocking, same discipline as <see cref="TryEnqueueOutbound(IOutboundEnvelope)"/>. See the type-level
         /// remarks on <see cref="DefaultControlQueueCapacity"/> for the GROUP7 overflow-policy note.
         /// </summary>
-        public bool TryEnqueueControl(IOutboundEnvelope element) => _controlChannel.Writer.TryWrite(element);
+        public bool TryEnqueueControl(IOutboundEnvelope element)
+        {
+            if (element.Message is ArteryQuarantined)
+                _quarantineNotifications.GetValue(element, _ => new QuarantineNotificationDeadline(_monotonicClock() + _quarantineNotificationTimeout));
+            return _controlChannel.Writer.TryWrite(element);
+        }
+
+        /// <summary>
+        /// Quarantine notices are one-time best-effort events, not regenerating housekeeping.
+        /// Retain them for one handshake-timeout window from the first enqueue attempt, never renewed by
+        /// a failed stream returning the same envelope. A replacement UID retires the old notice.
+        /// Also checked after handshake, before encoding, since reconnect may discover that UID.
+        /// Reliable envelopes already held downstream are also filtered for a quarantined current UID.
+        /// </summary>
+        public bool ShouldSendControl(IOutboundEnvelope element)
+        {
+            if (CurrentState.IsCurrentPeerClosed && element.Message is not HandshakeReq)
+                return false;
+
+            // A handshake can already hold a reliable envelope when quarantine is published.
+            // The delivery owner cannot retract that element; reject it at the final wire gate.
+            if (element.Message is SystemMessageEnvelope)
+            {
+                var association = CurrentState;
+                // Numbered for a peer that has since restarted: the new one would take it as its own sequence (#9032).
+                if (element is OutboundSystemMessageEnvelope numbered && numbered.Incarnation != association.Incarnation)
+                    return false;
+                return !(association.UniqueRemoteAddress is { } current && association.IsQuarantined(current.Uid));
+            }
+            if (element.Message is not ArteryQuarantined notification)
+                return true;
+            var deadline = _quarantineNotifications.GetValue(element,
+                _ => new QuarantineNotificationDeadline(_monotonicClock() + _quarantineNotificationTimeout));
+            return _monotonicClock() < deadline.ExpiresAt &&
+                !(CurrentState.UniqueRemoteAddress is { } peer && peer.Uid != notification.QuarantinedUid);
+        }
 
         /// <summary>
         /// Attempts to enqueue <paramref name="element"/> for the LARGE-MESSAGE outbound stream to
@@ -830,9 +1091,9 @@ namespace Akka.Remote.Artery
         /// proving queues do not grow unbounded") -- <c>System.Threading.Channels</c>' bounded
         /// channel implementation supports O(1) <see cref="ChannelReader{T}.Count"/>, so this is
         /// cheap enough to sample repeatedly from a test without perturbing the property under
-        /// test. Production code has no need of this (the bounded <see cref="TryEnqueueOutbound(IOutboundEnvelope)"/> /
-        /// dead-letter-on-<see langword="false"/> pattern is capacity-agnostic), so this exists
-        /// purely for tests to assert the bound is never exceeded. See <see cref="LaneQueueCount"/>
+        /// test. Restart callbacks also sample queued demand after releasing a stopped stream's
+        /// gate; producers enqueue before checking that gate so no accepted work is stranded.
+        /// See <see cref="LaneQueueCount"/>
         /// for lanes 1..N-1.
         /// </summary>
         public int OutboundQueueCount => _laneChannels[0].Reader.Count;
@@ -941,8 +1202,27 @@ namespace Akka.Remote.Artery
         /// </summary>
         public void DrainOutboundToDropped(Action<IOutboundEnvelope> onDrained)
         {
-            foreach (var laneChannel in _laneChannels)
-                while (laneChannel.Reader.TryRead(out var envelope))
+            for (var lane = 0; lane < _laneChannels.Length; lane++)
+            {
+                // Carried-over envelopes are older than the channel's, so they are reported first.
+                DrainCarryOver(lane, onDrained);
+
+                while (_laneChannels[lane].Reader.TryRead(out var envelope))
+                    onDrained(envelope);
+            }
+        }
+
+        private void DrainCarryOver(int slot, Action<IOutboundEnvelope> onDrained)
+        {
+            Queue<IOutboundEnvelope>? carried;
+            lock (_laneCarryOver)
+            {
+                carried = _laneCarryOver[slot];
+                _laneCarryOver[slot] = null;
+            }
+
+            if (carried is not null)
+                foreach (var envelope in carried)
                     onDrained(envelope);
         }
 
@@ -951,6 +1231,7 @@ namespace Akka.Remote.Artery
         /// </summary>
         public void DrainControlToDropped(Action<IOutboundEnvelope> onDrained)
         {
+            DrainCarryOver(ControlCarrySlot, onDrained);
             while (_controlChannel.Reader.TryRead(out var envelope))
                 onDrained(envelope);
         }
@@ -960,6 +1241,7 @@ namespace Akka.Remote.Artery
         /// </summary>
         public void DrainLargeToDropped(Action<IOutboundEnvelope> onDrained)
         {
+            DrainCarryOver(LargeCarrySlot, onDrained);
             while (_largeChannel.Reader.TryRead(out var envelope))
                 onDrained(envelope);
         }
@@ -1056,17 +1338,19 @@ namespace Akka.Remote.Artery
             UniqueAddress peer,
             Func<AssociationState, UniqueAddress, AssociationState> transition)
         {
-            Interlocked.Increment(ref _handshakeGeneration);
-
             while (true)
             {
                 var current = _state;
+                if (current.IsClosed(peer.Uid))
+                    return (current, current);
+
                 var updated = transition(current, peer);
 
                 if (ReferenceEquals(updated, current))
                 {
                     // A no-op on the SNAPSHOT is still an event: the generation counter advanced,
                     // and that is precisely what a restarted (ForceReqOnStart) stream waits for.
+                    Interlocked.Increment(ref _handshakeGeneration);
                     NotifyHandshakeStateChanged();
                     return (current, current);
                 }
@@ -1075,6 +1359,8 @@ namespace Akka.Remote.Artery
                 // compiler-generated VALUE equality and a lost CAS could masquerade as a won one.
                 if (ReferenceEquals(Interlocked.CompareExchange(ref _state, updated, current), current))
                 {
+                    // After the state: the advance releases held traffic, which must see the new incarnation.
+                    Interlocked.Increment(ref _handshakeGeneration);
                     NotifyHandshakeStateChanged();
                     return (current, updated);
                 }
@@ -1094,7 +1380,7 @@ namespace Akka.Remote.Artery
 
         /// <summary>
         /// CAS loop applying <see cref="AssociationState.Quarantine"/>. Returns <c>false</c> when
-        /// <paramref name="uid"/> is not the current uid (stale-uid request, ignored).
+        /// <paramref name="uid"/> is stale or repeating the request should have no side effects.
         /// </summary>
         public bool Quarantine(long uid)
         {
@@ -1112,6 +1398,42 @@ namespace Akka.Remote.Artery
                 // Reference comparison -- see the matching note in Transition.
                 if (ReferenceEquals(Interlocked.CompareExchange(ref _state, updated, current), current))
                     return true;
+            }
+        }
+
+        internal bool IsClosed(long uid) => _state.IsClosed(uid);
+
+        internal bool Close(long uid, Action<IOutboundEnvelope>? onDropped = null)
+        {
+            while (true)
+            {
+                var current = _state;
+                if (current.IsClosed(uid))
+                    return false;
+
+                var closesCurrent = current.UniqueRemoteAddress is { } peer && peer.Uid == uid;
+                var updated = current with
+                {
+                    ClosedUids = current.ClosedUids.Add(uid),
+                    OutboundHandshakeCompleted = !closesCurrent && current.OutboundHandshakeCompleted
+                };
+                if (!ReferenceEquals(Interlocked.CompareExchange(ref _state, updated, current), current))
+                    continue;
+
+                if (closesCurrent)
+                {
+                    TripOutboundKillSwitch();
+                    TripLargeOutboundKillSwitch();
+                    _controlKillSwitch?.Shutdown();
+
+                    // The delivery stage or stopped-stream control cleanup clears the reliable
+                    // buffer; it is owned by the stream and must not be mutated from here.
+                    onDropped ??= static _ => { };
+                    DrainOutboundToDropped(onDropped);
+                    DrainLargeToDropped(onDropped);
+                    DrainControlToDropped(onDropped);
+                }
+                return true;
             }
         }
 
@@ -1152,6 +1474,7 @@ namespace Akka.Remote.Artery
         private readonly int _controlQueueCapacity;
         private readonly int _largeQueueCapacity;
         private readonly int _outboundLanes;
+        private readonly TimeSpan? _quarantineNotificationTimeout;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="AssociationRegistry"/> class.
@@ -1173,12 +1496,15 @@ namespace Akka.Remote.Artery
         /// <see cref="ArterySettings.OutboundLanes"/>. Defaults to 1 (today's single-channel shape,
         /// gate B).
         /// </param>
+        /// <param name="quarantineNotificationTimeout">Bounded notice retention from handshake-timeout.</param>
         public AssociationRegistry(
             int outboundQueueCapacity = Association.DefaultOutboundQueueCapacity,
             int controlQueueCapacity = Association.DefaultControlQueueCapacity,
             int largeQueueCapacity = Association.DefaultLargeQueueCapacity,
-            int outboundLanes = 1)
+            int outboundLanes = 1,
+            TimeSpan? quarantineNotificationTimeout = null)
         {
+            _quarantineNotificationTimeout = quarantineNotificationTimeout;
             _outboundQueueCapacity = outboundQueueCapacity;
             _controlQueueCapacity = controlQueueCapacity;
             _largeQueueCapacity = largeQueueCapacity;
@@ -1192,8 +1518,8 @@ namespace Akka.Remote.Artery
         /// </summary>
         public Association AssociationFor(Address remoteAddress) =>
             _byAddress.GetOrAdd(remoteAddress,
-                static (addr, caps) => new Association(addr, caps.Outbound, caps.Control, caps.Large, caps.Lanes),
-                (Outbound: _outboundQueueCapacity, Control: _controlQueueCapacity, Large: _largeQueueCapacity, Lanes: _outboundLanes));
+                static (addr, caps) => new Association(addr, caps.Outbound, caps.Control, caps.Large, caps.Lanes, caps.NotificationTimeout),
+                (Outbound: _outboundQueueCapacity, Control: _controlQueueCapacity, Large: _largeQueueCapacity, Lanes: _outboundLanes, NotificationTimeout: _quarantineNotificationTimeout));
 
         /// <summary>
         /// Looks up the association currently known to own <paramref name="uid"/>. Returns
@@ -1201,6 +1527,19 @@ namespace Akka.Remote.Artery
         /// superseded it (see the reverse-index policy in the type remarks).
         /// </summary>
         public Association? TryGetByUid(long uid) => _byUid.TryGetValue(uid, out var association) ? association : null;
+
+        /// <summary>
+        /// The acker entry of <paramref name="origin"/>, held by its association, or null (per-connection memory
+        /// only) when the frame's uid does not match or the peer is not the association's current incarnation.
+        /// </summary>
+        public InboundSequenceEntry? GetInboundSequenceEntry(long originUid, UniqueAddress origin)
+        {
+            if (origin.Uid != originUid)
+                return null;
+            return _byUid.TryGetValue(originUid, out var association) && association.RemoteAddress.Equals(origin.Address)
+                ? association.InboundSequenceFor(originUid)
+                : null;
+        }
 
         /// <summary>
         /// A point-in-time snapshot of every association currently known to this registry. Used by
@@ -1238,6 +1577,8 @@ namespace Akka.Remote.Artery
             (AssociationState Previous, AssociationState Updated) transition)
         {
             var (previous, updated) = transition;
+            if (updated.IsClosed(peer.Uid))
+                return updated;
 
             if (!ReferenceEquals(previous, updated) &&
                 previous.UniqueRemoteAddress is { } previousPeer &&
@@ -1252,5 +1593,17 @@ namespace Akka.Remote.Artery
             _byUid[peer.Uid] = association;
             return updated;
         }
+    }
+
+    /// <summary>INTERNAL API. System-message expectation of an association's current peer incarnation, shared by its control connections; also the lock the acker handles its messages under.</summary>
+    internal sealed class InboundSequenceEntry
+    {
+        public InboundSequenceEntry(long uid) => Uid = uid;
+
+        /// <summary>The peer incarnation this expectation belongs to.</summary>
+        public long Uid { get; }
+
+        /// <summary>Next expected seq; guarded by lock (this).</summary>
+        public long Next = 1;
     }
 }

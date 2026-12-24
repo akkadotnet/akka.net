@@ -2,8 +2,9 @@
 #nullable enable
 using System;
 using System.Buffers;
+using global::MessagePack;
 
-public sealed partial class RootSerializer
+public sealed partial class RootSerializer : global::Akka.Serialization.ISerializerDetailsFactory
 {
     public RootSerializer(global::Akka.Actor.ExtendedActorSystem system) : base(system)
     {
@@ -11,10 +12,10 @@ public sealed partial class RootSerializer
 
     public override int Identifier => 150103;
 
-    public static partial global::Akka.Serialization.V2.SerializerRegistration CreateRegistration()
+    public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system)
     {
-        return global::Akka.Serialization.V2.SerializerRegistration.Create("golden-root",
-            system => new RootSerializer(system),
+        return global::Akka.Serialization.SerializerDetails.Create("golden-root",
+            new RootSerializer(system),
             global::System.Collections.Immutable.ImmutableHashSet.Create<global::System.Type>(
                 typeof(global::IRootProtocol))); 
     }
@@ -28,39 +29,41 @@ public sealed partial class RootSerializer
         };
     }
 
-    public override int Serialize(object obj, IBufferWriter<byte> writer)
+    public override bool TryVisitType<TResult>(string manifest, global::Akka.Serialization.V2.ITypeVisitor<TResult> visitor, out TResult result)
     {
-        if (writer is global::Akka.Serialization.PooledPayloadWriter pooledWriter)
+        switch (manifest)
         {
-            var pooledMessagePackWriter = new global::MessagePack.MessagePackWriter(pooledWriter);
-            var initialCount = pooledWriter.WrittenCount;
-            SerializeMessagePack(obj, ref pooledMessagePackWriter);
-            pooledMessagePackWriter.Flush();
-            return checked(pooledWriter.WrittenCount - initialCount);
+            case "root-v1": result = visitor.Visit<global::RootMessage>(); return true;
+            case "\0p": result = visitor.Visit<global::IRootProtocol>(); return true;
         }
-
-        if (writer is global::System.Buffers.ArrayBufferWriter<byte> arrayWriter)
-        {
-            var arrayMessagePackWriter = new global::MessagePack.MessagePackWriter(arrayWriter);
-            var initialCount = arrayWriter.WrittenCount;
-            SerializeMessagePack(obj, ref arrayMessagePackWriter);
-            arrayMessagePackWriter.Flush();
-            return checked(arrayWriter.WrittenCount - initialCount);
-        }
-
-        var countingWriter = new AkkaGeneratedCountingBufferWriter(writer);
-        var messagePackWriter = new global::MessagePack.MessagePackWriter(countingWriter);
-        SerializeMessagePack(obj, ref messagePackWriter);
-        messagePackWriter.Flush();
-        return checked((int)countingWriter.BytesWritten);
+        result = default!;
+        return false;
     }
 
-    private void SerializeMessagePack(object obj, ref global::MessagePack.MessagePackWriter writer)
+    public override bool TryMatchTypeManifest(global::Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest)
+    {
+        if (matcher.Visit<global::RootMessage>()) { manifest = "root-v1"; return true; }
+        if (matcher.Visit<global::IRootProtocol>()) { manifest = "\0p"; return true; }
+        manifest = string.Empty;
+        return false;
+    }
+
+    public override int Serialize(object obj, IBufferWriter<byte> writer)
+    {
+        var buffer = new global::SerializerFoundation.BufferWriterWriteBuffer(writer);
+        SerializeMessagePack(obj, ref buffer);
+        buffer.Flush();
+        return checked((int)buffer.BytesWritten);
+    }
+
+    protected override bool WritesInlinePayload => true;
+
+    protected override void SerializeMessagePack(object obj, ref global::SerializerFoundation.BufferWriterWriteBuffer writer)
     {
         switch (obj)
         {
             case global::RootMessage message:
-                WriteRootMessage(ref writer, message);
+                WriteRootMessage_bb5579f28219a839(ref writer, message);
                 break;
             default:
                 throw new global::System.ArgumentException($"Unsupported generated serializer type '{obj.GetType()}' from assembly '{obj.GetType().Assembly.GetName().Name}'. This serializer was generated in assembly 'AkkaSerializationGeneratorGolden', which does not recognize this type.", nameof(obj));
@@ -70,69 +73,91 @@ public sealed partial class RootSerializer
     public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
     {
         var reader = new global::MessagePack.MessagePackReader(bytes);
-        return manifest switch
+        try
         {
-            "root-v1" => ReadRootMessage(ref reader),
-            _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
-        };
+            return manifest switch
+            {
+                "root-v1" => ReadRootMessage_bb5579f28219a839(ref reader, in bytes),
+                _ => throw new global::System.Runtime.Serialization.SerializationException($"Unknown generated serializer manifest [{manifest}] for serializer [{GetType()}].")
+            };
+        }
+        finally
+        {
+            reader.Dispose();
+        }
+    }
+
+    public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            var reader = new global::MessagePack.MessagePackReader(bytes);
+            try
+            {
+                switch (manifestBytes.Length)
+                {
+                    case 7:
+                        if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "root-v1"u8))
+                            return ReadRootMessage_bb5579f28219a839(ref reader, in bytes);
+                        break;
+                }
+            }
+            finally
+            {
+                reader.Dispose();
+            }
+        }
+        return base.Deserialize(bytes, manifest);
+    }
+
+    protected override object DeserializeMessagePack(ref global::MessagePack.MessagePackReader reader, ReadOnlySequence<byte> manifest, in ReadOnlySequence<byte> __source)
+    {
+        if (manifest.IsSingleSegment)
+        {
+            var manifestBytes = manifest.FirstSpan;
+            switch (manifestBytes.Length)
+            {
+                case 7:
+                    if (global::System.MemoryExtensions.SequenceEqual<byte>(manifestBytes, "root-v1"u8))
+                        return ReadRootMessage_bb5579f28219a839(ref reader, in __source);
+                    break;
+            }
+        }
+        return DeserializeMessagePackValue(ref reader, manifest, in __source);
     }
 
     public override int SizeHint(object obj)
     {
         return obj switch
         {
-            global::RootMessage message => SizeOfRootMessage(message),
+            global::RootMessage message => SizeOfRootMessage_bb5579f28219a839(message),
             _ => global::Akka.Serialization.SerializerV2.UnknownSize
         };
     }
 
-    private sealed class AkkaGeneratedCountingBufferWriter : global::System.Buffers.IBufferWriter<byte>
-    {
-        private readonly global::System.Buffers.IBufferWriter<byte> _inner;
-
-        public AkkaGeneratedCountingBufferWriter(global::System.Buffers.IBufferWriter<byte> inner)
-        {
-            _inner = inner;
-        }
-
-        public long BytesWritten { get; private set; }
-
-        public void Advance(int count)
-        {
-            _inner.Advance(count);
-            BytesWritten += count;
-        }
-
-        public global::System.Memory<byte> GetMemory(int sizeHint = 0)
-        {
-            return _inner.GetMemory(sizeHint);
-        }
-
-        public global::System.Span<byte> GetSpan(int sizeHint = 0)
-        {
-            return _inner.GetSpan(sizeHint);
-        }
-    }
-
-    private int SizeOfRootMessage(global::RootMessage message)
+    private int SizeOfRootMessage_bb5579f28219a839(global::RootMessage message)
     {
         checked
         {
-            var size = SizeOfMapHeader(1);
-            size += SizeOfInt32(1);
+            var size = 2;
+            if (message.Value is null)
+                throw new global::System.Runtime.Serialization.SerializationException("Field [Value] on [global::RootMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
             size += SizeOfString(message.Value);
             return size;
         }
     }
 
-    private void WriteRootMessage(ref global::MessagePack.MessagePackWriter writer, global::RootMessage message)
+    private void WriteRootMessage_bb5579f28219a839(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, global::RootMessage message)
     {
         writer.WriteMapHeader(1);
-        writer.Write(1);
-        writer.Write(message.Value);
+        if (message.Value is null)
+            throw new global::System.Runtime.Serialization.SerializationException("Field [Value] on [global::RootMessage] is null but is not declared nullable. Declare it string? if null is a valid value (for example, if older data can contain null here).");
+        writer.WriteInt32(1);
+        writer.WriteString(message.Value);
     }
 
-    private global::RootMessage ReadRootMessage(ref global::MessagePack.MessagePackReader reader)
+    private global::RootMessage ReadRootMessage_bb5579f28219a839(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)
     {
         var __fieldCount = reader.ReadMapHeader();
         string? value = null;
@@ -152,7 +177,7 @@ public sealed partial class RootSerializer
             }
         }
 
-        if (!__hasValue || value is null)
+        if (!__hasValue)
             throw new global::System.Runtime.Serialization.SerializationException("Missing required field [Value] with index [1] while deserializing [global::RootMessage].");
         return new global::RootMessage(Value: value!);
     }

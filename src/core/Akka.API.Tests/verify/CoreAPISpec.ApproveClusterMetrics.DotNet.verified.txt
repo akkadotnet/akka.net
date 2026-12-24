@@ -300,11 +300,15 @@ namespace Akka.Cluster.Metrics.Serialization
         public static Akka.Cluster.Metrics.Serialization.MetricsGossip operator +(Akka.Cluster.Metrics.Serialization.MetricsGossip gossip, Akka.Cluster.Metrics.Serialization.NodeMetrics newNodeMetrics) { }
     }
     [Akka.Annotations.InternalApi]
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="a")]
     public sealed class MetricsGossipEnvelope : Akka.Cluster.Metrics.Serialization.IClusterMetricMessage, Akka.Event.IDeadLetterSuppression
     {
         public MetricsGossipEnvelope(Akka.Actor.Address fromAddress, Akka.Cluster.Metrics.Serialization.MetricsGossip gossip, bool reply) { }
+        [Akka.Serialization.V2.AkkaField(1)]
         public Akka.Actor.Address FromAddress { get; }
+        [Akka.Serialization.V2.AkkaField(2)]
         public Akka.Cluster.Metrics.Serialization.MetricsGossip Gossip { get; }
+        [Akka.Serialization.V2.AkkaField(3)]
         public bool Reply { get; }
     }
     public sealed class NodeMetrics : System.IEquatable<Akka.Cluster.Metrics.Serialization.NodeMetrics>

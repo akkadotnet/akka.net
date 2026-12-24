@@ -8,12 +8,17 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Channels;
 using System.Reflection;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.Event;
 using Akka.Remote.Artery;
+using Akka.Streams;
+using Akka.Streams.Dsl;
 using Akka.TestKit;
 using Akka.TestKit.Extensions;
 using FluentAssertions;
@@ -64,53 +69,263 @@ namespace Akka.Remote.Tests.Artery
             typeof(ArteryRemoting).GetMethod("ReturnUndeliveredOutboundElement", BindingFlags.NonPublic | BindingFlags.Instance)
             ?? throw new InvalidOperationException("ArteryRemoting.ReturnUndeliveredOutboundElement not found -- has it been renamed?");
 
-        [Fact(DisplayName = "P2: the production ReturnUndelivered wiring must return an ORDINARY-lane element to that SAME lane's channel, not lane 0")]
-        public void ReturnUndeliveredOutboundElement_should_requeue_to_the_correct_ordinary_lane()
+        [Fact(DisplayName = "8857: quarantine notifications held during handshake must survive stream failure")]
+        public void Should_Return_Undelivered_Quarantine_Notification()
         {
             var transport = (ArteryRemoting)RARP.For(Sys).Provider.Transport;
-            var remoteAddress = DeadPeerAddress();
-            var association = transport.Registry.AssociationFor(remoteAddress);
+            var remote = DeadPeerAddress();
+            var association = transport.Registry.AssociationFor(remote);
+            association.EnsureControlOutboundMaterialized(_ => { });
+            var notification = new OutboundEnvelope(new ArteryQuarantined(new UniqueAddress(remote, 99L), 42L), null, null);
 
-            var held = new OutboundEnvelope("held-ordinary-payload", null, null);
+            ReturnUndelivered(transport, remote, association, ArteryStreamId.Control, notification,
+                association.BeginCarryGeneration(association.ControlCarrySlot));
 
-            // Lane 1, deliberately not the lane-0 default -- proves the `lane` argument is
-            // actually threaded through to the right channel, not hardcoded/defaulted away.
-            ReturnUndeliveredOutboundElementMethod.Invoke(
-                transport, new object[] { remoteAddress, association, ArteryStreamId.Ordinary, held, 1 });
-
-            association.LaneReader(1).TryRead(out var returned).Should().BeTrue(
-                "the held element must be returned to lane 1's own channel -- the lane it was materialized for");
-            returned!.Message.Should().Be("held-ordinary-payload");
-
-            association.LaneReader(0).TryRead(out _).Should().BeFalse(
-                "the held element must NOT land on lane 0 -- a lane argument that is ignored or defaulted would put it there instead");
+            association.TakeCarryOver(association.ControlCarrySlot).Should().BeSameAs(notification);
         }
 
-        [Fact(DisplayName = "P2: the production ReturnUndelivered wiring must publish Dropped, not discard silently, when the association's channel has no room")]
-        public async Task ReturnUndeliveredOutboundElement_should_publish_dropped_when_channel_is_full()
+        [Fact(DisplayName = "Expired quarantine notice returned after backoff must not wake a dormant consumer")]
+        public void Should_Not_Return_Expired_Quarantine_Notification()
         {
+            var transport = (ArteryRemoting)RARP.For(Sys).Provider.Transport;
+            var remote = DeadPeerAddress();
+            var now = TimeSpan.Zero;
+            var association = new Association(remote, quarantineNotificationTimeout: TimeSpan.FromSeconds(20), monotonicClock: () => now);
+            var notification = new OutboundEnvelope(new ArteryQuarantined(new UniqueAddress(remote, 99L), 42L), null, null);
+            association.TryEnqueueControl(notification).Should().BeTrue();
+            association.ControlReader.TryRead(out _).Should().BeTrue();
+            now = TimeSpan.FromSeconds(20);
+
+            ReturnUndelivered(transport, remote, association, ArteryStreamId.Control, notification,
+                association.BeginCarryGeneration(association.ControlCarrySlot));
+
+            association.ControlQueueCount.Should().Be(0);
+            association.IsControlOutboundMaterialized.Should().BeFalse();
+        }
+
+        [Fact(DisplayName = "An expired last quarantine notice releases the restart gate instead of reconnecting")]
+        public async Task Should_Stop_Retrying_When_Last_Quarantine_Notification_Expires()
+        {
+            var transport = (ArteryRemoting)RARP.For(Sys).Provider.Transport;
+            var remote = DeadPeerAddress();
+            var now = TimeSpan.Zero;
+            var association = new Association(remote, quarantineNotificationTimeout: TimeSpan.FromSeconds(20), monotonicClock: () => now);
+            association.EnsureControlOutboundMaterialized(_ => { });
+            association.TryEnqueueControl(new OutboundEnvelope(
+                new ArteryQuarantined(new UniqueAddress(remote, 99L), 42L), null, null)).Should().BeTrue();
+            now = TimeSpan.FromSeconds(20);
+
+            typeof(ArteryRemoting).GetMethod("ScheduleOutboundRestart", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .Invoke(transport, new object[] { remote, association, ArteryStreamId.Control });
+
+            await AwaitAssertAsync(() =>
+            {
+                association.ControlQueueCount.Should().Be(0);
+                association.IsControlOutboundMaterialized.Should().BeFalse();
+            }, TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
+            association.IsControlShutDown.Should().BeFalse("expiry only makes the association dormant");
+        }
+
+        private static void ReturnUndelivered(
+            ArteryRemoting transport, Address remote, Association association, ArteryStreamId streamId,
+            IOutboundEnvelope envelope, int generation, int lane = 0) =>
+            ReturnUndeliveredOutboundElementMethod.Invoke(
+                transport, new object[] { remote, association, streamId, envelope, generation, lane });
+
+        private static bool TryEnqueue(Association association, ArteryStreamId streamId, IOutboundEnvelope envelope) => streamId switch
+        {
+            ArteryStreamId.Control => association.TryEnqueueControl(envelope),
+            ArteryStreamId.Large => association.TryEnqueueLarge(envelope),
+            _ => association.TryEnqueueOutbound(envelope, 1)
+        };
+
+        private static int SlotOf(Association association, ArteryStreamId streamId) => streamId switch
+        {
+            ArteryStreamId.Control => association.ControlCarrySlot,
+            ArteryStreamId.Large => association.LargeCarrySlot,
+            _ => 1
+        };
+
+        private static ChannelReader<IOutboundEnvelope> ReaderOf(Association association, ArteryStreamId streamId) => streamId switch
+        {
+            ArteryStreamId.Control => association.ControlReader,
+            ArteryStreamId.Large => association.LargeReader,
+            _ => association.LaneReader(1)
+        };
+
+        private static void EnsureMaterialized(Association association, ArteryStreamId streamId)
+        {
+            // A real PostStop return comes from a materialized stream whose gate remains held
+            // until its backoff expires; keep that consumer inert for these queue-only assertions.
+            switch (streamId)
+            {
+                case ArteryStreamId.Control: association.EnsureControlOutboundMaterialized(_ => { }); break;
+                case ArteryStreamId.Large: association.EnsureLargeOutboundMaterialized(_ => { }); break;
+                default: association.EnsureOutboundMaterialized(_ => { }); break;
+            }
+        }
+
+        [Theory(DisplayName = "Should_Return_Held_Element_Ahead_Of_Its_Channel_When_The_Handshake_Stage_Stops")]
+        [InlineData("Ordinary")]
+        [InlineData("Control")]
+        [InlineData("Large")]
+        public void Should_Return_Held_Element_Ahead_Of_Its_Channel_When_The_Handshake_Stage_Stops(string stream)
+        {
+            var streamId = Enum.Parse<ArteryStreamId>(stream);
             var transport = (ArteryRemoting)RARP.For(Sys).Provider.Transport;
             var remoteAddress = DeadPeerAddress();
             var association = transport.Registry.AssociationFor(remoteAddress);
+            EnsureMaterialized(association, streamId);
 
-            // outbound-message-queue-size = 1 above -- this single TryEnqueueOutbound call already
-            // fills lane 0 to capacity, so the return-undelivered attempt below has no room.
-            association.TryEnqueueOutbound(new OutboundEnvelope("filler", null, null), 0).Should().BeTrue();
+            // A newer message, sent after the held one was pulled, is already in the channel.
+            TryEnqueue(association, streamId, new OutboundEnvelope("newer", null, null)).Should().BeTrue();
+            var held = new OutboundEnvelope("held", null, null);
 
+            // The ordinary case uses lane 1, deliberately not the lane-0 default.
+            ReturnUndelivered(transport, remoteAddress, association, streamId, held,
+                association.BeginCarryGeneration(SlotOf(association, streamId)), lane: 1);
+
+            association.TakeCarryOver(SlotOf(association, streamId)).Should().BeSameAs(held,
+                "the held element is older than everything in its channel, so the next materialization sends it first");
+            ReaderOf(association, streamId).TryRead(out var newer).Should().BeTrue();
+            newer!.Message.Should().Be("newer");
+            association.TakeCarryOver(0).Should().BeNull("the element belongs to the one stream it was held in");
+        }
+
+        [Theory(DisplayName = "Should_Return_Held_Element_To_The_Channel_When_A_Newer_Materialization_Already_Took_The_Slot")]
+        [InlineData("Ordinary")]
+        [InlineData("Control")]
+        [InlineData("Large")]
+        public void Should_Return_Held_Element_To_The_Channel_When_A_Newer_Materialization_Already_Took_The_Slot(string stream)
+        {
+            var streamId = Enum.Parse<ArteryStreamId>(stream);
+            var transport = (ArteryRemoting)RARP.For(Sys).Provider.Transport;
+            var remoteAddress = DeadPeerAddress();
+            var association = transport.Registry.AssociationFor(remoteAddress);
+            EnsureMaterialized(association, streamId);
+
+            // The old stream's stage is still stopping when its successor has already materialized
+            // and read the slot, so nothing will read the slot again until some later restart.
+            var slot = SlotOf(association, streamId);
+            var oldGeneration = association.BeginCarryGeneration(slot);
+            association.BeginCarryGeneration(slot);
+            var held = new OutboundEnvelope("held", null, null);
+
+            ReturnUndelivered(transport, remoteAddress, association, streamId, held, oldGeneration, lane: 1);
+
+            association.HasCarryOver(slot).Should().BeFalse("a slot nobody is about to read strands the element");
+            ReaderOf(association, streamId).TryRead(out var delivered).Should().BeTrue();
+            delivered.Should().BeSameAs(held);
+        }
+
+        [Theory(DisplayName = "Should_Restart_The_Stream_When_Only_The_Carry_Over_Slot_Holds_An_Element")]
+        [InlineData("Control")]
+        [InlineData("Large")]
+        public async Task Should_Restart_The_Stream_When_Only_The_Carry_Over_Slot_Holds_An_Element(string stream)
+        {
+            var streamId = Enum.Parse<ArteryStreamId>(stream);
+            var transport = (ArteryRemoting)RARP.For(Sys).Provider.Transport;
+            var remoteAddress = DeadPeerAddress();
+            var association = transport.Registry.AssociationFor(remoteAddress);
+            var slot = SlotOf(association, streamId);
+            association.TryCarryOver(slot,
+                new Queue<IOutboundEnvelope>(new IOutboundEnvelope[] { new OutboundEnvelope("held", null, null) }),
+                association.BeginCarryGeneration(slot)).Should().BeTrue();
+            ReaderOf(association, streamId).Count.Should().Be(0);
+
+            typeof(ArteryRemoting).GetMethod("ScheduleOutboundRestart", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .Invoke(transport, new object[] { remoteAddress, association, streamId });
+
+            await AwaitAssertAsync(() =>
+            {
+                (streamId == ArteryStreamId.Control ? association.IsControlOutboundMaterialized : association.IsLargeOutboundMaterialized)
+                    .Should().BeTrue("the carried-over element needs a stream even though the channel is empty");
+            }, TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
+        }
+
+        [Fact(DisplayName = "Should_Drop_An_Expired_Notice_From_The_Control_Carry_Over_Slot_When_The_Stream_Restarts")]
+        public void Should_Drop_An_Expired_Notice_From_The_Control_Carry_Over_Slot_When_The_Stream_Restarts()
+        {
+            var remote = DeadPeerAddress();
+            var now = TimeSpan.Zero;
+            var association = new Association(remote, quarantineNotificationTimeout: TimeSpan.FromSeconds(20), monotonicClock: () => now);
+            var notice = new OutboundEnvelope(new ArteryQuarantined(new UniqueAddress(remote, 99L), 42L), null, null);
+            var normal = new OutboundEnvelope("normal", null, null);
+            association.TryEnqueueControl(notice).Should().BeTrue();
+            association.ControlReader.TryRead(out _).Should().BeTrue();
+            now = TimeSpan.FromSeconds(20);
+            association.TryCarryOver(association.ControlCarrySlot,
+                new Queue<IOutboundEnvelope>(new IOutboundEnvelope[] { notice, normal }),
+                association.BeginCarryGeneration(association.ControlCarrySlot)).Should().BeTrue();
+
+            association.PrepareControlRestart();
+
+            association.TakeCarryOver(association.ControlCarrySlot).Should().BeSameAs(normal);
+            association.TakeCarryOver(association.ControlCarrySlot).Should().BeNull();
+        }
+
+        [Theory(DisplayName = "Should_Emit_Carried_Over_Element_Before_The_Channel_When_The_Stream_Starts")]
+        [InlineData("Ordinary")]
+        [InlineData("Control")]
+        [InlineData("Large")]
+        public async Task Should_Emit_Carried_Over_Element_Before_The_Channel_When_The_Stream_Starts(string stream)
+        {
+            var streamId = Enum.Parse<ArteryStreamId>(stream);
+            var association = new Association(DeadPeerAddress(), outboundLanes: 2);
+            TryEnqueue(association, streamId, new OutboundEnvelope("newer", null, null)).Should().BeTrue();
+            association.TryCarryOver(SlotOf(association, streamId),
+                new Queue<IOutboundEnvelope>(new IOutboundEnvelope[] { new OutboundEnvelope("held", null, null) }),
+                association.BeginCarryGeneration(SlotOf(association, streamId))).Should().BeTrue();
+
+            var emitted = await ArteryRemoting.CarryOverSource(association, SlotOf(association, streamId), ReaderOf(association, streamId))
+                .Take(2)
+                .RunWith(Sink.Seq<IOutboundEnvelope>(), Sys.Materializer())
+                .WaitAsync(TimeSpan.FromSeconds(10));
+
+            emitted.Select(e => e.Message).Should().Equal("held", "newer");
+        }
+
+        [Theory(DisplayName = "Should_Report_Carried_Over_Element_First_When_The_Stream_Is_Drained_At_Shutdown")]
+        [InlineData("Ordinary")]
+        [InlineData("Control")]
+        [InlineData("Large")]
+        public async Task Should_Report_Carried_Over_Element_First_When_The_Stream_Is_Drained_At_Shutdown(string stream)
+        {
+            var streamId = Enum.Parse<ArteryStreamId>(stream);
+            var transport = (ArteryRemoting)RARP.For(Sys).Provider.Transport;
+            var remoteAddress = DeadPeerAddress();
+            var association = transport.Registry.AssociationFor(remoteAddress);
+            EnsureMaterialized(association, streamId);
+            TryEnqueue(association, streamId, new OutboundEnvelope("newer", null, null)).Should().BeTrue();
+            association.TryCarryOver(SlotOf(association, streamId),
+                new Queue<IOutboundEnvelope>(new IOutboundEnvelope[] { new OutboundEnvelope("held", null, null) }),
+                association.BeginCarryGeneration(SlotOf(association, streamId))).Should().BeTrue();
+
+            var drained = new List<object>();
+            if (streamId == ArteryStreamId.Ordinary)
+            {
+                association.CompleteOutbound();
+                association.DrainOutboundToDropped(e => drained.Add(e.Message));
+            }
+            else if (streamId == ArteryStreamId.Control)
+            {
+                association.CompleteControlOutbound();
+                association.DrainControlToDropped(e => drained.Add(e.Message));
+            }
+            else
+            {
+                association.CompleteLargeOutbound();
+                association.DrainLargeToDropped(e => drained.Add(e.Message));
+            }
+
+            drained.Should().Equal("held", "newer");
+
+            // After shutdown a late return cannot be carried over; it is reported as dropped instead.
             Sys.EventStream.Subscribe(TestActor, typeof(Dropped));
-
-            var held = new OutboundEnvelope("held-with-no-room", null, null);
-            ReturnUndeliveredOutboundElementMethod.Invoke(
-                transport, new object[] { remoteAddress, association, ArteryStreamId.Ordinary, held, 0 });
-
-            var dropped = await ExpectMsgAsync<Dropped>(TimeSpan.FromSeconds(3));
-            dropped.Message.Should().Be("held-with-no-room");
-            dropped.Recipient.Should().Be(Sys.DeadLetters);
-
-            // The filler is still there, untouched -- this method must never evict an existing
-            // queued element to make room for the one it is trying to return.
-            association.LaneReader(0).TryRead(out var stillQueued).Should().BeTrue();
-            stillQueued!.Message.Should().Be("filler");
+            ReturnUndelivered(transport, remoteAddress, association, streamId, new OutboundEnvelope("late", null, null),
+                association.BeginCarryGeneration(SlotOf(association, streamId)), lane: 1);
+            (await ExpectMsgAsync<Dropped>(TimeSpan.FromSeconds(3))).Message.Should().Be("late");
+            association.HasCarryOver(SlotOf(association, streamId)).Should().BeFalse();
         }
     }
 }

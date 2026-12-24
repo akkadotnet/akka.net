@@ -5,10 +5,14 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Configuration;
+using Akka.Remote;
+using Akka.Remote.Artery;
 using Akka.TestKit;
 using Akka.TestKit.Extensions;
 using FluentAssertions;
@@ -50,6 +54,72 @@ namespace Akka.Cluster.Tests
             akka.remote.artery.canonical.port = 0
             {{(seedAddress is { } addr ? $"akka.cluster.seed-nodes = [\"{addr}\"]" : "akka.cluster.seed-nodes = []")}}
             """);
+
+        [Theory(DisplayName = "The cluster watcher closes a gracefully removed Artery association and quarantines a downed member")]
+        [InlineData(MemberStatus.Exiting, null)]
+        [InlineData(MemberStatus.Leaving, MemberStatus.Joining)]
+        [InlineData(MemberStatus.Exiting, MemberStatus.Up)]
+        [InlineData(MemberStatus.Down, null)]
+        public async Task Should_Retire_Removed_Member(MemberStatus previousStatus, MemberStatus? replacementStatus)
+        {
+            var cancellation = TestContext.Current.CancellationToken;
+            var config = ConfigurationFactory.ParseString($"""
+                akka.scheduler.implementation = "{typeof(TestScheduler).AssemblyQualifiedName}"
+                akka.cluster.quarantine-removed-node-after = 7s
+                akka.coordinated-shutdown.run-by-actor-system-terminate = off
+                """).WithFallback(ArteryClusterConfig(seedAddress: null));
+            var system = ActorSystem.Create(ClusterSystemName, config);
+            try
+            {
+                var scheduler = (TestScheduler)system.Scheduler;
+                var provider = RARP.For(system).Provider;
+                var transport = (ArteryRemoting)provider.Transport;
+                var address = new Address("akka", ClusterSystemName, "127.0.0.1", 1);
+                var member = TestMember.Create(address, MemberStatus.Removed, uid: 42);
+                transport.Registry.CompleteHandshake(address, new Remote.Artery.UniqueAddress(address, member.UniqueAddress.Uid));
+                var association = transport.Registry.AssociationFor(address);
+                var watcher = provider.RemoteWatcher;
+                var probe = CreateTestProbe(system);
+
+                async Task SyncWatcherAsync()
+                {
+                    watcher.Tell(new RemoteWatcher.Stats(0, 0), probe.Ref);
+                    await probe.ExpectMsgAsync<RemoteWatcher.Stats>(3.Seconds(), cancellationToken: cancellation);
+                }
+
+                watcher.Tell(new ClusterEvent.MemberRemoved(member, previousStatus), probe.Ref);
+                await SyncWatcherAsync();
+                if (previousStatus == MemberStatus.Down)
+                {
+                    association.IsQuarantined(member.UniqueAddress.Uid).Should().BeTrue();
+                    association.IsClosed(member.UniqueAddress.Uid).Should().BeFalse();
+                    return;
+                }
+
+                scheduler.Advance(6.Seconds());
+                await SyncWatcherAsync();
+                association.IsClosed(member.UniqueAddress.Uid).Should().BeFalse();
+                association.IsQuarantined(member.UniqueAddress.Uid).Should().BeFalse();
+
+                if (replacementStatus is { } status)
+                {
+                    var replacement = TestMember.Create(address, status, uid: 43);
+                    watcher.Tell(status == MemberStatus.Joining
+                        ? new ClusterEvent.MemberJoined(replacement)
+                        : (ClusterEvent.IMemberEvent)new ClusterEvent.MemberUp(replacement), probe.Ref);
+                }
+                else
+                    scheduler.Advance(1.Seconds());
+
+                await SyncWatcherAsync();
+                association.IsClosed(member.UniqueAddress.Uid).Should().BeTrue();
+                association.IsQuarantined(member.UniqueAddress.Uid).Should().BeFalse();
+            }
+            finally
+            {
+                await system.Terminate().AwaitWithTimeout(10.Seconds());
+            }
+        }
 
         [Fact(DisplayName = "9.5: two nodes form a cluster over Artery TCP -- B joins via the production seed-nodes bootstrap path (akka:// scheme seed), both reach MemberStatus.Up, then shut down cleanly")]
         public async Task Should_Form_Cluster_Over_Artery_Via_Seed_Nodes()

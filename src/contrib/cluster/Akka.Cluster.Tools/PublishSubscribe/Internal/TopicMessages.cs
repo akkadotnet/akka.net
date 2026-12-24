@@ -9,11 +9,13 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Threading;
 using Akka.Actor;
 using Akka.Annotations;
+using Akka.Cluster.Tools.PublishSubscribe.Serialization;
 using Akka.Event;
-using Akka.Remote;
 using Akka.Routing;
+using Akka.Serialization.V2;
 
 namespace Akka.Cluster.Tools.PublishSubscribe.Internal
 {
@@ -61,7 +63,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// Versioned set of publish-subscribe registrations owned by one cluster member.
     /// </summary>
     [Serializable]
-    internal class Bucket : IEquatable<Bucket>
+    internal sealed class Bucket : IEquatable<Bucket>
     {
         /// <summary>
         /// Address of the member that owns this registry bucket.
@@ -133,16 +135,19 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// Versioned registration of an actor reference in an owner's registry bucket.
     /// </summary>
     [Serializable]
+    [AkkaSerializable]
     internal sealed class ValueHolder : IEquatable<ValueHolder>
     {
         /// <summary>
         /// Version assigned to this registration.
         /// </summary>
+        [AkkaField(1)]
         public long Version { get; }
 
         /// <summary>
-        /// Actor reference registered at the corresponding path.
+        /// Actor reference registered at the corresponding path, or <see langword="null"/> for a removed registration.
         /// </summary>
+        [AkkaField(2)]
         public IActorRef Ref { get; }
 
         [NonSerialized]
@@ -195,7 +200,8 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// Version summary exchanged between mediators to determine which registry buckets need synchronization.
     /// </summary>
     [Serializable]
-    internal sealed class Status : IDistributedPubSubMessage, IDeadLetterSuppression
+    [AkkaSerializable(Manifest = DistributedPubSubMessageSerializer.StatusManifest)]
+    internal sealed class Status : IDistributedPubSubMessage, IDeadLetterSuppression, IDistributedPubSubWireMessage
     {
         /// <summary>
         /// Creates a status message with owner versions and its request/reply flag.
@@ -211,11 +217,13 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
         /// <summary>
         /// Latest registry version observed for each owner; a null value is treated as an empty map.
         /// </summary>
+        [AkkaField(1)]
         public IImmutableDictionary<Address, long> Versions { get; }
 
         /// <summary>
         /// Indicates whether this status replies to a status request.
         /// </summary>
+        [AkkaField(2)]
         public bool IsReplyToStatus { get; }
 
         /// <inheritdoc/>
@@ -250,28 +258,50 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
         }
     }
 
+#nullable enable
     /// <summary>
     /// Registry bucket updates replicated between distributed publish-subscribe mediators.
     /// </summary>
     [Serializable]
-    internal sealed class Delta : IDistributedPubSubMessage, IEquatable<Delta>, IDeadLetterSuppression
+    [AkkaSerializable(Manifest = DistributedPubSubMessageSerializer.DeltaManifest)]
+    internal sealed class Delta : IDistributedPubSubMessage, IEquatable<Delta>, IDeadLetterSuppression, IDistributedPubSubWireMessage
     {
+        private readonly IImmutableList<Bucket> _buckets;
+
+        [NonSerialized]
+        private Lazy<DeltaBuckets>? _wireBuckets;
+
         /// <summary>
         /// Buckets carrying the registry updates in this delta.
         /// </summary>
-        public IImmutableList<Bucket> Buckets { get; }
+        public IImmutableList<Bucket> Buckets => _buckets;
+
+        [AkkaField(1)]
+        internal DeltaBuckets WireBuckets
+        {
+            get
+            {
+                var buckets = Volatile.Read(ref _wireBuckets) ?? LazyInitializer.EnsureInitialized(
+                    ref _wireBuckets, () => new Lazy<DeltaBuckets>(() => DeltaBuckets.Create(_buckets)));
+                return buckets.Value;
+            }
+        }
+
+        internal Delta(DeltaBuckets wireBuckets) : this(wireBuckets.ToBuckets())
+        {
+        }
 
         /// <summary>
         /// Creates a delta with registry updates.
         /// </summary>
         /// <param name="buckets">Buckets to include; a null value is treated as an empty list.</param>
-        public Delta(IImmutableList<Bucket> buckets)
+        public Delta(IImmutableList<Bucket>? buckets)
         {
-            Buckets = buckets ?? ImmutableList<Bucket>.Empty;
+            _buckets = buckets ?? ImmutableList<Bucket>.Empty;
         }
 
         /// <inheritdoc/>
-        public bool Equals(Delta other)
+        public bool Equals(Delta? other)
         {
             if (ReferenceEquals(other, null)) return false;
             if (ReferenceEquals(other, this)) return true;
@@ -280,7 +310,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
         }
 
         /// <inheritdoc/>
-        public override bool Equals(object obj)
+        public override bool Equals(object? obj)
         {
             return Equals(obj as Delta);
         }
@@ -291,6 +321,8 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
             return Buckets != null ? Buckets.GetHashCode() : 0;
         }
     }
+
+#nullable restore
 
     // Only for testing purposes, to verify replication
     /// <summary>
@@ -323,14 +355,6 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// </summary>
     internal sealed record NewBucketKeysAdded(IReadOnlyList<string> Topics): IDeadLetterSuppression;
     
-    /// <summary>
-    /// Container for buffered <see cref="Publish"/> or <see cref="Send"/> messages
-    /// </summary>
-    /// <param name="Message">The original message being buffered</param>
-    /// <param name="Deadline">The deadline where this buffered message should be timed out</param>
-    /// <param name="Sender">The original sender of the message</param>
-    internal readonly record struct BufferedMessage(IWrappedMessage Message, Deadline Deadline, IActorRef Sender);
-
     internal sealed class PruneBufferTick: IDeadLetterSuppression
     {
         public static PruneBufferTick Instance { get; } = new();
@@ -414,15 +438,26 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
         }
     }
 
+#nullable enable
+    internal sealed class LastSubscriberRemoved
+    {
+        public static LastSubscriberRemoved Instance { get; } = new();
+
+        private LastSubscriberRemoved() { }
+    }
+#nullable restore
+
     /// <summary>
     /// Wraps a publication so a group actor routes it to one of its subscribers.
     /// </summary>
     [Serializable]
-    internal sealed class SendToOneSubscriber
+    [AkkaSerializable(Manifest = DistributedPubSubMessageSerializer.SendToOneSubscriberManifest)]
+    internal sealed class SendToOneSubscriber : IDistributedPubSubWireMessage
     {
         /// <summary>
         /// Message forwarded to the selected group subscriber.
         /// </summary>
+        [AkkaField(1)]
         public object Message { get; }
 
         /// <summary>

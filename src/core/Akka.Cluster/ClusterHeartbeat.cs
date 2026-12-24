@@ -13,6 +13,7 @@ using System.Linq;
 using Akka.Actor;
 using Akka.Event;
 using Akka.Remote;
+using Akka.Serialization.V2;
 using Akka.Util;
 using Akka.Util.Internal;
 
@@ -275,6 +276,7 @@ namespace Akka.Cluster
         /// <summary>
         /// Sent at regular intervals for failure detection
         /// </summary>
+        [AkkaSerializable(Manifest = Serialization.ClusterMessageSerializer.HeartBeatManifest)]
         internal sealed class Heartbeat : IClusterMessage, IPriorityMessage, IDeadLetterSuppression, IEquatable<Heartbeat>
         {
             public Heartbeat(Address from, long sequenceNr, long creationTimeNanos)
@@ -284,10 +286,13 @@ namespace Akka.Cluster
                 CreationTimeNanos = creationTimeNanos;
             }
 
+            [AkkaField(1)]
             public Address From { get; }
 
+            [AkkaField(2)]
             public long SequenceNr { get; }
 
+            [AkkaField(3)]
             public long CreationTimeNanos { get; }
 
             public bool Equals(Heartbeat other)
@@ -318,6 +323,7 @@ namespace Akka.Cluster
         /// <summary>
         /// Sends replies to <see cref="Heartbeat"/> messages
         /// </summary>
+        [AkkaSerializable(Manifest = Serialization.ClusterMessageSerializer.HeartBeatRspManifest)]
         internal sealed class HeartbeatRsp : IClusterMessage, IPriorityMessage, IDeadLetterSuppression, IEquatable<HeartbeatRsp>
         {
             public HeartbeatRsp(UniqueAddress from, long sequenceNr, long creationTimeNanos)
@@ -327,10 +333,13 @@ namespace Akka.Cluster
                 CreationTimeNanos = creationTimeNanos;
             }
 
+            [AkkaField(1)]
             public UniqueAddress From { get; }
 
+            [AkkaField(2)]
             public long SequenceNr { get; }
 
+            [AkkaField(3)]
             public long CreationTimeNanos { get; }
 
             public bool Equals(HeartbeatRsp other)

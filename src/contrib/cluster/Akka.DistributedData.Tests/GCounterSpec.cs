@@ -5,9 +5,10 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-using Akka.Cluster;
+#nullable enable
 using System.Numerics;
 using Akka.Actor;
+using Akka.Cluster;
 using FluentAssertions;
 using Xunit;
 
@@ -36,6 +37,13 @@ namespace Akka.DistributedData.Tests
 
             c6.State[_node1].Should().Be(2);
             c6.State[_node2].Should().Be(3);
+
+            var otherIncarnation = new UniqueAddress(_node2.Address, _node1.Uid);
+            var left = c1.Increment(_node1, 2).Increment(otherIncarnation, 3);
+            var right = c1.Increment(otherIncarnation, 3).Increment(_node1, 2);
+            Assert.Multiple(
+                () => Assert.True(left.Equals(right)),
+                () => Assert.Equal(left.GetHashCode(), right.GetHashCode()));
         }
 
         [Fact]

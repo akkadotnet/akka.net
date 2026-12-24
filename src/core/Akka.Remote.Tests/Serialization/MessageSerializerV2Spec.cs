@@ -24,9 +24,11 @@ namespace Akka.Remote.Tests.Serialization
             akka.actor {{
                 serializers {{
                     native-v2 = ""{typeof(NativeV2Serializer).AssemblyQualifiedName}""
+                    null-returning = ""{typeof(NullReturningSerializer).AssemblyQualifiedName}""
                 }}
                 serialization-bindings {{
                     ""{typeof(NativeV2Message).AssemblyQualifiedName}"" = native-v2
+                    ""{typeof(NullMessage).AssemblyQualifiedName}"" = null-returning
                 }}
             }}");
 
@@ -79,6 +81,38 @@ namespace Akka.Remote.Tests.Serialization
             payload.MessageManifest.ToStringUtf8().Should().Be(NativeV2Serializer.NativeManifest);
             payload.Message.ToByteArray().Should().Equal(Encoding.UTF8.GetBytes(message.Value));
             support.PayloadFrom(payload).Should().Be(message);
+        }
+
+        [Fact(DisplayName = "Remoting payload serializers should throw SerializationException When a serializer returns null")]
+        public void Should_ThrowSerializationException_When_SerializerReturnsNull()
+        {
+            var info = new Information(new Address("akka.tcp", "Sys", "localhost", 2551), Sys);
+            var support = new Akka.Remote.Serialization.WrappedPayloadSupport((ExtendedActorSystem)Sys);
+
+            Action classic = () => MessageSerializer.Serialize((ExtendedActorSystem)Sys, info, new NullMessage());
+            Action wrapped = () => support.PayloadToProto(new NullMessage());
+
+            classic.Should().Throw<SerializationException>();
+            wrapped.Should().Throw<SerializationException>();
+        }
+
+        public sealed class NullMessage
+        {
+        }
+
+        public sealed class NullReturningSerializer : Serializer
+        {
+            public NullReturningSerializer(ExtendedActorSystem system) : base(system)
+            {
+            }
+
+            public override int Identifier => 9231;
+
+            public override bool IncludeManifest => false;
+
+            public override byte[] ToBinary(object obj) => null;
+
+            public override object FromBinary(byte[] bytes, Type type) => throw new NotSupportedException();
         }
 
         public sealed class NativeV2Message: IEquatable<NativeV2Message>

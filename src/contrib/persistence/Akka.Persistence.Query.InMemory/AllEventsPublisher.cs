@@ -207,7 +207,9 @@ namespace Akka.Persistence.Query.InMemory
             if (highestOrderingNr < ToOffset)
                 _toOffset = highestOrderingNr;
 
-            if (Buffer.IsEmpty && CurrentOffset >= ToOffset)
+            // ToOffset is the offset of the last event to deliver (inclusive), and CurrentOffset is the next
+            // offset to read, so the query is complete only once CurrentOffset has moved past ToOffset.
+            if (Buffer.IsEmpty && CurrentOffset > ToOffset)
                 OnCompleteThenStop();
             else
                 Self.Tell(AllEventsPublisher.Continue.Instance);

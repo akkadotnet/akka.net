@@ -244,22 +244,23 @@ namespace Akka.MultiNode.TestAdapter.Internal
         {
             var nodeInfo = new TimelineLogCollectorActor.NodeInfo(_test.Node, _test.Role, _options.Platform, TestCase.DisplayName);
             
-            void OutputHandler(object sender, DataReceivedEventArgs eventArgs)
+#nullable enable
+            void OutputHandler(string? data)
             {
-                if (eventArgs?.Data != null)
+                if (data != null)
                 {
-                    var data = eventArgs.Data;
                     lock (_outputLock)
                     {
                         _outputBuilder.AppendLine(data);
+                        ExtractExceptionData(data);
                     }
                     _messageBus.QueueMessage(new TestOutput(_test, data + Environment.NewLine));
                     _timelineCollector.Tell(new TimelineLogCollectorActor.LogMessage(nodeInfo, data));
 
-                    ExtractExceptionData(data);
                     ExtractConductorPort(data);
                 }
             }
+#nullable restore
 
             var exitCode = -1;
             var (process, task) = RemoteHost.RemoteHost.RunProcessAsync(new Executor().Execute, _remoteArguments, opt =>

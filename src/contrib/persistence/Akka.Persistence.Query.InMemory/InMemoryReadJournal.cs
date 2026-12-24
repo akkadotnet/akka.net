@@ -205,8 +205,9 @@ namespace Akka.Persistence.Query.InMemory
         /// </summary>
         private static ReplayStart ResolveTagOffset(Offset offset) => offset switch
         {
-            NoOffset or Sequence { Value: 0 } => ReplayStart.At(0),
-            Sequence s => ReplayStart.At(checked((int)(s.Value + 1))), // since offset is exclusive
+            NoOffset => ReplayStart.At(0),
+            // offsets are 0-based and exclusive, so Sequence(0) resumes after the first tagged event
+            Sequence s => ReplayStart.At(checked((int)(s.Value + 1))),
             FromEnd fromEnd => ReplayStart.LastN(fromEnd.Count),
             _ => throw new ArgumentException($"InMemoryReadJournal does not support {offset.GetType().Name} offsets")
         };

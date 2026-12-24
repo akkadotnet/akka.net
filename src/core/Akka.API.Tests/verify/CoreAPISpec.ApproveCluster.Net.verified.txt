@@ -205,6 +205,7 @@ namespace Akka.Cluster
         public System.TimeSpan PeriodicTasksInitialDelay { get; }
         public System.TimeSpan PruneGossipTombstonesAfter { get; }
         public System.TimeSpan? PublishStatsInterval { get; }
+        public System.TimeSpan QuarantineRemovedNodeAfter { get; }
         public int ReduceGossipDifferentViewProbability { get; }
         public System.TimeSpan? RetryUnsuccessfulJoinAfter { get; }
         public System.Collections.Immutable.ImmutableHashSet<string> Roles { get; }
@@ -417,6 +418,7 @@ namespace Akka.Cluster.SBR
         public static readonly System.Collections.Immutable.ImmutableHashSet<string> AllStrategyNames;
         public SplitBrainResolverSettings(Akka.Configuration.Config config) { }
         public System.TimeSpan DownAllWhenUnstable { get; }
+        public bool DownSelfWhenQuarantinedByMember { get; }
         public System.TimeSpan DowningStableAfter { get; }
         public string DowningStrategy { get; }
         public string KeepMajorityRole { get; }

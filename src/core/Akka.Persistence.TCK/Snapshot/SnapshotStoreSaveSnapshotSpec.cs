@@ -77,14 +77,18 @@ akka.actor {
             var persistenceActor = CreatePersistenceActor(Sys);
             
             // No persist call before SaveSnapshot burst
+            await WatchFromProbeAsync(persistenceActor);
             persistenceActor.Tell(new TakeSnapshotsWithValues(new []{ new[]{0}, new[]{1}, new[]{2}, new []{3} }), SenderProbe);
-            await SenderProbe.ExpectMsgAsync<SnapshotAck>();
+            await ExpectReplyAsync<SnapshotAck>(persistenceActor);
+            await UnwatchFromProbeAsync(persistenceActor);
             
             await StopActorAsync(persistenceActor);
             persistenceActor = CreatePersistenceActor(Sys);
             
+            await WatchFromProbeAsync(persistenceActor);
             persistenceActor.Tell(GetAll.Instance, SenderProbe);
-            var result = await SenderProbe.ExpectMsgAsync<int[]>();
+            var result = await ExpectReplyAsync<int[]>(persistenceActor);
+            await UnwatchFromProbeAsync(persistenceActor);
             await StopActorAsync(persistenceActor);
             
             Assert.Single(result); // expecting an array with length 1
@@ -107,19 +111,23 @@ akka.actor {
             var persistenceActor = CreatePersistenceActor(Sys);
             
             // persist 2 events
+            await WatchFromProbeAsync(persistenceActor);
             persistenceActor.Tell(1, SenderProbe);
-            SenderProbe.ExpectMsg<Ack>();
+            await ExpectReplyAsync<Ack>(persistenceActor);
             persistenceActor.Tell(2, SenderProbe);
-            SenderProbe.ExpectMsg<Ack>();
+            await ExpectReplyAsync<Ack>(persistenceActor);
             
             persistenceActor.Tell(new TakeSnapshotsWithValues(new []{ new[]{0}, new[]{1}, new[]{2}, new []{3} }), SenderProbe);
-            await SenderProbe.ExpectMsgAsync<SnapshotAck>();
+            await ExpectReplyAsync<SnapshotAck>(persistenceActor);
+            await UnwatchFromProbeAsync(persistenceActor);
             
             await StopActorAsync(persistenceActor);
             persistenceActor = CreatePersistenceActor(Sys);
         
+            await WatchFromProbeAsync(persistenceActor);
             persistenceActor.Tell(GetAll.Instance, SenderProbe);
-            var result = await SenderProbe.ExpectMsgAsync<int[]>();
+            var result = await ExpectReplyAsync<int[]>(persistenceActor);
+            await UnwatchFromProbeAsync(persistenceActor);
             await StopActorAsync(persistenceActor);
             
             Assert.Single(result); // expecting an array with length 1
@@ -164,6 +172,55 @@ akka.actor {
     // so reusing one name right after ExpectTerminated races with that cleanup.
     private IActorRef CreatePersistenceActor(ActorSystem sys)
         => sys.ActorOf(Props.Create(() => new MyPersistenceActor(PersistenceId)), $"persistence-actor-{++_actorCounter}");
+
+    // Every wait on the persistent actor spans its recovery (snapshot load + journal replay) and one store call.
+    // The stores promise success or failure within their circuit-breaker call-timeout, and recovery within
+    // recovery-event-timeout, so the bound comes from the configuration of the plugins under test rather than
+    // a guess: waiting less than that would report a slow store as a missing reply.
+    private TimeSpan StoreCallBound
+    {
+        get
+        {
+            var journalConfig = Extension.JournalConfigFor(string.Empty);
+            var snapshotConfig = Extension.SnapshotStoreConfigFor(string.Empty);
+            return journalConfig.GetTimeSpan("recovery-event-timeout", null, false)
+                + journalConfig.GetTimeSpan("circuit-breaker.call-timeout", null, false)
+                + snapshotConfig.GetTimeSpan("circuit-breaker.call-timeout", null, false);
+        }
+    }
+
+    private Task WatchFromProbeAsync(IActorRef actor) => SenderProbe.WatchAsync(actor);
+
+    private Task UnwatchFromProbeAsync(IActorRef actor) => SenderProbe.UnwatchAsync(actor);
+
+    /// <summary>
+    /// Waits for <typeparamref name="T"/> from <paramref name="actor"/>, failing with the real cause when the actor
+    /// reports a failed snapshot save or stops (recovery or persist failure) instead of replying.
+    /// </summary>
+    private async Task<T> ExpectReplyAsync<T>(IActorRef actor)
+    {
+        var bound = StoreCallBound;
+        var message = await SenderProbe.ReceiveOneAsync(bound);
+        switch (message)
+        {
+            case T reply:
+                return reply;
+            case SnapshotNack nack:
+                Assert.Fail($"Snapshot save failed while waiting for {typeof(T).Name}: {nack.Cause}");
+                break;
+            case Terminated terminated:
+                Assert.Fail($"{terminated.ActorRef} stopped while waiting for {typeof(T).Name}; it did not recover or persist.");
+                break;
+            case null:
+                Assert.Fail($"No {typeof(T).Name} from {actor} within {bound}, the store's call timeout plus the recovery timeout.");
+                break;
+            default:
+                Assert.Fail($"Expected {typeof(T).Name} from {actor} but received {message.GetType().Name}: {message}");
+                break;
+        }
+
+        throw new InvalidOperationException("Unreachable: Assert.Fail always throws.");
+    }
 
     private async Task StopActorAsync(IActorRef actor)
     {
@@ -213,6 +270,9 @@ akka.actor {
             
             Command<GetAll>(_ => Sender.Tell(_values.ToArray()));
             
+            Command<SaveSnapshotFailure>(
+                failure => _sender.Tell(new SnapshotNack(failure.Cause)));
+
             Command<SaveSnapshotSuccess>(
                 _ =>
                 {
@@ -248,6 +308,8 @@ akka.actor {
         public static readonly SnapshotAck Instance = new();
         private SnapshotAck() { }
     }
+
+    private sealed record SnapshotNack(Exception Cause);
 
     private sealed class GetAll
     {

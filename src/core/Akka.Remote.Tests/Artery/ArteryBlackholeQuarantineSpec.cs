@@ -72,6 +72,7 @@ namespace Akka.Remote.Tests.Artery
         [Fact(DisplayName = "DeathWatch flood across a blackholed link overflows the system-message buffer and quarantines the association (QuarantinedEvent published)")]
         public async Task Should_Quarantine_On_SystemMessage_Overflow_Under_Blackhole()
         {
+            var cancellation = TestContext.Current.CancellationToken;
             var remoteSys = ActorSystem.Create("quarantine-remote", QuarantineConfig);
             try
             {
@@ -85,10 +86,11 @@ namespace Akka.Remote.Tests.Artery
 
                 // Resolve real RemoteActorRefs for every target BEFORE the blackhole.
                 var targets = new List<IActorRef>();
+                var resolutionTimeout = Dilated(TimeSpan.FromSeconds(30));
                 for (var i = 0; i < targetCount; i++)
                 {
                     var selection = Sys.ActorSelection($"akka://{remoteSys.Name}@127.0.0.1:{remoteAddress.Port}/user/target-{i}");
-                    var identity = await selection.Ask<ActorIdentity>(new Identify(i), TimeSpan.FromSeconds(10));
+                    var identity = await selection.Ask<ActorIdentity>(new Identify(i), resolutionTimeout, cancellation);
                     identity.Subject.Should().NotBeNull();
                     targets.Add(identity.Subject!);
                 }

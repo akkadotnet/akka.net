@@ -20,6 +20,7 @@ using Akka.Remote.Artery;
 using Akka.Remote.Configuration;
 using Akka.Remote.Serialization;
 using Akka.Serialization;
+using Akka.Util;
 using Akka.Util.Internal;
 using Akka.Configuration;
 
@@ -137,6 +138,14 @@ namespace Akka.Remote
             get { return _internals; }
         }
 
+        /// <summary>
+        /// Single source of truth for whether Artery (rather than classic DotNetty remoting) is the transport.
+        /// </summary>
+        internal static bool IsArteryEnabled(Config config)
+        {
+            return config.GetBoolean("akka.remote.artery.enabled", false);
+        }
+
         private Internals CreateInternals()
         {
             // Artery TCP remoting (EXPERIMENTAL) is opt-in via `akka.remote.artery.enabled = on`;
@@ -144,7 +153,7 @@ namespace Akka.Remote
             // off `RemoteSettings.Config` rather than adding a new `RemoteSettings` property, to
             // avoid perturbing the approved public API surface (see design.md, "Provider
             // integration").
-            var arteryEnabled = RemoteSettings.Config.GetBoolean("akka.remote.artery.enabled", false);
+            var arteryEnabled = IsArteryEnabled(RemoteSettings.Config);
             RemoteTransport transport = arteryEnabled
                 ? new ArteryRemoting(_system, this)
                 : new Remoting(_system, this);
@@ -570,6 +579,9 @@ namespace Akka.Remote
             if (path == string.Empty)
                 return ActorRefs.NoSender;
 
+            if (path != null && _actorPathThreadLocalCache != null && _actorPathThreadLocalCache.Cache.TryGet(path, out var cachedPath))
+                return ResolveActorRef(cachedPath);
+
             if (ActorPath.TryParse(path, out var actorPath))
                 return ResolveActorRef(actorPath);
 
@@ -634,7 +646,15 @@ namespace Akka.Remote
         {
             _log.Debug("[{0}] Instantiating Remote Actor [{1}]", RootPath, actor.Path);
             IActorRef remoteNode = ResolveActorRef(new RootActorPath(actor.Path.Address) / "remote");
-            remoteNode.Tell(new DaemonMsgCreate(props, deploy, actor.Path.ToSerializationFormat(), supervisor));
+
+            // The receiving node would have to resolve the actor type by name and construct it by reflection.
+            // Nothing may throw here: for a router this runs while its routees are being created. The watch below
+            // still goes out, so the supervisor finds out that the child does not exist.
+            if (AkkaFeatures.IsDynamicTypeLoadingSupported)
+                remoteNode.Tell(new DaemonMsgCreate(props, deploy, actor.Path.ToSerializationFormat(), supervisor));
+            else
+                _log.Error("{0}", AkkaFeatures.RemoteDeploymentUnsupported(actor.Path.ToString()));
+
             _remoteDeploymentWatcher.Tell(new RemoteDeploymentWatcher.WatchRemote(actor, supervisor));
         }
 

@@ -228,11 +228,11 @@ public sealed class ImmutableCollectionFieldSpec : IAsyncLifetime
         // serializes (see Should_encode_default_and_empty_immutable_array_as_different_bytes), so it
         // must decode back to default without throwing.
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(1);
-        writer.Write(1);
+        writer.WriteInt32(1);
         writer.WriteNil();
-        writer.Flush();
+        writer.WriteTo(buffer);
 
         var deserialized = _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), "imm-array-v1");
         deserialized.Should().BeOfType<ImmutableArrayMessage>().Subject.Values.IsDefault.Should().BeTrue();
@@ -380,8 +380,20 @@ public sealed class ImmutableCollectionFieldSpec : IAsyncLifetime
     [Fact(DisplayName = "Generated serializer should round-trip an ImmutableList of nullable value elements")]
     public void Should_round_trip_immutable_list_of_nullable_elements()
     {
-        var message = new NullableElementImmutableListMessage(ImmutableList.Create<int?>(1, null, 3, null));
-        RoundTrip(message).OptionalInts.Should().Equal(1, null, 3, null);
+        var message = new NullableElementImmutableListMessage(
+            ImmutableList.Create<int?>(1, null, 3, null),
+            new List<ImmutableArray<int>?> { null, default(ImmutableArray<int>), ImmutableArray<int>.Empty, ImmutableArray.Create(1, 2) });
+        var restored = RoundTrip(message);
+        restored.OptionalInts.Should().Equal(1, null, 3, null);
+
+        // A null and a default nullable ImmutableArray element both write nil and read back as null.
+        restored.Arrays.Should().HaveCount(4);
+        restored.Arrays[0].Should().BeNull();
+        restored.Arrays[1].Should().BeNull();
+        restored.Arrays[2].Should().NotBeNull();
+        restored.Arrays[2]!.Value.IsDefault.Should().BeFalse();
+        restored.Arrays[2]!.Value.Should().BeEmpty();
+        restored.Arrays[3]!.Value.Should().Equal(1, 2);
     }
 
     [Fact(DisplayName = "Generated serializer should round-trip a null Nullable<ImmutableArray<T>> field as null")]
@@ -409,17 +421,17 @@ public sealed class ImmutableCollectionFieldSpec : IAsyncLifetime
     public void Should_skip_unknown_immutable_dictionary_field()
     {
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteMapHeader(2);
-        writer.Write(99);
+        writer.WriteInt32(99);
         writer.WriteMapHeader(1);
-        writer.Write("ignored");
-        writer.Write(1);
-        writer.Write(1);
+        writer.WriteString("ignored");
+        writer.WriteInt32(1);
+        writer.WriteInt32(1);
         writer.WriteMapHeader(1);
-        writer.Write("one");
-        writer.Write(1);
-        writer.Flush();
+        writer.WriteString("one");
+        writer.WriteInt32(1);
+        writer.WriteTo(buffer);
 
         var deserialized = _serializer.Deserialize(new ReadOnlySequence<byte>(buffer.WrittenMemory), "imm-dict-v1");
         deserialized.Should().BeOfType<ImmutableDictionaryMessage>().Subject.Map.Should().BeEquivalentTo(new Dictionary<string, int> { ["one"] = 1 });
@@ -441,7 +453,7 @@ public interface IImmutableCollectionProtocol
 [AkkaSerializer<IImmutableCollectionProtocol>("immutable-collection-test", 120106)]
 public sealed partial class ImmutableCollectionTestSerializer : AkkaSerializer
 {
-    public static partial SerializerRegistration CreateRegistration();
+    public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
 }
 
 [AkkaSerializable]
@@ -511,7 +523,8 @@ public sealed record NullableImmutableMessage(
 
 [AkkaSerializable(Manifest = "imm-nullable-elements-v1")]
 public sealed record NullableElementImmutableListMessage(
-    [property: AkkaField(1)] ImmutableList<int?> OptionalInts) : IImmutableCollectionProtocol;
+    [property: AkkaField(1)] ImmutableList<int?> OptionalInts,
+    [property: AkkaField(2)] List<ImmutableArray<int>?> Arrays) : IImmutableCollectionProtocol;
 
 [AkkaSerializable(Manifest = "imm-nullable-wrapped-array-v1")]
 public sealed record NullableWrappedImmutableArrayMessage(

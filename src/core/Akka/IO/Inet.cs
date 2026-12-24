@@ -5,6 +5,8 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
 using System.Net.Sockets;
 
@@ -222,11 +224,21 @@ namespace Akka.IO
                 /// threshold, in bytes. The pause-writer threshold is set to twice this value.
                 /// </summary>
                 /// <param name="size">The resume-writer threshold, in bytes. Must be greater than zero.</param>
-                public PipeBufferSize(int size)
+                public PipeBufferSize(int size) : this(size, minimumWriteSegmentSize: 0, minimumReadSegmentSize: 0)
+                {
+                }
+
+                internal PipeBufferSize(int size, int minimumWriteSegmentSize = 0, int minimumReadSegmentSize = 0)
                 {
                     if (size <= 0)
                         throw new ArgumentOutOfRangeException(nameof(size), size, "must be greater than zero");
+                    if (minimumWriteSegmentSize < 0)
+                        throw new ArgumentOutOfRangeException(nameof(minimumWriteSegmentSize), minimumWriteSegmentSize, "must not be negative");
+                    if (minimumReadSegmentSize < 0)
+                        throw new ArgumentOutOfRangeException(nameof(minimumReadSegmentSize), minimumReadSegmentSize, "must not be negative");
                     Size = size;
+                    MinimumWriteSegmentSize = minimumWriteSegmentSize;
+                    MinimumReadSegmentSize = minimumReadSegmentSize;
                 }
 
                 /// <summary>
@@ -234,6 +246,12 @@ namespace Akka.IO
                 /// pause-writer threshold applied is twice this value.
                 /// </summary>
                 public int Size { get; }
+
+                // Internal output-only floor; the public option retains its existing segment sizing.
+                internal int MinimumWriteSegmentSize { get; }
+
+                // Independent input-only floor; neither floor changes the other pipe.
+                internal int MinimumReadSegmentSize { get; }
             }
 
             /// <summary>

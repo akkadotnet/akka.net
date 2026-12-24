@@ -31,12 +31,16 @@ namespace Akka.Tests.IO
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource<bool> _releaseFirstWrite =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<int> _firstReadBufferSize =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource<bool> _readsCompleted =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         private int _writeCount;
 
         public Task FirstWriteStarted => _firstWriteStarted.Task;
+
+        public Task<int> FirstReadBufferSize => _firstReadBufferSize.Task;
 
         public IReadOnlyList<int> WriteSizes
         {
@@ -99,6 +103,7 @@ namespace Akka.Tests.IO
 
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
+            _firstReadBufferSize.TrySetResult(buffer.Length);
             await _readsCompleted.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
             return 0;
         }

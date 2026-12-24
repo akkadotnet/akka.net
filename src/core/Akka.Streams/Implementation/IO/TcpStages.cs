@@ -136,7 +136,10 @@ namespace Akka.Streams.Implementation.IO
             public override void PreStart()
             {
                 GetStageActor(Receive);
-                _stage._tcpManager.Tell(new Tcp.Bind(StageActor.Ref, _stage._endpoint, _stage._backlog, _stage._options, pullMode: true), StageActor.Ref);
+                _stage._tcpManager.Tell(new Tcp.Bind(StageActor.Ref, _stage._endpoint, _stage._backlog, _stage._options, pullMode: true)
+                {
+                    Tls = _stage._tls
+                }, StageActor.Ref);
             }
 
             private void Receive((IActorRef, object) args)
@@ -213,6 +216,11 @@ namespace Akka.Streams.Implementation.IO
         private readonly bool _halfClose;
         private readonly TimeSpan? _idleTimeout;
         private readonly TimeSpan _bindShutdownTimeout;
+
+#nullable enable
+        private readonly TlsServerSettings? _tls;
+#nullable restore
+
         private readonly Outlet<StreamTcp.IncomingConnection> _out = new("IncomingConnections.out");
 
         /// <summary>
@@ -225,9 +233,12 @@ namespace Akka.Streams.Implementation.IO
         /// <param name="halfClose">Whether each connection flow supports independent input and output completion.</param>
         /// <param name="idleTimeout">An optional timeout applied to each connection flow when no bytes pass.</param>
         /// <param name="bindShutdownTimeout">The time to wait for connection flows to initialize after unbinding before completing the stage.</param>
+        /// <param name="tls">Optional TLS settings for incoming connections.</param>
+
+#nullable enable
         public ConnectionSourceStage(IActorRef tcpManager, EndPoint endpoint, int backlog,
-            IImmutableList<Inet.SocketOption> options, bool halfClose, TimeSpan? idleTimeout,
-            TimeSpan bindShutdownTimeout)
+            IImmutableList<Inet.SocketOption>? options, bool halfClose, TimeSpan? idleTimeout,
+            TimeSpan bindShutdownTimeout, TlsServerSettings? tls = null)
         {
             _tcpManager = tcpManager;
             _endpoint = endpoint;
@@ -236,8 +247,10 @@ namespace Akka.Streams.Implementation.IO
             _halfClose = halfClose;
             _idleTimeout = idleTimeout;
             _bindShutdownTimeout = bindShutdownTimeout;
+            _tls = tls;
             Shape = new SourceShape<StreamTcp.IncomingConnection>(_out);
         }
+#nullable restore
 
         /// <summary>
         /// The source shape that emits incoming TCP connections.
@@ -453,8 +466,8 @@ namespace Akka.Streams.Implementation.IO
             // writeBuffer/writeInProgress fields and the onPush/WriteAck handling around lines
             // 275-388), minus the optional WriteDelayAck/coalesceWrites round-trip refinement --
             // see the comments on the WriteAck case in <see cref="Connected"/> for why.
-            private WriteBufferSegment _writeBufferHead;
-            private WriteBufferSegment _writeBufferTail;
+            private OwnedSequenceSegment _writeBufferHead;
+            private OwnedSequenceSegment _writeBufferTail;
             private long _writeBufferedBytes;
 
             /// <summary>There is a write outstanding (sent to the connection actor, awaiting <see cref="WriteAck"/>).</summary>
@@ -466,53 +479,6 @@ namespace Akka.Streams.Implementation.IO
             /// Close/ConfirmedClose is sent once the write buffer fully drains.
             /// </summary>
             private bool _connectionClosePending;
-
-            /// <summary>
-            /// A minimal <see cref="ReadOnlySequenceSegment{T}"/> node used to chain buffered write
-            /// payloads together -- a rope-like concatenation mirroring Pekko's <c>ByteString ++</c>
-            /// accumulation of its writeBuffer. Zero-copy: each node wraps the SAME memory a producer
-            /// handed to <see cref="AppendToWriteBuffer"/>, and optionally carries the
-            /// <see cref="IMemoryOwner{T}"/> that memory came from (detached from the producer's own
-            /// segment -- see that method's remarks). The owner is optional HERE, unlike
-            /// <see cref="Akka.IO.OwnedSequenceSegment"/> (which always owns): this buffer is an
-            /// AGGREGATOR that mixes owned frames (e.g. Artery's encoded frames) with borrowed links
-            /// (e.g. the one-time connection preamble, which is never pool-backed) in the same chain.
-            /// </summary>
-            private sealed class WriteBufferSegment : ReadOnlySequenceSegment<byte>, IOwnedSequenceSegment
-            {
-                private IMemoryOwner<byte>? _owner;
-
-                public WriteBufferSegment(ReadOnlyMemory<byte> memory, IMemoryOwner<byte>? owner = null)
-                {
-                    Memory = memory;
-                    _owner = owner;
-                }
-
-                public void Chain(WriteBufferSegment next)
-                {
-                    next.RunningIndex = RunningIndex + Memory.Length;
-                    Next = next;
-                }
-
-                /// <inheritdoc />
-                public bool HasOwner => _owner is not null;
-
-                /// <inheritdoc />
-                public void DisposeOwner()
-                {
-                    var owner = _owner;
-                    _owner = null;
-                    owner?.Dispose();
-                }
-
-                /// <inheritdoc />
-                public IMemoryOwner<byte>? DetachOwner()
-                {
-                    var owner = _owner;
-                    _owner = null;
-                    return owner;
-                }
-            }
 
             public TcpStreamLogic(FlowShape<ReadOnlySequence<byte>, ReadOnlySequence<byte>> shape, ITcpRole role, EndPoint remoteAddress) : base(shape)
             {
@@ -611,7 +577,7 @@ namespace Akka.Streams.Implementation.IO
             /// <summary>
             /// Appends every segment of <paramref name="data"/> to the write-coalescing buffer --
             /// zero-copy: no <see cref="ReadOnlyMemory{T}.ToArray"/> or other memcpy anywhere in this
-            /// method. Each appended <see cref="WriteBufferSegment"/> wraps the SAME memory
+            /// method. Each appended <see cref="OwnedSequenceSegment"/> wraps the SAME memory
             /// <paramref name="data"/> exposed; if that memory is pool-backed, the owner responsible
             /// for eventually returning it is TRANSFERRED into the new segment rather than copied
             /// (modernize-akka-io-tcp design.md, Decision 8 / the ownership-transfer mechanism).
@@ -626,11 +592,11 @@ namespace Akka.Streams.Implementation.IO
             /// this stage is now responsible for. Walk <paramref name="data"/>'s OWN segment chain
             /// from its <c>Start</c> segment to its <c>End</c> segment (inclusive, bounded so the
             /// walk never runs past the tail this sequence actually references -- a later segment in
-            /// the same chain could belong to a different, still-live write). For each link, take
-            /// <c>(segment as IOwnedSequenceSegment)?.DetachOwner()</c> -- moving responsibility for
-            /// disposal from the producer's segment to this buffer's own <see cref="WriteBufferSegment"/>
-            /// wrapping the identical memory (sliced to <paramref name="data"/>'s own start/end
-            /// offsets on the first/last link) -- and append it. A link's owner is never null-checked
+            /// the same chain could belong to a different, still-live write). Each link moves onto the
+            /// buffer through <see cref="OwnedSequenceSegment.MoveLink"/>: a whole owned segment becomes
+            /// the buffer link itself, owner and all; a sliced one is wrapped in a new
+            /// <see cref="OwnedSequenceSegment"/> (sliced to <paramref name="data"/>'s own start/end
+            /// offsets on the first/last link) that takes over its owner. A link's owner is never null-checked
             /// away here even if its sliced memory happens to be empty: dropping it instead of
             /// appending would detach the owner from its source without giving it anywhere to be
             /// disposed later, i.e. a leak.
@@ -640,7 +606,7 @@ namespace Akka.Streams.Implementation.IO
             /// <c>ArteryRemoting.BuildPreamble</c> as <c>new ReadOnlySequence&lt;byte&gt;(buffer)</c>):
             /// this data is BORROWED, not owned -- there is no producer-side segment to detach
             /// anything from. Each non-empty chunk <see langword="foreach"/> yields becomes a
-            /// <see cref="WriteBufferSegment"/> with a <see langword="null"/> owner (still zero-copy:
+            /// <see cref="OwnedSequenceSegment"/> with a <see langword="null"/> owner (still zero-copy:
             /// the memory itself is still referenced, not copied), so the later buffer-teardown walk
             /// correctly skips it.
             /// </para>
@@ -668,10 +634,11 @@ namespace Akka.Streams.Implementation.IO
                         if (isLast)
                             memory = memory.Slice(0, isFirst ? endIndex - startIndex : endIndex);
 
-                        var owner = (segment as IOwnedSequenceSegment)?.DetachOwner();
-                        AppendWriteBufferSegment(memory, owner);
+                        // A whole owned segment (each frame Artery's encode stage pushes) becomes the buffer
+                        // link itself, owner and all; anything else is wrapped.
+                        AppendWriteBufferSegment(OwnedSequenceSegment.MoveLink(_writeBufferTail, segment, memory, isLast));
 
-                        if (ReferenceEquals(segment, endSegment))
+                        if (isLast)
                             break;
 
                         segment = segment.Next!;
@@ -684,25 +651,21 @@ namespace Akka.Streams.Implementation.IO
                         if (memory.IsEmpty)
                             continue;
 
-                        AppendWriteBufferSegment(memory, owner: null);
+                        var link = new OwnedSequenceSegment(memory);
+                        _writeBufferTail?.Chain(link);
+                        AppendWriteBufferSegment(link);
                     }
                 }
             }
 
             /// <summary>
-            /// Appends a single <see cref="WriteBufferSegment"/> wrapping <paramref name="memory"/>
-            /// (and, if non-null, carrying <paramref name="owner"/>) to the tail of the write buffer.
+            /// Records <paramref name="segment"/>, already linked after the current tail, as the write buffer's new tail.
             /// </summary>
-            private void AppendWriteBufferSegment(ReadOnlyMemory<byte> memory, IMemoryOwner<byte>? owner)
+            private void AppendWriteBufferSegment(OwnedSequenceSegment segment)
             {
-                var segment = new WriteBufferSegment(memory, owner);
-                if (_writeBufferHead is null)
-                    _writeBufferHead = segment;
-                else
-                    _writeBufferTail!.Chain(segment);
-
+                _writeBufferHead ??= segment;
                 _writeBufferTail = segment;
-                _writeBufferedBytes += memory.Length;
+                _writeBufferedBytes += segment.Memory.Length;
             }
 
             /// <summary>
@@ -815,7 +778,7 @@ namespace Akka.Streams.Implementation.IO
                 while (segment is not null)
                 {
                     segment.DisposeOwner();
-                    segment = (WriteBufferSegment?)segment.Next;
+                    segment = (OwnedSequenceSegment?)segment.Next;
                 }
 
                 _writeBufferHead = null;
@@ -832,7 +795,16 @@ namespace Akka.Streams.Implementation.IO
                     if (msg is Terminated)
                         FailStage(new StreamTcpException("The IO manager actor (TCP) has terminated. Stopping now."));
                     else if (msg is Tcp.CommandFailed failed)
-                        FailStage(new StreamTcpException($"Tcp command {failed.Cmd} failed"));
+                    {
+                        var failure = failed.Cause.HasValue
+                            ? new StreamTcpException($"Tcp command {failed.Cmd} failed", failed.Cause.Value)
+                            : new StreamTcpException($"Tcp command {failed.Cmd} failed");
+                        var materializationFailure = failed.Cause.HasValue
+                            ? new StreamTcpException("Connection failed", failed.Cause.Value)
+                            : new StreamTcpException("Connection failed");
+                        outbound.LocalAddressPromise.TrySetException(materializationFailure);
+                        FailStage(failure);
+                    }
                     else if (msg is Tcp.Connected connected)
                     {
                         ((Outbound)_role).LocalAddressPromise.TrySetResult(connected.LocalAddress);
@@ -897,7 +869,9 @@ namespace Akka.Streams.Implementation.IO
                         FailStage(new StreamTcpException("The connection actor has terminated. Stopping now."));
                         break;
                     case Tcp.CommandFailed failed:
-                        FailStage(new StreamTcpException($"Tcp command {failed.Cmd} failed"));
+                        FailStage(failed.Cause.HasValue
+                            ? new StreamTcpException($"Tcp command {failed.Cmd} failed", failed.Cause.Value)
+                            : new StreamTcpException($"Tcp command {failed.Cmd} failed"));
                         break;
                     case Tcp.ErrorClosed closed:
                         FailStage(new StreamTcpException($"The connection closed with error: {closed.Cause}"));
@@ -929,6 +903,11 @@ namespace Akka.Streams.Implementation.IO
         private readonly IImmutableList<Inet.SocketOption> _options;
         private readonly bool _halfClose;
         private readonly TimeSpan? _connectionTimeout;
+
+#nullable enable
+        private readonly TlsClientSettings? _tls;
+#nullable restore
+
         private readonly Inlet<ReadOnlySequence<byte>> _bytesIn = new("IncomingTCP.in");
         private readonly Outlet<ReadOnlySequence<byte>> _bytesOut = new("IncomingTCP.out");
 
@@ -941,8 +920,12 @@ namespace Akka.Streams.Implementation.IO
         /// <param name="options">Optional socket options applied to the connection.</param>
         /// <param name="halfClose">Whether input and output sides can complete independently.</param>
         /// <param name="connectionTimeout">An optional timeout for establishing the connection.</param>
-        public OutgoingConnectionStage(IActorRef tcpManager, EndPoint remoteAddress, EndPoint localAddress = null,
-            IImmutableList<Inet.SocketOption> options = null, bool halfClose = true, TimeSpan? connectionTimeout = null)
+        /// <param name="tls">Optional TLS settings for the outgoing connection.</param>
+
+#nullable enable
+        public OutgoingConnectionStage(IActorRef tcpManager, EndPoint remoteAddress, EndPoint? localAddress = null,
+            IImmutableList<Inet.SocketOption>? options = null, bool halfClose = true, TimeSpan? connectionTimeout = null,
+            TlsClientSettings? tls = null)
         {
             _tcpManager = tcpManager;
             _remoteAddress = remoteAddress;
@@ -950,8 +933,10 @@ namespace Akka.Streams.Implementation.IO
             _options = options;
             _halfClose = halfClose;
             _connectionTimeout = connectionTimeout;
+            _tls = tls;
             Shape = new FlowShape<ReadOnlySequence<byte>, ReadOnlySequence<byte>>(_bytesIn, _bytesOut);
         }
+#nullable restore
 
         /// <summary>
         /// The default attributes for the outgoing connection stage.
@@ -979,7 +964,11 @@ namespace Akka.Streams.Implementation.IO
                     else outgoingConnectionPromise.TrySetResult(new StreamTcp.OutgoingConnection(_remoteAddress, t.Result));
                 }, TaskContinuationOptions.AttachedToParent);
 
-            var logic = new TcpConnectionStage.TcpStreamLogic(Shape, new TcpConnectionStage.Outbound(_tcpManager, new Tcp.Connect(_remoteAddress, _localAddress, _options, _connectionTimeout, pullMode: true), localAddressPromise, _halfClose), _remoteAddress);
+            var connect = new Tcp.Connect(_remoteAddress, _localAddress, _options, _connectionTimeout, pullMode: true)
+            {
+                Tls = _tls
+            };
+            var logic = new TcpConnectionStage.TcpStreamLogic(Shape, new TcpConnectionStage.Outbound(_tcpManager, connect, localAddressPromise, _halfClose), _remoteAddress);
 
             return new LogicAndMaterializedValue<Task<StreamTcp.OutgoingConnection>>(logic, outgoingConnectionPromise.Task);
         }

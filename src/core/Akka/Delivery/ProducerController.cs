@@ -88,6 +88,7 @@ public static class ProducerController
         Option<Props> durableProducerQueue, Settings? settings = null,
         Action<ConsumerController.SequencedMessage<T>>? sendAdapter = null, Func<object, double>? fuzzing = null)
     {
+        DeliverySerialization.Register<T>(actorSystem);
         if (sendAdapter == null)
             return Props.Create(() => new ProducerController<T>(producerId, durableProducerQueue, settings,
                 actorSystem.Scheduler, fuzzing));
@@ -218,7 +219,8 @@ public static class ProducerController
         /// <param name="cancellationToken">Optional - a CancellationToken.
         ///
         /// Note: this token only cancels the receipt of the Ack (long) - it does not stop the message from being delivered.</param>
-        /// <returns>A task that will complete once the message has been successfully persisted by the <see cref="ProducerController"/>.</returns>
+        /// <returns>A task that will complete once the message has been successfully persisted by the <see cref="ProducerController"/>.
+        /// <c>akka.actor.ask-timeout</c> does not apply.</returns>
         public Task<long> AskNextTo(T msg, CancellationToken cancellationToken = default)
         {
             MessageWithConfirmation<T> Wrapper(IActorRef r)
@@ -226,7 +228,7 @@ public static class ProducerController
                 return new MessageWithConfirmation<T>(msg, r);
             }
 
-            return SendNextTo.Ask<long>(Wrapper, cancellationToken: cancellationToken, timeout: null);
+            return SendNextTo.Ask<long>(Wrapper, Timeout.InfiniteTimeSpan, cancellationToken);
         }
 
         /// <summary>
@@ -273,6 +275,12 @@ public static class ProducerController
     internal interface IRegisterConsumer
     {
         public Type ConsumerType { get; }
+
+        /// <summary>
+        /// INTERNAL API - non-generic access to <see cref="RegisterConsumer{T}.ConsumerController"/>
+        /// so serializers can read the message without reflection over the generic payload type.
+        /// </summary>
+        public IActorRef ConsumerController { get; }
     }
 
     /// <summary>

@@ -97,7 +97,7 @@ namespace Akka.Remote.Tests.Serialization
             var deserialized = AssertAndReturn(success);
             deserialized.State.Should().BeEquivalentTo(success.State);
             deserialized.Cause.Message.Should().BeEquivalentTo(success.Cause.Message);
-            deserialized.Cause.Should().BeOfType(success.Cause.GetType());
+            deserialized.Cause.Should().BeOfType<RemoteException>().Which.OriginalTypeName.Should().StartWith("System.ApplicationException,");
         }
 
         [Fact]

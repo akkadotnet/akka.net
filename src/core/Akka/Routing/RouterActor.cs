@@ -29,7 +29,9 @@ namespace Akka.Routing
             Cell = Context is RoutedActorCell routedActorCell
                 ? routedActorCell : throw new ActorInitializationException($"Router actor can only be used in RoutedActorRef, not in {Context.GetType()}");
 
-            var props = Cell.RouterConfig.RoutingLogicController(Cell.Router.RoutingLogic);
+            // a router whose start failed has no Router and restarts without routees
+            var routingLogic = Cell.Router?.RoutingLogic;
+            var props = routingLogic == null ? null : Cell.RouterConfig.RoutingLogicController(routingLogic);
             if (props != null)
                 RoutingLogicController = Context.ActorOf(
                     props.WithDispatcher(Context.Props.Dispatcher), "routingLogicController");

@@ -31,7 +31,13 @@ namespace Akka.Tests.Serialization
         [Fact(DisplayName = "Should_preserve_already_written_bytes_When_growing_across_multiple_re_rents")]
         public void Should_preserve_already_written_bytes_When_growing_across_multiple_re_rents()
         {
-            using var writer = new PooledPayloadWriter(initialCapacityHint: 8);
+            var pool = new TrackingArrayPool();
+            using var writer = new PooledPayloadWriter(initialCapacityHint: 8, pool: pool);
+            var initialCapacity = writer.GetSpan().Length;
+            Assert.False(writer.TryGetReservedSpan(initialCapacity + 1, out var tooLarge));
+            Assert.True(tooLarge.IsEmpty);
+            Assert.Equal(1, pool.RentCount);
+
             var expected = new List<byte>();
             var rnd = new Random(42);
 
@@ -122,6 +128,8 @@ namespace Akka.Tests.Serialization
             Assert.Throws<ObjectDisposedException>(() => writer.GetPatchSpan(0, 1));
             Assert.Throws<ObjectDisposedException>(() => writer.Reset());
             Assert.Throws<ObjectDisposedException>(() => writer.Detach());
+            Assert.False(writer.TryGetReservedSpan(1, out var span));
+            Assert.True(span.IsEmpty);
 
             // The writer's own Dispose is a no-op after Detach -- ownership already moved.
             writer.Dispose();
@@ -151,6 +159,8 @@ namespace Akka.Tests.Serialization
 
             writer.Dispose();
             writer.Dispose(); // no throw
+            Assert.False(writer.TryGetReservedSpan(1, out var span));
+            Assert.True(span.IsEmpty);
         }
 
         // ===================== maxCapacity enforcement =====================
@@ -158,10 +168,17 @@ namespace Akka.Tests.Serialization
         [Fact(DisplayName = "Should_allow_writing_exactly_up_to_maxCapacity")]
         public void Should_allow_writing_exactly_up_to_maxCapacity()
         {
-            using var writer = new PooledPayloadWriter(initialCapacityHint: 8, maxCapacity: 16);
+            var pool = new TrackingArrayPool(minimumRentLength: 64);
+            using var writer = new PooledPayloadWriter(initialCapacityHint: 8, maxCapacity: 16, pool: pool);
             var data = MakeBytes(16, seed: 2);
 
-            data.CopyTo(writer.GetSpan(16));
+            Assert.False(writer.TryGetReservedSpan(17, out var tooLarge));
+            Assert.True(tooLarge.IsEmpty);
+            Assert.True(writer.TryGetReservedSpan(16, out var reserved));
+            Assert.Equal(16, reserved.Length);
+            Assert.Equal(0, writer.WrittenCount);
+            Assert.Equal(1, pool.RentCount);
+            data.CopyTo(reserved);
             writer.Advance(16);
 
             Assert.Equal(16, writer.WrittenCount);
@@ -319,7 +336,7 @@ namespace Akka.Tests.Serialization
         /// and the detached owner's return -- through the injected pool rather than
         /// <see cref="ArrayPool{T}.Shared"/>.
         /// </summary>
-        private sealed class TrackingArrayPool : ArrayPool<byte>
+        private sealed class TrackingArrayPool(int minimumRentLength = 0) : ArrayPool<byte>
         {
             private readonly ArrayPool<byte> _inner = Create();
             private readonly HashSet<byte[]> _outstanding = new();
@@ -331,7 +348,7 @@ namespace Akka.Tests.Serialization
 
             public override byte[] Rent(int minimumLength)
             {
-                var array = _inner.Rent(minimumLength);
+                var array = _inner.Rent(Math.Max(minimumLength, minimumRentLength));
                 RentCount++;
                 _outstanding.Add(array);
                 return array;

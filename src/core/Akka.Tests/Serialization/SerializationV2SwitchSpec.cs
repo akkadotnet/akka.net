@@ -140,16 +140,21 @@ namespace Akka.Tests.Serialization
         {
             private readonly Func<ExtendedActorSystem, ImmutableHashSet<SerializerDetails>>? _rows;
             private readonly ImmutableDictionary<string, string> _supersedes;
+            private readonly ImmutableHashSet<Type> _kept;
 
             public FakeModule(
                 Func<ExtendedActorSystem, ImmutableHashSet<SerializerDetails>>? rows = null,
-                ImmutableDictionary<string, string>? supersedes = null)
+                ImmutableDictionary<string, string>? supersedes = null,
+                ImmutableHashSet<Type>? kept = null)
             {
+                _kept = kept ?? ImmutableHashSet<Type>.Empty;
                 _rows = rows;
                 _supersedes = supersedes ?? ImmutableDictionary<string, string>.Empty.Add(V2Alias, LegacyAlias);
             }
 
             public override ImmutableDictionary<string, string> Supersedes => _supersedes;
+
+            public override ImmutableHashSet<Type> KeptOnLegacy => _kept;
 
             public override ImmutableHashSet<SerializerDetails> Create(ExtendedActorSystem system) => _rows?.Invoke(system) ?? Rows(system);
 
@@ -289,6 +294,26 @@ namespace Akka.Tests.Serialization
                 var bytes = serialization.Serialize(new ProtocolMessage("x"));
                 Encoding.UTF8.GetString(bytes).Should().Be("v2:x");
                 serialization.Deserialize(bytes, V2Serializer.Id, "P").Should().BeOfType<ProtocolMessage>().Which.Value.Should().Be("x");
+            });
+        }
+
+        [Theory(DisplayName = "Should_keep_a_module_declared_type_on_the_legacy_row_When_the_switch_is_on")]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task Should_keep_a_module_declared_type_on_the_legacy_row_When_the_switch_is_on(bool switchOn)
+        {
+            var module = new FakeModule(kept: ImmutableHashSet.Create(typeof(OtherProtocolMessage)));
+            await WithSystem($"akka.actor.serialization-v2 = {(switchOn ? "on" : "off")}", async system =>
+            {
+                var serialization = await Build(system, dynamicTypeLoading: false, module);
+
+                serialization.FindSerializerFor(new OtherProtocolMessage("x")).Should().BeOfType<LegacySerializer>();
+                serialization.FindSerializerFor(new ProtocolMessage("x")).Should()
+                    .Match(s => switchOn ? s is V2Serializer : s is LegacySerializer);
+                AssertBothFormatsRead(serialization);
+
+                if (switchOn)
+                    LoggerOf(system).V2Lines.Should().Contain(l => l.Contains($"[{LegacyAlias}] -> [{V2Alias}] (1 of 1 bindings, 1 stay on legacy)"));
             });
         }
 
@@ -433,6 +458,17 @@ namespace Akka.Tests.Serialization
             "missing-alias" => new FakeModule(supersedes: ImmutableDictionary<string, string>.Empty.Add(V2Alias, "no-such-alias")),
             // a chain: the V2 row is itself superseded
             "chain" => new FakeModule(supersedes: ImmutableDictionary<string, string>.Empty.Add(V2Alias, LegacyAlias).Add("fake-native", V2Alias)),
+            // a kept type no superseded row binds
+            "kept-unbound" => new FakeModule(kept: ImmutableHashSet.Create(typeof(NativeMessage))),
+            // a kept type that overlaps a type moving to the V2 row (object is assignable from it)
+            "kept-overlaps" => new FakeModule(
+                rows: system => ImmutableHashSet.Create(
+                    SerializerDetails.Create(LegacyAlias, new LegacySerializer(system), ImmutableHashSet.Create(typeof(object), typeof(ProtocolMessage))),
+                    SerializerDetails.Create(V2Alias, new V2Serializer(system), ImmutableHashSet<Type>.Empty)),
+                kept: ImmutableHashSet.Create(typeof(ProtocolMessage))),
+            // kept types without any superseded row
+            "kept-without-takeover" => new FakeModule(supersedes: ImmutableDictionary<string, string>.Empty,
+                kept: ImmutableHashSet.Create(typeof(ProtocolMessage))),
             _ => throw new ArgumentOutOfRangeException(nameof(defect))
         };
 
@@ -440,6 +476,9 @@ namespace Akka.Tests.Serialization
         [InlineData("v2-binds-types", "binds types of its own")]
         [InlineData("missing-alias", "has no row")]
         [InlineData("chain", "is a V2 row itself or is already superseded")]
+        [InlineData("kept-unbound", "no superseded row binds it")]
+        [InlineData("kept-overlaps", "which moves to the V2 row")]
+        [InlineData("kept-without-takeover", "declares no superseded row")]
         public async Task Should_fail_startup_When_a_module_declares_an_invalid_takeover(string defect, string expected)
         {
             // checked whatever the switch says, so a broken declaration fails every test run of its module

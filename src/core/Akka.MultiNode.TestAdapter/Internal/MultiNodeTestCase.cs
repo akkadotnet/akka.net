@@ -87,8 +87,9 @@ namespace Akka.MultiNode.TestAdapter.Internal
             }
             catch (Exception e)
             {
-                SkipReason = e.ToString();
+                // A skipped spec still needs a node to report its skip on
                 InitializationException = e;
+                InternalNodes = new List<NodeTest> { new ErrorTest(this) };
             }
         }
 
@@ -144,19 +145,7 @@ namespace Akka.MultiNode.TestAdapter.Internal
                 throw new TestBaseTypeException();
             }
 
-            try
-            {
-                var roles = RoleNames(specType);
-                return roles.Select((r, i) => new NodeTest(this, i + 1, r.Name)).ToList();
-            }
-            catch (Exception e)
-            {
-                SkipReason = e.ToString();
-                return new List<NodeTest>
-                {
-                    new ErrorTest(this)
-                };
-            }
+            return RoleNames(specType).Select((r, i) => new NodeTest(this, i + 1, r.Name)).ToList();
         }
 
         private IEnumerable<RoleName> RoleNames(Type specType)

@@ -1,0 +1,10 @@
+﻿case: Publish
+message-type: Publish
+manifest: E
+serializer-id: 49
+byte-count: 63
+
+0000  83 01 a6 6f 72 64 65 72  73 03 83 01 11 02 d9 25  |...orders......%|
+0010  53 79 73 74 65 6d 2e 53  74 72 69 6e 67 2c 20 53  |System.String, S|
+0020  79 73 74 65 6d 2e 50 72  69 76 61 74 65 2e 43 6f  |ystem.Private.Co|
+0030  72 65 4c 69 62 03 c4 05  68 65 6c 6c 6f 04 c3     |reLib...hello..|

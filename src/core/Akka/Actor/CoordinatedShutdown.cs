@@ -272,7 +272,7 @@ namespace Akka.Actor
         public class ClusterJoinUnsuccessfulReason : Reason
         {
             public static readonly Reason Instance = new ClusterJoinUnsuccessfulReason();
-            
+
             public override int ExitCode => (int)CommonExitCodes.ClusterJoinFailed;
 
             private ClusterJoinUnsuccessfulReason() { }
@@ -414,7 +414,7 @@ namespace Akka.Actor
         /// has not been started.
         /// </summary>
         public Reason ShutdownReason => _runStarted.Value;
-        
+
         /// <summary>
         /// Run tasks of all phases including and after the given phase.
         /// </summary>
@@ -430,7 +430,7 @@ namespace Akka.Actor
             if (_runStarted.CompareAndSet(null, reason))
             {
                 Log.Info("CoordinatedShutdown invoked due to [Reason:{Reason}]. Exiting with [ExitCode:{ExitCode}].", reason.GetType(), reason.ExitCode);
-                
+
                 var debugEnabled = Log.IsDebugEnabled;
 
                 Task<Done> Loop(List<string> remainingPhases)
@@ -469,7 +469,7 @@ namespace Akka.Actor
                                             if (tr.IsCanceled || tr.IsFaulted)
                                                 Log.Warning("Task [{0}] failed in phase [{1}]: {2}", taskName, phase, tr.Exception?.Flatten().Message);
                                             return Done.Instance;
-                                        });
+                                        }, TaskScheduler.Default);
                                     }
 
                                     return r;
@@ -491,7 +491,7 @@ namespace Akka.Actor
                                 // forces downstream error propagation if recover is disabled
                                 var force = tr.Result;
                                 return Done.Instance;
-                            });
+                            }, TaskScheduler.Default);
                         var timeout = Phases[phase].Timeout;
                         var deadLine = MonotonicClock.Elapsed + timeout;
                         Task<Done> timeoutFunction = null;
@@ -536,7 +536,7 @@ namespace Akka.Actor
                             // and so failure gets propagated back to caller
                             var r = tr.Result;
                             return Loop(remaining);
-                        })
+                        }, TaskScheduler.Default)
                         .Unwrap();
                 }
 
@@ -544,7 +544,10 @@ namespace Akka.Actor
                     ? OrderedPhases // all
                     : OrderedPhases.From(fromPhase)).ToList();
 
-                var done = Loop(runningPhases);
+                // The first phase must also start independently of a calling actor's scheduler.
+                var done = TaskScheduler.Current == TaskScheduler.Default
+                    ? Loop(runningPhases)
+                    : Task.Run(() => Loop(runningPhases));
                 done.ContinueWith(tr =>
                 {
                     if (!tr.IsFaulted && !tr.IsCanceled)
@@ -554,7 +557,7 @@ namespace Akka.Actor
                         // ReSharper disable once PossibleNullReferenceException
                         _runPromise.SetException(tr.Exception.Flatten());
                     }
-                });
+                }, TaskScheduler.Default);
             }
             return _runPromise.Task;
         }
@@ -693,7 +696,7 @@ namespace Akka.Actor
                             }
 
                             return Done.Instance;
-                        });
+                        }, TaskScheduler.Default);
                     }
                     else if (exitClr)
                     {

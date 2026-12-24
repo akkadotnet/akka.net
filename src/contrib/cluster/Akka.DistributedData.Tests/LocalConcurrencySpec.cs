@@ -5,9 +5,11 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+using System;
 using System.Collections.Immutable;
 using System.Threading.Tasks;
 using Akka.Actor;
+using Akka.Cluster;
 using Akka.Configuration;
 using Akka.TestKit;
 using Xunit;
@@ -41,10 +43,44 @@ namespace Akka.DistributedData.Tests
         public LocalConcurrencySpec(ITestOutputHelper output)
             : base(ConfigurationFactory.ParseString(@"
               akka.actor.provider = ""Akka.Cluster.ClusterActorRefProvider, Akka.Cluster""
+              akka.actor.ask-timeout = 500ms
               akka.remote.dot-netty.tcp.port = 0"),
             "LocalConcurrencySpec", output)
         {
             _replicator = DistributedData.Get(Sys).Replicator;
+        }
+
+        [Fact(DisplayName = "Should_ReportConsistencyFailure_When_ConsistencyTimeoutExceedsAskDefault")]
+        public async Task Should_report_consistency_failure_when_consistency_timeout_exceeds_ask_default()
+        {
+            // The second cluster member has no replicator, so it cannot acknowledge these requests.
+            var peer = ActorSystem.Create(Sys.Name, Sys.Settings.Config);
+            try
+            {
+                var cluster = Cluster.Cluster.Get(Sys);
+                cluster.Join(cluster.SelfAddress);
+                Cluster.Cluster.Get(peer).Join(cluster.SelfAddress);
+
+                var probe = CreateTestProbe();
+                await AwaitAssertAsync(async () =>
+                {
+                    _replicator.Tell(Dsl.GetReplicaCount, probe.Ref);
+                    var replicas = await probe.ExpectMsgAsync<ReplicaCount>(TimeSpan.FromSeconds(1));
+                    Assert.Equal(2, replicas.N);
+                }, TimeSpan.FromSeconds(10));
+
+                var data = DistributedData.Get(Sys);
+                var timeout = TimeSpan.FromSeconds(2);
+                var write = new WriteMajority(timeout);
+                await Task.WhenAll(
+                    Assert.ThrowsAsync<TimeoutException>(() => data.GetAsync(new GSetKey<string>("read"), new ReadMajority(timeout))),
+                    Assert.ThrowsAsync<TimeoutException>(() => data.UpdateAsync(new GSetKey<string>("update"), GSet.Create("value"), write)),
+                    Assert.ThrowsAsync<TimeoutException>(() => data.DeleteAsync(new GSetKey<string>("delete"), write)));
+            }
+            finally
+            {
+                await ShutdownAsync(peer);
+            }
         }
 
         [Fact]

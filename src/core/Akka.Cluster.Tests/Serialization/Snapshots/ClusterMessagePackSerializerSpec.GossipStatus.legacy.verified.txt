@@ -1,0 +1,11 @@
+﻿case: GossipStatus
+message-type: GossipStatus
+manifest: Akka.Cluster.GossipStatus, Akka.Cluster
+serializer-id: 5
+byte-count: 76
+
+0000  0a 26 0a 1d 0a 07 63 6c  75 73 74 65 72 12 05 6e  |.&....cluster..n|
+0010  6f 64 65 31 18 f8 13 22  08 61 6b 6b 61 2e 74 63  |ode1...".akka.tc|
+0020  70 10 91 80 80 80 80 20  12 06 68 61 73 68 2d 61  |p...... ..hash-a|
+0030  12 06 68 61 73 68 2d 62  1a 12 12 0a 10 ff ff ff  |..hash-b........|
+0040  ff ff ff ff ff 7f 12 04  08 01 10 03              |............|

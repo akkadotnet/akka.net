@@ -2,8 +2,10 @@
   akka-cluster: Akka.Cluster.Serialization.ClusterMessageSerializer, Akka.Cluster (id 5)
     Akka.Cluster.IClusterMessage, Akka.Cluster
     Akka.Cluster.Routing.ClusterRouterPool, Akka.Cluster
+  akka-cluster-v2: Akka.Cluster.Serialization.ClusterMessagePackSerializer, Akka.Cluster (id 45) supersedes akka-cluster
   reliable-delivery: Akka.Cluster.Serialization.ReliableDeliverySerializer, Akka.Cluster (id 36)
     Akka.Delivery.Internal.IDeliverySerializable, Akka
+  reliable-delivery-v2: Akka.Cluster.Serialization.ReliableDeliveryMessagePackSerializer, Akka.Cluster (id 76) supersedes reliable-delivery
 module Akka.Cluster.Metrics
   akka-cluster-metrics: Akka.Cluster.Metrics.Serialization.ClusterMetricsMessageSerializer, Akka.Cluster.Metrics (id 10)
     Akka.Cluster.Metrics.AdaptiveLoadBalancingPool, Akka.Cluster.Metrics
@@ -11,23 +13,30 @@ module Akka.Cluster.Metrics
     Akka.Cluster.Metrics.MemoryMetricsSelector, Akka.Cluster.Metrics
     Akka.Cluster.Metrics.MixMetricsSelector, Akka.Cluster.Metrics
     Akka.Cluster.Metrics.Serialization.MetricsGossipEnvelope, Akka.Cluster.Metrics
+  akka-cluster-metrics-v2: Akka.Cluster.Metrics.Serialization.ClusterMetricsMessagePackSerializer, Akka.Cluster.Metrics (id 50) supersedes akka-cluster-metrics
 module Akka.Cluster.Sharding
   akka-sharding: Akka.Cluster.Sharding.Serialization.ClusterShardingMessageSerializer, Akka.Cluster.Sharding (id 13)
     Akka.Cluster.Sharding.IClusterShardingSerializable, Akka.Cluster.Sharding
+  akka-sharding-v2: Akka.Cluster.Sharding.Serialization.ClusterShardingMessagePackSerializer, Akka.Cluster.Sharding (id 53) supersedes akka-sharding
 module Akka.Cluster.Tools
   akka-cluster-client: Akka.Cluster.Tools.Client.Serialization.ClusterClientMessageSerializer, Akka.Cluster.Tools (id 15)
     Akka.Cluster.Tools.Client.IClusterClientMessage, Akka.Cluster.Tools
     Akka.Cluster.Tools.Client.IClusterClientProtocolMessage, Akka.Cluster.Tools
+  akka-cluster-client-v2: Akka.Cluster.Tools.Client.Serialization.ClusterClientMessagePackSerializer, Akka.Cluster.Tools (id 55) supersedes akka-cluster-client
   akka-pubsub: Akka.Cluster.Tools.PublishSubscribe.Serialization.DistributedPubSubMessageSerializer, Akka.Cluster.Tools (id 9)
     Akka.Cluster.Tools.PublishSubscribe.IDistributedPubSubMessage, Akka.Cluster.Tools
     Akka.Cluster.Tools.PublishSubscribe.Internal.SendToOneSubscriber, Akka.Cluster.Tools
+  akka-pubsub-v2: Akka.Cluster.Tools.PublishSubscribe.Serialization.DistributedPubSubMessagePackSerializer, Akka.Cluster.Tools (id 49) supersedes akka-pubsub
   akka-singleton: Akka.Cluster.Tools.Singleton.Serialization.ClusterSingletonMessageSerializer, Akka.Cluster.Tools (id 14)
     Akka.Cluster.Tools.Singleton.IClusterSingletonMessage, Akka.Cluster.Tools
+  akka-singleton-v2: Akka.Cluster.Tools.Singleton.Serialization.ClusterSingletonMessagePackSerializer, Akka.Cluster.Tools (id 54) supersedes akka-singleton
 module Akka.DistributedData
   akka-data-replication: Akka.DistributedData.Serialization.ReplicatorMessageSerializer, Akka.DistributedData (id 12)
     Akka.DistributedData.IReplicatorMessage, Akka.DistributedData
+  akka-data-replication-v2: Akka.DistributedData.Serialization.ReplicatorMessagePackSerializer, Akka.DistributedData (id 52) supersedes akka-data-replication
   akka-replicated-data: Akka.DistributedData.Serialization.ReplicatedDataSerializer, Akka.DistributedData (id 11)
     Akka.DistributedData.IReplicatedDataSerialization, Akka.DistributedData
+  akka-replicated-data-v2: Akka.DistributedData.Serialization.ReplicatedDataMessagePackSerializer, Akka.DistributedData (id 51) supersedes akka-replicated-data
 module Akka.Persistence
   akka-persistence-message: Akka.Persistence.Serialization.PersistenceMessageSerializer, Akka.Persistence (id 7)
     Akka.Persistence.Serialization.IMessage, Akka.Persistence
@@ -64,6 +73,7 @@ module Akka.Remote
     Akka.Remote.Artery.IArteryControlMessage, Akka.Remote
   daemon-create: Akka.Remote.Serialization.DaemonMsgCreateSerializer, Akka.Remote (id 3)
     Akka.Remote.DaemonMsgCreate, Akka.Remote
+  daemon-create-v2: Akka.Remote.Serialization.DaemonMsgCreateMessagePackSerializer, Akka.Remote (id 43) supersedes daemon-create
   primitive: Akka.Remote.Serialization.PrimitiveSerializers, Akka.Remote (id 17)
     System.Int32, System.Private.CoreLib
     System.Int64, System.Private.CoreLib
@@ -73,5 +83,9 @@ module Akka.Remote
 module Akka.Streams
   akka-stream-ref: Akka.Streams.Serialization.StreamRefSerializer, Akka.Streams (id 30)
     Akka.Streams.Implementation.StreamRef.IStreamRefsProtocol, Akka.Streams
+    Akka.Streams.Implementation.StreamRef.SinkRefImpl, Akka.Streams
+    Akka.Streams.Implementation.StreamRef.SourceRefImpl, Akka.Streams
+  akka-stream-ref-v2: Akka.Streams.Serialization.StreamRefMessagePackSerializer, Akka.Streams (id 70) supersedes akka-stream-ref
+  kept on legacy when the switch is on
     Akka.Streams.Implementation.StreamRef.SinkRefImpl, Akka.Streams
     Akka.Streams.Implementation.StreamRef.SourceRefImpl, Akka.Streams

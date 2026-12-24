@@ -423,7 +423,7 @@ catch (Exception e)
 }
 ```
 
-If the actor does not complete the task, it will expire after the timeout period, specified as parameter to the `Ask` method, and the `Task` will be cancelled and throw a `TaskCancelledException`.
+If no reply arrives before the timeout, the task fails with `AskTimeoutException`. An explicit timeout passed to `Ask` takes precedence over `akka.actor.ask-timeout`, which defaults to `5s`.
 
 For more information on Tasks, check out the [MSDN documentation](https://msdn.microsoft.com/en-us/library/dd537609(v=vs.110).aspx).
 

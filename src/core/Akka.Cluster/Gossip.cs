@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Akka.Remote;
+using Akka.Serialization.V2;
 using Akka.Util.Internal;
 
 namespace Akka.Cluster
@@ -623,9 +624,14 @@ namespace Akka.Cluster
     /// the node with same host:port. The `uid` in the `UniqueAddress` is
     /// different in that case.
     /// </summary>
-    internal class GossipEnvelope : IClusterMessage
+    [AkkaSerializable(Manifest = Serialization.ClusterMessageSerializer.GossipEnvelopeManifest)]
+    internal sealed class GossipEnvelope : IClusterMessage
     {
-        public GossipEnvelope(UniqueAddress from, UniqueAddress to, Gossip gossip, Deadline deadline = null)
+        public GossipEnvelope(UniqueAddress from, UniqueAddress to, Gossip gossip) : this(from, to, gossip, null)
+        {
+        }
+
+        public GossipEnvelope(UniqueAddress from, UniqueAddress to, Gossip gossip, Deadline deadline)
         {
             From = from;
             To = to;
@@ -636,22 +642,28 @@ namespace Akka.Cluster
         /// <summary>
         /// The sender of the gossip.
         /// </summary>
+        [AkkaField(1)]
         public UniqueAddress From { get; }
 
         /// <summary>
         /// The receiver of the gossip.
         /// </summary>
+        [AkkaField(2)]
         public UniqueAddress To { get; }
 
         /// <summary>
         /// The gossip content itself
         /// </summary>
+        [AkkaField(3)]
         public Gossip Gossip { get; }
         
         /// <summary>
         /// The deadline for the gossip.
         /// </summary>
+        // The deadline is process-local and never serialized.
+#pragma warning disable AKKASG046
         public Deadline Deadline { get; set; }
+#pragma warning restore AKKASG046
 
         public override string ToString()
         {
@@ -665,7 +677,8 @@ namespace Akka.Cluster
     /// version it replies with a `GossipEnvelope`. If receiver has older version
     /// it replies with its `GossipStatus`. Same versions ends the chat immediately.
     /// </summary>
-    class GossipStatus : IClusterMessage
+    [AkkaSerializable(Manifest = Serialization.ClusterMessageSerializer.GossipStatusManifest)]
+    sealed class GossipStatus : IClusterMessage
     {
         readonly UniqueAddress _from;
         readonly VectorClock _version;
@@ -673,11 +686,13 @@ namespace Akka.Cluster
         /// <summary>
         /// The node that sent this status - either the one opening the chat or the one replying to it.
         /// </summary>
+        [AkkaField(1)]
         public UniqueAddress From { get { return _from; } }
         /// <summary>
         /// The vector clock of the sender's gossip. The receiver compares it against its own to decide
         /// whether to reply with a <see cref="GossipEnvelope"/>, reply with its own status, or say nothing.
         /// </summary>
+        [AkkaField(2)]
         public VectorClock Version { get { return _version; } }
 
         /// <summary>
@@ -692,7 +707,7 @@ namespace Akka.Cluster
         }
 
         /// <inheritdoc/>
-        protected bool Equals(GossipStatus other)
+        private bool Equals(GossipStatus other)
         {
             return _from.Equals(other._from) && _version.IsSameAs(other._version);
         }

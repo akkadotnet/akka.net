@@ -26,13 +26,13 @@ namespace RemotePingPong.RealPayload.MsgPack
     /// identical logical content.
     /// </summary>
     /// <remarks>
-    /// Keys are 0-based and contiguous (0-6) so MessagePack's Standard resolver serializes this type
+    /// Keys are 0-based and contiguous (0-6) so MessagePack's default resolver serializes this type
     /// as a compact array (one slot per key) rather than falling back to a map -- the array format is
     /// what "raw serializer speed" means for this arm (see
     /// <see cref="RemotePingPong.RealPayload.MsgPack.RealBenchmarkMsgPackSerializer"/>'s remarks).
     /// </remarks>
     [MessagePackObject]
-    public sealed record RealBenchmarkMessage(
+    public sealed partial record RealBenchmarkMessage(
         [property: Key(0)] int SequenceNumber,
         [property: Key(1)] long TimestampTicks,
         [property: Key(2)] double Value,
@@ -47,7 +47,7 @@ namespace RemotePingPong.RealPayload.MsgPack
     /// <see cref="ReadingBatch"/> -- no hand-written equality is needed here.
     /// </summary>
     [MessagePackObject]
-    public sealed record DeviceInfo(
+    public sealed partial record DeviceInfo(
         [property: Key(0)] string DeviceId,
         [property: Key(1)] string FirmwareVersion,
         [property: Key(2)] int Region);
@@ -56,13 +56,13 @@ namespace RemotePingPong.RealPayload.MsgPack
     /// One element of the <see cref="ReadingBatch"/> collection.
     /// </summary>
     [MessagePackObject]
-    public sealed record Reading(
+    public sealed partial record Reading(
         [property: Key(0)] string SensorId,
         [property: Key(1)] double Value,
         [property: Key(2)] long TimestampTicks);
 
     /// <summary>
-    /// The message's collection field: a batch of <see cref="Reading"/> values. MessagePack's Standard
+    /// The message's collection field: a batch of <see cref="Reading"/> values. MessagePack's default
     /// resolver serializes <see cref="IReadOnlyList{T}"/> members natively (no hand-written formatter
     /// needed -- unlike <see cref="RemotePingPong.RealPayload.V2.ReadingBatchFormatter"/>, which exists
     /// only because the Akka.Serialization.V2 generator has no native collection support). This wrapper
@@ -73,7 +73,7 @@ namespace RemotePingPong.RealPayload.MsgPack
     /// hand-written <see cref="IEquatable{T}"/> class rather than a bare list too).
     /// </summary>
     [MessagePackObject]
-    public sealed class ReadingBatch : IEquatable<ReadingBatch>
+    public sealed partial class ReadingBatch : IEquatable<ReadingBatch>
     {
         public ReadingBatch(IReadOnlyList<Reading> items)
         {

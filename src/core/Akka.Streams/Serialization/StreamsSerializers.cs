@@ -18,9 +18,18 @@ namespace Akka.Streams.Serialization
     /// </summary>
     internal sealed class StreamsSerializers : ModuleSerializers
     {
+        public override ImmutableDictionary<string, string> Supersedes { get; } =
+            ImmutableDictionary<string, string>.Empty.Add("akka-stream-ref-v2", "akka-stream-ref");
+
+        // building a bare ref needs the element type by reflection, which the V2 serializer does not do
+        public override ImmutableHashSet<System.Type> KeptOnLegacy { get; } =
+            ImmutableHashSet.Create(typeof(SinkRefImpl), typeof(SourceRefImpl));
+
         public override ImmutableHashSet<SerializerDetails> Create(ExtendedActorSystem system) => ImmutableHashSet.Create(
             SerializerDetails.Create("akka-stream-ref", new StreamRefSerializer(system),
-                ImmutableHashSet.Create(typeof(SinkRefImpl), typeof(SourceRefImpl), typeof(IStreamRefsProtocol)))
+                ImmutableHashSet.Create(typeof(SinkRefImpl), typeof(SourceRefImpl), typeof(IStreamRefsProtocol))),
+            SerializerDetails.Create("akka-stream-ref-v2", new StreamRefMessagePackSerializer(system),
+                ImmutableHashSet<System.Type>.Empty)
         );
     }
 }

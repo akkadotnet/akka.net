@@ -255,5 +255,22 @@ namespace Akka.Cluster.Sharding.Tests
             }, TimeSpan.FromSeconds(5));
             rebalancedOnRegion1.Should().BeEquivalentTo(allShards);
         }
+
+#nullable enable
+        [Fact(DisplayName = "Should_DeliverTheFirstBufferedMessage_When_RegionBufferSizeIsFive")]
+        public async Task Should_DeliverTheFirstBufferedMessage_When_RegionBufferSizeIsFive()
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            var settings = ClusterShardingSettings.Create(Sys);
+            var region = await ClusterSharding.Get(Sys).StartAsync("small-buffer", Props.Create<EntityActor>(),
+                settings.WithTuningParameters(settings.TuningParameters.WithBufferSize(5)), new MessageExtractor())
+                .WaitAsync(cancellationToken);
+
+            var cluster = Cluster.Get(Sys);
+            await cluster.JoinAsync(cluster.SelfAddress, cancellationToken);
+
+            region.Tell(1, TestActor);
+            await ExpectMsgAsync(1, TimeSpan.FromSeconds(10), cancellationToken: cancellationToken);
+        }
     }
 }

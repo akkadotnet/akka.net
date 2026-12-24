@@ -5,6 +5,8 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -21,7 +23,6 @@ using FluentAssertions;
 using Akka.Configuration;
 using Akka.Remote;
 using System.Text.RegularExpressions;
-using System.Threading;
 using Akka.Util;
 using FluentAssertions.Extensions;
 
@@ -38,14 +39,14 @@ namespace Akka.Cluster.Tests.SBR
 
             public Address Address { get; }
 
-            public bool Equals(DownCalled other)
+            public bool Equals(DownCalled? other)
             {
                 if (ReferenceEquals(other, null))
                     return false;
                 return Address.Equals(other.Address);
             }
 
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as DownCalled);
             }
@@ -56,15 +57,21 @@ namespace Akka.Cluster.Tests.SBR
             }
         }
 
+        private sealed record AdvanceTime(TimeSpan By);
+
+        private sealed record TickAndConfirm;
+
         internal class DowningTestActor : SplitBrainResolverBase
         {
+            private DateTime? _manualNow;
+
             public static Props Props(
                 TimeSpan stableAfter,
                 DowningStrategy strategy,
                 IActorRef probe,
                 UniqueAddress selfUniqueAddress,
                 TimeSpan downAllWhenUnstable,
-                TimeSpan tick)
+                bool downSelfWhenQuarantinedByMember = true)
             {
                 return Actor.Props.Create(() => new DowningTestActor(
                     stableAfter,
@@ -72,7 +79,7 @@ namespace Akka.Cluster.Tests.SBR
                     probe,
                     selfUniqueAddress,
                     downAllWhenUnstable,
-                    tick));
+                    downSelfWhenQuarantinedByMember));
             }
 
             public DowningTestActor(
@@ -81,24 +88,23 @@ namespace Akka.Cluster.Tests.SBR
                 IActorRef probe,
                 UniqueAddress selfUniqueAddress,
                 TimeSpan downAllWhenUnstable,
-                TimeSpan tick)
+                bool downSelfWhenQuarantinedByMember)
                 : base(stableAfter, strategy)
             {
                 Probe = probe;
                 SelfUniqueAddress = selfUniqueAddress;
                 DownAllWhenUnstable = downAllWhenUnstable;
-                Tick = tick;
+                DownSelfWhenQuarantinedByMember = downSelfWhenQuarantinedByMember;
             }
 
-            public IActorRef Probe { get; }
+            public override bool DownSelfWhenQuarantinedByMember { get; }
 
-            public new TimeSpan Tick { get; }
+            public IActorRef Probe { get; }
 
             public override UniqueAddress SelfUniqueAddress { get; }
             public override TimeSpan DownAllWhenUnstable { get; }
 
-            // manual ticks used in this test
-            public override TimeSpan TickInterval => Tick == TimeSpan.Zero ? base.TickInterval : Tick;
+            protected override DateTime UtcNow => _manualNow ?? base.UtcNow;
 
             // immediate overdue if Duration.Zero is used
             protected override Deadline NewStableDeadline()
@@ -110,12 +116,14 @@ namespace Akka.Cluster.Tests.SBR
 
             public override void Down(UniqueAddress node, IDecision decision)
             {
-                if (Leader && !downed.Contains(node.Address))
+                // downing itself after being quarantined is allowed on any node, not just the leader
+                var allowed = Leader || decision is DownSelfQuarantinedByRemote;
+                if (allowed && !downed.Contains(node.Address))
                 {
                     downed = downed.Add(node.Address);
                     Probe.Tell(new DownCalled(node.Address));
                 }
-                else if (!Leader)
+                else if (!allowed)
                     Probe.Tell("down must only be done by leader");
             }
 
@@ -123,6 +131,19 @@ namespace Akka.Cluster.Tests.SBR
             {
                 switch (message)
                 {
+                    case AdvanceTime advance:
+                        if (_manualNow is null)
+                        {
+                            Timers.Cancel(SplitBrainResolverBase.Tick.Instance);
+                            _manualNow = base.UtcNow;
+                            ResetStableDeadline();
+                        }
+                        _manualNow += advance.By;
+                        return true;
+                    case TickAndConfirm tick:
+                        base.Receive(SplitBrainResolverBase.Tick.Instance);
+                        Probe.Tell(tick, Self);
+                        return true;
                     case ClusterEvent.UnreachableMember m when Strategy.Unreachable.Contains(m.Member.UniqueAddress):
                         // already unreachable
                         return true;
@@ -234,7 +255,7 @@ namespace Akka.Cluster.Tests.SBR
                 if (!side.IsEmpty)
                 {
                     var strategy = InitStrategy();
-                    var unreachability = IndirectlyConnected.Union(others.Select(o => (side.FirstOrDefault(), o))).ToImmutableHashSet().ToList();
+                    var unreachability = IndirectlyConnected.Union(others.Select(o => (side.First(), o))).ToImmutableHashSet().ToList();
                     var r = owner.CreateReachability(unreachability);
                     strategy.SetReachability(r);
 
@@ -251,7 +272,7 @@ namespace Akka.Cluster.Tests.SBR
 
         internal class StaticQuorumSetup : StrategySetup
         {
-            public StaticQuorumSetup(SplitBrainResolverSpec owner, int size, string role)
+            public StaticQuorumSetup(SplitBrainResolverSpec owner, int size, string? role)
                 : base(owner)
             {
                 Size = size;
@@ -259,7 +280,7 @@ namespace Akka.Cluster.Tests.SBR
             }
 
             public int Size { get; }
-            public string Role { get; }
+            public string? Role { get; }
 
             public override DowningStrategy CreateStrategy()
             {
@@ -350,13 +371,13 @@ namespace Akka.Cluster.Tests.SBR
 
         internal class KeepMajoritySetup : StrategySetup
         {
-            public KeepMajoritySetup(SplitBrainResolverSpec owner, string role = null)
+            public KeepMajoritySetup(SplitBrainResolverSpec owner, string? role = null)
                 : base(owner)
             {
                 Role = role;
             }
 
-            public string Role { get; }
+            public string? Role { get; }
 
             public override DowningStrategy CreateStrategy()
             {
@@ -814,7 +835,7 @@ namespace Akka.Cluster.Tests.SBR
 
         internal class KeepOldestSetup : StrategySetup
         {
-            public KeepOldestSetup(SplitBrainResolverSpec owner, bool downIfAlone = true, string role = null)
+            public KeepOldestSetup(SplitBrainResolverSpec owner, bool downIfAlone = true, string? role = null)
                 : base(owner)
             {
                 DownIfAlone = downIfAlone;
@@ -822,7 +843,7 @@ namespace Akka.Cluster.Tests.SBR
             }
 
             public bool DownIfAlone { get; }
-            public string Role { get; }
+            public string? Role { get; }
 
             public override DowningStrategy CreateStrategy()
             {
@@ -1101,7 +1122,7 @@ namespace Akka.Cluster.Tests.SBR
 
         internal class LeaseMajoritySetup : StrategySetup
         {
-            public LeaseMajoritySetup(SplitBrainResolverSpec owner, string role = null)
+            public LeaseMajoritySetup(SplitBrainResolverSpec owner, string? role = null)
                 : base(owner)
             {
                 Role = role;
@@ -1111,7 +1132,7 @@ namespace Akka.Cluster.Tests.SBR
                 AcquireLeaseDelayForMinority = TimeSpan.FromSeconds(2);
             }
 
-            public string Role { get; }
+            public string? Role { get; }
             public TestLease TestLease { get; }
             public TimeSpan AcquireLeaseDelayForMinority { get; }
 
@@ -1288,7 +1309,7 @@ namespace Akka.Cluster.Tests.SBR
             strategy.AllMembers.Select(i => i.Status).ToImmutableHashSet().Should().BeEquivalentTo(new[] { MemberStatus.Up, MemberStatus.Exiting });
             strategy.Remove(MemberA);
             strategy.AllMembers.Count.Should().Be(1);
-            strategy.AllMembers.FirstOrDefault().Status.Should().Be(MemberStatus.Exiting);
+            strategy.AllMembers.First().Status.Should().Be(MemberStatus.Exiting);
         }
 
         [Fact]
@@ -1386,16 +1407,16 @@ namespace Akka.Cluster.Tests.SBR
                 SplitBrainResolverSpec owner,
                 TimeSpan stableAfter,
                 UniqueAddress selfUniqueAddress,
-                string role,
+                string? role,
                 TimeSpan? downAllWhenUnstable = null,
-                TimeSpan? tickInterval = null)
+                bool downSelfWhenQuarantinedByMember = true)
                 : base(
                       owner,
                       stableAfter,
                       new Akka.Cluster.SBR.KeepMajority(role),
                       selfUniqueAddress,
                       downAllWhenUnstable,
-                      tickInterval)
+                      downSelfWhenQuarantinedByMember)
             {
             }
         }
@@ -1407,7 +1428,7 @@ namespace Akka.Cluster.Tests.SBR
                 TimeSpan stableAfter,
                 UniqueAddress selfUniqueAddress,
                 bool downIfAlone,
-                string role)
+                string? role)
                 : base(
                       owner,
                       stableAfter,
@@ -1424,7 +1445,7 @@ namespace Akka.Cluster.Tests.SBR
                 TimeSpan stableAfter,
                 UniqueAddress selfUniqueAddress,
                 int size,
-                string role)
+                string? role)
                 : base(
                       owner,
                       stableAfter,
@@ -1455,17 +1476,15 @@ namespace Akka.Cluster.Tests.SBR
                 SplitBrainResolverSpec owner,
                 TimeSpan stableAfter,
                 UniqueAddress selfUniqueAddress,
-                string role,
+                string? role,
                 TestLease testLease,
-                TimeSpan? downAllWhenUnstable = null,
-                TimeSpan? tickInterval = null)
+                TimeSpan? downAllWhenUnstable = null)
                 : base(
                       owner,
                       stableAfter,
                       new LeaseMajority(role, testLease, acquireLeaseDelayForMinority: TimeSpan.FromMilliseconds(20), releaseAfter: TimeSpan.FromSeconds(10)),
                       selfUniqueAddress,
-                      downAllWhenUnstable,
-                      tickInterval)
+                      downAllWhenUnstable)
             {
                 TestLease = testLease;
             }
@@ -1483,18 +1502,17 @@ namespace Akka.Cluster.Tests.SBR
                 DowningStrategy strategy,
                 UniqueAddress selfUniqueAddress,
                 TimeSpan? downAllWhenUnstable = null,
-                TimeSpan? tickInterval = null)
+                bool downSelfWhenQuarantinedByMember = true)
             {
                 Owner = owner;
                 StableAfter = stableAfter;
                 Strategy = strategy;
                 SelfUniqueAddress = selfUniqueAddress;
                 DownAllWhenUnstable = downAllWhenUnstable ?? TimeSpan.Zero;
-                TickInterval = tickInterval ?? TimeSpan.Zero;
 
                 A = owner.Sys.ActorOf(
                   DowningTestActor
-                    .Props(stableAfter, strategy, owner.TestActor, selfUniqueAddress, DownAllWhenUnstable, TickInterval));
+                    .Props(stableAfter, strategy, owner.TestActor, selfUniqueAddress, DownAllWhenUnstable, downSelfWhenQuarantinedByMember));
             }
 
             public SplitBrainResolverSpec Owner { get; }
@@ -1502,7 +1520,6 @@ namespace Akka.Cluster.Tests.SBR
             public DowningStrategy Strategy { get; }
             public UniqueAddress SelfUniqueAddress { get; }
             public TimeSpan DownAllWhenUnstable { get; }
-            public TimeSpan TickInterval { get; }
 
             public void MemberUp(params Member[] members)
             {
@@ -1552,14 +1569,36 @@ namespace Akka.Cluster.Tests.SBR
                 A.Tell(SplitBrainResolverBase.Tick.Instance);
             }
 
+            public async Task ExpectDownsOnTick(params Member[] members)
+            {
+                var tick = new TickAndConfirm();
+                var timeout = Owner.TestKitSettings.SingleExpectDefault;
+                A.Tell(tick);
+                var expectedDowns = members.Select(member => new DownCalled(member.Address)).ToArray();
+                await Owner.ExpectMsgAllOfAsync(timeout, expectedDowns).ToListAsync();
+                // The confirmation must be next, including when no downs are expected.
+                await Owner.ExpectMsgAsync(tick, timeout);
+            }
+
+            public void MemberLeft(params Member[] members)
+            {
+                foreach (var m in members)
+                    A.Tell(new ClusterEvent.MemberLeft(m.Copy(MemberStatus.Leaving)));
+            }
+
+            public void QuarantinedBy(Address remoteAddress, long? remoteUid)
+            {
+                A.Tell(new ThisActorSystemQuarantinedEvent(SelfUniqueAddress.Address, remoteAddress, remoteUid));
+            }
+
+            public void QuarantinedBy(Member member)
+            {
+                QuarantinedBy(member.Address, member.UniqueAddress.Uid);
+            }
+
             public void ExpectDownCalled(params Member[] members)
             {
                 Owner.ReceiveN(members.Length).ToImmutableHashSet().Should().BeEquivalentTo(members.Select(m => new DownCalled(m.Address)).ToImmutableHashSet());
-            }
-
-            public void ExpectNoDecision(TimeSpan max)
-            {
-                Owner.ExpectNoMsg(max);
             }
 
             public void Stop()
@@ -1568,6 +1607,117 @@ namespace Akka.Cluster.Tests.SBR
                 Owner.ExpectNoMsg(TimeSpan.FromMilliseconds(100));
             }
         }
+
+        #region DownSelfQuarantinedByRemote (#9002)
+
+        [Fact(DisplayName = "Should_DownSelf_When_QuarantinedByCurrentMember")]
+        public void Should_DownSelf_When_QuarantinedByCurrentMember()
+        {
+            // B is not the leader: downing itself must not depend on leadership
+            var setup = new SetupKeepMajority(this, TimeSpan.FromMinutes(1), MemberB.UniqueAddress, null);
+            setup.MemberUp(MemberA, MemberB, MemberC);
+            setup.Leader(MemberA);
+            setup.QuarantinedBy(MemberA);
+            setup.ExpectDownCalled(MemberB);
+            setup.Stop();
+        }
+
+        [Fact(DisplayName = "Should_DownSelf_When_QuarantinedByUnreachableMember_With_LeaseMajority")]
+        public void Should_DownSelf_When_QuarantinedByUnreachableMember_With_LeaseMajority()
+        {
+            // the stale-node case: B sees everyone else as unreachable and is leader of its own view,
+            // but must not wait for stable-after or the lease once a member has quarantined it
+            var setup = new SetupLeaseMajority(this, TimeSpan.FromMinutes(1), MemberB.UniqueAddress, null,
+                new TestLease(testLeaseSettings, ExtSystem));
+            setup.MemberUp(MemberA, MemberB, MemberC);
+            setup.Leader(MemberB);
+            setup.Unreachable(MemberA, MemberC);
+            setup.QuarantinedBy(MemberA);
+            setup.ExpectDownCalled(MemberB);
+            setup.Stop();
+        }
+
+        [Fact(DisplayName = "Should_NotDownSelf_When_QuarantinedByNonMember")]
+        public async Task Should_NotDownSelf_When_QuarantinedByNonMember()
+        {
+            var setup = new SetupKeepMajority(this, TimeSpan.FromMinutes(1), MemberB.UniqueAddress, null);
+            setup.MemberUp(MemberA, MemberB, MemberC);
+            setup.Leader(MemberA);
+            setup.QuarantinedBy(MemberD);
+            await ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300));
+            setup.Stop();
+        }
+
+        [Fact(DisplayName = "Should_NotDownSelf_When_QuarantinedByOtherIncarnationOfMember")]
+        public async Task Should_NotDownSelf_When_QuarantinedByOtherIncarnationOfMember()
+        {
+            var setup = new SetupKeepMajority(this, TimeSpan.FromMinutes(1), MemberB.UniqueAddress, null);
+            setup.MemberUp(MemberA, MemberB, MemberC);
+            setup.Leader(MemberA);
+            setup.QuarantinedBy(MemberA.Address, MemberA.UniqueAddress.Uid + 1);
+            await ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300));
+            setup.Stop();
+        }
+
+        [Fact(DisplayName = "Should_NotDownSelf_When_RemoteUidUnknown")]
+        public async Task Should_NotDownSelf_When_RemoteUidUnknown()
+        {
+            var setup = new SetupKeepMajority(this, TimeSpan.FromMinutes(1), MemberB.UniqueAddress, null);
+            setup.MemberUp(MemberA, MemberB, MemberC);
+            setup.Leader(MemberA);
+            setup.QuarantinedBy(MemberA.Address, null);
+            await ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300));
+            setup.Stop();
+        }
+
+        [Fact(DisplayName = "Should_NotDownSelf_When_QuarantinedByLeavingMember")]
+        public async Task Should_NotDownSelf_When_QuarantinedByLeavingMember()
+        {
+            var setup = new SetupKeepMajority(this, TimeSpan.FromMinutes(1), MemberB.UniqueAddress, null);
+            setup.MemberUp(MemberA, MemberB, MemberC);
+            setup.Leader(MemberA);
+            setup.MemberLeft(MemberC);
+            setup.QuarantinedBy(MemberC);
+            await ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300));
+            setup.Stop();
+        }
+
+        [Fact(DisplayName = "Should_NotDownSelf_When_SelfIsLeaving")]
+        public async Task Should_NotDownSelf_When_SelfIsLeaving()
+        {
+            var setup = new SetupKeepMajority(this, TimeSpan.FromMinutes(1), MemberB.UniqueAddress, null);
+            setup.MemberUp(MemberA, MemberB, MemberC);
+            setup.Leader(MemberA);
+            setup.MemberLeft(MemberB);
+            setup.QuarantinedBy(MemberA);
+            await ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300));
+            setup.Stop();
+        }
+
+        [Fact(DisplayName = "Should_NotDownSelf_When_DownSelfWhenQuarantinedByMemberIsOff")]
+        public async Task Should_NotDownSelf_When_DownSelfWhenQuarantinedByMemberIsOff()
+        {
+            var setup = new SetupKeepMajority(this, TimeSpan.FromMinutes(1), MemberB.UniqueAddress, null,
+                downSelfWhenQuarantinedByMember: false);
+            setup.MemberUp(MemberA, MemberB, MemberC);
+            setup.Leader(MemberA);
+            setup.QuarantinedBy(MemberA);
+            await ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300));
+            setup.Stop();
+        }
+
+        [Fact(DisplayName = "Should_EnableDownSelfWhenQuarantinedByMember_By_Default")]
+        public void Should_EnableDownSelfWhenQuarantinedByMember_By_Default()
+        {
+            new SplitBrainResolverSettings(Sys.Settings.Config).DownSelfWhenQuarantinedByMember.Should().BeTrue();
+
+            var off = ConfigurationFactory
+                .ParseString("akka.cluster.split-brain-resolver.down-self-when-quarantined-by-member = off")
+                .WithFallback(Sys.Settings.Config);
+            new SplitBrainResolverSettings(off).DownSelfWhenQuarantinedByMember.Should().BeFalse();
+        }
+
+        #endregion
 
         [Fact]
         public void Split_Brain_Resolver_must_have_downRemovalMargin_equal_to_stable_after()
@@ -1888,43 +2038,44 @@ namespace Akka.Cluster.Tests.SBR
         }
 
         [Fact]
-        public void Split_Brain_Resolver_must_down_all_when_unstable_scenario_1()
+        public async Task Split_Brain_Resolver_must_down_all_when_unstable_scenario_1()
         {
-            var setup = new SetupKeepMajority(this, TimeSpan.FromSeconds(2), MemberA.UniqueAddress, null, downAllWhenUnstable: TimeSpan.FromSeconds(1), tickInterval: TimeSpan.FromSeconds(100));
+            var setup = new SetupKeepMajority(this, TimeSpan.FromSeconds(2), MemberA.UniqueAddress, null, downAllWhenUnstable: TimeSpan.FromSeconds(1));
+            setup.A.Tell(new AdvanceTime(TimeSpan.Zero));
             setup.MemberUp(MemberA, MemberB, MemberC, MemberD, MemberE);
             setup.Leader(MemberA);
             setup.ReachabilityChanged(
                 (MemberB, MemberD),
                 (MemberB, MemberE));
-            setup.Tick();
-            setup.ExpectNoDecision(TimeSpan.FromMilliseconds(100));
+            await setup.ExpectDownsOnTick();
 
-            Thread.Sleep(1000);
+            setup.A.Tell(new AdvanceTime(TimeSpan.FromSeconds(1)));
             setup.ReachabilityChanged(
                 (MemberB, MemberD));
             setup.Reachable(MemberE);
-            setup.Tick();
-            setup.ExpectNoDecision(TimeSpan.FromMilliseconds(100));
+            await setup.ExpectDownsOnTick();
 
-            Thread.Sleep(1000);
+            setup.A.Tell(new AdvanceTime(TimeSpan.FromSeconds(1)));
             setup.ReachabilityChanged(
                 (MemberB, MemberD),
                 (MemberB, MemberE));
-            setup.Tick();
-            setup.ExpectNoDecision(TimeSpan.FromMilliseconds(100));
+            await setup.ExpectDownsOnTick();
 
-            Thread.Sleep(1000);
+            setup.A.Tell(new AdvanceTime(TimeSpan.FromSeconds(1)));
             setup.ReachabilityChanged(
                 (MemberB, MemberD));
             setup.Reachable(MemberE);
-            setup.Tick();
-            setup.ExpectDownCalled(MemberA, MemberB, MemberC, MemberD, MemberE);
+            // The instability deadline must be strictly past, and the stable-after deadline is still pending.
+            setup.A.Tell(new AdvanceTime(TimeSpan.FromMilliseconds(1)));
+            await setup.ExpectDownsOnTick(MemberA, MemberB, MemberC, MemberD, MemberE);
         }
 
         [Fact]
-        public void Split_Brain_Resolver_must_down_all_when_unstable_scenario_2()
+        public async Task Split_Brain_Resolver_must_down_all_when_unstable_scenario_2()
         {
-            var setup = new SetupKeepMajority(this, TimeSpan.FromSeconds(2), MemberA.UniqueAddress, null, downAllWhenUnstable: TimeSpan.FromMilliseconds(500), tickInterval: TimeSpan.FromSeconds(100));
+            var setup = new SetupKeepMajority(this, TimeSpan.FromSeconds(2), MemberA.UniqueAddress, null, downAllWhenUnstable: TimeSpan.FromMilliseconds(500));
+
+            setup.A.Tell(new AdvanceTime(TimeSpan.Zero));
             setup.MemberUp(MemberA, MemberB, MemberC, MemberD, MemberE);
             setup.Leader(MemberA);
             // E and D are unreachable
@@ -1932,103 +2083,91 @@ namespace Akka.Cluster.Tests.SBR
                 (MemberA, MemberE),
                 (MemberB, MemberD),
                 (MemberC, MemberD));
-            setup.Tick();
-            setup.ExpectNoDecision(TimeSpan.FromMilliseconds(100));
+            await setup.ExpectDownsOnTick();
 
-            Thread.Sleep(500);
+            setup.A.Tell(new AdvanceTime(TimeSpan.FromMilliseconds(600)));
             // E and D are still unreachable
             setup.ReachabilityChanged(
                 (MemberA, MemberE),
                 (MemberB, MemberD));
-            setup.Tick();
-            setup.ExpectNoDecision(TimeSpan.FromMilliseconds(100));
-            // 600 ms has elapsed
+            await setup.ExpectDownsOnTick();
 
-            Thread.Sleep(500);
+            setup.A.Tell(new AdvanceTime(TimeSpan.FromMilliseconds(600)));
             setup.ReachabilityChanged(
                 (MemberA, MemberE));
             setup.Reachable(MemberD); // reset stableDeadline
-            setup.Tick();
-            setup.ExpectNoDecision(TimeSpan.FromMilliseconds(100));
-            // 1200 ms has elapsed
+            await setup.ExpectDownsOnTick();
 
-            Thread.Sleep(500);
+            setup.A.Tell(new AdvanceTime(TimeSpan.FromMilliseconds(600)));
             // E and D are unreachable, reset stableDeadline
             setup.ReachabilityChanged(
                 (MemberA, MemberE),
                 (MemberB, MemberD),
                 (MemberC, MemberD));
-            setup.Tick();
-            setup.ExpectNoDecision(TimeSpan.FromMilliseconds(100));
-            // 1800 ms has elapsed
+            await setup.ExpectDownsOnTick();
 
-            Thread.Sleep(1000);
+            setup.A.Tell(new AdvanceTime(TimeSpan.FromSeconds(1)));
             // E and D are still unreachable
             setup.ReachabilityChanged(
                 (MemberA, MemberE),
                 (MemberB, MemberD));
-            setup.Tick();
-            // 2800 ms has elapsed and still no stability so downing all
-            setup.ExpectDownCalled(MemberA, MemberB, MemberC, MemberD, MemberE);
+            // The instability deadline has passed while the stable-after deadline is still pending.
+            await setup.ExpectDownsOnTick(MemberA, MemberB, MemberC, MemberD, MemberE);
         }
 
         [Fact]
-        public void Split_Brain_Resolver_must_not_down_all_when_becoming_stable_again()
+        public async Task Split_Brain_Resolver_must_not_down_all_when_becoming_stable_again()
         {
-            var setup = new SetupKeepMajority(this, TimeSpan.FromSeconds(2), MemberA.UniqueAddress, null, downAllWhenUnstable: TimeSpan.FromMilliseconds(1000), tickInterval: TimeSpan.FromSeconds(100));
+            var setup = new SetupKeepMajority(this, TimeSpan.FromSeconds(2), MemberA.UniqueAddress, null, downAllWhenUnstable: TimeSpan.FromMilliseconds(1000));
+            setup.A.Tell(new AdvanceTime(TimeSpan.Zero));
             setup.MemberUp(MemberA, MemberB, MemberC, MemberD, MemberE);
             setup.Leader(MemberA);
             setup.ReachabilityChanged(
                 (MemberB, MemberD),
                 (MemberB, MemberE));
-            setup.Tick();
-            setup.ExpectNoDecision(TimeSpan.FromMilliseconds(100));
+            await setup.ExpectDownsOnTick();
 
-            Thread.Sleep(1000);
+            setup.A.Tell(new AdvanceTime(TimeSpan.FromSeconds(1)));
             setup.ReachabilityChanged(
                 (MemberB, MemberD));
             setup.Reachable(MemberE);
-            setup.Tick();
-            setup.ExpectNoDecision(TimeSpan.FromMilliseconds(100));
+            await setup.ExpectDownsOnTick();
 
-            // wait longer than stableAfter
-            Thread.Sleep(500);
-            setup.Tick();
-            setup.ExpectNoDecision(TimeSpan.FromMilliseconds(100));
+            setup.A.Tell(new AdvanceTime(TimeSpan.FromMilliseconds(500)));
+            await setup.ExpectDownsOnTick();
             setup.ReachabilityChanged();
             setup.Reachable(MemberD);
-            Thread.Sleep(500);
-            setup.Tick();
-            setup.ExpectNoDecision(TimeSpan.FromMilliseconds(100));
+            setup.A.Tell(new AdvanceTime(TimeSpan.FromMilliseconds(500)));
+            await setup.ExpectDownsOnTick();
 
-            Thread.Sleep(3000);
-            setup.Tick();
-            setup.ExpectNoDecision(TimeSpan.FromMilliseconds(100));
+            setup.A.Tell(new AdvanceTime(TimeSpan.FromSeconds(3)));
+            await setup.ExpectDownsOnTick();
         }
 
         [Fact(DisplayName = "Split Brain Resolver must down correct nodes when Reachability records is polluted and consensus is reached")]
         public async Task BugFix7141Consensus()
         {
-            var setup = new SetupKeepMajority(this, 2.Seconds(), MemberA.UniqueAddress, null, null, 100.Seconds());
+            var setup = new SetupKeepMajority(this, 2.Seconds(), MemberA.UniqueAddress, null);
+            setup.A.Tell(new AdvanceTime(TimeSpan.Zero));
             setup.MemberUp(MemberA, MemberB, MemberC, MemberD, MemberE, MemberF);
             setup.Leader(MemberA);
             
             // First unreachable reported
             setup.Unreachable(MemberC);
             
-            await Task.Delay(500.Milliseconds());
+            setup.A.Tell(new AdvanceTime(500.Milliseconds()));
             setup.ReachabilityChanged(
                 (MemberA, MemberC),
                 (MemberB, MemberC),
                 (MemberE, MemberC), // Poison record
                 (MemberF, MemberC));
             
-            await Task.Delay(500.Milliseconds());
+            setup.A.Tell(new AdvanceTime(500.Milliseconds()));
             
             // Second unreachable reported
             setup.Unreachable(MemberD);
             
-            await Task.Delay(500.Milliseconds());
+            setup.A.Tell(new AdvanceTime(500.Milliseconds()));
             setup.ReachabilityChanged(
                 (MemberA, MemberC),
                 (MemberA, MemberD),
@@ -2038,12 +2177,12 @@ namespace Akka.Cluster.Tests.SBR
                 (MemberF, MemberC),
                 (MemberF, MemberD));
             
-            await Task.Delay(500.Milliseconds());
+            setup.A.Tell(new AdvanceTime(500.Milliseconds()));
             
             // Third unreachable reported
             setup.Unreachable(MemberD);
             
-            await Task.Delay(500.Milliseconds());
+            setup.A.Tell(new AdvanceTime(500.Milliseconds()));
             setup.ReachabilityChanged(
                 (MemberA, MemberC),
                 (MemberA, MemberD),
@@ -2056,34 +2195,34 @@ namespace Akka.Cluster.Tests.SBR
                 (MemberF, MemberD),
                 (MemberF, MemberE));
             
-            Thread.Sleep(3000);
-            setup.Tick();
-            setup.ExpectDownCalled(MemberC, MemberD, MemberE);
+            setup.A.Tell(new AdvanceTime(3.Seconds()));
+            await setup.ExpectDownsOnTick(MemberC, MemberD, MemberE);
         }
 
         [Fact(DisplayName = "Split Brain Resolver must down all nodes when Reachability records is polluted and no consensus is reached")]
         public async Task BugFix7141NoConsensus()
         {
-            var setup = new SetupKeepMajority(this, 2.Seconds(), MemberA.UniqueAddress, null, null, 100.Seconds());
+            var setup = new SetupKeepMajority(this, 2.Seconds(), MemberA.UniqueAddress, null);
+            setup.A.Tell(new AdvanceTime(TimeSpan.Zero));
             setup.MemberUp(MemberA, MemberB, MemberC, MemberD, MemberE, MemberF);
             setup.Leader(MemberA);
             
             // First unreachable reported
             setup.Unreachable(MemberC);
             
-            await Task.Delay(500.Milliseconds());
+            setup.A.Tell(new AdvanceTime(500.Milliseconds()));
             setup.ReachabilityChanged(
                 (MemberA, MemberC),
                 (MemberB, MemberC),
                 (MemberE, MemberC), // Poison record
                 (MemberF, MemberC));
             
-            await Task.Delay(500.Milliseconds());
+            setup.A.Tell(new AdvanceTime(500.Milliseconds()));
             
             // Second unreachable reported
             setup.Unreachable(MemberD);
             
-            await Task.Delay(500.Milliseconds());
+            setup.A.Tell(new AdvanceTime(500.Milliseconds()));
             setup.ReachabilityChanged(
                 (MemberA, MemberC),
                 (MemberA, MemberD),
@@ -2093,12 +2232,12 @@ namespace Akka.Cluster.Tests.SBR
                 (MemberF, MemberC),
                 (MemberF, MemberD));
             
-            await Task.Delay(500.Milliseconds());
+            setup.A.Tell(new AdvanceTime(500.Milliseconds()));
             
             // Third unreachable reported
             setup.Unreachable(MemberD);
             
-            await Task.Delay(500.Milliseconds());
+            setup.A.Tell(new AdvanceTime(500.Milliseconds()));
             
             // F did not report that E is unreachable
             setup.ReachabilityChanged(
@@ -2112,9 +2251,8 @@ namespace Akka.Cluster.Tests.SBR
                 (MemberF, MemberC),
                 (MemberF, MemberD));
             
-            Thread.Sleep(3000);
-            setup.Tick();
-            setup.ExpectDownCalled(MemberA, MemberB, MemberC, MemberD, MemberE, MemberF);
+            setup.A.Tell(new AdvanceTime(3.Seconds()));
+            await setup.ExpectDownsOnTick(MemberA, MemberB, MemberC, MemberD, MemberE, MemberF);
         }
         
         [Fact]

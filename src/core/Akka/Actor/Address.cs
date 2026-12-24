@@ -61,6 +61,9 @@ public sealed class Address : IEquatable<Address>, IComparable<Address>, ICompar
 
     private string? _toString;
 
+    // UTF-8 byte count of ToString(), computed on first use. Zero means not computed yet; a computed value is never zero.
+    private int _toStringUtf8Length;
+
     /// <summary>
     /// Creates an address from its protocol, actor system name, and optional host and port.
     /// </summary>
@@ -137,6 +140,20 @@ public sealed class Address : IEquatable<Address>, IComparable<Address>, ICompar
         return _toString;
     }
 
+
+    /// <summary>
+    /// INTERNAL API. The number of UTF-8 bytes in <see cref="ToString"/>, cached because an address is immutable.
+    /// </summary>
+    internal int ToStringUtf8Length
+    {
+        get
+        {
+            var length = _toStringUtf8Length;
+            if (length == 0)
+                _toStringUtf8Length = length = global::System.Text.Encoding.UTF8.GetByteCount(ToString());
+            return length;
+        }
+    }
 
     public bool Equals(Address? other)
     {

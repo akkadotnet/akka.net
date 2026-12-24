@@ -59,4 +59,7 @@ namespace Akka.Remote.Artery
     internal sealed record ArteryQuarantined(
         [property: AkkaField(1)] UniqueAddress From,
         [property: AkkaField(2)] long QuarantinedUid) : IArteryControlMessage;
+
+    [AkkaSerializable(Manifest = ArteryControlMessageSerializer.TerminatingManifest)]
+    internal sealed record ActorSystemTerminating([property: AkkaField(1)] UniqueAddress From) : IArteryControlMessage;
 }

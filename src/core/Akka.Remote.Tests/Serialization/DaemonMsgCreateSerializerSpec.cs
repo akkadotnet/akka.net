@@ -8,8 +8,11 @@
 using System;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Runtime.Serialization;
+using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Configuration;
+using Google.Protobuf;
 using Akka.Remote.Serialization;
 using Akka.Routing;
 using Akka.TestKit;
@@ -17,6 +20,8 @@ using Xunit;
 
 namespace Akka.Remote.Tests.Serialization
 {
+    // the dynamic type loading switch is process-wide
+    [Collection(DynamicTypeLoadingCollection.Name)]
     public class DaemonMsgCreateSerializerSpec : AkkaSpec
     {
         class MyActor : UntypedActor
@@ -47,6 +52,33 @@ namespace Akka.Remote.Tests.Serialization
         public void Serialization_must_resolve_DaemonMsgCreateSerializer()
         {
             _ser.FindSerializerForType(typeof(DaemonMsgCreate)).GetType().ShouldBe(typeof(DaemonMsgCreateSerializer));
+        }
+
+        [Fact(DisplayName = "Should_RejectAndLogError_When_ReceivingDaemonMsgCreateWithDynamicTypeLoadingOff")]
+        public async Task Should_RejectAndLogError_When_ReceivingDaemonMsgCreateWithDynamicTypeLoadingOff()
+        {
+            var serializer = new DaemonMsgCreateSerializer((ExtendedActorSystem)Sys);
+            var proto = Akka.Remote.Serialization.Proto.Msg.DaemonMsgCreateData.Parser.ParseFrom(
+                serializer.ToBinary(new DaemonMsgCreate(Props.Create<MyActor>(), new Deploy(), "foo", _supervisor)));
+            // a type name that cannot resolve: the guard must run before anything is resolved
+            proto.Props.Clazz = "No.Such.Actor, No.Such.Assembly";
+            var bytes = proto.ToByteArray();
+
+            const string switchName = "Akka.DynamicTypeLoading";
+            var hadSwitch = AppContext.TryGetSwitch(switchName, out var previous);
+            AppContext.SetSwitch(switchName, false);
+            try
+            {
+                await EventFilter.Error().ExpectOneAsync(() =>
+                {
+                    Assert.Throws<SerializationException>(() => serializer.FromBinary(bytes, typeof(DaemonMsgCreate)));
+                    return Task.CompletedTask;
+                });
+            }
+            finally
+            {
+                AppContext.SetSwitch(switchName, !hadSwitch || previous);
+            }
         }
 
         [Fact]

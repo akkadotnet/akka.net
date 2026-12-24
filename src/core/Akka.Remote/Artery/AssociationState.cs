@@ -95,6 +95,12 @@ namespace Akka.Remote.Artery
         /// </summary>
         public ImmutableHashSet<long> QuarantinedUids { get; init; }
 
+        internal ImmutableHashSet<long> ClosedUids { get; init; } = ImmutableHashSet<long>.Empty;
+
+        internal bool IsClosed(long uid) => !ClosedUids.IsEmpty && ClosedUids.Contains(uid);
+
+        internal bool IsCurrentPeerClosed => UniqueRemoteAddress is { } peer && IsClosed(peer.Uid);
+
         /// <summary>
         /// Whether <paramref name="uid"/> has been quarantined.
         /// </summary>
@@ -155,13 +161,12 @@ namespace Akka.Remote.Artery
         /// Computes the state that results from quarantining <paramref name="uid"/>. Acts ONLY
         /// if <paramref name="uid"/> equals the current <see cref="UniqueRemoteAddress"/>'s uid —
         /// a stale-uid request (from a superseded incarnation) is ignored. The caller
-        /// (<see cref="Association.Quarantine"/>) reports whether the uid was current via the
-        /// returned <c>Acted</c> flag; <c>NewState</c> is reference-equal to <c>this</c> when
-        /// nothing changed (already quarantined, or stale uid).
+        /// (<see cref="Association.Quarantine"/>) uses <c>Acted</c> to decide whether to log or
+        /// notify. A repeat request may notify again unless the UID has since closed.
         /// </summary>
         public (AssociationState NewState, bool Acted) Quarantine(long uid)
         {
-            if (UniqueRemoteAddress is not { } current || current.Uid != uid)
+            if (UniqueRemoteAddress is not { } current || current.Uid != uid || IsClosed(uid))
                 return (this, false);
 
             if (QuarantinedUids.Contains(uid))

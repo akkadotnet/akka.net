@@ -114,6 +114,17 @@ namespace Akka.DistributedData
 
         #region async API
 
+        private TimeSpan GetAskTimeout(TimeSpan? consistencyTimeout)
+        {
+            var askTimeout = _system.Settings.AskTimeout;
+            if (askTimeout <= TimeSpan.Zero || consistencyTimeout is not { Ticks: > 0 } timeout)
+                return askTimeout;
+
+            // Leave time for the replicator to send its consistency result before Ask expires.
+            var replyTimeout = timeout + TimeSpan.FromSeconds(1);
+            return replyTimeout > askTimeout ? replyTimeout : askTimeout;
+        }
+
         /// <summary>
         /// Asynchronously returns list of locally known keys.
         /// </summary>
@@ -150,7 +161,7 @@ namespace Akka.DistributedData
             where T : class, IReplicatedData<T>
         {
             var id = Guid.NewGuid();
-            var response = await Replicator.Ask(Dsl.Get(key, consistency, id), cancellation);
+            var response = await Replicator.Ask(Dsl.Get(key, consistency, id), GetAskTimeout(consistency?.Timeout), cancellation);
             switch (response)
             {
                 case GetSuccess success:
@@ -188,7 +199,8 @@ namespace Akka.DistributedData
             where T : IReplicatedData<T>
         {
             var id = Guid.NewGuid();
-            var response = await Replicator.Ask(Dsl.Update(key, replica, consistency, id, old => old.Merge(replica)), cancellation);
+            var response = await Replicator.Ask(Dsl.Update(key, replica, consistency, id, old => old.Merge(replica)),
+                GetAskTimeout(consistency?.Timeout), cancellation);
             switch (response)
             {
                 case UpdateSuccess success:
@@ -222,7 +234,7 @@ namespace Akka.DistributedData
         public async Task DeleteAsync<T>(IKey<T> key, IWriteConsistency consistency = null, CancellationToken cancellation = default(CancellationToken)) where T : IReplicatedData<T>
         {
             var id = Guid.NewGuid();
-            var response = await Replicator.Ask(Dsl.Delete(key, consistency, id), cancellation);
+            var response = await Replicator.Ask(Dsl.Delete(key, consistency, id), GetAskTimeout(consistency?.Timeout), cancellation);
             switch (response)
             {
                 case DeleteSuccess success:

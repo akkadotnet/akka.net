@@ -9,6 +9,7 @@ using System;
 using System.Collections.Immutable;
 using System.IO;
 using Akka.Actor;
+using Akka.Actor.Setup;
 using Akka.Cluster;
 using Akka.Cluster.TestKit;
 using Akka.Configuration;
@@ -16,6 +17,8 @@ using Akka.DistributedData.Durable;
 using Akka.Event;
 using Akka.MultiNode.TestAdapter;
 using Akka.Remote.TestKit;
+using Akka.Serialization;
+using Akka.Serialization.V2;
 using Akka.TestKit;
 using FluentAssertions;
 using FluentAssertions.Extensions;
@@ -70,7 +73,10 @@ namespace Akka.DistributedData.Tests.MultiNode
         }
     }
 
-    internal sealed class PocoObject : IReplicatedData<PocoObject>
+    internal interface IPocoProtocol;
+
+    [AkkaSerializable(Manifest = "poco-v1")]
+    internal sealed class PocoObject : IPocoProtocol
     {
         public PocoObject(string transactionId, int created)
         {
@@ -78,15 +84,12 @@ namespace Akka.DistributedData.Tests.MultiNode
             Created = created;
         }
 
-        public string TransactionId { get; }
-        public int Created { get; }
-
-        public PocoObject Merge(PocoObject other)
-            => other != null && other.Created > Created ? other : this;
-
-        public IReplicatedData Merge(IReplicatedData other)
-            => other is PocoObject state ? Merge(state) : this;
+        [AkkaField(1)] public string TransactionId { get; }
+        [AkkaField(2)] public int Created { get; }
     }
+
+    [AkkaSerializer<IPocoProtocol>("durable-poco", 783)]
+    internal sealed partial class PocoSerializer : AkkaSerializer;
 
     public abstract class DurableDataPocoSpecBase : MultiNodeClusterSpec
     {
@@ -97,13 +100,14 @@ namespace Akka.DistributedData.Tests.MultiNode
         private readonly IWriteConsistency _writeThree;
         private readonly IReadConsistency _readThree;
 
-        private readonly ORDictionaryKey<string, PocoObject> _keyA = new("durable-A");
-        private readonly ORDictionaryKey<string, PocoObject> _keyB = new("durable-B");
+        private readonly ORDictionaryKey<string, LWWRegister<PocoObject>> _keyA = new("durable-A");
+        private readonly ORDictionaryKey<string, LWWRegister<PocoObject>> _keyB = new("durable-B");
         private readonly ORSetKey<string> _keyC = new("durable-C");
 
         private int _testStepCounter = 0;
 
-        protected DurableDataPocoSpecBase(DurableDataPocoSpecConfig config, Type type) : base(config, type)
+        protected DurableDataPocoSpecBase(DurableDataPocoSpecConfig config, Type type)
+            : base(config.Myself, CreateSystem(type.Name, config.Config), config.Roles, config.Deployments)
         {
             _cluster = Akka.Cluster.Cluster.Get(Sys);
             var timeout = Dilated(14.Seconds()); // initialization of lmdb can be very slow in CI environment
@@ -115,6 +119,16 @@ namespace Akka.DistributedData.Tests.MultiNode
             _third = config.Third;
         }
 
+        private static ActorSystem CreateSystem(string name, Config config)
+        {
+            var bootstrap = BootstrapSetup.Create().WithConfig(config);
+            if (!config.GetBoolean("akka.actor.serialization-v2", false))
+                return ActorSystem.Create(name, bootstrap);
+
+            return ActorSystem.Create(name, ActorSystemSetup.Create(bootstrap,
+                SerializationSetup.Create(system => ImmutableHashSet.Create(PocoSerializer.CreateSerializerDetails(system)))));
+        }
+
         [MultiNodeFact]
         public void DurableDataPocoSpec_Tests()
         {
@@ -124,17 +138,18 @@ namespace Akka.DistributedData.Tests.MultiNode
             Durable_CRDT_should_handle_Update_before_Load();
         }
 
-        private void TellUpdate(IActorRef replicator, ORDictionaryKey<string, PocoObject> key, IWriteConsistency consistency, PocoObject message)
+        private void TellUpdate(IActorRef replicator, ORDictionaryKey<string, LWWRegister<PocoObject>> key, IWriteConsistency consistency, PocoObject message)
         {
             var value = new PocoObject(message.TransactionId, message.Created);
             replicator.Tell(Dsl.Update(
                 key, 
-                ORDictionary<string, PocoObject>.Empty, 
+                ORDictionary<string, LWWRegister<PocoObject>>.Empty, 
                 consistency,
                 oldValue =>
                 {
-                    return oldValue.AddOrUpdate(_cluster, value.TransactionId, null,
-                        oldTrxState => value.Merge(oldTrxState));
+                    return oldValue.AddOrUpdate(_cluster, value.TransactionId,
+                        new LWWRegister<PocoObject>(_cluster.SelfUniqueAddress, value),
+                        register => register.WithValue(_cluster.SelfUniqueAddress, value));
                 }
             ));
         }
@@ -177,8 +192,8 @@ namespace Akka.DistributedData.Tests.MultiNode
                 r2.Tell(Dsl.Get(_keyA, ReadLocal.Instance));
                 var success = ExpectMsg<GetSuccess>().Get(_keyA);
                 success.TryGetValue("Id_1", out var value).Should().BeTrue();
-                value.TransactionId.Should().Be("Id_1");
-                value.Created.Should().Be(3);
+                value.Value.TransactionId.Should().Be("Id_1");
+                value.Value.Created.Should().Be(3);
 
                 Watch(r2);
                 Sys.Stop(r2);
@@ -218,8 +233,8 @@ namespace Akka.DistributedData.Tests.MultiNode
             r.Tell(Dsl.Get(_keyA, _readThree));
             var success = ExpectMsg<GetSuccess>().Get(_keyA);
             success.TryGetValue("Id_1", out var value).Should().BeTrue();
-            value.TransactionId.Should().Be("Id_1");
-            value.Created.Should().Be(4);
+            value.Value.TransactionId.Should().Be("Id_1");
+            value.Value.Created.Should().Be(4);
 
             r.Tell(Dsl.Get(_keyC, _readThree));
             ExpectMsg<GetSuccess>().Get(_keyC).Elements.ShouldBe(ImmutableHashSet.CreateRange(new[] { _first.Name, _second.Name, _third.Name }));
@@ -241,8 +256,8 @@ namespace Akka.DistributedData.Tests.MultiNode
             r2.Tell(Dsl.Get(_keyA, ReadLocal.Instance));
             success = ExpectMsg<GetSuccess>().Get(_keyA);
             success.TryGetValue("Id_1", out value).Should().BeTrue();
-            value.TransactionId.Should().Be("Id_1");
-            value.Created.Should().Be(4);
+            value.Value.TransactionId.Should().Be("Id_1");
+            value.Value.Created.Should().Be(4);
 
             r2.Tell(Dsl.Get(_keyC, ReadLocal.Instance));
             ExpectMsg<GetSuccess>().Get(_keyC).Elements.ShouldBe(ImmutableHashSet.CreateRange(new[] { _first.Name, _second.Name, _third.Name }));
@@ -295,7 +310,7 @@ namespace Akka.DistributedData.Tests.MultiNode
         {
             RunOn(() =>
             {
-                var sys1 = ActorSystem.Create("AdditionalSys", Sys.Settings.Config);
+                var sys1 = CreateSystem("AdditionalSys", Sys.Settings.Config);
                 var cluster1 = Akka.Cluster.Cluster.Get(sys1);
                 var address = cluster1.SelfAddress;
                 try
@@ -339,7 +354,7 @@ namespace Akka.DistributedData.Tests.MultiNode
                 // Pin the fresh system to the SAME wire address for BOTH transports - under
                 // AKKA_MNTR_TRANSPORT=artery the classic dot-netty key is inert and the fresh
                 // system would bind a random artery canonical.port instead.
-                var sys2 = ActorSystem.Create(
+                var sys2 = CreateSystem(
                     "AdditionalSys",
                     ConfigurationFactory.ParseString($"akka.remote.dot-netty.tcp.port = {address.Port}" +
                         $"\nakka.remote.artery.canonical.port = {address.Port}")
@@ -366,14 +381,14 @@ namespace Akka.DistributedData.Tests.MultiNode
                         r2.Tell(Dsl.Get(_keyA, ReadLocal.Instance));
                         var success = ExpectMsg<GetSuccess>().Get(_keyA);
                         success.TryGetValue("Id_1", out var value).Should().BeTrue();
-                        value.TransactionId.Should().Be("Id_1");
-                        value.Created.Should().Be(7);
+                        value.Value.TransactionId.Should().Be("Id_1");
+                        value.Value.Created.Should().Be(7);
 
                         r2.Tell(Dsl.Get(_keyB, ReadLocal.Instance));
                         success = ExpectMsg<GetSuccess>().Get(_keyB);
                         success.TryGetValue("Id_1", out value).Should().BeTrue();
-                        value.TransactionId.Should().Be("Id_1");
-                        value.Created.Should().Be(2);
+                        value.Value.TransactionId.Should().Be("Id_1");
+                        value.Value.Created.Should().Be(2);
                     }
                 }
                 finally

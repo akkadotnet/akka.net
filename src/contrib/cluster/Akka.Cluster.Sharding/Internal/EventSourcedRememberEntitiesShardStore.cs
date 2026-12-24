@@ -5,12 +5,15 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using Akka.Actor;
+using Akka.Cluster.Sharding.Serialization;
 using Akka.Event;
 using Akka.Persistence;
+using Akka.Serialization.V2;
 
 namespace Akka.Cluster.Sharding.Internal
 {
@@ -29,24 +32,26 @@ namespace Akka.Cluster.Sharding.Internal
         /// <summary>
         /// Persistent state of the Shard.
         /// </summary>
-        public sealed class State : IClusterShardingSerializable, IEquatable<State>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.EntityStateManifest)]
+        public sealed class State : IClusterShardingSerializable, IEquatable<State>, IShardingWireMessage
         {
-            public State(IImmutableSet<EntityId> entities = null)
+            public State(IImmutableSet<EntityId>? entities = null)
             {
                 Entities = entities ?? ImmutableHashSet<EntityId>.Empty;
             }
 
-            public IImmutableSet<EntityId> Entities { get; }
+            [AkkaField(1)]
+            internal IImmutableSet<EntityId> Entities { get; }
 
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as State);
             }
 
-            public bool Equals(State other)
+            public bool Equals(State? other)
             {
                 if (ReferenceEquals(other, null)) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -75,24 +80,26 @@ namespace Akka.Cluster.Sharding.Internal
         /// <summary>
         /// `State` change for starting a set of entities in this `Shard`
         /// </summary>
-        public sealed class EntitiesStarted : IStateChange, IEquatable<EntitiesStarted>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.EntitiesStartedManifest)]
+        public sealed class EntitiesStarted : IStateChange, IEquatable<EntitiesStarted>, IShardingWireMessage
         {
-            public EntitiesStarted(IImmutableSet<EntityId> entities = null)
+            public EntitiesStarted(IImmutableSet<EntityId>? entities = null)
             {
                 Entities = entities ?? ImmutableHashSet<EntityId>.Empty;
             }
 
-            public IImmutableSet<EntityId> Entities { get; }
+            [AkkaField(1)]
+            internal IImmutableSet<EntityId> Entities { get; }
 
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as EntitiesStarted);
             }
 
-            public bool Equals(EntitiesStarted other)
+            public bool Equals(EntitiesStarted? other)
             {
                 if (ReferenceEquals(other, null)) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -130,24 +137,26 @@ namespace Akka.Cluster.Sharding.Internal
         /// <summary>
         /// `State` change for an entity which has terminated.
         /// </summary>
-        public sealed class EntitiesStopped : IStateChange, IEquatable<EntitiesStopped>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.EntitiesStoppedManifest)]
+        public sealed class EntitiesStopped : IStateChange, IEquatable<EntitiesStopped>, IShardingWireMessage
         {
             public EntitiesStopped(IImmutableSet<EntityId> entities)
             {
                 Entities = entities;
             }
 
-            public IImmutableSet<EntityId> Entities { get; }
+            [AkkaField(1)]
+            internal IImmutableSet<EntityId> Entities { get; }
 
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as EntitiesStopped);
             }
 
-            public bool Equals(EntitiesStopped other)
+            public bool Equals(EntitiesStopped? other)
             {
                 if (ReferenceEquals(other, null)) return false;
                 if (ReferenceEquals(other, this)) return true;

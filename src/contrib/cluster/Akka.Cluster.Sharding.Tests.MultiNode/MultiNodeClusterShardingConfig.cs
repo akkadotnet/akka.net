@@ -5,7 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-using System;
+#nullable enable
 using Akka.Cluster.TestKit;
 using Akka.Configuration;
 using Akka.Remote.TestKit;
@@ -47,7 +47,7 @@ namespace Akka.Cluster.Sharding.Tests
             RememberEntitiesStore rememberEntitiesStore = RememberEntitiesStore.DData,
             string additionalConfig = "",
             string loglevel = "INFO",
-            Config configurationOverride = null)
+            Config? configurationOverride = null)
         {
             Mode = mode;
             RememberEntities = rememberEntities;

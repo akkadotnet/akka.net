@@ -4,9 +4,51 @@ namespace Akka.Remote.Hosting
 {
     public static class AkkaRemoteHostingExtensions
     {
+        public static Akka.Hosting.AkkaConfigurationBuilder WithProtobufSerializer(this Akka.Hosting.AkkaConfigurationBuilder builder, params Google.Protobuf.Reflection.MessageDescriptor[] messageDescriptors) { }
         public static Akka.Hosting.AkkaConfigurationBuilder WithRemoting(this Akka.Hosting.AkkaConfigurationBuilder builder, Akka.Remote.Hosting.RemoteOptions options) { }
         public static Akka.Hosting.AkkaConfigurationBuilder WithRemoting(this Akka.Hosting.AkkaConfigurationBuilder builder, System.Action<Akka.Remote.Hosting.RemoteOptions> configure) { }
         public static Akka.Hosting.AkkaConfigurationBuilder WithRemoting(this Akka.Hosting.AkkaConfigurationBuilder builder, string? hostname = null, int? port = default, string? publicHostname = null, int? publicPort = default) { }
+    }
+    public sealed class ArteryCertificateOptions
+    {
+        public ArteryCertificateOptions() { }
+        public string? CommonName { get; set; }
+        public string? Folder { get; set; }
+        public string? Password { get; set; }
+        public System.Security.Cryptography.X509Certificates.StoreLocation? StoreLocation { get; set; }
+        public string? StoreName { get; set; }
+    }
+    public static class ArteryRemoteHostingExtensions
+    {
+        public static Akka.Hosting.AkkaConfigurationBuilder WithArteryRemoting(this Akka.Hosting.AkkaConfigurationBuilder builder, Akka.Remote.Hosting.ArteryRemoteOptions options) { }
+        public static Akka.Hosting.AkkaConfigurationBuilder WithArteryRemoting(this Akka.Hosting.AkkaConfigurationBuilder builder, System.Action<Akka.Remote.Hosting.ArteryRemoteOptions> configure) { }
+    }
+    public sealed class ArteryRemoteOptions
+    {
+        public ArteryRemoteOptions() { }
+        public string? BindHostName { get; set; }
+        public int? BindPort { get; set; }
+        public System.TimeSpan? HandshakeTimeout { get; set; }
+        public string? HostName { get; set; }
+        public System.Collections.Generic.IReadOnlyList<string>? LargeMessageDestinations { get; set; }
+        public long? MaximumFrameSize { get; set; }
+        public long? MaximumLargeFrameSize { get; set; }
+        public int? OutboundMessageQueueSize { get; set; }
+        public int? Port { get; set; }
+        public Akka.Remote.Artery.ArteryTlsSettings? Tls { get; set; }
+        public Akka.Remote.Hosting.ArteryTlsOptions? TlsOptions { get; set; }
+    }
+    public enum ArteryTlsMode
+    {
+        Mutual = 0,
+        ServerOnly = 1,
+    }
+    public sealed class ArteryTlsOptions
+    {
+        public ArteryTlsOptions() { }
+        public Akka.Remote.Hosting.ArteryCertificateOptions Certificate { get; set; }
+        public Akka.Remote.Hosting.ArteryTlsMode? Mode { get; set; }
+        public System.Collections.Generic.IReadOnlyList<string>? PinnedThumbprints { get; set; }
     }
     public class DeadlineFailureDetectorOptions
     {
@@ -45,6 +87,7 @@ namespace Akka.Remote.Hosting
     public sealed class SslCertificateOptions
     {
         public SslCertificateOptions() { }
+        public string? CommonName { get; set; }
         public string? Password { get; set; }
         public string? Path { get; set; }
         public string? StoreLocation { get; set; }
@@ -56,6 +99,7 @@ namespace Akka.Remote.Hosting
     {
         public SslOptions() { }
         public Akka.Remote.Hosting.SslCertificateOptions CertificateOptions { get; set; }
+        public Akka.IO.TlsCertificateSource? CertificateSource { get; set; }
         public Akka.Remote.Transport.DotNetty.CertificateValidationCallback? CustomValidator { get; set; }
         public bool? RequireMutualAuthentication { get; set; }
         public bool? SuppressValidation { get; set; }
