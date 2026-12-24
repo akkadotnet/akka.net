@@ -31,6 +31,7 @@ namespace Akka.Cluster.Sharding.Internal
 
         private readonly ILoggingAdapter _log = Context.GetLogger();
         private readonly string _typeName;
+        private readonly ClusterShardingSettings _settings;
         private readonly ICanTell _replicator;
 
         private readonly Cluster _node;
@@ -40,6 +41,7 @@ namespace Akka.Cluster.Sharding.Internal
         private readonly GSetKey<string> _allShardsKey;
         private IImmutableSet<ShardId> _allShards = null;
         private IActorRef _coordinatorWaitingForShards = null;
+        private bool _loadingAllShards = true;
 
         public DDataRememberEntitiesCoordinatorStore(
             string typeName,
@@ -48,6 +50,7 @@ namespace Akka.Cluster.Sharding.Internal
             int majorityMinCap)
         {
             _typeName = typeName;
+            _settings = settings;
             _replicator = replicator;
 
             _node = Cluster.Get(Context.System);
@@ -58,8 +61,17 @@ namespace Akka.Cluster.Sharding.Internal
 
             _allShardsKey = new GSetKey<string>($"shard-{typeName}-all");
 
+            // subscribe before the first request, so that a replicator replaced from here on is never missed
+            Context.System.EventStream.Subscribe(Self, typeof(ClusterShardingGuardian.ReplicatorRecreated));
+
             // eager load of remembered shard ids
             GetAllShards();
+        }
+
+        protected override void PostStop()
+        {
+            Context.System.EventStream.Unsubscribe(Self);
+            base.PostStop();
         }
 
         private void GetAllShards()
@@ -100,6 +112,12 @@ namespace Akka.Cluster.Sharding.Internal
                     GetAllShards();
                     return true;
 
+                case ClusterShardingGuardian.ReplicatorRecreated m:
+                    // the old replicator can't answer any more; the coordinator itself retries AddShard
+                    if (_loadingAllShards && m.IsFor(_settings))
+                        GetAllShards();
+                    return true;
+
                 case RememberEntitiesCoordinatorStore.AddShard m:
                     _replicator.Tell(Dsl.Update(_allShardsKey, GSet<string>.Empty, _writeMajority, (Sender, m.ShardId), reg => reg.Add(m.ShardId)), Self);
                     return true;
@@ -130,6 +148,7 @@ namespace Akka.Cluster.Sharding.Internal
         }
         private void OnGotAllShards(IImmutableSet<ShardId> shardIds)
         {
+            _loadingAllShards = false;
             if (_coordinatorWaitingForShards != null)
             {
                 _coordinatorWaitingForShards.Tell(new RememberEntitiesCoordinatorStore.RememberedShards(shardIds));

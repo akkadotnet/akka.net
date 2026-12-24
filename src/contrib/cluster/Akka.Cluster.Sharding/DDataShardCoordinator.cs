@@ -141,6 +141,9 @@ namespace Akka.Cluster.Sharding
             _rememberEntities = _rememberEntitiesStore != null;
             node.Subscribe(Self, ClusterEvent.SubscriptionInitialStateMode.InitialStateAsEvents, typeof(ClusterEvent.ClusterShuttingDown));
 
+            // subscribe before the first request, so that a replicator replaced from here on is never missed
+            Context.System.EventStream.Subscribe(Self, typeof(ClusterShardingGuardian.ReplicatorRecreated));
+
             // get state from ddata replicator, repeat until GetSuccess
             GetCoordinatorState();
             if (settings.RememberEntities)
@@ -200,6 +203,15 @@ namespace Akka.Cluster.Sharding
                         Log.Debug("{0}: Initial coordinator is empty.", TypeName);
                         // this.state is empty initially
                         OnInitialState(State, rememberedShards);
+                        return true;
+
+                    case ClusterShardingGuardian.ReplicatorRecreated m:
+                        if (m.IsFor(Settings))
+                        {
+                            // the old replicator can't answer any more
+                            Log.Debug("{0}: DData replicator was recreated, requesting the initial coordinator state again", TypeName);
+                            GetCoordinatorState();
+                        }
                         return true;
 
                     case RememberEntitiesCoordinatorStore.RememberedShards m:
@@ -303,6 +315,10 @@ namespace Akka.Cluster.Sharding
                     OnRememberEntitiesStoreStopped();
                     return true;
 
+                case ClusterShardingGuardian.ReplicatorRecreated _:
+                    // no replicator request in flight in this state
+                    return true;
+
                 case var _:
                     Stash.Stash();
                     return true;
@@ -372,6 +388,15 @@ namespace Akka.Cluster.Sharding
                         else
                         {
                             // repeat until UpdateSuccess
+                            SendCoordinatorStateUpdate(evt);
+                        }
+                        return true;
+
+                    case ClusterShardingGuardian.ReplicatorRecreated m:
+                        if (waitingForStateWrite && m.IsFor(Settings))
+                        {
+                            // the old replicator can't answer any more
+                            Log.Debug("{0}: DData replicator was recreated, sending the state update again, event={1}", TypeName, evt);
                             SendCoordinatorStateUpdate(evt);
                         }
                         return true;
@@ -549,6 +574,10 @@ namespace Akka.Cluster.Sharding
                     // repeat until successful
                     GetAllRememberedShards();
                     return true;
+
+                case ClusterShardingGuardian.ReplicatorRecreated _:
+                    // no replicator request in flight in this state
+                    return true;
             }
             return false;
         }
@@ -664,6 +693,7 @@ namespace Akka.Cluster.Sharding
         protected override void PostStop()
         {
             base.PostStop();
+            Context.System.EventStream.Unsubscribe(Self);
             _baseImpl.PostStop();
         }
     }
