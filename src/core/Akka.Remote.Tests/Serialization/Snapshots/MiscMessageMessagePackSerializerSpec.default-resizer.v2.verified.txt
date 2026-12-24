@@ -1,8 +1,0 @@
-﻿case: default-resizer
-message-type: DefaultResizer
-manifest: DR
-serializer-id: 56
-byte-count: 32
-
-0000  97 02 0a 03 cb 3f d9 99  99 99 99 99 9a cb 3f c9  |.....?........?.|
-0010  99 99 99 99 99 9a cb 3f  b9 99 99 99 99 99 9a 11  |.......?........|

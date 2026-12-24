@@ -1,8 +1,0 @@
-﻿case: from-config-default-instance
-message-type: FromConfig
-manifest: FC
-serializer-id: 56
-byte-count: 32
-
-0000  92 c0 bd 61 6b 6b 61 2e  61 63 74 6f 72 2e 64 65  |...akka.actor.de|
-0010  66 61 75 6c 74 2d 64 69  73 70 61 74 63 68 65 72  |fault-dispatcher|

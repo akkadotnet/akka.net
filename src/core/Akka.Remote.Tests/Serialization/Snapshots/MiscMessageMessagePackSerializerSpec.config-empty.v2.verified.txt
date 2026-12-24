@@ -1,7 +1,0 @@
-﻿case: config-empty
-message-type: Config
-manifest: CF
-serializer-id: 56
-byte-count: 1
-
-0000  a0                                                |.|

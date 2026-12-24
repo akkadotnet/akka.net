@@ -18,7 +18,6 @@ using Akka.Remote.Serialization;
 using Akka.Routing;
 using Akka.Serialization;
 using Akka.TestKit;
-using VerifyXunit;
 using Xunit;
 using AkkaSerialization = Akka.Serialization.Serialization;
 
@@ -41,6 +40,20 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
     protected override Serializer CreateLegacy(ExtendedActorSystem system) => new MiscMessageSerializer(system);
     protected override SerializerV2 CreateV2(ExtendedActorSystem system) => new MiscMessageMessagePackSerializer(system);
     protected override IReadOnlyList<V2PortCase> Cases => _cases;
+    protected override bool UseCompactGoldenSnapshots => true;
+
+    protected override IReadOnlyList<V2PortCase> GetGoldenCases(bool legacy)
+    {
+        V2PortCase[] cases =
+        [
+            .. _cases,
+            new(LocalScope.Instance, "LS", "local-scope"),
+            .. RichFailures(),
+            new(CreateEmptyDispatcherConfig(), "FC", "from-config-empty-dispatcher")
+        ];
+
+        return legacy ? cases : [.. cases, new(CreateVirtualNodeCountPool(), "ROCHP", "virtual-node-count")];
+    }
 
     internal static V2PortCase[] BuildCases(ExtendedActorSystem system)
     {
@@ -193,16 +206,13 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
     [Theory(DisplayName = "Should_RetainLocalScopeCodecWithoutAddingADefaultBinding_When_EitherIdReadsIt")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Should_RetainLocalScopeCodecWithoutAddingADefaultBinding_When_EitherIdReadsIt(bool native)
+    public void Should_RetainLocalScopeCodecWithoutAddingADefaultBinding_When_EitherIdReadsIt(bool native)
     {
         var node = (ExtendedActorSystem)Sys;
         var serializer = native ? (Serializer)CreateV2(node) : CreateLegacy(node);
         var bytes = serializer.ToBinary(LocalScope.Instance);
         Assert.Same(LocalScope.Instance, serializer.FromBinary(bytes, "LS"));
         Assert.DoesNotContain(new RemoteSerializers().Create(node), row => row.UseFor.Contains(typeof(LocalScope)));
-        var dump = HexDumpFormatter.Format("local-scope", nameof(LocalScope), "LS", serializer.Identifier, bytes);
-        await Verifier.Verify(dump).UseDirectory("Snapshots")
-            .UseFileName($"MiscMessageMessagePackSerializerSpec.local-scope.{(native ? "v2" : "legacy")}");
     }
 
     [Fact(DisplayName = "Should_ReadLocalScopeByBothIds_When_DynamicLoadingIsDisabled")]
@@ -250,15 +260,12 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
     [InlineData(false, "failure-rich-actor")]
     [InlineData(true, "failure-original-state")]
     [InlineData(true, "failure-rich-actor")]
-    public async Task Should_PreservePortableExceptionState_When_EitherFormatWritesStatusFailure(bool native, string name)
+    public void Should_PreservePortableExceptionState_When_EitherFormatWritesStatusFailure(bool native, string name)
     {
         var sample = Assert.Single(RichFailures(), c => c.Name == name);
         var serializer = native ? (Serializer)CreateV2((ExtendedActorSystem)Sys) : CreateLegacy((ExtendedActorSystem)Sys);
         var bytes = serializer.ToBinary(sample.Message);
         AssertFailure((Status.Failure)sample.Message, Assert.IsType<Status.Failure>(serializer.FromBinary(bytes, "STF")));
-        var dump = HexDumpFormatter.Format(sample.Name, "Failure", "STF", serializer.Identifier, bytes);
-        await Verifier.Verify(dump).UseDirectory("Snapshots")
-            .UseFileName($"MiscMessageMessagePackSerializerSpec.{sample.Name}.{(native ? "v2" : "legacy")}");
     }
 
     private static void AssertFailure(Status.Failure expected, Status.Failure actual)
@@ -420,19 +427,19 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
         }
     }
 
+    private static ConsistentHashingPool CreateVirtualNodeCountPool()
+        => new(3, null!, Pool.DefaultSupervisorStrategy, Dispatchers.DefaultDispatcherId, virtualNodesFactor: 17);
+
     [Fact(DisplayName = "Should_CarryTheVirtualNodeCount_When_ConsistentHashingPoolUsesV2")]
-    public async Task Should_CarryTheVirtualNodeCount_When_ConsistentHashingPoolUsesV2()
+    public void Should_CarryTheVirtualNodeCount_When_ConsistentHashingPoolUsesV2()
     {
-        var sample = new ConsistentHashingPool(3, null!, Pool.DefaultSupervisorStrategy,
-            Dispatchers.DefaultDispatcherId, virtualNodesFactor: 17);
+        var sample = CreateVirtualNodeCountPool();
         var serializer = CreateV2((ExtendedActorSystem)Sys);
         var bytes = serializer.ToBinary(sample);
         AssertPool(sample, Assert.IsType<ConsistentHashingPool>(serializer.FromBinary(bytes, "ROCHP")));
 
         var legacy = CreateLegacy((ExtendedActorSystem)Sys);
         Assert.Equal(0, Assert.IsType<ConsistentHashingPool>(legacy.FromBinary(legacy.ToBinary(sample), "ROCHP")).VirtualNodesFactor);
-        await Verifier.Verify(HexDumpFormatter.Format("virtual-node-count", nameof(ConsistentHashingPool), "ROCHP", 56, bytes))
-            .UseDirectory("Snapshots").UseFileName("MiscMessageMessagePackSerializerSpec.virtual-node-count.v2");
     }
 
     [Theory(DisplayName = "Should_RejectUnknownManifest_When_ReadingTheGeneratedFormat")]
@@ -492,12 +499,14 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
         }
     }
 
+    private static FromConfig CreateEmptyDispatcherConfig() => new(null!, Pool.DefaultSupervisorStrategy, "");
+
     [Theory(DisplayName = "Should_ReturnTheLegacySingleton_When_FreshFromConfigHasAnEmptyDispatcher")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Should_ReturnTheLegacySingleton_When_FreshFromConfigHasAnEmptyDispatcher(bool native)
+    public void Should_ReturnTheLegacySingleton_When_FreshFromConfigHasAnEmptyDispatcher(bool native)
     {
-        var input = new FromConfig(null!, Pool.DefaultSupervisorStrategy, "");
+        var input = CreateEmptyDispatcherConfig();
         Assert.NotSame(FromConfig.Instance, input);
         Assert.Empty(CreateLegacy((ExtendedActorSystem)Sys).ToBinary(input));
         var serializer = native ? (Serializer)CreateV2((ExtendedActorSystem)Sys) : CreateLegacy((ExtendedActorSystem)Sys);
@@ -505,9 +514,6 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
         var actual = Sys.Serialization.Deserialize(bytes, serializer.Identifier, "FC");
         Assert.Same(FromConfig.Instance, actual);
         AssertPool(FromConfig.Instance, Assert.IsType<FromConfig>(actual));
-        var dump = HexDumpFormatter.Format("from-config-empty-dispatcher", nameof(FromConfig), "FC", serializer.Identifier, bytes);
-        await Verifier.Verify(dump).UseDirectory("Snapshots")
-            .UseFileName($"MiscMessageMessagePackSerializerSpec.from-config-empty-dispatcher.{(native ? "v2" : "legacy")}");
     }
 
     [Fact(DisplayName = "Should_ExchangeAllBoundManifests_When_OneNodePinsTheWholeLegacyProtocol")]

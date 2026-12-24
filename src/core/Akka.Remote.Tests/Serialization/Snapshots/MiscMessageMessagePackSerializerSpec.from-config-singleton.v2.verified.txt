@@ -1,7 +1,0 @@
-﻿case: from-config-singleton
-message-type: FromConfig
-manifest: FC
-serializer-id: 56
-byte-count: 1
-
-0000  c0                                                |.|

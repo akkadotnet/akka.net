@@ -1,9 +1,0 @@
-﻿case: remote-scope
-message-type: RemoteScope
-manifest: RS
-serializer-id: 56
-byte-count: 36
-
-0000  94 a8 61 6b 6b 61 2e 74  63 70 ac 6f 74 68 65 72  |..akka.tcp.other|
-0010  2d 73 79 73 74 65 6d a9  31 32 37 2e 30 2e 30 2e  |-system.127.0.0.|
-0020  31 cd 09 f8                                       |1...|

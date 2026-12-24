@@ -1,7 +1,0 @@
-﻿case: poison-pill
-message-type: PoisonPill
-manifest: PP
-serializer-id: 56
-byte-count: 1
-
-0000  80                                                |.|
