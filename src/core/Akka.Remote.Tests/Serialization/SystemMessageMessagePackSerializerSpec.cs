@@ -253,27 +253,6 @@ public sealed class SystemMessageMessagePackSerializerSpec : V2PortSpec
         Assert.Equal(0, output.WrittenCount);
     }
 
-    [Fact(DisplayName = "Should_LeaveCallerOutputIntact_When_AnExceptionGetterFails")]
-    public void Should_LeaveCallerOutputIntact_When_AnExceptionGetterFails()
-    {
-        var serializer = CreateV2((ExtendedActorSystem)Sys);
-        var unknown = new ThrowingStackTraceException(new string('x', 8192));
-        SystemMessage[] messages =
-        [
-            new Create(new ActorInitializationException(TestActor, "initialization", unknown)),
-            new Recreate(unknown), new Resume(unknown), new Failed(TestActor, unknown, long.MinValue)
-        ];
-
-        foreach (var message in messages)
-        {
-            var output = new ArrayBufferWriter<byte>(1);
-            output.GetSpan(1)[0] = 42;
-            output.Advance(1);
-            Assert.Throws<InvalidOperationException>(() => serializer.Serialize(message, output));
-            Assert.Equal(new byte[] { 42 }, output.WrittenSpan.ToArray());
-        }
-    }
-
     [Fact(DisplayName = "Should_MatchLegacyActorReferenceSentinels_When_ReadingEachMessageFamily")]
     public void Should_MatchLegacyActorReferenceSentinels_When_ReadingEachMessageFamily()
     {
@@ -317,9 +296,4 @@ public sealed class SystemMessageMessagePackSerializerSpec : V2PortSpec
     }
 
     private sealed class DerivedWatch(IInternalActorRef watchee, IInternalActorRef watcher) : Watch(watchee, watcher);
-
-    private sealed class ThrowingStackTraceException(string message) : Exception(message)
-    {
-        public override string StackTrace => throw new InvalidOperationException("cannot read stack trace");
-    }
 }

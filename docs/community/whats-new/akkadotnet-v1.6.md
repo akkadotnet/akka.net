@@ -64,13 +64,15 @@ Property initializers don't count, the parameter type must match the field type,
 
 ### Built-in Serializers
 
-The Cluster protocol messages and cluster router pools now have a generated V2 serializer with id 45. It supersedes the legacy Cluster serializer, id 5. A built-in serializer that replaces a legacy one sits behind one switch, off by default. Today that is only the Cluster serializer.
+The Cluster protocol messages and cluster router pools now have a generated V2 serializer with id 45. It supersedes the legacy Cluster serializer, id 5. Built-in serializers that supersede legacy serializers share a switch that is off by default.
 
 ```hocon
 akka.actor.serialization-v2 = off
 ```
 
-Set it to `on` and the V2 serializer takes over the bindings of the legacy serializer it replaces. The legacy serializer stays registered, so a node reads both formats whatever the setting is. Turn the switch on only once every node in the cluster runs a version that includes the Cluster V2 serializer (id 45). To roll back, turn it off. A type you bind yourself in `serialization-bindings` keeps your binding. Akka.Hosting's `WithSerializationV2()` turns the switch on. With it on, `akka.cluster.use-legacy-heartbeat-message` is ignored and a warning is logged. See the [serializer id table](xref:serializer-codes).
+Set it to `on` and each V2 serializer takes over the bindings of the legacy serializer it replaces. The legacy serializer stays registered, so a node reads both formats whatever the setting is. Turn the switch on only once every peer runs a version that can read the V2 formats you use. To roll back, turn it off. A type you bind yourself in `serialization-bindings` keeps your binding. Akka.Hosting's `WithSerializationV2()` turns the switch on. With it on, `akka.cluster.use-legacy-heartbeat-message` is ignored and a warning is logged. See the [serializer id table](xref:serializer-codes).
+
+Akka.Remote actor selections use legacy Protobuf id 6 by default. With the switch on, they use MessagePack id 46 and preserve the wildcard fan-out flag. Both formats are readable on upgraded peers. To pin the selection wrapper to id 6, bind `"Akka.Actor.ActorSelectionMessage, Akka"` to `akka-containers`. The application payload keeps its own serializer binding.
 
 The Akka.Persistence serializers keep writing the same bytes. They now wrap the event or snapshot payload instead of copying it into the envelope.
 

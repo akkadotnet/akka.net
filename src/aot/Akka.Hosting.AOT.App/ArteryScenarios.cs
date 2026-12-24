@@ -72,6 +72,12 @@ internal static class ArteryScenarios
                     "The default metrics collector did not sample the local cluster node.");
             }
 
+            Require(legacySystem.Serialization.FindSerializerForType(typeof(ActorSelectionMessage)).Identifier == 6
+                    && v2System.Serialization.FindSerializerForType(typeof(ActorSelectionMessage)).Identifier == 46,
+                "The two nodes must use different wire formats for actor selections.");
+            await VerifyEchoAsync(v2System.ActorSelection($"{legacy.SelfAddress}/user/pr*"), "legacy", cancellationToken);
+            await VerifyEchoAsync(legacySystem.ActorSelection($"{v2.SelfAddress}/user/pr*"), "v2", cancellationToken);
+
             var remoteLegacy = await ResolveProbeAsync(v2System, legacy.SelfAddress, cancellationToken);
             var remoteV2 = await ResolveProbeAsync(legacySystem, v2.SelfAddress, cancellationToken);
             await VerifyEchoAsync(remoteLegacy, "legacy", cancellationToken);
@@ -97,7 +103,7 @@ internal static class ArteryScenarios
 
         v2Logs.ThrowIfAnyProblems("Artery V2 shutdown");
         legacyLogs.ThrowIfAnyProblems("Artery legacy shutdown");
-        Console.WriteLine("[artery-aot] OK members=2 round-trips=2 deathwatch=2");
+        Console.WriteLine("[artery-aot] OK members=2 round-trips=2 selection-round-trips=2 deathwatch=2");
     }
 
     private static async Task StopAsync(IHost host, ActorSystem? system)
@@ -132,6 +138,7 @@ internal static class ArteryScenarios
                     enabled = on
                     canonical.hostname = "127.0.0.1"
                     canonical.port = 0
+                    advanced.inbound-lanes = 4
                 }
                 """, HoconAddMode.Prepend);
             akka.WithCustomSerializer(ArteryProbeSerializer.CreateSerializerDetails);
@@ -162,7 +169,7 @@ internal static class ArteryScenarios
         return remote;
     }
 
-    private static async Task VerifyEchoAsync(IActorRef remote, string peer, CancellationToken cancellationToken)
+    private static async Task VerifyEchoAsync(ICanTell remote, string peer, CancellationToken cancellationToken)
     {
         var nonce = Guid.NewGuid().ToString("N");
         var response = await remote.Ask<ProbeReply>(new ProbeRequest(nonce), Timeout, cancellationToken);

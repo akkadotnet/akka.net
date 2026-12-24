@@ -15,6 +15,7 @@ using Akka.Event;
 using Akka.Pattern;
 using Akka.Remote;
 using Akka.Routing;
+using Akka.Serialization.V2;
 using Akka.Util;
 using Akka.Util.Internal;
 
@@ -171,6 +172,7 @@ public sealed class ClusterReceptionist : ActorBase
     /// Requests the current contact point list from the receptionist.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "B", AllowEmpty = true)]
     internal sealed class GetContacts : IClusterClientMessage, IDeadLetterSuppression
     {
         /// <summary>
@@ -184,11 +186,13 @@ public sealed class ClusterReceptionist : ActorBase
     /// Reply containing receptionist contact points as actor paths.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "A")]
     internal sealed class Contacts : IClusterClientMessage
     {
         /// <summary>
         /// Contact point actor paths advertised by the receptionist.
         /// </summary>
+        [AkkaField(1)]
         public ImmutableList<string> ContactPoints { get; }
 
         /// <summary>
@@ -231,6 +235,7 @@ public sealed class ClusterReceptionist : ActorBase
     /// Requests a heartbeat response to keep a client interaction active.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "C", AllowEmpty = true)]
     internal sealed class Heartbeat : IClusterClientMessage, IDeadLetterSuppression
     {
         /// <summary>
@@ -244,6 +249,7 @@ public sealed class ClusterReceptionist : ActorBase
     /// Response sent by the receptionist to acknowledge a client heartbeat.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "D", AllowEmpty = true)]
     internal sealed class HeartbeatRsp : IClusterClientMessage, IDeadLetterSuppression
     {
         /// <summary>
@@ -284,6 +290,7 @@ public sealed class ClusterReceptionist : ActorBase
     /// Used to signal that a <see cref="ClusterClientReceptionist"/> we've connected to
     /// has terminated.
     /// </summary>
+    [AkkaSerializable(Manifest = "E", AllowEmpty = true)]
     internal sealed class ReceptionistShutdown : IClusterClientMessage
     {
         public static readonly ReceptionistShutdown Instance = new();

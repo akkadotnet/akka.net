@@ -12,11 +12,12 @@ graph that reads its own materialized value, each with an `int` and a `string` e
 builds a boundary type reflectively again, the run fails with `MissingMethodException` (#8731). A
 `WatchdogLoggerProvider` fails the run on any Warning/Error logged anywhere in the host.
 
-The same binary checks both reader IDs and exact wire bytes for Cluster, Metrics gossip, PubSub,
-Singleton, Reliable Delivery, and the stream-ref protocol. The system-message scenario reads
-frozen Protobuf and MessagePack records and verifies the selected writer. Local actor systems
-exercise defaults, the V2 opt-in, and explicit legacy bindings for PubSub, Reliable Delivery, and
-system messages. The typed stream-ref scenario runs both materialized ends, and the
+The same binary checks both reader IDs and exact wire bytes for Cluster, Metrics gossip, PubSub, Cluster Client,
+Singleton, Reliable Delivery, and the stream-ref protocol. The system-message scenario reads frozen Protobuf and
+MessagePack records and verifies the selected writer. Local actor systems exercise defaults, the V2 opt-in, and
+explicit legacy bindings for PubSub, Cluster Client, Reliable Delivery and system messages. The client fixtures cover
+heartbeat, contact discovery and a Send command with a nested payload. They use
+`akka.cluster.client.use-legacy-serialization = off` to select the built-in serializers. The typed stream-ref scenario runs both materialized ends, and the
 bare-ref fixtures reach the legacy dynamic-type-loading guard.
 The remote deployment fixtures
 verify that both serializer IDs resolve and reject actor type loading with the switch off.
@@ -24,8 +25,9 @@ verify that both serializer IDs resolve and reject actor type loading with the s
 The Artery TCP scenario starts two hosted cluster nodes on loopback with different write bindings.
 It loads the default Cluster.Metrics supervision strategy and samples the local node with the
 default collector while dynamic type loading is disabled.
-Both nodes observe the pair as `Up`, exchange generated requests and replies over TCP, and verify
-remote DeathWatch in both directions by stopping a live remote actor on each node. Both members
+Both nodes observe the pair as `Up` and exchange generated requests and replies over TCP. They
+exercise wildcard actor selections with opposite serializer bindings across four inbound lanes and
+verify remote DeathWatch in both directions by stopping a live remote actor on each node. Both members
 leave before their hosts shut down the TCP transports. Artery's experimental transport warning remains visible in the log.
 
 `Resources/Canary.cs.resx` supplies the `cs` satellite assembly for the MAUI detection regression

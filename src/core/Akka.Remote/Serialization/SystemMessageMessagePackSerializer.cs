@@ -43,20 +43,7 @@ internal sealed class SystemMessageMessagePackSerializer(ExtendedActorSystem sys
 
     public override byte[] ToBinary(object obj) => _codec.ToBinary(ToWire(obj));
 
-    public override int Serialize(object obj, IBufferWriter<byte> writer)
-    {
-        var wire = ToWire(obj);
-        if (wire is not (CreateWire { Cause: not null } or RecreateWire { Cause: not null }
-            or ResumeWire { Cause: not null } or FailedWire { Cause: not null }))
-            return _codec.Serialize(wire, writer);
-
-        // Exception getters are user code and a late failure must leave the caller's buffer intact.
-        using var staged = new PooledPayloadWriter();
-        _codec.Serialize(wire, staged);
-        staged.WrittenSpan.CopyTo(writer.GetSpan(staged.WrittenCount));
-        writer.Advance(staged.WrittenCount);
-        return staged.WrittenCount;
-    }
+    public override int Serialize(object obj, IBufferWriter<byte> writer) => _codec.Serialize(ToWire(obj), writer);
 
     public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
         => FromWire(_codec.Deserialize(bytes, manifest));
