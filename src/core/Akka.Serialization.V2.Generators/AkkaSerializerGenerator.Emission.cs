@@ -707,7 +707,7 @@ public sealed partial class AkkaSerializerGenerator
         Dictionary<TypeKey, FormatterInfo>? serializerFormatters,
         out bool matchesOption)
     {
-        if (field.OptionFormatterTarget.MetadataName != null
+        if (field.IsOption && field.OptionFormatterTarget.MetadataName != null
             && FindFormatterByTarget(field.OptionFormatterTarget, messageFormatters, serializerFormatters) is { } optionFormatter)
         {
             matchesOption = true;
@@ -3850,7 +3850,7 @@ public sealed partial class AkkaSerializerGenerator
 
     private static bool IsRequired(FieldInfo field)
     {
-        return !field.IsNullable;
+        return !field.IsNullable && !field.IsFormattedOption;
     }
 
     /// <summary>

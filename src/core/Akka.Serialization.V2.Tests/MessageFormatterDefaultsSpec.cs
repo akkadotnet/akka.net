@@ -401,6 +401,13 @@ public sealed class MessageFormatterDefaultsSpec
             decodedAbsent.Direct.Should().Be(absent.Direct);
             decodedAbsent.Items.Should().Equal(absent.Items);
             decodedAbsent.InnerOnly.Should().Be(absent.InnerOnly);
+
+            // A sender that predates field 1 leaves it out: {1: {2: [], 3: nil}}.
+            var omitted = serializer.FromBinary(Convert.FromHexString("810182029003C0"), serializer.Manifest(absentEnvelope));
+            var decodedOmitted = useSerializerOverride
+                ? ((OptionFormatterOverrideEnvelope)omitted).Message
+                : ((OptionFormatterDefaultEnvelope)omitted).Message;
+            decodedOmitted.Direct.Should().Be(Option<FormatterValue<int>>.None);
         }
         finally
         {
