@@ -7,7 +7,9 @@
 
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Diagnostics;
 using Akka.Actor;
 using Akka.Cluster.Sharding.Internal;
 using Akka.Cluster.Tools.Singleton;
@@ -20,12 +22,24 @@ namespace Akka.Cluster.Sharding
     /// <summary>
     /// INTERNAL API: <see cref="ShardRegion"/> and <see cref="PersistentShardCoordinator"/> actors are created as children of this actor.
     /// </summary>
-    internal sealed class ClusterShardingGuardian : ReceiveActor
+    internal sealed class ClusterShardingGuardian : ReceiveActor, IWithTimers
     {
         #region messages
 
         private sealed record ReplicatorTerminated(string Role, IActorRef Replicator)
             : INoSerializationVerificationNeeded;
+
+        private sealed record RecreateReplicator(string Role) : INoSerializationVerificationNeeded;
+
+        /// <summary>
+        /// Published to the local event stream after a sharding DData replicator that stopped has been replaced.
+        /// Requests sent to the old replicator, or to its path while there was no replicator, are never answered,
+        /// so actors that wait for a reply without a timeout of their own have to send their request again.
+        /// </summary>
+        internal sealed record ReplicatorRecreated(string Role) : INoSerializationVerificationNeeded
+        {
+            public bool IsFor(ClusterShardingSettings settings) => Role == RoleKey(settings);
+        }
 
         /// <summary>
         /// TBD
@@ -155,12 +169,62 @@ namespace Akka.Cluster.Sharding
         private readonly ILoggingAdapter _log = Context.GetLogger();
 
         private readonly int _majorityMinCap = Context.System.Settings.Config.GetInt("akka.cluster.sharding.distributed-data.majority-min-cap", 0);
-        private ImmutableDictionary<string, IActorRef> _replicatorsByRole = ImmutableDictionary<string, IActorRef>.Empty;
-        private ImmutableDictionary<string, ReplicatorSettings> _replicatorSettingsByRole = ImmutableDictionary<string, ReplicatorSettings>.Empty;
+        private readonly Dictionary<string, RoleReplicator> _replicatorsByRole = new();
 
         private readonly ConcurrentDictionary<string, IActorRef> _regions;
         private readonly ConcurrentDictionary<string, IActorRef> _proxies;
         private readonly ConcurrentDictionary<IActorRef, string> _typeLookup = new();
+
+        public ITimerScheduler Timers { get; set; }
+
+        /// <summary>
+        /// The DData replicator of one role, and what is needed to replace it when it stops. The first shard type
+        /// started for the role supplies the settings, including the back-off.
+        /// </summary>
+        private sealed class RoleReplicator
+        {
+            private readonly TimeSpan _minBackoff;
+            private readonly TimeSpan _maxBackoff;
+            private readonly Stopwatch _uptime = new();
+            private int _failures;
+
+            public RoleReplicator(ReplicatorSettings settings, TimeSpan minBackoff)
+            {
+                Settings = settings;
+                _minBackoff = minBackoff;
+                _maxBackoff = new TimeSpan(minBackoff.Ticks * 5);
+            }
+
+            public ReplicatorSettings Settings { get; }
+
+            /// <summary>The running replicator, or null while there is none.</summary>
+            public IActorRef Current { get; private set; }
+
+            public void Started(IActorRef replicator)
+            {
+                Current = replicator;
+                _uptime.Restart();
+            }
+
+            /// <summary>
+            /// Records that the replicator stopped and returns how long to wait before replacing it. The first
+            /// replacement is immediate. If replacements keep stopping, for instance because the durable store
+            /// can't be opened, the delay grows to five times the minimum plus jitter. It starts over once a
+            /// replicator has run for longer than five times the minimum.
+            /// </summary>
+            public TimeSpan Stopped()
+            {
+                Current = null;
+                if (_uptime.Elapsed > _maxBackoff)
+                    _failures = 0;
+
+                var delay = _failures == 0
+                    ? TimeSpan.Zero
+                    : BackoffSupervisor.CalculateDelay(_failures - 1, _minBackoff, _maxBackoff, 0.2);
+                _failures++;
+                return delay;
+            }
+        }
 
         /// <summary>
         /// TBD
@@ -285,6 +349,7 @@ namespace Akka.Cluster.Sharding
             });
 
             Receive<ReplicatorTerminated>(HandleReplicatorTermination);
+            Receive<RecreateReplicator>(recreate => HandleRecreateReplicator(recreate.Role));
 
             Receive<Terminated>(msg =>
             {
@@ -322,13 +387,13 @@ namespace Akka.Cluster.Sharding
             if (settings.StateStoreMode is StateStoreMode.DData or StateStoreMode.Custom)
             {
                 // one replicator per role
-                var role = settings.Role ?? string.Empty;
+                var role = RoleKey(settings);
                 var name = ReplicatorName(role);
-                if (!_replicatorSettingsByRole.ContainsKey(role))
+                if (!_replicatorsByRole.ContainsKey(role))
                 {
-                    var replicatorSettings = GetReplicatorSettings(settings);
-                    _replicatorSettingsByRole = _replicatorSettingsByRole.SetItem(role, replicatorSettings);
-                    CreateReplicator(role, replicatorSettings);
+                    var roleReplicator = new RoleReplicator(GetReplicatorSettings(settings), settings.TuningParameters.CoordinatorFailureBackoff);
+                    _replicatorsByRole.Add(role, roleReplicator);
+                    CreateReplicator(role, roleReplicator);
                 }
 
                 return Context.ActorSelection(Self.Path / name);
@@ -337,31 +402,56 @@ namespace Akka.Cluster.Sharding
                 return Context.System.DeadLetters;
         }
 
-        private IActorRef CreateReplicator(string role, ReplicatorSettings settings)
+        private void CreateReplicator(string role, RoleReplicator roleReplicator)
         {
-            var replicator = Context.ActorOf(DistributedData.Replicator.Props(settings), ReplicatorName(role));
+            var replicator = Context.ActorOf(DistributedData.Replicator.Props(roleReplicator.Settings), ReplicatorName(role));
             Context.WatchWith(replicator, new ReplicatorTerminated(role, replicator));
-            _replicatorsByRole = _replicatorsByRole.SetItem(role, replicator);
-            return replicator;
+            roleReplicator.Started(replicator);
         }
 
         private void HandleReplicatorTermination(ReplicatorTerminated terminated)
         {
-            if (!_replicatorsByRole.TryGetValue(terminated.Role, out var current)
-                || !current.Equals(terminated.Replicator))
+            if (!_replicatorsByRole.TryGetValue(terminated.Role, out var roleReplicator)
+                || !terminated.Replicator.Equals(roleReplicator.Current))
                 return;
 
-            _replicatorsByRole = _replicatorsByRole.Remove(terminated.Role);
-            if (_cluster.IsTerminated || CoordinatedShutdown.Get(Context.System).ShutdownReason is not null)
+            var delay = roleReplicator.Stopped();
+            if (IsShuttingDown)
                 return;
 
-            _log.Error(
-                "Cluster Sharding DData replicator [{0}] for role [{1}] terminated; recreating it at the same path",
-                terminated.Replicator.Path, DisplayRole(terminated.Role));
-            var replacement = CreateReplicator(terminated.Role, _replicatorSettingsByRole[terminated.Role]);
-            _log.Info("Recreated Cluster Sharding DData replicator [{0}] for role [{1}]",
-                replacement.Path, DisplayRole(terminated.Role));
+            if (delay == TimeSpan.Zero)
+            {
+                _log.Error(
+                    "Cluster Sharding DData replicator [{0}] for role [{1}] terminated; recreating it at the same path",
+                    terminated.Replicator.Path, DisplayRole(terminated.Role));
+                HandleRecreateReplicator(terminated.Role);
+            }
+            else
+            {
+                _log.Error(
+                    "Cluster Sharding DData replicator [{0}] for role [{1}] terminated again; recreating it at the same path in [{2}] ms",
+                    terminated.Replicator.Path, DisplayRole(terminated.Role), (long)delay.TotalMilliseconds);
+                var recreate = new RecreateReplicator(terminated.Role);
+                Timers.StartSingleTimer(recreate, recreate, delay);
+            }
         }
+
+        private void HandleRecreateReplicator(string role)
+        {
+            if (IsShuttingDown)
+                return;
+
+            var roleReplicator = _replicatorsByRole[role];
+            CreateReplicator(role, roleReplicator);
+            _log.Info("Recreated Cluster Sharding DData replicator [{0}] for role [{1}]",
+                roleReplicator.Current.Path, DisplayRole(role));
+            Context.System.EventStream.Publish(new ReplicatorRecreated(role));
+        }
+
+        private bool IsShuttingDown =>
+            _cluster.IsTerminated || CoordinatedShutdown.Get(Context.System).ShutdownReason is not null;
+
+        private static string RoleKey(ClusterShardingSettings settings) => settings.Role ?? string.Empty;
 
         private static string ReplicatorName(string role) =>
             string.IsNullOrEmpty(role) ? "replicator" : Uri.EscapeDataString(role) + "Replicator";
