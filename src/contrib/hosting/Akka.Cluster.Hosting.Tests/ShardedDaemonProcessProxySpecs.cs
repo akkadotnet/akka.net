@@ -1,4 +1,6 @@
-﻿using System;
+﻿#nullable enable
+
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -73,15 +75,15 @@ public class ShardedDaemonProcessProxySpecs: Akka.Hosting.TestKit.TestKit
             Assert.Equal(1, Cluster.Get(Sys).State.Members.Count(x => x.Status == MemberStatus.Up));
         }, TimeSpan.FromSeconds(30));
         
+        var askTimeout = Dilated(TimeSpan.FromSeconds(30));
+
         // <PushDaemon>
         var host = await Host.Services.GetRequiredService<ActorRegistry>().GetAsync<ShardedDaemonRouter>();
         
-        // ping some of the workers via the host
-        for(var i = 0; i < NumWorkers; i++)
-        {
-            var result = await host.Ask<int>(i);
-            Assert.Equal(i, result);
-        }
+        // Send one message per worker without waiting for each shard to start in turn.
+        var messages = Enumerable.Range(0, NumWorkers).ToArray();
+        var hostReplies = await Task.WhenAll(messages.Select(message => host.Ask<int>(message, askTimeout)));
+        Assert.Equal(messages, hostReplies);
         // </PushDaemon>
         
         // <PushDaemonProxy>
@@ -106,23 +108,20 @@ public class ShardedDaemonProcessProxySpecs: Akka.Hosting.TestKit.TestKit
 
             // Each worker is its own shard, so the first message to each one makes the proxy ask the
             // coordinator where that shard lives. Broadcast once so every shard home is resolved in one
-            // wave, and check that every worker answers through the proxy before asking them one by one.
+            // wave, and check that every worker answers through the proxy before testing ordinary messages.
             var probe = proxySystem.CreateTestProbe();
             proxyRouter.Tell(new Broadcast("ready"), probe.Ref);
             var workers = new HashSet<IActorRef>();
-            for (var i = 0; i < NumWorkers; i++)
+            await foreach (var reply in probe.ReceiveNAsync(NumWorkers, TimeSpan.FromSeconds(60)))
             {
-                await probe.ExpectMsgAsync("ready", TimeSpan.FromSeconds(30));
+                Assert.Equal("ready", reply);
                 workers.Add(probe.LastSender);
             }
             Assert.Equal(NumWorkers, workers.Count);
 
-            // ping some of the workers via the proxy
-            for(var i = 0; i < NumWorkers; i++)
-            {
-                var result = await proxyRouter.Ask<int>(i, TimeSpan.FromSeconds(10));
-                Assert.Equal(i, result);
-            }
+            // Each Ask has its own reply address. WhenAll returns results in request order.
+            var proxyReplies = await Task.WhenAll(messages.Select(message => proxyRouter.Ask<int>(message, askTimeout)));
+            Assert.Equal(messages, proxyReplies);
         }
         finally
         {
