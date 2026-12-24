@@ -61,7 +61,7 @@ Tcp().Bind → TcpFraming (parse header + frames → EnvelopeBuffer) → partiti
 
 **Amortization — this is NOT batching (verified).** One message = one envelope = one stream element = one materializer trip = one TCP frame. `SendQueue` pushes exactly one element per pull; there is no outbound aggregation. Throughput comes from **lanes (cross-core parallelism) + pooled buffers (zero steady-state alloc) + lock-free MPSC queues + ref/manifest compression + a coarse graph** — not from coalescing messages per frame.
 
-**`SendQueue` lifecycle (verified).** The queue is **externally owned and injected** via `inject(q)` on the materialized `QueueValue`; `offer` throws before injection; the queue **survives stream restart** (reconnect re-attaches a new consumer to the same queue, so buffered messages persist). This is why Artery does not use `Source.queue`, which owns its buffer, bakes in one `OverflowStrategy`, and dies with the materialization.
+**`SendQueue` lifecycle (verified, CORRECTED 2026-12-24).** The queue is **externally owned and injected** via `inject(q)` on the materialized `QueueValue`, so the association owns it rather than the stream. It survives a reconnect of the TCP connection **inside** a running stream (`ArteryTcpTransport.scala:168-305`). It does **not** survive a stream stop: the stopped stream's queue is drained to dead letters and the association installs fresh lazy queues; the next offer restarts the stream (`SendQueue.scala:154-189`, `Association.scala:1369-1395`). An earlier version of this note said the queue survives a stream restart; that was a misreading. Artery does not use `Source.queue` because it owns its buffer and bakes in one `OverflowStrategy`. See "Association outbound-stream lifecycle" below.
 
 ## Decisions
 
@@ -109,7 +109,7 @@ Keep faithful: framing/envelope semantics, association + UID + handshake + quara
 | Pekko/JVM mechanism | Purpose | Idiomatic .NET |
 |---|---|---|
 | `EnvelopeBufferPool` (direct `ByteBuffer`s) | zero-alloc reusable wire buffers | `MemoryPool<byte>` / `ArrayPool<byte>` / the V2 `IBufferWriter`; POH-pinned array only if pinning churn shows in measurement |
-| `ManyToOneConcurrentArrayQueue` + `SendQueue` | bounded lock-free MPSC buffer + pull-on-demand stream source w/ cross-thread wakeup | **one** bounded `Channel` (`SingleReader=true`) owned by the Association + the **existing `ChannelSource.FromReader`** (G0-verified drain-many hot path: sync `TryRead` per pull, coalesced wakeup, #7940 completion-race guard; measured 67–74ns/msg, 1B/msg, ~14M msgs/s). **NOT `Source.Queue`** — G0 DISQUALIFIED it by measurement: 1,148–1,229ns + 384B per offer (12–15× slower), below the DotNetty baseline on its own. Survives restart because the Channel outlives the consumer |
+| `ManyToOneConcurrentArrayQueue` + `SendQueue` | bounded lock-free MPSC buffer + pull-on-demand stream source w/ cross-thread wakeup | **one** bounded `Channel` (`SingleReader=true`) owned by the Association + the **existing `ChannelSource.FromReader`** (G0-verified drain-many hot path: sync `TryRead` per pull, coalesced wakeup, #7940 completion-race guard; measured 67–74ns/msg, 1B/msg, ~14M msgs/s). **NOT `Source.Queue`** — G0 DISQUALIFIED it by measurement: 1,148–1,229ns + 384B per offer (12–15× slower), below the DotNetty baseline on its own. The Channel outlives each stream run; a stopped run drains it (group 9) |
 | direct `ByteBuffer` (off-heap, to skip JVM bounce-copy) | socket-ready buffer | `Memory<byte>` over a pooled managed array (no bounce-copy in .NET); POH/native only if pinning is measured to hurt |
 | `ImmutableLongMap` / `LruBoundedCache` (compression tables) | ref/manifest ↔ small-int tables | .NET immutable/LRU equivalents |
 | async callbacks / `Future` per offer | hot-path async | `ValueTask` / `IValueTaskSource`; sync `TryWrite` on the offer path |
@@ -159,7 +159,7 @@ Verified against Pekko `Handshake.scala` / `Association.scala` / `ArteryTranspor
 **Handshake protocol:** `HandshakeReq(from: UniqueAddress, to: Address)` + `HandshakeRsp(from: UniqueAddress)` over the **control stream** (streamId 1); `UniqueAddress = (Address, uid — 64-bit as of #8317)`; both sides exchange full address + UID.
 
 **G2 staging (2026-07-04):** the control stream itself lands at G3 (Decision 5; task 6.3 moves handshake routing there). At G2 the handshake stages ride the single **ordinary** connection — the stages are stream-position-agnostic, so relocating them onto the control stream at G3 is a wiring change, not a redesign. **Control/handshake message encoding (pinned at G2): V2 source-generated MessagePack types** — `HandshakeReq`/`HandshakeRsp` (and the G3 control messages) are internal V2 msgpack-serialized types with literal manifests, dogfooding the sourcegen on the hottest internal path; they must never depend on compression state (they are what bootstraps it). Fallback if the generator cannot target Akka.Remote cleanly: a hand-written `MessagePackSerializer<T>` subclass (still V2, still msgpack) with a tracked follow-up to move onto the generator.
-- **OutboundHandshake stage** — Start → ReqInProgress → Completed. On the first user element it injects `HandshakeReq` and **holds the element (`pendingMessage`) without pulling further** — user traffic queues behind the stage, never dropped. Retry timers (`handshake-retry-interval` / `inject-handshake-interval` = 1s); `handshake-timeout` = 20s → `HandshakeTimeoutException` fails the outbound stream (association retries). On completion it emits the pending element, then passes through transparently.
+- **OutboundHandshake stage** — Start → ReqInProgress → Completed. On the first user element it injects `HandshakeReq` and **holds the element (`pendingMessage`) without pulling further** — user traffic queues behind the stage while the handshake runs. Retry timers (`handshake-retry-interval` / `inject-handshake-interval` = 1s); `handshake-timeout` = 20s → `HandshakeTimeoutException` stops the outbound stream, which drops what it held and queued (group 9). On completion it emits the pending element, then passes through transparently.
 - **InboundHandshake stage** — validates `to == localAddress`, `completeHandshake(from)` registers the peer UID, replies `HandshakeRsp` over control; drops envelopes from unknown origin (`isKnownOrigin`).
 
 **Association state machine:** `AssociationRegistry` keyed by remote **Address** (one Association per address, CAS-materialized) + an `association(uid)` reverse lookup (None until handshake completes). Per-association `AssociationState` (volatile, CAS-swapped) with `uniqueRemoteAddress`: **Associating** (UID unknown — gates OutboundHandshake) → **Associated** (`completeHandshake` sets it) → **Quarantined**. A **different** incoming UID (remote restart) → `newIncarnation` + atomic swap + clear outbound compression (UID-change → reset); the old UID is not auto-quarantined.
@@ -188,112 +188,121 @@ Akka.NET's classic UID is a 32-bit `int` (`AddressUidExtension.Uid` → `int`; `
 
 **G2 correctness suite:** happy-path associate (UID both ways; `association(uid)` None→Some); traffic-stall buffering (pre-completion messages delivered in order, zero drops); timeout + retry cadence; incarnation change (new UID resets association, ordering preserved); quarantine (+ new-UID re-associate, stale-UID ignored, pruning); InboundHandshake guards (wrong `to`, unknown origin); **Cluster integration — `SelfUniqueAddress` UID == observed handshake UID (the test that pins the int/long decision)**; config switch + coexistence (mixed-transport fails fast).
 
-## Association outbound-stream lifecycle: reconnect (group 9, DESIGNED 2026-07-05)
+## Association outbound-stream lifecycle (group 9, REVISED 2026-12-24 to follow Pekko)
 
-G2 shipped with a documented limitation: a failed outbound connection ended the association's
-stream permanently. That violates the verified `SendQueue` lifecycle invariant ("the queue is
-**externally owned and injected** … the queue **survives stream restart** — reconnect re-attaches
-a new consumer to the same queue, so buffered messages persist") and blocks every
-restart-with-new-UID scenario. Group 9 implements it:
+The first group 9 design kept every queue across stream restarts and restarted streams eagerly
+while work was queued. It rested on the misreading of `SendQueue` corrected above, and it left
+work stranded: a send to a peer that never answered was retried for ever, and a cluster member
+removed before any handshake left a survivor reconnecting for ever (#9297, also #8857, #9118,
+#9266). The lifecycle now follows Pekko `main` (`585dc77`). References: A = `Association.scala`,
+T = `tcp/ArteryTcpTransport.scala`, H = `Handshake.scala`, SMD = `SystemMessageDelivery.scala`,
+SQ = `SendQueue.scala`.
 
-- **The channels already survive** (Association-owned; `CompleteOutbound` only fires at transport
-  shutdown). What restarts is the CONSUMER: on outbound-stream termination (connection refused,
-  reset, `HandshakeTimeoutException`, write failure), the association's materialize-once gate for
-  that stream RESETS, and re-materialization is scheduled after `outbound-restart-backoff` (new
-  `advanced` key, default 1s). Applies independently per stream (ordinary, control).
-- **Retry policy — demand-aware idle quiescence (#8857):** failed streams retry after the
-  fixed backoff while queued user/control work or unacknowledged reliable system messages
-  need delivery. With no remaining work they release their materialization gate and wait
-  for a new producer rather than retrying a departed peer forever. Channels and incarnation
-  state stay intact. Producers enqueue before checking the gate, and the backoff callback
-  resets the gate before checking queued demand, so an accepted send racing quiescence is
-  observed by one of them. Old regenerating handshake/heartbeat/Ack/Nack traffic cannot keep
-  the retry loop alive; fresh control sends still initiate a connection attempt. One-time `ArteryQuarantined` notices
-  instead retain their exact accepted envelope across queued cleanup and handshake failure.
-  Their best-effort retry window is bounded by `handshake-timeout`, measured monotonically from
-  the first enqueue attempt (just before acceptance) and never renewed by requeue. A notice is
-  retired after being handed downstream, when its target `QuarantinedUid` is superseded, or when
-  that original deadline expires; shutdown also ends retries. Target/deadline checks run after
-  handshake immediately before encoding: notices targeting an observed superseded incarnation
-  are filtered, and the receiver also ignores notices targeting another UID. This does not add
-  reliable delivery or acknowledgments for quarantine notices, nor change their wire format.
-  Reliable delivery keeps its original buffer, sequence numbers, and send timestamps across
-  stream restarts, until acknowledgment, incarnation change, explicit clear, or the existing
-  `give-up-system-message-after` policy. Buffered ordinary messages remain bounded and survive
-  stream restart as before.
-- **Handshake across restart is free:** the handshake stages are per-materialization; a fresh
-  stream re-injects `HandshakeReq`; the peer's reply is idempotent (`CompleteHandshake` same-uid
-  no-op) or installs a new incarnation (peer restarted with new UID) — exactly the G2 semantics.
-  System-message seqNo state is per-incarnation and lives OUTSIDE the stage materialization
-  (delivery-stage buffer must survive restart or re-send from the buffer on re-materialization —
-  implementation must preserve invariant: no unacked system message is lost by a stream restart).
-- **Quarantined associations still restart their CONTROL stream** (piercing requires a live
-  control channel); ordinary remains gated at `Send()`.
-- **Inbound requires nothing:** new inbound connections are accepted at any time; acker state is
-  per-connection/incarnation by construction.
-- **Config:** `advanced.outbound-restart-backoff = 1s`. Tests use progress/order assertions only.
+**Rules.**
 
-**Group 9 correctness suite:** kill the peer's listener mid-traffic → restart it (same address,
-NEW uid) → association re-associates, new incarnation installed, old uid stays quarantinable,
-buffered messages from the old incarnation are NOT delivered out of order (**PINNED, implemented
-2026-07-06**: an ordinary envelope still sitting in the association-owned outbound channel — i.e.
-not yet dequeued by a consumer — at the moment the old stream dies is neither dropped nor
-reordered: it stays queued and is delivered, in original per-recipient order, to the new
-incarnation once the fresh handshake completes. The ONLY messages that may be lost are ones
-already dequeued from the channel and handed to a materialization that itself fails again before
-completing its OWN handshake — an accepted, pre-existing best-effort characteristic of the
-ordinary stream (it has no ack/resend, unlike the reliable system-message lane), not a new gap
-introduced by reconnect. This required two implementation fixes beyond simple gate-reset-and-retry:
-(1) `OutboundHandshakeStage`'s G2-era "already associated by address ⇒ skip re-handshake" fast path
-is unsafe across a restart — it must be forced through a fresh `HandshakeReq` round trip
-(`ForceReqOnStart`, gated on a monotonic per-association `HandshakeGeneration` counter, since a
-same-uid re-handshake is a no-op on `AssociationState` and provides no other observable signal);
-(2) `Akka.IO.TcpConnection` never proactively observed its write pump's completion, so a write-side
-I/O failure on an otherwise-idle one-way connection could go undetected indefinitely — fixed
-generally (not Artery-specific) by mirroring the existing read-pump-monitoring pattern);
-(3) **the ordinary stream has no keep-alive, so it detects a dead peer only when an ordinary write
-happens to fail — and a single write to a just-gracefully-closed socket can succeed locally (the
-peer's RST lands only afterwards), leaving an idle ordinary stream stranded on a dead connection
-indefinitely** (observed as a slow-CI-only 30s hang in the queued-redelivery spec, deterministic
-on fast boxes only because loopback RST latency there wins the race). Fixed by having the CONTROL
-stream — which detects the same death RELIABLY, since its periodic heartbeat always produces a
-"second write" that hits the errored socket — trip a published per-materialization ordinary
-`UniqueKillSwitch` (`Association._outboundKillSwitch`) when control's own connection genuinely fails,
-driving the ordinary stream down through the standard termination → `ScheduleOutboundRestart` path
-so it reconnects to the live incarnation alongside control instead of lingering. The trip is
-**edge-triggered — once per death, not per control fault**: control captures its `OutgoingConnection`
-materialized task and arms the detector (`MarkControlHealthy`) only when the connection is actually
-ESTABLISHED (a connection-refused reconnect attempt against a still-dead peer faults that task and
-leaves it disarmed), and the fault path fires the trip only via `TryConsumeControlHealthy()`
-(atomic read-and-clear). Without the edge gate, control's ~per-backoff reconnect-loop faults would
-each re-trip the ordinary stream, and a trip landing while the ordinary consumer is mid-handshake
-against the revived peer would drop its single held `pendingMessage` — the accepted best-effort
-window, but needless churn that empirically dropped the first buffered message ~50% of the time
-under a 2-core load. With the edge gate the ordinary stream is kicked exactly once (initial death),
-then self-manages its own reconnect loop and delivers its still-queued messages in order,
-uninterrupted, once the peer returns. Read-side EOF cannot substitute (it fires on every healthy
-one-way connection, so it was deliberately rejected as the teardown trigger); adding an ordinary
-keep-alive was rejected in favour of reusing control's existing reliable detection. Non-lossy for
-the pinned invariant above (a spurious trip during a control-only transient costs only a cheap
-ordinary reconnect; only already-dequeued envelopes are at-most-once-dropped, queued ones survive).
+1. **Retry inside a running stream (T:168-305).** Each outbound stream (control, ordinary with
+   all its lanes, large) runs its TCP connection inside a `RestartFlow` with backoff from
+   `outbound-restart-backoff` to five times that. The queue and every stage upstream of the
+   connection survive these retries; only frames already handed to the failed connection are
+   lost. Budget per stream run:
+   - ordinary and large: no limit while the peer's uid is unknown (`handshake-timeout` ends the
+     run), then 3 restarts; the count resets once a connection has stayed up for
+     `outbound-restart-backoff` (T:170-205).
+   - control: no limit while a system message waits for its acknowledgement, or is next in the
+     control queue. Otherwise the same budget as the message streams. Heartbeats, handshake
+     requests, `Ack`/`Nack` and quarantine notices never extend it. This is the rule that keeps
+     the 5 s control heartbeat from reconnecting to a departed peer for ever (#8857); Pekko has no
+     limit for control at all (T:283-291).
+   - when the budget runs out the run stops (Pekko: `PostHandshakeRestartsExhausted`, T:269-303).
+2. **A stopped run drains (SQ:154-189, H:127-138, SMD:131).** Whatever stops a run (handshake
+   timeout, budget used up, quarantine, cluster removal, transport shutdown), the elements it
+   holds and its queue end up published as `Dropped` (dead letters), never kept:
+   - the element the handshake stage holds and the envelopes the batch encoder holds;
+   - unacknowledged system messages. If there were any and the peer's uid is known, that uid is
+     quarantined (SMD:128-134), unless the uid was closed by the cluster or the transport is
+     shutting down. Queued system messages that never got a number quarantine the same way
+     (A:1061-1118).
+   - the queue itself.
+3. **Only a send restarts a stream (A:1369-1395).** Nothing restarts eagerly. After the drain the
+   run's gate is reset and the queue checked once more: a send that raced the stop is either
+   drained or starts the next run. The send path stays as it is (enqueue, then one volatile read
+   of the gate).
+4. **The control stream carries the handshake for all three streams.** When it stops for any
+   reason but shutdown, the association's ordinary and large streams stop with it. Pekko gets the
+   same outcome by quarantining the peer when control fails (A:1470-1480).
+5. **Sequence numbers.** The next system-message number stays on the association across runs to
+   the same incarnation, so the receiver's acker, which keeps its expectation per sender uid,
+   accepts the next message. A new incarnation starts again at 1, and the delivery stage sends
+   what it held for the old one to dead letters, as Pekko's `clear()` does (SMD:302-316).
+6. **A new incarnation stops the message streams.** When a handshake installs a different uid in
+   place of a known one, the ordinary and large runs stop, so messages queued for the old
+   incarnation go to dead letters instead of to the new one.
+7. **Restart after a handshake (H:181-185).** A run that starts with the peer's uid already known
+   (for the message streams: answered one of our requests, #8496) completes its handshake at
+   once, but still sends one `HandshakeReq` first, as Pekko does. This is how a peer that
+   restarted at the same address is found. It replaces the forced re-handshake
+   (`ForceReqOnStart`, `HandshakeGeneration`).
+8. **Quarantine stops the streams (A:880-906).** `stop-quarantined-after-idle` (3 s, new key)
+   after a quarantine, and again after a send that pierces it, every stream of the association
+   stops, once the quarantine notice has had time to go out.
+9. **Cluster removal ends the same way (#9277, #9297).** `ClusterRemoteWatcher` still closes a
+   gracefully removed member's uid `quarantine-removed-node-after` the removal. The close now
+   stops every stream and drains every queue when the uid is the current one **or no uid is known
+   yet** (the survivor never completed a handshake). It records the uid as closed, so a late
+   handshake from it is refused. This is Pekko's harmless quarantine
+   (`ClusterRemoteWatcher.scala:143-152`) without the `QuarantinedEvent`; a downed member is
+   still quarantined.
 
-**Test split (channel-buffering unit-tested; end-to-end proves ORDER).** The precise "messages
-still in the channel survive a stream restart" property is asserted deterministically at the unit
-level in `AssociationRestartSpec` (gate/killswitch/channel logic, no real sockets). The end-to-end
-`ArteryReconnectSpec.Should_Redeliver_Queued_Ordinary_Messages_After_Reconnect` proves the
-observable half — after the peer restarts under a new uid, a burst of ordinary messages to the same
-path is delivered to the new incarnation **in original order** (a contiguous in-order suffix; k==0
-== all delivered in the common case). It confirms reconnect by retrying a throwaway probe until one
-round-trips, NOT by observing the exact moment the dead-peer stream tears down: that internal
-transition's observability is subject to OS socket-close timing (a lone write to a
-gracefully-closed socket can succeed locally, so a busy Windows agent may not surface the dead
-connection until after the reconnect to the live one has already happened — which made an earlier
-`!IsOutboundMaterialized` gate wait flaky on Windows while the reconnect itself worked fine, as the
-sibling `Should_Reassociate` spec independently proves on the same platform). DeathWatch
-across peer restart (watch → peer dies → Terminated via give-up/quarantine path); clean start/stop
-cycles (9.2); QuarantinedEvent publication (9.4); cluster formation over Artery (9.5 — first full
-integration proof; `akka://` scheme in seed nodes — verified working with the production
-seed-nodes join path, no changes needed).
+**Deviations from Pekko's mechanism.**
+
+- **Drain, not queue replacement.** Pekko swaps in new lazy queues and has producers drain a
+  retired queue (SQ:77-104, 174-189). A .NET `Channel` allows a concurrent `TryRead`, so the
+  channel stays and the run's stop handler drains it, resets the gate and checks again. No
+  per-send `retired` check is needed.
+- **No `withRestartOn`, and a clean close counts.** Akka.NET's `RestartSettings` has no
+  `withRestartOn`, and its inbound side closes the outbound read side at once. The connection
+  wrapper therefore ignores the read side's end, treats every end of the write side (failure or
+  clean close) as a restart, and enforces the budget in the flow factory, which fails the run
+  when the budget is used up.
+- **The stop signal waits for the stages.** A run counts as stopped once its handshake stage, its
+  delivery stage (control) and its write side have all stopped. The write side can finish before
+  upstream `postStop` runs (A:1132-1136); draining or starting the next run before then would
+  race the old stages.
+- **The actor system is never terminated.** Pekko terminates the actor system after more than
+  `outbound-max-restarts` failures in `outbound-restart-timeout` (A:1496-1513). Here the
+  handshake timeout and the in-stream budget bound every run; there is no restart counter.
+- **Control does not quarantine on failure.** A control run with an unacknowledged system message
+  keeps retrying until `give-up-system-message-after`, which quarantines. The delivery stage now
+  lives across connection retries, so its give-up timer fires even when connections fail faster
+  than `system-message-resend-interval`.
+- **Not built:** `stop-idle-outbound-after` (rule 4 already stops idle streams to a dead peer;
+  a live idle peer keeps its streams, as before), `quarantine-idle-outbound-after`, and
+  `remove-quarantined-association-after` (association removal touches the cached send path; left
+  out). `QuarantinedUids` still grows for the life of the process.
+
+**Known limit.** After a peer restarts at the same address, the inner retry can reconnect to the
+new incarnation and write frames queued for the old one before this side learns the new uid. The
+new system drops envelopes from an origin it does not know until this side's `HandshakeReq`
+reaches it (`InboundHandshakeStage`, Pekko H:362-371), which covers part of the window. Pekko has
+the same gap. Closing it needs a wire change. Once this side learns the new uid, rule 6 drops the
+rest.
+
+**What a user sees.** Ordinary messages are at-most-once across stream stops: a message queued for
+a peer that never answers is published as `Dropped` after `handshake-timeout` instead of waiting
+for ever; a restarted peer does not receive what was queued for its previous incarnation. A send
+after the peer is back is delivered. Logging: one line per run that stops, plus the inner retry
+cadence (first failure and every 10th at WARNING, recovery at INFO).
+
+**Group 9 correctness suite.** `ArteryPeerGoneEndStateSpec` (handshake state × how the peer left ×
+what was pending: every row ends with nothing queued, held or awaiting acknowledgement, no stream
+running and no connection attempts, and a new system at the address is reachable);
+`ArteryOutboundLifecycleSpec` (never-handshaked address with one send, a Watch, sends racing the
+stop; a system that starts after the first send; a blip inside the budget keeps the queue; a blip
+longer than the budget with an unacknowledged system message is not quarantined; housekeeping
+alone does not reconnect; give-up fires while connections fail fast; numbering across a clean
+restart and a new incarnation; a restarted peer does not receive the old incarnation's messages);
+`NodeLeavingAndExitingAndBeingRemovedSpec` over Artery with a survivor cut off from the leaving
+member before any handshake.
 
 ## Reliable system-message delivery (gate G3)
 
@@ -330,7 +339,7 @@ Verified against Pekko `compress/*`. **Deferred**, but researched now to confirm
 
 ## Invariants to preserve
 
-- **Outbound queue is Association-owned and survives stream restart** (not stream-owned); the consumer re-attaches on reconnect.
+- **Outbound queue is Association-owned** (not stream-owned). It survives connection retries inside a running stream; a stopped stream drains it, and only a send starts the next run (group 9).
 - **Single reader per lane** (MPSC / `SingleReader`) — preserves per-lane ordering and keeps the queue cheap.
 - **Per-recipient lane ordering**: same recipient → same lane (hash by recipient); different recipients parallelize.
 - **Quarantine gating at the send-routing layer, per message type**: ordinary dropped; control + `ActorSelection` allowed; the control stream stays alive and drainable while quarantined.

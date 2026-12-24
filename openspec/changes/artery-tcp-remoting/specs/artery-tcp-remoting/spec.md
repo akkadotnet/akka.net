@@ -133,3 +133,32 @@ Artery remoting SHALL use bounded outbound queues for user and control traffic.
 #### Scenario: Control queue overflow severe
 - **WHEN** the control/system outbound queue is full
 - **THEN** the association SHALL fail or quarantine according to documented policy
+
+### Requirement: Outbound streams follow Pekko's lifecycle
+
+An outbound stream's queue SHALL survive connection retries inside a running stream and SHALL NOT survive a stream stop. Only a send SHALL start a stopped stream again.
+
+#### Scenario: Blip inside the retry budget keeps the queue
+- **WHEN** the connection of a running outbound stream fails and a retry inside the stream's budget reconnects
+- **THEN** messages still queued SHALL be delivered in order
+
+#### Scenario: Stopped stream drops its work
+- **WHEN** an outbound stream stops, for example because the handshake timed out or its retry budget ran out
+- **THEN** every message it queued or held SHALL be published as `Dropped`
+- **AND** no stream SHALL run and no connection attempt SHALL be made toward that address until the next send
+
+#### Scenario: Unacknowledged system messages quarantine on stop
+- **WHEN** the control stream stops with system messages that the peer has not acknowledged and the peer's uid is known
+- **THEN** those messages SHALL be sent to dead letters and the peer's uid SHALL be quarantined
+
+#### Scenario: Housekeeping does not reconnect
+- **WHEN** the control connection fails and only heartbeats, handshake requests, acknowledgements or quarantine notices remain to send
+- **THEN** the control stream SHALL retry no more than the message-stream budget and then stop
+
+#### Scenario: Owed acknowledgement keeps control retrying
+- **WHEN** the control connection fails while a system message waits for its acknowledgement
+- **THEN** the control stream SHALL keep retrying until the message is acknowledged or `give-up-system-message-after` quarantines the peer
+
+#### Scenario: Removed cluster member never reached
+- **WHEN** the cluster closes the uid of a removed member that this system never completed a handshake with
+- **THEN** every outbound stream to that address SHALL stop and every queue SHALL be drained
