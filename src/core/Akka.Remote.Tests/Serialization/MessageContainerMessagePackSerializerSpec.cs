@@ -34,6 +34,7 @@ public sealed class MessageContainerMessagePackSerializerSpec : V2PortSpec
     protected override Serializer CreateLegacy(ExtendedActorSystem system) => new MessageContainerSerializer(system);
     protected override SerializerV2 CreateV2(ExtendedActorSystem system) => new MessageContainerMessagePackSerializer(system);
     protected override IReadOnlyList<V2PortCase> Cases => Corpus;
+    protected override bool UseCompactGoldenSnapshots => true;
 
     internal static readonly V2PortCase[] Corpus =
     [
