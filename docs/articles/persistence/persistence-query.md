@@ -97,38 +97,7 @@ The stream is completed with failure if there is a failure in executing the quer
 
 `EventsByTag` allows querying events regardless of which `PersistenceId` they are associated with. This query is hard to implement in some journals or may need some additional preparation of the used data store to be executed efficiently. The goal of this query is to allow querying for all events which are "tagged" with a specific tag. That includes the use case to query all domain events of an Aggregate Root type. Please refer to your read journal plugin's documentation to find out if and how it is supported.
 
-Some journals may support tagging of events via an Event Adapters that wraps the events in a `Akka.Persistence.Journal.Tagged` with the given tags. The journal may support other ways of doing tagging - again, how exactly this is implemented depends on the used journal. Here is an example of such a tagging event adapter:
-
-```csharp
-public class MyTaggingEventAdapter : IWriteEventAdapter
-{
-    private ImmutableHashSet<string> colors = ImmutableHashSet.Create("green", "black", "blue");
-
-    public string Manifest(object evt)
-    {
-        return string.Empty;
-    }
-
-    public object ToJournal(object evt)
-    {
-        var str = evt as string;
-        if (str != null)
-        {
-            var tags = colors.Aggregate(
-                ImmutableHashSet<string>.Empty,
-                (acc, c) => str.Equals(c) ? acc.Add(c): acc);
-            if (tags.IsEmpty)
-                return evt;
-            else
-                return new Tagged(evt, tags);
-        }
-        else
-        {
-            return evt;
-        }
-    }
-}
-```
+Some journals support tagging through a write event adapter that wraps events in `Akka.Persistence.Journal.Tagged` with the given tags. Other journals may provide a different tagging mechanism. See [Event Tagging](xref:event-tagging) for a complete write-side example and the journal-support caveats.
 
 > [!NOTE]
 > A very important thing to keep in mind when using queries spanning multiple `PersistenceIds`, such as `EventsByTag` is that the order of events at which the events appear in the stream rarely is guaranteed (or stable between materializations).
