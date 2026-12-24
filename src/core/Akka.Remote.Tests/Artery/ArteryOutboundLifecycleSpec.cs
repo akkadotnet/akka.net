@@ -720,7 +720,12 @@ namespace Akka.Remote.Tests.Artery
                 var watcher = CreateTestProbe(a.System);
                 await watcher.WatchAsync(remoteTarget);
 
-                await AwaitAssertAsync(() => AssertNoStream(association), QuietWithin, cancellationToken: cancellation);
+                // The Watch reaches the transport through the remote watcher, so first wait for it to be kept.
+                await AwaitAssertAsync(() =>
+                {
+                    association.SystemMessageDeliveryState.Buffer.Count.Should().Be(1, "the Watch waits for the address");
+                    AssertNoStream(association);
+                }, QuietWithin, cancellationToken: cancellation);
                 await AssertStaysQuietAsync(this, association, QuietWindow);
 
                 late = await CreateOnPortAsync(this, PeerSystemName, NodeConfig(port));
