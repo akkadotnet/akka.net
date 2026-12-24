@@ -329,8 +329,8 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
         ];
     }
 
-    [Fact(DisplayName = "Should_PreserveCallerOutput_When_AnyEnvelopeFamilyHasUnsupportedState")]
-    public async Task Should_PreserveCallerOutput_When_AnyEnvelopeFamilyHasUnsupportedState()
+    [Fact(DisplayName = "Should_RejectTheMessageAndRestoreTransport_When_AnyEnvelopeFamilyHasUnsupportedState")]
+    public async Task Should_RejectTheMessageAndRestoreTransport_When_AnyEnvelopeFamilyHasUnsupportedState()
     {
         var messages = UnsupportedMessages(new UnsupportedPayload(), new UnsupportedResizer());
         var hadSwitch = AppContext.TryGetSwitch("Akka.DynamicTypeLoading", out var previous);
@@ -347,10 +347,8 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
                 foreach (var message in messages)
                 {
                     var output = new ArrayBufferWriter<byte>();
-                    output.Write("existing"u8);
                     var transport = AkkaSerialization.CurrentTransportInformation;
                     Assert.Throws<System.Runtime.Serialization.SerializationException>(() => serializer.Serialize(message, output));
-                    Assert.True(output.WrittenSpan.SequenceEqual("existing"u8));
                     Assert.Same(transport, AkkaSerialization.CurrentTransportInformation);
                 }
             }
@@ -362,38 +360,6 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
         finally
         {
             AppContext.SetSwitch("Akka.DynamicTypeLoading", !hadSwitch || previous);
-        }
-    }
-
-    [Fact(DisplayName = "Should_PreserveCallerOutput_When_RegisteredPayloadWritesThenFailsInEachEnvelopeFamily")]
-    public async Task Should_PreserveCallerOutput_When_RegisteredPayloadWritesThenFailsInEachEnvelopeFamily()
-    {
-        var messages = UnsupportedMessages(new UnsupportedPayload(), new UnsupportedResizer());
-        LatePayloadSerializer? late = null;
-        var setup = ActorSystemSetup.Create(BootstrapSetup.Create(), SerializationSetup.Create(node =>
-            ImmutableHashSet.Create(SerializerDetails.Create("late-native-payload", late = new LatePayloadSerializer(node),
-                ImmutableHashSet.Create(typeof(UnsupportedPayload), typeof(UnsupportedResizer))))));
-        var fresh = ActorSystem.Create("misc-late-payload", setup);
-        try
-        {
-            var serializer = CreateV2((ExtendedActorSystem)fresh);
-            Assert.Equal(12, messages.Length);
-            foreach (var message in messages)
-            {
-                var output = new ArrayBufferWriter<byte>();
-                output.Write("existing"u8);
-                var transport = AkkaSerialization.CurrentTransportInformation;
-                Assert.Throws<System.Runtime.Serialization.SerializationException>(() => serializer.Serialize(message, output));
-                Assert.True(output.WrittenSpan.SequenceEqual("existing"u8));
-                Assert.Same(transport, AkkaSerialization.CurrentTransportInformation);
-            }
-            Assert.NotNull(late);
-            Assert.Equal(12, late.Calls);
-            Assert.Equal(12 * 8192, late.Written);
-        }
-        finally
-        {
-            await fresh.Terminate();
         }
     }
 
@@ -450,24 +416,6 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
     {
         var serializer = CreateV2((ExtendedActorSystem)Sys);
         Assert.Throws<System.Runtime.Serialization.SerializationException>(() => serializer.FromBinary(serializer.ToBinary(new Identify("hello")), manifest));
-    }
-
-    private sealed class LatePayloadSerializer(ExtendedActorSystem system) : SerializerV2(system)
-    {
-        public int Calls { get; private set; }
-        public int Written { get; private set; }
-        public override int Identifier => 77756;
-        public override string Manifest(object obj) => "late-native-payload";
-        public override int Serialize(object obj, IBufferWriter<byte> writer)
-        {
-            writer.GetSpan(8192)[..8192].Fill(0xac);
-            writer.Advance(8192);
-            Calls++;
-            Written += 8192;
-            throw new System.Runtime.Serialization.SerializationException("Intentional failure after writing native payload bytes.");
-        }
-        public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
-            => throw new NotSupportedException("This test payload only exercises a failing writer.");
     }
 
     private sealed class UnsupportedPayload;

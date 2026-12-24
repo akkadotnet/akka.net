@@ -5,12 +5,14 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
 using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Configuration;
+using Akka.Dispatch.SysMsg;
 using Akka.Event;
 using Akka.MultiNode.TestAdapter;
 using Akka.Remote.TestKit;
@@ -23,7 +25,7 @@ namespace Akka.Remote.Tests.MultiNode;
 
 public class RemoteNodeDeathWatchMultiNetSpec : MultiNodeConfig
 {
-    public RemoteNodeDeathWatchMultiNetSpec()
+    public RemoteNodeDeathWatchMultiNetSpec(bool mixedBindings = false)
     {
         First = Role("first");
         Second = Role("second");
@@ -37,7 +39,21 @@ public class RemoteNodeDeathWatchMultiNetSpec : MultiNodeConfig
             "));
 
         TestTransport = true;
+        MixedBindings = mixedBindings;
+
+        if (mixedBindings)
+        {
+            var enabled = ConfigurationFactory.ParseString("akka.actor.serialization-v2 = on");
+            NodeConfig([First], [enabled]);
+            NodeConfig([Second, Third], [ConfigurationFactory.ParseString("""
+                akka.actor.serialization-bindings {
+                    "Akka.Dispatch.SysMsg.SystemMessage, Akka" = akka-system-msg
+                }
+                """).WithFallback(enabled)]);
+        }
     }
+
+    public bool MixedBindings { get; }
 
     public RoleName First { get; }
     public RoleName Second { get; }
@@ -113,7 +129,7 @@ public class RemoteNodeDeathWatchMultiNetSpec : MultiNodeConfig
 public abstract class RemoteNodeDeathWatchSpec : MultiNodeSpec
 {
     private readonly RemoteNodeDeathWatchMultiNetSpec _config;
-    private IActorRef _remoteWatcher;
+    private IActorRef? _remoteWatcher;
 
     protected RemoteNodeDeathWatchSpec(Type type) : this(new RemoteNodeDeathWatchMultiNetSpec(), type)
     {
@@ -123,7 +139,7 @@ public abstract class RemoteNodeDeathWatchSpec : MultiNodeSpec
     {
         _config = config;
 
-        MuteDeadLetters(null, typeof(Heartbeat));
+        MuteDeadLetters(null!, typeof(Heartbeat));
     }
 
     protected override int InitialParticipantsValueFactory => Roles.Count;
@@ -140,7 +156,7 @@ public abstract class RemoteNodeDeathWatchSpec : MultiNodeSpec
             _remoteWatcher = (await ExpectMsgAsync<ActorIdentity>(TimeSpan.FromSeconds(10))).Subject;
         }
 
-        return _remoteWatcher;
+        return _remoteWatcher ?? throw new InvalidOperationException("The remote watcher was not found.");
     }
 
     /// <summary>
@@ -157,7 +173,7 @@ public abstract class RemoteNodeDeathWatchSpec : MultiNodeSpec
         var identity = await ExpectMsgAsync<ActorIdentity>(TimeSpan.FromSeconds(10));
         identity.Subject.Should().NotBeNull(
             "node [{0}] must answer for /user/{1}", role.Name, actorName);
-        return identity.Subject;
+        return identity.Subject!;
     }
 
     /// <summary>
@@ -211,6 +227,13 @@ public abstract class RemoteNodeDeathWatchSpec : MultiNodeSpec
     public async Task RemoteNodeDeathWatchSpecs()
     {
         Console.WriteLine($"Executing with {Scenario} scenario");
+
+        if (_config.MixedBindings)
+        {
+            var expectedId = Myself.Equals(_config.First) ? 62 : 22;
+            Sys.Serialization.FindSerializerFor(new Suspend()).Identifier.Should().Be(expectedId);
+            Log.Info("DeathWatch role [{0}] writes system messages with id [{1}]", Myself.Name, expectedId);
+        }
 
         await RemoteNodeDeathWatch_must_receive_Terminated_when_remote_actor_is_stoppedAsync();
         await RemoteNodeDeathWatch_must_cleanup_after_watch_unwatchAsync();
@@ -540,7 +563,10 @@ public abstract class RemoteNodeDeathWatchSpec : MultiNodeSpec
 
             Log.Info("exit second");
             await TestConductor.ExitAsync(_config.Second, 0);
-            (await ExpectMsgAsync<WrappedTerminated>(TimeSpan.FromSeconds(15))).T.ActorRef.ShouldBe(subject);
+            var terminated = (await ExpectMsgAsync<WrappedTerminated>(TimeSpan.FromSeconds(15))).T;
+            terminated.ActorRef.ShouldBe(subject);
+            if (_config.MixedBindings)
+                terminated.AddressTerminated.Should().BeTrue();
                 
             // verify that things are cleaned up, and heartbeating is stopped
             await AssertCleanup();
@@ -624,6 +650,18 @@ public class RemoteNodeDeathWatchSlowSpec : RemoteNodeDeathWatchSpec
     protected override string Scenario { get; } = "slow";
 
     protected override Func<Task> SleepAsync { get; } = async () => await Task.Delay(3000);
+}
+
+public sealed class SystemMessageV2DeathWatchSpec : RemoteNodeDeathWatchSpec
+{
+    public SystemMessageV2DeathWatchSpec()
+        : base(new RemoteNodeDeathWatchMultiNetSpec(mixedBindings: true), typeof(SystemMessageV2DeathWatchSpec))
+    {
+    }
+
+    protected override string Scenario => "mixed system message writers";
+
+    protected override Func<Task> SleepAsync { get; } = () => Task.Delay(100);
 }
 
 #endregion

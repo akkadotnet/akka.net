@@ -41,10 +41,29 @@ Serializers for `Akka.Cluster` will be added automatically if you use `akka.acto
 30|StreamRefSerializer|Akka.Streams|ActorMaterializer.DefaultConfig()|ActorSystem.Materializer()
 43|DaemonMsgCreateMessagePackSerializer (V2)|Akka.Remote|RemoteConfigFactory.Default()|
 45|ClusterMessagePackSerializer (V2)|Akka.Cluster|ClusterConfigFactory.Default()|
+46|MessageContainerMessagePackSerializer (V2)|Akka.Remote|RemoteConfigFactory.Default()|
 48|PersistentSnapshotSerializer|Akka.Persistence.Redis|RedisPersistence.DefaultConfig()|RedisPersistence.Get()
 49|DistributedPubSubMessagePackSerializer (V2)|Akka.Cluster.Tools|DistributedPubSub.DefaultConfig()|
 50|ClusterMetricsMessagePackSerializer (V2)|Akka.Cluster.Metrics|ClusterMetrics.DefaultConfig()|ClusterMetrics.Get()
 53|ClusterShardingMessagePackSerializer (V2)|Akka.Cluster.Sharding|ClusterSharding.DefaultConfig()|
 54|ClusterSingletonMessagePackSerializer (V2)|Akka.Cluster.Tools|ClusterSingleton.DefaultConfig()|
+55|ClusterClientMessagePackSerializer (V2)|Akka.Cluster.Tools|ClusterClientReceptionist.DefaultConfig()|ClusterClientReceptionist.Get()
 56|MiscMessageMessagePackSerializer (V2)|Akka.Remote|RemoteConfigFactory.Default()|
+62|SystemMessageMessagePackSerializer (V2)|Akka.Remote|RemoteConfigFactory.Default()|
 70|StreamRefMessagePackSerializer (V2)|Akka.Streams|ActorMaterializer.DefaultConfig()|
+
+## System Message Serialization
+
+Akka.Remote registers Protobuf system messages under ID 22 and MessagePack system messages under ID 62.
+Both formats are readable by nodes that include ID 62. The default writer uses ID 22.
+With `akka.actor.serialization-v2 = on`, Remote writes system messages such as `Watch` and
+`DeathWatchNotification` with ID 62. Upgrade every node to a version that can read ID 62 before enabling
+these writes.
+
+To keep the Protobuf system-message writer while using V2 for other subsystems, pin the binding.
+
+```hocon
+akka.actor.serialization-bindings {
+    "Akka.Dispatch.SysMsg.SystemMessage, Akka" = akka-system-msg
+}
+```
