@@ -40,9 +40,11 @@ namespace Akka.Cluster.Tests.MultiNode
 
             // Which role leaves depends on the nodes' addresses, so every node gets the leaver's settings.
             // flush-wait-on-shutdown = 0s exercises cluster-driven cleanup even when the departing transport
-            // sends no shutdown notice.
+            // sends no shutdown notice. handshake-timeout is far beyond the spec's 10 s waits, so only the
+            // cluster's close can end the stream toward the member that never handshaked.
             CommonConfig = ConfigurationFactory.ParseString("""
                 akka.loggers = ["Akka.TestKit.TestEventListener, Akka.TestKit"]
+                akka.remote.artery.advanced.handshake-timeout = 120s
                 akka.remote.artery.advanced.outbound-restart-backoff = 200ms
                 akka.remote.artery.advanced.flush-wait-on-shutdown = 0s
                 akka.cluster.quarantine-removed-node-after = 1s

@@ -403,18 +403,27 @@ run gives up after its budget, recovery at INFO, and a WARNING when a handshake 
 
 **Group 9 correctness suite.** `ArteryPeerGoneEndStateSpec` (handshake state × how the peer left ×
 what was pending: every row ends with nothing queued, held or awaiting acknowledgement, no stream
-running and no connection attempts, and a new system at the address is reachable);
+running and no connection attempts, and a new system at the address is reachable; each pending
+message is published as `Dropped` at most once, and exactly once without a handshake; a close
+stops the pending stream at once);
+`ArteryBacklogStopSpec` (a connected run with a deep backlog behind a stalled receiver, at 1 and 4
+lanes: each message delivered or dropped once, apart from what was in flight);
+`ArteryRestartOrderSpec` (send order while the handshake retries, and across a lost connection on
+one or four lanes and on the large-message stream);
 `ArteryOutboundLifecycleSpec` (never-handshaked address with one send, a Watch, sends racing the
 stop; a system that starts after the first send; a blip inside the budget keeps the queue; a blip
 longer than the budget with an unacknowledged system message is not quarantined; housekeeping
 alone does not reconnect; give-up fires while connections fail fast; numbering across a clean
 restart and a new incarnation; a restarted peer does not receive the old incarnation's messages,
 also when it restarts under running streams; a run started from an actor's async handler; a Watch
-left from a lost control connection; a quarantined peer that keeps heartbeating, and one that keeps
-talking; a Watch queued behind handshake requests; a Watch sent before the address first answered,
-waiting longer than give-up);
+left from a lost control connection; a quarantined peer told by a lone heartbeat after the streams
+stopped, and one that keeps talking on one connection; a Watch queued behind handshake requests; a
+Watch sent before the address first answered, waiting longer than give-up; a handshake answer that
+comes too late; a stream that fails to start; a large message to a new incarnation after a
+quarantine);
 `NodeLeavingAndExitingAndBeingRemovedSpec` over Artery with a survivor cut off from the leaving
-member before any handshake.
+member before any handshake, and a handshake-timeout longer than its waits, so only the close can
+end that stream.
 
 ## Reliable system-message delivery (gate G3)
 
