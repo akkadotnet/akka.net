@@ -9,6 +9,7 @@
 
 using System;
 using System.Collections.Immutable;
+using System.Linq;
 using System.Runtime.Serialization;
 using Akka.Actor;
 using Akka.Actor.Setup;
@@ -42,6 +43,8 @@ public sealed class FSharpBridgeSpec : AkkaSpec
         { "struct union, fields", Position.NewRelative(3, 4) },
         { "unions nested in a record", new Nested(Created, Token.NewToken(new TokenValue("abc")),
             Chain.NewLink(1, Chain.NewLink(2, Chain.End)), Position.NewRelative(3, 4), new[] { ProtocolEvent.Heartbeat, Created }) },
+        { "self-nesting union at the depth limit", new Nested(Created, Token.NewToken(new TokenValue("abc")),
+            Enumerable.Range(1, 99).Aggregate(Chain.End, (tail, head) => Chain.NewLink(head, tail)), Position.Unknown, Array.Empty<ProtocolEvent>()) },
         { "union behind an interface field", new ProtocolEnvelope(Created) },
         { "F# collections", new Collections(ListModule.OfSeq(new[] { ProtocolEvent.Heartbeat, Created }),
             MapModule.OfSeq(new[] { Tuple.Create("events", ListModule.OfSeq(new[] { Created })),
