@@ -627,25 +627,7 @@ public sealed partial class AkkaSerializerGenerator
                 continue;
 
             messages.Add(message);
-            var referencedObjectTypes = new HashSet<TypeKey>();
-            foreach (var field in message.Fields)
-            {
-                foreach (var objectMapping in EnumerateObjectMappings(field.Mapping))
-                    referencedObjectTypes.Add(objectMapping.Key);
-
-                // Union members are reachable exactly like nested Object fields: each member needs
-                // its Write/Read/SizeOf methods generated for the union dispatch to call into.
-                foreach (var site in field.EnumerateUnionSites())
-                {
-                    foreach (var unionMember in site.Members)
-                    {
-                        if (unionMember.IsSupported)
-                            referencedObjectTypes.Add(unionMember.Key);
-                    }
-                }
-            }
-
-            foreach (var typeKey in referencedObjectTypes)
+            foreach (var typeKey in CollectReferencedMessageTypes(message))
             {
                 if (allMessagesByType.TryGetValue(typeKey, out var nestedMessage))
                     pending.Enqueue(nestedMessage);
@@ -653,6 +635,59 @@ public sealed partial class AkkaSerializerGenerator
         }
 
         return messages.ToImmutable();
+    }
+
+    /// <summary>The message types whose Write/Read/SizeOf methods the given message's own methods call.</summary>
+    private static HashSet<TypeKey> CollectReferencedMessageTypes(MessageInfo message)
+    {
+        var referenced = new HashSet<TypeKey>();
+        foreach (var field in message.Fields)
+        {
+            foreach (var objectMapping in EnumerateObjectMappings(field.Mapping))
+                referenced.Add(objectMapping.Key);
+
+            // Union members are reachable exactly like nested Object fields: each member needs
+            // its Write/Read/SizeOf methods generated for the union dispatch to call into.
+            foreach (var site in field.EnumerateUnionSites())
+            {
+                foreach (var unionMember in site.Members)
+                {
+                    if (unionMember.IsSupported)
+                        referenced.Add(unionMember.Key);
+                }
+            }
+        }
+
+        return referenced;
+    }
+
+    /// <summary>The message types that can contain themselves, directly or through other messages.</summary>
+    private static HashSet<TypeKey> CollectRecursiveTypes(ImmutableArray<MessageInfo> reachableMessages)
+    {
+        var references = reachableMessages.ToDictionary(message => message.Key, CollectReferencedMessageTypes);
+        var recursive = new HashSet<TypeKey>();
+        foreach (var start in references.Keys)
+        {
+            var visited = new HashSet<TypeKey>();
+            var pending = new Stack<TypeKey>(references[start]);
+            while (pending.Count > 0)
+            {
+                var key = pending.Pop();
+                if (key.Equals(start))
+                {
+                    recursive.Add(start);
+                    break;
+                }
+
+                if (visited.Add(key) && references.TryGetValue(key, out var nested))
+                {
+                    foreach (var next in nested)
+                        pending.Push(next);
+                }
+            }
+        }
+
+        return recursive;
     }
 
     /// <summary>

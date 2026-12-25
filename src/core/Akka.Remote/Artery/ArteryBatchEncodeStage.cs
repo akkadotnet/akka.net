@@ -28,12 +28,12 @@ namespace Akka.Remote.Artery
     ///
     /// <para>
     /// Every envelope still passes, one at a time, through every stage upstream of this one (the
-    /// kill switch, the test stage and <see cref="OutboundHandshakeStage"/>); this stage never reads
+    /// queue reader, the test stage and <see cref="OutboundHandshakeStage"/>); this stage never reads
     /// the lane channel itself. It sits upstream of the inner connection restart, so envelopes it
     /// holds while a connection is re-established are pushed, in order, once the new connection
     /// pulls. If the stage stops, fails or is cancelled while holding envelopes, PostStop hands them,
-    /// in order, to <c>onStopHolding</c>; the transport carries them over to the next
-    /// materialization of the lane, which sends them before anything still in the channel.
+    /// in order, to <c>onStopHolding</c>; the transport reports them as dropped, like the rest of
+    /// what the stopped run queued (design.md group 9 rule 3).
     /// </para>
     /// </summary>
     internal sealed class ArteryBatchEncodeStage : GraphStage<FlowShape<IOutboundEnvelope, ReadOnlySequence<byte>>>
@@ -184,10 +184,10 @@ namespace Akka.Remote.Artery
                     catch
                     {
                         // A fatal exception (in practice OutOfMemoryException). The frames already encoded go
-                        // downstream ahead of the failure, and PostStop carries over the envelopes after the
-                        // failing one. The trade-off: the stage now fails in this same turn, where it used to
-                        // fail on the next one, so an element upstream had already pushed into this stage's
-                        // input slot is cancelled with it and is neither held nor carried over. Only a process
+                        // downstream ahead of the failure, and PostStop reports the envelopes after the
+                        // failing one as dropped. The trade-off: the stage now fails in this same turn, where it
+                        // used to fail on the next one, so an element upstream had already pushed into this
+                        // stage's input slot is cancelled with it and is not reported. Only a process
                         // that is out of memory gets here, and the failing envelope is lost either way.
                         if (encoded > 0)
                             Push(_stage.Out, _writer!.DetachSequence());
