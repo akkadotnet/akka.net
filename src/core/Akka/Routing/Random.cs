@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.Dispatch;
+using Akka.Serialization.V2;
 using Akka.Util;
 
 namespace Akka.Routing
@@ -38,8 +39,21 @@ namespace Akka.Routing
     /// <summary>
     /// This class represents a <see cref="Pool"/> router that sends messages to a random <see cref="Routee"/>.
     /// </summary>
+    [AkkaSerializable(Manifest = "RORP")]
     public sealed class RandomPool : Pool
     {
+#nullable enable
+        internal RandomPool(int wireInstances, Resizer? wireResizer, string wireDispatcher, bool wireUsePoolDispatcher)
+            : this(wireInstances, wireResizer, DefaultSupervisorStrategy, NormalizeRouterDispatcher(wireDispatcher), wireUsePoolDispatcher)
+        {
+        }
+
+        [AkkaField(1)] internal int WireInstances => NrOfInstances;
+        [AkkaField(2)] internal Resizer? WireResizer => Resizer;
+        [AkkaField(3)] internal string WireDispatcher => RouterDispatcher;
+        [AkkaField(4)] internal bool WireUsePoolDispatcher => UsePoolDispatcher;
+#nullable restore
+
         /// <summary>
         /// Initializes a new instance of the <see cref="RandomPool"/> class.
         /// </summary>

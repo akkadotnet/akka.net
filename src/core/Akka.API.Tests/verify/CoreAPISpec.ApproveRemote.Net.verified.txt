@@ -320,13 +320,16 @@ namespace Akka.Remote
             public ExpectedFirstHeartbeat(Akka.Actor.Address from) { }
             public Akka.Actor.Address From { get; }
         }
+        [Akka.Serialization.V2.AkkaSerializable(AllowEmpty=true, Manifest="RWHB")]
         public sealed class Heartbeat
         {
             public static Akka.Remote.RemoteWatcher.Heartbeat Instance { get; }
         }
+        [Akka.Serialization.V2.AkkaSerializable(Manifest="RWHR")]
         public class HeartbeatRsp
         {
             public HeartbeatRsp(long addressUid) { }
+            [Akka.Serialization.V2.AkkaField(1)]
             public long AddressUid { get; }
         }
         public class HeartbeatTick

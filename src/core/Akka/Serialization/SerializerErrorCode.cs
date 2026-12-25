@@ -40,6 +40,7 @@ namespace Akka.Serialization
             [48] = new(48, "Akka.Persistence.Redis.Serialization.PersistentSnapshotSerializer, Akka.Persistence.Redis", "RedisPersistence.DefaultConfig()", "RedisPersistence.Get()"),
             [50] = new(50, "Akka.Cluster.Metrics.Serialization.ClusterMetricsMessagePackSerializer, Akka.Cluster.Metrics", "ClusterMetrics.DefaultConfig()", "ClusterMetrics.Get()"),
             [55] = new(55, "Akka.Cluster.Tools.Client.Serialization.ClusterClientMessagePackSerializer, Akka.Cluster.Tools", "ClusterClientReceptionist.DefaultConfig()", "ClusterClientReceptionist.Get()"),
+            [56] = new(56, "Akka.Remote.Serialization.MiscMessageMessagePackSerializer, Akka.Remote", "RemoteConfigFactory.Default()", null),
             [62] = new(62, "Akka.Remote.Serialization.SystemMessageMessagePackSerializer, Akka.Remote", "RemoteConfigFactory.Default()", null),
         };
 
