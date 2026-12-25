@@ -239,10 +239,8 @@ namespace Akka.Remote.Tests.Artery
                 if (!replacePeer)
                 {
                     // The dropped notice is not sent again. The peer learns of its quarantine the next time
-                    // it sends this system a message, whose inbound check answers with a fresh notice. A
-                    // heartbeat is not enough once control has stopped: its notice goes out only while
-                    // control runs, so a quarantined peer that only heartbeats opens no connection.
-                    peer!.ActorSelection(EchoPath(sender)).Tell("after-the-notice-was-dropped");
+                    // it speaks to this system, whose inbound check answers with a fresh notice.
+                    SendHeartbeat(TransportFor(peer!), AddressFor(sender));
                     var notification = await events.ExpectMsgAsync<ThisActorSystemQuarantinedEvent>(15.Seconds(), cancellationToken: cancellation);
                     notification.RemoteAddress.Should().Be(AddressFor(sender));
                 }

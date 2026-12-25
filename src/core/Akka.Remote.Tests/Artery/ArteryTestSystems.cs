@@ -10,6 +10,7 @@
 using System;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Actor.Setup;
@@ -41,6 +42,14 @@ namespace Akka.Remote.Tests.Artery
         internal static ArteryRemoting TransportOf(ActorSystem system) => (ArteryRemoting)RARP.For(system).Provider.Transport;
 
         internal static Address AddressOf(ActorSystem system) => RARP.For(system).Provider.DefaultAddress;
+
+        private static readonly MethodInfo EnqueueControlMethod = typeof(ArteryRemoting)
+            .GetMethod("EnqueueControl", BindingFlags.NonPublic | BindingFlags.Instance)
+            ?? throw new InvalidOperationException("ArteryRemoting.EnqueueControl was not found.");
+
+        /// <summary>Has <paramref name="from"/> send one transport heartbeat to <paramref name="to"/>, as its heartbeat stage does.</summary>
+        internal static void SendControlHeartbeat(ActorSystem from, Address to) =>
+            EnqueueControlMethod.Invoke(TransportOf(from), new object[] { to, new ArteryHeartbeat() });
 
         /// <summary>
         /// A loopback port that is free now and lies below every operating system's ephemeral port range

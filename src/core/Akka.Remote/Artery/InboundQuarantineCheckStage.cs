@@ -100,8 +100,8 @@ namespace Akka.Remote.Artery
         /// that sees every other member as unreachable sends only heartbeats. Without this, a node
         /// that missed the one-time notice from <see cref="ArteryRemoting.Quarantine"/> (for
         /// example, because the link was down) would never learn that it was quarantined. The rate
-        /// limit keeps the outbound traffic to a quarantined peer small. See #9010. The notice goes
-        /// out only while control to the peer runs (<see cref="NotifyOrigin"/>).
+        /// limit keeps the outbound traffic to a quarantined peer small. See #9010. The notice may
+        /// start a stopped control stream; the peer's traffic keeps it up (<see cref="NotifyOrigin"/>).
         /// </description></item>
         /// <item><description>
         /// Any other message always causes a notice.
@@ -130,20 +130,18 @@ namespace Akka.Remote.Artery
         }
 
         /// <summary>
-        /// Sends <paramref name="origin"/> a quarantine notice if <see cref="ShouldNotifyOrigin"/> says
-        /// so. A notice that a heartbeat drew goes out only while control runs, so a quarantined peer
-        /// that keeps heartbeating does not open a connection once the streams have stopped.
+        /// Records that <paramref name="origin"/>'s quarantined uid was heard from, which holds off the
+        /// stop of the streams to it, then sends it a quarantine notice if <see cref="ShouldNotifyOrigin"/>
+        /// says so. The notice starts control if it has stopped: a node back from a long cut sends only
+        /// heartbeats and must still learn it was quarantined (#9010).
         /// </summary>
         internal static void NotifyOrigin(object message, IInboundContext context, long originUid, Address origin)
         {
-            if (!ShouldNotifyOrigin(message, context, originUid))
-                return;
-
-            var notice = new ArteryQuarantined(context.LocalAddress, originUid);
-            if (IsHeartbeat(message))
-                context.SendToQuarantinedPeer(origin, notice);
-            else
-                context.SendControl(origin, notice);
+            // The answer to this side's own heartbeat is not the peer talking.
+            if (message is not ArteryHeartbeatRsp)
+                context.HeardFromQuarantinedPeer(origin);
+            if (ShouldNotifyOrigin(message, context, originUid))
+                context.SendControl(origin, new ArteryQuarantined(context.LocalAddress, originUid));
         }
 
         /// <summary>

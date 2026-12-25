@@ -618,14 +618,18 @@ namespace Akka.Remote.Tests.Artery
             }
         }
 
-        [Fact(DisplayName = "A quarantined live peer that keeps talking cannot keep this side's control stream running")]
-        public async Task Should_Stop_Control_Again_When_A_Quarantined_Peer_Draws_A_Notice()
+        [Fact(DisplayName = "A quarantined peer that sends one heartbeat after the streams to it stopped is told it is quarantined, and the streams stop again")]
+        public async Task Should_Tell_A_Quarantined_Peer_That_Only_Heartbeats_After_The_Streams_Stopped()
         {
             var cancellation = TestContext.Current.CancellationToken;
             var a = Node.Create(this, "OutboundLifecycleA");
-            // The peer keeps its control heartbeats on: they draw notices only while control runs,
-            // so once it has stopped they start nothing.
-            var b = Node.Create(this, "OutboundLifecycleB");
+            // The peer sends nothing on its own, so this side's streams to it stop (#9010's node, back
+            // from a long cut, before its first heartbeat). Nor does it put a handshake request before
+            // that heartbeat, whose reply would start control without the notice.
+            var b = Node.Create(this, "OutboundLifecycleB", extra: """
+                akka.remote.artery.advanced.control-heartbeat-interval = 1h
+                akka.remote.artery.advanced.inject-handshake-interval = 1h
+                """);
             try
             {
                 a.System.ActorOf(Props.Create(() => new Echo()), "echo");
@@ -633,16 +637,23 @@ namespace Akka.Remote.Tests.Artery
                 await ExchangeAsync(this, a.System, b.Address);
                 await ExchangeAsync(this, b.System, a.Address);
                 var association = a.AssociationTo(b);
-                var uid = association.CurrentState.UniqueRemoteAddress!.Value.Uid;
+                var told = CreateTestProbe(b.System);
+                b.System.EventStream.Subscribe(told.Ref, typeof(ThisActorSystemQuarantinedEvent));
 
-                TransportOf(a.System).Quarantine(b.Address, uid);
+                TransportOf(a.System).Quarantine(b.Address, association.CurrentState.UniqueRemoteAddress!.Value.Uid);
+                await told.ExpectMsgAsync<ThisActorSystemQuarantinedEvent>(QuietWithin, cancellationToken: cancellation);
                 await AwaitAssertAsync(() => AssertNoStream(association), QuietWithin, cancellationToken: cancellation);
 
-                // The peer does not know yet. Its next message draws a quarantine notice, which starts
-                // control again; that run must stop too.
-                var attempts = a.Connections;
-                b.System.ActorSelection($"{a.Address}/user/echo").Tell("after-quarantine");
-                await AwaitAssertAsync(() => a.Connections.Should().BeGreaterThan(attempts), QuietWithin, cancellationToken: cancellation);
+                // Nothing starts while the peer is silent. The window is also longer than the one
+                // second between two notices that heartbeats draw, so the notice below is not held
+                // back by one that this side's last heartbeat replies drew.
+                await AssertStaysQuietAsync(this, association, QuietWindow);
+                SendControlHeartbeat(b.System, a.Address);
+                var notice = await told.ExpectMsgAsync<ThisActorSystemQuarantinedEvent>(QuietWithin, cancellationToken: cancellation);
+                notice.RemoteAddress.Should().Be(a.Address);
+
+                // The peer is alive and answers this side's heartbeats on the control run the notice
+                // started. Neither those heartbeats nor the answers hold the stop off.
                 await AwaitAssertAsync(() => AssertNoStream(association), QuietWithin, cancellationToken: cancellation);
                 await AssertStaysQuietAsync(this, association, QuietWindow * 2);
             }
@@ -653,12 +664,16 @@ namespace Akka.Remote.Tests.Artery
             }
         }
 
-        [Fact(DisplayName = "Control to a quarantined peer that keeps talking stays up, and stops once the peer has been quiet for stop-quarantined-after-idle")]
-        public async Task Should_Stop_Control_To_A_Quarantined_Peer_Only_After_It_Goes_Quiet()
+        [Fact(DisplayName = "A quarantined peer that keeps talking keeps one control connection, which stops once the peer has been quiet for stop-quarantined-after-idle")]
+        public async Task Should_Keep_One_Control_Connection_To_A_Quarantined_Peer_Until_It_Goes_Quiet()
         {
             var cancellation = TestContext.Current.CancellationToken;
-            var a = Node.Create(this, "OutboundLifecycleA");
+            // Longer than the peer's 300 ms heartbeat interval, so its heartbeats alone hold the stop off.
+            var idle = 1.Seconds();
+            var a = Node.Create(this, "OutboundLifecycleA",
+                extra: $"akka.remote.artery.advanced.stop-quarantined-after-idle = {(int)idle.TotalMilliseconds}ms");
             var b = Node.Create(this, "OutboundLifecycleB");
+            ICancelable? talking = null;
             try
             {
                 a.System.ActorOf(Props.Create(() => new Echo()), "echo");
@@ -666,25 +681,27 @@ namespace Akka.Remote.Tests.Artery
                 await ExchangeAsync(this, a.System, b.Address);
                 await ExchangeAsync(this, b.System, a.Address);
                 var association = a.AssociationTo(b);
-                TransportOf(a.System).Quarantine(b.Address, association.CurrentState.UniqueRemoteAddress!.Value.Uid);
-                await AwaitAssertAsync(() => AssertNoStream(association), QuietWithin, cancellationToken: cancellation);
-
-                // Each message draws a quarantine notice, a third of stop-quarantined-after-idle apart.
                 var attempts = a.Connections;
-                var echo = b.System.ActorSelection($"{a.Address}/user/echo");
-                var talking = b.System.Scheduler.ScheduleTellRepeatedlyCancelable(
-                    TimeSpan.Zero, 100.Milliseconds(), echo, "talking", ActorRefs.NoSender);
-                var churned = await AwaitConditionNoThrowAsync(() => a.Connections - attempts > 2, 2.Seconds(),
-                    cancellationToken: cancellation);
-                talking.Cancel();
-                churned.Should().BeFalse("control to a peer that keeps talking is not torn down and opened again every interval");
+                TransportOf(a.System).Quarantine(b.Address, association.CurrentState.UniqueRemoteAddress!.Value.Uid);
 
-                // Its heartbeats alone do not keep control up, nor start it again.
+                // Heartbeats and messages, each drawing a notice at most once a second.
+                var echo = b.System.ActorSelection($"{a.Address}/user/echo");
+                talking = b.System.Scheduler.ScheduleTellRepeatedlyCancelable(
+                    TimeSpan.Zero, 100.Milliseconds(), echo, "talking", ActorRefs.NoSender);
+                var churned = await AwaitConditionNoThrowAsync(() => a.Connections != attempts, idle * 3,
+                    cancellationToken: cancellation);
+                churned.Should().BeFalse("one control connection serves a quarantined peer for as long as it talks");
+                association.CurrentRun(ArteryStreamId.Control).Should().NotBeNull("the peer is still talking");
+
+                // The peer goes quiet: it dies. The streams stop and nothing starts again.
+                talking.Cancel();
+                await b.System.Terminate().AwaitWithTimeout(10.Seconds());
                 await AwaitAssertAsync(() => AssertNoStream(association), QuietWithin, cancellationToken: cancellation);
                 await AssertStaysQuietAsync(this, association, QuietWindow * 2);
             }
             finally
             {
+                talking?.Cancel();
                 await a.System.Terminate().AwaitWithTimeout(10.Seconds());
                 await b.System.Terminate().AwaitWithTimeout(10.Seconds());
             }

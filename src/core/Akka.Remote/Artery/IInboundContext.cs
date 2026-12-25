@@ -63,11 +63,10 @@ namespace Akka.Remote.Artery
         void SendControl(Address to, object message);
 
         /// <summary>
-        /// Sends a quarantined peer the answer to its housekeeping: the notice its heartbeat drew
-        /// (#9010), or the reply to its handshake request. It goes out only while control to
-        /// <paramref name="to"/> runs, never starts it, and does not push back its quarantined stop.
+        /// Something arrived from a quarantined uid of <paramref name="from"/>: the stop of its
+        /// outbound streams counts idle time from now (design.md group 9 rule 8).
         /// </summary>
-        void SendToQuarantinedPeer(Address to, object message);
+        void HeardFromQuarantinedPeer(Address from);
 
         /// <summary>
         /// Whether <paramref name="originUid"/> is a known (handshake-completed) association,
@@ -141,18 +140,15 @@ namespace Akka.Remote.Artery
     {
         private readonly AssociationRegistry _registry;
         private readonly Action<Address, object> _sendControl;
-        private readonly Action<Address, object> _sendToQuarantinedPeer;
 
         public AssociationRegistryInboundContext(
             AssociationRegistry registry,
             UniqueAddress localAddress,
-            Action<Address, object> sendControl,
-            Action<Address, object>? sendToQuarantinedPeer = null)
+            Action<Address, object> sendControl)
         {
             _registry = registry;
             LocalAddress = localAddress;
             _sendControl = sendControl;
-            _sendToQuarantinedPeer = sendToQuarantinedPeer ?? sendControl;
         }
 
         /// <inheritdoc/>
@@ -168,7 +164,7 @@ namespace Akka.Remote.Artery
         public void SendControl(Address to, object message) => _sendControl(to, message);
 
         /// <inheritdoc/>
-        public void SendToQuarantinedPeer(Address to, object message) => _sendToQuarantinedPeer(to, message);
+        public void HeardFromQuarantinedPeer(Address from) => _registry.AssociationFor(from).RestartQuarantinedIdle();
 
         /// <inheritdoc/>
         public bool IsKnownOrigin(long originUid) => _registry.TryGetByUid(originUid) is not null;

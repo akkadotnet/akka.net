@@ -506,8 +506,7 @@ namespace Akka.Remote.Artery
                     advertisedHost = IpExtensions.SafeMapIPv6(ip);
                 var address = new Address("akka", System.Name, advertisedHost, advertisedPort);
                 _localUniqueAddress = new UniqueAddress(address, AddressUidExtension.Uid(System));
-                _inboundContext = new AssociationRegistryInboundContext(_registry, _localUniqueAddress, SendControlToAddress,
-                SendToQuarantinedPeer);
+                _inboundContext = new AssociationRegistryInboundContext(_registry, _localUniqueAddress, SendControlToAddress);
                 _defaultAddress = address;
                 _addresses = new HashSet<Address> { address };
                 _onBoundPortKnown?.Invoke(_inboundContext is not null);
@@ -1029,6 +1028,7 @@ namespace Akka.Remote.Artery
 
                     // Reliable state is reset by the delivery stage when it sees the quarantined
                     // current uid. The streams stop once the notice has had time to go out.
+                    association.RestartQuarantinedIdle();
                     ArmQuarantinedStop(address, association);
                 }
                 else
@@ -1060,21 +1060,16 @@ namespace Akka.Remote.Artery
         /// </summary>
         /// <remarks>
         /// Armed by every send and control message toward a quarantined uid, and when a uid quarantined
-        /// before its handshake handshakes, so a run that traffic started again stops again. As in
-        /// Pekko, it counts idle time: each call with <paramref name="restartsIdle"/> pushes the stop
-        /// back. An answer to the peer's housekeeping does not (<see cref="SendToQuarantinedPeer"/>), so
-        /// its heartbeats and handshake requests alone cannot keep control up.
+        /// before its handshake handshakes, so a run that traffic started again stops again. It counts
+        /// the peer's idle time: only what arrives from the quarantined uid pushes the stop back
+        /// (<see cref="Association.RestartQuarantinedIdle"/>). Nothing this side sends does, so a peer
+        /// that is gone cannot keep the streams to it running, and one that keeps talking keeps one
+        /// control connection rather than a new one every few seconds.
         /// </remarks>
-        private void ArmQuarantinedStop(Address remoteAddress, Association association, bool restartsIdle = true)
+        private void ArmQuarantinedStop(Address remoteAddress, Association association)
         {
-            if (restartsIdle)
-                association.QuarantinedTraffic();
-            if (!association.TryArmQuarantinedStop())
-                return;
-            if (!restartsIdle)
-                association.QuarantinedTraffic();
-
-            ScheduleQuarantinedStop(remoteAddress, association, _settings.StopQuarantinedAfterIdle);
+            if (association.TryArmQuarantinedStop())
+                ScheduleQuarantinedStop(remoteAddress, association, _settings.StopQuarantinedAfterIdle);
         }
 
         private void ScheduleQuarantinedStop(Address remoteAddress, Association association, TimeSpan delay)
@@ -1934,9 +1929,7 @@ namespace Akka.Remote.Artery
         /// <see cref="ISystemMessage"/> destined for reliable delivery takes (also this same queue,
         /// but with its recipient path attached).
         /// </summary>
-        private void EnqueueControl(Address remoteAddress, object message) => EnqueueControlCore(remoteAddress, message, false);
-
-        private void EnqueueControlCore(Address remoteAddress, object message, bool toQuarantinedIfRunning)
+        private void EnqueueControl(Address remoteAddress, object message)
         {
             // Fault-injection test hook (design.md gate G3 correctness suite -- induced ack loss /
             // DeathWatch-under-loss). Production default is null (disabled) -- see
@@ -1968,28 +1961,13 @@ namespace Akka.Remote.Artery
             if (!association.TryEnqueueControl(new OutboundEnvelope(message, null, null)))
                 HandleControlOverflow(remoteAddress, association, message);
 
-            // An answer to a quarantined peer's housekeeping never starts control: see SendToQuarantinedPeer.
-            if (!toQuarantinedIfRunning && !association.IsControlOutboundMaterialized)
+            if (!association.IsControlOutboundMaterialized)
                 association.EnsureControlOutboundMaterialized(a => MaterializeControlOutbound(remoteAddress, a));
 
             // A notice or a reply to a quarantined peer may have started control again (Pekko arms
             // its idle stop on every send).
             if (association.CurrentState is { UniqueRemoteAddress: { } peer } state && state.IsQuarantined(peer.Uid))
-                ArmQuarantinedStop(remoteAddress, association, restartsIdle: !toQuarantinedIfRunning);
-        }
-
-        /// <summary>
-        /// Sends a quarantined peer the answer to its housekeeping (the notice its heartbeat drew, #9010,
-        /// or the reply to its handshake request), only while control to it runs. A quarantined peer
-        /// that stays up keeps heartbeating and asking; once the streams to it have stopped, that must
-        /// not open a connection again.
-        /// </summary>
-        private void SendToQuarantinedPeer(Address to, object message)
-        {
-            // Not to a run being stopped: its stop handler would find the message queued and start
-            // control again for it.
-            if (_registry.AssociationFor(to).CurrentRun(ArteryStreamId.Control) is { IsStopping: false })
-                EnqueueControlCore(to, message, toQuarantinedIfRunning: true);
+                ArmQuarantinedStop(remoteAddress, association);
         }
 
         /// <summary>

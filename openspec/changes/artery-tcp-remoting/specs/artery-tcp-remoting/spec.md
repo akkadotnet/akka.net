@@ -111,7 +111,7 @@ sending to it. The reply from a quarantined incarnation SHALL NOT be delivered.
 #### Scenario: Inbound traffic from a quarantined uid is dropped
 - **WHEN** an envelope arrives whose origin uid this system has quarantined
 - **THEN** the envelope SHALL be dropped before dispatch, system messages included
-- **AND** a quarantine control notice SHALL be sent to the origin, unless the dropped message is itself a quarantine notice; for a heartbeat, at most one a second and only while the control stream to the origin runs
+- **AND** a quarantine control notice SHALL be sent to the origin, unless the dropped message is itself a quarantine notice; for a heartbeat, at most one a second; the notice SHALL start the control stream to the origin if it has stopped
 
 #### Scenario: New incarnation lifts quarantine
 - **WHEN** a completed handshake installs a different uid for a quarantined association
@@ -166,12 +166,13 @@ An outbound stream's queue SHALL survive connection retries inside a running str
 - **AND** `give-up-system-message-after` SHALL count from the moment the address first answers, not from when they started to wait
 
 #### Scenario: A quarantined peer that only heartbeats
-- **WHEN** a quarantined peer stays up and keeps sending heartbeats and handshake requests after this side's streams to it have stopped
-- **THEN** no outbound connection SHALL be opened toward it
+- **WHEN** a quarantined peer sends a heartbeat after this side's streams to it have stopped
+- **THEN** a quarantine notice SHALL reach it, starting the control stream again
+- **AND** while it keeps sending, one control connection SHALL serve it, not a new one each `stop-quarantined-after-idle`
 
 #### Scenario: Quarantined streams stop when idle
-- **WHEN** no traffic other than the peer's heartbeats and handshake requests and their answers has passed to or from a quarantined uid for `stop-quarantined-after-idle`
-- **THEN** every outbound stream to it SHALL stop
+- **WHEN** nothing has arrived from a quarantined uid for `stop-quarantined-after-idle`
+- **THEN** every outbound stream to it SHALL stop, whatever this side still sends it
 
 #### Scenario: New incarnation while a message stream runs
 - **WHEN** a handshake installs a new uid for an address while an ordinary or large stream whose handshake completed against the old uid is running

@@ -634,10 +634,13 @@ namespace Akka.Remote.Artery
         /// </summary>
         public bool TryArmQuarantinedStop() => Interlocked.CompareExchange(ref _quarantinedStopArmed, 1, 0) == 0;
 
-        /// <summary>Traffic to the quarantined uid: its stop counts idle time from now.</summary>
-        public void QuarantinedTraffic() => Interlocked.Exchange(ref _quarantinedTrafficTicks, _monotonicClock().Ticks);
+        /// <summary>
+        /// The quarantined uid's idle time counts from now. Called when the uid is quarantined and when
+        /// anything arrives from it; never for what this side sends (design.md group 9 rule 8).
+        /// </summary>
+        public void RestartQuarantinedIdle() => Interlocked.Exchange(ref _quarantinedTrafficTicks, _monotonicClock().Ticks);
 
-        /// <summary>How long since <see cref="QuarantinedTraffic"/> was last called.</summary>
+        /// <summary>How long since <see cref="RestartQuarantinedIdle"/> was last called.</summary>
         public TimeSpan QuarantinedIdle => TimeSpan.FromTicks(_monotonicClock().Ticks - Interlocked.Read(ref _quarantinedTrafficTicks));
 
         /// <summary>
