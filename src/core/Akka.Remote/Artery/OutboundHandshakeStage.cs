@@ -8,6 +8,7 @@
 #nullable enable
 
 using System;
+using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Event;
 using Akka.Streams;
@@ -36,8 +37,14 @@ namespace Akka.Remote.Artery
     /// retry timer resends the <see cref="HandshakeReq"/> at <c>handshake-retry-interval</c>
     /// while incomplete, and a one-shot timeout timer fails the stage with
     /// <see cref="HandshakeTimeoutException"/> after <c>handshake-timeout</c> if the handshake
-    /// never completes (the association is expected to retry the outbound stream). Neither timer
-    /// detects completion. See the next note.</para>
+    /// never completes. That stops the stream run, which drops what it queued and held; the next
+    /// send starts a new run (design.md group 9). Neither timer detects completion. See the next
+    /// note.</para>
+    ///
+    /// <para><b>A run that starts after the peer's uid is known</b> skips the wait but still sends
+    /// one <see cref="HandshakeReq"/> ahead of its first element, as Pekko does: a peer that came
+    /// back under a new uid answers it, and that answer stops the message streams of the old
+    /// incarnation.</para>
     ///
     /// <para><b>How the stage learns that the handshake completed.</b> The association pushes
     /// the news. On entering <c>ReqInProgress</c> the logic registers a <c>GetAsyncCallback</c>
@@ -110,7 +117,6 @@ namespace Akka.Remote.Artery
             TimeSpan handshakeTimeout,
             TimeSpan injectHandshakeInterval,
             bool isControlStream = true,
-            bool forceReqOnStart = false,
             ITimeProvider? timeProvider = null)
         {
             if (retryInterval <= TimeSpan.Zero)
@@ -125,7 +131,6 @@ namespace Akka.Remote.Artery
             HandshakeTimeout = handshakeTimeout;
             InjectHandshakeInterval = injectHandshakeInterval;
             IsControlStream = isControlStream;
-            ForceReqOnStart = forceReqOnStart;
             TimeProvider = timeProvider;
             Shape = new FlowShape<IOutboundEnvelope, IOutboundEnvelope>(In, Out);
         }
@@ -155,32 +160,12 @@ namespace Akka.Remote.Artery
         public bool IsControlStream { get; }
 
         /// <summary>
-        /// <see langword="true"/> when this materialization is a design.md group 9 RECONNECT
-        /// (a fresh materialization after the previous outbound stream terminated), rather than an
-        /// association's first-ever materialization. Forces <see cref="Logic.PreStart"/> to always
-        /// go through <c>ReqInProgress</c> (send/await a fresh <see cref="HandshakeReq"/>) instead
-        /// of the G2 fast-path shortcut that treats "an association already exists for this
-        /// address" as "handshake already complete".
-        ///
-        /// <para>
-        /// <b>Why the fast path is unsafe across a restart.</b> <see cref="Artery.AssociationState.UniqueRemoteAddress"/>
-        /// matches by ADDRESS, not by CURRENT LIVE CONNECTION — after a peer restarts under a new
-        /// uid, the association's cached state still shows the OLD uid until the fresh handshake
-        /// completes. A reconnected stream that trusted the stale "already associated" state would
-        /// start flowing ordinary traffic (or, on the control stream, wait out a full
-        /// <c>control-heartbeat-interval</c> before ever re-injecting) toward a peer that has never
-        /// actually handshaked THIS uid's connection — the new peer's <see cref="InboundHandshakeStage"/>
-        /// would drop every such envelope as an unknown origin (design.md group 9's reconnect
-        /// correctness suite is what surfaced this). Forcing a fresh Req on every restart is always
-        /// safe regardless of whether the peer's uid actually changed — a same-uid <see cref="HandshakeRsp"/>
-        /// is an idempotent no-op (see <see cref="Artery.AssociationState.CompleteHandshake"/>) — it
-        /// only costs one extra round trip. The G2 fast path is preserved for a stream's FIRST-ever
-        /// materialization (<see langword="false"/>, the default), where "another stream on this
-        /// same association already completed OUR OWN handshake" is a legitimate, still-current
-        /// signal -- see <c>Logic.CanSkipOwnHandshake</c> for what counts as that, post-#8496.
-        /// </para>
+        /// Completes when this stage's logic has stopped and reported what it held. The run's stop
+        /// handler waits for it before it drains the queue and lets a new run start.
         /// </summary>
-        public bool ForceReqOnStart { get; }
+        public Task Stopped => _stopped.Task;
+
+        private readonly TaskCompletionSource<Done> _stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Inlet<IOutboundEnvelope> In { get; } = new("OutboundHandshake.in");
         public Outlet<IOutboundEnvelope> Out { get; } = new("OutboundHandshake.out");
@@ -219,19 +204,6 @@ namespace Akka.Remote.Artery
             /// </summary>
             private ITimeProvider _timeProvider = null!;
 
-            /// <summary>
-            /// Only meaningful when <see cref="OutboundHandshakeStage.ForceReqOnStart"/> -- the
-            /// <see cref="IOutboundContext.HandshakeGeneration"/> value observed at
-            /// <see cref="PreStart"/>, BEFORE this materialization's own fresh
-            /// <see cref="HandshakeReq"/> has had any chance to be answered. Completion is only
-            /// recognized once the CURRENT generation has advanced PAST this baseline -- proving a
-            /// handshake round-trip was processed AFTER this materialization started, not merely
-            /// that "some association already exists for this address" (which could be stale
-            /// leftover state from a peer that has since restarted -- see
-            /// <see cref="OutboundHandshakeStage.ForceReqOnStart"/>'s remarks).
-            /// </summary>
-            private long _handshakeGenerationBaseline;
-
             public Logic(OutboundHandshakeStage stage) : base(stage.Shape)
             {
                 _stage = stage;
@@ -250,14 +222,17 @@ namespace Akka.Remote.Artery
 
                 var state = _stage.Context.AssociationState;
 
-                if (!_stage.ForceReqOnStart && CanSkipOwnHandshake(state))
+                if (CanSkipOwnHandshake(state))
                 {
                     _state = State.Completed;
+                    if (!_stage.IsControlStream)
+                        _stage.Context.HandshakeCompleted(state.UniqueRemoteAddress!.Value.Uid);
+                    _reinjectDue = true;
                     ScheduleRepeatedly(LivenessTimerKey, _stage.InjectHandshakeInterval);
                     return;
                 }
 
-                if (!_stage.ForceReqOnStart && !_stage.IsControlStream && !state.OutboundHandshakeCompleted &&
+                if (!_stage.IsControlStream && !state.OutboundHandshakeCompleted &&
                     state.UniqueRemoteAddress is not null)
                 {
                     // This is the issue #8496 ordering. The peer dialed us first, so we know its
@@ -270,7 +245,6 @@ namespace Akka.Remote.Artery
                         _stage.Context.RemoteAddress);
                 }
 
-                _handshakeGenerationBaseline = _stage.Context.HandshakeGeneration;
                 _state = State.ReqInProgress;
                 ScheduleRepeatedly(RetryTimerKey, _stage.RetryInterval);
                 ScheduleOnce(TimeoutTimerKey, _stage.HandshakeTimeout);
@@ -293,21 +267,16 @@ namespace Akka.Remote.Artery
                 // This is hygiene, not a race fix.
                 UnsubscribeHandshakeStateChanged();
 
-                // _pendingMessage is ALREADY out of the association-owned channel (OnPush grabbed
-                // it, see below) -- if this materialization stops here, before ever completing the
-                // handshake, that element would otherwise vanish with no Dropped event and no log.
-                // SystemMessageDeliveryStage traffic is covered upstream by its own
-                // association-owned resend buffer, which survives a restart; plain control traffic
-                // is not (HandshakeReq, ArteryHeartbeat, ArteryQuarantined,
-                // ClearSystemMessageDelivery, and -- unwrapped, see
-                // ArteryRemoting.EnqueueDaemonMsgCreate -- DaemonMsgCreate). ReturnUndelivered
-                // re-offers it to the same channel this materialization was reading from, and
-                // publishes Dropped instead of discarding it silently when that channel has no room.
-                if (_pendingMessage is { } orphan)
+                // The held element is already out of the queue, so the run's drain cannot see it.
+                // A numbered system message stays in the delivery stage's buffer, which reports it.
+                if (_pendingMessage is { } held)
                 {
                     _pendingMessage = null;
-                    _stage.Context.ReturnUndelivered(orphan);
+                    if (held.Message is not SystemMessageEnvelope)
+                        _stage.Context.Dropped(held);
                 }
+
+                _stage._stopped.TrySetResult(Done.Instance);
             }
 
             private void UnsubscribeHandshakeStateChanged()
@@ -508,34 +477,21 @@ namespace Akka.Remote.Artery
                 if (_state == State.Completed)
                     return;
 
-                // Read before the state: the generation advances only after the state is published.
-                var generation = _stage.Context.HandshakeGeneration;
                 var state = _stage.Context.AssociationState;
 
                 if (state.UniqueRemoteAddress is not { } remote ||
                     !Equals(remote.Address, _stage.Context.RemoteAddress))
                     return;
 
-                // If we are not the control stream, we cannot continue until the handshake is
-                // done. The generation counter below also advances on the peer's own inbound Req,
-                // so without this check an ordinary stream would complete on a Req retry that
-                // lands while we wait for our Rsp. That is issue #8496 again.
+                // If we are not the control stream, we cannot continue until the peer answered a
+                // Req of ours. The peer's own inbound Req also sets its uid, so without this check
+                // an ordinary stream would complete before the peer knows our uid (issue #8496).
                 if (!_stage.IsControlStream && !state.OutboundHandshakeCompleted)
                     return;
 
-                // A materialization that reached ReqInProgress (either its own first-ever
-                // handshake, or a design.md group 9 restart via ForceReqOnStart) must observe the
-                // HANDSHAKE GENERATION advance PAST this Logic instance's own baseline -- not
-                // merely "AssociationState currently shows some peer for this address" -- proving
-                // a Req/Rsp round-trip was actually processed AFTER this materialization started.
-                // Without this, a restarted stream would trust STALE state left over from a peer
-                // that has since restarted under a new uid and start flowing traffic to it before
-                // it has ever actually handshaked THIS connection (design.md group 9's reconnect
-                // correctness suite is what surfaced this -- see ForceReqOnStart's remarks).
-                if (generation <= _handshakeGenerationBaseline)
-                    return;
-
                 _state = State.Completed;
+                if (!_stage.IsControlStream)
+                    _stage.Context.HandshakeCompleted(remote.Uid);
                 CancelTimer(RetryTimerKey);
                 CancelTimer(TimeoutTimerKey);
                 UnsubscribeHandshakeStateChanged();

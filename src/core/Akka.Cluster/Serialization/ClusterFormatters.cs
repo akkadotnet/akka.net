@@ -35,7 +35,7 @@ internal sealed class AppVersionFormatter : IAkkaMessagePackFormatter<AppVersion
         {
             return AppVersion.Create(version);
         }
-        catch (Exception ex) when (ex is FormatException or OverflowException)
+        catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentException)
         {
             throw new System.Runtime.Serialization.SerializationException("Invalid app version in cluster message.", ex);
         }

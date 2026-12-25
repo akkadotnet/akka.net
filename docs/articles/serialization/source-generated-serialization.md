@@ -484,7 +484,8 @@ public sealed class GapHeartbeat : IGapFixProtocol
 
 ### Nested `[AkkaSerializable]` Value Objects
 
-A field can be typed as another `[AkkaSerializable]` type, with unlimited nesting depth. A
+A field can be typed as another `[AkkaSerializable]` type. Only a type that can contain itself has a
+[nesting limit](#nesting-limit). A
 nested-only type never serves as a top-level protocol message. It needs no `Manifest`. Manifests
 exist for top-level dispatch. A nested type is never looked up by manifest on its own:
 
@@ -1299,14 +1300,23 @@ payload does not. An envelope can also report an [`UnknownSize`](xref:Akka.Seria
 hint, whenever the inner serializer cannot report an exact size. Unknown size is transitive. One
 unknown-size payload makes every enclosing serializer's `SizeHint` report unknown too.
 
-Envelope payloads legitimately nest a level or two. A delivery message might wrap a user payload
-that is itself enveloped. Unbounded nesting is only reachable when a message type declares itself,
-directly or transitively, as its own envelope payload. That is an application bug. Left unchecked,
-it recurses until the thread stack overflows, an uncatchable process kill. `AkkaSerializer` caps
-nesting at 100 per call. Past that depth, it throws a catchable `SerializationException` reporting
-it exceeded the maximum depth. This happens on write, size, and read alike. It matches the
-recursion limit `Google.Protobuf` already enforces. See `EnvelopeDepthGuardSpec` for the full
-behavior. That spec also proves the depth counter always unwinds after a failure.
+### Nesting Limit
+
+One message can be nested at most 100 levels deep. A level is an envelope payload, or a message whose
+type can contain itself, directly or through other messages:
+
+```csharp
+[AkkaSerializable]
+public sealed record Comment(
+    [property: AkkaField(1)] string Text,
+    [property: AkkaField(2)] Comment? ReplyTo);
+```
+
+Every message on the way back to the same type counts as a level, and so do an F# `voption` and `Result`.
+
+Past the limit, writing, sizing, and reading all throw a `SerializationException`. Without the limit, deep
+nesting would overflow the stack and kill the process. The limit is on depth, not size: a `List<Comment>`
+with 10,000 separate comments is fine. Send deeper data as a flat collection.
 
 ## Hand-Written Formatters
 
