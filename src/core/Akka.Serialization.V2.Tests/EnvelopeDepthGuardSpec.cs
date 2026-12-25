@@ -8,6 +8,7 @@
 #nullable enable
 using System;
 using System.Buffers;
+using System.Linq;
 using System.Runtime.Serialization;
 using Akka.Actor;
 using Akka.Configuration;
@@ -321,7 +322,52 @@ public sealed class EnvelopeDepthGuardSpec : AkkaSpec
 
         recovered.Should().Be(shallow);
     }
+
+    [Theory(DisplayName = "Should_ThrowSerializationException_When_AMessageContainsItselfTooDeeply")]
+    [InlineData(100, false)]
+    [InlineData(50, true)] // every node also goes through a branch, so it counts twice
+    public void Should_ThrowSerializationException_When_AMessageContainsItselfTooDeeply(int maxNodes, bool viaBranch)
+    {
+        SelfNestingMessage Build(int nodes)
+        {
+            var message = new SelfNestingMessage(nodes, null, null);
+            for (var i = 1; i < nodes; i++)
+                message = viaBranch
+                    ? new SelfNestingMessage(i, null, new SelfNestingBranch(new[] { message }))
+                    : new SelfNestingMessage(i, message, null);
+            return message;
+        }
+
+        var serializer = (SerializerV2)Sys.Serialization.FindSerializerFor(new SelfNestingMessage(1, null, null));
+        var deepest = Build(maxNodes);
+        var bytes = serializer.ToBinary(deepest);
+        serializer.SizeHint(deepest).Should().Be(bytes.Length);
+
+        Action write = () => serializer.ToBinary(Build(maxNodes + 1));
+        Action size = () => serializer.SizeHint(Build(maxNodes + 1));
+        // { 1: 0, 2: { 1: 0, 2: deepest } }
+        var tooDeep = new byte[] { 0x82, 1, 0, 2, 0x82, 1, 0, 2 }.Concat(bytes).ToArray();
+        Action read = () => serializer.FromBinary(tooDeep, SelfNestingMessage.ManifestName);
+        write.Should().Throw<SerializationException>().WithMessage("*maximum depth*");
+        size.Should().Throw<SerializationException>().WithMessage("*maximum depth*");
+        read.Should().Throw<SerializationException>().WithMessage("*maximum depth*");
+
+        // Reading the deepest allowed message last also proves the failures left the counter at zero.
+        serializer.ToBinary(serializer.FromBinary(bytes, SelfNestingMessage.ManifestName)).Should().Equal(bytes);
+    }
 }
+
+[AkkaSerializable(Manifest = ManifestName)]
+public sealed record SelfNestingMessage(
+    [property: AkkaField(1)] int Value,
+    [property: AkkaField(2)] SelfNestingMessage? Next,
+    [property: AkkaField(3)] SelfNestingBranch? Branch) : IGeneratedTestProtocol
+{
+    public const string ManifestName = "self-nesting-v1";
+}
+
+[AkkaSerializable]
+public sealed record SelfNestingBranch([property: AkkaField(1)] SelfNestingMessage[] Children);
 
 public sealed record HandWrittenPayload(string Text);
 

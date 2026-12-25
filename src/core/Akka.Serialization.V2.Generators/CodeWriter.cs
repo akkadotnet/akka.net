@@ -195,6 +195,12 @@ internal sealed class CodeWriter
     /// <summary>Opens an expression block (e.g. a switch expression): writes <c>{</c>, indents; dispose unindents and writes <c>};</c>.</summary>
     public BlockScope ExpressionBlock() => new(this, "};");
 
+    /// <summary>
+    /// Counts the enclosed statements as one level of message nesting, or does nothing when
+    /// <paramref name="isRecursive"/> is false.
+    /// </summary>
+    public NestingScope Nesting(bool isRecursive) => isRecursive ? new NestingScope(this) : default;
+
     /// <summary>Indents one level with no braces (single-statement <c>if</c>/<c>else</c> bodies); dispose unindents.</summary>
     public IndentScope Indented() => new(this);
 
@@ -518,6 +524,31 @@ internal readonly ref struct BlockScope
     }
 
     public void Dispose() => _writer.CloseScope(_closer);
+}
+
+/// <summary>Wraps the enclosed statements in EnterNested/ExitNested calls. A default instance does nothing.</summary>
+internal readonly ref struct NestingScope
+{
+    private readonly CodeWriter? _writer;
+
+    internal NestingScope(CodeWriter writer)
+    {
+        _writer = writer;
+        writer.Line("EnterNested();");
+        writer.Line("try");
+        writer.OpenScope();
+    }
+
+    public void Dispose()
+    {
+        if (_writer is null)
+            return;
+
+        _writer.CloseScope("}");
+        _writer.Line("finally");
+        using (_writer.Block())
+            _writer.Line("ExitNested();");
+    }
 }
 
 /// <summary>Pure indentation scope for brace-less single-statement bodies.</summary>
