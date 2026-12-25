@@ -25,16 +25,17 @@ internal sealed class ExceptionMessagePackFormatter : IAkkaMessagePackFormatter<
 
     public void Write(ref BufferWriterWriteBuffer writer, Exception value) => Write(ref writer, value, 0);
 
+    // Inner exceptions past MaxDepth are dropped. Failing the write would stall the system-message stream.
+
     private static void Write(ref BufferWriterWriteBuffer writer, Exception value, int depth)
     {
-        CheckDepth(depth);
         writer.WriteArrayHeader(FieldCount);
         writer.WriteString(ExceptionSupport.GetOriginalTypeName(value));
         writer.WriteString(value.Message);
         writer.WriteString(value.Source);
         writer.WriteString(value.StackTrace);
 
-        if (value.InnerException is { } inner)
+        if (depth + 1 < MaxDepth && value.InnerException is { } inner)
             Write(ref writer, inner, depth + 1);
         else
             writer.WriteNil();
@@ -44,7 +45,9 @@ internal sealed class ExceptionMessagePackFormatter : IAkkaMessagePackFormatter<
 
     private static Exception Read(ref MessagePackReader reader, int depth)
     {
-        CheckDepth(depth);
+        if (depth >= MaxDepth)
+            throw new SerializationException($"Remote exception nesting exceeded the maximum depth of {MaxDepth}.");
+
         var count = reader.ReadArrayHeader();
         if (count < FieldCount)
             throw new SerializationException($"Expected at least {FieldCount} exception fields, got {count}.");
@@ -64,10 +67,4 @@ internal sealed class ExceptionMessagePackFormatter : IAkkaMessagePackFormatter<
     }
 
     public int SizeOf(Exception value) => SerializerV2.UnknownSize;
-
-    private static void CheckDepth(int depth)
-    {
-        if (depth >= MaxDepth)
-            throw new SerializationException($"Remote exception nesting exceeded the maximum depth of {MaxDepth}.");
-    }
 }
