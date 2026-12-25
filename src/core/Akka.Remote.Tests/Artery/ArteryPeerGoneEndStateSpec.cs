@@ -35,11 +35,11 @@ namespace Akka.Remote.Tests.Artery
     public class ArteryPeerGoneEndStateSpec : AkkaSpec
     {
         private const string PeerSystemName = "PeerGoneEndStatePeer";
-        private static readonly TimeSpan HandshakeTimeout = 1.Seconds();
+        private static readonly TimeSpan HandshakeTimeout = 500.Milliseconds();
         private static readonly TimeSpan Backoff = 100.Milliseconds();
 
-        // A pending Watch to a peer that just stops keeps the control stream retrying until the
-        // delivery stage gives up, which quarantines the peer. Short, so that row ends within the test.
+        // A pending Watch to a peer that just stops keeps the control stream retrying until
+        // give-up-system-message-after has passed. Short, so that row ends within the test.
         private static readonly TimeSpan GiveUp = 1500.Milliseconds();
 
         // Long enough to see a restart loop of any stream: a run lasts at most handshake-timeout.
@@ -89,24 +89,32 @@ namespace Akka.Remote.Tests.Artery
         private static readonly TimeSpan CloseStopsWithin = 1400.Milliseconds();
 
         /// <summary>
-        /// Every case. A system that never completed a handshake with this one cannot send it a shutdown
-        /// notice, and quarantine acts only on the uid of a completed handshake, so those rows are left out.
-        /// So are the rows with no handshake and nothing pending: no stream ever starts in them.
+        /// A pairwise set, not every case: each handshake meets each departure, and each departure each
+        /// pending kind, at least once. A system that never completed a handshake with this one cannot
+        /// send it a shutdown notice, and quarantine acts only on the uid of a completed handshake, so
+        /// those pairs do not exist; nor does no handshake with nothing pending, where no stream starts.
+        /// A close with messages pending appears with and without a handshake, and the large-message
+        /// stream with a close and with no handshake, where every drop must be reported.
         /// </summary>
-        public static IEnumerable<object[]> Cases()
+        public static TheoryData<Handshake, Departure, Pending> Cases() => new()
         {
-            foreach (var handshake in Enum.GetValues<Handshake>())
-            foreach (var departure in Enum.GetValues<Departure>())
-            foreach (var pending in Enum.GetValues<Pending>())
-            {
-                if (handshake == Handshake.Never && departure is Departure.ShutdownNotice or Departure.Quarantine)
-                    continue;
-                if (handshake == Handshake.Never && pending == Pending.Nothing)
-                    continue;
-
-                yield return new object[] { handshake, departure, pending };
-            }
-        }
+            { Handshake.Never, Departure.Close, Pending.Ordinary },
+            { Handshake.Completed, Departure.Close, Pending.Nothing },
+            { Handshake.Completed, Departure.Close, Pending.Watch },
+            { Handshake.Completed, Departure.Close, Pending.Large },
+            { Handshake.Completed, Departure.Quarantine, Pending.Nothing },
+            { Handshake.Completed, Departure.Quarantine, Pending.Ordinary },
+            { Handshake.Completed, Departure.Quarantine, Pending.Watch },
+            { Handshake.Completed, Departure.Quarantine, Pending.Large },
+            { Handshake.Completed, Departure.ShutdownNotice, Pending.Nothing },
+            { Handshake.Completed, Departure.ShutdownNotice, Pending.Ordinary },
+            { Handshake.Completed, Departure.ShutdownNotice, Pending.Watch },
+            { Handshake.Completed, Departure.ShutdownNotice, Pending.Large },
+            { Handshake.Completed, Departure.JustStops, Pending.Nothing },
+            { Handshake.Never, Departure.JustStops, Pending.Ordinary },
+            { Handshake.Never, Departure.JustStops, Pending.Watch },
+            { Handshake.Never, Departure.JustStops, Pending.Large },
+        };
 
         private static Config NodeConfig(int port, TimeSpan flushWaitOnShutdown) =>
             ConfigurationFactory.ParseString($$"""

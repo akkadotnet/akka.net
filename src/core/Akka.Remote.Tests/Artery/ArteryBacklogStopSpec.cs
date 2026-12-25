@@ -160,7 +160,7 @@ namespace Akka.Remote.Tests.Artery
                 HeldSerializer.Gate.Set();
 
                 var delivered = new List<int>();
-                while (await received.ReceiveOneAsync(TimeSpan.FromSeconds(3), cancellation) is Held held)
+                while (await received.ReceiveOneAsync(TimeSpan.FromMilliseconds(1500), cancellation) is Held held)
                     delivered.Add(held.Seq);
                 var droppedSeqs = new List<int>();
                 while (await dropped.ReceiveOneAsync(TimeSpan.FromMilliseconds(500), cancellation) is Dropped d)

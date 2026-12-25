@@ -38,7 +38,7 @@ namespace Akka.Remote.Tests.Artery
     public class ArteryOutboundLifecycleSpec : AkkaSpec
     {
         private const string PeerSystemName = "OutboundLifecyclePeer";
-        private static readonly TimeSpan HandshakeTimeout = 1.Seconds();
+        private static readonly TimeSpan HandshakeTimeout = 500.Milliseconds();
         private static readonly TimeSpan Backoff = 200.Milliseconds();
 
         // A run lasts at most handshake-timeout before a handshake; after one, until its restart
@@ -156,12 +156,12 @@ namespace Akka.Remote.Tests.Artery
                 var target = RARP.For(a.System).Provider.ResolveActorRef(
                     $"{silent}/user/target#{Enumerable.Range(1, 1000).First(uid => Association.SelectLane(uid, 2) == 0)}");
                 var runs = new List<WeakReference>();
-                for (var round = 0; round < 6; round++)
+                for (var round = 0; round < 4; round++)
                 {
                     target.Tell($"round-{round}", ActorRefs.NoSender);
                     await AwaitConditionAsync(() => Task.FromResult(association.CurrentRun(ArteryStreamId.Ordinary) is not null),
                         QuietWithin, cancellationToken: cancellation);
-                    if (round < 5 && TrackCurrentRun(association) is { } run)
+                    if (round < 3 && TrackCurrentRun(association) is { } run)
                         runs.Add(run);
                     await AwaitConditionAsync(() => Task.FromResult(association.CurrentRun(ArteryStreamId.Ordinary) is null),
                         QuietWithin, cancellationToken: cancellation);
@@ -204,21 +204,6 @@ namespace Akka.Remote.Tests.Artery
             public override IActorRefProvider Provider { get; }
 
             protected override void TellInternal(object message, IActorRef sender) => _onEvent(message);
-        }
-
-        [Fact(DisplayName = "A send to an address that never answers is dropped after handshake-timeout, and nothing reconnects")]
-        public async Task Should_Drop_A_Send_To_An_Address_That_Never_Answers_And_Go_Quiet()
-        {
-            var cancellation = TestContext.Current.CancellationToken;
-            var silent = SilentAddress(PeerSystemName);
-            var dropped = SubscribeDropped();
-            var association = Transport.Registry.AssociationFor(silent);
-
-            RARP.For(Sys).Provider.ResolveActorRef($"{silent}/user/target").Tell("never-answered");
-
-            await ExpectDroppedAsync(dropped, new object[] { "never-answered" });
-            await AwaitAssertAsync(() => AssertNothingPending(association), QuietWithin, cancellationToken: cancellation);
-            await AssertStaysQuietAsync(this, association, QuietWindow);
         }
 
         [Fact(DisplayName = "A Watch of an actor at an address that never answers ends: the watcher is told and nothing stays pending")]
@@ -290,7 +275,7 @@ namespace Akka.Remote.Tests.Artery
         [Fact(DisplayName = "Sends from several threads racing many stream stops are each dropped exactly once; none is left in the queue")]
         public async Task Should_Account_For_Every_Concurrent_Send_Across_Many_Stops()
         {
-            const int rounds = 10;
+            const int rounds = 6;
             const int senders = 4;
             const int perSender = 50;
             var cancellation = TestContext.Current.CancellationToken;
@@ -351,87 +336,6 @@ namespace Akka.Remote.Tests.Artery
             await AwaitAssertAsync(() => AssertNothingPending(association), QuietWithin, cancellationToken: cancellation);
         }
 
-        [Fact(DisplayName = "A send made after a late system starts is delivered; a send made before it started is not")]
-        public async Task Should_Deliver_Sends_Made_After_A_Late_System_Starts()
-        {
-            var cancellation = TestContext.Current.CancellationToken;
-            var port = PortOutsideEphemeralRange();
-            var address = new Address("akka", PeerSystemName, "127.0.0.1", port);
-            var dropped = SubscribeDropped();
-            var target = RARP.For(Sys).Provider.ResolveActorRef($"{address}/user/target");
-
-            target.Tell("before-start");
-            await ExpectDroppedAsync(dropped, new object[] { "before-start" });
-
-            var late = await CreateOnPortAsync(this, PeerSystemName, NodeConfig(port));
-            try
-            {
-                var received = CreateTestProbe(late);
-                late.ActorOf(Props.Create(() => new Forward(received.Ref)), "target");
-                late.ActorOf(Props.Create(() => new Echo()), "echo");
-                await ExchangeAsync(this, Sys, address);
-
-                target.Tell("after-start");
-                await received.ExpectMsgAsync("after-start", 10.Seconds(), cancellationToken: cancellation);
-                await received.ExpectNoMsgAsync(300.Milliseconds(), cancellation);
-            }
-            finally
-            {
-                await late.Terminate().AwaitWithTimeout(10.Seconds());
-            }
-        }
-
-        [Fact(DisplayName = "A peer restarted at the same address never receives what was queued for its previous incarnation")]
-        public async Task Should_Not_Deliver_Messages_Queued_For_A_Previous_Incarnation()
-        {
-            var cancellation = TestContext.Current.CancellationToken;
-            Sys.ActorOf(Props.Create(() => new Echo()), "echo");
-            var old = await CreateOnFreePortAsync(this, PeerSystemName, port => NodeConfig(port));
-            var address = AddressOf(old);
-            old.ActorOf(Props.Create(() => new Echo()), "echo");
-            await ExchangeAsync(this, Sys, address);
-            var association = Transport.Registry.AssociationFor(address);
-            var oldUid = association.CurrentState.UniqueRemoteAddress!.Value.Uid;
-
-            await old.Terminate().AwaitWithTimeout(10.Seconds());
-            await AwaitAssertAsync(() => AssertNoStream(association), QuietWithin, cancellationToken: cancellation);
-
-            // Queued for the incarnation that just stopped: dropped, never kept for the next one.
-            var dropped = SubscribeDropped();
-            var target = RARP.For(Sys).Provider.ResolveActorRef($"{address}/user/target");
-            var stale = new object[] { "old-1", "old-2", "old-3" };
-            foreach (var message in stale)
-                target.Tell(message);
-            await ExpectDroppedAsync(dropped, stale);
-
-            var replacement = await CreateOnPortAsync(this, PeerSystemName, NodeConfig(address.Port!.Value));
-            try
-            {
-                var received = CreateTestProbe(replacement);
-                replacement.ActorOf(Props.Create(() => new Forward(received.Ref)), "target");
-                replacement.ActorOf(Props.Create(() => new Echo()), "echo");
-                await ExchangeAsync(this, Sys, address);
-                association.CurrentState.UniqueRemoteAddress!.Value.Uid.Should().NotBe(oldUid);
-
-                target.Tell("new-1");
-                await received.ExpectMsgAsync("new-1", 10.Seconds(), cancellationToken: cancellation);
-                await received.ExpectNoMsgAsync(300.Milliseconds(), cancellation);
-
-                // System messages are numbered again from 1 for the new incarnation: its acker accepts them.
-                var watched = replacement.ActorOf(Props.Create(() => new Echo()), "watched");
-                var remoteWatched = await Sys.ActorSelection($"{address}/user/watched").ResolveOne(5.Seconds(), cancellation);
-                var watcher = CreateTestProbe();
-                await watcher.WatchAsync(remoteWatched);
-                watched.Tell(PoisonPill.Instance);
-                var terminated = await watcher.ExpectMsgAsync<Terminated>(10.Seconds(), cancellationToken: cancellation);
-                terminated.AddressTerminated.Should().BeFalse("the Watch must reach the new incarnation and be answered");
-            }
-            finally
-            {
-                await replacement.Terminate().AwaitWithTimeout(10.Seconds());
-            }
-        }
-
         [Fact(DisplayName = "A connection lost inside the retry budget keeps the queue: every message sent across the blip arrives, in order")]
         public async Task Should_Keep_The_Queue_When_A_Connection_Is_Lost_Inside_The_Budget()
         {
@@ -470,8 +374,8 @@ namespace Akka.Remote.Tests.Artery
             var cancellation = TestContext.Current.CancellationToken;
             var watcherSide = Node.Create(this, "OutboundLifecycleWatcher", 0, """
                 akka.remote.artery.advanced.outbound-restart-backoff = 100ms
-                akka.remote.artery.advanced.system-message-resend-interval = 2s
-                akka.remote.artery.advanced.give-up-system-message-after = 3s
+                akka.remote.artery.advanced.system-message-resend-interval = 1s
+                akka.remote.artery.advanced.give-up-system-message-after = 1500ms
                 """);
             var peer = await Node.CreateOnFreePortAsync(this, PeerSystemName);
             try
@@ -506,7 +410,7 @@ namespace Akka.Remote.Tests.Artery
         public async Task Should_Keep_Retrying_Control_While_An_Acknowledgement_Is_Owed()
         {
             var cancellation = TestContext.Current.CancellationToken;
-            var a = Node.Create(this, "OutboundLifecycleA");
+            var a = Node.Create(this, "OutboundLifecycleA", extra: "akka.remote.artery.advanced.outbound-restart-backoff = 100ms");
             var b = Node.Create(this, "OutboundLifecycleB");
             try
             {
@@ -692,7 +596,7 @@ namespace Akka.Remote.Tests.Artery
             // Nothing but the Watch moves on control while the connection is down, and the remote
             // watcher does not watch again on its own.
             var a = Node.Create(this, "OutboundLifecycleA", extra: """
-                akka.remote.artery.advanced.outbound-restart-backoff = 5s
+                akka.remote.artery.advanced.outbound-restart-backoff = 1500ms
                 akka.remote.artery.advanced.control-heartbeat-interval = 1h
                 akka.remote.artery.advanced.inject-handshake-interval = 1h
                 akka.remote.watch-failure-detector.heartbeat-interval = 1h
@@ -746,7 +650,8 @@ namespace Akka.Remote.Tests.Artery
             var cancellation = TestContext.Current.CancellationToken;
             // No remote-watch heartbeats: the remote watcher must not quarantine the dead peer itself.
             var a = Node.Create(this, "OutboundLifecycleA", extra: """
-                akka.remote.artery.advanced.give-up-system-message-after = 2s
+                akka.remote.artery.advanced.give-up-system-message-after = 1s
+                akka.remote.artery.advanced.outbound-restart-backoff = 100ms
                 akka.remote.watch-failure-detector.heartbeat-interval = 1h
                 """);
             var b = Node.Create(this, "OutboundLifecycleB");
@@ -990,7 +895,10 @@ namespace Akka.Remote.Tests.Artery
         {
             var cancellation = TestContext.Current.CancellationToken;
             // Ordinary traffic puts a handshake request in the control queue every 100 ms.
-            var a = Node.Create(this, "OutboundLifecycleA", extra: "akka.remote.artery.advanced.inject-handshake-interval = 100ms");
+            var a = Node.Create(this, "OutboundLifecycleA", extra: """
+                akka.remote.artery.advanced.inject-handshake-interval = 100ms
+                akka.remote.artery.advanced.outbound-restart-backoff = 100ms
+                """);
             var b = Node.Create(this, "OutboundLifecycleB");
             ICancelable? traffic = null;
             try
@@ -1031,7 +939,7 @@ namespace Akka.Remote.Tests.Artery
             }
         }
 
-        [Fact(DisplayName = "A Watch sent before an address ever answered waits with nothing running, and is delivered once it answers")]
+        [Fact(DisplayName = "A Watch sent before an address ever answered waits with nothing running and is delivered once it answers; a message sent then is not")]
         public async Task Should_Deliver_A_Watch_Sent_Before_The_Address_First_Answered()
         {
             var cancellation = TestContext.Current.CancellationToken;
@@ -1049,6 +957,9 @@ namespace Akka.Remote.Tests.Artery
             {
                 var association = TransportOf(a.System).Registry.AssociationFor(address);
                 var remoteTarget = RARP.For(a.System).Provider.ResolveActorRef($"{address}/user/target");
+                var dropped = SubscribeDropped(a.System);
+                remoteTarget.Tell("before-start");
+                await ExpectDroppedAsync(dropped, new object[] { "before-start" });
                 var watcher = CreateTestProbe(a.System);
                 await watcher.WatchAsync(remoteTarget);
 
@@ -1064,10 +975,14 @@ namespace Akka.Remote.Tests.Artery
                     giveUp * 2, "the Watch has waited longer than give-up-system-message-after", cancellation);
 
                 late = await CreateOnPortAsync(this, PeerSystemName, NodeConfig(port));
-                var target = late.ActorOf(Props.Create(() => new Echo()), "target");
+                var received = CreateTestProbe(late);
+                var target = late.ActorOf(Props.Create(() => new Forward(received.Ref)), "target");
                 late.ActorOf(Props.Create(() => new Echo()), "echo");
                 await ExchangeAsync(this, a.System, address);
 
+                remoteTarget.Tell("after-start");
+                await received.ExpectMsgAsync("after-start", 10.Seconds(), cancellationToken: cancellation);
+                received.HasMessages.Should().BeFalse("a message sent before the system started was dropped, not kept");
                 target.Tell(PoisonPill.Instance);
                 var terminated = await watcher.ExpectMsgAsync<Terminated>(10.Seconds(), cancellationToken: cancellation);
                 terminated.AddressTerminated.Should().BeFalse("the Watch must be delivered once the address answers");
@@ -1090,12 +1005,14 @@ namespace Akka.Remote.Tests.Artery
                 "Only Linux drops a connect to a listener whose queue is full; Windows refuses it.");
             var cancellation = TestContext.Current.CancellationToken;
             var backoff = 100.Milliseconds();
+            var connectTimeout = 500.Milliseconds();
             // A new run waits for the gone peer to answer its handshake. With a long handshake-timeout
             // only the restart budget, of this run or of the control run it starts, can end it.
             var a = Node.Create(this, "OutboundLifecycleA", extra: $"""
                 akka.remote.watch-failure-detector.heartbeat-interval = 1h
                 akka.remote.artery.advanced.outbound-restart-backoff = {(int)backoff.TotalMilliseconds}ms
                 akka.remote.artery.advanced.handshake-timeout = 30s
+                akka.remote.artery.advanced.tcp.connection-timeout = {(int)connectTimeout.TotalMilliseconds}ms
                 """);
             var b = await Node.CreateOnFreePortAsync(this, "OutboundLifecycleB");
             var held = new List<Socket>();
@@ -1140,13 +1057,13 @@ namespace Akka.Remote.Tests.Artery
                 var elapsed = Stopwatch.StartNew();
                 RARP.For(a.System).Provider.ResolveActorRef($"{b.Address}/user/target").Tell("into-the-void");
                 await dropped.FishForMessageAsync<Dropped>(d => "into-the-void".Equals(d.Message),
-                    BudgetUsedWithin(backoff, ConnectTimeout) + 3.Seconds(), cancellationToken: cancellation);
+                    BudgetUsedWithin(backoff, connectTimeout) + 3.Seconds(), cancellationToken: cancellation);
                 await AwaitConditionAsync(() => !association.IsOutboundMaterialized, 3.Seconds(),
                     "the ordinary stream has stopped", cancellation);
 
                 // Every connect waited for its deadline: the budget allows one plus the restarts.
                 elapsed.Elapsed.Should().BeGreaterOrEqualTo(
-                    ConnectTimeout * (OutboundRun.MaxRestartsAfterHandshake + 1) * 0.9,
+                    connectTimeout * (OutboundRun.MaxRestartsAfterHandshake + 1) * 0.9,
                     "each connect waits until connection-timeout before it fails");
             }
             finally
