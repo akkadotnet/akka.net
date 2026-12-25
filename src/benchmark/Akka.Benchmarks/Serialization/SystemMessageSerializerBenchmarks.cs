@@ -31,11 +31,13 @@ public class SystemMessageSerializerBenchmarks
     private SerializerV2 _native = null!;
     private object _message = null!;
     private string _manifest = null!;
+    private string _nativeManifest = null!;
     private byte[] _legacyBytes = null!;
     private byte[] _nativeBytes = null!;
     private ReadOnlySequence<byte> _legacySequence;
     private ReadOnlySequence<byte> _nativeSequence;
     private ReadOnlySequence<byte> _manifestSequence;
+    private ReadOnlySequence<byte> _nativeManifestSequence;
     private readonly ArrayBufferWriter<byte> _buffer = new(4096);
 
     [Params("Suspend", "Watch", "Supervise", "DeathWatch", "Recreate", "Failed")]
@@ -68,21 +70,23 @@ public class SystemMessageSerializerBenchmarks
         _native = (SerializerV2)_v2System.Serialization.FindSerializerFor(_message);
         _adapter = new SerializerV1Adapter(_legacySystem, _legacy);
         _manifest = Akka.Serialization.Serialization.ManifestFor(_legacy, _message);
-        if (_legacy.Identifier != 22 || _native.Identifier != 62 || _native.Manifest(_message) != _manifest)
-            throw new InvalidOperationException("System benchmark must use real off/on bindings with unchanged manifests.");
+        _nativeManifest = _native.Manifest(_message);
+        if (_legacy.Identifier != 22 || _native.Identifier != 62)
+            throw new InvalidOperationException("System benchmark must use real off/on bindings.");
         _legacyBytes = _legacy.ToBinary(_message);
         _nativeBytes = _native.ToBinary(_message);
         Validate(_legacy.FromBinary(_legacyBytes, _manifest));
-        Validate(_native.FromBinary(_nativeBytes, _manifest));
+        Validate(_native.FromBinary(_nativeBytes, _nativeManifest));
         Validate(_legacySystem.Serialization.Deserialize(_legacyBytes, 22, _manifest));
-        Validate(_legacySystem.Serialization.Deserialize(_nativeBytes, 62, _manifest));
+        Validate(_legacySystem.Serialization.Deserialize(_nativeBytes, 62, _nativeManifest));
         Validate(_v2System.Serialization.Deserialize(_legacyBytes, 22, _manifest));
-        Validate(_v2System.Serialization.Deserialize(_nativeBytes, 62, _manifest));
+        Validate(_v2System.Serialization.Deserialize(_nativeBytes, 62, _nativeManifest));
         _legacySequence = new ReadOnlySequence<byte>(_legacyBytes);
         _nativeSequence = new ReadOnlySequence<byte>(_nativeBytes);
         _manifestSequence = new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes(_manifest));
+        _nativeManifestSequence = new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes(_nativeManifest));
         Validate(_v2System.Serialization.Deserialize(_legacySequence, 22, _manifestSequence));
-        Validate(_v2System.Serialization.Deserialize(_nativeSequence, 62, _manifestSequence));
+        Validate(_v2System.Serialization.Deserialize(_nativeSequence, 62, _nativeManifestSequence));
         Console.WriteLine($"[system-wire] {Shape}: legacy22={_legacyBytes.Length}B native62={_nativeBytes.Length}B");
     }
 
@@ -169,14 +173,14 @@ public class SystemMessageSerializerBenchmarks
     [Benchmark]
     public object LegacyFromBinary() => _legacy.FromBinary(_legacyBytes, _manifest);
     [Benchmark]
-    public object NativeFromBinary() => _native.FromBinary(_nativeBytes, _manifest);
+    public object NativeFromBinary() => _native.FromBinary(_nativeBytes, _nativeManifest);
 
     // Artery inbound path: legacy id 22 reaches its serializer through SerializerV1Adapter,
     // which copies the payload to an array; id 62 reads the sequence and UTF-8 manifest directly.
     [Benchmark]
     public object LegacyArteryRead() => _v2System.Serialization.Deserialize(_legacySequence, 22, _manifestSequence);
     [Benchmark]
-    public object NativeArteryRead() => _v2System.Serialization.Deserialize(_nativeSequence, 62, _manifestSequence);
+    public object NativeArteryRead() => _v2System.Serialization.Deserialize(_nativeSequence, 62, _nativeManifestSequence);
 
     private int Write(SerializerV2 serializer)
     {

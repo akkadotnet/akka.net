@@ -41,8 +41,6 @@ internal sealed class SystemMessageMessagePackSerializer(ExtendedActorSystem sys
         _ => throw Unsupported(obj)
     };
 
-    public override byte[] ToBinary(object obj) => _codec.ToBinary(ToWire(obj));
-
     public override int Serialize(object obj, IBufferWriter<byte> writer) => _codec.Serialize(ToWire(obj), writer);
 
     public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
@@ -95,18 +93,22 @@ internal sealed class SystemMessageMessagePackSerializer(ExtendedActorSystem sys
         => new($"Unsupported system message [{obj?.GetType()}].", nameof(obj));
 }
 
+/// <summary>
+/// INTERNAL API - the serializer id 62 manifests. Permanent wire format once shipped. Legacy id 22
+/// keeps its type-name manifests.
+/// </summary>
 internal static class SystemMessageManifests
 {
-    internal const string Create = "Akka.Dispatch.SysMsg.Create, Akka";
-    internal const string Recreate = "Akka.Dispatch.SysMsg.Recreate, Akka";
-    internal const string Suspend = "Akka.Dispatch.SysMsg.Suspend, Akka";
-    internal const string Resume = "Akka.Dispatch.SysMsg.Resume, Akka";
-    internal const string Terminate = "Akka.Dispatch.SysMsg.Terminate, Akka";
-    internal const string Supervise = "Akka.Dispatch.SysMsg.Supervise, Akka";
-    internal const string Watch = "Akka.Dispatch.SysMsg.Watch, Akka";
-    internal const string Unwatch = "Akka.Dispatch.SysMsg.Unwatch, Akka";
-    internal const string Failed = "Akka.Dispatch.SysMsg.Failed, Akka";
-    internal const string DeathWatchNotification = "Akka.Dispatch.SysMsg.DeathWatchNotification, Akka";
+    internal const string Create = "a";
+    internal const string Recreate = "b";
+    internal const string Suspend = "c";
+    internal const string Resume = "d";
+    internal const string Terminate = "e";
+    internal const string Supervise = "f";
+    internal const string Watch = "g";
+    internal const string Unwatch = "h";
+    internal const string Failed = "i";
+    internal const string DeathWatchNotification = "j";
 }
 
 [AkkaSerializer<ISystemMessageWire>("akka-system-msg-v2", SystemMessageMessagePackSerializer.SerializerId)]

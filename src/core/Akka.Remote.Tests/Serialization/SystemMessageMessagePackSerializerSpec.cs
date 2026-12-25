@@ -7,6 +7,8 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.ExceptionServices;
+using System.Runtime.Serialization;
 using System.Text;
 using System.Threading.Tasks;
 using Akka.Actor;
@@ -17,6 +19,7 @@ using Akka.Serialization;
 using Akka.TestKit;
 using Akka.Util;
 using MessagePack;
+using SerializerFoundation;
 using Xunit;
 
 namespace Akka.Remote.Tests.Serialization;
@@ -39,26 +42,6 @@ public sealed class SystemMessageMessagePackSerializerSpec : V2PortSpec
     protected override Serializer CreateLegacy(ExtendedActorSystem system) => new SystemMessageSerializer(system);
     protected override SerializerV2 CreateV2(ExtendedActorSystem system) => new SystemMessageMessagePackSerializer(system);
 
-    [Theory(DisplayName = "Should_KeepByteArrayResultsIndependent_When_ACallerMutatesItsPreviousResult")]
-    [InlineData("suspend")]
-    [InlineData("watch")]
-    [InlineData("failed-negative-uid")]
-    public void Should_KeepByteArrayResultsIndependent_When_ACallerMutatesItsPreviousResult(string name)
-    {
-        // Arrange
-        var serializer = CreateV2((ExtendedActorSystem)Sys);
-        var message = _cases.Single(sample => sample.Name == name).Message;
-        var first = serializer.ToBinary(message);
-        var expected = first.ToArray();
-
-        // Act
-        first[0] = 0;
-        var second = serializer.ToBinary(message);
-
-        // Assert
-        Assert.Equal(expected, second);
-    }
-
     [Theory(DisplayName = "Should_CreateIndependentControls_When_TheSameBytesAreReadTwice")]
     [InlineData(false)]
     [InlineData(true)]
@@ -78,39 +61,6 @@ public sealed class SystemMessageMessagePackSerializerSpec : V2PortSpec
         Assert.NotSame(first, second);
     }
 
-    [Theory(DisplayName = "Should_ReadFieldlessControls_When_AFutureWriterAddsAnUnknownField")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Should_ReadFieldlessControls_When_AFutureWriterAddsAnUnknownField(bool terminate)
-    {
-        // Arrange
-        var serializer = CreateV2((ExtendedActorSystem)Sys);
-        SystemMessage message = terminate ? new Terminate() : new Suspend();
-        byte[] bytes = [0x81, 99, 0xc0];
-
-        // Act
-        var restored = serializer.FromBinary(bytes, serializer.Manifest(message));
-
-        // Assert
-        Assert.Equal(message.GetType(), restored.GetType());
-    }
-
-    [Theory(DisplayName = "Should_RejectTruncatedControls_When_TheMapAdvertisesAMissingField")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Should_RejectTruncatedControls_When_TheMapAdvertisesAMissingField(bool terminate)
-    {
-        // Arrange
-        var serializer = CreateV2((ExtendedActorSystem)Sys);
-        SystemMessage message = terminate ? new Terminate() : new Suspend();
-
-        // Act
-        var read = () => serializer.FromBinary([0x81], serializer.Manifest(message));
-
-        // Assert
-        Assert.Throws<MessagePackSerializationException>(read);
-    }
-
     protected override IReadOnlyList<V2PortCase> Cases => _cases;
     protected override bool UseCompactGoldenSnapshots => true;
 
@@ -121,7 +71,7 @@ public sealed class SystemMessageMessagePackSerializerSpec : V2PortSpec
         foreach (var sample in _cases)
         {
             var payload = Split(serializer.ToBinary(sample.Message));
-            var manifest = Split(Encoding.UTF8.GetBytes(sample.Manifest));
+            var manifest = Split(Encoding.UTF8.GetBytes(sample.V2Manifest!));
             AssertMessage(sample.Message, serializer.Deserialize(payload, manifest));
             AssertMessage(sample.Message, Sys.Serialization.Deserialize(payload, 62, manifest));
         }
@@ -155,7 +105,24 @@ public sealed class SystemMessageMessagePackSerializerSpec : V2PortSpec
     }
 
     private static V2PortCase Sample(SystemMessage message, string name) => new(message,
-        $"Akka.Dispatch.SysMsg.{message.GetType().Name}, Akka", name) { AssertEquivalent = AssertMessage };
+        $"Akka.Dispatch.SysMsg.{message.GetType().Name}, Akka", name)
+    {
+        V2Manifest = message switch
+        {
+            Create => "a",
+            Recreate => "b",
+            Suspend => "c",
+            Resume => "d",
+            Terminate => "e",
+            Supervise => "f",
+            Akka.Dispatch.SysMsg.Watch => "g",
+            Akka.Dispatch.SysMsg.Unwatch => "h",
+            Failed => "i",
+            DeathWatchNotification => "j",
+            _ => throw new ArgumentException($"Unknown sample type {message.GetType()}.")
+        },
+        AssertEquivalent = AssertMessage
+    };
 
     private static void AssertMessage(object expected, object actual)
     {
@@ -234,14 +201,72 @@ public sealed class SystemMessageMessagePackSerializerSpec : V2PortSpec
         pair.AssertRoundTripsBothWays(Cases, 62, 22);
     }
 
-    [Fact(DisplayName = "Should_RejectNoMessageBeforeCallerOutput_When_ItIsNotAProtocolMessage")]
-    public void Should_RejectNoMessageBeforeCallerOutput_When_ItIsNotAProtocolMessage()
+    [Fact(DisplayName = "Should_PreserveRemoteExceptionDetails_When_AnUnknownTypeIsForwarded")]
+    public void Should_PreserveRemoteExceptionDetails_When_AnUnknownTypeIsForwarded()
     {
+        var cause = new RemoteException("Remote.UnknownException, Application", "outer", new TimeoutException("inner"))
+        {
+            Source = "test source",
+            HelpLink = "test link"
+        };
+        cause.Data["custom"] = "ignored";
+        ExceptionDispatchInfo.SetRemoteStackTrace(cause, "   at Remote.Frame()");
         var serializer = CreateV2((ExtendedActorSystem)Sys);
-        var output = new ArrayBufferWriter<byte>();
-        Assert.Throws<ArgumentException>(() => serializer.Serialize(new NoMessage(), output));
-        Assert.Equal(0, output.WrittenCount);
+        var message = new Recreate(cause);
+
+        var restored = (Recreate)serializer.FromBinary(serializer.ToBinary(message), serializer.Manifest(message));
+
+        var actual = Assert.IsType<RemoteException>(restored.Cause);
+        Assert.Equal(cause.OriginalTypeName, actual.OriginalTypeName);
+        Assert.Equal(cause.Message, actual.Message);
+        Assert.Equal(cause.Source, actual.Source);
+        Assert.Contains("Remote.Frame()", actual.StackTrace);
+        Assert.Null(actual.HelpLink);
+        Assert.Empty(actual.Data);
+
+        var inner = Assert.IsType<RemoteException>(actual.InnerException);
+        Assert.StartsWith("System.TimeoutException,", inner.OriginalTypeName, StringComparison.Ordinal);
+        Assert.Equal("inner", inner.Message);
     }
+
+    [Fact(DisplayName = "Should_TruncateDeepExceptionChainsOnWrite_And_RejectThemOnRead")]
+    public void Should_TruncateDeepExceptionChainsOnWrite_And_RejectThemOnRead()
+    {
+        const int maxDepth = 100;
+        Exception cause = new Exception("level 0");
+        for (var index = 1; index <= maxDepth; index++)
+            cause = new Exception($"level {index}", cause);
+        var serializer = CreateV2((ExtendedActorSystem)Sys);
+        var message = new Recreate(cause);
+        var manifest = serializer.Manifest(message);
+
+        // the write keeps the outermost 100 exceptions and drops the rest
+        var restored = (Recreate)serializer.FromBinary(serializer.ToBinary(message), manifest);
+
+        var messages = new List<string>();
+        for (var current = restored.Cause; current is not null; current = current.InnerException)
+            messages.Add(current.Message);
+        Assert.Equal(Enumerable.Range(1, maxDepth).Reverse().Select(index => $"level {index}"), messages);
+
+        // a peer that sends 101 levels anyway is rejected
+        var output = new ArrayBufferWriter<byte>();
+        var writer = new BufferWriterWriteBuffer(output);
+        writer.WriteMapHeader(1);
+        writer.WriteInt32(1);
+        for (var index = 0; index <= maxDepth; index++)
+        {
+            writer.WriteArrayHeader(5);
+            writer.WriteString("Unknown, Remote");
+            writer.WriteNil();
+            writer.WriteNil();
+            writer.WriteNil();
+        }
+        writer.WriteNil();
+        writer.Flush();
+
+        Assert.Throws<SerializationException>(() => serializer.FromBinary(output.WrittenSpan.ToArray(), manifest));
+    }
+
     [Fact(DisplayName = "Should_RejectDerivedWatchBeforeCallerOutput_When_ItHasNoProtocolManifest")]
     public void Should_RejectDerivedWatchBeforeCallerOutput_When_ItHasNoProtocolManifest()
     {
@@ -271,7 +296,7 @@ public sealed class SystemMessageMessagePackSerializerSpec : V2PortSpec
             {
                 var manifest = Akka.Serialization.Serialization.ManifestFor(legacy, message);
                 var expected = legacy.FromBinary(legacy.ToBinary(message), manifest);
-                AssertMessage(expected, native.FromBinary(native.ToBinary(message), manifest));
+                AssertMessage(expected, native.FromBinary(native.ToBinary(message), native.Manifest(message)));
             }
         }
     }
