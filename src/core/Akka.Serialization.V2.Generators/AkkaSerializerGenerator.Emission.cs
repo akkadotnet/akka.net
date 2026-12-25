@@ -856,25 +856,20 @@ public sealed partial class AkkaSerializerGenerator
                 .Where(message => !message.IsSealed && !message.IsValueType && !message.IsTopLevelUnion && !message.IsFormatterBacked)
                 .Select(message => message.Key));
             var topLevel = resolved.TopLevelMessages.Members;
-            var exactBaseNames = new HashSet<string>(topLevel.Where(member => exactTypes.Contains(member.Key))
-                .Select(member => member.TypeFullName), StringComparer.Ordinal);
-            // Registered subclasses must be handled before their bases can reject them.
-            var writeDispatch = topLevel.OrderByDescending(member =>
-                resolved.ResolvedMessagesByType[member.Key].BaseTypeNames.Count(exactBaseNames.Contains)).ToArray();
-            GenerateManifest(w, writeDispatch, exactTypes, serializer.CompilationAssemblyName);
+            GenerateManifest(w, topLevel, exactTypes, serializer.CompilationAssemblyName);
             GenerateTypeDispatch(w, resolved);
             GenerateSerialize(w);
             // Inline writing is only on when the read hook is emitted too: a serializer without the hook would
             // write inline and then read through the slower raw-value copy.
             var emitsInlineHooks = serializer.CanGenerateUtf8Deserialize && Utf8Candidates(resolved.TopLevelMessages).Length > 0;
-            GenerateSerializeMessagePack(w, writeDispatch, exactTypes, serializer.CompilationAssemblyName, emitsInlineHooks);
+            GenerateSerializeMessagePack(w, topLevel, exactTypes, serializer.CompilationAssemblyName, emitsInlineHooks);
             GenerateDeserialize(w, resolved.TopLevelMessages);
             if (serializer.CanGenerateUtf8Deserialize)
             {
                 GenerateUtf8Deserialize(w, resolved.TopLevelMessages, inlineRead: false);
                 GenerateUtf8Deserialize(w, resolved.TopLevelMessages, inlineRead: true);
             }
-            GenerateSizeHint(w, writeDispatch, exactTypes);
+            GenerateSizeHint(w, topLevel, exactTypes);
             GenerateFieldlessReadHelper(w, resolved.TopLevelMessages);
 
             // The union plan was already resolved to (signature -> helper name) once, in
@@ -898,59 +893,16 @@ public sealed partial class AkkaSerializerGenerator
     }
 
     /// <summary>
-    /// Orders top-level dispatch members so a subtype's type-test arm is always emitted before the
-    /// arm of any base class or interface it can also match. C# type-test switches are first-match
-    /// and reject a narrower arm after a wider one as unreachable (CS8510/CS8120), so declaration
-    /// order alone cannot be emitted directly when a serializer handles both types. Insertion into
-    /// the output preserves the input order exactly whenever no such relationship exists; when one
-    /// does, only the subtype is moved ahead of its already-emitted ancestors.
+    /// Orders top-level dispatch members so that a subtype's type-test arm comes before the arm of any base class
+    /// or interface it can also match (C# rejects the opposite order as unreachable). A subtype has strictly more
+    /// top-level ancestors than each of its ancestors, and the sort is stable, so ties keep their input order.
     /// </summary>
     private static ImmutableArray<MessageInfo> OrderTypeTestsMostDerivedFirst(ImmutableArray<MessageInfo> messages)
     {
-        if (messages.Length < 2)
-            return messages;
-
         var topLevelTypeNames = new HashSet<string>(messages.Select(message => message.FullyQualifiedName), StringComparer.Ordinal);
-        var hasInheritancePair = false;
-        foreach (var message in messages)
-        {
-            if (message.BaseTypeNames.Any(topLevelTypeNames.Contains) || message.Protocols.Any(topLevelTypeNames.Contains))
-            {
-                hasInheritancePair = true;
-                break;
-            }
-        }
-
-        if (!hasInheritancePair)
-            return messages;
-
-        var ordered = new List<MessageInfo>(messages.Length);
-        foreach (var message in messages)
-        {
-            var insertIndex = -1;
-            for (var i = 0; i < ordered.Count; i++)
-            {
-                if (IsTypeTestBaseOf(ordered[i], message))
-                {
-                    insertIndex = i;
-                    break;
-                }
-            }
-
-            if (insertIndex >= 0)
-                ordered.Insert(insertIndex, message);
-            else
-                ordered.Add(message);
-        }
-
-        return ordered.ToImmutableArray();
-    }
-
-    private static bool IsTypeTestBaseOf(MessageInfo candidateBase, MessageInfo candidateSubtype)
-    {
-        var candidateBaseName = candidateBase.FullyQualifiedName;
-        return candidateSubtype.BaseTypeNames.Contains(candidateBaseName)
-            || candidateSubtype.Protocols.Contains(candidateBaseName);
+        return messages
+            .OrderByDescending(message => message.BaseTypeNames.Concat(message.Protocols).Count(topLevelTypeNames.Contains))
+            .ToImmutableArray();
     }
 
     /// <summary>
@@ -959,8 +911,7 @@ public sealed partial class AkkaSerializerGenerator
     /// <see cref="GenerateSerializeMessagePack"/>, <see cref="GenerateDeserialize"/>, and
     /// <see cref="GenerateSizeHint"/> need for top-level dispatch, and nothing more (in particular,
     /// no <see cref="FieldInfo"/>, so the top-level set stays cheap to hold in the cached
-    /// <see cref="ResolvedSerializer"/> model). Preserves <paramref name="messages"/>'s order
-    /// for deserialization. Write dispatch orders registered subclasses before their bases.
+    /// <see cref="ResolvedSerializer"/> model). Preserves <paramref name="messages"/>'s order.
     /// </summary>
     private static ClosedSet BuildClosedSet(ImmutableArray<MessageInfo> messages)
     {
