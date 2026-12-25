@@ -47,9 +47,10 @@ namespace Akka.Persistence.TCK
 
         protected static Config FromConfig(Config config = null)
         {
-            return config.IsNullOrEmpty()
-                ? Persistence.DefaultConfig()
-                : config.WithFallback(Persistence.DefaultConfig());
+            // the events and snapshots of these specs have no serializer binding
+            var defaults = ConfigurationFactory.ParseString("akka.actor.serialization-settings.allow-unregistered-types = on")
+                .WithFallback(Persistence.DefaultConfig());
+            return config.IsNullOrEmpty() ? defaults : config.WithFallback(defaults);
         }
 
         /// <summary>

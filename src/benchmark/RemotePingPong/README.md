@@ -366,8 +366,8 @@ Every system in a run gets this base, from `CreateActorSystemConfig()`:
 ```hocon
 akka {
   actor.provider = remote
+  actor.serialization-settings.allow-unregistered-types = on
   loglevel = ERROR
-  suppress-json-serializer-warning = on
   log-dead-letters = off
   remote.log-remote-lifecycle-events = off
 }

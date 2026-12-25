@@ -30,7 +30,7 @@ open Newtonsoft.Json.Converters
 
 /// Validate serialization test cases without Akka.Remote
 type SerializationSpecs(output:ITestOutputHelper) as this =
-    inherit AkkaSpec(Config.Empty, output) 
+    inherit AkkaSpec(ConfigurationFactory.ParseString "akka.actor.serialization-settings.allow-unregistered-types = on", output) 
     static member FSharpTypes
         with get() = 
             let objects : obj list = [

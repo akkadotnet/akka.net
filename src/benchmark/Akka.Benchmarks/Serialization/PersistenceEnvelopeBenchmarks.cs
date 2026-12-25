@@ -46,7 +46,7 @@ public class PersistenceEnvelopeBenchmarks
         var setup = GeneratedV2
             ? ActorSystemSetup.Create(SerializationSetup.Create(system =>
                 ImmutableHashSet.Create(EnvelopeBenchmarkSerializer.CreateSerializerDetails(system))))
-            : ActorSystemSetup.Empty;
+            : ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig("akka.actor.serialization-settings.allow-unregistered-types = on"));
         _system = (ExtendedActorSystem)ActorSystem.Create("persistence-envelope-bench", setup);
 
         var data = new byte[PayloadBytes];

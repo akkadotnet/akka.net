@@ -42,7 +42,10 @@ public class ActorCellSerializeMessagesTests: AkkaSpec
         }
     }
     
-    public ActorCellSerializeMessagesTests(ITestOutputHelper output) : base("akka.actor.serialize-messages=on", output)
+    public ActorCellSerializeMessagesTests(ITestOutputHelper output) : base("""
+        akka.actor.serialize-messages = on
+        akka.actor.serialization-settings.allow-unregistered-types = on
+        """, output)
     {
     }
 

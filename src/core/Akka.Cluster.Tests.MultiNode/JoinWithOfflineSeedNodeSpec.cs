@@ -28,7 +28,9 @@ namespace Akka.Cluster.Tests.MultiNode
             Seed = Role("seed");
             NonSeed = Role("nonseed");
 
-            CommonConfig = DebugConfig(false).WithFallback(MultiNodeClusterSpec.ClusterConfig());
+            CommonConfig = DebugConfig(false)
+                .WithFallback("akka.actor.serialization-settings.allow-unregistered-types = on")
+                .WithFallback(MultiNodeClusterSpec.ClusterConfig());
         }
     }
 

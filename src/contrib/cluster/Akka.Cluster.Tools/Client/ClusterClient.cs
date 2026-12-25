@@ -332,7 +332,7 @@ public sealed class ClusterClient : ActorBase, IWithTimers
 
         if (_settings.UseLegacySerialization)
         {
-            Context.System.Serialization.RemoveSerializationMap(typeof(IClusterClientProtocolMessage));
+            Context.System.Serialization.UseObjectSerializer(typeof(IClusterClientProtocolMessage));
         }
             
         _failureDetector = new DeadlineFailureDetector(_settings.AcceptableHeartbeatPause, _settings.HeartbeatInterval);
@@ -684,7 +684,7 @@ public interface IContactPointChange
 /// Emitted to a subscriber when contact points have been
 /// received by the <see cref="ClusterClient"/> and a new one has been added.
 /// </summary>
-public sealed class ContactPointAdded : IContactPointChange
+public sealed class ContactPointAdded : IContactPointChange, INoSerializationVerificationNeeded
 {
     /// <summary>
     /// Creates a notification that a receptionist contact point was added.
@@ -705,7 +705,7 @@ public sealed class ContactPointAdded : IContactPointChange
 /// Emitted to a subscriber when contact points have been
 /// received by the <see cref="ClusterClient"/> and a new one has been added.
 /// </summary>
-public sealed class ContactPointRemoved : IContactPointChange
+public sealed class ContactPointRemoved : IContactPointChange, INoSerializationVerificationNeeded
 {
     /// <summary>
     /// Creates a notification that a receptionist contact point was removed.
@@ -737,7 +737,7 @@ public interface ISubscribeContactPoints
 /// The sender will automatically become unsubscribed when it
 /// terminates.
 /// </summary>
-public sealed class SubscribeContactPoints : ISubscribeContactPoints
+public sealed class SubscribeContactPoints : ISubscribeContactPoints, INoSerializationVerificationNeeded
 {
     /// <summary>
     /// Singleton instance of the subscribe request.
@@ -756,7 +756,7 @@ public interface IUnsubscribeContactPoints
 /// <summary>
 /// Explicitly unsubscribe from contact point change events.
 /// </summary>
-public sealed class UnsubscribeContactPoints : IUnsubscribeContactPoints
+public sealed class UnsubscribeContactPoints : IUnsubscribeContactPoints, INoSerializationVerificationNeeded
 {
     /// <summary>
     /// Singleton instance of the unsubscribe request.
@@ -776,7 +776,7 @@ public interface IGetContactPoints
 /// Get the contact points known to this client. A <see cref="ContactPoints"/> message
 /// will be replied.
 /// </summary>
-public sealed class GetContactPoints : IGetContactPoints
+public sealed class GetContactPoints : IGetContactPoints, INoSerializationVerificationNeeded
 {
     /// <summary>
     /// The singleton instance of this message.
@@ -788,7 +788,7 @@ public sealed class GetContactPoints : IGetContactPoints
 /// <summary>
 /// The reply to <see cref="GetContactPoints"/>.
 /// </summary>
-public sealed class ContactPoints
+public sealed class ContactPoints : INoSerializationVerificationNeeded
 {
     /// <summary>
     /// Creates a reply containing the contact points currently known to the client.

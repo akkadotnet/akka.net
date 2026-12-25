@@ -125,7 +125,7 @@ namespace Akka.Cluster.Sharding.Internal
             #endregion
         }
 
-        public sealed class StartedAck
+        public sealed class StartedAck : INoSerializationVerificationNeeded
         {
             public static readonly StartedAck Instance = new();
 

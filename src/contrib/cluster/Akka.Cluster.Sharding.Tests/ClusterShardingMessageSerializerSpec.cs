@@ -35,7 +35,8 @@ namespace Akka.Cluster.Sharding.Tests
         private IActorRef regionProxy2;
 
         private static Config SpecConfig =>
-            ClusterSingleton.DefaultConfig().WithFallback(ClusterSharding.DefaultConfig()).WithFallback(ClusterConfigFactory.Default());
+            ConfigurationFactory.ParseString("akka.actor.serialization-settings.allow-unregistered-types = on")
+                .WithFallback(ClusterSingleton.DefaultConfig()).WithFallback(ClusterSharding.DefaultConfig()).WithFallback(ClusterConfigFactory.Default());
 
         public ClusterShardingMessageSerializerSpec() : base(SpecConfig)
         {

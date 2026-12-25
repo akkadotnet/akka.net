@@ -46,6 +46,12 @@ namespace Akka.Serialization
         public virtual ImmutableDictionary<string, string> Supersedes => ImmutableDictionary<string, string>.Empty;
 
         /// <summary>
+        /// Messages of this module that have no serializer of their own. When nothing binds them they use the
+        /// <see cref="object"/> serializer, even if <c>allow-unregistered-types</c> is off.
+        /// </summary>
+        public virtual ImmutableHashSet<Type> ObjectSerializerTypes => ImmutableHashSet<Type>.Empty;
+
+        /// <summary>
         /// Types bound by a superseded legacy row that stay bound to it when the Serialization V2 switch is on, because
         /// the V2 row cannot write them. Every other type of a superseded row moves to its V2 row. Ignored when the
         /// switch is off, and for types no superseded row binds.

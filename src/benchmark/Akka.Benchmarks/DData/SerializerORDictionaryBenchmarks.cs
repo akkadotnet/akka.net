@@ -59,7 +59,7 @@ public class SerializerORDictionaryBenchmarks
             j++;
         }
         // Akka.DistributedData registers its serializer from code; no HOCON rows are needed
-        sys = ActorSystem.Create("rddsb");
+        sys = ActorSystem.Create("rddsb", "akka.actor.serialization-settings.allow-unregistered-types = on");
         ser = sys.Serialization.FindSerializerForType(
             typeof(IReplicatedDataSerialization));
         _c1Ser = ser.ToBinary(_c1);

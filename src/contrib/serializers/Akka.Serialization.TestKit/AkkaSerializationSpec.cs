@@ -56,6 +56,7 @@ akka.actor {
     serialization-bindings {
       ""System.Object"" = testserializer
     }
+    serialization-settings.allow-unregistered-types = on
 }
 ";
         }

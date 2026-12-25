@@ -51,7 +51,10 @@ namespace Akka.Cluster.Metrics.Tests
             // real deployment gets once the ClusterMetrics extension is active - so CpuMetricsSelector,
             // MemoryMetricsSelector and MixMetricsSelector resolve back to ClusterMetricsMessageSerializer itself,
             // the way they do in production, instead of falling back to json.
-            : base(ConfigurationFactory.ParseString("akka.actor.provider = cluster").WithFallback(ClusterMetrics.DefaultConfig()))
+            : base(ConfigurationFactory.ParseString("""
+                akka.actor.provider = cluster
+                akka.actor.serialization-settings.allow-unregistered-types = on
+                """).WithFallback(ClusterMetrics.DefaultConfig()))
         {
             _serializer = new ClusterMetricsMessageSerializer(Sys as ExtendedActorSystem);
             _v2 = new ClusterMetricsMessagePackSerializer((ExtendedActorSystem)Sys, _serializer);

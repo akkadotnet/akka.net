@@ -127,17 +127,17 @@ namespace Akka.Cluster.Tools.Client
         public static Akka.Cluster.Tools.Client.ClusterClientSettings Create(Akka.Actor.ActorSystem system) { }
         public static Akka.Cluster.Tools.Client.ClusterClientSettings Create(Akka.Configuration.Config config) { }
     }
-    public sealed class ClusterClientUnreachable : Akka.Cluster.Tools.Client.IClusterClientInteraction
+    public sealed class ClusterClientUnreachable : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Tools.Client.IClusterClientInteraction
     {
         public ClusterClientUnreachable(Akka.Actor.IActorRef clusterClient) { }
         public Akka.Actor.IActorRef ClusterClient { get; }
     }
-    public sealed class ClusterClientUp : Akka.Cluster.Tools.Client.IClusterClientInteraction
+    public sealed class ClusterClientUp : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Tools.Client.IClusterClientInteraction
     {
         public ClusterClientUp(Akka.Actor.IActorRef clusterClient) { }
         public Akka.Actor.IActorRef ClusterClient { get; }
     }
-    public sealed class ClusterClients
+    public sealed class ClusterClients : Akka.Actor.INoSerializationVerificationNeeded
     {
         public ClusterClients(System.Collections.Immutable.IImmutableSet<Akka.Actor.IActorRef> clusterClientsList) { }
         public System.Collections.Immutable.IImmutableSet<Akka.Actor.IActorRef> ClusterClientsList { get; }
@@ -167,26 +167,26 @@ namespace Akka.Cluster.Tools.Client
         public static Akka.Cluster.Tools.Client.ClusterReceptionistSettings Create(Akka.Actor.ActorSystem system) { }
         public static Akka.Cluster.Tools.Client.ClusterReceptionistSettings Create(Akka.Configuration.Config config) { }
     }
-    public sealed class ContactPointAdded : Akka.Cluster.Tools.Client.IContactPointChange
+    public sealed class ContactPointAdded : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Tools.Client.IContactPointChange
     {
         public ContactPointAdded(Akka.Actor.ActorPath contactPoint) { }
         public Akka.Actor.ActorPath ContactPoint { get; }
     }
-    public sealed class ContactPointRemoved : Akka.Cluster.Tools.Client.IContactPointChange
+    public sealed class ContactPointRemoved : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Tools.Client.IContactPointChange
     {
         public ContactPointRemoved(Akka.Actor.ActorPath contactPoint) { }
         public Akka.Actor.ActorPath ContactPoint { get; }
     }
-    public sealed class ContactPoints
+    public sealed class ContactPoints : Akka.Actor.INoSerializationVerificationNeeded
     {
         public ContactPoints(System.Collections.Immutable.IImmutableSet<Akka.Actor.ActorPath> contactPoints) { }
         public System.Collections.Immutable.IImmutableSet<Akka.Actor.ActorPath> ContactPointsList { get; }
     }
-    public sealed class GetClusterClients
+    public sealed class GetClusterClients : Akka.Actor.INoSerializationVerificationNeeded
     {
         public static Akka.Cluster.Tools.Client.GetClusterClients Instance { get; }
     }
-    public sealed class GetContactPoints : Akka.Cluster.Tools.Client.IGetContactPoints
+    public sealed class GetContactPoints : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Tools.Client.IGetContactPoints
     {
         public static readonly Akka.Cluster.Tools.Client.GetContactPoints Instance;
     }
@@ -203,19 +203,19 @@ namespace Akka.Cluster.Tools.Client
     public interface IGetContactPoints { }
     public interface ISubscribeContactPoints { }
     public interface IUnsubscribeContactPoints { }
-    public sealed class SubscribeClusterClients
+    public sealed class SubscribeClusterClients : Akka.Actor.INoSerializationVerificationNeeded
     {
         public static Akka.Cluster.Tools.Client.SubscribeClusterClients Instance { get; }
     }
-    public sealed class SubscribeContactPoints : Akka.Cluster.Tools.Client.ISubscribeContactPoints
+    public sealed class SubscribeContactPoints : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Tools.Client.ISubscribeContactPoints
     {
         public static readonly Akka.Cluster.Tools.Client.SubscribeContactPoints Instance;
     }
-    public sealed class UnsubscribeClusterClients
+    public sealed class UnsubscribeClusterClients : Akka.Actor.INoSerializationVerificationNeeded
     {
         public static Akka.Cluster.Tools.Client.UnsubscribeClusterClients Instance { get; }
     }
-    public sealed class UnsubscribeContactPoints : Akka.Cluster.Tools.Client.IUnsubscribeContactPoints
+    public sealed class UnsubscribeContactPoints : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Tools.Client.IUnsubscribeContactPoints
     {
         public static readonly Akka.Cluster.Tools.Client.UnsubscribeContactPoints Instance;
     }
@@ -234,7 +234,7 @@ namespace Akka.Cluster.Tools.Client.Serialization
 namespace Akka.Cluster.Tools.PublishSubscribe
 {
     [System.Serializable]
-    public sealed class CurrentTopics : System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.CurrentTopics>
+    public sealed class CurrentTopics : Akka.Actor.INoSerializationVerificationNeeded, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.CurrentTopics>
     {
         public CurrentTopics(System.Collections.Immutable.IImmutableSet<string> topics) { }
         public System.Collections.Immutable.IImmutableSet<string> Topics { get; }
@@ -290,7 +290,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         public static Akka.Cluster.Tools.PublishSubscribe.DistributedPubSubSettings Create(Akka.Configuration.Config config) { }
     }
     [System.Serializable]
-    public sealed class GetTopics
+    public sealed class GetTopics : Akka.Actor.INoSerializationVerificationNeeded
     {
         public static Akka.Cluster.Tools.PublishSubscribe.GetTopics Instance { get; }
     }
@@ -337,7 +337,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         public string Topic { get; }
     }
     [System.Serializable]
-    public sealed class Put : System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.Put>
+    public sealed class Put : Akka.Actor.INoSerializationVerificationNeeded, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.Put>
     {
         public Put(Akka.Actor.IActorRef @ref) { }
         public Akka.Actor.IActorRef Ref { get; }
@@ -347,7 +347,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         public override string ToString() { }
     }
     [System.Serializable]
-    public sealed class Remove : System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.Remove>
+    public sealed class Remove : Akka.Actor.INoSerializationVerificationNeeded, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.Remove>
     {
         public Remove(string path) { }
         public string Path { get; }
@@ -389,7 +389,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         public override string ToString() { }
     }
     [System.Serializable]
-    public sealed class Subscribe : System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.Subscribe>
+    public sealed class Subscribe : Akka.Actor.INoSerializationVerificationNeeded, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.Subscribe>
     {
         public Subscribe(string topic, Akka.Actor.IActorRef @ref, string group = null) { }
         public string Group { get; }
@@ -401,7 +401,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         public override string ToString() { }
     }
     [System.Serializable]
-    public sealed class SubscribeAck : Akka.Event.IDeadLetterSuppression, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.SubscribeAck>
+    public sealed class SubscribeAck : Akka.Actor.INoSerializationVerificationNeeded, Akka.Event.IDeadLetterSuppression, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.SubscribeAck>
     {
         public SubscribeAck(Akka.Cluster.Tools.PublishSubscribe.Subscribe subscribe) { }
         public Akka.Cluster.Tools.PublishSubscribe.Subscribe Subscribe { get; }
@@ -411,7 +411,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         public override string ToString() { }
     }
     [System.Serializable]
-    public sealed class Unsubscribe : System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.Unsubscribe>
+    public sealed class Unsubscribe : Akka.Actor.INoSerializationVerificationNeeded, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.Unsubscribe>
     {
         public Unsubscribe(string topic, Akka.Actor.IActorRef @ref, string group = null) { }
         public string Group { get; }
@@ -423,7 +423,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         public override string ToString() { }
     }
     [System.Serializable]
-    public sealed class UnsubscribeAck : System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.UnsubscribeAck>
+    public sealed class UnsubscribeAck : Akka.Actor.INoSerializationVerificationNeeded, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.UnsubscribeAck>
     {
         public UnsubscribeAck(Akka.Cluster.Tools.PublishSubscribe.Unsubscribe unsubscribe) { }
         public Akka.Cluster.Tools.PublishSubscribe.Unsubscribe Unsubscribe { get; }
@@ -436,7 +436,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
 namespace Akka.Cluster.Tools.PublishSubscribe.Internal
 {
     [Akka.Annotations.ApiMayChange]
-    public sealed class CountSubscribers
+    public sealed class CountSubscribers : Akka.Actor.INoSerializationVerificationNeeded
     {
         public CountSubscribers(string topic) { }
         public string Topic { get; }

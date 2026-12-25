@@ -22,7 +22,7 @@ namespace Akka.Cluster.Sharding
     /// <summary>
     /// Marker interface for commands that can be sent to a <see cref="ShardRegion"/>.
     /// </summary>
-    public interface IShardRegionCommand { }
+    public interface IShardRegionCommand : INoSerializationVerificationNeeded { }
     
     /// <summary>
     /// Marker interface for read-only queries that can be sent to a <see cref="ShardRegion"/>.
@@ -104,7 +104,7 @@ namespace Akka.Cluster.Sharding
     /// Shard could be terminated during initialization.
     /// </summary>
     [Serializable]
-    internal sealed class ShardInitialized : IEquatable<ShardInitialized>
+    internal sealed class ShardInitialized : IEquatable<ShardInitialized>, INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Gets the id of the shard whose initialization completed.
@@ -179,7 +179,7 @@ namespace Akka.Cluster.Sharding
     /// In order for this query to work, the <see cref="MessageExtractor"/> must support <see cref="ShardRegion.StartEntity"/>,
     /// which is also used when remember-entities=on.
     /// </remarks>
-    public sealed class GetEntityLocation : IShardRegionQuery
+    public sealed class GetEntityLocation : IShardRegionQuery, INoSerializationVerificationNeeded
     {
         public GetEntityLocation(string entityId, TimeSpan timeout)
         {
@@ -206,7 +206,7 @@ namespace Akka.Cluster.Sharding
     /// In the event that no ShardId can be extracted for the given <see cref="EntityId"/>, we will return
     /// <see cref="string.Empty"/> and <see cref="Address.AllSystems"/> for the shard and shard region respectively.
     /// </remarks>
-    public sealed class EntityLocation
+    public sealed class EntityLocation : INoSerializationVerificationNeeded
     {
         public EntityLocation(string entityId, string shardId, Address shardRegion, Option<IActorRef> entityRef)
         {

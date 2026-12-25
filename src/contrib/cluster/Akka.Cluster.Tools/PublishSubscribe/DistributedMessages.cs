@@ -19,7 +19,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
     /// Requests registration of a locally scoped actor with the distributed publish-subscribe mediator under its path.
     /// </summary>
     [Serializable]
-    public sealed class Put : IEquatable<Put>
+    public sealed class Put : IEquatable<Put>, INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Actor to register with the mediator.
@@ -66,7 +66,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
     /// Removes a path previously registered with the distributed publish-subscribe mediator.
     /// </summary>
     [Serializable]
-    public sealed class Remove : IEquatable<Remove>
+    public sealed class Remove : IEquatable<Remove>, INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Actor path to remove from the mediator's registry.
@@ -113,7 +113,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
     /// Subscribes an actor to a topic, optionally as a member of a subscriber group.
     /// </summary>
     [Serializable]
-    public sealed class Subscribe : IEquatable<Subscribe>
+    public sealed class Subscribe : IEquatable<Subscribe>, INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Topic to which the actor subscribes.
@@ -187,7 +187,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
     /// Removes an actor's subscription to a topic and optional subscriber group.
     /// </summary>
     [Serializable]
-    public sealed class Unsubscribe : IEquatable<Unsubscribe>
+    public sealed class Unsubscribe : IEquatable<Unsubscribe>, INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Topic from which the actor unsubscribes.
@@ -261,7 +261,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
     /// Acknowledges processing of a subscription request.
     /// </summary>
     [Serializable]
-    public sealed class SubscribeAck : IEquatable<SubscribeAck>, IDeadLetterSuppression
+    public sealed class SubscribeAck : IEquatable<SubscribeAck>, IDeadLetterSuppression, INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Subscription request acknowledged by the mediator.
@@ -308,7 +308,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
     /// Acknowledges processing of an unsubscription request.
     /// </summary>
     [Serializable]
-    public sealed class UnsubscribeAck : IEquatable<UnsubscribeAck>
+    public sealed class UnsubscribeAck : IEquatable<UnsubscribeAck>, INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Unsubscription request acknowledged by the mediator.
@@ -601,7 +601,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
     /// Requests the set of topic names currently known to the mediator.
     /// </summary>
     [Serializable]
-    public sealed class GetTopics
+    public sealed class GetTopics : INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Singleton instance of the topic-list request.
@@ -614,7 +614,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
     /// Reply containing the topic names currently known to the mediator.
     /// </summary>
     [Serializable]
-    public sealed class CurrentTopics : IEquatable<CurrentTopics>
+    public sealed class CurrentTopics : IEquatable<CurrentTopics>, INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Set of topic names known to the mediator.

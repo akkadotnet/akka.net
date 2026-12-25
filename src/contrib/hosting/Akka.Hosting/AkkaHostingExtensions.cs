@@ -201,20 +201,12 @@ namespace Akka.Hosting
         }
 
         /// <summary>
-        /// Enables strict serialization mode, which disables the <c>System.Object</c> serialization fallback.
-        /// When strict serialization is enabled, Akka.NET will throw a <c>SerializationException</c> if
-        /// no explicit serializer binding exists for a type, instead of silently falling back to the
-        /// default JSON serializer.
-        /// <para>
-        /// This is useful for security (preventing arbitrary type deserialization) and for catching
-        /// missing serializer registrations during development.
-        /// </para>
-        /// <para>
-        /// Requires Akka.NET 1.5.66+.
-        /// </para>
+        /// Sets whether writing a type without a serializer binding throws a <c>SerializationException</c>. It does by
+        /// default since Akka.NET 1.6. Pass <c>false</c> to write such types with the <c>System.Object</c> serializer
+        /// (Newtonsoft.Json unless you bound another one), as Akka.NET 1.5 did.
         /// </summary>
         /// <param name="builder">The builder instance being configured.</param>
-        /// <param name="enabled">Whether to enable strict serialization. Defaults to <c>true</c>.</param>
+        /// <param name="enabled">Whether unregistered types throw. Defaults to <c>true</c>.</param>
         /// <returns>The same <see cref="AkkaConfigurationBuilder"/> instance originally passed in.</returns>
         public static AkkaConfigurationBuilder WithStrictSerialization(this AkkaConfigurationBuilder builder, bool enabled = true)
         {

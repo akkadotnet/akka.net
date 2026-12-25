@@ -20,7 +20,7 @@ namespace Akka.Persistence
     /// Sent to a <see cref="PersistentActor"/> when the journal replay has been finished.
     /// </summary>
     [Serializable]
-    public sealed class RecoveryCompleted
+    public sealed class RecoveryCompleted : INoSerializationVerificationNeeded
     {
         /// <summary>
         /// The singleton instance of <see cref="RecoveryCompleted"/>.
@@ -46,7 +46,7 @@ namespace Akka.Persistence
     /// specified upper sequence number bound (<see cref="ToSequenceNr"/>).
     /// </summary>
     [Serializable]
-    public sealed class Recovery
+    public sealed class Recovery : INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Recovers from the latest available snapshot and replays events through the latest sequence number.

@@ -86,7 +86,7 @@ namespace Akka.Cluster.Sharding
         /// restart it after a back off using this message.
         /// </summary>
         [Serializable]
-        internal sealed class RestartShard
+        internal sealed class RestartShard : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Gets the id of the shard to restart after its backoff interval.
@@ -229,7 +229,7 @@ namespace Akka.Cluster.Sharding
         /// </summary>
         internal class HandOffStopper : ReceiveActor, IWithTimers
         {
-            private sealed class StopTimeout
+            private sealed class StopTimeout : INoSerializationVerificationNeeded
             {
                 public static readonly StopTimeout Instance = new();
 

@@ -63,7 +63,7 @@ namespace Akka.Cluster
         /// <summary>
         /// Marker interface for cluster domain events
         /// </summary>
-        public interface IClusterDomainEvent : IDeadLetterSuppression { }
+        public interface IClusterDomainEvent : IDeadLetterSuppression, INoSerializationVerificationNeeded { }
 
         /// <summary>
         /// A snapshot of the current state of the <see cref="Cluster"/>

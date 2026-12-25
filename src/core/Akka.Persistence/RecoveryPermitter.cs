@@ -14,25 +14,25 @@ using Akka.Persistence.Internal;
 
 namespace Akka.Persistence
 {
-    internal sealed class RequestRecoveryPermit
+    internal sealed class RequestRecoveryPermit : INoSerializationVerificationNeeded
     {
         public static RequestRecoveryPermit Instance { get; } = new();
         private RequestRecoveryPermit() { }
     }
 
-    internal sealed class RecoveryPermitGranted
+    internal sealed class RecoveryPermitGranted : INoSerializationVerificationNeeded
     {
         public static RecoveryPermitGranted Instance { get; } = new();
         private RecoveryPermitGranted() { }
     }
 
-    internal sealed class ReturnRecoveryPermit
+    internal sealed class ReturnRecoveryPermit : INoSerializationVerificationNeeded
     {
         public static ReturnRecoveryPermit Instance { get; } = new();
         private ReturnRecoveryPermit() { }
     }
 
-    internal sealed class GetMaxPermits
+    internal sealed class GetMaxPermits : INoSerializationVerificationNeeded
     {
         public static GetMaxPermits Instance { get; } = new();
         private GetMaxPermits() { }

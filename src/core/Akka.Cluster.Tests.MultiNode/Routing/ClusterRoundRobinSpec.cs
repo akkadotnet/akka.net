@@ -75,6 +75,7 @@ namespace Akka.Cluster.Tests.MultiNode.Routing
 
             CommonConfig = DebugConfig(false)
                 .WithFallback(ConfigurationFactory.ParseString(@"
+                      akka.actor.serialization-settings.allow-unregistered-types = on
                       akka.actor.deployment {
                         /router1 {
                           router = round-robin-pool

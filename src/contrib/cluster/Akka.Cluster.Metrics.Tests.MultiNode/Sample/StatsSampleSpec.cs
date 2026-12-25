@@ -40,6 +40,7 @@ namespace Akka.Cluster.Metrics.Tests.MultiNode
                 akka.extensions=[""Akka.Cluster.Metrics.ClusterMetricsExtensionProvider, Akka.Cluster.Metrics""]
 
                 akka.actor.provider = cluster
+                akka.actor.serialization-settings.allow-unregistered-types = on
                 akka.remote.classic.log-remote-lifecycle-events = off
                 akka.cluster.roles = [compute]
                 #//#router-lookup-config

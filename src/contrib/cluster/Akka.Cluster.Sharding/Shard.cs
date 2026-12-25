@@ -43,7 +43,7 @@ namespace Akka.Cluster.Sharding
         /// <summary>
         /// A Shard command
         /// </summary>
-        public interface IRememberEntityCommand
+        public interface IRememberEntityCommand : INoSerializationVerificationNeeded
         {
         }
 
@@ -378,7 +378,7 @@ namespace Akka.Cluster.Sharding
             }
         }
 
-        private sealed class EntityTerminated
+        private sealed class EntityTerminated : INoSerializationVerificationNeeded
         {
             public EntityTerminated(IActorRef @ref)
             {
@@ -388,7 +388,7 @@ namespace Akka.Cluster.Sharding
             public IActorRef Ref { get; }
         }
 
-        private sealed class RememberedEntityIds
+        private sealed class RememberedEntityIds : INoSerializationVerificationNeeded
         {
             public RememberedEntityIds(IImmutableSet<EntityId> ids)
             {
@@ -398,7 +398,7 @@ namespace Akka.Cluster.Sharding
             public IImmutableSet<string> Ids { get; }
         }
 
-        private sealed class RememberEntityStoreCrashed
+        private sealed class RememberEntityStoreCrashed : INoSerializationVerificationNeeded
         {
             public RememberEntityStoreCrashed(IActorRef store)
             {
@@ -410,7 +410,7 @@ namespace Akka.Cluster.Sharding
 
         private const string RememberEntityTimeoutKey = "RememberEntityTimeout";
 
-        internal sealed class RememberEntityTimeout
+        internal sealed class RememberEntityTimeout : INoSerializationVerificationNeeded
         {
             public RememberEntityTimeout(RememberEntitiesShardStore.ICommand operation)
             {

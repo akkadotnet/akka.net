@@ -70,6 +70,9 @@ namespace Akka.Tests.Serialization
         {
         }
 
+        private static readonly Config AllowUnregisteredTypes =
+            "akka.actor.serialization-settings.allow-unregistered-types = on";
+
         private static ActorSystemSetup PocoSerializerSetup(string alias, Config config, params Type[] useFor) =>
             ActorSystemSetup.Create(
                 BootstrapSetup.Create().WithConfig(config.WithFallback(ConfigurationFactory.Default())),
@@ -131,7 +134,7 @@ namespace Akka.Tests.Serialization
         [Fact(DisplayName = "Serialization should register the default bytes and json serializers when dynamic type loading is on")]
         public async Task Should_register_both_default_serializers_When_dynamic_type_loading_is_enabled()
         {
-            await AkkaFeaturesSpec.WithDynamicTypeLoading(true, () => WithSystem("builtin-serializers-on", null, system =>
+            await AkkaFeaturesSpec.WithDynamicTypeLoading(true, () => WithSystem("builtin-serializers-on", AllowUnregisteredTypes, system =>
             {
                 var serialization = ((ExtendedActorSystem)system).Serialization;
 
@@ -181,7 +184,8 @@ namespace Akka.Tests.Serialization
         [Fact(DisplayName = "Serialization should honor a System.Object binding pointed at a SerializationSetup serializer when dynamic type loading is off")]
         public async Task Should_honor_the_object_binding_When_it_names_a_setup_serializer_and_dynamic_type_loading_is_disabled()
         {
-            var config = ConfigurationFactory.ParseString(@"akka.actor.serialization-bindings { ""System.Object"" = mine }");
+            var config = ConfigurationFactory.ParseString(@"akka.actor.serialization-bindings { ""System.Object"" = mine }")
+                .WithFallback(AllowUnregisteredTypes);
 
             await AkkaFeaturesSpec.WithDynamicTypeLoading(false,
                 () => WithSystemFromSetup("object-binding-setup-off", PocoSerializerSetup("mine", config), system =>

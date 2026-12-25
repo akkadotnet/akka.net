@@ -85,7 +85,7 @@ namespace Akka.Persistence
     /// limit will is reached.
     /// </summary>
     [Serializable]
-    public sealed class UnconfirmedWarning : IEquatable<UnconfirmedWarning>
+    public sealed class UnconfirmedWarning : IEquatable<UnconfirmedWarning>, INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Initializes a new instance of the <see cref="UnconfirmedWarning"/> class.

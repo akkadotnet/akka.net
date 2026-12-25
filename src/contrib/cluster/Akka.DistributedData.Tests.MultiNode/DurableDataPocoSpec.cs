@@ -42,6 +42,7 @@ namespace Akka.DistributedData.Tests.MultiNode
                 akka.loglevel = INFO
                 akka.log-config-on-start = off
                 akka.actor.provider = ""Akka.Cluster.ClusterActorRefProvider, Akka.Cluster""
+                akka.actor.serialization-settings.allow-unregistered-types = on
                 akka.log-dead-letters-during-shutdown = off
                 akka.cluster.distributed-data.durable.keys = [""durable*""]
                 akka.cluster.distributed-data.durable.lmdb {{

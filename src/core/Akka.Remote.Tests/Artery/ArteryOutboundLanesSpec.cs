@@ -52,6 +52,7 @@ namespace Akka.Remote.Tests.Artery
 
         private static Config ArteryConfig(int outboundLanes) => ConfigurationFactory.ParseString($"""
             akka.actor.provider = "Akka.Remote.RemoteActorRefProvider, Akka.Remote"
+            akka.actor.serialization-settings.allow-unregistered-types = on
             akka.remote.artery.enabled = on
             akka.remote.artery.canonical.hostname = "127.0.0.1"
             akka.remote.artery.canonical.port = 0

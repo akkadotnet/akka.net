@@ -25,7 +25,7 @@ namespace Akka.Persistence.Journal
         /// <summary>
         /// Message that supplies the remote address of the target persistence plugin.
         /// </summary>
-        public sealed class TargetLocation
+        public sealed class TargetLocation : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Initializes the remote target location.

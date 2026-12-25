@@ -42,7 +42,7 @@ namespace Akka.Persistence.Embedded
                 read-threads = 2
 
                 # Name of a serializer (akka.actor.serializers) for event types that have no serialization binding.
-                # A binding always wins. null keeps the System.Object fallback. Reads use the stored serializer id.
+                # A binding always wins. With null, a type without a binding fails unless allow-unregistered-types is on. Reads use the stored serializer id.
                 serializer = null
               }
 

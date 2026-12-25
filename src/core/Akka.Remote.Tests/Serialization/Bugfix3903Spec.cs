@@ -20,6 +20,7 @@ namespace Akka.Remote.Tests.Serialization
     {
         // hocon config enabling akka.remote
         private static readonly Config Config = @"akka.actor.provider = remote
+                                                    akka.actor.serialization-settings.allow-unregistered-types = on
                                                     akka.remote.dot-netty.tcp.hostname = localhost
                                                     akka.remote.dot-netty.tcp.port = 0";
 

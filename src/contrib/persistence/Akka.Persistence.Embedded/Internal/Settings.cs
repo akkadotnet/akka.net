@@ -93,7 +93,7 @@ namespace Akka.Persistence.Embedded.Internal
         public required int ReplayBatchSize { get; init; }
         public required int ReadThreads { get; init; }
 
-        /// <summary>Name of the serializer for event types without a binding. Null: the System.Object fallback.</summary>
+        /// <summary>Name of the serializer for event types without a binding. Null: they need allow-unregistered-types.</summary>
         public required string? Serializer { get; init; }
 
         public required JournalTableNames Tables { get; init; }
@@ -127,7 +127,7 @@ namespace Akka.Persistence.Embedded.Internal
         public required bool AutoInitialize { get; init; }
         public required string TableName { get; init; }
 
-        /// <summary>Name of the serializer for snapshot types without a binding. Null: the System.Object fallback.</summary>
+        /// <summary>Name of the serializer for snapshot types without a binding. Null: they need allow-unregistered-types.</summary>
         public required string? Serializer { get; init; }
 
         public static SnapshotSettings Create(Config pluginConfig, string pluginPath)

@@ -32,7 +32,7 @@ namespace Akka.Persistence
     /// Reply message to a successful <see cref="Eventsourced.DeleteMessages"/> request.
     /// </summary>
     [Serializable]
-    public sealed class DeleteMessagesSuccess : IEquatable<DeleteMessagesSuccess>
+    public sealed class DeleteMessagesSuccess : IEquatable<DeleteMessagesSuccess>, INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Initializes a new instance of the <see cref="DeleteMessagesSuccess"/> class.

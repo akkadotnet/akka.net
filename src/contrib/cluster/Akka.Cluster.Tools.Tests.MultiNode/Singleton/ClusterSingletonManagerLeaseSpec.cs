@@ -41,6 +41,7 @@ namespace Akka.Cluster.Tools.Tests.MultiNode.Singleton
             CommonConfig = ConfigurationFactory.ParseString(@"
                 akka.loglevel = DEBUG
                 akka.actor.provider = ""cluster""
+                akka.actor.serialization-settings.allow-unregistered-types = on
                 akka.remote.log-remote-lifecycle-events = off
                 # De-flake: give the cluster failure detector enough tolerance that a transient
                 # heartbeat stall during cluster formation on a loaded CI agent does not trip a
