@@ -1185,7 +1185,7 @@ namespace Akka.Persistence.Journal
         protected override bool Receive(object message) { }
         public static void SetTargetLocation(Akka.Actor.ActorSystem system, Akka.Actor.Address address) { }
         public static void Start(Akka.Actor.ActorSystem system) { }
-        public sealed class TargetLocation
+        public sealed class TargetLocation : Akka.Actor.INoSerializationVerificationNeeded
         {
             public TargetLocation(Akka.Actor.Address address) { }
             public Akka.Actor.Address Address { get; }

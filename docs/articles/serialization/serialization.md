@@ -351,7 +351,7 @@ akka {
 
 Since Akka.NET v1.6, a type needs a serializer binding before it can be sent to another node or persisted. Without one, Akka.NET throws a `SerializationException` that names the type. The best fix is to give the type a [source-generated serializer](xref:source-generated-serialization).
 
-Plain values need no binding: `string`, `bool`, `char`, the numeric types, `Guid`, `DateTime`, `DateTimeOffset` and `TimeSpan`. Neither do actor references or Akka's own core types, such as `Address` and `ActorPath`.
+Plain values need no binding: `string`, `bool`, `char`, the numeric types, `Guid`, `DateTime`, `DateTimeOffset` and `TimeSpan`. Neither do actor references or Akka's own core types, such as `Address` and `ActorPath`. Core types include envelopes such as `Broadcast` and `ConsistentHashableEnvelope`, so a message you send to a remote router inside one is written along with it by the `System.Object` serializer (JSON by default), even if the message has its own binding.
 
 As in v1.5, some plain values change type when the value itself is the message: a `Guid`, `TimeSpan` or `char` arrives as a `string`, a `DateTimeOffset` as a `DateTime`, and a `byte` or `short` as a `long`. Put them in a message type to keep their type.
 

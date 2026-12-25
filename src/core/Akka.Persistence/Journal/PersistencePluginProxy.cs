@@ -25,7 +25,7 @@ namespace Akka.Persistence.Journal
         /// <summary>
         /// Message that supplies the remote address of the target persistence plugin.
         /// </summary>
-        public sealed class TargetLocation
+        public sealed class TargetLocation : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Initializes the remote target location.
@@ -122,12 +122,6 @@ namespace Akka.Persistence.Journal
             _startTarget = config.GetBoolean("start-target-" + _pluginType.Qualifier, false);
 
             _selfAddress = ((ExtendedActorSystem)Context.System).Provider.DefaultAddress;
-
-            // the proxy sends the plugin protocol between nodes, and that protocol has no serializer of its own
-            var serialization = Context.System.Serialization;
-            serialization.UseObjectSerializer(typeof(IPersistenceMessage));
-            serialization.UseObjectSerializer(typeof(DeleteMessagesSuccess));
-            serialization.UseObjectSerializer(typeof(DeleteMessagesFailure));
         }
 
         /// <summary>

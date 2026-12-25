@@ -204,6 +204,9 @@ namespace Akka.Serialization
         // consults stale default bookkeeping.
         private HashSet<string> _defaultSerializerAliases = new(StringComparer.Ordinal);
         private HashSet<Type> _defaultBoundTypes = new();
+
+        // module messages that use the object serializer when nothing binds them
+        private readonly List<Type> _objectSerializerTypes = new();
         private Dictionary<int, string> _defaultSerializerIdAlias = new();
         private Dictionary<string, (SerializerV2 Serializer, ImmutableHashSet<Type> UseFor)> _moduleDefaultsByAlias = new(StringComparer.Ordinal);
 
@@ -363,6 +366,8 @@ namespace Akka.Serialization
                         LogModuleSkew(assembly, skewError);
                     continue;
                 }
+
+                _objectSerializerTypes.AddRange(raw.ObjectSerializerTypes);
 
                 if (serializationV2 && built.Takeovers.Count > 0)
                     (takeoverModules ??= new List<LoadedModule>()).Add(built);
@@ -928,14 +933,14 @@ namespace Akka.Serialization
         /// <summary>
         /// A deployed module whose serializer table fails with a version-skew error contributes no defaults. Startup
         /// carries on, since an app that never uses the module should still run, but nothing may hide the loss: its
-        /// messages fall back to other serializers.
+        /// messages fail to serialize or use other serializers.
         /// </summary>
         private void LogModuleSkew(string assembly, Exception error)
         {
             _initializationLogger.Tell(new Error(error, nameof(Serialization), typeof(Serialization),
                 $"The serializers of module [{assembly}] are not registered: its serializer table failed to load, " +
-                $"most likely because [{assembly}] and Akka.dll are different versions. Its messages will fall back to " +
-                $"other serializers. Cause: {error.GetType().Name}: {error.Message}"), ActorRefs.Nobody);
+                $"most likely because [{assembly}] and Akka.dll are different versions. Its messages will " +
+                $"fail to serialize or use other serializers. Cause: {error.GetType().Name}: {error.Message}"), ActorRefs.Nobody);
         }
 
         /// <summary>
@@ -1167,10 +1172,11 @@ namespace Akka.Serialization
         }
 
         /// <summary>
-        /// Plain values, actor references and Akka's own core types can always use the <see cref="object"/>
-        /// serializer: an application can't generate a serializer for them.
+        /// Plain values, actor references, Akka's own core types and the types modules declare can always use the
+        /// <see cref="object"/> serializer. Core types include envelopes such as <see cref="Routing.Broadcast"/>, whose
+        /// inner message is written along with them.
         /// </summary>
-        private static bool IsSimpleValue(Type type)
+        private bool CanAlwaysUseObjectSerializer(Type type)
             => type.IsPrimitive
                || type == typeof(string)
                || type == typeof(decimal)
@@ -1179,7 +1185,8 @@ namespace Akka.Serialization
                || type == typeof(DateTimeOffset)
                || type == typeof(TimeSpan)
                || type.Assembly == typeof(Serialization).Assembly
-               || typeof(IActorRef).IsAssignableFrom(type);
+               || typeof(IActorRef).IsAssignableFrom(type)
+               || _objectSerializerTypes.Exists(t => t.IsAssignableFrom(type));
 
         /// <summary>
         /// Finds a serializer without requiring a binding, for data that is not a message of its own.
@@ -1210,7 +1217,7 @@ namespace Akka.Serialization
                 serializer = GetSerializerByName(defaultSerializerName);
 
             // do a final check for the "object" serializer (if allowed)
-            if (serializer == null && (_allowUnregisteredTypes || allowUnregistered || IsSimpleValue(type)))
+            if (serializer == null && (_allowUnregisteredTypes || allowUnregistered || CanAlwaysUseObjectSerializer(type)))
                 _serializerMap.TryGetValue(_objectType, out serializer);
 
             if (serializer == null)

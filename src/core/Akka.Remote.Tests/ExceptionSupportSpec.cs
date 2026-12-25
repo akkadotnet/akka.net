@@ -108,7 +108,9 @@ namespace Akka.Remote.Tests
         public void ExceptionSupport_should_serialize_exceptions_with_a_field_that_has_no_binding()
         {
             // InnerExceptions is an Exception[]
-            AssertDefaultsEquals(new AggregateException("TestMessage", _innerException, _innerException2));
+            var exception = new AggregateException("TestMessage", _innerException, _innerException2);
+            AssertDefaultsEquals(exception);
+            _serializer.ExceptionToProto(exception).CustomFields.Should().ContainKey("InnerExceptions");
         }
 
         [Fact(DisplayName = "Should_ArriveAsRemoteExceptionWithoutReadingCustomFields_When_TheTypeIsUnknown")]

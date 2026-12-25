@@ -25,7 +25,7 @@ public class ClusterClientDiscovery: UntypedActor, IWithUnboundedStash, IWithTim
 {
     #region Discovery messages
 
-    internal sealed class DiscoverTick: IEquatable<DiscoverTick>
+    internal sealed class DiscoverTick: IEquatable<DiscoverTick>, INoSerializationVerificationNeeded
     {
         public static readonly DiscoverTick Instance = new();
 

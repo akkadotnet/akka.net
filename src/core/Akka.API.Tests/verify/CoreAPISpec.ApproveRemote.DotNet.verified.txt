@@ -338,11 +338,11 @@ namespace Akka.Remote
             [Akka.Serialization.V2.AkkaField(1)]
             public long AddressUid { get; }
         }
-        public class HeartbeatTick : Akka.Actor.INoSerializationVerificationNeeded
+        public class HeartbeatTick
         {
             public static Akka.Remote.RemoteWatcher.HeartbeatTick Instance { get; }
         }
-        public class ReapUnreachableTick : Akka.Actor.INoSerializationVerificationNeeded
+        public class ReapUnreachableTick
         {
             public static Akka.Remote.RemoteWatcher.ReapUnreachableTick Instance { get; }
         }
@@ -365,7 +365,7 @@ namespace Akka.Remote
         {
             public UnwatchRemote(Akka.Actor.IInternalActorRef watchee, Akka.Actor.IInternalActorRef watcher) { }
         }
-        public abstract class WatchCommand
+        public abstract class WatchCommand : Akka.Actor.INoSerializationVerificationNeeded
         {
             protected WatchCommand(Akka.Actor.IInternalActorRef watchee, Akka.Actor.IInternalActorRef watcher) { }
             public Akka.Actor.IInternalActorRef Watchee { get; }

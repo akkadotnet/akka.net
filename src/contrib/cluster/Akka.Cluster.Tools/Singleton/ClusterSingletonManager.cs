@@ -100,7 +100,7 @@ namespace Akka.Cluster.Tools.Singleton
     /// Scheduled task to cleanup overdue members that have been removed
     /// </summary>
     [Serializable]
-    internal sealed class Cleanup : INoSerializationVerificationNeeded
+    internal sealed class Cleanup
     {
         public static Cleanup Instance { get; } = new();
 
@@ -127,14 +127,14 @@ namespace Akka.Cluster.Tools.Singleton
     /// </summary>
     /// <param name="Count">The number of retries</param>
     [Serializable]
-    internal sealed record HandOverRetry(int Count) : INoSerializationVerificationNeeded;
+    internal sealed record HandOverRetry(int Count);
 
     /// <summary>
     /// Used to retry a failed takeover operation.
     /// </summary>
     /// <param name="Count">The number of retries</param>
     [Serializable]
-    internal sealed record TakeOverRetry(int Count) : INoSerializationVerificationNeeded;
+    internal sealed record TakeOverRetry(int Count);
 
 
     [Serializable]

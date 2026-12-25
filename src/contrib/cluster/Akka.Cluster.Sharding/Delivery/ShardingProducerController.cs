@@ -50,7 +50,7 @@ public static class ShardingProducerController
     /// Marker interface for all commands handled by the <see cref="ShardingProducerController"/>.
     /// </summary>
     /// <typeparam name="T">The types of messages handled by the <see cref="ShardingProducerController"/>.</typeparam>
-    public interface IShardingProducerControllerCommand<T>
+    public interface IShardingProducerControllerCommand<T> : INoSerializationVerificationNeeded
     {
     }
 
@@ -82,7 +82,7 @@ public static class ShardingProducerController
     /// <typeparam name="T">The type of message that can be handled by the consumer actors.</typeparam>
     public sealed record RequestNext<T>(IActorRef SendNextTo, IActorRef AskNextToRef,
         ImmutableHashSet<string> EntitiesWithDemand,
-        ImmutableDictionary<string, int> BufferedForEntitiesWithoutDemand)
+        ImmutableDictionary<string, int> BufferedForEntitiesWithoutDemand) : INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Uses an Ask{T} to send the message to the SendNextTo actor and returns an Ack(long).
@@ -176,11 +176,11 @@ public static class ShardingProducerController
         }
     }
 
-    internal sealed record Ack(string OutKey, long ConfirmedSeqNr);
+    internal sealed record Ack(string OutKey, long ConfirmedSeqNr) : INoSerializationVerificationNeeded;
 
-    internal sealed record AskTimeout(string OutKey, long OutSeqNr);
+    internal sealed record AskTimeout(string OutKey, long OutSeqNr) : INoSerializationVerificationNeeded;
 
-    internal sealed class WrappedRequestNext<T>
+    internal sealed class WrappedRequestNext<T> : INoSerializationVerificationNeeded
     {
         public WrappedRequestNext(ProducerController.RequestNext<T> requestNext)
         {
@@ -190,23 +190,23 @@ public static class ShardingProducerController
         public ProducerController.RequestNext<T> RequestNext { get; }
     }
 
-    internal sealed record Msg(ShardingEnvelope Envelope, long AlreadyStored)
+    internal sealed record Msg(ShardingEnvelope Envelope, long AlreadyStored) : INoSerializationVerificationNeeded
     {
         public bool IsAlreadyStored => AlreadyStored > 0;
     }
 
-    internal sealed record LoadStateReply<T>(DurableProducerQueue.State<T> State);
+    internal sealed record LoadStateReply<T>(DurableProducerQueue.State<T> State) : INoSerializationVerificationNeeded;
 
-    internal sealed record LoadStateFailed(int Attempt);
+    internal sealed record LoadStateFailed(int Attempt) : INoSerializationVerificationNeeded;
 
-    internal sealed record StoreMessageSentReply(DurableProducerQueue.StoreMessageSentAck Ack);
+    internal sealed record StoreMessageSentReply(DurableProducerQueue.StoreMessageSentAck Ack) : INoSerializationVerificationNeeded;
 
     internal sealed record StoreMessageSentFailed<T>(DurableProducerQueue.MessageSent<T> MessageSent,
-        int Attempt);
+        int Attempt) : INoSerializationVerificationNeeded;
 
-    internal sealed record StoreMessageSentCompleted<T>(DurableProducerQueue.MessageSent<T> MessageSent);
+    internal sealed record StoreMessageSentCompleted<T>(DurableProducerQueue.MessageSent<T> MessageSent) : INoSerializationVerificationNeeded;
 
-    internal sealed class DurableQueueTerminated
+    internal sealed class DurableQueueTerminated : INoSerializationVerificationNeeded
     {
         public static readonly DurableQueueTerminated Instance = new();
 

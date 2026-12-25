@@ -62,7 +62,7 @@ namespace Akka.Remote
         /// <summary>
         /// Base message carrying a watch or unwatch operation for a remote actor.
         /// </summary>
-        public abstract class WatchCommand
+        public abstract class WatchCommand : INoSerializationVerificationNeeded
         {
             readonly IInternalActorRef _watchee;
             readonly IInternalActorRef _watcher;
@@ -168,7 +168,7 @@ namespace Akka.Remote
         /// <summary>
         /// Timer message used by the remote watcher to send scheduled heartbeats to watched nodes.
         /// </summary>
-        public class HeartbeatTick : INoSerializationVerificationNeeded
+        public class HeartbeatTick
         {
             private HeartbeatTick() { }
 
@@ -181,7 +181,7 @@ namespace Akka.Remote
         /// <summary>
         /// Timer message used to check watched nodes for failure-detector timeouts.
         /// </summary>
-        public class ReapUnreachableTick : INoSerializationVerificationNeeded
+        public class ReapUnreachableTick
         {
             private ReapUnreachableTick() { }
 

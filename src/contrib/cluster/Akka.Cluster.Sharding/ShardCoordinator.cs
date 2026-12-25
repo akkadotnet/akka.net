@@ -1372,7 +1372,7 @@ namespace Akka.Cluster.Sharding
         /// <summary>
         /// Periodic message to trigger rebalance.
         /// </summary>
-        private sealed class RebalanceTick : INoSerializationVerificationNeeded
+        private sealed class RebalanceTick
         {
             /// <summary>
             /// Singleton tick that asks the coordinator to evaluate shard rebalancing.
@@ -1412,7 +1412,7 @@ namespace Akka.Cluster.Sharding
         /// Check if we've received a shard start request.
         /// </summary>
         [Serializable]
-        private sealed class ResendShardHost : INoSerializationVerificationNeeded
+        private sealed class ResendShardHost
         {
             /// <summary>
             /// Gets the id of the shard for which the coordinator is retrying the host request.
@@ -1439,7 +1439,7 @@ namespace Akka.Cluster.Sharding
         /// Internal message deferring a region-termination update until the cluster-removal margin has elapsed.
         /// </summary>
         [Serializable]
-        private sealed class DelayedShardRegionTerminated : INoSerializationVerificationNeeded
+        private sealed class DelayedShardRegionTerminated
         {
             /// <summary>
             /// Gets the actor reference of the region whose termination is being applied.

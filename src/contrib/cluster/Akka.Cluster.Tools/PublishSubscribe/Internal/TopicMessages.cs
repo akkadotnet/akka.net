@@ -23,7 +23,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// Periodic message that asks a topic or group actor to check whether it should be pruned.
     /// </summary>
     [Serializable]
-    internal sealed class Prune : INoSerializationVerificationNeeded
+    internal sealed class Prune
     {
         /// <summary>
         /// Singleton instance of the prune tick.
@@ -343,7 +343,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// Periodic message that triggers registry gossip between mediators.
     /// </summary>
     [Serializable]
-    internal sealed class GossipTick: IDeadLetterSuppression, INoSerializationVerificationNeeded
+    internal sealed class GossipTick: IDeadLetterSuppression
     {
         public static GossipTick Instance { get; } = new();
         private GossipTick() { }
@@ -355,7 +355,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// </summary>
     internal sealed record NewBucketKeysAdded(IReadOnlyList<string> Topics): IDeadLetterSuppression, INoSerializationVerificationNeeded;
     
-    internal sealed class PruneBufferTick: IDeadLetterSuppression, INoSerializationVerificationNeeded
+    internal sealed class PruneBufferTick: IDeadLetterSuppression
     {
         public static PruneBufferTick Instance { get; } = new();
         private PruneBufferTick() { }

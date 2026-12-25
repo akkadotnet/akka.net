@@ -40,7 +40,7 @@ namespace Akka.Cluster.Sharding.Internal
         }
 
         //  private case object ResendUnAcked extends NoSerializationVerificationNeeded
-        private sealed class ResendUnAcked : INoSerializationVerificationNeeded
+        private sealed class ResendUnAcked
         {
             public static readonly ResendUnAcked Instance = new();
 

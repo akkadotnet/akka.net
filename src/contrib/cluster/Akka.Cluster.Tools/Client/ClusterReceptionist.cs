@@ -42,7 +42,7 @@ public interface IClusterClientInteraction
 /// Emitted to the Akka event stream when a cluster client has interacted with
 /// a receptionist.
 /// </summary>
-public sealed class ClusterClientUp : IClusterClientInteraction
+public sealed class ClusterClientUp : IClusterClientInteraction, INoSerializationVerificationNeeded
 {
     /// <summary>
     /// Creates a notification that a cluster client has connected to a receptionist.
@@ -63,7 +63,7 @@ public sealed class ClusterClientUp : IClusterClientInteraction
 /// Emitted to the Akka event stream when a cluster client was previously connected
 /// but then not seen for some time.
 /// </summary>
-public sealed class ClusterClientUnreachable : IClusterClientInteraction
+public sealed class ClusterClientUnreachable : IClusterClientInteraction, INoSerializationVerificationNeeded
 {
     /// <summary>
     /// Creates a notification that a previously connected cluster client is no longer reachable.
@@ -88,7 +88,7 @@ public sealed class ClusterClientUnreachable : IClusterClientInteraction
 /// The sender will automatically become unsubscribed when it
 /// terminates.
 /// </summary>
-public sealed class SubscribeClusterClients
+public sealed class SubscribeClusterClients : INoSerializationVerificationNeeded
 {
     /// <summary>
     /// Singleton instance of the subscribe request.
@@ -100,7 +100,7 @@ public sealed class SubscribeClusterClients
 /// <summary>
 /// Explicitly unsubscribe from client interaction events.
 /// </summary>
-public sealed class UnsubscribeClusterClients
+public sealed class UnsubscribeClusterClients : INoSerializationVerificationNeeded
 {
     /// <summary>
     /// Singleton instance of the unsubscribe request.
@@ -113,7 +113,7 @@ public sealed class UnsubscribeClusterClients
 /// Get the cluster clients known to this receptionist. A <see cref="ClusterClients"/> message
 /// will be replied.
 /// </summary>
-public sealed class GetClusterClients
+public sealed class GetClusterClients : INoSerializationVerificationNeeded
 {
     /// <summary>
     /// Singleton instance of the client-list request.
@@ -125,7 +125,7 @@ public sealed class GetClusterClients
 /// <summary>
 /// The reply to <see cref="GetClusterClients"/>
 /// </summary>
-public sealed class ClusterClients
+public sealed class ClusterClients : INoSerializationVerificationNeeded
 {
     /// <summary>
     /// The reply to <see cref="GetClusterClients"/>
@@ -263,7 +263,7 @@ public sealed class ClusterReceptionist : ActorBase
     /// Keep-alive message that prevents an idle client response tunnel from timing out.
     /// </summary>
     [Serializable]
-    internal sealed class Ping : IDeadLetterSuppression
+    internal sealed class Ping : IDeadLetterSuppression, INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Singleton instance of the tunnel keep-alive message.

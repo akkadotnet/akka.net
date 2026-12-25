@@ -238,7 +238,7 @@ namespace Akka.Cluster.Sharding
                 }
             }
 
-            private sealed class StopTimeoutWarning : INoSerializationVerificationNeeded
+            private sealed class StopTimeoutWarning
             {
                 public static readonly StopTimeoutWarning Instance = new();
 
