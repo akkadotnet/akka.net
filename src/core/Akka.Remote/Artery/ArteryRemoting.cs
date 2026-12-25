@@ -2530,15 +2530,17 @@ namespace Akka.Remote.Artery
                 }
 
                 // The connect must complete within connection-timeout, whatever the TCP layer retries.
-                // A late one fails this attempt the way a refused one does: the switch fails the
-                // connection, which closes it if it is open, and the restart counts the attempt.
+                // A late one fails this attempt the way a refused one does: the switch cancels the
+                // connection's read side, which closes the connection if it is open, and the restart
+                // counts the attempt. It sits on the read side, which carries nothing on an outbound
+                // connection, so no written frame passes through it.
                 var attempt = new OutboundConnectAttempt();
                 var deadline = KillSwitches.Shared($"artery-outbound-connect-{streamId}-{remoteAddress}");
-                flow = flow.Via(deadline.Flow<ReadOnlySequence<byte>>());
 
                 // halfClose: false - see WaitForStreamsToStopAsync.
                 return flow
                     .ViaMaterialized(CreateOutgoingConnection(remoteEndpoint), Keep.Right)
+                    .Via(deadline.Flow<ReadOnlySequence<byte>>())
                     .ToMaterialized(Sink.Ignore<ReadOnlySequence<byte>>(), Keep.Left)
                     .MapMaterializedValue(connected =>
                     {
