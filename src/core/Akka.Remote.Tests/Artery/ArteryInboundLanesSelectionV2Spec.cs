@@ -81,8 +81,8 @@ public partial class ArteryInboundLanesSpec
             await firstProbe.ExpectMsgAsync("recursive", TimeSpan.FromSeconds(10));
             await firstProbe.ExpectMsgAsync("recursive", TimeSpan.FromSeconds(10));
 
-            // "**" under /remote is dropped and the receiving system stays up.
-            first.ActorSelection($"{RARP.For(second).Provider.DefaultAddress}/remote/**").Tell("dropped", firstProbe.Ref);
+            // "**" directly under /remote matches nothing, and the receiving system stays up.
+            first.ActorSelection($"{RARP.For(second).Provider.DefaultAddress}/remote/**").Tell("no match", firstProbe.Ref);
             first.ActorSelection(SelectionPath(second, "tree")).Tell("alive", firstProbe.Ref);
             await firstProbe.ExpectMsgAsync("alive", TimeSpan.FromSeconds(10));
         }
