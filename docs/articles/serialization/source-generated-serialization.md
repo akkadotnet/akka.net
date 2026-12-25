@@ -1458,6 +1458,11 @@ keys and values on that message. An explicit registration for the same target on
 takes precedence. When a serializer embeds a message from another assembly, it can use the
 default declared in that message's schema. Each nested message supplies its own defaults.
 
+Defaults declared on a base class also apply to messages that derive from it. A declaration for the
+same target on the derived message replaces the inherited one. A formatter for `Option<T>` handles an
+`Option<T>` field directly and chooses how to write `None`. If the field is missing from the bytes,
+it reads back as `None`.
+
 When the project references Akka.Streams, the generator handles `ISourceRef<T>` and
 `ISinkRef<T>` fields on its own, including collections of them. It uses `SourceRefFormatter<T>`
 and `SinkRefFormatter<T>` for the field's element type. No attribute is needed. A serializer

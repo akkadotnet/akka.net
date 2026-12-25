@@ -166,7 +166,10 @@ public sealed class AkkaSerializerFormatterAttribute<TTarget, TFormatter> : Attr
 /// <remarks>
 /// The generated serializer uses an exact-type <see cref="AkkaSerializerFormatterAttribute{TTarget,TFormatter}"/>
 /// registration first. Each nested message uses its own defaults. An <c>object</c> field or
-/// collection value or element keeps its envelope encoding.
+/// collection value or element keeps its envelope encoding. Derived messages inherit a base class's
+/// defaults, and a declaration for the same target on the derived message replaces the inherited one.
+/// A formatter for <c>Option&lt;T&gt;</c> writes an <c>Option&lt;T&gt;</c> field itself, including <c>None</c>,
+/// and a missing field reads back as <c>None</c>.
 /// </remarks>
 /// <typeparam name="TTarget">The exact field or collection position type handled by the formatter.</typeparam>
 /// <typeparam name="TFormatter">

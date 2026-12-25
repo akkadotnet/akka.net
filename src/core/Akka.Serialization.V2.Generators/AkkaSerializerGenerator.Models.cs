@@ -1515,7 +1515,7 @@ public sealed partial class AkkaSerializerGenerator
 
     internal sealed class FieldInfo : IEquatable<FieldInfo>
     {
-        public FieldInfo(int index, string name, string typeFullName, TypeMapping mapping, bool isNullable, FormatterInfo? formatter = null, ImmutableArray<UnionMemberInfo> unionMembers = default, bool isDiscoveredUnion = false, string optionTypeFullName = "", bool rejectsNull = false)
+        public FieldInfo(int index, string name, string typeFullName, TypeMapping mapping, bool isNullable, FormatterInfo? formatter = null, ImmutableArray<UnionMemberInfo> unionMembers = default, bool isDiscoveredUnion = false, string optionTypeFullName = "", bool rejectsNull = false, TypeKey optionFormatterTarget = default)
         {
             Index = index;
             Name = name;
@@ -1527,6 +1527,7 @@ public sealed partial class AkkaSerializerGenerator
             IsDiscoveredUnion = isDiscoveredUnion;
             OptionTypeFullName = optionTypeFullName;
             RejectsNull = rejectsNull;
+            OptionFormatterTarget = optionFormatterTarget;
         }
 
         /// <summary>
@@ -1583,7 +1584,19 @@ public sealed partial class AkkaSerializerGenerator
         /// </summary>
         public string OptionTypeFullName { get; }
 
+        /// <summary>
+        /// Formatter target key for the <c>Option&lt;T&gt;</c> wrapper type itself when a formatter
+        /// targets <c>Option&lt;T&gt;</c> directly rather than the unwrapped inner <c>T</c>.
+        /// </summary>
+        public TypeKey OptionFormatterTarget { get; }
+
         public bool IsOption => OptionTypeFullName.Length > 0;
+
+        /// <summary>
+        /// True when a formatter for <c>Option&lt;T&gt;</c> itself writes this field. The formatter owns the
+        /// encoding of <c>None</c>, but the field is still optional: a missing one reads back as <c>None</c>.
+        /// </summary>
+        public bool IsFormattedOption => !IsOption && OptionFormatterTarget.MetadataName != null;
 
         /// <summary>The type as written in source: the option type for an option field, else <see cref="TypeFullName"/>.</summary>
         public string DeclaredTypeFullName => IsOption ? OptionTypeFullName : TypeFullName;
@@ -1631,13 +1644,22 @@ public sealed partial class AkkaSerializerGenerator
         /// </summary>
         public FieldInfo WithMapping(TypeMapping mapping)
         {
-            return new FieldInfo(Index, Name, TypeFullName, mapping, IsNullable, Formatter, UnionMembers, IsDiscoveredUnion, OptionTypeFullName, RejectsNull);
+            return new FieldInfo(Index, Name, TypeFullName, mapping, IsNullable, Formatter, UnionMembers, IsDiscoveredUnion, OptionTypeFullName, RejectsNull, OptionFormatterTarget);
         }
 
         public FieldInfo WithFormatter(TypeMapping mapping, FormatterInfo formatter)
         {
             // A formatter owns the whole position: an extracted C# union case list no longer applies.
-            return new FieldInfo(Index, Name, TypeFullName, mapping, IsNullable, formatter, optionTypeFullName: OptionTypeFullName, rejectsNull: RejectsNull);
+            return new FieldInfo(Index, Name, TypeFullName, mapping, IsNullable, formatter, optionTypeFullName: OptionTypeFullName, rejectsNull: RejectsNull, optionFormatterTarget: OptionFormatterTarget);
+        }
+
+        /// <summary>
+        /// Replaces an unwrapped <c>Option&lt;T&gt;</c> field with a direct formatted <c>Option&lt;T&gt;</c>
+        /// field when a formatter explicitly targets <c>Option&lt;T&gt;</c>.
+        /// </summary>
+        public FieldInfo WithOptionFormatter(TypeMapping mapping, FormatterInfo formatter)
+        {
+            return new FieldInfo(Index, Name, OptionTypeFullName, mapping, isNullable: false, formatter, optionTypeFullName: string.Empty, rejectsNull: false, optionFormatterTarget: OptionFormatterTarget);
         }
 
         /// <summary>
@@ -1652,7 +1674,7 @@ public sealed partial class AkkaSerializerGenerator
         /// </remarks>
         public FieldInfo WithUnion(ImmutableArray<UnionMemberInfo> unionMembers, bool isDiscovered = false)
         {
-            return new FieldInfo(Index, Name, TypeFullName, new TypeMapping(FieldKind.Union, Mapping.Key, annotatedTypeName: Mapping.AnnotatedTypeName), IsNullable, Formatter, unionMembers, isDiscoveredUnion: isDiscovered, optionTypeFullName: OptionTypeFullName, rejectsNull: RejectsNull);
+            return new FieldInfo(Index, Name, TypeFullName, new TypeMapping(FieldKind.Union, Mapping.Key, annotatedTypeName: Mapping.AnnotatedTypeName), IsNullable, Formatter, unionMembers, isDiscoveredUnion: isDiscovered, optionTypeFullName: OptionTypeFullName, rejectsNull: RejectsNull, optionFormatterTarget: OptionFormatterTarget);
         }
 
         public bool Equals(FieldInfo? other)
@@ -1671,6 +1693,7 @@ public sealed partial class AkkaSerializerGenerator
                 && RejectsNull == other.RejectsNull
                 && IsDiscoveredUnion == other.IsDiscoveredUnion
                 && string.Equals(OptionTypeFullName, other.OptionTypeFullName, StringComparison.Ordinal)
+                && OptionFormatterTarget.Equals(other.OptionFormatterTarget)
                 && Equals(Formatter, other.Formatter)
                 && ValueEquality.SequenceEquals(UnionMembers, other.UnionMembers);
         }
@@ -1688,6 +1711,7 @@ public sealed partial class AkkaSerializerGenerator
             hash = ValueEquality.Combine(hash, RejectsNull);
             hash = ValueEquality.Combine(hash, IsDiscoveredUnion);
             hash = ValueEquality.Combine(hash, OptionTypeFullName);
+            hash = ValueEquality.Combine(hash, OptionFormatterTarget.GetHashCode());
             hash = ValueEquality.Combine(hash, Formatter?.GetHashCode() ?? 0);
             hash = ValueEquality.Combine(hash, UnionMembers);
             return hash;
