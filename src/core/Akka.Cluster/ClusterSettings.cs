@@ -95,22 +95,10 @@ namespace Akka.Cluster
             VerboseGossipReceivedLogging = clusterConfig.GetBoolean("debug.verbose-receive-gossip-logging", false);
 
             var downingProviderClassName = clusterConfig.GetString("downing-provider-class", null);
-            if (string.IsNullOrEmpty(downingProviderClassName))
-            {
-                DowningProviderType = typeof(NoDowning);
-            }
-            else
-            {
-                if (IsRemovedAutoDowningProvider(downingProviderClassName))
-                {
-                    throw new ConfigurationException(
-                        "akka.cluster.downing-provider-class references Akka.Cluster.AutoDowning, which was removed in Akka.NET v1.6. " +
-                        "Configure Akka.Cluster.SBR.SplitBrainResolverProvider for production, or " +
-                        "Akka.Cluster.TestKit.AutoDowning from Akka.Cluster.TestKit for tests.");
-                }
-
+            if (!string.IsNullOrEmpty(downingProviderClassName))
                 DowningProviderType = DowningProvider.ResolveType(downingProviderClassName);
-            }
+            else
+                DowningProviderType = typeof(NoDowning);
 
             RunCoordinatedShutdownWhenDown = clusterConfig.GetBoolean("run-coordinated-shutdown-when-down", false);
             
@@ -330,15 +318,5 @@ namespace Akka.Cluster
         /// Set this to true if you're doing a rolling update from Akka.NET version older than 1.4.19.
         /// </summary>
         public bool UseLegacyHeartbeatMessage { get; }
-
-        private static bool IsRemovedAutoDowningProvider(string providerTypeName)
-        {
-            var typeAndAssembly = providerTypeName.Split(',');
-            if (!string.Equals(typeAndAssembly[0].Trim(), "Akka.Cluster.AutoDowning", StringComparison.Ordinal))
-                return false;
-
-            return typeAndAssembly.Length == 1
-                   || string.Equals(typeAndAssembly[1].Trim(), "Akka.Cluster", StringComparison.Ordinal);
-        }
     }
 }
