@@ -280,6 +280,10 @@ by `RemoteException` records the original type name along with the message, sour
 trace, and inner exception. Correlation IDs, status payloads, and custom resizers continue
 to use their configured serializers.
 
+ID 56 writes `DefaultResizer`, `FromConfig` and `RemoteScope` only as those exact types. ID 16
+replaced a subclass with its base type without an error; ID 56 throws. Bind your own subclass to
+its own serializer before enabling V2.
+
 ## Enabling Artery
 
 Moving an existing deployment? Follow [Migrating From DotNetty to Artery](docs/articles/remoting/dotnetty-to-artery.md)
