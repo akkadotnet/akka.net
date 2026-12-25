@@ -75,17 +75,6 @@ namespace Akka.IO
             if (_connectArgs != null)
             {
                 _connectArgs.UserToken = null;
-                _connectArgs.AcceptSocket = null;
-
-                try
-                {
-                    _connectArgs.SetBuffer(null, 0, 0);
-                    _connectArgs.BufferList = null;
-                }
-                catch (InvalidOperationException)
-                {
-                }
-
                 _connectArgs.Dispose();
                 _connectArgs = null;
             }
