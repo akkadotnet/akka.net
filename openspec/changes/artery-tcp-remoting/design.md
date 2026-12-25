@@ -373,7 +373,10 @@ Notes on each:
    drains it, resets the gate and checks again. No per-send `retired` check is needed.
 6. A run counts as stopped once its handshake stage, its delivery stage (control) and its write
    side have all stopped. The write side can finish before upstream `postStop` runs
-   (A:1132-1136); draining or starting the next run before then would race the old stages.
+   (A:1132-1136); draining or starting the next run before then would race the old stages. The
+   run's kill switch sits after the encoder, so it costs once per encoded element (a batch on the
+   ordinary stream), not once per message; stopping it fails what is downstream and cancels every
+   stage upstream, down to the queue reader.
 7. Pekko leaves the work of a stream that failed to start waiting for a later send. Here the
    queue is drained, the gate reset and the queue drained once more.
 8. Pekko quarantines the peer when control fails (A:1470-1480). Here a control run with an

@@ -2303,9 +2303,7 @@ namespace Akka.Remote.Artery
                 },
                 isTransportTerminating: IsTransportTerminating);
 
-            // The run's kill switch at the head: stopping the run fails every stage downstream of it
-            // and cancels the queue reader.
-            var source = ChannelSource.FromReader(reader).Via(run.KillSwitch.Flow<IOutboundEnvelope>());
+            var source = ChannelSource.FromReader(reader);
 
             // Test-mode failure injection. On ordinary and large streams it sits before the handshake
             // stage, so the stage's own HandshakeReqs are never dropped (Pekko's placement).
@@ -2367,7 +2365,11 @@ namespace Akka.Remote.Artery
                     streamId == ArteryStreamId.Large ? _settings.MaximumLargeFrameSize : _settings.MaximumFrameSize,
                     encodeBufferPool);
 
-            return source.Via(Flow.FromGraph(encode));
+            // The run's kill switch sits after the encoder, so it costs once per encoded element (a batch
+            // of frames on the ordinary stream) rather than once per message. Stopping the run fails
+            // everything downstream and cancels every stage upstream, down to the queue reader; each
+            // stage still reports what it held from PostStop.
+            return source.Via(Flow.FromGraph(encode)).Via(run.KillSwitch.Flow<ReadOnlySequence<byte>>());
         }
 
         /// <summary>
