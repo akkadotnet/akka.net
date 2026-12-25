@@ -129,6 +129,10 @@ add `Wire` when the bytes on the wire change.
     reconnects over about 12 s. Logs: one WARNING per outage ("Artery {stream} outbound
     connection to [{address}] lost; reconnecting. Further attempts are logged at DEBUG."), each
     further attempt at DEBUG, one INFO line when a stream gives up, recovery at INFO.
+  - *Connect timeout.* A connect that has not completed within the new
+    `akka.remote.artery.advanced.tcp.connection-timeout` (default `5s`, as in Pekko) fails and
+    counts as a failed attempt, like a refused one. Before, a connect to an address that drops
+    packets, such as a peer that is gone, waited for the operating system to give up.
   - *Drops.* A stream that stops publishes what it had queued as `Dropped`, so ordinary
     messages are at-most-once across a stop, as in Pekko; a lost system message also
     quarantines the peer. In flight at a stop and not reported (as before this change): frames

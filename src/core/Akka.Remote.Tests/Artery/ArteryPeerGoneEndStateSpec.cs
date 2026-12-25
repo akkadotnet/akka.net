@@ -45,8 +45,10 @@ namespace Akka.Remote.Tests.Artery
         // Long enough to see a restart loop of any stream: a run lasts at most handshake-timeout.
         private static readonly TimeSpan QuietWindow = HandshakeTimeout + Backoff * 4;
 
-        // Every row ends within the give-up, the quarantine stop and a handshake-timeout, plus slack.
-        private static readonly TimeSpan QuietWithin = GiveUp + HandshakeTimeout * 2 + 10.Seconds();
+        // Every row ends within the give-up, the quarantine stop, a handshake-timeout and two runs
+        // that use up their restart budget (one stopping run can start the next), plus slack.
+        private static readonly TimeSpan QuietWithin =
+            GiveUp + HandshakeTimeout * 2 + BudgetUsedWithin(Backoff, ConnectTimeout) * 2 + 5.Seconds();
 
         public enum Handshake
         {
@@ -135,6 +137,7 @@ namespace Akka.Remote.Tests.Artery
               give-up-system-message-after = {{(int)GiveUp.TotalMilliseconds}}ms
               stop-quarantined-after-idle = 300ms
               flush-wait-on-shutdown = {{(int)flushWaitOnShutdown.TotalMilliseconds}}ms
+              tcp.connection-timeout = {{(int)ConnectTimeout.TotalMilliseconds}}ms
             }
             akka.remote.watch-failure-detector {
               heartbeat-interval = 200ms

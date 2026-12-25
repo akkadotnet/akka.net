@@ -224,6 +224,13 @@ namespace Akka.Remote.Artery
         public TimeSpan FlushWaitOnShutdown { get; }
 
         /// <summary>
+        /// How long an outbound TCP connect may take (<c>advanced.tcp.connection-timeout</c>;
+        /// Pekko's key and default). A connect that has not completed in time fails like a refused
+        /// one and counts against the stream's reconnect budget.
+        /// </summary>
+        public TimeSpan TcpConnectionTimeout { get; }
+
+        /// <summary>
         /// Resume-writer threshold, in bytes, for the input <see cref="System.IO.Pipelines.Pipe"/>
         /// of every Artery TCP connection (pause-writer threshold is twice this value) -- see
         /// <see cref="Akka.IO.Inet.SO.PipeBufferSize"/>. Defaults to 1 MiB, mirroring the 1 MiB OS
@@ -421,6 +428,8 @@ namespace Akka.Remote.Artery
                 throw new ConfigurationException(
                     "akka.remote.artery.advanced.flush-wait-on-shutdown must be zero or greater (zero disables the " +
                     $"shutdown flush), but was [{FlushWaitOnShutdown}].");
+
+            TcpConnectionTimeout = GetPositiveTimeSpan(arteryConfig, "advanced.tcp.connection-timeout", TimeSpan.FromSeconds(5));
 
             var tcpPipeBufferSize = arteryConfig.GetByteSize("advanced.tcp.pipe-buffer-size", 1024 * 1024) ?? 1024 * 1024;
             if (tcpPipeBufferSize <= 0)

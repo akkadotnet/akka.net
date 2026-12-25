@@ -220,6 +220,11 @@ SQ = `SendQueue.scala`.
      the 5 s control heartbeat from reconnecting to a departed peer for ever (#8857); Pekko has no
      limit for control at all (T:283-291).
    - when the budget runs out the run stops (Pekko: `PostHandshakeRestartsExhausted`, T:269-303).
+   - a connect that has not completed within `advanced.tcp.connection-timeout` (5 s) fails and
+     counts like a refused one, as in Pekko (T, the `connectTimeout` of `outgoingConnection`).
+     Artery enforces it over the whole connect, whatever the TCP layer retries; a connect that
+     completes after the deadline is closed and does not count as the run's connection. One
+     attempt therefore costs at most the backoff plus `connection-timeout` on any platform.
 2. **A stopped run drains (SQ:154-189, H:127-138, SMD:131).** Whatever stops a run (handshake
    timeout, budget used up, quarantine, cluster removal, transport shutdown), the elements it
    holds and its queue end up published as `Dropped` on the event stream, never kept, except

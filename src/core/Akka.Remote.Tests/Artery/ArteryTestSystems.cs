@@ -39,6 +39,26 @@ namespace Akka.Remote.Tests.Artery
             public Forward(IActorRef to) => ReceiveAny(m => to.Forward(m));
         }
 
+        /// <summary>
+        /// The connection-timeout these specs set. A refused connect fails at once on Linux; on Windows
+        /// it can take seconds of retries, which this cuts short.
+        /// </summary>
+        internal static readonly TimeSpan ConnectTimeout = 1.Seconds();
+
+        /// <summary>
+        /// The longest a run with a known uid takes to use up its restart budget when every connect
+        /// fails: each of its connects takes up to <paramref name="connectTimeout"/>, and the wait
+        /// before each restart doubles from <paramref name="backoff"/> up to five times it, plus a tenth
+        /// at random.
+        /// </summary>
+        internal static TimeSpan BudgetUsedWithin(TimeSpan backoff, TimeSpan connectTimeout)
+        {
+            var total = connectTimeout * (OutboundRun.MaxRestartsAfterHandshake + 1);
+            for (var restart = 0; restart < OutboundRun.MaxRestartsAfterHandshake; restart++)
+                total += backoff * Math.Min(1 << restart, 5) * 1.1;
+            return total;
+        }
+
         internal static ArteryRemoting TransportOf(ActorSystem system) => (ArteryRemoting)RARP.For(system).Provider.Transport;
 
         internal static Address AddressOf(ActorSystem system) => RARP.For(system).Provider.DefaultAddress;

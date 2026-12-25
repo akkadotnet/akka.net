@@ -304,11 +304,16 @@ namespace Akka.Remote.Artery
             CreateOutgoingConnection(EndPoint remoteEndpoint)
         {
             if (_tlsSettings is null)
-                return _tcp!.OutgoingConnection(remoteEndpoint, options: _arterySocketOptions, halfClose: false);
+                return _tcp!.OutgoingConnection(remoteEndpoint, options: _arterySocketOptions, halfClose: false,
+                    connectionTimeout: AbandonedConnectLimit);
 
             return _tcp!.OutgoingConnectionTls(remoteEndpoint, _tlsSettings.ClientSettings,
-                options: _arterySocketOptions, halfClose: false);
+                options: _arterySocketOptions, halfClose: false, connectionTimeout: AbandonedConnectLimit);
         }
+
+        // The TCP layer's own connect timeout ends a connect that Artery's deadline abandoned (see
+        // ConnectionWithRestart). It must be later than the deadline, which is the one that counts.
+        private TimeSpan AbandonedConnectLimit => TimeSpan.FromTicks(_settings.TcpConnectionTimeout.Ticks * 3);
 
         private readonly IImmutableList<Inet.SocketOption> _arterySocketOptions;
         private ArteryTlsSettings? _tlsSettings;
@@ -2524,15 +2529,30 @@ namespace Akka.Remote.Artery
                         () => connectionSwitch.Abort(new IOException("Artery outbound connection aborted by test hook.")));
                 }
 
+                // The connect must complete within connection-timeout, whatever the TCP layer retries.
+                // A late one fails this attempt the way a refused one does: the switch fails the
+                // connection, which closes it if it is open, and the restart counts the attempt.
+                var attempt = new OutboundConnectAttempt();
+                var deadline = KillSwitches.Shared($"artery-outbound-connect-{streamId}-{remoteAddress}");
+                flow = flow.Via(deadline.Flow<ReadOnlySequence<byte>>());
+
                 // halfClose: false - see WaitForStreamsToStopAsync.
                 return flow
                     .ViaMaterialized(CreateOutgoingConnection(remoteEndpoint), Keep.Right)
                     .ToMaterialized(Sink.Ignore<ReadOnlySequence<byte>>(), Keep.Left)
                     .MapMaterializedValue(connected =>
                     {
+                        var timeout = _settings.TcpConnectionTimeout;
+                        var timer = System.Scheduler.Advanced.ScheduleOnceCancelable(timeout, () =>
+                        {
+                            if (attempt.TryExpire())
+                                deadline.Abort(new TimeoutException(
+                                    $"Artery {streamId} outbound connect to [{remoteAddress}] did not complete within {timeout}."));
+                        });
                         connected.ContinueWith(ct =>
                         {
-                            if (!ct.IsCompletedSuccessfully)
+                            timer.Cancel();
+                            if (!ct.IsCompletedSuccessfully || !attempt.TryConnect())
                                 return;
                             run.ConnectionEstablished();
                             ReportOutboundConnectionEstablished(association, streamId, remoteAddress);

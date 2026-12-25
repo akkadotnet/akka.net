@@ -9,7 +9,10 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
@@ -38,9 +41,10 @@ namespace Akka.Remote.Tests.Artery
         private static readonly TimeSpan HandshakeTimeout = 1.Seconds();
         private static readonly TimeSpan Backoff = 200.Milliseconds();
 
-        // A run lasts at most handshake-timeout before a handshake; after one, three restarts with
-        // backoff growing to five times outbound-restart-backoff.
-        private static readonly TimeSpan QuietWithin = HandshakeTimeout * 2 + Backoff * 20 + 5.Seconds();
+        // A run lasts at most handshake-timeout before a handshake; after one, until its restart
+        // budget is used up.
+        private static readonly TimeSpan QuietWithin =
+            HandshakeTimeout * 2 + BudgetUsedWithin(Backoff, ConnectTimeout) + 5.Seconds();
         private static readonly TimeSpan QuietWindow = HandshakeTimeout + Backoff * 4;
 
         private static Config NodeConfig(int port, string extra = "") => ConfigurationFactory.ParseString($$"""
@@ -57,6 +61,7 @@ namespace Akka.Remote.Tests.Artery
               control-heartbeat-interval = 300ms
               stop-quarantined-after-idle = 300ms
               flush-wait-on-shutdown = 0s
+              tcp.connection-timeout = {{(int)ConnectTimeout.TotalMilliseconds}}ms
             }
             akka.remote.watch-failure-detector {
               heartbeat-interval = 200ms
@@ -1075,6 +1080,80 @@ namespace Akka.Remote.Tests.Artery
                 await a.System.Terminate().AwaitWithTimeout(10.Seconds());
                 if (late is not null)
                     await late.Terminate().AwaitWithTimeout(10.Seconds());
+            }
+        }
+
+        [Fact(DisplayName = "Connects to a gone peer's address that never complete each fail at connection-timeout, so the stream stops after its budget")]
+        public async Task Should_Stop_After_The_Budget_When_Connects_Never_Complete()
+        {
+            Assert.SkipUnless(OperatingSystem.IsLinux(),
+                "Only Linux drops a connect to a listener whose queue is full; Windows refuses it.");
+            var cancellation = TestContext.Current.CancellationToken;
+            var backoff = 100.Milliseconds();
+            // A new run waits for the gone peer to answer its handshake. With a long handshake-timeout
+            // only the restart budget, of this run or of the control run it starts, can end it.
+            var a = Node.Create(this, "OutboundLifecycleA", extra: $"""
+                akka.remote.watch-failure-detector.heartbeat-interval = 1h
+                akka.remote.artery.advanced.outbound-restart-backoff = {(int)backoff.TotalMilliseconds}ms
+                akka.remote.artery.advanced.handshake-timeout = 30s
+                """);
+            var b = await Node.CreateOnFreePortAsync(this, "OutboundLifecycleB");
+            var held = new List<Socket>();
+            try
+            {
+                a.System.ActorOf(Props.Create(() => new Echo()), "echo");
+                b.System.ActorOf(Props.Create(() => new Echo()), "echo");
+                await ExchangeAsync(this, a.System, b.Address);
+                await ExchangeAsync(this, b.System, a.Address);
+                var association = a.AssociationTo(b);
+                var port = b.Address.Port!.Value;
+
+                await b.System.Terminate().AwaitWithTimeout(10.Seconds());
+                await AwaitAssertAsync(() => AssertNoStream(association), QuietWithin, cancellationToken: cancellation);
+
+                // A listener that never accepts, its queue filled, so that every further connect to the
+                // address waits for an answer that never comes.
+                var endpoint = new IPEndPoint(IPAddress.Loopback, port);
+                var listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                held.Add(listener);
+                listener.Bind(endpoint);
+                listener.Listen(0);
+                var stalled = false;
+                for (var i = 0; i < 8 && !stalled; i++)
+                {
+                    var client = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                    held.Add(client);
+                    using var stall = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+                    stall.CancelAfter(500.Milliseconds());
+                    try
+                    {
+                        await client.ConnectAsync(endpoint, stall.Token);
+                    }
+                    catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
+                    {
+                        stalled = true;
+                    }
+                }
+                stalled.Should().BeTrue("a connect to a listener whose queue is full waits on Linux");
+
+                var dropped = SubscribeDropped(a.System);
+                var elapsed = Stopwatch.StartNew();
+                RARP.For(a.System).Provider.ResolveActorRef($"{b.Address}/user/target").Tell("into-the-void");
+                await dropped.FishForMessageAsync<Dropped>(d => "into-the-void".Equals(d.Message),
+                    BudgetUsedWithin(backoff, ConnectTimeout) + 3.Seconds(), cancellationToken: cancellation);
+                await AwaitConditionAsync(() => !association.IsOutboundMaterialized, 3.Seconds(),
+                    "the ordinary stream has stopped", cancellation);
+
+                // Every connect waited for its deadline: the budget allows one plus the restarts.
+                elapsed.Elapsed.Should().BeGreaterOrEqualTo(
+                    ConnectTimeout * (OutboundRun.MaxRestartsAfterHandshake + 1) * 0.9,
+                    "each connect waits until connection-timeout before it fails");
+            }
+            finally
+            {
+                held.ForEach(socket => socket.Dispose());
+                await a.System.Terminate().AwaitWithTimeout(10.Seconds());
+                await b.System.Terminate().AwaitWithTimeout(10.Seconds());
             }
         }
 
