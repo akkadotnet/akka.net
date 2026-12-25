@@ -237,7 +237,10 @@ SQ = `SendQueue.scala`.
    and drains once more, so nothing waits for a later send (Pekko leaves it waiting); so does a
    start refused because the transport is shutting down. Housekeeping alone never restarts
    control: the quarantine notice a stop handler sends after a lost system message is drained
-   with it. The stop handler runs on the thread pool, never on the task scheduler of the actor
+   with it. A reply this side owes a live peer (`HandshakeRsp` to its liveness request, a
+   heartbeat reply, an `Ack`) is a send and starts control, as in Pekko, so a live peer that keeps
+   talking to us keeps prompting reconnects after a stop; a silent or departed peer prompts none.
+   The stop handler runs on the thread pool, never on the task scheduler of the actor
    whose send started the run. The send path stays as it is (enqueue, then one volatile read of
    the gate).
 4. **The control stream carries the handshake for all three streams.** When it stops for any
@@ -262,7 +265,7 @@ SQ = `SendQueue.scala`.
    peer answered, so the next message-stream run waits for a fresh answer before it sends: a peer
    that came back under a new uid never receives frames it cannot place. This costs one round
    trip after a stop and replaces the forced re-handshake (`ForceReqOnStart`, `HandshakeGeneration`).
-8. **Quarantine stops the streams (A:880-906; two deviations below).** Once nothing has
+8. **Quarantine stops the streams (A:880-906; deviations 9 and 10 below).** Once nothing has
    arrived from a quarantined uid for the larger of `stop-quarantined-after-idle` (3 s, new key)
    and three `control-heartbeat-interval`s (15 s at the defaults), every stream of the association
    stops. The timer counts the peer's idle time: any message FROM the quarantined uid pushes it
@@ -332,59 +335,80 @@ SQ = `SendQueue.scala`.
     may wait again. At most `system-message-buffer-size` wait; more are dropped. Pekko drops
     them, and the base kept them in a stream that retried for ever.
 
-**Deviations from Pekko's mechanism.**
+**Deviations from Pekko's mechanism.** The complete list of deliberate differences:
 
-- **Drain, not queue replacement.** Pekko swaps in new lazy queues and has producers drain a
-  retired queue (SQ:77-104, 174-189). A .NET `Channel` allows a concurrent `TryRead`, so the
-  channel stays and the run's stop handler drains it, resets the gate and checks again. No
-  per-send `retired` check is needed.
-- **No `withRestartOn`, and a clean close counts.** Akka.NET's `RestartSettings` has no
-  `withRestartOn`, and its inbound side closes the outbound read side at once. The connection
-  wrapper therefore ignores the read side's end, treats every end of the write side (failure or
-  clean close) as a restart, and enforces the budget in the flow factory, which fails the run
-  when the budget is used up.
-- **The stop signal waits for the stages.** A run counts as stopped once its handshake stage, its
-  delivery stage (control) and its write side have all stopped. The write side can finish before
-  upstream `postStop` runs (A:1132-1136); draining or starting the next run before then would
-  race the old stages.
-- **The actor system is never terminated.** Pekko terminates the actor system after more than
-  `outbound-max-restarts` failures in `outbound-restart-timeout` (A:1496-1513). Here the
-  handshake timeout and the in-stream budget bound every run; there is no restart counter.
-- **Control does not quarantine on failure.** A control run with an unacknowledged system message
-  keeps retrying until `give-up-system-message-after`, which quarantines. The delivery stage now
-  lives across connection retries, so its give-up timer fires even when connections fail faster
-  than `system-message-resend-interval`.
-- **Replies restart control.** As in Pekko, a reply this side owes a live peer (`HandshakeRsp`
-  to its liveness request, a heartbeat reply, an `Ack`) is a send and starts the control stream.
-  A live peer that keeps talking to us therefore keeps prompting reconnects after a stop; a
-  silent or departed peer prompts none. A quarantined peer's traffic, heartbeats included, draws
-  notices that start control, and holds the stop off while it comes (rule 8).
-- **A heartbeat's notice may start control (rule 8).** Pekko sends no notice for a heartbeat from
-  a quarantined uid, to avoid starting an outbound stream for it
-  (`InboundQuarantineCheck.scala:63-64`). Here a heartbeat draws a notice at most once a second,
-  and the notice starts control if it has stopped: a node back from a long cut sends only
-  heartbeats, and must still learn that it was quarantined (#9010).
-- **The quarantined stop counts what arrives from the peer (rule 8).** Pekko re-arms
-  `stop-quarantined-after-idle` on every send and control message to the quarantined association
-  (`Association.scala:560-566, 886-892`). Here the stop counts what arrives from the peer,
-  answers to our heartbeats included, and our sends only arm it; the wait is never less than
-  three heartbeat intervals. A gone peer answers nothing, so this side's own heartbeats and
-  notices cannot keep its streams running (#9297); a live one keeps one connection.
-- **System messages wait for an address that never answered (rule 12).** Pekko drops them when
-  the handshake times out. Here a `Watch`, `Unwatch` or other system message sent to an address
-  that has never answered waits in memory, with no connection and no timer, and is delivered
-  when the address first answers. Only one stop keeps them: a control stream that stops on a
-  handshake timeout while no uid is known. Everything else drops them, published as `Dropped`:
-  a cluster close, any quarantine of the address (the remote watcher's give-up on a non-cluster
-  address is one), transport shutdown, and give-up. At most `system-message-buffer-size`
-  (default 20,000) wait per address. A cluster member that is never downed and never answers
-  holds them for ever, with nothing running; down it, or let the cluster remove it, to free them.
-- **Eager reconnects.** See rule 1. A lazy connection is a larger change; the cost is three
-  reconnects per stream after a handshaked peer dies idle, logged as one WARNING per outage.
-- **Not built:** `stop-idle-outbound-after` (rule 4 already stops idle streams to a dead peer;
-  a live idle peer keeps its streams, as before), `quarantine-idle-outbound-after`, and
-  `remove-quarantined-association-after` (association removal touches the cached send path; left
-  out). Associations are never removed, so no removal can race a restart. `QuarantinedUids` still grows for the life of the process.
+1. Control has a restart budget (rule 1).
+2. No `withRestartOn`, and a clean close counts (rule 1).
+3. The actor system is never terminated (rule 1).
+4. Eager reconnects (rule 1).
+5. Drain, not queue replacement (rule 2).
+6. The stop signal waits for the stages (rule 2).
+7. A failed start drains the queue (rule 3).
+8. Control does not quarantine on failure (rule 4).
+9. A heartbeat's notice may start control (rule 8).
+10. The quarantined stop counts what arrives from the peer (rule 8).
+11. A fresh answer after a reconnect (rule 10).
+12. A remembered early quarantine (rule 11).
+13. System messages wait for an address that never answered (rule 12).
+14. Not built: `stop-idle-outbound-after`, `quarantine-idle-outbound-after` and `remove-quarantined-association-after` (rules 1 and 8).
+
+Notes on each:
+
+1. Pekko has no limit for control at all (T:283-291). Here control's run is unlimited only while
+   a system message waits, for at most `give-up-system-message-after`; otherwise it has the
+   message streams' budget, so the 5 s heartbeat does not reconnect to a departed peer for ever
+   (#8857).
+2. Akka.NET's `RestartSettings` has no `withRestartOn`, and its inbound side closes the outbound
+   read side at once. The connection wrapper therefore ignores the read side's end, treats every
+   end of the write side (failure or clean close) as a restart, and enforces the budget in the
+   flow factory, which fails the run when the budget is used up.
+3. Pekko terminates the actor system after more than `outbound-max-restarts` failures in
+   `outbound-restart-timeout` (A:1496-1513). Here the handshake timeout and the in-stream budget
+   bound every run; there is no restart counter.
+4. The connection is opened again at once, not when the next element arrives (T:234-238). A lazy
+   connection is a larger change; the cost is three reconnects per stream after a handshaked peer
+   dies idle, logged as one WARNING per outage.
+5. Pekko swaps in new lazy queues and has producers drain a retired queue (SQ:77-104, 174-189). A
+   .NET `Channel` allows a concurrent `TryRead`, so the channel stays and the run's stop handler
+   drains it, resets the gate and checks again. No per-send `retired` check is needed.
+6. A run counts as stopped once its handshake stage, its delivery stage (control) and its write
+   side have all stopped. The write side can finish before upstream `postStop` runs
+   (A:1132-1136); draining or starting the next run before then would race the old stages.
+7. Pekko leaves the work of a stream that failed to start waiting for a later send. Here the
+   queue is drained, the gate reset and the queue drained once more.
+8. Pekko quarantines the peer when control fails (A:1470-1480). Here a control run with an
+   unacknowledged system message keeps retrying until `give-up-system-message-after`, which
+   quarantines, and a control stop stops the message streams instead. The delivery stage lives
+   across connection retries, so its give-up timer fires even when connections fail faster than
+   `system-message-resend-interval`.
+9. Pekko sends no notice for a heartbeat from a quarantined uid, to avoid starting an outbound
+   stream for it (`InboundQuarantineCheck.scala:63-64`). Here a heartbeat draws a notice at most
+   once a second, and the notice starts control if it has stopped: a node back from a long cut
+   sends only heartbeats, and must still learn that it was quarantined (#9010).
+10. Pekko re-arms `stop-quarantined-after-idle` on every send and control message to the
+    quarantined association (`Association.scala:560-566, 886-892`). Here the stop counts what
+    arrives from the peer, answers to our heartbeats included, and our sends only arm it; the
+    wait is never less than three heartbeat intervals. A gone peer answers nothing, so this
+    side's own heartbeats and notices cannot keep its streams running (#9297); a live one keeps
+    one connection.
+11. Pekko has this gap: after a control reconnect inside a run, a new incarnation can acknowledge
+    a number meant for the old one. Here the delivery stage waits for a fresh answer first.
+12. Pekko ignores a quarantine of a uid that has not handshaked yet, and resends to that peer can
+    then run until `give-up-system-message-after`. Here it is remembered and applies at the
+    handshake.
+13. Pekko drops them when the handshake times out. Here a `Watch`, `Unwatch` or other system
+    message sent to an address that has never answered waits in memory, with no connection and
+    no timer, and is delivered when the address first answers. Only one stop keeps them: a
+    control stream that stops on a handshake timeout while no uid is known. Everything else
+    drops them, published as `Dropped`: a cluster close, any quarantine of the address (the
+    remote watcher's give-up on a non-cluster address is one), transport shutdown, and give-up.
+    At most `system-message-buffer-size` (default 20,000) wait per address. A cluster member that
+    is never downed and never answers holds them for ever, with nothing running; down it, or let
+    the cluster remove it, to free them.
+14. Rule 1's budget already stops idle streams to a dead peer, and rule 8 those to a quarantined
+    one; a live idle peer keeps its streams, as before. Association removal touches the cached
+    send path, so it is left out: associations are never removed, no removal can race a
+    restart, and `QuarantinedUids` still grows for the life of the process.
 
 **Known limit.** After a peer restarts at the same address, the inner retry of a run that is
 still going can reconnect to the new incarnation and write ordinary frames queued for the old one
