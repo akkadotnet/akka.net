@@ -158,9 +158,11 @@ namespace Akka.Remote.Tests.Artery
                 port => NodeConfig(port, 500.Milliseconds(), CloseRowHandshakeTimeout, CloseRowBackoff));
             try
             {
-                // Housekeeping queued after the close (a handshake request, the remote watcher's
-                // heartbeats) ends with the slow runs it starts.
-                await RunRowAsync(survivor, handshake, departure, pending, QuietWithin + CloseRowHandshakeTimeout);
+                // Housekeeping queued after the close (the remote watcher's heartbeats, the handshake
+                // requests of an ordinary run still waiting for its answer) ends with the slow runs it
+                // starts. A handshake request queued as control stops starts one more control run,
+                // which ends at its own handshake timeout.
+                await RunRowAsync(survivor, handshake, departure, pending, QuietWithin + CloseRowHandshakeTimeout * 2);
             }
             finally
             {
