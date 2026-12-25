@@ -6,11 +6,8 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
-using System.Collections.Immutable;
-using System.Linq;
 using System.Threading.Tasks;
 using Akka.Actor;
-using Akka.Actor.Setup;
 using Akka.Configuration;
 using Akka.Dispatch;
 using Akka.Remote.Routing;
@@ -34,7 +31,8 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
 
     public MiscMessageMessagePackSerializerSpec(ITestOutputHelper output) : base(output, PortConfig)
     {
-        _cases = BuildCases((ExtendedActorSystem)Sys);
+        var system = (ExtendedActorSystem)Sys;
+        _cases = [.. BuildCases(system), .. RichFailures(system)];
     }
 
     protected override Serializer CreateLegacy(ExtendedActorSystem system) => new MiscMessageSerializer(system);
@@ -44,15 +42,12 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
 
     protected override IReadOnlyList<V2PortCase> GetGoldenCases(bool legacy)
     {
-        V2PortCase[] cases =
-        [
-            .. _cases,
-            new(LocalScope.Instance, "LS", "local-scope"),
-            .. RichFailures(),
-            new(CreateEmptyDispatcherConfig(), "FC", "from-config-empty-dispatcher")
-        ];
+        V2PortCase[] cases = [.. _cases, new(CreateEmptyDispatcherConfig(), "FC", "from-config-empty-dispatcher")];
 
-        return legacy ? cases : [.. cases, new(CreateVirtualNodeCountPool(), "ROCHP", "virtual-node-count")];
+        // No default binding selects ID 16 for LocalScope, so ID 56 does not carry it.
+        return legacy
+            ? [.. cases, new(LocalScope.Instance, "LS", "local-scope")]
+            : [.. cases, new(CreateVirtualNodeCountPool(), "ROCHP", "virtual-node-count")];
     }
 
     internal static V2PortCase[] BuildCases(ExtendedActorSystem system)
@@ -154,14 +149,13 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
                     Assert.Equal(ReferenceEquals(v, FromConfig.Instance), ReferenceEquals(actual, FromConfig.Instance));
                 break;
             case Status.Failure v:
-                Assert.Null(v.Cause);
-                Assert.Null(((Status.Failure)actual).Cause);
+                AssertException(v.Cause, ((Status.Failure)actual).Cause);
                 AssertPayload(v.State, ((Status.Failure)actual).State);
                 break;
             case Status.Success v:
                 AssertPayload(v.Status, ((Status.Success)actual).Status);
                 break;
-            case PoisonPill or Kill or IntentionalRestart or RemoteWatcher.Heartbeat or LocalScope:
+            case PoisonPill or Kill or IntentionalRestart or RemoteWatcher.Heartbeat:
                 Assert.Same(expected, actual);
                 break;
             default:
@@ -203,41 +197,10 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
         else Assert.Equal(expected, actual);
     }
 
-    [Theory(DisplayName = "Should_RetainLocalScopeCodecWithoutAddingADefaultBinding_When_EitherIdReadsIt")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Should_RetainLocalScopeCodecWithoutAddingADefaultBinding_When_EitherIdReadsIt(bool native)
+    private static V2PortCase[] RichFailures(ExtendedActorSystem system)
     {
-        var node = (ExtendedActorSystem)Sys;
-        var serializer = native ? (Serializer)CreateV2(node) : CreateLegacy(node);
-        var bytes = serializer.ToBinary(LocalScope.Instance);
-        Assert.Same(LocalScope.Instance, serializer.FromBinary(bytes, "LS"));
-        Assert.DoesNotContain(new RemoteSerializers().Create(node), row => row.UseFor.Contains(typeof(LocalScope)));
-    }
-
-    [Fact(DisplayName = "Should_ReadLocalScopeByBothIds_When_DynamicLoadingIsDisabled")]
-    public void Should_ReadLocalScopeByBothIds_When_DynamicLoadingIsDisabled()
-    {
-        var hadSwitch = AppContext.TryGetSwitch("Akka.DynamicTypeLoading", out var previous);
-        AppContext.SetSwitch("Akka.DynamicTypeLoading", false);
-        try
-        {
-            var node = (ExtendedActorSystem)Sys;
-            var serialization = new Akka.Serialization.Serialization(node);
-            foreach (var serializer in new Serializer[] { CreateLegacy(node), CreateV2(node) })
-                Assert.Same(LocalScope.Instance,
-                    serialization.Deserialize(serializer.ToBinary(LocalScope.Instance), serializer.Identifier, "LS"));
-        }
-        finally
-        {
-            AppContext.SetSwitch("Akka.DynamicTypeLoading", !hadSwitch || previous);
-        }
-    }
-
-    private V2PortCase[] RichFailures()
-    {
-        var actor = ((ExtendedActorSystem)Sys).Provider.ResolveActorRef(
-            $"{RARP.For(Sys).Provider.DefaultAddress.Protocol}://fixture@127.0.0.1:2552/user/child#123");
+        var actor = system.Provider.ResolveActorRef(
+            $"{RARP.For(system).Provider.DefaultAddress.Protocol}://fixture@127.0.0.1:2552/user/child#123");
         var simple = new ApplicationException("application", new InvalidOperationException("inner"))
         {
             Source = "fixture-source", HelpLink = "https://example.com/help"
@@ -250,28 +213,9 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
         rich.Data["rich"] = "retained";
         return
         [
-            new V2PortCase(new Status.Failure(simple, "state"), "STF", "failure-original-state"),
-            new V2PortCase(new Status.Failure(rich, new byte[] { 0, 1, 127, 255 }), "STF", "failure-rich-actor")
+            Sample(new Status.Failure(simple, "state"), "STF", "failure-original-state"),
+            Sample(new Status.Failure(rich, new byte[] { 0, 1, 127, 255 }), "STF", "failure-rich-actor")
         ];
-    }
-
-    [Theory(DisplayName = "Should_PreservePortableExceptionState_When_EitherFormatWritesStatusFailure")]
-    [InlineData(false, "failure-original-state")]
-    [InlineData(false, "failure-rich-actor")]
-    [InlineData(true, "failure-original-state")]
-    [InlineData(true, "failure-rich-actor")]
-    public void Should_PreservePortableExceptionState_When_EitherFormatWritesStatusFailure(bool native, string name)
-    {
-        var sample = Assert.Single(RichFailures(), c => c.Name == name);
-        var serializer = native ? (Serializer)CreateV2((ExtendedActorSystem)Sys) : CreateLegacy((ExtendedActorSystem)Sys);
-        var bytes = serializer.ToBinary(sample.Message);
-        AssertFailure((Status.Failure)sample.Message, Assert.IsType<Status.Failure>(serializer.FromBinary(bytes, "STF")));
-    }
-
-    private static void AssertFailure(Status.Failure expected, Status.Failure actual)
-    {
-        AssertPayload(expected.State, actual.State);
-        AssertException(expected.Cause, actual.Cause);
     }
 
     private static void AssertException(Exception? expected, Exception? actual)
@@ -293,25 +237,6 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
         AssertException(expected.InnerException, actual.InnerException);
     }
 
-    [Fact(DisplayName = "Should_RetainOriginalFailureState_When_DynamicLoadingIsDisabled")]
-    public void Should_RetainOriginalFailureState_When_DynamicLoadingIsDisabled()
-    {
-        var samples = RichFailures();
-        var hadSwitch = AppContext.TryGetSwitch("Akka.DynamicTypeLoading", out var previous);
-        AppContext.SetSwitch("Akka.DynamicTypeLoading", false);
-        try
-        {
-            var serializer = CreateV2((ExtendedActorSystem)Sys);
-            foreach (var sample in samples)
-                AssertFailure((Status.Failure)sample.Message,
-                    Assert.IsType<Status.Failure>(Sys.Serialization.Deserialize(serializer.ToBinary(sample.Message), 56, "STF")));
-        }
-        finally
-        {
-            AppContext.SetSwitch("Akka.DynamicTypeLoading", !hadSwitch || previous);
-        }
-    }
-
     private object[] UnsupportedMessages(object unknown, Resizer resizer)
     {
         var node = new Address("akka.tcp", "fixture", "127.0.0.1", 2552);
@@ -329,8 +254,8 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
         ];
     }
 
-    [Fact(DisplayName = "Should_RejectTheMessageAndRestoreTransport_When_AnyEnvelopeFamilyHasUnsupportedState")]
-    public async Task Should_RejectTheMessageAndRestoreTransport_When_AnyEnvelopeFamilyHasUnsupportedState()
+    [Fact(DisplayName = "Should_RejectTheMessage_When_AnyEnvelopeFamilyHasUnsupportedState")]
+    public async Task Should_RejectTheMessage_When_AnyEnvelopeFamilyHasUnsupportedState()
     {
         var messages = UnsupportedMessages(new UnsupportedPayload(), new UnsupportedResizer());
         var hadSwitch = AppContext.TryGetSwitch("Akka.DynamicTypeLoading", out var previous);
@@ -347,9 +272,7 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
                 foreach (var message in messages)
                 {
                     var output = new ArrayBufferWriter<byte>();
-                    var transport = AkkaSerialization.CurrentTransportInformation;
                     Assert.Throws<System.Runtime.Serialization.SerializationException>(() => serializer.Serialize(message, output));
-                    Assert.Same(transport, AkkaSerialization.CurrentTransportInformation);
                 }
             }
             finally
@@ -360,36 +283,6 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
         finally
         {
             AppContext.SetSwitch("Akka.DynamicTypeLoading", !hadSwitch || previous);
-        }
-    }
-
-    [Fact(DisplayName = "Should_RestoreTransportInformation_When_ARegisteredPayloadSerializerUsesIt")]
-    public async Task Should_RestoreTransportInformation_When_ARegisteredPayloadSerializerUsesIt()
-    {
-        var setup = ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(PortConfig),
-            SerializationSetup.Create(system => ImmutableHashSet.Create(
-                SerializerDetails.Create("transport-aware-payload", new TestSerializer(system),
-                    ImmutableHashSet.Create(typeof(TestMessage))))));
-        var node = (ExtendedActorSystem)ActorSystem.Create("misc-transport-context", setup);
-        try
-        {
-            var actor = node.ActorOf(Props.Empty, "subject");
-            var serializer = CreateV2(node);
-            var request = new Identify(new TestMessage(actor, node.DeadLetters));
-            var original = AkkaSerialization.CurrentTransportInformation;
-            var bytes = serializer.ToBinary(request);
-            Assert.Same(original, AkkaSerialization.CurrentTransportInformation);
-
-            var result = Assert.IsType<Identify>(serializer.Deserialize(new ReadOnlySequence<byte>(bytes),
-                new ReadOnlySequence<byte>("ID"u8.ToArray())));
-            var payload = Assert.IsType<TestMessage>(result.MessageId);
-            Assert.Equal(actor, payload.From);
-            Assert.Equal(node.DeadLetters, payload.To);
-            Assert.Same(original, AkkaSerialization.CurrentTransportInformation);
-        }
-        finally
-        {
-            await node.Terminate();
         }
     }
 
@@ -425,26 +318,45 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
         public override int Resize(IEnumerable<Routee> currentRoutees) => 0;
     }
 
-    [Fact(DisplayName = "Should_PreserveMessageSpecificActorReferenceSentinels_When_EitherFormatReadsThem")]
-    public void Should_PreserveMessageSpecificActorReferenceSentinels_When_EitherFormatReadsThem()
+    [Fact(DisplayName = "Should_PreserveActorReferenceSentinels_When_TransportInformationIsSet")]
+    public void Should_PreserveActorReferenceSentinels_When_TransportInformationIsSet()
     {
-        var legacy = CreateLegacy((ExtendedActorSystem)Sys);
-        var modern = CreateV2((ExtendedActorSystem)Sys);
-        IActorRef?[] subjects = [null, ActorRefs.Nobody, Sys.DeadLetters, TestActor];
-        foreach (var subject in subjects)
+        var system = (ExtendedActorSystem)Sys;
+        var legacy = CreateLegacy(system);
+        var modern = CreateV2(system);
+        foreach (var subject in new IActorRef?[] { null, ActorRefs.Nobody, Sys.DeadLetters, TestActor })
         {
-            var message = new ActorIdentity("sentinel", subject!);
-            // ActorIdentity uses legacy path resolution, which differs from the root AR
-            // manifest's explicit Nobody sentinel. Preserve this distinction per message.
-            var expected = legacy.FromBinary(legacy.ToBinary(message), "AID");
-            foreach (var serializer in new Serializer[] { legacy, modern })
-                AssertMessage(expected, Sys.Serialization.Deserialize(serializer.ToBinary(message), serializer.Identifier, "AID"));
+            // Remoting sets the transport information around every write, which gives a plain path the sender's address.
+            var bytes = AkkaSerialization.WithTransport(system, () => modern.ToBinary(new ActorIdentity("sentinel", subject!)));
+            var identity = Assert.IsType<ActorIdentity>(Sys.Serialization.Deserialize(bytes, modern.Identifier, "AID"));
+            Assert.Equal(subject, identity.Subject);
         }
         foreach (var actor in new[] { ActorRefs.Nobody, Sys.DeadLetters, TestActor })
         {
             foreach (var serializer in new Serializer[] { legacy, modern })
-                Assert.Equal(actor, Sys.Serialization.Deserialize(serializer.ToBinary(actor), serializer.Identifier, "AR"));
+            {
+                var bytes = AkkaSerialization.WithTransport(system, () => serializer.ToBinary(actor));
+                Assert.Equal(actor, Sys.Serialization.Deserialize(bytes, serializer.Identifier, "AR"));
+            }
         }
+    }
+
+    private sealed class CustomResizer() : DefaultResizer(1, 5);
+    private sealed class CustomFromConfig : FromConfig;
+    private sealed class CustomRemoteScope() : RemoteScope(new Address("akka.tcp", "fixture", "127.0.0.1", 2552));
+
+    [Theory(DisplayName = "Should_RejectTheMessage_When_ASubclassHasNoSerializerOfItsOwn")]
+    [InlineData(typeof(CustomResizer), typeof(DefaultResizer))]
+    [InlineData(typeof(CustomFromConfig), typeof(FromConfig))]
+    [InlineData(typeof(CustomRemoteScope), typeof(RemoteScope))]
+    public void Should_RejectTheMessage_When_ASubclassHasNoSerializerOfItsOwn(Type subclass, Type written)
+    {
+        var message = Activator.CreateInstance(subclass)!;
+        var output = new ArrayBufferWriter<byte>();
+        var error = Assert.Throws<System.Runtime.Serialization.SerializationException>(
+            () => CreateV2((ExtendedActorSystem)Sys).Serialize(message, output));
+        Assert.StartsWith($"Runtime type [{subclass}] cannot be written as [{written}].", error.Message);
+        Assert.Equal(0, output.WrittenCount);
     }
 
     private static FromConfig CreateEmptyDispatcherConfig() => new(null!, Pool.DefaultSupervisorStrategy, "");
@@ -462,15 +374,5 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
         var actual = Sys.Serialization.Deserialize(bytes, serializer.Identifier, "FC");
         Assert.Same(FromConfig.Instance, actual);
         AssertPool(FromConfig.Instance, Assert.IsType<FromConfig>(actual));
-    }
-
-    [Fact(DisplayName = "Should_ExchangeAllBoundManifests_When_OneNodePinsTheWholeLegacyProtocol")]
-    public async Task Should_ExchangeAllBoundManifests_When_OneNodePinsTheWholeLegacyProtocol()
-    {
-        var types = new RemoteSerializers().Create((ExtendedActorSystem)Sys).Single(row => row.Serializer.Identifier == 16).UseFor.ToArray();
-        var enabled = ConfigurationFactory.ParseString("akka.actor.serialization-v2 = on").WithFallback(PortConfig);
-        await using var pair = MixedBindingPair.Create("misc-mixed", enabled,
-            MixedBindingPair.BindTo("akka-misc", types).WithFallback(enabled));
-        pair.AssertRoundTripsBothWays(_cases, 56, 16);
     }
 }

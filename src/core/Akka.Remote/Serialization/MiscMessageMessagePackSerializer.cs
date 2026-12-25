@@ -3,77 +3,27 @@
 //-----------------------------------------------------------------------
 
 #nullable enable
-using System;
-using System.Buffers;
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.Remote.Routing;
 using Akka.Routing;
 using Akka.Serialization;
 using Akka.Serialization.V2;
-using AkkaSerialization = Akka.Serialization.Serialization;
 
 namespace Akka.Remote.Serialization;
 
-/// <summary>
-/// Provides the transport scope for the generated miscellaneous message codec.
-/// </summary>
-internal sealed class MiscMessageMessagePackSerializer(ExtendedActorSystem actorSystem) : SerializerV2(actorSystem)
-{
-    internal const int SerializerId = 56;
-    private readonly MiscMessageMessagePackCodec _codec = new(actorSystem);
-
-    public override int Identifier => SerializerId;
-
-    public override string Manifest(object obj) => _codec.Manifest(obj);
-
-    public override int SizeHint(object obj) =>
-        WithTransport(obj, static (codec, message) => codec.SizeHint(message));
-
-    public override byte[] ToBinary(object obj) =>
-        WithTransport(obj, static (codec, message) => codec.ToBinary(message));
-
-    public override int Serialize(object obj, IBufferWriter<byte> writer) =>
-        WithTransport((Message: obj, Writer: writer),
-            static (codec, state) => codec.Serialize(state.Message, state.Writer));
-
-    public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest) =>
-        WithTransport((Bytes: bytes, Manifest: manifest),
-            static (codec, state) => codec.Deserialize(state.Bytes, state.Manifest));
-
-    public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest) =>
-        WithTransport((Bytes: bytes, Manifest: manifest),
-            static (codec, state) => codec.Deserialize(state.Bytes, state.Manifest));
-
-    private TResult WithTransport<TState, TResult>(TState state, Func<MiscMessageMessagePackCodec, TState, TResult> action)
-    {
-        var previous = AkkaSerialization.CurrentTransportInformation;
-        try
-        {
-            if (previous is null)
-                AkkaSerialization.CurrentTransportInformation = system.Provider.SerializationInformation;
-            return action(_codec, state);
-        }
-        finally
-        {
-            AkkaSerialization.CurrentTransportInformation = previous;
-        }
-    }
-}
-
 internal interface IMiscellaneousWireMessage;
 
-[AkkaSerializer<IMiscellaneousWireMessage>("akka-misc-v2-codec", MiscMessageMessagePackSerializer.SerializerId)]
+[AkkaSerializer<IMiscellaneousWireMessage>("akka-misc-v2", SerializerId)]
 [AkkaSerializerIncludes<Identify>]
-[AkkaSerializerIncludes<ActorIdentity>(Manifest = "AID")]
+[AkkaSerializerIncludes<ActorIdentity>]
 [AkkaSerializerIncludes<IActorRef>(Manifest = "AR")]
 [AkkaSerializerIncludes<PoisonPill>]
 [AkkaSerializerIncludes<Kill>]
 [AkkaSerializerIncludes<IntentionalRestart>]
 [AkkaSerializerIncludes<RemoteWatcher.Heartbeat>]
 [AkkaSerializerIncludes<RemoteWatcher.HeartbeatRsp>]
-[AkkaSerializerIncludes<LocalScope>]
-[AkkaSerializerIncludes<RemoteScope>(Manifest = "RS")]
+[AkkaSerializerIncludes<RemoteScope>]
 [AkkaSerializerIncludes<Config>(Manifest = "CF")]
 [AkkaSerializerIncludes<FromConfig>(Manifest = "FC")]
 [AkkaSerializerIncludes<DefaultResizer>(Manifest = "DR")]
@@ -87,15 +37,16 @@ internal interface IMiscellaneousWireMessage;
 [AkkaSerializerIncludes<Status.Failure>(Manifest = "STF")]
 [AkkaSerializerIncludes<Status.Success>]
 [AkkaSerializerFormatter<IActorRef, MiscActorRefFormatter>]
-[AkkaSerializerFormatter<ActorIdentity, MiscMessageMessagePackCodec.ActorIdentityFormatter>]
-[AkkaSerializerFormatter<RemoteScope, MiscRemoteScopeFormatter>]
+[AkkaSerializerFormatter<Address, AddressFormatter>]
 [AkkaSerializerFormatter<Config, MiscConfigFormatter>]
-[AkkaSerializerFormatter<FromConfig, MiscMessageMessagePackCodec.FromConfigFormatter>]
+[AkkaSerializerFormatter<FromConfig, MiscMessageMessagePackSerializer.FromConfigFormatter>]
 [AkkaSerializerFormatter<DefaultResizer, MiscDefaultResizerFormatter>]
-[AkkaSerializerFormatter<RemoteRouterConfig, MiscMessageMessagePackCodec.RemoteRouterConfigFormatter>]
-[AkkaSerializerFormatter<Resizer, MiscMessageMessagePackCodec.ResizerPayloadFormatter>]
-[AkkaSerializerFormatter<Status.Failure, MiscMessageMessagePackCodec.StatusFailureFormatter>]
-internal sealed partial class MiscMessageMessagePackCodec : AkkaSerializer
+[AkkaSerializerFormatter<RemoteRouterConfig, MiscMessageMessagePackSerializer.RemoteRouterConfigFormatter>]
+[AkkaSerializerFormatter<Resizer, MiscMessageMessagePackSerializer.ResizerPayloadFormatter>]
+[AkkaSerializerFormatter<Status.Failure, MiscMessageMessagePackSerializer.StatusFailureFormatter>]
+internal sealed partial class MiscMessageMessagePackSerializer : AkkaSerializer
 {
+    internal const int SerializerId = 56;
+
     public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
 }

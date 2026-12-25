@@ -3,7 +3,6 @@
 //-----------------------------------------------------------------------
 
 #nullable enable
-using System;
 using System.Buffers;
 using System.Runtime.Serialization;
 using Akka.Actor;
@@ -22,18 +21,23 @@ internal sealed class MiscActorRefFormatter(ExtendedActorSystem system) : IAkkaM
 {
     private const string NobodyPath = "nobody";
 
-    public void Write(ref BufferWriterWriteBuffer writer, IActorRef value) => writer.WriteString(Path(value));
+    public void Write(ref BufferWriterWriteBuffer writer, IActorRef value) =>
+        writer.WriteString(value is Nobody ? NobodyPath : AkkaSerialization.SerializedActorPath(value));
 
     public IActorRef Read(ref MessagePackReader reader)
     {
         var path = reader.ReadString() ?? throw new SerializationException("Missing actor reference path.");
-        return path == NobodyPath ? ActorRefs.Nobody : system.Provider.ResolveActorRef(path);
+        return path switch
+        {
+            // An actor selection that matched nothing answers with a null subject, written as an empty path.
+            "" => ActorRefs.NoSender!,
+            NobodyPath => ActorRefs.Nobody,
+            _ => system.Provider.ResolveActorRef(path)
+        };
     }
 
-    public int SizeOf(IActorRef value) => MessagePackSizes.SizeOfString(Path(value));
-
-    private static string Path(IActorRef value) =>
-        value is Nobody ? NobodyPath : AkkaSerialization.SerializedActorPath(value);
+    public int SizeOf(IActorRef value) =>
+        value is Nobody ? MessagePackSizes.SizeOfString(NobodyPath) : MessagePackSizes.SizeOfActorRef(value);
 }
 
 internal sealed class MiscConfigFormatter : IAkkaMessagePackFormatter<Config>
@@ -51,32 +55,14 @@ internal sealed class MiscConfigFormatter : IAkkaMessagePackFormatter<Config>
     private static string Render(Config config) => config.IsEmpty ? string.Empty : config.Root.ToString();
 }
 
-internal sealed class MiscRemoteScopeFormatter : IAkkaMessagePackFormatter<RemoteScope>
+internal static class MiscExactType
 {
-    public void Write(ref BufferWriterWriteBuffer writer, RemoteScope value) => MiscAddressFormat.Write(ref writer, value.Address);
-
-    public RemoteScope Read(ref MessagePackReader reader) => new(MiscAddressFormat.Read(ref reader));
-
-    public int SizeOf(RemoteScope value) => MiscAddressFormat.Formatter.SizeOf(value.Address);
-}
-
-internal static class MiscAddressFormat
-{
-    internal static readonly AddressFormatter Formatter = new();
-
-    internal static void Write(ref BufferWriterWriteBuffer writer, Address address)
+    // The generator checks this for the types it writes itself, but not for a type with a formatter.
+    internal static void Require<T>(T value) where T : class
     {
-        if (address.Host is null)
-            throw new ArgumentException("A remote routing address requires a hostname.", nameof(address));
-        Formatter.Write(ref writer, address);
-    }
-
-    internal static Address Read(ref MessagePackReader reader)
-    {
-        var address = Formatter.Read(ref reader);
-        if (address.Host is null)
-            throw new SerializationException("Missing remote routing hostname.");
-        return address.Port == 0 ? new Address(address.Protocol, address.System, address.Host) : address;
+        if (value.GetType() != typeof(T))
+            throw new SerializationException(
+                $"Runtime type [{value.GetType()}] cannot be written as [{typeof(T)}]. Bind the subclass to its own serializer.");
     }
 }
 
@@ -86,6 +72,7 @@ internal sealed class MiscDefaultResizerFormatter : IAkkaMessagePackFormatter<De
 
     public void Write(ref BufferWriterWriteBuffer writer, DefaultResizer value)
     {
+        MiscExactType.Require(value);
         writer.WriteArrayHeader(FieldCount);
         writer.WriteInt32(value.LowerBound);
         writer.WriteInt32(value.UpperBound);
@@ -116,49 +103,9 @@ internal sealed class MiscDefaultResizerFormatter : IAkkaMessagePackFormatter<De
         MessagePackSizes.SizeOfInt32(value.MessagesPerResize);
 }
 
-internal sealed partial class MiscMessageMessagePackCodec
+internal sealed partial class MiscMessageMessagePackSerializer
 {
-    // Only the standalone AR manifest maps Nobody to a sentinel. ActorIdentity resolves the
-    // subject through the provider, where an empty path represents an unresolved selection.
-    // Nobody has no transport address, so preserve its unqualified marker for that lookup.
-    internal sealed class ActorIdentityFormatter(MiscMessageMessagePackCodec codec) : IAkkaMessagePackFormatter<ActorIdentity>
-    {
-        public void Write(ref BufferWriterWriteBuffer writer, ActorIdentity value)
-        {
-            writer.WriteArrayHeader(2);
-            codec.WriteEnvelopePayload(ref writer, value.MessageId);
-            if (value.Subject is Nobody)
-                writer.WriteString(value.Subject.Path.ToSerializationFormat());
-            else
-                WriteActorRef(ref writer, value.Subject);
-        }
-
-        public ActorIdentity Read(ref MessagePackReader reader) => Read(ref reader, default);
-
-        public ActorIdentity Read(ref MessagePackReader reader, in ReadOnlySequence<byte> source)
-        {
-            var count = reader.ReadArrayHeader();
-            if (count < 2)
-                throw new SerializationException("Incomplete actor identity.");
-            var id = codec.ReadEnvelopePayload(ref reader, in source);
-            var subject = codec.ReadActorRef(ref reader);
-            for (var index = 2; index < count; index++)
-                reader.Skip();
-            return new ActorIdentity(id, subject);
-        }
-
-        public int SizeOf(ActorIdentity value)
-        {
-            var idSize = codec.SizeOfEnvelopePayload(value.MessageId);
-            return idSize < 0
-                ? SerializerV2.UnknownSize
-                : checked(MessagePackSizes.SizeOfArrayHeader(2) + idSize + (value.Subject is Nobody
-                    ? MessagePackSizes.SizeOfString(value.Subject.Path.ToSerializationFormat())
-                    : MessagePackSizes.SizeOfActorRef(value.Subject)));
-        }
-    }
-
-    internal sealed class StatusFailureFormatter(MiscMessageMessagePackCodec codec) : IAkkaMessagePackFormatter<Status.Failure>
+    internal sealed class StatusFailureFormatter(MiscMessageMessagePackSerializer serializer) : IAkkaMessagePackFormatter<Status.Failure>
     {
         private readonly ExceptionMessagePackFormatter _exception = new();
 
@@ -169,7 +116,7 @@ internal sealed partial class MiscMessageMessagePackCodec
                 _exception.Write(ref writer, cause);
             else
                 writer.WriteNil();
-            codec.WriteEnvelopePayload(ref writer, value.State);
+            serializer.WriteEnvelopePayload(ref writer, value.State);
         }
 
         public Status.Failure Read(ref MessagePackReader reader) => Read(ref reader, default);
@@ -180,7 +127,7 @@ internal sealed partial class MiscMessageMessagePackCodec
             if (count < 2)
                 throw new SerializationException("Incomplete failure status.");
             var cause = reader.TryReadNil() ? null : _exception.Read(ref reader);
-            var state = codec.ReadEnvelopePayload(ref reader, in source);
+            var state = serializer.ReadEnvelopePayload(ref reader, in source);
             for (var index = 2; index < count; index++)
                 reader.Skip();
             return new Status.Failure(cause, state);
@@ -190,29 +137,30 @@ internal sealed partial class MiscMessageMessagePackCodec
         {
             if (value.Cause is not null)
                 return SerializerV2.UnknownSize;
-            var stateSize = codec.SizeOfEnvelopePayload(value.State);
+            var stateSize = serializer.SizeOfEnvelopePayload(value.State);
             return stateSize < 0
                 ? SerializerV2.UnknownSize
                 : checked(MessagePackSizes.SizeOfArrayHeader(2) + MessagePackSizes.SizeOfNil() + stateSize);
         }
     }
 
-    internal sealed class ResizerPayloadFormatter(MiscMessageMessagePackCodec codec) : IAkkaMessagePackFormatter<Resizer>
+    internal sealed class ResizerPayloadFormatter(MiscMessageMessagePackSerializer serializer) : IAkkaMessagePackFormatter<Resizer>
     {
-        public void Write(ref BufferWriterWriteBuffer writer, Resizer value) => codec.WriteEnvelopePayload(ref writer, value);
+        public void Write(ref BufferWriterWriteBuffer writer, Resizer value) => serializer.WriteEnvelopePayload(ref writer, value);
 
         public Resizer Read(ref MessagePackReader reader) => Read(ref reader, default);
 
         public Resizer Read(ref MessagePackReader reader, in ReadOnlySequence<byte> source) =>
-            codec.ReadEnvelopePayload<Resizer>(ref reader, in source);
+            serializer.ReadEnvelopePayload<Resizer>(ref reader, in source);
 
-        public int SizeOf(Resizer value) => codec.SizeOfEnvelopePayload(value);
+        public int SizeOf(Resizer value) => serializer.SizeOfEnvelopePayload(value);
     }
 
-    internal sealed class FromConfigFormatter(MiscMessageMessagePackCodec codec) : IAkkaMessagePackFormatter<FromConfig>
+    internal sealed class FromConfigFormatter(MiscMessageMessagePackSerializer serializer) : IAkkaMessagePackFormatter<FromConfig>
     {
         public void Write(ref BufferWriterWriteBuffer writer, FromConfig value)
         {
+            MiscExactType.Require(value);
             if (UsesSingleton(value))
             {
                 writer.WriteNil();
@@ -220,7 +168,7 @@ internal sealed partial class MiscMessageMessagePackCodec
             }
 
             writer.WriteArrayHeader(2);
-            codec.WriteEnvelopePayload(ref writer, value.Resizer);
+            serializer.WriteEnvelopePayload(ref writer, value.Resizer);
             writer.WriteString(value.RouterDispatcher);
         }
 
@@ -234,7 +182,7 @@ internal sealed partial class MiscMessageMessagePackCodec
             var count = reader.ReadArrayHeader();
             if (count < 2)
                 throw new SerializationException("Incomplete FromConfig router.");
-            var resizer = (Resizer?)codec.ReadEnvelopePayload(ref reader, in source);
+            var resizer = (Resizer?)serializer.ReadEnvelopePayload(ref reader, in source);
             var dispatcher = Pool.NormalizeRouterDispatcher(reader.ReadString()!);
             for (var index = 2; index < count; index++)
                 reader.Skip();
@@ -245,7 +193,7 @@ internal sealed partial class MiscMessageMessagePackCodec
         {
             if (UsesSingleton(value))
                 return MessagePackSizes.SizeOfNil();
-            var resizerSize = codec.SizeOfEnvelopePayload(value.Resizer);
+            var resizerSize = serializer.SizeOfEnvelopePayload(value.Resizer);
             return resizerSize < 0
                 ? SerializerV2.UnknownSize
                 : checked(MessagePackSizes.SizeOfArrayHeader(2) + resizerSize + MessagePackSizes.SizeOfString(value.RouterDispatcher));
@@ -256,15 +204,17 @@ internal sealed partial class MiscMessageMessagePackCodec
             (value.Resizer is null && string.IsNullOrEmpty(value.RouterDispatcher));
     }
 
-    internal sealed class RemoteRouterConfigFormatter(MiscMessageMessagePackCodec codec) : IAkkaMessagePackFormatter<RemoteRouterConfig>
+    internal sealed class RemoteRouterConfigFormatter(MiscMessageMessagePackSerializer serializer) : IAkkaMessagePackFormatter<RemoteRouterConfig>
     {
+        private static readonly AddressFormatter Address = new();
+
         public void Write(ref BufferWriterWriteBuffer writer, RemoteRouterConfig value)
         {
             writer.WriteArrayHeader(2);
-            codec.WriteEnvelopePayload(ref writer, value.Local);
+            serializer.WriteEnvelopePayload(ref writer, value.Local);
             writer.WriteArrayHeader(value.Nodes.Count);
             foreach (var node in value.Nodes)
-                MiscAddressFormat.Write(ref writer, node);
+                Address.Write(ref writer, node);
         }
 
         public RemoteRouterConfig Read(ref MessagePackReader reader) => Read(ref reader, default);
@@ -274,10 +224,10 @@ internal sealed partial class MiscMessageMessagePackCodec
             var count = reader.ReadArrayHeader();
             if (count < 2)
                 throw new SerializationException("Incomplete remote router.");
-            var pool = codec.ReadEnvelopePayload<Pool>(ref reader, in source);
+            var pool = serializer.ReadEnvelopePayload<Pool>(ref reader, in source);
             var nodes = new Address[reader.ReadArrayHeader()];
             for (var index = 0; index < nodes.Length; index++)
-                nodes[index] = MiscAddressFormat.Read(ref reader);
+                nodes[index] = Address.Read(ref reader);
             for (var index = 2; index < count; index++)
                 reader.Skip();
             return new RemoteRouterConfig(pool, nodes);
@@ -285,13 +235,13 @@ internal sealed partial class MiscMessageMessagePackCodec
 
         public int SizeOf(RemoteRouterConfig value)
         {
-            var poolSize = codec.SizeOfEnvelopePayload(value.Local);
+            var poolSize = serializer.SizeOfEnvelopePayload(value.Local);
             if (poolSize < 0)
                 return SerializerV2.UnknownSize;
             var size = checked(MessagePackSizes.SizeOfArrayHeader(2) + poolSize +
                 MessagePackSizes.SizeOfArrayHeader(value.Nodes.Count));
             foreach (var node in value.Nodes)
-                size = checked(size + MiscAddressFormat.Formatter.SizeOf(node));
+                size = checked(size + Address.SizeOf(node));
             return size;
         }
     }

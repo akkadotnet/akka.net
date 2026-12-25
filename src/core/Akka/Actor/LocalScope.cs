@@ -5,7 +5,6 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-using Akka.Serialization.V2;
 using Akka.Util;
 
 namespace Akka.Actor
@@ -13,7 +12,6 @@ namespace Akka.Actor
     /// <summary>
     /// This class represents a binding of an actor deployment to a local system.
     /// </summary>
-    [AkkaSerializable(Manifest = "LS", AllowEmpty = true)]
     public class LocalScope : Scope , ISurrogated
     {
         /// <summary>

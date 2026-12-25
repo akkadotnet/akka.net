@@ -156,10 +156,13 @@ namespace Akka.Actor
         public static Akka.Actor.IActorRef? GetCurrentSenderOrNoSender() { }
         protected static void SetActorFields(Akka.Actor.ActorBase? actor) { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="AID")]
     public sealed class ActorIdentity
     {
         public ActorIdentity(object messageId, Akka.Actor.IActorRef subject) { }
+        [Akka.Serialization.V2.AkkaField(1)]
         public object MessageId { get; }
+        [Akka.Serialization.V2.AkkaField(2)]
         public Akka.Actor.IActorRef Subject { get; }
         public override bool Equals(object obj) { }
         public override int GetHashCode() { }
@@ -1380,7 +1383,6 @@ namespace Akka.Actor
         public LocalOnlyDecider(System.Func<System.Exception, Akka.Actor.Directive> decider) { }
         public Akka.Actor.Directive Decide(System.Exception cause) { }
     }
-    [Akka.Serialization.V2.AkkaSerializable(AllowEmpty=true, Manifest="LS")]
     public class LocalScope : Akka.Actor.Scope, Akka.Util.ISurrogated
     {
         public static Akka.Actor.LocalScope Instance { get; }
@@ -1597,10 +1599,12 @@ namespace Akka.Actor
     {
         public static System.Collections.Generic.IEnumerable<string>? Unapply(string addr) { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="RS")]
     public class RemoteScope : Akka.Actor.Scope, System.IEquatable<Akka.Actor.RemoteScope>
     {
         protected RemoteScope() { }
         public RemoteScope(Akka.Actor.Address address) { }
+        [Akka.Serialization.V2.AkkaField(1)]
         public Akka.Actor.Address Address { get; set; }
         public override Akka.Actor.Scope Copy() { }
         public bool Equals(Akka.Actor.RemoteScope other) { }

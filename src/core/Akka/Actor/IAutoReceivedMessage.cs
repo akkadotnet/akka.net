@@ -137,6 +137,7 @@ namespace Akka.Actor
     /// <summary>
     /// Response to the <see cref="Identify"/> message, get identity by Sender
     /// </summary>
+    [AkkaSerializable(Manifest = "AID")]
     public sealed class ActorIdentity
     {
         /// <summary>
@@ -153,12 +154,14 @@ namespace Akka.Actor
         /// <summary>
         /// The same correlating ID used in the original <see cref="Identify"/> message.
         /// </summary>
+        [AkkaField(1)]
         public object MessageId { get; }
 
         /// <summary>
         /// A reference to the underyling actor.
         /// </summary>
         /// <remarks>Will be <c>null</c> if sent an <see cref="ActorSelection"/> that could not be resolved.</remarks>
+        [AkkaField(2)]
         public IActorRef Subject { get; }
 
         #region Equals

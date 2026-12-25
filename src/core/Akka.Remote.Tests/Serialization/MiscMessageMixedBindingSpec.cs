@@ -37,6 +37,9 @@ public sealed class MiscMessageMixedBindingSpec : AkkaSpec
         var types = new RemoteSerializers().Create((ExtendedActorSystem)Sys).Single(row => row.Serializer.Identifier == 16).UseFor.ToArray();
         var pinned = MixedBindingPair.BindTo("akka-misc", types).WithFallback(enabled);
         await using var pair = MixedBindingPair.Create(artery ? "misc-artery" : "misc-classic", enabled, pinned);
+        // A nested message is written in place under key 4, without a binary header around it.
+        Assert.Equal("810183013802A45257485204810107", Convert.ToHexString(
+            pair.V2Node.Serialization.Serialize(new Status.Success(new RemoteWatcher.HeartbeatRsp(7)))));
         await Exchange(pair.V2Node, pair.LegacyNode, 56);
         await Exchange(pair.LegacyNode, pair.V2Node, 16);
     }
