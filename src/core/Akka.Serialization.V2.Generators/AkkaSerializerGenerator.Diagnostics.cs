@@ -187,7 +187,7 @@ public sealed partial class AkkaSerializerGenerator
     private static readonly DiagnosticDescriptor FormatterTargetNotSupported = new(
         "AKKASG011",
         "Formatter target type is not supported",
-        "Formatter target type '{0}' on {1} must be a closed, non-array named type other than Nullable<T>. Register the underlying type for nullable values.",
+        "Formatter target type '{0}' on {1} must be a closed, non-array named type other than Nullable<T> or object (an object formatter would claim every message). Register the underlying type for nullable values.",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);

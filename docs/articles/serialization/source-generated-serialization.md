@@ -929,9 +929,9 @@ the matching type.
 * A new subclass is a new tag. Upgrade every node that reads before any node writes it, as in
   [Versioning and Rolling Upgrades](#versioning-and-rolling-upgrades).
 * A struct, an abstract class or an interface can also be the formatter's target, and the formatter
-  then has to cope with every implementation. If two included types are related, list the subclass
-  first: with `[AkkaSerializerIncludes<Charge>]` before `[AkkaSerializerIncludes<RecurringCharge>]`,
-  the generated code doesn't compile. Don't bind one type to two serializers that both match it.
+  then has to cope with every implementation. When included types are related, generated dispatch
+  checks the subclass before its base type regardless of registration order. Don't bind one type to
+  two serializers that both match it.
 
 A generic target such as `Box<int>` is rejected (**AKKASG011**). The generator writes `nil` itself
 for a null `?` field or collection element, and Akka.NET never sends a null message, so the
@@ -1458,6 +1458,11 @@ keys and values on that message. An explicit registration for the same target on
 takes precedence. When a serializer embeds a message from another assembly, it can use the
 default declared in that message's schema. Each nested message supplies its own defaults.
 
+Defaults declared on a base class also apply to messages that derive from it. A declaration for the
+same target on the derived message replaces the inherited one. A formatter for `Option<T>` handles an
+`Option<T>` field directly and chooses how to write `None`. If the field is missing from the bytes,
+it reads back as `None`.
+
 When the project references Akka.Streams, the generator handles `ISourceRef<T>` and
 `ISinkRef<T>` fields on its own, including collections of them. It uses `SourceRefFormatter<T>`
 and `SinkRefFormatter<T>` for the field's element type. No attribute is needed. A serializer
@@ -1601,7 +1606,7 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG008 | Error | Formatter type must not be abstract | A registered `TFormatter` is abstract and can't be instantiated. |
 | AKKASG009 | Error | Duplicate formatter registration | A serializer or message declares more than one formatter for the same target type in its own scope. |
 | AKKASG010 | Error | Formatter constructor not usable | A formatter has neither a public parameterless constructor nor one taking `ExtendedActorSystem`. |
-| AKKASG011 | Error | Formatter target type is not supported | Use a closed named type. For `Nullable<T>` fields, register a formatter for the underlying `T`. |
+| AKKASG011 | Error | Formatter target type is not supported | Use a closed named type other than `object`, which would claim every message. For `Nullable<T>` fields, register a formatter for the underlying `T`. |
 | AKKASG012 | Error | Duplicate top-level message manifest | Two top-level messages on the same serializer share a manifest. |
 | AKKASG013 | Error | Duplicate serializer id | Two `[AkkaSerializer]` classes in the compilation declare the same `SerializerId`. |
 | AKKASG014 | Error | Enum underlying type is not supported | An enum field's underlying type isn't fully `int32`-representable (for example `long` or `uint`). |

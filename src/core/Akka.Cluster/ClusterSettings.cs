@@ -76,10 +76,6 @@ namespace Akka.Cluster
             if (QuarantineRemovedNodeAfter <= TimeSpan.Zero)
                 throw new ConfigurationException("akka.cluster.quarantine-removed-node-after must be > 0.");
 
-#pragma warning disable CS0618
-            AutoDownUnreachableAfter = clusterConfig.GetTimeSpanWithOffSwitch("auto-down-unreachable-after");
-#pragma warning restore CS0618
-
             Roles = clusterConfig.GetStringList("roles", new string[] { }).ToImmutableHashSet();
             AppVersion = Util.AppVersion.Create(clusterConfig.GetString("app-version"));
 
@@ -101,10 +97,6 @@ namespace Akka.Cluster
             var downingProviderClassName = clusterConfig.GetString("downing-provider-class", null);
             if (!string.IsNullOrEmpty(downingProviderClassName))
                 DowningProviderType = DowningProvider.ResolveType(downingProviderClassName);
-#pragma warning disable CS0618
-            else if (AutoDownUnreachableAfter.HasValue)
-#pragma warning restore CS0618
-                DowningProviderType = typeof(AutoDowning);
             else
                 DowningProviderType = typeof(NoDowning);
 
@@ -234,12 +226,6 @@ namespace Akka.Cluster
         public TimeSpan? PublishStatsInterval { get; }
 
         /// <summary>
-        /// Obsolete. No longer used as of Akka.NET v1.5.
-        /// </summary>
-        [Obsolete(message:"Deprecated as of Akka.NET v1.5.2 - clustering defaults to using KeepMajority SBR instead")]
-        public TimeSpan? AutoDownUnreachableAfter { get; }
-
-        /// <summary>
         /// The roles configured for this actor system's cluster member.
         /// </summary>
         public ImmutableHashSet<string> Roles { get; }
@@ -297,7 +283,7 @@ namespace Akka.Cluster
         public bool VerboseGossipReceivedLogging { get; }
 
         /// <summary>
-        /// The type of the configured downing provider, selected from configuration and legacy auto-down settings.
+        /// The type of the configured downing provider, selected from <c>akka.cluster.downing-provider-class</c>, or <see cref="NoDowning"/> when unset.
         /// </summary>
         public Type DowningProviderType { get; }
 
