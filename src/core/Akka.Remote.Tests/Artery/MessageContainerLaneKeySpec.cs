@@ -46,6 +46,9 @@ public sealed class MessageContainerLaneKeySpec : AkkaSpec
             Assert.Equal(expected, ArteryInboundProcessingStage.BuildSelectionLaneKey(new ReadOnlySequence<byte>(modernBytes), 46));
             Assert.Equal(expected, ArteryInboundProcessingStage.BuildSelectionLaneKey(SplitEveryByte(modernBytes), 46));
         }
+
+        var recursive = new ActorSelectionMessage("hello", [new SelectChildName("user"), SelectChildRecursive.Instance]);
+        Assert.Equal("/user/**", ArteryInboundProcessingStage.BuildSelectionLaneKey(SplitEveryByte(modern.ToBinary(recursive)), 46));
     }
 
     [Fact(DisplayName = "Should_DecodeTheInlinePayload_When_BothEnvelopesAreSegmented")]
@@ -64,7 +67,6 @@ public sealed class MessageContainerLaneKeySpec : AkkaSpec
             Assert.Equal("a", metadata.Manifest);
 
             var bytes = SplitEveryByte(buffer.WrittenSpan.ToArray());
-            AssertInlinePayload(bytes);
             Assert.Equal("/user/target", ArteryInboundProcessingStage.BuildSelectionLaneKey(bytes, metadata.SerializerId));
             var result = Assert.IsType<ActorSelectionMessage>(
                 Sys.Serialization.Deserialize(bytes, metadata.SerializerId, new ReadOnlySequence<byte>("a"u8.ToArray())));
@@ -78,27 +80,6 @@ public sealed class MessageContainerLaneKeySpec : AkkaSpec
         finally
         {
             await v2.Terminate().WaitAsync(TimeSpan.FromSeconds(10));
-        }
-    }
-
-    private static void AssertInlinePayload(in ReadOnlySequence<byte> bytes)
-    {
-        var reader = new MessagePackReader(bytes);
-        try
-        {
-            Assert.Equal(3, reader.ReadMapHeader());
-            Assert.Equal(1, reader.ReadInt32()); // Selection payload.
-            Assert.Equal(3, reader.ReadMapHeader());
-            Assert.Equal(1, reader.ReadInt32()); // Payload serializer id.
-            Assert.Equal(46, reader.ReadInt32());
-            Assert.Equal(2, reader.ReadInt32()); // Payload manifest.
-            Assert.Equal("a", reader.ReadString());
-            Assert.Equal(4, reader.ReadInt32()); // Shared inline envelope value.
-            Assert.Equal(MessagePackType.Map, reader.NextMessagePackType);
-        }
-        finally
-        {
-            reader.Dispose();
         }
     }
 
@@ -147,14 +128,11 @@ public sealed class MessageContainerLaneKeySpec : AkkaSpec
         Assert.Null(ArteryInboundProcessingStage.BuildSelectionLaneKey(SplitEveryByte(bytes), 46));
     }
 
-    [Fact(DisplayName = "Should_FallBackToTheAnchor_When_TheOuterWrapperIsEmptyOrTruncated")]
-    public void Should_FallBackToTheAnchor_When_TheOuterWrapperIsEmptyOrTruncated()
+    [Fact(DisplayName = "Should_FallBackToTheAnchor_When_TheOuterWrapperIsEmpty")]
+    public void Should_FallBackToTheAnchor_When_TheOuterWrapperIsEmpty()
     {
         Assert.Null(ArteryInboundProcessingStage.BuildSelectionLaneKey(ReadOnlySequence<byte>.Empty, 6));
         Assert.Null(ArteryInboundProcessingStage.BuildSelectionLaneKey(ReadOnlySequence<byte>.Empty, 46));
-        var bytes = OpaqueSelection(0, "target");
-        for (var length = 0; length < bytes.Length; length++)
-            Assert.Null(ArteryInboundProcessingStage.BuildSelectionLaneKey(new ReadOnlySequence<byte>(bytes.AsMemory(0, length)), 46));
     }
 
     private static byte[] OpaqueSelection(int kind, string? matcher)

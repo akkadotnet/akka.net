@@ -27,6 +27,16 @@ public partial class ArteryInboundLanesSpec
     private static string SelectionPath(ActorSystem system, string path)
         => $"{RARP.For(system).Provider.DefaultAddress}/user/{path}";
 
+    private sealed class Nested : ReceiveActor
+    {
+        public Nested(int depth)
+        {
+            if (depth > 0)
+                Context.ActorOf(Props.Create(() => new Nested(depth - 1)), "child");
+            ReceiveAny(msg => Sender.Tell(msg));
+        }
+    }
+
     [Theory(DisplayName = "Should_PreserveSelectionTrafficAndOrder_When_RealNodesUseOpposingBindings")]
     [InlineData(false, 1)]
     [InlineData(true, 1)]
@@ -62,6 +72,19 @@ public partial class ArteryInboundLanesSpec
                     await secondProbe.ExpectMsgAsync(index, TimeSpan.FromSeconds(10));
                 }
             }
+
+            // "**" reaches every descendant of "tree", and only the V2 writer can send it.
+            second.ActorOf(Props.Create(() => new Nested(2)), "tree");
+            await AwaitAssertAsync(async () =>
+                await second.ActorSelection("/user/tree/child/child").ResolveOne(TimeSpan.FromSeconds(1)), TimeSpan.FromSeconds(10));
+            first.ActorSelection(SelectionPath(second, "tree/**")).Tell("recursive", firstProbe.Ref);
+            await firstProbe.ExpectMsgAsync("recursive", TimeSpan.FromSeconds(10));
+            await firstProbe.ExpectMsgAsync("recursive", TimeSpan.FromSeconds(10));
+
+            // "**" directly under /remote matches nothing, and the receiving system stays up.
+            first.ActorSelection($"{RARP.For(second).Provider.DefaultAddress}/remote/**").Tell("no match", firstProbe.Ref);
+            first.ActorSelection(SelectionPath(second, "tree")).Tell("alive", firstProbe.Ref);
+            await firstProbe.ExpectMsgAsync("alive", TimeSpan.FromSeconds(10));
         }
         finally
         {

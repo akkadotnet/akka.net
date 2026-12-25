@@ -165,11 +165,11 @@ public abstract class V2PortSpec : AkkaSpec
         var legacy = CreateLegacy(Node);
         var v2 = CreateV2(Node);
 
-        foreach (var c in Cases)
-        {
+        foreach (var c in LegacyCases)
             AssertSame(c, Sys.Serialization.Deserialize(legacy.ToBinary(c.Message), legacy.Identifier, c.Manifest), "legacy id");
+
+        foreach (var c in Cases)
             AssertSame(c, Sys.Serialization.Deserialize(v2.ToBinary(c.Message), v2.Identifier, c.V2Manifest ?? c.Manifest), "V2 id");
-        }
     }
 
     [Fact(DisplayName = "Should_KeepLegacyBinding_When_V2RowIsReadOnly")]

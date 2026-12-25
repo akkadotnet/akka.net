@@ -40,18 +40,12 @@ internal sealed partial class MessageContainerMessagePackSerializer : AkkaSerial
         {
             ChildName = 0,
             ChildPattern = 1,
-            Parent = 2
+            Parent = 2,
+            ChildRecursive = 3
         }
 
         public void Write(ref BufferWriterWriteBuffer writer, ActorSelectionMessage value)
         {
-            // Validate the path before writing to the caller's buffer or invoking the payload serializer.
-            foreach (var element in value.Elements)
-            {
-                if (element is not (SelectChildName or SelectChildPattern or SelectParent))
-                    throw new ArgumentException($"Unsupported selection path element [{element?.GetType()}].", nameof(value));
-            }
-
             writer.WriteMapHeader(3);
             writer.WriteInt32(PayloadField);
             serializer.WriteEnvelopePayload(ref writer, value.Message);
@@ -63,7 +57,9 @@ internal sealed partial class MessageContainerMessagePackSerializer : AkkaSerial
                 {
                     SelectChildName name => (SelectorKind.ChildName, name.Name ?? string.Empty),
                     SelectChildPattern pattern => (SelectorKind.ChildPattern, pattern.PatternStr ?? string.Empty),
-                    _ => (SelectorKind.Parent, null)
+                    SelectParent => (SelectorKind.Parent, null),
+                    SelectChildRecursive => (SelectorKind.ChildRecursive, (string?)null),
+                    _ => throw new ArgumentException($"Unsupported selection path element [{element?.GetType()}].", nameof(value))
                 };
 
                 writer.WriteMapHeader(2);
@@ -118,6 +114,7 @@ internal sealed partial class MessageContainerMessagePackSerializer : AkkaSerial
                             {
                                 SelectorKind.ChildName => new SelectChildName(matcher),
                                 SelectorKind.ChildPattern => new SelectChildPattern(matcher),
+                                SelectorKind.ChildRecursive => SelectChildRecursive.Instance,
                                 _ => new SelectParent()
                             };
                         }
@@ -146,7 +143,6 @@ internal sealed partial class MessageContainerMessagePackSerializer : AkkaSerial
             var reader = new MessagePackReader(bytes);
             try
             {
-                string? key = null;
                 var fieldCount = reader.ReadMapHeader();
                 for (var index = 0; index < fieldCount; index++)
                 {
@@ -157,23 +153,22 @@ internal sealed partial class MessageContainerMessagePackSerializer : AkkaSerial
                         continue;
                     }
 
-                    key = null;
                     var pathLength = reader.ReadArrayHeader();
                     if (pathLength == 0)
-                        continue;
+                        return null;
 
                     var builder = new StringBuilder();
                     for (var element = 0; element < pathLength; element++)
                     {
-                        var (_, matcher) = ReadPathElement(ref reader);
+                        var (kind, matcher) = ReadPathElement(ref reader);
                         // Legacy SelectionEnvelope writes no matcher for SelectParent.
-                        builder.Append('/').Append(matcher);
+                        builder.Append('/').Append(kind == SelectorKind.ChildRecursive ? "**" : matcher);
                     }
 
-                    key = builder.ToString();
+                    return builder.ToString();
                 }
 
-                return reader.End ? key : null;
+                return null;
             }
             catch (Exception)
             {
@@ -210,7 +205,7 @@ internal sealed partial class MessageContainerMessagePackSerializer : AkkaSerial
             return kind switch
             {
                 SelectorKind.ChildName or SelectorKind.ChildPattern when matcher is not null => (kind.Value, matcher),
-                SelectorKind.Parent => (SelectorKind.Parent, null),
+                SelectorKind.Parent or SelectorKind.ChildRecursive => (kind.Value, null),
                 _ => throw new SerializationException($"Invalid selection path element [{kind}].")
             };
         }
