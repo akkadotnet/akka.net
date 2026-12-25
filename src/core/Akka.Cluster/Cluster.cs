@@ -121,10 +121,15 @@ namespace Akka.Cluster
 
             _log = Logging.GetLogger(system, "Cluster");
 
-            var removedAutoDownWarning = GetRemovedAutoDownWarning(system.Settings.Config);
-            if (removedAutoDownWarning is not null)
+            if (system.Settings.Config.HasPath(RemovedAutoDownConfigPath)
+                && system.Settings.Config.GetTimeSpanWithOffSwitch(RemovedAutoDownConfigPath) is not null)
             {
-                _log.Warning(removedAutoDownWarning);
+                _log.Warning(
+                    "`akka.cluster.auto-down-unreachable-after` was removed in Akka.NET v1.6 and is ignored. " +
+                    "The active downing provider is [{0}]{1}. " +
+                    "See https://getakka.net/articles/clustering/split-brain-resolver.html for more details.",
+                    Settings.DowningProviderType.Name,
+                    Settings.DowningProviderType == typeof(NoDowning) ? ", so unreachable members are never downed automatically" : string.Empty);
             }
 
             // The V2 row only takes over when the serialization-v2 switch is on and no pin keeps the legacy serializer.
@@ -157,24 +162,6 @@ namespace Akka.Cluster
             _readView = new ClusterReadView(this);
 
             system.RegisterOnTermination(Shutdown);
-        }
-
-        internal static string GetRemovedAutoDownWarning(Config config)
-        {
-            if (!config.HasPath(RemovedAutoDownConfigPath))
-                return null;
-
-            var value = config.GetString(RemovedAutoDownConfigPath, string.Empty);
-            if (string.Equals(value, "off", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(value, "no", StringComparison.OrdinalIgnoreCase))
-            {
-                return null;
-            }
-
-            return "`akka.cluster.auto-down-unreachable-after` was removed in Akka.NET v1.6 and is ignored. " +
-                   "Configure an IDowningProvider or Split Brain Resolver strategy. " +
-                   "See https://getakka.net/articles/clustering/split-brain-resolver.html for more details.";
         }
 
         /// <summary>

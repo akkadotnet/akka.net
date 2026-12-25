@@ -39,7 +39,9 @@ namespace Akka.Cluster.TestKit
         public AutoDowning(ActorSystem system, Cluster cluster)
         {
             _cluster = cluster;
-            _autoDownUnreachableAfter = ReadAutoDownUnreachableAfter(system.Settings.Config);
+            var config = system.Settings.Config;
+            if (config.HasPath(AutoDownUnreachableAfterPath))
+                _autoDownUnreachableAfter = config.GetTimeSpan(AutoDownUnreachableAfterPath, null);
         }
 
         /// <summary>
@@ -70,32 +72,13 @@ namespace Akka.Cluster.TestKit
         public TimeSpan DownRemovalMargin => _cluster.Settings.DownRemovalMargin;
 
         /// <inheritdoc />
+        /// <exception cref="ConfigurationException">
+        /// Thrown when <c>akka.cluster.testkit.auto-down-unreachable-after</c> is not set.
+        /// </exception>
         public Props? DowningActorProps => _autoDownUnreachableAfter is { } delay
             ? AutoDown.Props(delay, _cluster)
-            : null;
-
-        private static TimeSpan? ReadAutoDownUnreachableAfter(Config config)
-        {
-            if (!config.HasPath(AutoDownUnreachableAfterPath))
-                return null;
-
-            var configuredValue = config.GetString(AutoDownUnreachableAfterPath, string.Empty);
-            if (IsDisabled(configuredValue))
-                return null;
-
-            var delay = config.GetTimeSpan(AutoDownUnreachableAfterPath, null);
-            if (delay < TimeSpan.Zero)
-                throw new ConfigurationException($"{AutoDownUnreachableAfterPath} must be non-negative or off.");
-
-            return delay;
-        }
-
-        private static bool IsDisabled(string value)
-        {
-            return string.Equals(value, "off", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(value, "no", StringComparison.OrdinalIgnoreCase);
-        }
+            : throw new ConfigurationException(
+                $"{nameof(AutoDowning)} requires {AutoDownUnreachableAfterPath} to be set. Use {nameof(AutoDowning)}.{nameof(GetConfig)}(delay).");
     }
 
     /// <summary>
