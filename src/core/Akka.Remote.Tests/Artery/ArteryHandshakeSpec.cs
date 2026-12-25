@@ -318,20 +318,18 @@ namespace Akka.Remote.Tests.Artery
             sentControl.Should().ContainSingle().Which.Should().BeOfType<HandshakeReq>("liveness re-injection still fires, just via the control side channel");
         }
 
-        [Fact(DisplayName = "P2: OutboundHandshakeStage must return a held pending element to the association's channel on PostStop, not silently drop it")]
-        public async Task OutboundHandshakeStage_should_return_pending_element_to_channel_on_post_stop()
+        [Fact(DisplayName = "P2: OutboundHandshakeStage must report a held pending element as dropped on PostStop, not lose it silently")]
+        public async Task OutboundHandshakeStage_should_report_pending_element_as_dropped_on_post_stop()
         {
             var registry = new AssociationRegistry();
             var localAddress = NewLocal();
             var remoteAddress = NewRemote();
-            var association = registry.AssociationFor(remoteAddress);
+            var dropped = new List<IOutboundEnvelope>();
 
-            // Wired to the SAME association's control channel a real MaterializeOutboundStream
-            // materialization would use -- see IOutboundContext.ReturnUndelivered's remarks.
             var context = new AssociationRegistryOutboundContext(
                 registry, localAddress, remoteAddress,
                 sendControl: _ => { },
-                returnUndelivered: envelope => association.TryEnqueueControl(envelope));
+                dropped: dropped.Add);
 
             // A short handshakeTimeout is the trigger: it fails the stage (HandshakeTimeoutException)
             // while an element is still held, exactly like a failed reconnect or a killed stream --
@@ -367,12 +365,10 @@ namespace Akka.Remote.Tests.Artery
             var error = await sub.ExpectErrorAsync();
             error.Should().BeOfType<HandshakeTimeoutException>();
 
-            // The held element must come back through the association's own channel -- never
-            // silently discarded. Before the P2 fix, PostStop only unsubscribed the handshake
-            // listener and the held element vanished with no Dropped event and no log.
-            association.ControlReader.TryRead(out var returned).Should().BeTrue(
-                "the element PostStop was still holding must be returned to the association's control channel");
-            returned!.Message.Should().Be("payload-that-must-not-vanish");
+            // The run is over, so the held element is reported as dropped, never silently discarded,
+            // and never put back for a later run (design.md group 9 rule 3).
+            await stage.Stopped.WaitAsync(TimeSpan.FromSeconds(2));
+            dropped.Should().ContainSingle().Which.Message.Should().Be("payload-that-must-not-vanish");
         }
 
         #endregion

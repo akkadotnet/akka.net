@@ -152,10 +152,8 @@ namespace Akka.Remote.Tests.Artery
                 drops.Cast<Dropped>().Should().OnlyContain(d => d.Message is Huge);
 
                 var association = ((ArteryRemoting)RARP.For(a).Provider.Transport).Registry.AssociationFor(address);
-                if (large)
-                    association.HasLargeEverRestarted.Should().BeFalse();
-                else
-                    association.HasOutboundEverRestarted.Should().BeFalse();
+                association.OutboundRestartFaultCount(large ? ArteryStreamId.Large : ArteryStreamId.Ordinary)
+                    .Should().Be(0, "a message that cannot be encoded must not cost the stream its connection");
             }
             finally
             {

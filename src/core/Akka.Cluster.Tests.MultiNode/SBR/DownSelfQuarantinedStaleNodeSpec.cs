@@ -12,6 +12,8 @@ using System.Threading.Tasks;
 using Akka.Cluster.TestKit;
 using Akka.Configuration;
 using Akka.MultiNode.TestAdapter;
+using Akka.Remote;
+using Akka.Remote.Artery;
 using Akka.Remote.TestKit;
 using Akka.Remote.Transport;
 using FluentAssertions;
@@ -123,6 +125,26 @@ namespace Akka.Cluster.Tests.MultiNode.SBR
                 return Task.CompletedTask;
             }, _config.Fourth);
             await EnterBarrierAsync("fourth-still-up");
+
+            // Over Artery the majority stops its streams to fourth once nothing has arrived from it for a
+            // while after the quarantine. Heal only after that, so this pins that fourth is told after the
+            // streams stopped (#9010): either the reply to its handshake request or the notice one of its
+            // heartbeats draws starts control again. The notice path alone is pinned by the unit test
+            // ArteryOutboundLifecycleSpec.Should_Tell_A_Quarantined_Peer_That_Only_Heartbeats_After_The_Streams_Stopped.
+            if (RARP.For(Sys).Provider.Transport is ArteryRemoting artery)
+            {
+                await RunOnAsync(async () =>
+                {
+                    var association = artery.Registry.AssociationFor(GetAddress(_config.Fourth));
+                    await AwaitAssertAsync(() =>
+                    {
+                        association.IsOutboundMaterialized.Should().BeFalse();
+                        association.IsLargeOutboundMaterialized.Should().BeFalse();
+                        association.IsControlOutboundMaterialized.Should().BeFalse();
+                    }, TimeSpan.FromSeconds(60), TimeSpan.FromMilliseconds(250));
+                }, majority);
+                await EnterBarrierAsync("streams-to-fourth-stopped");
+            }
 
             await RunOnAsync(async () =>
             {

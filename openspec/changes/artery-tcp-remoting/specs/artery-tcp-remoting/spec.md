@@ -111,7 +111,7 @@ sending to it. The reply from a quarantined incarnation SHALL NOT be delivered.
 #### Scenario: Inbound traffic from a quarantined uid is dropped
 - **WHEN** an envelope arrives whose origin uid this system has quarantined
 - **THEN** the envelope SHALL be dropped before dispatch, system messages included
-- **AND** a quarantine control notice SHALL be sent to the origin, unless the dropped message is itself a quarantine notice or a heartbeat
+- **AND** a quarantine control notice SHALL be sent to the origin, unless the dropped message is itself a quarantine notice; for a heartbeat, at most one a second, and for any other message, one each time; the notice SHALL start the control stream to the origin if it has stopped
 
 #### Scenario: New incarnation lifts quarantine
 - **WHEN** a completed handshake installs a different uid for a quarantined association
@@ -133,3 +133,51 @@ Artery remoting SHALL use bounded outbound queues for user and control traffic.
 #### Scenario: Control queue overflow severe
 - **WHEN** the control/system outbound queue is full
 - **THEN** the association SHALL fail or quarantine according to documented policy
+
+### Requirement: Outbound streams follow Pekko's lifecycle
+
+An outbound stream's queue SHALL survive connection retries inside a running stream and SHALL NOT survive a stream stop. Only a send SHALL start a stopped stream again.
+
+#### Scenario: Blip inside the retry budget keeps the queue
+- **WHEN** the connection of a running outbound stream fails and a retry inside the stream's budget reconnects
+- **THEN** messages still queued SHALL be delivered in order
+
+#### Scenario: Stopped stream drops its work
+- **WHEN** an outbound stream stops, for example because the handshake timed out or its retry budget ran out
+- **THEN** every message it queued or held SHALL be published as `Dropped`, except what was already in flight toward the connection (listed in the design) and system messages that wait for an address that never answered
+- **AND** no stream SHALL run and no connection attempt SHALL be made toward that address until the next send
+
+#### Scenario: Unacknowledged system messages quarantine on stop
+- **WHEN** the control stream stops with system messages that the peer has not acknowledged and the peer's uid is known
+- **THEN** those messages SHALL be published as `Dropped` and the peer's uid SHALL be quarantined
+
+#### Scenario: Housekeeping does not reconnect
+- **WHEN** the control connection fails and only heartbeats, handshake requests, acknowledgements or quarantine notices remain to send
+- **THEN** the control stream SHALL retry no more than the message-stream budget and then stop
+
+#### Scenario: Owed acknowledgement keeps control retrying
+- **WHEN** the control connection fails while a system message waits in the control queue or for its acknowledgement
+- **THEN** the control stream SHALL keep retrying until the message is acknowledged or `give-up-system-message-after` quarantines the peer
+
+#### Scenario: System message to an address that never answered
+- **WHEN** the control stream stops on a handshake timeout while system messages wait and no uid is known for the address
+- **THEN** they SHALL wait, with no stream running, and SHALL be delivered when a handshake with the address next completes
+- **AND** they SHALL be published as `Dropped` when the address is closed or quarantined or the transport shuts down
+- **AND** `give-up-system-message-after` SHALL count from the moment the address first answers, not from when they started to wait
+
+#### Scenario: A quarantined peer that only heartbeats
+- **WHEN** a quarantined peer sends a heartbeat after this side's streams to it have stopped
+- **THEN** a quarantine notice SHALL reach it, starting the control stream again
+- **AND** while it keeps sending, or answering this side's heartbeats, one control connection SHALL serve it for as long as it lives, also when `stop-quarantined-after-idle` is shorter than `control-heartbeat-interval`
+
+#### Scenario: Quarantined streams stop when idle
+- **WHEN** nothing has arrived from a quarantined uid, answers to this side's heartbeats included, for the larger of `stop-quarantined-after-idle` and three `control-heartbeat-interval`s
+- **THEN** every outbound stream to it SHALL stop, whatever this side still sends it
+
+#### Scenario: New incarnation while a message stream runs
+- **WHEN** a handshake installs a new uid for an address while an ordinary or large stream whose handshake completed against the old uid is running
+- **THEN** that stream SHALL stop and publish what it queued as `Dropped`
+
+#### Scenario: Removed cluster member never reached
+- **WHEN** the cluster closes the uid of a removed member that this system never completed a handshake with
+- **THEN** every outbound stream to that address SHALL stop and every queue SHALL be drained

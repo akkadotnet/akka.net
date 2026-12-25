@@ -170,7 +170,7 @@ namespace Akka.Remote.Tests.Artery
             public void Dispose() => _release.Dispose();
         }
 
-        [Theory(DisplayName = "Accepted quarantine notifications survive a transient control failure but never quarantine a replacement peer UID")]
+        [Theory(DisplayName = "A peer still learns of its quarantine, on its next message, after the control stream fails with the notice queued, and a replacement peer UID is never quarantined")]
         [InlineData(false)]
         [InlineData(true)]
         public async Task Should_Retain_Or_Retire_Notification_For_Its_Target_Incarnation(bool replacePeer)
@@ -233,10 +233,14 @@ namespace Akka.Remote.Tests.Artery
                 }
 
                 pool.FailBlockedEncode();
-                await AwaitAssertAsync(() => association.HasControlEverRestarted.Should().BeTrue("the injected failure must fail the control stream"),
+                await AwaitAssertAsync(() => association.ControlQueueCount.Should().Be(0,
+                        "the failed control run drops the notice it had queued"),
                     10.Seconds(), cancellationToken: cancellation);
                 if (!replacePeer)
                 {
+                    // The dropped notice is not sent again. The peer learns of its quarantine the next time
+                    // it speaks to this system, whose inbound check answers with a fresh notice.
+                    SendHeartbeat(TransportFor(peer!), AddressFor(sender));
                     var notification = await events.ExpectMsgAsync<ThisActorSystemQuarantinedEvent>(15.Seconds(), cancellationToken: cancellation);
                     notification.RemoteAddress.Should().Be(AddressFor(sender));
                 }
