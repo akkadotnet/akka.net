@@ -197,6 +197,15 @@ public sealed class MiscMessageMessagePackSerializerSpec : V2PortSpec
         else Assert.Equal(expected, actual);
     }
 
+    [Fact(DisplayName = "Should_CarryLocalScopeOnlyWithTheLegacyId_When_NothingBindsIt")]
+    public void Should_CarryLocalScopeOnlyWithTheLegacyId_When_NothingBindsIt()
+    {
+        var legacy = CreateLegacy((ExtendedActorSystem)Sys);
+        Assert.Same(LocalScope.Instance,
+            Sys.Serialization.Deserialize(legacy.ToBinary(LocalScope.Instance), legacy.Identifier, "LS"));
+        Assert.Throws<ArgumentException>(() => CreateV2((ExtendedActorSystem)Sys).Manifest(LocalScope.Instance));
+    }
+
     private static V2PortCase[] RichFailures(ExtendedActorSystem system)
     {
         var actor = system.Provider.ResolveActorRef(
