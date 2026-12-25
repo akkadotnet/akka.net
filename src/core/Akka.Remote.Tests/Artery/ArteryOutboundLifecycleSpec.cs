@@ -571,8 +571,9 @@ namespace Akka.Remote.Tests.Artery
         public async Task Should_Stop_The_Message_Streams_When_The_Peer_Restarts_Under_Them()
         {
             var cancellation = TestContext.Current.CancellationToken;
-            // Slow retries, so the streams still run when the new system comes up.
-            var a = Node.Create(this, "OutboundLifecycleA", extra: "akka.remote.artery.advanced.outbound-restart-backoff = 1s");
+            // Slow retries, so the streams still run when the new system comes up: control's three
+            // reconnects wait 4 + 8 + 16 seconds, far longer than a system takes to start.
+            var a = Node.Create(this, "OutboundLifecycleA", extra: "akka.remote.artery.advanced.outbound-restart-backoff = 4s");
             var old = await Node.CreateOnFreePortAsync(this, PeerSystemName);
             var address = old.Address;
             ActorSystem? replacement = null;
@@ -606,7 +607,7 @@ namespace Akka.Remote.Tests.Artery
                     var state = association.CurrentState;
                     state.UniqueRemoteAddress!.Value.Uid.Should().NotBe(oldUid);
                     state.OutboundHandshakeCompleted.Should().BeTrue();
-                }, 30.Seconds(), cancellationToken: cancellation);
+                }, 40.Seconds(), cancellationToken: cancellation);
 
                 // A send that races the old stream's stop is dropped with it, so the exchange may need a retry.
                 hold.Set();
@@ -839,13 +840,15 @@ namespace Akka.Remote.Tests.Artery
         {
             var cancellation = TestContext.Current.CancellationToken;
             var a = Node.Create(this, "OutboundLifecycleA");
-            // The peer sends nothing on its own, so this side's streams to it stop (#9010's node, back
-            // from a long cut, before its first heartbeat). Nor does it put a handshake request before
-            // that heartbeat, whose reply would start control without the notice.
+            // The peer sends nothing on its own and answers none of this side's heartbeats, so this
+            // side's streams to it stop (#9010's node, back from a long cut, before its first
+            // heartbeat). Nor does it put a handshake request before that heartbeat, whose reply would
+            // start control without the notice.
             var b = Node.Create(this, "OutboundLifecycleB", extra: """
                 akka.remote.artery.advanced.control-heartbeat-interval = 1h
                 akka.remote.artery.advanced.inject-handshake-interval = 1h
                 """);
+            b.DropHeartbeatReplies = true;
             try
             {
                 a.System.ActorOf(Props.Create(() => new Echo()), "echo");
@@ -868,8 +871,8 @@ namespace Akka.Remote.Tests.Artery
                 var notice = await told.ExpectMsgAsync<ThisActorSystemQuarantinedEvent>(QuietWithin, cancellationToken: cancellation);
                 notice.RemoteAddress.Should().Be(a.Address);
 
-                // The peer is alive and answers this side's heartbeats on the control run the notice
-                // started. Neither those heartbeats nor the answers hold the stop off.
+                // This side's heartbeats on the control run the notice started draw no answer, so they
+                // do not hold the stop off.
                 await AwaitAssertAsync(() => AssertNoStream(association), QuietWithin, cancellationToken: cancellation);
                 await AssertStaysQuietAsync(this, association, QuietWindow * 2);
             }
@@ -880,16 +883,19 @@ namespace Akka.Remote.Tests.Artery
             }
         }
 
-        [Fact(DisplayName = "A quarantined peer that keeps talking keeps one control connection, which stops once the peer has been quiet for stop-quarantined-after-idle")]
-        public async Task Should_Keep_One_Control_Connection_To_A_Quarantined_Peer_Until_It_Goes_Quiet()
+        [Fact(DisplayName = "A live quarantined peer whose only traffic is heartbeats keeps one control connection when stop-quarantined-after-idle is shorter than the heartbeat interval; its streams stop once it dies")]
+        public async Task Should_Keep_One_Control_Connection_To_A_Live_Quarantined_Peer_That_Only_Heartbeats()
         {
             var cancellation = TestContext.Current.CancellationToken;
-            // Longer than the peer's 300 ms heartbeat interval, so its heartbeats alone hold the stop off.
-            var idle = 1.Seconds();
-            var a = Node.Create(this, "OutboundLifecycleA",
-                extra: $"akka.remote.artery.advanced.stop-quarantined-after-idle = {(int)idle.TotalMilliseconds}ms");
-            var b = Node.Create(this, "OutboundLifecycleB");
-            ICancelable? talking = null;
+            // The default ratio: the stop setting is shorter than the heartbeat interval, so the wait is
+            // three heartbeat intervals.
+            var heartbeat = 1.Seconds();
+            var settings = $"""
+                akka.remote.artery.advanced.control-heartbeat-interval = {(int)heartbeat.TotalMilliseconds}ms
+                akka.remote.artery.advanced.stop-quarantined-after-idle = 300ms
+                """;
+            var a = Node.Create(this, "OutboundLifecycleA", extra: settings);
+            var b = Node.Create(this, "OutboundLifecycleB", extra: settings);
             try
             {
                 a.System.ActorOf(Props.Create(() => new Echo()), "echo");
@@ -897,27 +903,26 @@ namespace Akka.Remote.Tests.Artery
                 await ExchangeAsync(this, a.System, b.Address);
                 await ExchangeAsync(this, b.System, a.Address);
                 var association = a.AssociationTo(b);
-                var attempts = a.Connections;
                 TransportOf(a.System).Quarantine(b.Address, association.CurrentState.UniqueRemoteAddress!.Value.Uid);
 
-                // Heartbeats and messages, each drawing a notice at most once a second.
-                var echo = b.System.ActorSelection($"{a.Address}/user/echo");
-                talking = b.System.Scheduler.ScheduleTellRepeatedlyCancelable(
-                    TimeSpan.Zero, 100.Milliseconds(), echo, "talking", ActorRefs.NoSender);
-                var churned = await AwaitConditionNoThrowAsync(() => a.Connections != attempts, idle * 3,
+                // Eight heartbeat intervals, so no line-up of the two sides' heartbeat timers hides a gap.
+                var attempts = a.Connections;
+                var churned = await AwaitConditionNoThrowAsync(() => a.Connections != attempts, heartbeat * 8,
                     cancellationToken: cancellation);
-                churned.Should().BeFalse("one control connection serves a quarantined peer for as long as it talks");
-                association.CurrentRun(ArteryStreamId.Control).Should().NotBeNull("the peer is still talking");
+                churned.Should().BeFalse("one control connection serves a live quarantined peer");
+                association.CurrentRun(ArteryStreamId.Control).Should().NotBeNull("the peer is alive");
 
-                // The peer goes quiet: it dies. The streams stop and nothing starts again.
-                talking.Cancel();
+                // The peer dies. The control run spends its reconnect budget, the streams stop, and
+                // nothing starts again.
+                var atDeath = a.Connections;
                 await b.System.Terminate().AwaitWithTimeout(10.Seconds());
-                await AwaitAssertAsync(() => AssertNoStream(association), QuietWithin, cancellationToken: cancellation);
+                await AwaitAssertAsync(() => AssertNoStream(association), QuietWithin + heartbeat * 3,
+                    cancellationToken: cancellation);
                 await AssertStaysQuietAsync(this, association, QuietWindow * 2);
+                (a.Connections - atDeath).Should().BeLessOrEqualTo(3, "a run reconnects at most three times after its handshake");
             }
             finally
             {
-                talking?.Cancel();
                 await a.System.Terminate().AwaitWithTimeout(10.Seconds());
                 await b.System.Terminate().AwaitWithTimeout(10.Seconds());
             }
@@ -1050,6 +1055,9 @@ namespace Akka.Remote.Tests.Artery
             /// <summary>While set, this system answers no handshake request.</summary>
             public volatile bool DropHandshakeReplies;
 
+            /// <summary>While set, this system answers no control heartbeat.</summary>
+            public volatile bool DropHeartbeatReplies;
+
             /// <summary>While set and not signalled, a new ordinary connection waits for it before it opens.</summary>
             public volatile ManualResetEventSlim? HoldOrdinary;
 
@@ -1077,7 +1085,8 @@ namespace Akka.Remote.Tests.Artery
             }
 
             private ArteryTransportSetup Setup() => new(
-                dropOutboundControlMessage: message => message is SysAck && DropAcks || message is HandshakeRsp && DropHandshakeReplies,
+                dropOutboundControlMessage: message => message is SysAck && DropAcks || message is HandshakeRsp && DropHandshakeReplies ||
+                                                    message is ArteryHeartbeatRsp && DropHeartbeatReplies,
                 onOutboundConnectionStarted: (_, streamId, abort) =>
                 {
                     if (streamId == ArteryStreamId.Ordinary)

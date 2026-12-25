@@ -89,6 +89,11 @@ namespace Akka.Remote.Artery
     internal sealed class ArteryRemoting : RemoteTransport, IControlMessageSubscriber
     {
         private readonly ArterySettings _settings;
+
+        // How long a quarantined uid must be quiet before its streams stop: never less than three
+        // control heartbeat intervals. A live peer heartbeats or answers a heartbeat at least once in
+        // two, so it keeps one connection (design.md group 9 rule 8).
+        private readonly TimeSpan _quarantinedIdleLimit;
         private readonly ILoggingAdapter _log;
         private readonly AssociationRegistry _registry;
 
@@ -321,6 +326,8 @@ namespace Akka.Remote.Artery
         {
             _log = Logging.GetLogger(system, "artery");
             _settings = new ArterySettings(system.Settings.Config.GetConfig("akka.remote.artery"));
+            _quarantinedIdleLimit = TimeSpan.FromTicks(Math.Max(
+                _settings.StopQuarantinedAfterIdle.Ticks, 3 * _settings.ControlHeartbeatInterval.Ticks));
             _arterySocketOptions = BuildArterySocketOptions(_settings);
             // Sized from THIS transport's own settings (fix for the 78x-undersized 256 default that
             // caused spurious quarantines under a mass-termination Unwatch burst) rather than the
@@ -1061,39 +1068,67 @@ namespace Akka.Remote.Artery
         /// <remarks>
         /// Armed by every send and control message toward a quarantined uid, and when a uid quarantined
         /// before its handshake handshakes, so a run that traffic started again stops again. It counts
-        /// the peer's idle time: only what arrives from the quarantined uid pushes the stop back
-        /// (<see cref="Association.RestartQuarantinedIdle"/>). Nothing this side sends does, so a peer
-        /// that is gone cannot keep the streams to it running, and one that keeps talking keeps one
-        /// control connection rather than a new one every few seconds.
+        /// the peer's idle time against the larger of stop-quarantined-after-idle and three control
+        /// heartbeat intervals: only what arrives from the quarantined uid, its answers to this side's
+        /// heartbeats included, pushes the stop back (<see cref="Association.RestartQuarantinedIdle"/>).
+        /// Nothing this side sends does, so a peer that is gone cannot keep the streams to it running,
+        /// and a live one keeps one control connection rather than a new one every few seconds.
         /// </remarks>
         private void ArmQuarantinedStop(Address remoteAddress, Association association)
         {
             if (association.TryArmQuarantinedStop())
-                ScheduleQuarantinedStop(remoteAddress, association, _settings.StopQuarantinedAfterIdle);
+                ScheduleQuarantinedStop(remoteAddress, association, _quarantinedIdleLimit);
         }
 
         private void ScheduleQuarantinedStop(Address remoteAddress, Association association, TimeSpan delay)
         {
-            System.Scheduler.Advanced.ScheduleOnce(delay, () =>
+            try
             {
-                // Disarmed before the idle time is read: traffic after this either is seen here, or
-                // finds the stop disarmed and arms a new one.
+                System.Scheduler.Advanced.ScheduleOnce(delay, () => OnQuarantinedStopDue(remoteAddress, association));
+            }
+            catch (SchedulerException)
+            {
+                // The actor system is terminating and its scheduler takes no more work. Arming can
+                // happen on an inbound stream's thread, which must not see this; shutdown stops the
+                // streams anyway.
                 association.DisarmQuarantinedStop();
-                var idle = association.QuarantinedIdle;
-                if (idle < _settings.StopQuarantinedAfterIdle)
-                {
-                    if (association.TryArmQuarantinedStop())
-                        ScheduleQuarantinedStop(remoteAddress, association, _settings.StopQuarantinedAfterIdle - idle);
-                    return;
-                }
+            }
+        }
 
-                var state = association.CurrentState;
-                if (state.UniqueRemoteAddress is not { } peer || !state.IsQuarantined(peer.Uid))
-                    return;
+        private void OnQuarantinedStopDue(Address remoteAddress, Association association)
+        {
+            // Disarmed before the idle time is read: traffic after this either is seen here, or finds
+            // the stop disarmed and arms a new one.
+            association.DisarmQuarantinedStop();
+            if (RearmIfTalked(remoteAddress, association))
+                return;
 
-                if (association.StopAllRuns(new OutboundStreamStoppedException($"uid [{peer.Uid}] is quarantined")))
-                    _log.Debug("Stopped the outbound streams to quarantined [{0}] uid [{1}].", remoteAddress, peer.Uid);
-            });
+            var state = association.CurrentState;
+            if (state.UniqueRemoteAddress is not { } peer || !state.IsQuarantined(peer.Uid))
+                return;
+
+            // Read again just before stopping: the peer may have talked since, and that traffic may
+            // have started a run that must not stop now.
+            if (RearmIfTalked(remoteAddress, association))
+                return;
+
+            if (association.StopAllRuns(new OutboundStreamStoppedException($"uid [{peer.Uid}] is quarantined")))
+                _log.Debug("Stopped the outbound streams to quarantined [{0}] uid [{1}].", remoteAddress, peer.Uid);
+        }
+
+        /// <summary>
+        /// When the quarantined uid has been quiet for less than the limit, schedules the stop for the
+        /// rest of it and returns <see langword="true"/>.
+        /// </summary>
+        private bool RearmIfTalked(Address remoteAddress, Association association)
+        {
+            var idle = association.QuarantinedIdle;
+            if (idle >= _quarantinedIdleLimit)
+                return false;
+
+            if (association.TryArmQuarantinedStop())
+                ScheduleQuarantinedStop(remoteAddress, association, _quarantinedIdleLimit - idle);
+            return true;
         }
 
         /// <summary>

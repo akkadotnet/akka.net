@@ -83,8 +83,13 @@ namespace Akka.Remote.Tests.Artery
 
         // A close stops the runs at once. Without it the stream that holds the pending messages would
         // end on its own only after handshake-timeout (no uid known) or the restart budget with its
-        // backoff (uid known), both longer.
-        private static readonly TimeSpan CloseStopsWithin = 500.Milliseconds();
+        // backoff (uid known). The close rows use a survivor on which both take at least ten times
+        // as long as the close may.
+        private static readonly TimeSpan CloseStopsWithin = 1400.Milliseconds();
+        private static readonly TimeSpan CloseRowHandshakeTimeout = 20.Seconds();
+
+        // Three restarts wait 2 + 4 + 8 seconds.
+        private static readonly TimeSpan CloseRowBackoff = 2.Seconds();
 
         /// <summary>
         /// Every case. A system that never completed a handshake with this one cannot send it a shutdown
@@ -106,7 +111,11 @@ namespace Akka.Remote.Tests.Artery
             }
         }
 
-        private static Config NodeConfig(int port, TimeSpan flushWaitOnShutdown) => ConfigurationFactory.ParseString($$"""
+        private static Config NodeConfig(int port, TimeSpan flushWaitOnShutdown) =>
+            NodeConfig(port, flushWaitOnShutdown, HandshakeTimeout, Backoff);
+
+        private static Config NodeConfig(int port, TimeSpan flushWaitOnShutdown, TimeSpan handshakeTimeout, TimeSpan backoff) =>
+            ConfigurationFactory.ParseString($$"""
             akka.loglevel = INFO
             akka.loggers = ["Akka.TestKit.TestEventListener, Akka.TestKit"]
             akka.actor.provider = "Akka.Remote.RemoteActorRefProvider, Akka.Remote"
@@ -115,9 +124,9 @@ namespace Akka.Remote.Tests.Artery
             akka.remote.artery.canonical.port = {{port}}
             akka.remote.artery.large-message-destinations = ["/user/large"]
             akka.remote.artery.advanced {
-              handshake-timeout = {{(int)HandshakeTimeout.TotalMilliseconds}}ms
+              handshake-timeout = {{(int)handshakeTimeout.TotalMilliseconds}}ms
               handshake-retry-interval = 200ms
-              outbound-restart-backoff = {{(int)Backoff.TotalMilliseconds}}ms
+              outbound-restart-backoff = {{(int)backoff.TotalMilliseconds}}ms
               control-heartbeat-interval = 300ms
               give-up-system-message-after = {{(int)GiveUp.TotalMilliseconds}}ms
               stop-quarantined-after-idle = 300ms
@@ -139,8 +148,30 @@ namespace Akka.Remote.Tests.Artery
         [MemberData(nameof(Cases))]
         public async Task Should_Leave_Survivor_Quiet_And_Reachable(Handshake handshake, Departure departure, Pending pending)
         {
+            if (departure != Departure.Close)
+            {
+                await RunRowAsync(Sys, handshake, departure, pending, QuietWithin);
+                return;
+            }
+
+            var survivor = await CreateOnFreePortAsync(this, "PeerGoneEndStateSurvivor",
+                port => NodeConfig(port, 500.Milliseconds(), CloseRowHandshakeTimeout, CloseRowBackoff));
+            try
+            {
+                // Housekeeping queued after the close (a handshake request, the remote watcher's
+                // heartbeats) ends with the slow runs it starts.
+                await RunRowAsync(survivor, handshake, departure, pending, QuietWithin + CloseRowHandshakeTimeout);
+            }
+            finally
+            {
+                await survivor.Terminate().AwaitWithTimeout(10.Seconds());
+            }
+        }
+
+        private async Task RunRowAsync(ActorSystem survivor, Handshake handshake, Departure departure, Pending pending,
+            TimeSpan settleWithin)
+        {
             var cancellation = TestContext.Current.CancellationToken;
-            var survivor = Sys;
 
             // The shutdown notice is sent only when the departing system flushes on shutdown.
             var peer = await CreateOnFreePortAsync(this, PeerSystemName,
@@ -162,7 +193,7 @@ namespace Akka.Remote.Tests.Artery
             // Until this system notices, a send can go into the dead connection and be lost there, so
             // nothing would be pending. Wait until its streams to the peer have stopped.
             if (handshake == Handshake.Completed)
-                await AwaitAssertAsync(() => AssertNoStream(association), QuietWithin, cancellationToken: cancellation);
+                await AwaitAssertAsync(() => AssertNoStream(association), settleWithin, cancellationToken: cancellation);
 
             var watcher = CreateTestProbe(survivor);
             var dropped = CreateTestProbe(survivor);
@@ -204,9 +235,9 @@ namespace Akka.Remote.Tests.Artery
             }
 
             if (pending == Pending.Watch)
-                await watcher.ExpectTerminatedAsync(target, QuietWithin, cancellationToken: cancellation);
+                await watcher.ExpectTerminatedAsync(target, settleWithin, cancellationToken: cancellation);
 
-            await AwaitAssertAsync(() => AssertNothingPending(association), QuietWithin, cancellationToken: cancellation);
+            await AwaitAssertAsync(() => AssertNothingPending(association), settleWithin, cancellationToken: cancellation);
             await AssertStaysQuietAsync(this, association, QuietWindow);
             await AssertDroppedAsync(dropped, sent, exactlyOnce: handshake == Handshake.Never, cancellation);
 

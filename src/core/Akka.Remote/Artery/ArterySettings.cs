@@ -201,8 +201,9 @@ namespace Akka.Remote.Artery
         public TimeSpan OutboundRestartBackoff { get; }
 
         /// <summary>
-        /// How long after a quarantine, or after an actor selection pierces one, the association's
-        /// outbound streams stop (design.md group 9 rule 9; Pekko's key of the same name).
+        /// How long a quarantined uid must send nothing before the association's outbound streams
+        /// stop (design.md group 9 rule 8; Pekko's key of the same name). The transport never waits
+        /// less than three <see cref="ControlHeartbeatInterval"/>s.
         /// </summary>
         public TimeSpan StopQuarantinedAfterIdle { get; }
 

@@ -104,7 +104,7 @@ namespace Akka.Remote.Artery
         /// start a stopped control stream; the peer's traffic keeps it up (<see cref="NotifyOrigin"/>).
         /// </description></item>
         /// <item><description>
-        /// Any other message always causes a notice.
+        /// Any other message always causes a notice, with no rate limit.
         /// </description></item>
         /// </list>
         ///
@@ -137,9 +137,9 @@ namespace Akka.Remote.Artery
         /// </summary>
         internal static void NotifyOrigin(object message, IInboundContext context, long originUid, Address origin)
         {
-            // The answer to this side's own heartbeat is not the peer talking.
-            if (message is not ArteryHeartbeatRsp)
-                context.HeardFromQuarantinedPeer(origin);
+            // Everything counts, the peer's answers to this side's heartbeats included: a gone peer
+            // never answers, and a live one that only answers keeps one connection.
+            context.HeardFromQuarantinedPeer(origin, originUid);
             if (ShouldNotifyOrigin(message, context, originUid))
                 context.SendControl(origin, new ArteryQuarantined(context.LocalAddress, originUid));
         }

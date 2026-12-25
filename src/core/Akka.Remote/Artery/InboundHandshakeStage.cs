@@ -227,7 +227,7 @@ namespace Akka.Remote.Artery
                 // A quarantined peer's request is its traffic: it holds off the stop of the streams
                 // to it. The reply lets its control stream through, so its heartbeats draw a notice.
                 if (state.IsQuarantined(req.From.Uid))
-                    _stage.Context.HeardFromQuarantinedPeer(req.From.Address);
+                    _stage.Context.HeardFromQuarantinedPeer(req.From.Address, req.From.Uid);
                 _stage.Context.SendControl(req.From.Address, new HandshakeRsp(_stage.Context.LocalAddress));
             }
 

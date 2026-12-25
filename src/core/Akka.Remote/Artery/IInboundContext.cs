@@ -63,10 +63,11 @@ namespace Akka.Remote.Artery
         void SendControl(Address to, object message);
 
         /// <summary>
-        /// Something arrived from a quarantined uid of <paramref name="from"/>: the stop of its
-        /// outbound streams counts idle time from now (design.md group 9 rule 8).
+        /// Something arrived from quarantined <paramref name="uid"/> of <paramref name="from"/>: the stop
+        /// of its outbound streams counts idle time from now (design.md group 9 rule 8). Ignored when
+        /// another uid is current there, so an old incarnation cannot hold off the stop of a new one.
         /// </summary>
-        void HeardFromQuarantinedPeer(Address from);
+        void HeardFromQuarantinedPeer(Address from, long uid);
 
         /// <summary>
         /// Whether <paramref name="originUid"/> is a known (handshake-completed) association,
@@ -164,7 +165,12 @@ namespace Akka.Remote.Artery
         public void SendControl(Address to, object message) => _sendControl(to, message);
 
         /// <inheritdoc/>
-        public void HeardFromQuarantinedPeer(Address from) => _registry.AssociationFor(from).RestartQuarantinedIdle();
+        public void HeardFromQuarantinedPeer(Address from, long uid)
+        {
+            var association = _registry.AssociationFor(from);
+            if (association.CurrentState.UniqueRemoteAddress is not { } current || current.Uid == uid)
+                association.RestartQuarantinedIdle();
+        }
 
         /// <inheritdoc/>
         public bool IsKnownOrigin(long originUid) => _registry.TryGetByUid(originUid) is not null;
