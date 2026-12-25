@@ -299,7 +299,12 @@ namespace Akka.Cluster.Sharding.Tests
             // buffered. Without it, stopping the region could overtake them.
             await QueryRegionStateAsync(sharding, TimeSpan.FromSeconds(5));
 
-            Sys.Stop(sharding);
+            await EventFilter.Info(contains: "Shard [1] is stopping, dropping [2] buffered messages for [1] entities")
+                .ExpectOneAsync(TimeSpan.FromSeconds(5), () =>
+                {
+                    Sys.Stop(sharding);
+                    return Task.CompletedTask;
+                });
 
             var dropped = new List<Dropped>();
             while (dropped.Count < buffered.Length)

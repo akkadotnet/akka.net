@@ -610,11 +610,17 @@ namespace Akka.Cluster.Sharding.Tests
                 new EntityEnvelope(11, "hello-11-b"),
                 new EntityEnvelope(21, "hello-21")
             };
-            foreach (var message in buffered)
-                sharding.Tell(message, probe.Ref);
 
-            // a new store means that the shard was restarted
-            await storeProbe.ExpectMsgAsync<ShardStoreCreated>(TimeSpan.FromSeconds(10), cancellationToken: cancellationToken);
+            // the log line must say why the shard restarted
+            await EventFilter.Info(start: "shardRestartDropsBuffer: Shard [1] is restarting because [Async write timed out after")
+                .ExpectOneAsync(TimeSpan.FromSeconds(10), async () =>
+                {
+                    foreach (var message in buffered)
+                        sharding.Tell(message, probe.Ref);
+
+                    // a new store means that the shard was restarted
+                    await storeProbe.ExpectMsgAsync<ShardStoreCreated>(TimeSpan.FromSeconds(10), cancellationToken: cancellationToken);
+                });
 
             // DeadLetterActorRef publishes a Dropped wrapped inside a DeadLetter
             static Dropped AsDroppedEnvelope(object message)
