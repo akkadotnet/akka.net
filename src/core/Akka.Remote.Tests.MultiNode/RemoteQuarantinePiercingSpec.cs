@@ -29,6 +29,7 @@ namespace Akka.Remote.Tests.MultiNode
             CommonConfig = DebugConfig(false)
                 .WithFallback(ConfigurationFactory.ParseString(@"
                   akka.loglevel = INFO
+                  akka.actor.serialization-settings.allow-unregistered-types = on
                   akka.remote.log-remote-lifecycle-events = INFO
                 "));
         }

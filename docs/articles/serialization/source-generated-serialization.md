@@ -875,8 +875,8 @@ A field of type `Money` uses the formatter once the serializer registers it:
 * `[AkkaSerializerFormatter<Money, MoneyFormatter>]` names the formatter. The include is accepted
   only when the same serializer has this attribute for exactly the same type.
 * Register it like any generated serializer. `CreateSerializerDetails` also binds `Money` itself. In
-  HOCON, add a `serialization-bindings` row for `Money` next to the protocol interface's, or `Money`
-  silently falls back to the default serializer.
+  HOCON, add a `serialization-bindings` row for `Money` next to the protocol interface's, or
+  sending a `Money` on its own throws.
 
 [!code-csharp[Registration](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=Registration)]
 

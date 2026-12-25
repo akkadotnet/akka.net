@@ -19,7 +19,7 @@ namespace Akka.Cluster.Sharding
 {
     internal sealed class KeepAlivePinger : UntypedActor, IWithTimers
     {
-        private sealed class Tick
+        private sealed class Tick : INoSerializationVerificationNeeded
         {
             public static Tick Instance { get; } = new();
 

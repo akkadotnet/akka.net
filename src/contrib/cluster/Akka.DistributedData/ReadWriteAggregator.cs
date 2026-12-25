@@ -17,7 +17,7 @@ namespace Akka.DistributedData
 {
     internal abstract class ReadWriteAggregator : ActorBase
     {
-        protected sealed class SendToSecondary
+        protected sealed class SendToSecondary : INoSerializationVerificationNeeded
         {
             public static readonly SendToSecondary Instance = new();
             private SendToSecondary() { }

@@ -679,15 +679,13 @@ akka.remote {
 
 ## Serialization Security
 
-Every message Akka.Remote sends goes through serialization. When a type has no explicit serializer binding, Akka.NET silently falls back to the `System.Object` serializer (Newtonsoft.Json). On an open network that's a problem: an attacker who can reach your endpoint can send messages that cause arbitrary types to be deserialized.
-
-Disable the fallback in v1.5.66+:
+Every message Akka.Remote sends goes through serialization. Since v1.6, Akka.NET throws a `SerializationException` when a type has no serializer binding. In v1.5 it silently falls back to the `System.Object` serializer (Newtonsoft.Json), which writes the names of the types to load into the message. In v1.5.66+ you can turn that fallback off:
 
 ```hocon
 akka.actor.serialization-settings.allow-unregistered-types = false
 ```
 
-With this set, Akka.NET throws a `SerializationException` for any unregistered type instead of silently falling back to JSON. Turn it on in production.
+The setting controls what a node writes. It does not stop a node from reading a JSON message that someone else sends, so keep untrusted clients off the endpoint.
 
 > [!NOTE]
 > Full details — including Hyperion's built-in dangerous-type blacklist and schema-based serialization recommendations — are covered in [Serialization Security](xref:serialization#serialization-security).

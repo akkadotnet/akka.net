@@ -100,7 +100,7 @@ namespace Akka.Cluster.Tools.Singleton
     /// Scheduled task to cleanup overdue members that have been removed
     /// </summary>
     [Serializable]
-    internal sealed class Cleanup
+    internal sealed class Cleanup : INoSerializationVerificationNeeded
     {
         public static Cleanup Instance { get; } = new();
 
@@ -113,7 +113,7 @@ namespace Akka.Cluster.Tools.Singleton
     /// Initialize the oldest changed buffer actor.
     /// </summary>
     [Serializable]
-    internal sealed class StartOldestChangedBuffer
+    internal sealed class StartOldestChangedBuffer : INoSerializationVerificationNeeded
     {
         public static StartOldestChangedBuffer Instance { get; } = new();
 
@@ -127,14 +127,14 @@ namespace Akka.Cluster.Tools.Singleton
     /// </summary>
     /// <param name="Count">The number of retries</param>
     [Serializable]
-    internal sealed record HandOverRetry(int Count);
+    internal sealed record HandOverRetry(int Count) : INoSerializationVerificationNeeded;
 
     /// <summary>
     /// Used to retry a failed takeover operation.
     /// </summary>
     /// <param name="Count">The number of retries</param>
     [Serializable]
-    internal sealed record TakeOverRetry(int Count);
+    internal sealed record TakeOverRetry(int Count) : INoSerializationVerificationNeeded;
 
 
     [Serializable]
@@ -403,7 +403,7 @@ namespace Akka.Cluster.Tools.Singleton
     /// until the node shuts itself down.
     /// </summary>
     [Serializable]
-    internal sealed class DelayedMemberRemoved
+    internal sealed class DelayedMemberRemoved : INoSerializationVerificationNeeded
     {
         /// <summary>
         /// The removed member.
@@ -421,7 +421,7 @@ namespace Akka.Cluster.Tools.Singleton
     ///
     /// Used for graceful termination as part of <see cref="CoordinatedShutdown"/>.
     /// </summary>
-    internal sealed class SelfExiting
+    internal sealed class SelfExiting : INoSerializationVerificationNeeded
     {
         private SelfExiting()
         {

@@ -104,6 +104,13 @@ namespace Akka.Remote.Tests
             AssertDefaultsEquals(new OpenCircuitException("TestMessage", _innerException, new TimeSpan(1234567)));
         }
 
+        [Fact]
+        public void ExceptionSupport_should_serialize_exceptions_with_a_field_that_has_no_binding()
+        {
+            // InnerExceptions is an Exception[]
+            AssertDefaultsEquals(new AggregateException("TestMessage", _innerException, _innerException2));
+        }
+
         [Fact(DisplayName = "Should_ArriveAsRemoteExceptionWithoutReadingCustomFields_When_TheTypeIsUnknown")]
         public void Should_ArriveAsRemoteExceptionWithoutReadingCustomFields_When_TheTypeIsUnknown()
         {

@@ -29,7 +29,7 @@ namespace Akka.Cluster.Sharding.Internal
         }
 
         //  private final case class StartBatch(batchSize: Int) extends NoSerializationVerificationNeeded
-        private class StartBatch
+        private class StartBatch : INoSerializationVerificationNeeded
         {
             public StartBatch(int batchSize)
             {
@@ -40,7 +40,7 @@ namespace Akka.Cluster.Sharding.Internal
         }
 
         //  private case object ResendUnAcked extends NoSerializationVerificationNeeded
-        private sealed class ResendUnAcked
+        private sealed class ResendUnAcked : INoSerializationVerificationNeeded
         {
             public static readonly ResendUnAcked Instance = new();
 

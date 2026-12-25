@@ -68,6 +68,7 @@ namespace Akka.Cluster.Tests.MultiNode.Routing
             CommonConfig = MultiNodeLoggingConfig.LoggingConfig
                 .WithFallback(DebugConfig(true))
                 .WithFallback(ConfigurationFactory.ParseString(@"
+                    akka.actor.serialization-settings.allow-unregistered-types = on
                     akka.actor.deployment {
                         /router1 {
                             router = broadcast-group

@@ -33,6 +33,7 @@ namespace Akka.Benchmarks.Remoting.Artery
             akka.remote.artery.canonical.hostname = "127.0.0.1"
             akka.remote.artery.canonical.port = 0
             akka.log-dead-letters = off
+            akka.actor.serialization-settings.allow-unregistered-types = on
             """);
 
         private sealed class Ack

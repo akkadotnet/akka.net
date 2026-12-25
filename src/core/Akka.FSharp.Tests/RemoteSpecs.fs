@@ -28,6 +28,7 @@ let remoteConfig port =
                 serialization-bindings {{
                   "System.Object" = hyperion
                 }}
+                serialization-settings.allow-unregistered-types = on
             }}
             remote {{
                 dot-netty.tcp {{

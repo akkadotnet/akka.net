@@ -38,6 +38,7 @@ namespace Akka.Cluster.Sharding.Tests.MultiNode
             CommonConfig = DebugConfig(false)
                 .WithFallback(ConfigurationFactory.ParseString(@"
                     akka.loglevel = INFO
+                    akka.actor.serialization-settings.allow-unregistered-types = on
                     # `first` collects Started events from every node, so it sits in front of the
                     # trailing barrier for as long as cross-node shard allocation takes. Give the
                     # barrier more room than the 30s default so a slow allocation cannot turn into

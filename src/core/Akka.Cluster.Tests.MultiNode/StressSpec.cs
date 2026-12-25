@@ -103,6 +103,7 @@ akka.test.cluster-stress-spec {
     convergence-within-factor = 1.0
 }
 akka.actor.provider = cluster
+akka.actor.serialization-settings.allow-unregistered-types = on
 
 akka.cluster {
     # akka.test.timefactor does NOT reach cluster settings. TestKitBase.Dilated scales TestKit

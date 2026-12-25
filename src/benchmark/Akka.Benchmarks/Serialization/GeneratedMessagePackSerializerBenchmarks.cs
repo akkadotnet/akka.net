@@ -81,7 +81,8 @@ public class GeneratedMessagePackSerializerBenchmarks
             return ImmutableHashSet.Create(order, envelope, custom);
         }));
         _generatedSystem = (ExtendedActorSystem)ActorSystem.Create("generated-messagepack-bench", generatedSetup);
-        _jsonSystem = (ExtendedActorSystem)ActorSystem.Create("json-messagepack-bench");
+        _jsonSystem = (ExtendedActorSystem)ActorSystem.Create("json-messagepack-bench",
+            "akka.actor.serialization-settings.allow-unregistered-types = on");
 
         var replyTo = _generatedSystem.ActorOf(act => act.ReceiveAny((message, context) => context.Sender.Tell(message)), "replyTo");
         _message = new SubmitOrder(

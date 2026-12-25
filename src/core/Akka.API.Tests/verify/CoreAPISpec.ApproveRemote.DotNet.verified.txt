@@ -338,11 +338,11 @@ namespace Akka.Remote
             [Akka.Serialization.V2.AkkaField(1)]
             public long AddressUid { get; }
         }
-        public class HeartbeatTick
+        public class HeartbeatTick : Akka.Actor.INoSerializationVerificationNeeded
         {
             public static Akka.Remote.RemoteWatcher.HeartbeatTick Instance { get; }
         }
-        public class ReapUnreachableTick
+        public class ReapUnreachableTick : Akka.Actor.INoSerializationVerificationNeeded
         {
             public static Akka.Remote.RemoteWatcher.ReapUnreachableTick Instance { get; }
         }

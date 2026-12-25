@@ -129,7 +129,7 @@ namespace Akka.Cluster.Sharding
         public override int GetHashCode() { }
         public override string ToString() { }
     }
-    public sealed class EntityLocation
+    public sealed class EntityLocation : Akka.Actor.INoSerializationVerificationNeeded
     {
         public EntityLocation(string entityId, string shardId, Akka.Actor.Address shardRegion, Akka.Util.Option<Akka.Actor.IActorRef> entityRef) { }
         public string EntityId { get; }
@@ -164,7 +164,7 @@ namespace Akka.Cluster.Sharding
         public static readonly Akka.Cluster.Sharding.GetCurrentRegions Instance;
         public override string ToString() { }
     }
-    public sealed class GetEntityLocation : Akka.Cluster.Sharding.IShardRegionQuery
+    public sealed class GetEntityLocation : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Sharding.IShardRegionQuery
     {
         public GetEntityLocation(string entityId, System.TimeSpan timeout) { }
         public string EntityId { get; }
@@ -185,7 +185,7 @@ namespace Akka.Cluster.Sharding
         public override string ToString() { }
     }
     [System.Serializable]
-    public sealed class GracefulShutdown : Akka.Cluster.Sharding.IShardRegionCommand
+    public sealed class GracefulShutdown : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Sharding.IShardRegionCommand
     {
         public static readonly Akka.Cluster.Sharding.GracefulShutdown Instance;
     }
@@ -218,7 +218,7 @@ namespace Akka.Cluster.Sharding
         System.Threading.Tasks.Task<Akka.Actor.IActorRef> AllocateShard(Akka.Actor.IActorRef requester, string shardId, System.Collections.Immutable.IImmutableDictionary<Akka.Actor.IActorRef, System.Collections.Immutable.IImmutableList<string>> currentShardAllocations);
         System.Threading.Tasks.Task<System.Collections.Immutable.IImmutableSet<string>> Rebalance(System.Collections.Immutable.IImmutableDictionary<Akka.Actor.IActorRef, System.Collections.Immutable.IImmutableList<string>> currentShardAllocations, System.Collections.Immutable.IImmutableSet<string> rebalanceInProgress);
     }
-    public interface IShardRegionCommand { }
+    public interface IShardRegionCommand : Akka.Actor.INoSerializationVerificationNeeded { }
     public interface IShardRegionQuery { }
     [Akka.Annotations.InternalApi]
     public interface IShardingBufferMessageAdapter
@@ -239,7 +239,7 @@ namespace Akka.Cluster.Sharding
         public override System.Threading.Tasks.Task<System.Collections.Immutable.IImmutableSet<string>> Rebalance(System.Collections.Immutable.IImmutableDictionary<Akka.Actor.IActorRef, System.Collections.Immutable.IImmutableList<string>> currentShardAllocations, System.Collections.Immutable.IImmutableSet<string> rebalanceInProgress) { }
     }
     [System.Serializable]
-    public sealed class Passivate : Akka.Cluster.Sharding.IShardRegionCommand
+    public sealed class Passivate : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Sharding.IShardRegionCommand
     {
         public Passivate(object stopMessage) { }
         public object StopMessage { get; }

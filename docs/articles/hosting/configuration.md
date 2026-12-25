@@ -140,6 +140,7 @@ Environment variables:
 ```powershell
 PS C:/> [Environment]::SetEnvironmentVariable('akka__actor__telemetry__enabled', 'true')
 PS C:/> [Environment]::SetEnvironmentVariable('akka__actor__serialization_bindings__"System.Object"', 'hyperion')
+PS C:/> [Environment]::SetEnvironmentVariable('akka__actor__serialization_settings__allow_unregistered_types', 'on')
 PS C:/> [Environment]::SetEnvironmentVariable('akka__cluster__seed_nodes__0', 'akka.tcp//mySystem@localhost:4055')
 PS C:/> [Environment]::SetEnvironmentVariable('akka__cluster__seed_nodes__1', 'akka.tcp//mySystem@localhost:4056')
 PS C:/> [Environment]::SetEnvironmentVariable('akka__cluster__seed_node_timeout', '00:00:05')
@@ -164,6 +165,7 @@ akka {
     serialization-bindings {
       "System.Object" = hyperion
     }
+    serialization-settings.allow-unregistered-types: on
   }
   cluster {
     roles: [ "front-end", "back-end" ]

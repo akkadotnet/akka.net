@@ -122,6 +122,7 @@ namespace Akka.Remote.Tests.Serialization
                 {
                     provider = remote
                     serialize-creators = off
+                    serialization-settings.allow-unregistered-types = on
                     serializers
                     {
                         test = ""Akka.Remote.Serialization.SerializationTransportInformationSpec+TestSerializer, Akka.Remote.Tests""

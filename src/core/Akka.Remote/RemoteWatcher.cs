@@ -168,7 +168,7 @@ namespace Akka.Remote
         /// <summary>
         /// Timer message used by the remote watcher to send scheduled heartbeats to watched nodes.
         /// </summary>
-        public class HeartbeatTick
+        public class HeartbeatTick : INoSerializationVerificationNeeded
         {
             private HeartbeatTick() { }
 
@@ -181,7 +181,7 @@ namespace Akka.Remote
         /// <summary>
         /// Timer message used to check watched nodes for failure-detector timeouts.
         /// </summary>
-        public class ReapUnreachableTick
+        public class ReapUnreachableTick : INoSerializationVerificationNeeded
         {
             private ReapUnreachableTick() { }
 

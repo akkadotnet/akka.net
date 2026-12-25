@@ -64,6 +64,7 @@ namespace Akka.Cluster.Tests.MultiNode.Routing
             Third = Role("third");
 
             CommonConfig = DebugConfig(false)
+                .WithFallback("akka.actor.serialization-settings.allow-unregistered-types = on")
                 .WithFallback(MultiNodeClusterSpec.ClusterConfig());
         }
     }

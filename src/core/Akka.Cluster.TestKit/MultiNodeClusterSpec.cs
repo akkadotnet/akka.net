@@ -47,6 +47,10 @@ namespace Akka.Cluster.TestKit
         {
             return ConfigurationFactory.ParseString(@"
                 akka.actor.provider = ""Akka.Cluster.ClusterActorRefProvider, Akka.Cluster""
+                akka.actor.serialization-bindings {
+                    ""Akka.Cluster.TestKit.MultiNodeClusterSpec+EndActor+End, Akka.Cluster.TestKit"" = json
+                    ""Akka.Cluster.TestKit.MultiNodeClusterSpec+EndActor+EndAck, Akka.Cluster.TestKit"" = json
+                }
                 akka.cluster {
                     gossip-interval                     = 200 ms
                     leader-actions-interval             = 200 ms

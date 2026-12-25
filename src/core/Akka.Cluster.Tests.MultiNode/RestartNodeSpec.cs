@@ -37,6 +37,7 @@ namespace Akka.Cluster.Tests.MultiNode
 
             CommonConfig = DebugConfig(true)
                 .WithFallback(AutoDowning.GetConfig(TimeSpan.FromSeconds(5)))
+                .WithFallback("akka.actor.serialization-settings.allow-unregistered-types = on")
                 .WithFallback(MultiNodeClusterSpec.ClusterConfig());
         }
     }

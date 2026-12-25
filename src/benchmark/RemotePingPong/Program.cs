@@ -290,8 +290,8 @@ namespace RemotePingPong
             var commonConfig = ConfigurationFactory.ParseString(@"
             akka {
               actor.provider = remote
+              actor.serialization-settings.allow-unregistered-types = on
               loglevel = ERROR
-              suppress-json-serializer-warning = on
               log-dead-letters = off
               remote.log-remote-lifecycle-events = off
             }");

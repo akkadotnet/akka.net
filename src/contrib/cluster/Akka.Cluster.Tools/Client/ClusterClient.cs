@@ -332,7 +332,7 @@ public sealed class ClusterClient : ActorBase, IWithTimers
 
         if (_settings.UseLegacySerialization)
         {
-            Context.System.Serialization.RemoveSerializationMap(typeof(IClusterClientProtocolMessage));
+            Context.System.Serialization.UseObjectSerializer(typeof(IClusterClientProtocolMessage));
         }
             
         _failureDetector = new DeadlineFailureDetector(_settings.AcceptableHeartbeatPause, _settings.HeartbeatInterval);

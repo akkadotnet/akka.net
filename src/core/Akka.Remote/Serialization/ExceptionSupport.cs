@@ -105,7 +105,8 @@ namespace Akka.Remote.Serialization
                     message.CustomFields.Add(info.Name, preparedValue);
                 } else
                 {
-                    var preparedValue = _wrappedPayloadSupport.PayloadToProto(info.Value);
+                    // 1.5 nodes rebuild the exception from these fields and fail if one is missing
+                    var preparedValue = _wrappedPayloadSupport.PayloadToProto(info.Value, allowUnregistered: true);
                     message.CustomFields.Add(info.Name, preparedValue);
                 }
             }

@@ -30,7 +30,7 @@ namespace Akka.Cluster.Sharding
         /// <summary>
         /// Used as a special termination message from <see cref="ClusterSharding"/>
         /// </summary>
-        internal sealed class Terminate : IDeadLetterSuppression
+        internal sealed class Terminate : IDeadLetterSuppression, INoSerializationVerificationNeeded
         {
             public static readonly Terminate Instance = new();
 
@@ -1085,7 +1085,7 @@ namespace Akka.Cluster.Sharding
         /// Internal signal that the coordinator's backing state has finished initialization.
         /// </summary>
         [Serializable]
-        internal sealed class StateInitialized
+        internal sealed class StateInitialized : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// The singleton signal that the coordinator's backing state is initialized.
@@ -1372,7 +1372,7 @@ namespace Akka.Cluster.Sharding
         /// <summary>
         /// Periodic message to trigger rebalance.
         /// </summary>
-        private sealed class RebalanceTick
+        private sealed class RebalanceTick : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Singleton tick that asks the coordinator to evaluate shard rebalancing.
@@ -1385,7 +1385,7 @@ namespace Akka.Cluster.Sharding
         /// <summary>
         /// End of rebalance process performed by <see cref="RebalanceWorker"/>.
         /// </summary>
-        internal sealed class RebalanceDone
+        internal sealed class RebalanceDone : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Gets the id of the shard processed by the rebalance worker.
@@ -1412,7 +1412,7 @@ namespace Akka.Cluster.Sharding
         /// Check if we've received a shard start request.
         /// </summary>
         [Serializable]
-        private sealed class ResendShardHost
+        private sealed class ResendShardHost : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Gets the id of the shard for which the coordinator is retrying the host request.
@@ -1439,7 +1439,7 @@ namespace Akka.Cluster.Sharding
         /// Internal message deferring a region-termination update until the cluster-removal margin has elapsed.
         /// </summary>
         [Serializable]
-        private sealed class DelayedShardRegionTerminated
+        private sealed class DelayedShardRegionTerminated : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Gets the actor reference of the region whose termination is being applied.
@@ -1460,7 +1460,7 @@ namespace Akka.Cluster.Sharding
         /// Result of <see cref="IShardAllocationStrategy.AllocateShard"/> is piped to self with this message.
         /// </summary>
         [Serializable]
-        private sealed class AllocateShardResult
+        private sealed class AllocateShardResult : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Gets the shard id for the completed asynchronous allocation request.
@@ -1496,7 +1496,7 @@ namespace Akka.Cluster.Sharding
         /// Result of <see cref="IShardAllocationStrategy.Rebalance"/> is piped to self with this message.
         /// </summary>
         [Serializable]
-        private sealed class RebalanceResult
+        private sealed class RebalanceResult : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Gets the shard ids selected by the allocation strategy for rebalance.
@@ -1529,7 +1529,7 @@ namespace Akka.Cluster.Sharding
 #nullable enable
         internal class RebalanceWorker : ActorBase, IWithTimers
         {
-            public sealed class ShardRegionTerminated
+            public sealed class ShardRegionTerminated : INoSerializationVerificationNeeded
             {
                 public ShardRegionTerminated(IActorRef region)
                 {

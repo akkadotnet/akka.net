@@ -241,6 +241,7 @@ namespace Akka.Cluster.Tools.Tests.PublishSubscribe
                 akka.loglevel = INFO
                 akka.actor.provider = cluster
                 akka.actor.serialize-messages = on
+                akka.actor.serialization-settings.allow-unregistered-types = on
                 akka.remote.dot-netty.tcp.port = 0
                 akka.remote.log-remote-lifecycle-events = off
                 akka.cluster.pub-sub.routing-logic = {routingLogic}

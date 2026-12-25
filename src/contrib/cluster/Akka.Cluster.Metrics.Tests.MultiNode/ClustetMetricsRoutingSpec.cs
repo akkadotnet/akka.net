@@ -122,6 +122,7 @@ namespace Akka.Cluster.Metrics.Tests.MultiNode
         
             CommonConfig = DebugConfig(on: false)
                 .WithFallback(ConfigurationFactory.ParseString(@"
+                    akka.actor.serialization-settings.allow-unregistered-types = on
                     # Enable metrics extension in akka-cluster-metrics.
                     akka.extensions=[""Akka.Cluster.Metrics.ClusterMetricsExtensionProvider, Akka.Cluster.Metrics""]
 

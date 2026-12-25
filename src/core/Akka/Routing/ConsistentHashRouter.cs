@@ -202,7 +202,7 @@ namespace Akka.Routing
                             case string data:
                                 return currentConsistentHash.NodeFor(data).Routee;
                             default:
-                                return currentConsistentHash.NodeFor(_system.Serialization.FindSerializerFor(hashData).ToBinary(hashData)).Routee;
+                                return currentConsistentHash.NodeFor(_system.Serialization.FindSerializerAllowingUnregistered(hashData).ToBinary(hashData)).Routee;
                         }
                     }
                 }

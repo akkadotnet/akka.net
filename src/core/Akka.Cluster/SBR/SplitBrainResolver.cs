@@ -712,7 +712,7 @@ namespace Akka.Cluster.SBR
                 }
         }
 
-        internal class Tick
+        internal class Tick : INoSerializationVerificationNeeded
         {
             public static readonly Tick Instance = new();
 

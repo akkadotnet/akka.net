@@ -386,7 +386,7 @@ namespace Akka.Serialization
             var serializersConfig = system.Settings.Config.GetConfig("akka.actor.serializers").AsEnumerable().ToList();
             var serializerBindingConfig = system.Settings.Config.GetConfig("akka.actor.serialization-bindings").AsEnumerable().ToList();
             var serializerSettingsConfig = system.Settings.Config.GetConfig("akka.actor.serialization-settings");
-            _allowUnregisteredTypes = serializerSettingsConfig.GetBoolean("allow-unregistered-types", true);
+            _allowUnregisteredTypes = serializerSettingsConfig.GetBoolean("allow-unregistered-types", false);
 
             _serializerDetails = system.Settings.Setup.Get<SerializationSetup>()
                 .Select(x => x.CreateSerializers(system)).GetOrElse(ImmutableHashSet<SerializerDetails>.Empty);
@@ -917,35 +917,12 @@ namespace Akka.Serialization
         }
 
         /// <summary>
-        /// Remove the serializer mapping for <see cref="Type"/> <paramref name="type"/> and all other types
-        /// that were derived from it.
+        /// Replaces the binding of <paramref name="type"/> with the <see cref="object"/> serializer, if there is one.
         /// </summary>
-        /// <param name="type">The <see cref="Type"/> that will be removed from the serializer mapping</param>
-        /// <exception cref="InvalidOperationException">>Thrown when <paramref name="type"/> is of type <see cref="Object"/></exception>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal void RemoveSerializationMap(Type type)
+        internal void UseObjectSerializer(Type type)
         {
-            if (type == typeof(object))
-                throw new InvalidOperationException("Could not remove the default object type serializer.");
-            
-            if(!_serializerMap.ContainsKey(type))
-                return;
-            
-            if (!_serializerMap.TryRemove(type, out _))
-            {
-                LogWarning($"Failed to remove serializer for type [{type}]");
-            }
-            
-            foreach (var serializerType in _serializerMap.Keys)
-            {
-                if (serializerType.IsAssignableFrom(type) && serializerType != _objectType)
-                {
-                    if (!_serializerMap.TryRemove(serializerType, out _))
-                    {
-                        LogWarning($"Failed to remove serializer for type [{serializerType}] which derives from type [{type}]");
-                    }
-                }
-            }
+            if (_serializerMap.TryGetValue(_objectType, out var serializer))
+                _serializerMap[type] = serializer;
         }
 
         /// <summary>
@@ -1189,7 +1166,28 @@ namespace Akka.Serialization
             return AsPublicSerializer(FindSerializerV2ForType(objectType, defaultSerializerName));
         }
 
-        internal SerializerV2 FindSerializerV2ForType(Type objectType, string defaultSerializerName = null)
+        /// <summary>
+        /// Plain values, actor references and Akka's own core types can always use the <see cref="object"/>
+        /// serializer: an application can't generate a serializer for them.
+        /// </summary>
+        private static bool IsSimpleValue(Type type)
+            => type.IsPrimitive
+               || type == typeof(string)
+               || type == typeof(decimal)
+               || type == typeof(Guid)
+               || type == typeof(DateTime)
+               || type == typeof(DateTimeOffset)
+               || type == typeof(TimeSpan)
+               || type.Assembly == typeof(Serialization).Assembly
+               || typeof(IActorRef).IsAssignableFrom(type);
+
+        /// <summary>
+        /// Finds a serializer without requiring a binding, for data that is not a message of its own.
+        /// </summary>
+        internal Serializer FindSerializerAllowingUnregistered(object obj)
+            => AsPublicSerializer(obj == null ? _nullSerializer : FindSerializerV2ForType(obj.GetType(), allowUnregistered: true));
+
+        internal SerializerV2 FindSerializerV2ForType(Type objectType, string defaultSerializerName = null, bool allowUnregistered = false)
         {
             if (_serializerMap.TryGetValue(objectType, out var fullMatchSerializer))
                 return fullMatchSerializer;
@@ -1212,7 +1210,7 @@ namespace Akka.Serialization
                 serializer = GetSerializerByName(defaultSerializerName);
 
             // do a final check for the "object" serializer (if allowed)
-            if (serializer == null && _allowUnregisteredTypes)
+            if (serializer == null && (_allowUnregisteredTypes || allowUnregistered || IsSimpleValue(type)))
                 _serializerMap.TryGetValue(_objectType, out serializer);
 
             if (serializer == null)
@@ -1234,7 +1232,9 @@ namespace Akka.Serialization
                 throw new SerializationException(message);
             }
 
-            AddSerializationMap(type, serializer);
+            // caching the fallback would register the type
+            if (!allowUnregistered)
+                AddSerializationMap(type, serializer);
             return serializer;
         }
         

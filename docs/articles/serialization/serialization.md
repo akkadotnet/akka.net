@@ -325,11 +325,11 @@ The recommended approach to do deep serialization of internal actor state is to 
 
 ## How to Setup Hyperion as the Default Serializer
 
-Starting from Akka.NET v1.5, default Newtonsoft.Json serializer will be replaced in the favor of [Hyperion](https://github.com/akkadotnet/Hyperion). This change may break compatibility with older actors still using json serializer for remoting or persistence. If it's possible, it's advised to migrate to it already. To do so, first you need to reference hyperion serializer as NuGet package inside your project:
+To use [Hyperion](https://github.com/akkadotnet/Hyperion) for every type without its own binding, first reference it as a NuGet package inside your project:
 
     Install-Package Akka.Serialization.Hyperion -pre
 
-Then bind `hyperion` serializer using following HOCON configuration in your actor system settings:
+Then bind the `hyperion` serializer and [allow unregistered types](#unregistered-types) in your actor system settings:
 
 ```hocon
 akka {
@@ -340,28 +340,32 @@ akka {
     serialization-bindings {
       "System.Object" = hyperion
     }
+    serialization-settings.allow-unregistered-types = true
   }
 }
 ```
 
 ## Serialization Security
 
-### Disabling the Default Serializer Fallback
+### Unregistered Types
 
-> [!IMPORTANT]
-> Available in Akka.NET v1.5.66 and later.
+Since Akka.NET v1.6, a type needs a serializer binding before it can be sent to another node or persisted. Without one, Akka.NET throws a `SerializationException` that names the type. The best fix is to give the type a [source-generated serializer](xref:source-generated-serialization).
 
-By default, Akka.NET falls back to the `System.Object` serializer (Newtonsoft.Json) when no explicit serializer binding exists for a type. This can be a security risk in applications that handle untrusted input, as it allows arbitrary types to be deserialized.
+Plain values need no binding: `string`, `bool`, `char`, the numeric types, `Guid`, `DateTime`, `DateTimeOffset` and `TimeSpan`. Neither do actor references or Akka's own core types, such as `Address` and `ActorPath`.
 
-For security-sensitive applications, we recommend disabling this fallback:
+As in v1.5, some plain values change type when the value itself is the message: a `Guid`, `TimeSpan` or `char` arrives as a `string`, a `DateTimeOffset` as a `DateTime`, and a `byte` or `short` as a `long`. Put them in a message type to keep their type.
+
+Akka.NET v1.5 used the `System.Object` serializer (Newtonsoft.Json) for any type without a binding. To get that back:
 
 ```hocon
-akka.actor.serialization-settings.allow-unregistered-types = false
+akka.actor.serialization-settings.allow-unregistered-types = true
 ```
 
-When disabled, `FindSerializerForType` throws a `SerializationException` for any type with no explicit binding. Only registered types can be serialized, missing bindings blow up at development time rather than silently in production, and all your persisted/remoted messages go through the serializers you actually configured.
+With Akka.Hosting, use `WithStrictSerialization(false)`. Anything bound to `System.Object`, such as Hyperion, also needs this setting.
 
-When you hit this exception, the error message tells you exactly which type is unregistered and what to do about it.
+A persistence plugin that names a default in its own `serializer` setting keeps using that serializer for types without a binding.
+
+The setting only affects writing. Data that is already stored can still be read either way.
 
 ### Danger of Polymorphic Serializer
 
@@ -575,6 +579,7 @@ akka.actor {
     serialization-bindings {
         ""System.Object"" = hyperion
     }
+    serialization-settings.allow-unregistered-types = true
     serialization-settings.hyperion {
         surrogates = [
             ""MyAssembly.FooHyperionSurrogate, MyAssembly""

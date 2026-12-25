@@ -84,7 +84,7 @@ namespace Akka.Cluster
         /// Command to initiate join another node (represented by `address`).
         /// Join will be sent to the other node.
         /// </summary>
-        internal sealed class JoinTo : BaseClusterUserAction
+        internal sealed class JoinTo : BaseClusterUserAction, INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Creates a command asking the specified node to join the cluster.
@@ -265,7 +265,7 @@ namespace Akka.Cluster
         /// Command to initiate the process to join the specified
         /// seed nodes.
         /// </summary>
-        internal sealed class JoinSeedNodes : IDeadLetterSuppression
+        internal sealed class JoinSeedNodes : IDeadLetterSuppression, INoSerializationVerificationNeeded
         {
             private readonly ImmutableList<Address> _seedNodes;
 
@@ -295,7 +295,7 @@ namespace Akka.Cluster
         /// If a node is uninitialized it will reply to `InitJoin` with
         /// <see cref="InitJoinNack"/>.
         /// </summary>
-        internal class JoinSeenNode
+        internal class JoinSeenNode : INoSerializationVerificationNeeded
         {
         }
 
@@ -448,7 +448,7 @@ namespace Akka.Cluster
         /// <summary>
         /// Used to signal that a self-exiting event has completed.
         /// </summary>
-        internal sealed class ExitingCompleted
+        internal sealed class ExitingCompleted : INoSerializationVerificationNeeded
         {
             private ExitingCompleted() { }
 
@@ -461,7 +461,7 @@ namespace Akka.Cluster
         /// <summary>
         /// Marker interface for periodic tick messages
         /// </summary>
-        internal interface ITick { }
+        internal interface ITick : INoSerializationVerificationNeeded { }
 
         /// <summary>
         /// Used to trigger the publication of gossip
@@ -520,7 +520,7 @@ namespace Akka.Cluster
         /// <summary>
         /// Message asking the cluster daemon to send gossip to a member at the supplied address.
         /// </summary>
-        internal sealed class SendGossipTo
+        internal sealed class SendGossipTo : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Creates a request to send gossip to the specified address.
@@ -616,7 +616,7 @@ namespace Akka.Cluster
         /// <summary>
         /// All messages related to creating or removing <see cref="Cluster"/> event subscriptions
         /// </summary>
-        public interface ISubscriptionMessage { }
+        public interface ISubscriptionMessage : INoSerializationVerificationNeeded { }
 
         /// <summary>
         /// Subscribe an actor to new <see cref="Cluster"/> events.

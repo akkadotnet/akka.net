@@ -26,6 +26,7 @@ namespace Akka.Streams.Tests
         private static Config Config => ConfigurationFactory.ParseString(@"
             akka {
               actor.provider = ""Akka.Remote.RemoteActorRefProvider, Akka.Remote""
+              actor.serialization-settings.allow-unregistered-types = on
 
               remote {
                 dot-netty.tcp {

@@ -25,7 +25,7 @@ let ``configuration loader should load data from app.config`` () =
 [<Fact>]
 let ``can serialize expression decider`` () =
     let decider = ExprDecider <@ fun e -> Directive.Resume @>
-    use sys = System.create "system" (Configuration.defaultConfig())
+    use sys = System.create "system" (Configuration.parse "akka.actor.serialization-settings.allow-unregistered-types = on")
     let serializer = sys.Serialization.FindSerializerFor decider
     let bytes = serializer.ToBinary decider
     let des = serializer.FromBinary (bytes, typeof<ExprDecider>) :?> IDecider

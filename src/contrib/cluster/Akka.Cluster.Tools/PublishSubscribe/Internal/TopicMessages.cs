@@ -23,7 +23,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// Periodic message that asks a topic or group actor to check whether it should be pruned.
     /// </summary>
     [Serializable]
-    internal sealed class Prune
+    internal sealed class Prune : INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Singleton instance of the prune tick.
@@ -36,7 +36,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// <summary>
     /// Test-only request that returns the number of subscribers held by an actor.
     /// </summary>
-    internal sealed class Count
+    internal sealed class Count : INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Singleton instance of the subscriber-count request.
@@ -49,7 +49,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// Get all subscribers for a given topic.
     /// </summary>
     [ApiMayChange]
-    public sealed class CountSubscribers
+    public sealed class CountSubscribers : INoSerializationVerificationNeeded
     {
         public string Topic { get; }
 
@@ -329,7 +329,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// Test-only message that returns the number of delta updates sent during replication.
     /// </summary>
     [Serializable]
-    internal sealed class DeltaCount
+    internal sealed class DeltaCount : INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Singleton instance of the delta-count request.
@@ -343,7 +343,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// Periodic message that triggers registry gossip between mediators.
     /// </summary>
     [Serializable]
-    internal sealed class GossipTick: IDeadLetterSuppression
+    internal sealed class GossipTick: IDeadLetterSuppression, INoSerializationVerificationNeeded
     {
         public static GossipTick Instance { get; } = new();
         private GossipTick() { }
@@ -353,9 +353,9 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// Internal event signalling that a new subscriber has been added to the registry
     /// either locally using <see cref="Put"/>, <see cref="Subscribe"/>, or from a <see cref="Delta"/>.
     /// </summary>
-    internal sealed record NewBucketKeysAdded(IReadOnlyList<string> Topics): IDeadLetterSuppression;
+    internal sealed record NewBucketKeysAdded(IReadOnlyList<string> Topics): IDeadLetterSuppression, INoSerializationVerificationNeeded;
     
-    internal sealed class PruneBufferTick: IDeadLetterSuppression
+    internal sealed class PruneBufferTick: IDeadLetterSuppression, INoSerializationVerificationNeeded
     {
         public static PruneBufferTick Instance { get; } = new();
         private PruneBufferTick() { }
@@ -365,7 +365,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// Registers a topic or group child actor with its mediator parent.
     /// </summary>
     [Serializable]
-    internal sealed class RegisterTopic
+    internal sealed class RegisterTopic : INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Topic or group actor to register with the parent mediator.
@@ -386,7 +386,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// Child-to-parent message carrying a subscription acknowledgement and its original requester.
     /// </summary>
     [Serializable]
-    internal sealed class Subscribed
+    internal sealed class Subscribed : INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Acknowledgement produced for the subscription.
@@ -414,7 +414,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// Child-to-parent message carrying an unsubscription acknowledgement and its original requester.
     /// </summary>
     [Serializable]
-    internal sealed class Unsubscribed
+    internal sealed class Unsubscribed : INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Acknowledgement produced for the unsubscription.
@@ -439,7 +439,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     }
 
 #nullable enable
-    internal sealed class LastSubscriberRemoved
+    internal sealed class LastSubscriberRemoved : INoSerializationVerificationNeeded
     {
         public static LastSubscriberRemoved Instance { get; } = new();
 
@@ -500,7 +500,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
     /// Sending Subscribe/Unsubscribe message to child actor that has Prune message queued and pruneDeadline set.
     /// In both of those situation parent actor still thinks that child actor is alive and forwards messages to it resulting in lost ACKs.
     /// </summary>
-    internal interface IChildActorTerminationProtocol
+    internal interface IChildActorTerminationProtocol : INoSerializationVerificationNeeded
     {
     }
 

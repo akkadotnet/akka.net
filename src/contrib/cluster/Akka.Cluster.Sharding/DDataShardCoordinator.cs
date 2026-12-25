@@ -28,7 +28,7 @@ namespace Akka.Cluster.Sharding
     internal sealed class DDataShardCoordinator : ActorBase, IWithTimers, IWithUnboundedStash
     {
 
-        private sealed class RememberEntitiesStoreStopped
+        private sealed class RememberEntitiesStoreStopped : INoSerializationVerificationNeeded
         {
             public static RememberEntitiesStoreStopped Instance = new();
 
@@ -37,7 +37,7 @@ namespace Akka.Cluster.Sharding
             }
         }
 
-        private sealed class RememberEntitiesTimeout
+        private sealed class RememberEntitiesTimeout : INoSerializationVerificationNeeded
         {
             public RememberEntitiesTimeout(ShardId shardId)
             {
@@ -47,7 +47,7 @@ namespace Akka.Cluster.Sharding
             public string ShardId { get; }
         }
 
-        private sealed class RememberEntitiesLoadTimeout
+        private sealed class RememberEntitiesLoadTimeout : INoSerializationVerificationNeeded
         {
             public static readonly RememberEntitiesLoadTimeout Instance = new();
 
