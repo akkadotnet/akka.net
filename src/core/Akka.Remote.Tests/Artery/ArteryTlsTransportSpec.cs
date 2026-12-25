@@ -321,7 +321,7 @@ namespace Akka.Remote.Tests.Artery
                     TimeSpan.FromSeconds(30));
                 association.IsQuarantined(oldUid).Should().BeFalse();
                 transport.Quarantine(address, oldUid);
-                association.IsQuarantined(oldUid).Should().BeFalse("a stale UID cannot quarantine a new peer incarnation");
+                association.IsQuarantined(oldUid).Should().BeTrue("the old uid is remembered, so it stays cut off");
                 association.IsQuarantined(newUid).Should().BeFalse("a stale UID quarantine leaves the current incarnation usable");
 
                 echoAfterRestart!.Tell("after-restart", probe.Ref);
@@ -335,6 +335,61 @@ namespace Akka.Remote.Tests.Artery
                     await systemB.Terminate().AwaitWithTimeout(10.Seconds());
                 if (restartedSystemB is not null)
                     await restartedSystemB.Terminate().AwaitWithTimeout(10.Seconds());
+            }
+        }
+
+        [Fact(DisplayName = "Artery over TLS connects without a retry when the TLS handshake takes longer than connection-timeout but less than the TLS handshake timeout")]
+        public async Task Should_Connect_Without_A_Retry_When_The_Tls_Handshake_Outlasts_The_Connection_Timeout()
+        {
+            var cancellation = TestContext.Current.CancellationToken;
+            using var certificate = CreateCertificate();
+            var connectTimeout = 300.Milliseconds();
+            using var gate = new ManualResetEventSlim(false);
+            var held = 0;
+            var trust = TrustCertificate(certificate);
+            // A's check of B's certificate waits for the test, so A's TLS handshakes wait with it.
+            var slowTrust = TrustCertificate(certificate, () =>
+            {
+                Interlocked.Increment(ref held);
+                gate.Wait(TimeSpan.FromSeconds(30));
+            });
+            var configA = ConfigurationFactory.ParseString($"""
+                akka.remote.artery.advanced.tcp.connection-timeout = {(int)connectTimeout.TotalMilliseconds}ms
+                akka.remote.artery.advanced.outbound-restart-backoff = 100ms
+                """).WithFallback(ArteryConfig());
+            ActorSystem? systemA = null;
+            ActorSystem? systemB = null;
+            try
+            {
+                systemA = ActorSystem.Create("ArteryTlsSlowA", ActorSystemSetup.Create(
+                    BootstrapSetup.Create().WithConfig(configA),
+                    new ArteryTlsSetup(ArteryTlsSettings.Mutual(certificate, trust, slowTrust))));
+                systemB = ActorSystem.Create("ArteryTlsSlowB", MutualTlsSetup(certificate, trust, trust));
+                systemB.ActorOf(Props.Create(() => new Echo()), "echo");
+                var addressB = RARP.For(systemB).Provider.DefaultAddress;
+                var association = ((ArteryRemoting)RARP.For(systemA).Provider.Transport).Registry.AssociationFor(addressB);
+                var probe = CreateTestProbe(systemA);
+
+                systemA.ActorSelection(SelectionPath(systemB, "echo")).Tell("hello", probe.Ref);
+                await AwaitConditionAsync(() => Volatile.Read(ref held) > 0, TimeSpan.FromSeconds(10),
+                    "A's TLS handshake has started", cancellation);
+
+                // Held for several connection-timeouts and backoffs: a deadline of connection-timeout
+                // alone would have failed the connect and started another.
+                await probe.ExpectNoMsgAsync(connectTimeout * 4, cancellation);
+                ArteryTestSystems.TotalFaults(association).Should().Be(0,
+                    "the deadline includes the TLS handshake timeout, so a slow handshake is not a failed connect");
+
+                gate.Set();
+                await probe.ExpectMsgAsync("hello", TimeSpan.FromSeconds(10), cancellationToken: cancellation);
+            }
+            finally
+            {
+                gate.Set();
+                if (systemA is not null)
+                    await systemA.Terminate().AwaitWithTimeout(10.Seconds());
+                if (systemB is not null)
+                    await systemB.Terminate().AwaitWithTimeout(10.Seconds());
             }
         }
 
