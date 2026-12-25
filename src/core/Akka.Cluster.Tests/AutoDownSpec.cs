@@ -18,11 +18,6 @@ namespace Akka.Cluster.Tests
 {
     public class AutoDownSpec : AkkaSpec
     {
-        public AutoDownSpec(ITestOutputHelper output)
-            : base(output)
-        {
-        }
-
         sealed class DownCalled
         {
             readonly Address _address;
@@ -53,7 +48,7 @@ namespace Akka.Cluster.Tests
         {
             readonly IActorRef _probe;
 
-            public AutoDownTestActor(TimeSpan autoDownUnreachableAfter, IActorRef probe) : base(autoDownUnreachableAfter)
+            public AutoDownTestActor(TimeSpan autoDownUnreachableAfter, IActorRef probe): base(autoDownUnreachableAfter)
             {
                 _probe = probe;
             }

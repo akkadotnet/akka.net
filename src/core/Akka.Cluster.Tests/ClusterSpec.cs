@@ -639,3 +639,4 @@ namespace Akka.Cluster.Tests
         }
     }
 }
+
