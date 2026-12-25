@@ -1601,7 +1601,7 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG008 | Error | Formatter type must not be abstract | A registered `TFormatter` is abstract and can't be instantiated. |
 | AKKASG009 | Error | Duplicate formatter registration | A serializer or message declares more than one formatter for the same target type in its own scope. |
 | AKKASG010 | Error | Formatter constructor not usable | A formatter has neither a public parameterless constructor nor one taking `ExtendedActorSystem`. |
-| AKKASG011 | Error | Formatter target type is not supported | Use a closed named type. For `Nullable<T>` fields, register a formatter for the underlying `T`. |
+| AKKASG011 | Error | Formatter target type is not supported | Use a closed named type other than `object`, which would claim every message. For `Nullable<T>` fields, register a formatter for the underlying `T`. |
 | AKKASG012 | Error | Duplicate top-level message manifest | Two top-level messages on the same serializer share a manifest. |
 | AKKASG013 | Error | Duplicate serializer id | Two `[AkkaSerializer]` classes in the compilation declare the same `SerializerId`. |
 | AKKASG014 | Error | Enum underlying type is not supported | An enum field's underlying type isn't fully `int32`-representable (for example `long` or `uint`). |
@@ -1643,7 +1643,6 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG057 | Warning | Member hides an annotated base member | A `new` member without `[AkkaField]` has the name of a base member that has one, so the base member is no longer serialized and its data is dropped. Put `[AkkaField]` on the new member (same index) or rename it. See [Inherited Members](#inherited-members). |
 | AKKASG058 | Warning | [AkkaField] member of a public type is not publicly readable | The type has no generated serializer in its declaring assembly. Make the field or getter public, or generate the serializer there. |
 | AKKASG059 | Warning | Nested value type is not sealed | A field and its unsealed `[AkkaSerializable]` nested value type are declared in this compilation. Seal the nested value type so callers can only assign values the serializer can write. |
-| AKKASG060 | Error | Object cannot be a serialization target | `[AkkaSerializerIncludes<T>]` or `[AkkaSerializerFormatter<TTarget, TFormatter>]` targets `object`. Binding `object` would claim every message no more specific serializer claims; target a concrete message type instead. |
 
 ## Limitations Today and Planned Changes
 

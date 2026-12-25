@@ -803,7 +803,7 @@ public sealed partial class AkkaSerializerGenerator
     }
 
     private static bool IsFormatterTarget(ITypeSymbol type) =>
-        type is INamedTypeSymbol { TypeKind: not TypeKind.Error, IsUnboundGenericType: false } named
+        type is INamedTypeSymbol { TypeKind: not TypeKind.Error, IsUnboundGenericType: false, SpecialType: not SpecialType.System_Object } named
         && !IsNullableValueType(named)
         && (!named.IsGenericType || IsFullyClosed(named));
 

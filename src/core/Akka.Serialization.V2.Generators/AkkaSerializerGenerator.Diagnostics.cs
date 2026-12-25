@@ -187,7 +187,7 @@ public sealed partial class AkkaSerializerGenerator
     private static readonly DiagnosticDescriptor FormatterTargetNotSupported = new(
         "AKKASG011",
         "Formatter target type is not supported",
-        "Formatter target type '{0}' on {1} must be a closed, non-array named type other than Nullable<T>. Register the underlying type for nullable values.",
+        "Formatter target type '{0}' on {1} must be a closed, non-array named type other than Nullable<T> or object (an object formatter would claim every message). Register the underlying type for nullable values.",
         "Akka.Serialization.V2",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -654,19 +654,6 @@ public sealed partial class AkkaSerializerGenerator
         isEnabledByDefault: true);
 
     /// <summary>
-    /// <c>System.Object</c> as an include or formatter target. The generated serializer binds every
-    /// top-level message type it adopts, so binding object replaces the runtime's catch-all object
-    /// binding and claims every message no more specific serializer claims.
-    /// </summary>
-    private static readonly DiagnosticDescriptor ObjectSerializationTargetNotSupported = new(
-        "AKKASG060",
-        "Object cannot be a serialization target",
-        "{0} on serializer '{1}' cannot target System.Object: a generated serializer binding object claims every message no more specific binding claims. Target a concrete message type instead.",
-        "Akka.Serialization.V2",
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true);
-
-    /// <summary>
     /// Resolves a <see cref="DiagnosticKey"/> to the exact <see cref="DiagnosticDescriptor"/> field
     /// above it names, and turns a <see cref="DiagnosticSpec"/> into a real <see cref="Diagnostic"/>
     /// -- the ONE place in this generator that happens. Private, not a cached pipeline model: it
@@ -735,7 +722,6 @@ public sealed partial class AkkaSerializerGenerator
             DiagnosticKey.FieldNotPublic => FieldNotPublic,
             DiagnosticKey.NestedValueNotSealed => NestedValueNotSealed,
             DiagnosticKey.FormatterTypeNotAccessible => FormatterTypeNotAccessible,
-            DiagnosticKey.ObjectSerializationTargetNotSupported => ObjectSerializationTargetNotSupported,
             _ => throw new ArgumentOutOfRangeException(nameof(key), key, "Unknown DiagnosticKey: add a case mapping it to its DiagnosticDescriptor.")
         };
 
