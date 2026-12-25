@@ -74,6 +74,8 @@ Set it to `on` and each V2 serializer takes over the bindings of the legacy seri
 
 Akka.Remote actor selections use legacy Protobuf id 6 by default. With the switch on, they use MessagePack id 46, and remote `**` selections work only with this format. Both formats are readable on upgraded peers. To pin the selection wrapper to id 6, bind `"Akka.Actor.ActorSelectionMessage, Akka"` to `akka-containers`. The application payload keeps its own serializer binding.
 
+Akka.Remote system messages, DeathWatch included, use Protobuf id 22 by default and MessagePack id 62 with the switch on. To keep writing id 22, bind `"Akka.Dispatch.SysMsg.SystemMessage, Akka"` to `akka-system-msg`.
+
 The Akka.Persistence serializers keep writing the same bytes. They now wrap the event or snapshot payload instead of copying it into the envelope.
 
 ### Performance

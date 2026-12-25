@@ -23,11 +23,13 @@ namespace Akka.Hosting.AOT.App;
 
 internal static class BuiltInCodecScenarios
 {
-    private sealed record Fixture(string Name, string Manifest, int LegacyId, string LegacyHex, int V2Id, string V2Hex);
+    private sealed record Fixture(string Name, string Manifest, int LegacyId, string LegacyHex, int V2Id, string V2Hex,
+        string? V2Manifest = null);
 
     private static readonly Fixture[] Fixtures =
     [
         // Same records as the representative Leave, Publish, HandOverToMe and SequencedOnNextString port snapshots.
+        new("System suspend", "Akka.Dispatch.SysMsg.Suspend, Akka", 22, "", 62, "80", "c"),
         new("Cluster leave", "Akka.Cluster.ClusterUserAction+Leave, Akka.Cluster", 5,
             "0A07636C757374657212056E6F64653118F8132208616B6B612E746370", 45,
             "810194A8616B6B612E746370A7636C7573746572A56E6F646531CD09F8"),
@@ -74,6 +76,7 @@ internal static class BuiltInCodecScenarios
                 "Akka.Cluster.Tools.Client.IClusterClientProtocolMessage, Akka.Cluster.Tools" = akka-cluster-client
                 "Akka.Cluster.Tools.PublishSubscribe.IDistributedPubSubMessage, Akka.Cluster.Tools" = akka-pubsub
                 "Akka.Delivery.Internal.IDeliverySerializable, Akka" = reliable-delivery
+                "Akka.Dispatch.SysMsg.SystemMessage, Akka" = akka-system-msg
             }
             """, expectedV2: true, pinLegacy: true);
     }
@@ -92,10 +95,11 @@ internal static class BuiltInCodecScenarios
             DeliverySerialization.Register<string>(system);
             foreach (var fixture in Fixtures)
             {
-                var expectedId = expectedV2 && !(pinLegacy && fixture.LegacyId is 9 or 15 or 36) ? fixture.V2Id : fixture.LegacyId;
+                var expectedId = expectedV2 && !(pinLegacy && fixture.LegacyId is 9 or 15 or 22 or 36) ? fixture.V2Id : fixture.LegacyId;
                 VerifyFixture(system, fixture, expectedId);
             }
 
+            SystemMessageScenarios.Verify(system, expectedV2 && !pinLegacy);
             VerifyBareStreamRefGuard(system);
             if (expectedV2)
                 CrdtTypeWitnessScenarios.Verify(system);
@@ -116,7 +120,9 @@ internal static class BuiltInCodecScenarios
         var v2Bytes = Convert.FromHexString(fixture.V2Hex);
         var expectedBytes = expectedWriterId == fixture.V2Id ? v2Bytes : legacyBytes;
         var legacyMessage = serialization.Deserialize(legacyBytes, fixture.LegacyId, fixture.Manifest);
-        var v2Message = serialization.Deserialize(new ReadOnlySequence<byte>(v2Bytes), fixture.V2Id, fixture.Manifest);
+        var v2Manifest = fixture.V2Manifest ?? fixture.Manifest;
+        var v2Message = serialization.Deserialize(new ReadOnlySequence<byte>(v2Bytes), fixture.V2Id, v2Manifest);
+        var expectedManifest = expectedWriterId == fixture.V2Id ? v2Manifest : fixture.Manifest;
 
         foreach (var message in new[] { legacyMessage, v2Message })
         {
@@ -129,8 +135,8 @@ internal static class BuiltInCodecScenarios
             }
 
             var writer = serialization.FindSerializerFor(message);
-            Require(writer.Identifier == expectedWriterId && Serialization.Serialization.ManifestFor(writer, message) == fixture.Manifest,
-                $"{fixture.Name}: expected writer {expectedWriterId}/{fixture.Manifest}, got {writer.Identifier}.");
+            Require(writer.Identifier == expectedWriterId && Serialization.Serialization.ManifestFor(writer, message) == expectedManifest,
+                $"{fixture.Name}: expected writer {expectedWriterId}/{expectedManifest}, got {writer.Identifier}.");
 
             if (expectedWriterId == fixture.V2Id)
             {
