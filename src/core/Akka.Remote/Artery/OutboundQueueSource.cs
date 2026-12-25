@@ -63,9 +63,9 @@ namespace Akka.Remote.Artery
             private readonly ChannelReader<IOutboundEnvelope> _reader;
             private readonly Action _onDataAvailable;
             private readonly Action _onNoMoreData;
-            private readonly Action<Exception> _onReadFailure;
-            private readonly Action _onWaitCompleted;
-            private ValueTask<bool> _pendingWait;
+            private readonly Action<Exception?> _onEnd;
+            private readonly Wakeups _wakeups;
+            private readonly CancellationTokenSource _unregister = new();
 
             // The stop, the queue's completion and a failed wait can each end the stage; the first wins.
             private bool _ending;
@@ -76,31 +76,35 @@ namespace Akka.Remote.Artery
                 _reader = stage._reader;
                 _onDataAvailable = GetAsyncCallback(ReadOrWait);
                 _onNoMoreData = GetAsyncCallback(() => End(null));
-                _onReadFailure = GetAsyncCallback<Exception>(End);
-                _onWaitCompleted = OnWaitCompleted;
+                _onEnd = GetAsyncCallback<Exception?>(End);
+                _wakeups = new Wakeups(this);
                 SetHandler(stage.Out, this);
             }
 
             public override void PreStart()
             {
-                var onStop = GetAsyncCallback<Exception?>(End);
-                var onQueueComplete = GetAsyncCallback<Exception?>(End);
-
                 // TaskScheduler.Default: the logic is built on the materializing thread, which may be
                 // running on an actor's task scheduler; a continuation queued there is lost when that
                 // actor stops.
-                _stage._stop.ContinueWith(t => onStop(t.Result),
+                _stage._stop.ContinueWith(static (t, state) => ((Action<Exception?>)state!)(t.Result), _onEnd,
                     CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-                _reader.Completion.ContinueWith(t =>
-                    {
-                        if (t.Exception is { } failure) onQueueComplete(failure);
-                        else if (t.IsCanceled) onQueueComplete(new TaskCanceledException(t));
-                        else onQueueComplete(null);
-                    },
-                    CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
+                // The queue completes only at shutdown, and it lives as long as the association, so this
+                // is unregistered in PostStop. Without it a completed queue would go unnoticed while
+                // nothing below pulls (the handshake stage holding an element, a connection in backoff).
+                _reader.Completion.ContinueWith(static (t, state) => ((Wakeups)state!).QueueCompleted(t), _wakeups,
+                    _unregister.Token, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             }
 
-            public override void PostStop() => _stage._stopped.TrySetResult(Done.Instance);
+            public override void PostStop()
+            {
+                // Nothing the association's queue holds may keep this run's graph reachable: a wait left
+                // pending and the completion watch now reach only the detached wake-ups.
+                _wakeups.Detach();
+                _unregister.Cancel();
+                _unregister.Dispose();
+                _stage._stopped.TrySetResult(Done.Instance);
+            }
 
             public override void OnPull() => ReadOrWait();
 
@@ -145,26 +149,71 @@ namespace Akka.Remote.Artery
                     wait = _reader.WaitToReadAsync();
                 }
 
-                _pendingWait = wait;
-                wait.ConfigureAwait(false).GetAwaiter().OnCompleted(_onWaitCompleted);
+                _wakeups.Await(wait);
             }
 
-            private void OnWaitCompleted()
+            private void Woken(bool dataAvailable, Exception? failure)
             {
-                var wait = _pendingWait;
-                _pendingWait = default;
-                if (wait.IsCompletedSuccessfully)
+                if (failure is not null) _onEnd(failure);
+                else if (dataAvailable) _onDataAvailable();
+                else _onNoMoreData();
+            }
+
+            /// <summary>
+            /// What the queue holds on to between runs: the continuation of a pending wait and the
+            /// completion watch. It reaches the stage logic only until the stage stops.
+            /// </summary>
+            private sealed class Wakeups
+            {
+                private readonly Action _onWaitCompleted;
+                private Logic? _logic;
+
+                // The pending wait; written before its continuation is registered, read once by it.
+                private ValueTask<bool> _pendingWait;
+
+                public Wakeups(Logic logic)
                 {
-                    if (wait.Result) _onDataAvailable();
-                    else _onNoMoreData();
-                    return;
+                    _logic = logic;
+                    _onWaitCompleted = OnWaitCompleted;
                 }
 
-                var task = wait.AsTask();
-                if (task.Exception is { } failure) _onReadFailure(failure);
-                else if (task.IsCanceled) _onReadFailure(new TaskCanceledException(task));
-                else if (task.Result) _onDataAvailable();
-                else _onNoMoreData();
+                public void Detach() => Volatile.Write(ref _logic, null);
+
+                public void Await(ValueTask<bool> wait)
+                {
+                    _pendingWait = wait;
+                    wait.ConfigureAwait(false).GetAwaiter().OnCompleted(_onWaitCompleted);
+                }
+
+                public void QueueCompleted(Task completion)
+                {
+                    Exception? failure = completion.Exception;
+                    if (failure is null && completion.IsCanceled)
+                        failure = new TaskCanceledException(completion);
+                    if (Volatile.Read(ref _logic) is { } logic)
+                        logic._onEnd(failure);
+                }
+
+                private void OnWaitCompleted()
+                {
+                    // The result is taken even after a detach: the channel reuses its waiter only once
+                    // the result of the last wait has been taken.
+                    var wait = _pendingWait;
+                    _pendingWait = default;
+                    var dataAvailable = false;
+                    Exception? failure = null;
+                    if (wait.IsCompletedSuccessfully)
+                        dataAvailable = wait.Result;
+                    else
+                    {
+                        var task = wait.AsTask();
+                        if (task.Exception is { } exception) failure = exception;
+                        else if (task.IsCanceled) failure = new TaskCanceledException(task);
+                        else dataAvailable = task.Result;
+                    }
+
+                    Volatile.Read(ref _logic)?.Woken(dataAvailable, failure);
+                }
             }
         }
     }

@@ -134,6 +134,54 @@ namespace Akka.Remote.Tests.Artery
             }
         }
 
+        [Fact(DisplayName = "A stopped run is not kept reachable by the association's queues, however often runs stop and start")]
+        public async Task Should_Not_Keep_A_Stopped_Run_Reachable_Through_The_Queues()
+        {
+            var cancellation = TestContext.Current.CancellationToken;
+            var a = Node.Create(this, "OutboundLifecycleA", extra: "akka.remote.artery.advanced.outbound-lanes = 2");
+            try
+            {
+                var silent = SilentAddress(PeerSystemName);
+                var association = TransportOf(a.System).Registry.AssociationFor(silent);
+
+                // Every send goes to lane 0, so lane 1's head waits on a queue nobody writes to. Each run
+                // ends at handshake-timeout; the queues live as long as the association. The newest
+                // stopped run may stay reachable through the stream's actors until the next run starts,
+                // so one more run follows the tracked ones.
+                var target = RARP.For(a.System).Provider.ResolveActorRef(
+                    $"{silent}/user/target#{Enumerable.Range(1, 1000).First(uid => Association.SelectLane(uid, 2) == 0)}");
+                var runs = new List<WeakReference>();
+                for (var round = 0; round < 6; round++)
+                {
+                    target.Tell($"round-{round}", ActorRefs.NoSender);
+                    await AwaitConditionAsync(() => Task.FromResult(association.CurrentRun(ArteryStreamId.Ordinary) is not null),
+                        QuietWithin, cancellationToken: cancellation);
+                    if (round < 5 && TrackCurrentRun(association) is { } run)
+                        runs.Add(run);
+                    await AwaitConditionAsync(() => Task.FromResult(association.CurrentRun(ArteryStreamId.Ordinary) is null),
+                        QuietWithin, cancellationToken: cancellation);
+                }
+
+                runs.Should().NotBeEmpty();
+                await AwaitAssertAsync(() =>
+                {
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect();
+                    runs.Count(run => run.IsAlive).Should().Be(0, "nothing may keep a stopped run's stages reachable");
+                }, QuietWithin, 200.Milliseconds(), cancellationToken: cancellation);
+            }
+            finally
+            {
+                await a.System.Terminate().AwaitWithTimeout(10.Seconds());
+            }
+        }
+
+        // Not inlined, so no local of the test method keeps the run alive.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static WeakReference? TrackCurrentRun(Association association) =>
+            association.CurrentRun(ArteryStreamId.Ordinary) is { } run ? new WeakReference(run) : null;
+
         /// <summary>Handles each event on the publishing thread, inside the publisher's own call.</summary>
         private sealed class SynchronousSubscriber : MinimalActorRef
         {
