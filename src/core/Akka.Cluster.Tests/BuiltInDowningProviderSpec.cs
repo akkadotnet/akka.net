@@ -28,7 +28,6 @@ public sealed class BuiltInDowningProviderSpec
             Assert.Equal(typeof(SplitBrainResolverProvider),
                 DowningProvider.ResolveType("Akka.Cluster.SBR.SplitBrainResolverProvider, Akka.Cluster"));
             Assert.Equal(typeof(NoDowning), DowningProvider.ResolveType("Akka.Cluster.NoDowning"));
-            Assert.Equal(typeof(AutoDowning), DowningProvider.ResolveType(typeof(AutoDowning).AssemblyQualifiedName!));
 
             var failure = Assert.Throws<ConfigurationException>(() =>
                 DowningProvider.ResolveType("Akka.Cluster.NoDowning, Other.Assembly"));

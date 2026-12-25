@@ -95,6 +95,12 @@ namespace Akka.API.Tests
         }
 
         [Fact]
+        public Task ApproveClusterTestKit()
+        {
+            return VerifyAssembly<Akka.Cluster.TestKit.AutoDowning>();
+        }
+
+        [Fact]
         public Task ApproveClusterTools()
         {
             return VerifyAssembly<ClusterSingletonManager>();

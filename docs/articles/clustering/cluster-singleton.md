@@ -39,9 +39,9 @@ This pattern may seem to be very tempting to use at first, but it has several dr
 
 * the cluster singleton may quickly become a performance bottleneck,
 * you can not rely on the cluster singleton to be non-stop available — e.g. when the node on which the singleton has been running dies, it will take a few seconds for this to be noticed and the singleton be migrated to another node,
-* in the case of a network partition appearing in a Cluster that is using Automatic Downing, it may happen that the isolated clusters each decide to spin up their own singleton, meaning that there might be multiple singletons running in the system, yet the Clusters have no way of finding out about them (because of the partition).
+* in the case of a network partition appearing in a Cluster that downs unreachable members based on timing alone, it may happen that the isolated clusters each decide to spin up their own singleton, meaning that there might be multiple singletons running in the system, yet the Clusters have no way of finding out about them (because of the partition).
 
-Especially the last point is something you should be aware of — in general when using the Cluster Singleton pattern you should take care of downing nodes yourself and not rely on the timing based auto-down feature.
+Especially the last point is something you should be aware of — in general when using the Cluster Singleton pattern you should use a downing strategy that handles partitions, such as the [Split Brain Resolver](xref:split-brain-resolver), which is enabled by default.
 
 ## An Example (Simplified API)
 
