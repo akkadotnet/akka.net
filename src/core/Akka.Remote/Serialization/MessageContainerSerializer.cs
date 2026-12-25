@@ -20,6 +20,8 @@ namespace Akka.Remote.Serialization
     /// </summary>
     public class MessageContainerSerializer : Serializer
     {
+        internal const int SerializerId = 6;
+
         private readonly WrappedPayloadSupport _payloadSupport;
 
         /// <summary>
@@ -35,7 +37,7 @@ namespace Akka.Remote.Serialization
         /// <remarks>
         /// A subclass keeps resolving its own id from HOCON via <see cref="Serializer.Identifier"/>.
         /// </remarks>
-        public override int Identifier => GetType() == typeof(MessageContainerSerializer) ? 6 : base.Identifier;
+        public override int Identifier => GetType() == typeof(MessageContainerSerializer) ? SerializerId : base.Identifier;
 
         /// <inheritdoc />
         public override bool IncludeManifest => false;
