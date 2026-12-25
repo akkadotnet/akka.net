@@ -2099,7 +2099,26 @@ namespace Akka.Cluster.Sharding
         {
             ReleaseLeaseIfNeeded();
             _passivateIdleTask.CancelIfNotNull();
+            DropAllBuffers();
             Log.Debug("{0}: Shard [{1}] shutting down", _typeName, _shardId);
+        }
+
+        /// <summary>
+        /// The region removed its own copy of these messages when it handed them to this shard, so
+        /// nothing can redeliver them once the shard stops or restarts.
+        /// </summary>
+        private void DropAllBuffers()
+        {
+            var messageCount = _messageBuffers.TotalCount;
+            if (messageCount == 0)
+                return;
+
+            var entityIds = _messageBuffers.Select(kv => kv.Key).ToList();
+            Log.Info("{0}: Shard [{1}] stopped or restarting, dropping [{2}] buffered messages for [{3}] entities",
+                _typeName, _shardId, messageCount, entityIds.Count);
+
+            foreach (var entityId in entityIds)
+                DropBufferFor(entityId, "the shard stopped or restarted before the entity was started");
         }
     }
 }
