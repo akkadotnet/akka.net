@@ -289,12 +289,10 @@ namespace Akka.Remote.Artery
             {
                 var serialization = _serializationProvider();
                 ControlMessageSerializerId = serialization.FindSerializerForType(typeof(HandshakeReq))?.Identifier ?? int.MinValue;
-                SelectionMessageSerializerId = serialization.FindSerializerForType(typeof(ActorSelectionMessage))?.Identifier ?? int.MinValue;
             }
             else
             {
                 ControlMessageSerializerId = int.MinValue;
-                SelectionMessageSerializerId = int.MinValue;
             }
 
             Shape = new FlowShape<ReadOnlySequence<byte>, IInboundEnvelope>(In, Out);
@@ -354,13 +352,6 @@ namespace Akka.Remote.Artery
         /// default.
         /// </summary>
         public int ControlMessageSerializerId { get; }
-
-        /// <summary>
-        /// The configured <see cref="ActorSelectionMessage"/> writer id. Lane routing recognizes
-        /// both built-in reader ids independently and also accepts an existing custom legacy writer.
-        /// Never resolved when <see cref="InboundLanes"/> is one.
-        /// </summary>
-        public int SelectionMessageSerializerId { get; }
 
         /// <summary>
         /// Reads the selection path from either built-in wire format without deserializing the
@@ -1100,8 +1091,7 @@ namespace Akka.Remote.Artery
                 // contents, so a given sender-recipient pair always maps to one lane.
                 var laneIndex = -1;
                 var serializerId = decoded.Header.SerializerId;
-                if (serializerId == _stage.SelectionMessageSerializerId
-                    || serializerId is MessageContainerSerializer.SerializerId or MessageContainerMessagePackSerializer.SerializerId)
+                if (serializerId is MessageContainerSerializer.SerializerId or MessageContainerMessagePackSerializer.SerializerId)
                 {
                     var selectionKey = BuildSelectionLaneKey(decoded.Payload, serializerId);
                     if (selectionKey is not null)
