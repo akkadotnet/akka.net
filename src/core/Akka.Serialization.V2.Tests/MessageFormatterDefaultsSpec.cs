@@ -103,14 +103,25 @@ public sealed class MessageFormatterDefaultsSpec
     [InlineData("internal", true, null)]
     [InlineData(null, false, "AKKASG039")]
     [InlineData(null, true, null)]
+    [InlineData("public", false, null, true)]
+    [InlineData("internal", false, "AKKASG054", true)]
+    [InlineData("internal", true, null, true)]
+    [InlineData("public", false, null, false, true)]
     public void Should_ResolveImportedMessageFormatter_When_ConsumerChoosesFallbackOrOverride(
-        string? formatterAccessibility, bool useOverride, string? expectedDiagnostic)
+        string? formatterAccessibility, bool useOverride, string? expectedDiagnostic,
+        bool declaredOnBase = false, bool optionField = false)
     {
+        var target = optionField ? "Option<Foreign>" : "Foreign";
+        var raw = optionField ? "value.HasValue ? value.Value.Value : -1" : "value.Value";
+        var read = optionField ? "Option<Foreign>.Create(new(reader.ReadInt32()))" : "new(reader.ReadInt32())";
         var declaration = formatterAccessibility == null
             ? string.Empty
-            : "[AkkaMessageFormatter<Foreign, ImportedFormatter>]";
+            : $"[AkkaMessageFormatter<{target}, ImportedFormatter>]";
+        var onBase = declaredOnBase ? declaration : string.Empty;
+        var onMessage = declaredOnBase ? string.Empty : declaration;
         var source = $$"""
             using Akka.Serialization.V2;
+            using Akka.Util;
             using MessagePack;
             using SerializerFoundation;
 
@@ -122,16 +133,19 @@ public sealed class MessageFormatterDefaultsSpec
                 [AkkaField(2)] public string Secret { internal get; init; } = "";
             }
 
-            {{formatterAccessibility ?? "public"}} sealed class ImportedFormatter : IAkkaMessagePackFormatter<Foreign>
+            {{formatterAccessibility ?? "public"}} sealed class ImportedFormatter : IAkkaMessagePackFormatter<{{target}}>
             {
-                public void Write(ref BufferWriterWriteBuffer writer, Foreign value) => writer.WriteInt32(value.Value);
-                public Foreign Read(ref MessagePackReader reader) => new(reader.ReadInt32());
-                public int SizeOf(Foreign value) => MessagePackSizes.SizeOfInt32(value.Value);
+                public void Write(ref BufferWriterWriteBuffer writer, {{target}} value) => writer.WriteInt32({{raw}});
+                public {{target}} Read(ref MessagePackReader reader) => {{read}};
+                public int SizeOf({{target}} value) => MessagePackSizes.SizeOfInt32({{raw}});
             }
 
+            {{onBase}}
+            public abstract record ImportedBase;
+
             [AkkaSerializable]
-            {{declaration}}
-            public sealed record Imported([property: AkkaField(1)] Foreign Value);
+            {{onMessage}}
+            public sealed record Imported([property: AkkaField(1)] {{target}} Value) : ImportedBase;
             """;
 
         var registration = useOverride ? "[AkkaSerializerFormatter<Foreign, ConsumerFormatter>]" : string.Empty;
@@ -227,81 +241,6 @@ public sealed class MessageFormatterDefaultsSpec
         reader.End.Should().BeTrue();
     }
 
-    [Theory(DisplayName = "Should_ValidateBaseClassMessageFormatters_When_DuplicateOrCrossAssembly")]
-    [InlineData("public", false, null)]
-    [InlineData("internal", false, "AKKASG054")]
-    [InlineData("internal", true, null)]
-    public void Should_ValidateBaseClassMessageFormatters_When_DuplicateOrCrossAssembly(
-        string formatterAccessibility, bool useOverride, string? expectedDiagnostic)
-    {
-        var source = $$"""
-            using Akka.Serialization.V2;
-            using MessagePack;
-            using SerializerFoundation;
-
-            namespace ImportedBaseFormatters;
-
-            public sealed record ForeignValue(int Value);
-
-            {{formatterAccessibility}} sealed class ImportedBaseFormatter : IAkkaMessagePackFormatter<ForeignValue>
-            {
-                public void Write(ref BufferWriterWriteBuffer writer, ForeignValue value) => writer.WriteInt32(value.Value);
-                public ForeignValue Read(ref MessagePackReader reader) => new(reader.ReadInt32());
-                public int SizeOf(ForeignValue value) => MessagePackSizes.SizeOfInt32(value.Value);
-            }
-
-            [AkkaMessageFormatter<ForeignValue, ImportedBaseFormatter>]
-            public abstract class ForeignBase
-            {
-                [AkkaField(1)] public ForeignValue Value { get; init; } = new(0);
-            }
-            """;
-
-        var registration = useOverride ? "[AkkaSerializerFormatter<ForeignValue, ConsumerOverrideFormatter>]" : string.Empty;
-        var consumer = $$"""
-            using Akka.Actor;
-            using Akka.Serialization.V2;
-            using ImportedBaseFormatters;
-            using MessagePack;
-            using SerializerFoundation;
-
-            namespace ConsumerBaseFormatters;
-
-            public sealed class ConsumerOverrideFormatter : IAkkaMessagePackFormatter<ForeignValue>
-            {
-                public void Write(ref BufferWriterWriteBuffer writer, ForeignValue value) => writer.WriteInt32(value.Value);
-                public ForeignValue Read(ref MessagePackReader reader) => new(reader.ReadInt32());
-                public int SizeOf(ForeignValue value) => MessagePackSizes.SizeOfInt32(value.Value);
-            }
-
-            public interface IProtocol;
-
-            [AkkaSerializable(Manifest = "derived")]
-            public sealed class DerivedMessage : ForeignBase, IProtocol;
-
-            [AkkaSerializer<IProtocol>("consumer-base", 120611)]
-            {{registration}}
-            public sealed partial class ConsumerBaseSerializer : AkkaSerializer
-            {
-                public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
-            }
-            """;
-
-        var reference = GeneratorTestHarness.CompileToReference(source, "ImportedBaseFormatters");
-        var result = GeneratorTestHarness.Run(consumer, reference);
-        if (expectedDiagnostic != null)
-        {
-            var diagnostic = result.GeneratorDiagnostics.Should().ContainSingle(d => d.Severity == DiagnosticSeverity.Error).Subject;
-            diagnostic.Id.Should().Be(expectedDiagnostic);
-            diagnostic.GetMessage().Should().Contain("ImportedBaseFormatter").And.Contain("ConsumerBaseSerializer");
-            return;
-        }
-
-        result.AllDiagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
-        var generated = result.GeneratedSources.Values.Should().ContainSingle().Subject;
-        generated.Should().Contain(useOverride ? "new global::ConsumerBaseFormatters.ConsumerOverrideFormatter()" : "new global::ImportedBaseFormatters.ImportedBaseFormatter()");
-    }
-
     [Fact(DisplayName = "Should_ReportDuplicateFormatter_When_BaseClassDeclaresDuplicateMessageFormatters")]
     public void Should_ReportDuplicateFormatter_When_BaseClassDeclaresDuplicateMessageFormatters()
     {
@@ -369,7 +308,8 @@ public sealed class MessageFormatterDefaultsSpec
             var present = new OptionFormatterMessage(
                 Option<FormatterValue<int>>.Create(new(7)),
                 [Option<FormatterValue<int>>.None, Option<FormatterValue<int>>.Create(new(8))],
-                Option<FormatterValue<string>>.Create(new(9)));
+                Option<FormatterValue<string>>.Create(new(9)),
+                Option<int?>.None);
             object presentEnvelope = useSerializerOverride
                 ? new OptionFormatterOverrideEnvelope(present)
                 : new OptionFormatterDefaultEnvelope(present);
@@ -387,7 +327,8 @@ public sealed class MessageFormatterDefaultsSpec
             var absent = new OptionFormatterMessage(
                 Option<FormatterValue<int>>.None,
                 [Option<FormatterValue<int>>.None],
-                Option<FormatterValue<string>>.None);
+                Option<FormatterValue<string>>.None,
+                Option<int?>.None);
             object absentEnvelope = useSerializerOverride
                 ? new OptionFormatterOverrideEnvelope(absent)
                 : new OptionFormatterDefaultEnvelope(absent);
@@ -402,12 +343,13 @@ public sealed class MessageFormatterDefaultsSpec
             decodedAbsent.Items.Should().Equal(absent.Items);
             decodedAbsent.InnerOnly.Should().Be(absent.InnerOnly);
 
-            // A sender that predates field 1 leaves it out: {1: {2: [], 3: nil}}.
+            // A sender that predates fields 1 and 4 leaves them out: {1: {2: [], 3: nil}}.
             var omitted = serializer.FromBinary(Convert.FromHexString("810182029003C0"), serializer.Manifest(absentEnvelope));
             var decodedOmitted = useSerializerOverride
                 ? ((OptionFormatterOverrideEnvelope)omitted).Message
                 : ((OptionFormatterDefaultEnvelope)omitted).Message;
             decodedOmitted.Direct.Should().Be(Option<FormatterValue<int>>.None);
+            decodedOmitted.NullableInner.Should().Be(Option<int?>.None);
         }
         finally
         {
@@ -420,7 +362,7 @@ public sealed class MessageFormatterDefaultsSpec
         using var reader = new MessagePackReader(new ReadOnlySequence<byte>(bytes));
         reader.ReadMapHeader().Should().Be(1);
         reader.ReadInt32().Should().Be(1);
-        reader.ReadMapHeader().Should().Be(3);
+        reader.ReadMapHeader().Should().Be(4);
         reader.ReadInt32().Should().Be(1);
         if (present)
         {
@@ -442,68 +384,9 @@ public sealed class MessageFormatterDefaultsSpec
             reader.TryReadNil().Should().BeTrue();
         }
 
+        reader.ReadInt32().Should().Be(4);
+        reader.ReadInt32().Should().Be(-1);
         reader.End.Should().BeTrue();
-    }
-
-    [Fact(DisplayName = "Should_NotRequireForeignSchema_When_OptionFieldUsesOptionFormatter")]
-    public void Should_NotRequireForeignSchema_When_OptionFieldUsesOptionFormatter()
-    {
-        var foreign = """
-            using Akka.Serialization.V2;
-
-            namespace ForeignOptionTypes;
-
-            [AkkaSerializable]
-            public sealed record ForeignPayload([property: AkkaField(1)] int Value)
-            {
-                [AkkaField(2)] public string Secret { internal get; init; } = "";
-            }
-            """;
-
-        var consumer = """
-            using Akka.Actor;
-            using Akka.Serialization.V2;
-            using Akka.Util;
-            using ForeignOptionTypes;
-            using MessagePack;
-            using SerializerFoundation;
-
-            namespace ConsumerOptionFormatters;
-
-            public sealed class ForeignOptionFormatter : IAkkaMessagePackFormatter<Option<ForeignPayload>>
-            {
-                public void Write(ref BufferWriterWriteBuffer writer, Option<ForeignPayload> value)
-                    => writer.WriteInt32(value.HasValue ? value.Value.Value : -1);
-
-                public Option<ForeignPayload> Read(ref MessagePackReader reader)
-                {
-                    var v = reader.ReadInt32();
-                    return v < 0 ? Option<ForeignPayload>.None : Option<ForeignPayload>.Create(new ForeignPayload(v));
-                }
-
-                public int SizeOf(Option<ForeignPayload> value)
-                    => MessagePackSizes.SizeOfInt32(value.HasValue ? value.Value.Value : -1);
-            }
-
-            public interface IProtocol;
-
-            [AkkaSerializable(Manifest = "msg")]
-            [AkkaMessageFormatter<Option<ForeignPayload>, ForeignOptionFormatter>]
-            public sealed record OptionWrapper([property: AkkaField(1)] Option<ForeignPayload> Payload) : IProtocol;
-
-            [AkkaSerializer<IProtocol>("consumer-option", 120613)]
-            public sealed partial class ConsumerOptionSerializer : AkkaSerializer
-            {
-                public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
-            }
-            """;
-
-        var reference = GeneratorTestHarness.CompileToReference(foreign, "ForeignOptionTypes");
-        var result = GeneratorTestHarness.Run(consumer, reference);
-        result.AllDiagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
-        var generated = result.GeneratedSources.Values.Should().ContainSingle().Subject;
-        generated.Should().Contain("new global::ConsumerOptionFormatters.ForeignOptionFormatter()");
-        generated.Should().NotContain("WriteForeignPayload");
     }
 }
 
@@ -656,13 +539,30 @@ internal sealed class OptionOverrideFormatter : IAkkaMessagePackFormatter<Option
         => MessagePackSizes.SizeOfInt32(value.HasValue ? value.Value.Value + 1000 : -1000);
 }
 
+internal sealed class OptionNullableFormatter : IAkkaMessagePackFormatter<Option<int?>>
+{
+    public void Write(ref BufferWriterWriteBuffer writer, Option<int?> value) => writer.WriteInt32(Raw(value));
+
+    public Option<int?> Read(ref MessagePackReader reader)
+    {
+        var raw = reader.ReadInt32();
+        return raw < 0 ? Option<int?>.None : Option<int?>.Create(raw);
+    }
+
+    public int SizeOf(Option<int?> value) => MessagePackSizes.SizeOfInt32(Raw(value));
+
+    private static int Raw(Option<int?> value) => value.HasValue ? value.Value ?? -1 : -1;
+}
+
 [AkkaSerializable]
+[AkkaMessageFormatter<Option<int?>, OptionNullableFormatter>]
 [AkkaMessageFormatter<Option<FormatterValue<int>>, OptionOffsetFormatter>]
 [AkkaMessageFormatter<FormatterValue<string>, MessageOffsetFormatter<string>>]
 internal sealed record OptionFormatterMessage(
     [property: AkkaField(1)] Option<FormatterValue<int>> Direct,
     [property: AkkaField(2)] List<Option<FormatterValue<int>>> Items,
-    [property: AkkaField(3)] Option<FormatterValue<string>> InnerOnly);
+    [property: AkkaField(3)] Option<FormatterValue<string>> InnerOnly,
+    [property: AkkaField(4)] Option<int?> NullableInner);
 
 internal interface IOptionFormatterDefaultProtocol;
 

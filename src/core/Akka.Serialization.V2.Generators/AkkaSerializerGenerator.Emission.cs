@@ -657,8 +657,8 @@ public sealed partial class AkkaSerializerGenerator
                 if (FindFieldFormatter(field, message.Formatters, formattersByTarget, out var matchesOption) is { } formatter)
                 {
                     resolvedFields.Add(matchesOption
-                        ? field.WithOptionFormatter(new TypeMapping(FieldKind.Formatted, formatter.TargetTypeKey, isValueType: formatter.IsTargetValueType), formatter)
-                        : field.WithFormatter(new TypeMapping(FieldKind.Formatted, formatter.TargetTypeKey, isValueType: formatter.IsTargetValueType), formatter));
+                        ? field.WithOptionFormatter(new TypeMapping(FieldKind.Formatted, formatter.TargetTypeKey), formatter)
+                        : field.WithFormatter(new TypeMapping(FieldKind.Formatted, formatter.TargetTypeKey), formatter));
                 }
                 else if (field.Mapping.Kind == FieldKind.Unsupported &&
                     protocolTypeFullName.Length > 0 &&

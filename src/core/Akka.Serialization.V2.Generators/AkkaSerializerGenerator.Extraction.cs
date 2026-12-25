@@ -691,7 +691,6 @@ public sealed partial class AkkaSerializerGenerator
 
         ImmutableArray<FormatterInfo>.Builder? formatters = null;
         ISymbol within = isMessageDefault ? compilation.Assembly : symbol;
-        HashSet<TypeKey>? shadowedTargets = null;
 
         // Walk derived-to-base for message defaults so inherited [AkkaMessageFormatter] attributes
         // apply to inherited [AkkaField] members while derived declarations override base ones.
@@ -699,7 +698,8 @@ public sealed partial class AkkaSerializerGenerator
              current != null && current.SpecialType != SpecialType.System_Object && current.SpecialType != SpecialType.System_ValueType;
              current = isMessageDefault ? current.BaseType : null)
         {
-            List<TypeKey>? levelTargets = null;
+            // Entries below this index came from more derived classes, and those win.
+            var derivedCount = formatters?.Count ?? 0;
             foreach (var attribute in current.GetAttributes())
             {
                 if (attribute.AttributeClass is not { IsGenericType: true } attributeClass
@@ -709,11 +709,14 @@ public sealed partial class AkkaSerializerGenerator
                 var target = attributeClass.TypeArguments[0];
                 var formatter = attributeClass.TypeArguments[1];
                 var targetKey = TypeKey.FromFormatterSymbol(target);
-                if (shadowedTargets != null && shadowedTargets.Contains(targetKey))
+                var isShadowed = false;
+                for (var i = 0; i < derivedCount; i++)
+                    isShadowed |= formatters![i].TargetTypeKey.Equals(targetKey);
+
+                if (isShadowed)
                     continue;
 
                 var formatterNamedType = formatter as INamedTypeSymbol;
-                var isTargetSupported = IsFormatterTarget(target);
                 formatters ??= ImmutableArray.CreateBuilder<FormatterInfo>();
                 formatters.Add(new FormatterInfo(
                     targetKey,
@@ -723,22 +726,9 @@ public sealed partial class AkkaSerializerGenerator
                     formatterNamedType != null
                         ? GetFormatterCtorKind(formatterNamedType, extendedActorSystemType, isMessageDefault ? null : symbol)
                         : FormatterCtorKind.None,
-                    isTargetSupported,
+                    IsFormatterTarget(target),
                     IsFormatterTypeNameable(formatter, compilation, within) && IsFormatterTypeNameable(target, compilation, within),
                     isMessageDefault));
-
-                if (isMessageDefault && isTargetSupported)
-                {
-                    levelTargets ??= new List<TypeKey>();
-                    levelTargets.Add(targetKey);
-                }
-            }
-
-            if (levelTargets != null)
-            {
-                shadowedTargets ??= new HashSet<TypeKey>();
-                foreach (var targetKey in levelTargets)
-                    shadowedTargets.Add(targetKey);
             }
         }
 
@@ -1602,7 +1592,10 @@ public sealed partial class AkkaSerializerGenerator
                 mapping = mapping.WithAnnotatedTypeName(BridgeName(GetAnnotatedTypeName(fieldType), fieldType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
         }
 
-        var optionFormatterTarget = optionInner != null && memberType is INamedTypeSymbol optionNamed && IsFormatterTarget(optionNamed)
+        // Any Option<T>, unwrapped or not: a formatter is the only way to write Option<int?> and the like.
+        var optionFormatterTarget = memberType is INamedTypeSymbol { IsGenericType: true } optionNamed
+            && SymbolEqualityComparer.Default.Equals(optionNamed.OriginalDefinition, knownTypes.OptionOfT)
+            && IsFormatterTarget(optionNamed)
             ? TypeKey.FromFormatterSymbol(optionNamed, includeDisplayName: false)
             : default;
 

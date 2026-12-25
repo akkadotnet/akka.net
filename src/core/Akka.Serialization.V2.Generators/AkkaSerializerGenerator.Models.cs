@@ -1596,7 +1596,7 @@ public sealed partial class AkkaSerializerGenerator
         /// True when a formatter for <c>Option&lt;T&gt;</c> itself writes this field. The formatter owns the
         /// encoding of <c>None</c>, but the field is still optional: a missing one reads back as <c>None</c>.
         /// </summary>
-        public bool IsFormattedOption => !IsOption && Formatter != null && OptionFormatterTarget.MetadataName != null;
+        public bool IsFormattedOption => !IsOption && OptionFormatterTarget.MetadataName != null;
 
         /// <summary>The type as written in source: the option type for an option field, else <see cref="TypeFullName"/>.</summary>
         public string DeclaredTypeFullName => IsOption ? OptionTypeFullName : TypeFullName;
