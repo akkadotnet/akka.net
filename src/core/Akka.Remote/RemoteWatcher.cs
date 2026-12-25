@@ -10,11 +10,12 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Akka.Actor;
+using Akka.Configuration;
 using Akka.Dispatch;
 using Akka.Dispatch.SysMsg;
 using Akka.Event;
+using Akka.Serialization.V2;
 using Akka.Util.Internal;
-using Akka.Configuration;
 
 namespace Akka.Remote
 {
@@ -123,6 +124,7 @@ namespace Akka.Remote
         /// <summary>
         /// Heartbeat request sent to a remote watcher to verify that its actor system is responsive.
         /// </summary>
+        [AkkaSerializable(Manifest = "RWHB", AllowEmpty = true)]
         public sealed class Heartbeat : IPriorityMessage
         {
             private Heartbeat()
@@ -138,6 +140,7 @@ namespace Akka.Remote
         /// <summary>
         /// Heartbeat reply containing the sender actor system's UID.
         /// </summary>
+        [AkkaSerializable(Manifest = "RWHR")]
         public class HeartbeatRsp : IPriorityMessage
         {
             readonly long _addressUid;
@@ -154,6 +157,7 @@ namespace Akka.Remote
             /// <summary>
             /// Gets the UID announced by the actor system that sent the reply.
             /// </summary>
+            [AkkaField(1)]
             public long AddressUid
             {
                 get { return _addressUid; }

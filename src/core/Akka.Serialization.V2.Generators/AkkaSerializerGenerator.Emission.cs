@@ -268,7 +268,7 @@ public sealed partial class AkkaSerializerGenerator
         var validationDiagnostics = ImmutableArray.CreateBuilder<DiagnosticSpec>();
         ValidateResolved(serializer, resolved, facts, validationDiagnostics);
 
-        var topLevelMessages = BuildClosedSet(resolved.TopLevelMessages);
+        var topLevelMessages = BuildClosedSet(OrderTypeTestsMostDerivedFirst(resolved.TopLevelMessages));
         var usedFormatters = CollectUsedFormatters(resolved.ReachableMessages);
 
         // PlanUnionHelpers looks up against resolved.ResolvedMessagesByType -- the FULL,
@@ -629,7 +629,7 @@ public sealed partial class AkkaSerializerGenerator
                 if (field.Mapping.Kind == FieldKind.Union && field.UnionMembers.IsEmpty)
                     return true;
 
-                if (FindFormatter(field.Mapping, message.Formatters, formattersByTarget) != null)
+                if (FindFieldFormatter(field, message.Formatters, formattersByTarget, out _) != null)
                     return true;
 
                 if (CollectionNeedsResolution(field.Mapping, message.Formatters, formattersByTarget))
@@ -654,9 +654,11 @@ public sealed partial class AkkaSerializerGenerator
             var resolvedFields = ImmutableArray.CreateBuilder<FieldInfo>(message.Fields.Length);
             foreach (var field in message.Fields)
             {
-                if (FindFormatter(field.Mapping, message.Formatters, formattersByTarget) is { } formatter)
+                if (FindFieldFormatter(field, message.Formatters, formattersByTarget, out var matchesOption) is { } formatter)
                 {
-                    resolvedFields.Add(field.WithFormatter(new TypeMapping(FieldKind.Formatted, formatter.TargetTypeKey), formatter));
+                    resolvedFields.Add(matchesOption
+                        ? field.WithOptionFormatter(new TypeMapping(FieldKind.Formatted, formatter.TargetTypeKey), formatter)
+                        : field.WithFormatter(new TypeMapping(FieldKind.Formatted, formatter.TargetTypeKey), formatter));
                 }
                 else if (field.Mapping.Kind == FieldKind.Unsupported &&
                     protocolTypeFullName.Length > 0 &&
@@ -699,6 +701,23 @@ public sealed partial class AkkaSerializerGenerator
         return builder?.ToImmutable() ?? allMessagesByType;
     }
 
+    private static FormatterInfo? FindFieldFormatter(
+        FieldInfo field,
+        ImmutableArray<FormatterInfo> messageFormatters,
+        Dictionary<TypeKey, FormatterInfo>? serializerFormatters,
+        out bool matchesOption)
+    {
+        if (field.IsOption && field.OptionFormatterTarget.MetadataName != null
+            && FindFormatterByTarget(field.OptionFormatterTarget, messageFormatters, serializerFormatters) is { } optionFormatter)
+        {
+            matchesOption = true;
+            return optionFormatter;
+        }
+
+        matchesOption = false;
+        return FindFormatter(field.Mapping, messageFormatters, serializerFormatters);
+    }
+
     private static FormatterInfo? FindFormatter(TypeMapping mapping,
         ImmutableArray<FormatterInfo> messageFormatters,
         Dictionary<TypeKey, FormatterInfo>? serializerFormatters = null)
@@ -706,7 +725,15 @@ public sealed partial class AkkaSerializerGenerator
         if (mapping.Kind == FieldKind.EnvelopePayload || mapping.FormatterTarget.MetadataName == null)
             return null;
 
-        if (serializerFormatters != null && serializerFormatters.TryGetValue(mapping.FormatterTarget, out var registered))
+        return FindFormatterByTarget(mapping.FormatterTarget, messageFormatters, serializerFormatters);
+    }
+
+    private static FormatterInfo? FindFormatterByTarget(
+        TypeKey target,
+        ImmutableArray<FormatterInfo> messageFormatters,
+        Dictionary<TypeKey, FormatterInfo>? serializerFormatters = null)
+    {
+        if (serializerFormatters != null && serializerFormatters.TryGetValue(target, out var registered))
             return registered;
 
         if (messageFormatters.IsDefaultOrEmpty)
@@ -714,7 +741,7 @@ public sealed partial class AkkaSerializerGenerator
 
         foreach (var formatter in messageFormatters)
         {
-            if (formatter.TargetTypeKey.Equals(mapping.FormatterTarget))
+            if (formatter.TargetTypeKey.Equals(target))
                 return formatter;
         }
 
@@ -827,7 +854,10 @@ public sealed partial class AkkaSerializerGenerator
             w.BlankLine();
         }
 
-        w.Raw(GetAccessibilityKeyword(serializer.DeclaredAccessibility)).Raw(" sealed partial class ").Identifier(serializer.ClassName).NewLine();
+        // The generated CreateSerializerDetails (or the user's partial declaration of it) implements
+        // the interface, so Akka.Hosting's WithCustomSerializer<TSerializer>() accepts the class.
+        w.Raw(GetAccessibilityKeyword(serializer.DeclaredAccessibility)).Raw(" sealed partial class ").Identifier(serializer.ClassName)
+            .Raw(" : global::Akka.Serialization.ISerializerDetailsFactory").NewLine();
         using (w.Block())
         {
             GenerateFormatterFields(w, usedFormatters);
@@ -853,25 +883,20 @@ public sealed partial class AkkaSerializerGenerator
                 .Where(message => !message.IsSealed && !message.IsValueType && !message.IsTopLevelUnion && !message.IsFormatterBacked)
                 .Select(message => message.Key));
             var topLevel = resolved.TopLevelMessages.Members;
-            var exactBaseNames = new HashSet<string>(topLevel.Where(member => exactTypes.Contains(member.Key))
-                .Select(member => member.TypeFullName), StringComparer.Ordinal);
-            // Registered subclasses must be handled before their bases can reject them.
-            var writeDispatch = topLevel.OrderByDescending(member =>
-                resolved.ResolvedMessagesByType[member.Key].BaseTypeNames.Count(exactBaseNames.Contains)).ToArray();
-            GenerateManifest(w, writeDispatch, exactTypes, serializer.CompilationAssemblyName);
+            GenerateManifest(w, topLevel, exactTypes, serializer.CompilationAssemblyName);
             GenerateTypeDispatch(w, resolved);
             GenerateSerialize(w);
             // Inline writing is only on when the read hook is emitted too: a serializer without the hook would
             // write inline and then read through the slower raw-value copy.
             var emitsInlineHooks = serializer.CanGenerateUtf8Deserialize && Utf8Candidates(resolved.TopLevelMessages).Length > 0;
-            GenerateSerializeMessagePack(w, writeDispatch, exactTypes, serializer.CompilationAssemblyName, emitsInlineHooks);
+            GenerateSerializeMessagePack(w, topLevel, exactTypes, serializer.CompilationAssemblyName, emitsInlineHooks);
             GenerateDeserialize(w, resolved.TopLevelMessages);
             if (serializer.CanGenerateUtf8Deserialize)
             {
                 GenerateUtf8Deserialize(w, resolved.TopLevelMessages, inlineRead: false);
                 GenerateUtf8Deserialize(w, resolved.TopLevelMessages, inlineRead: true);
             }
-            GenerateSizeHint(w, writeDispatch, exactTypes);
+            GenerateSizeHint(w, topLevel, exactTypes);
             GenerateFieldlessReadHelper(w, resolved.TopLevelMessages);
 
             // The union plan was already resolved to (signature -> helper name) once, in
@@ -895,13 +920,25 @@ public sealed partial class AkkaSerializerGenerator
     }
 
     /// <summary>
+    /// Orders top-level dispatch members so that a subtype's type-test arm comes before the arm of any base class
+    /// or interface it can also match (C# rejects the opposite order as unreachable). A subtype has strictly more
+    /// top-level ancestors than each of its ancestors, and the sort is stable, so ties keep their input order.
+    /// </summary>
+    private static ImmutableArray<MessageInfo> OrderTypeTestsMostDerivedFirst(ImmutableArray<MessageInfo> messages)
+    {
+        var topLevelTypeNames = new HashSet<string>(messages.Select(message => message.FullyQualifiedName), StringComparer.Ordinal);
+        return messages
+            .OrderByDescending(message => message.BaseTypeNames.Concat(message.Protocols).Count(topLevelTypeNames.Contains))
+            .ToImmutableArray();
+    }
+
+    /// <summary>
     /// Reduces an ordered <see cref="MessageInfo"/> array to a <see cref="ClosedSet"/> of (type name,
     /// manifest, method name) triples -- everything <see cref="GenerateManifest"/>,
     /// <see cref="GenerateSerializeMessagePack"/>, <see cref="GenerateDeserialize"/>, and
     /// <see cref="GenerateSizeHint"/> need for top-level dispatch, and nothing more (in particular,
     /// no <see cref="FieldInfo"/>, so the top-level set stays cheap to hold in the cached
-    /// <see cref="ResolvedSerializer"/> model). Preserves <paramref name="messages"/>'s order
-    /// for deserialization. Write dispatch orders registered subclasses before their bases.
+    /// <see cref="ResolvedSerializer"/> model). Preserves <paramref name="messages"/>'s order.
     /// </summary>
     private static ClosedSet BuildClosedSet(ImmutableArray<MessageInfo> messages)
     {
@@ -3823,7 +3860,7 @@ public sealed partial class AkkaSerializerGenerator
 
     private static bool IsRequired(FieldInfo field)
     {
-        return !field.IsNullable;
+        return !field.IsNullable && !field.IsFormattedOption;
     }
 
     /// <summary>

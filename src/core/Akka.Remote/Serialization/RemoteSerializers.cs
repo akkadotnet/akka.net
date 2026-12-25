@@ -6,6 +6,7 @@
 //-----------------------------------------------------------------------
 
 #nullable enable
+using System;
 using System.Collections.Immutable;
 using Akka.Actor;
 using Akka.Configuration;
@@ -24,9 +25,18 @@ namespace Akka.Remote.Serialization
     {
         private static readonly Config PrimitiveDefaults = ConfigurationFactory.ParseString("use-legacy-behavior = on");
 
+        public override ImmutableDictionary<string, string> Supersedes { get; } =
+            ImmutableDictionary<string, string>.Empty
+                .Add("daemon-create-v2", "daemon-create")
+                .Add("akka-misc-v2", "akka-misc")
+                .Add("akka-containers-v2", "akka-containers")
+                .Add("akka-system-msg-v2", "akka-system-msg");
+
         public override ImmutableHashSet<SerializerDetails> Create(ExtendedActorSystem system) => ImmutableHashSet.Create(
             SerializerDetails.Create("akka-containers", new MessageContainerSerializer(system),
                 ImmutableHashSet.Create(typeof(ActorSelectionMessage))),
+            SerializerDetails.Create("akka-containers-v2", new MessageContainerMessagePackSerializer(system),
+                ImmutableHashSet<Type>.Empty),
             SerializerDetails.Create("akka-misc", new MiscMessageSerializer(system),
                 ImmutableHashSet.Create(
                     typeof(Identify),
@@ -50,6 +60,7 @@ namespace Akka.Remote.Serialization
                     typeof(RemoteWatcher.Heartbeat),
                     typeof(RemoteWatcher.HeartbeatRsp),
                     typeof(RemoteRouterConfig))),
+            SerializerDetails.Create("akka-misc-v2", new MiscMessageMessagePackSerializer(system), ImmutableHashSet<Type>.Empty),
             // the only built-in serializer with its own settings block; without Remote.conf, use the same default Remote.conf sets
             SerializerDetails.Create("primitive",
                 new PrimitiveSerializers(system,
@@ -59,8 +70,12 @@ namespace Akka.Remote.Serialization
                 ImmutableHashSet.Create(typeof(Google.Protobuf.IMessage))),
             SerializerDetails.Create("daemon-create", new DaemonMsgCreateSerializer(system),
                 ImmutableHashSet.Create(typeof(DaemonMsgCreate))),
+            SerializerDetails.Create("daemon-create-v2", new DaemonMsgCreateMessagePackSerializer(system),
+                ImmutableHashSet<Type>.Empty),
             SerializerDetails.Create("akka-system-msg", new SystemMessageSerializer(system),
                 ImmutableHashSet.Create(typeof(SystemMessage))),
+            SerializerDetails.Create("akka-system-msg-v2", new SystemMessageMessagePackSerializer(system),
+                ImmutableHashSet<Type>.Empty),
             SerializerDetails.Create("artery-control", new ArteryControlMessageSerializer(system),
                 ImmutableHashSet.Create(typeof(IArteryControlMessage)))
         );

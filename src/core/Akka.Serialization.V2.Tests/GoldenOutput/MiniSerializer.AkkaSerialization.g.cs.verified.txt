@@ -6,7 +6,7 @@ using global::MessagePack;
 
 namespace GoldenSample;
 
-internal sealed partial class MiniSerializer
+internal sealed partial class MiniSerializer : global::Akka.Serialization.ISerializerDetailsFactory
 {
     public MiniSerializer(global::Akka.Actor.ExtendedActorSystem system) : base(system)
     {

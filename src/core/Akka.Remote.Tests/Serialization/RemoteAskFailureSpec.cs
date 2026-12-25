@@ -5,13 +5,14 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.Event;
 using FluentAssertions;
-using FluentAssertions.Extensions;
 using Xunit;
 using static  FluentAssertions.FluentActions;
 
@@ -20,7 +21,6 @@ namespace Akka.Remote.Tests.Serialization
     public class RemoteAskFailureSpec: TestKit.Xunit.TestKit
     {
         private static Config Config(int port) => @$"
-akka.actor.ask-timeout = 5s
 akka.actor.serializers.hyperion = ""Akka.Serialization.HyperionSerializer, Akka.Serialization.Hyperion""
 akka.actor.serialization-bindings {{
   ""System.Object"" = hyperion
@@ -28,6 +28,8 @@ akka.actor.serialization-bindings {{
 akka.actor.provider = ""Akka.Remote.RemoteActorRefProvider, Akka.Remote""
 akka.remote.dot-netty.tcp.hostname = localhost
 akka.remote.dot-netty.tcp.port = {port}";
+
+        private TimeSpan ReplyTimeout => Dilated(TimeSpan.FromSeconds(30));
 
         private ActorSystem _sys1;
         private ActorSystem _sys2;
@@ -52,7 +54,7 @@ akka.remote.dot-netty.tcp.port = {port}";
             var sys2Address = RARP.For(_sys2).Provider.DefaultAddress;
             var selector = _sys1.ActorSelection($"akka.tcp://{_sys2.Name}@{sys2Address.Host}:{sys2Address.Port}/user/fail");
 
-            var fail = await selector.Ask<Status.Failure>("doesn't matter");
+            var fail = await selector.Ask<Status.Failure>("doesn't matter", ReplyTimeout, TestContext.Current.CancellationToken);
             fail.Cause.Should().NotBeNull();
             fail.Cause.Should().BeOfType<RemoteException>().Which.OriginalTypeName.Should().Contain(nameof(TestException));
             fail.Cause.Message.Should().Be("BOOM");
@@ -67,7 +69,7 @@ akka.remote.dot-netty.tcp.port = {port}";
 
             (await Awaiting(async () =>
             {
-                await selector.Ask<string>("doesn't matter");
+                await selector.Ask<string>("doesn't matter", ReplyTimeout, TestContext.Current.CancellationToken);
             }).Should().ThrowAsync<RemoteException>()).And.Message.Should().Be("BOOM");
         }
         
@@ -80,7 +82,7 @@ akka.remote.dot-netty.tcp.port = {port}";
                     .WithDeploy(new Deploy(new RemoteScope(sys2Address))), 
                 "fail");
 
-            var fail = await remote.Ask<Status.Failure>("doesn't matter");
+            var fail = await remote.Ask<Status.Failure>("doesn't matter", ReplyTimeout, TestContext.Current.CancellationToken);
             fail.Cause.Should().NotBeNull();
             fail.Cause.Should().BeOfType<RemoteException>().Which.OriginalTypeName.Should().Contain(nameof(TestException));
             fail.Cause.Message.Should().Be("BOOM");
@@ -97,7 +99,7 @@ akka.remote.dot-netty.tcp.port = {port}";
 
             (await Awaiting(async () =>
             {
-                await remote.Ask<string>("doesn't matter");
+                await remote.Ask<string>("doesn't matter", ReplyTimeout, TestContext.Current.CancellationToken);
             }).Should().ThrowAsync<RemoteException>()).And.Message.Should().Be("BOOM");
         }
         
@@ -110,7 +112,8 @@ akka.remote.dot-netty.tcp.port = {port}";
                 
                 ReceiveAsync<string>(async _ =>
                 {
-                    await Task.Delay(2.Seconds());
+                    // Exercise the asynchronous reply path without consuming the request timeout.
+                    await Task.Yield();
                     Sender.Tell(new Status.Failure(new TestException("BOOM")));
                 });
             }

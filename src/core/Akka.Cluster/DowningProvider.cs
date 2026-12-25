@@ -41,8 +41,7 @@ namespace Akka.Cluster
     }
 
     /// <summary>
-    /// Default downing provider used when no provider is configured and 'auto-down-unreachable-after'
-    /// is not enabled.
+    /// Downing provider used when no automatic downing provider is configured.
     /// </summary>
     public sealed class NoDowning : IDowningProvider
     {
@@ -84,8 +83,6 @@ namespace Akka.Cluster
                     return typeof(SplitBrainResolverProvider);
                 if (name == typeof(NoDowning).FullName)
                     return typeof(NoDowning);
-                if (name == typeof(AutoDowning).FullName)
-                    return typeof(AutoDowning);
             }
 
             throw new ConfigurationException(AkkaFeatures.NotBuiltIn("akka.cluster.downing-provider-class",
@@ -119,8 +116,6 @@ namespace Akka.Cluster
                     return new SplitBrainResolverProvider(extendedSystem, cluster);
                 if (downingProviderType == typeof(NoDowning))
                     return new NoDowning(extendedSystem, cluster);
-                if (downingProviderType == typeof(AutoDowning))
-                    return new AutoDowning(extendedSystem, cluster);
 
                 throw new ConfigurationException(AkkaFeatures.NotBuiltIn("akka.cluster.downing-provider-class",
                     downingProviderType.FullName, "a built-in downing provider"));

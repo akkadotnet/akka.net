@@ -6,7 +6,7 @@ using global::MessagePack;
 
 namespace ScalarGolden;
 
-public sealed partial class ScalarGoldenSerializer
+public sealed partial class ScalarGoldenSerializer : global::Akka.Serialization.ISerializerDetailsFactory
 {
     public ScalarGoldenSerializer(global::Akka.Actor.ExtendedActorSystem system) : base(system)
     {

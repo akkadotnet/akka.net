@@ -12,6 +12,7 @@ using System.Linq;
 using Akka.Actor;
 using Akka.Event;
 using Akka.Remote;
+using Akka.Serialization.V2;
 using Akka.Util.Internal;
 
 namespace Akka.Cluster.Tools.Client;
@@ -43,19 +44,23 @@ public sealed class ClusterClient : ActorBase, IWithTimers
     /// can prefer an entry in the receptionist's actor system when one is available.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "AA")]
     public sealed class Send: IClusterClientProtocolMessage, IEquatable<Send>
     {
         /// <summary>
         /// Actor path used to find a matching recipient in the cluster.
         /// </summary>
+        [AkkaField(1)]
         public string Path { get; }
         /// <summary>
         /// Message forwarded to the selected recipient.
         /// </summary>
+        [AkkaField(2)]
         public object Message { get; }
         /// <summary>
         /// Whether to prefer a matching recipient in the receptionist's local actor system.
         /// </summary>
+        [AkkaField(3)]
         public bool LocalAffinity { get; }
 
         /// <summary>
@@ -99,15 +104,18 @@ public sealed class ClusterClient : ActorBase, IWithTimers
     /// The message will be delivered to all recipients with a matching path.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "AB")]
     public sealed class SendToAll: IClusterClientProtocolMessage, IEquatable<SendToAll>
     {
         /// <summary>
         /// Actor path used to find matching recipients in the cluster.
         /// </summary>
+        [AkkaField(1)]
         public string Path { get; }
         /// <summary>
         /// Message forwarded to all matching recipients.
         /// </summary>
+        [AkkaField(2)]
         public object Message { get; }
 
         /// <summary>
@@ -147,15 +155,18 @@ public sealed class ClusterClient : ActorBase, IWithTimers
     /// to the named topic.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "AC")]
     public sealed class Publish: IClusterClientProtocolMessage, IEquatable<Publish>
     {
         /// <summary>
         /// Topic to which the message is published.
         /// </summary>
+        [AkkaField(1)]
         public string Topic { get; }
         /// <summary>
         /// Message published to subscribers of the topic.
         /// </summary>
+        [AkkaField(2)]
         public object Message { get; }
 
         /// <summary>
@@ -194,6 +205,7 @@ public sealed class ClusterClient : ActorBase, IWithTimers
     /// Internal tick used to refresh the contact points from cluster receptionists.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "AD", AllowEmpty = true)]
     internal sealed class RefreshContactsTick: IClusterClientProtocolMessage, IEquatable<RefreshContactsTick>
     {
         /// <summary>
@@ -216,6 +228,7 @@ public sealed class ClusterClient : ActorBase, IWithTimers
     /// Internal tick used to check whether the selected receptionist is still responsive.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "AE", AllowEmpty = true)]
     internal sealed class HeartbeatTick: IClusterClientProtocolMessage, IEquatable<HeartbeatTick>
     {
         /// <summary>
@@ -238,6 +251,7 @@ public sealed class ClusterClient : ActorBase, IWithTimers
     /// Internal tick that stops the client when it cannot reconnect before its configured deadline.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "AF", AllowEmpty = true)]
     internal sealed class ReconnectTimeout: IClusterClientProtocolMessage, IEquatable<ReconnectTimeout>
     {
         /// <summary>

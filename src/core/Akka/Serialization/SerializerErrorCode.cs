@@ -5,6 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
 using System.Collections.Generic;
 using System.Text;
 
@@ -33,9 +34,14 @@ namespace Akka.Serialization
             [22] = new(22, "Akka.Remote.Serialization.SystemMessageSerializer, Akka.Remote", "RemoteConfigFactory.Default()", null),
             [23] = new(23, "Akka.Remote.Artery.ArteryControlMessageSerializer, Akka.Remote", "RemoteConfigFactory.Default()", null),
             [30] = new(30, "Akka.Streams.Serialization.StreamRefSerializer, Akka.Streams", "ActorMaterializer.DefaultConfig()", "ActorSystem.Materializer()"),
+            [43] = new(43, "Akka.Remote.Serialization.DaemonMsgCreateMessagePackSerializer, Akka.Remote", "RemoteConfigFactory.Default()", null),
             [45] = new(45, "Akka.Cluster.Serialization.ClusterMessagePackSerializer, Akka.Cluster", "ClusterConfigFactory.Default()", "ClusterSharding.Get()"),
+            [46] = new(46, "Akka.Remote.Serialization.MessageContainerMessagePackSerializer, Akka.Remote", "RemoteConfigFactory.Default()", null),
             [48] = new(48, "Akka.Persistence.Redis.Serialization.PersistentSnapshotSerializer, Akka.Persistence.Redis", "RedisPersistence.DefaultConfig()", "RedisPersistence.Get()"),
             [50] = new(50, "Akka.Cluster.Metrics.Serialization.ClusterMetricsMessagePackSerializer, Akka.Cluster.Metrics", "ClusterMetrics.DefaultConfig()", "ClusterMetrics.Get()"),
+            [55] = new(55, "Akka.Cluster.Tools.Client.Serialization.ClusterClientMessagePackSerializer, Akka.Cluster.Tools", "ClusterClientReceptionist.DefaultConfig()", "ClusterClientReceptionist.Get()"),
+            [56] = new(56, "Akka.Remote.Serialization.MiscMessageMessagePackSerializer, Akka.Remote", "RemoteConfigFactory.Default()", null),
+            [62] = new(62, "Akka.Remote.Serialization.SystemMessageMessagePackSerializer, Akka.Remote", "RemoteConfigFactory.Default()", null),
         };
 
         public static string GetErrorForSerializerId(int id)
@@ -44,7 +50,7 @@ namespace Akka.Serialization
                     ? $"Serializer Id [{id}] is not one of the internal Akka.NET serializer. Please contact your plugin provider for more information."
                     : $"Could not find any internal Akka.NET serializer with Id [{id}]. Please create an issue in our GitHub at [https://github.com/akkadotnet/akka.net].";
         
-        private SerializerErrorCode(int id, string fqcn, string directAccess, string injector)
+        private SerializerErrorCode(int id, string fqcn, string directAccess, string? injector)
         {
             Id = id;
             Fqcn = fqcn;
@@ -55,7 +61,7 @@ namespace Akka.Serialization
         public int Id { get; }
         public string Fqcn { get; }
         public string DirectAccess { get; }
-        public string Injector { get; }
+        public string? Injector { get; }
 
         public override string ToString()
         {

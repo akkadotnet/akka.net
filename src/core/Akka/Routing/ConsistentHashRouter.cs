@@ -12,6 +12,7 @@ using Akka.Actor;
 using Akka.Configuration;
 using Akka.Dispatch;
 using Akka.Event;
+using Akka.Serialization.V2;
 using Akka.Serialization;
 using Akka.Util;
 using Akka.Util.Internal;
@@ -317,8 +318,21 @@ namespace Akka.Routing
     /// number of routees per node in the event of clustered deployments.
     /// </note>
     /// </summary>
+    [AkkaSerializable(Manifest = "ROCHP")]
     public sealed class ConsistentHashingPool : Pool
     {
+#nullable enable
+        internal ConsistentHashingPool(int wireInstances, Resizer? wireResizer, string wireDispatcher, bool wireUsePoolDispatcher, int virtualNodesFactor)
+            : this(wireInstances, wireResizer, DefaultSupervisorStrategy, NormalizeRouterDispatcher(wireDispatcher), wireUsePoolDispatcher, virtualNodesFactor)
+        {
+        }
+
+        [AkkaField(1)] internal int WireInstances => NrOfInstances;
+        [AkkaField(2)] internal Resizer? WireResizer => Resizer;
+        [AkkaField(3)] internal string WireDispatcher => RouterDispatcher;
+        [AkkaField(4)] internal bool WireUsePoolDispatcher => UsePoolDispatcher;
+#nullable restore
+
         private readonly ConsistentHashMapping _hashMapping;
 
         /// <summary>
@@ -394,6 +408,7 @@ namespace Akka.Routing
         /// <summary>
         /// Virtual nodes used in the <see cref="ConsistentHash{T}"/>.
         /// </summary>
+        [AkkaField(5)]
         public int VirtualNodesFactor { get; }
 
         /// <summary>

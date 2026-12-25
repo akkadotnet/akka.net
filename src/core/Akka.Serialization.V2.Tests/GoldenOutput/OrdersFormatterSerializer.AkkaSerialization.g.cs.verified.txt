@@ -6,7 +6,7 @@ using global::MessagePack;
 
 namespace FormatterBackedSample;
 
-public sealed partial class OrdersFormatterSerializer
+public sealed partial class OrdersFormatterSerializer : global::Akka.Serialization.ISerializerDetailsFactory
 {
     private readonly global::FormatterBackedSample.MoneyFormatter _akkaFormatter_FormatterBackedSample_Money;
 

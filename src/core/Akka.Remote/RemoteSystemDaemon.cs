@@ -145,7 +145,7 @@ namespace Akka.Remote
                             return (acc.Reverse(), sel.Message);
 
                         // find child elements, and the message to send, which is a remaining ActorSelectionMessage
-                        // in case of SelectChildPattern, otherwise the actual message of the selection
+                        // in case of a wildcard, otherwise the actual message of the selection
                         switch (iter.Next())
                         {
                             case SelectChildName n:
@@ -156,7 +156,7 @@ namespace Akka.Remote
                             case SelectParent p:
                                 acc = acc.Skip(1).ToImmutableList();
                                 continue;
-                            case SelectChildPattern pat:
+                            case (SelectChildPattern or SelectChildRecursive) and var pat:
                                 return (acc.Reverse(), sel.Copy(elements: new[] { pat }.Concat(iter.ToVector()).ToArray()));
                             default: // compiler ceremony - should never be hit
                                 throw new InvalidOperationException("Unknown ActorSelectionPart []");

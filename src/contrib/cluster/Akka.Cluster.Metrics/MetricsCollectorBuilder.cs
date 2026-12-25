@@ -5,14 +5,13 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-using System;
+#nullable enable
 using Akka.Actor;
 using Akka.Cluster.Metrics.Collectors;
 using Akka.Cluster.Metrics.Configuration;
-using Akka.Cluster.Metrics.Helpers;
+using Akka.Configuration;
 using Akka.Event;
 using Akka.Util;
-using Akka.Configuration;
 
 namespace Akka.Cluster.Metrics
 {
@@ -30,27 +29,23 @@ namespace Akka.Cluster.Metrics
             var log = Logging.GetLogger(system, GetType());
             var settings = ClusterMetricsSettings.Create(system.Settings.Config);
 
-            var collectorCustom = settings.CollectorProvider;
-            var defaultCollector = typeof(DefaultCollector).AssemblyQualifiedName!;
-
-            var useCustom = !settings.CollectorFallback;
-            var useInternal = settings.CollectorFallback && string.IsNullOrEmpty(settings.CollectorProvider);
-            
-            Try<IMetricsCollector> Create(string provider)
-            {
-                log.Debug("Trying {0}", provider);
-                return DynamicAccess.CreateInstanceFor<IMetricsCollector>(provider, system);
-            }
-
-            Try<IMetricsCollector> collector;
-            if (useCustom)
-                collector = Create(collectorCustom);
-            else if (useInternal)
-                collector = Create(defaultCollector);
-            else // Use complete fall back chain.
-                collector = Create(collectorCustom).OrElse(Create(defaultCollector));
+            var provider = settings.CollectorProvider;
+            var defaultProvider = typeof(DefaultCollector).AssemblyQualifiedName;
+            var useDefault = settings.CollectorFallback && string.IsNullOrEmpty(provider);
+            var collector = Create(useDefault ? defaultProvider : provider);
+            if (settings.CollectorFallback && !useDefault && !collector.IsSuccess)
+                collector = Create(defaultProvider);
 
             return collector.Recover(ex => throw new ConfigurationException($"Could not create metrics collector: {ex}")).Get();
+
+            Try<IMetricsCollector> Create(string? name)
+            {
+                log.Debug("Trying {0}", name);
+                return MetricsProviderLoader.IsBuiltIn(name, typeof(DefaultCollector))
+                    ? Try<IMetricsCollector>.From(() => new DefaultCollector(system))
+                    : MetricsProviderLoader.Create<IMetricsCollector>(name, system, "akka.cluster.metrics.collector.provider",
+                        "the built-in metrics collector");
+            }
         }
     }
 }

@@ -22,6 +22,7 @@ module Akka.Cluster.Tools
   akka-cluster-client: Akka.Cluster.Tools.Client.Serialization.ClusterClientMessageSerializer, Akka.Cluster.Tools (id 15)
     Akka.Cluster.Tools.Client.IClusterClientMessage, Akka.Cluster.Tools
     Akka.Cluster.Tools.Client.IClusterClientProtocolMessage, Akka.Cluster.Tools
+  akka-cluster-client-v2: Akka.Cluster.Tools.Client.Serialization.ClusterClientMessagePackSerializer, Akka.Cluster.Tools (id 55) supersedes akka-cluster-client
   akka-pubsub: Akka.Cluster.Tools.PublishSubscribe.Serialization.DistributedPubSubMessageSerializer, Akka.Cluster.Tools (id 9)
     Akka.Cluster.Tools.PublishSubscribe.IDistributedPubSubMessage, Akka.Cluster.Tools
     Akka.Cluster.Tools.PublishSubscribe.Internal.SendToOneSubscriber, Akka.Cluster.Tools
@@ -44,6 +45,7 @@ module Akka.Persistence
 module Akka.Remote
   akka-containers: Akka.Remote.Serialization.MessageContainerSerializer, Akka.Remote (id 6)
     Akka.Actor.ActorSelectionMessage, Akka
+  akka-containers-v2: Akka.Remote.Serialization.MessageContainerMessagePackSerializer, Akka.Remote (id 46) supersedes akka-containers
   akka-misc: Akka.Remote.Serialization.MiscMessageSerializer, Akka.Remote (id 16)
     Akka.Actor.ActorIdentity, Akka
     Akka.Actor.IActorRef, Akka
@@ -66,12 +68,15 @@ module Akka.Remote
     Akka.Routing.RoundRobinPool, Akka
     Akka.Routing.ScatterGatherFirstCompletedPool, Akka
     Akka.Routing.TailChoppingPool, Akka
+  akka-misc-v2: Akka.Remote.Serialization.MiscMessageMessagePackSerializer, Akka.Remote (id 56) supersedes akka-misc
   akka-system-msg: Akka.Remote.Serialization.SystemMessageSerializer, Akka.Remote (id 22)
     Akka.Dispatch.SysMsg.SystemMessage, Akka
+  akka-system-msg-v2: Akka.Remote.Serialization.SystemMessageMessagePackSerializer, Akka.Remote (id 62) supersedes akka-system-msg
   artery-control: Akka.Remote.Artery.ArteryControlMessageSerializer, Akka.Remote (id 23)
     Akka.Remote.Artery.IArteryControlMessage, Akka.Remote
   daemon-create: Akka.Remote.Serialization.DaemonMsgCreateSerializer, Akka.Remote (id 3)
     Akka.Remote.DaemonMsgCreate, Akka.Remote
+  daemon-create-v2: Akka.Remote.Serialization.DaemonMsgCreateMessagePackSerializer, Akka.Remote (id 43) supersedes daemon-create
   primitive: Akka.Remote.Serialization.PrimitiveSerializers, Akka.Remote (id 17)
     System.Int32, System.Private.CoreLib
     System.Int64, System.Private.CoreLib
