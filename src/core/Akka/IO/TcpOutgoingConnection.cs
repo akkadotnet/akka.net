@@ -23,30 +23,12 @@ namespace Akka.IO
     /// An actor handling the connection state machine for an outgoing connection
     /// to be established.
     /// </summary>
-    internal sealed class TcpOutgoingConnection : TcpConnection, IWithTimers
+    internal sealed class TcpOutgoingConnection : TcpConnection
     {
-        private const string RetryConnectTimerKey = "retry-connect";
-
         private readonly IActorRef _commander;
         private readonly Tcp.Connect _connect;
 
         private SocketAsyncEventArgs? _connectArgs;
-
-        private readonly ConnectException _finishConnectNeverReturnedTrueException =
-            new("Could not establish connection because finishConnect never returned true");
-
-        public ITimerScheduler Timers { get; set; } = null!;
-
-        /// <summary>
-        /// Internal trigger used to re-attempt an outgoing connection from inside the
-        /// actor's own message loop, so connect failures are reported as <see cref="Tcp.CommandFailed"/>
-        /// instead of being swallowed by the scheduler thread.
-        /// </summary>
-        private sealed class RetryConnect
-        {
-            public static readonly RetryConnect Instance = new();
-            private RetryConnect() { }
-        }
 
         public TcpOutgoingConnection(TcpExt tcp, IActorRef commander, Tcp.Connect connect)
             : base(
@@ -93,17 +75,6 @@ namespace Akka.IO
             if (_connectArgs != null)
             {
                 _connectArgs.UserToken = null;
-                _connectArgs.AcceptSocket = null;
-
-                try
-                {
-                    _connectArgs.SetBuffer(null, 0, 0);
-                    _connectArgs.BufferList = null;
-                }
-                catch (InvalidOperationException)
-                {
-                }
-
                 _connectArgs.Dispose();
                 _connectArgs = null;
             }
@@ -196,7 +167,7 @@ namespace Akka.IO
                 if (!Socket.ConnectAsync(_connectArgs))
                     Self.Tell(IO.Tcp.SocketConnected.Instance);
 
-                Become(() => Connecting(Settings.FinishConnectRetries, _connectArgs));
+                Become(() => Connecting(_connectArgs));
             });
         }
 
@@ -205,7 +176,7 @@ namespace Akka.IO
             RegisterEndPoint(address);
         }
 
-        private void Connecting(int remainingFinishConnectRetries, SocketAsyncEventArgs args)
+        private void Connecting(SocketAsyncEventArgs args)
         {
             Receive<Tcp.SocketConnected>(_ =>
             {
@@ -219,32 +190,12 @@ namespace Akka.IO
                     ReportConnectFailure(() => InitializeTransport(_commander, _connect.Options));
                 }
                 else
-                    switch (remainingFinishConnectRetries)
-                    {
-                        case > 0:
-                            {
-                                ScheduleConnectRetry();
-                                Become(() => Connecting(remainingFinishConnectRetries - 1, args));
-                                break;
-                            }
-                        default:
-                            Log.Debug(
-                                "Could not establish connection because finishConnect never returned true (consider increasing akka.io.tcp.finish-connect-retries)");
-                            Stop(_finishConnectNeverReturnedTrueException);
-                            break;
-                    }
-            });
-            Receive<RetryConnect>(_ =>
-            {
-                // Re-attempt the connection from within the actor's message loop so that any
-                // exception (e.g. PlatformNotSupportedException on Linux when reusing a socket
-                // after a failed connect attempt) is caught by ReportConnectFailure and reported
-                // to the commander as Tcp.CommandFailed instead of being swallowed by the scheduler.
-                ReportConnectFailure(() =>
                 {
-                    if (!Socket.ConnectAsync(args))
-                        Self.Tell(IO.Tcp.SocketConnected.Instance);
-                });
+                    // The connect has finished, so this error is final. ConnectByNameError is only set for DNS endpoints.
+                    var cause = args.ConnectByNameError ?? new SocketException((int)args.SocketError);
+                    Log.Debug(cause, "Could not establish connection to [{0}] due to {1}", _connect.RemoteAddress, cause.Message);
+                    Stop(cause);
+                }
             });
             Receive<ReceiveTimeout>(_ =>
             {
@@ -253,9 +204,6 @@ namespace Akka.IO
                 Stop(new ConnectException($"Connect timeout of {_connect.Timeout} expired"));
             });
         }
-
-        private void ScheduleConnectRetry()
-            => Timers.StartSingleTimer(RetryConnectTimerKey, RetryConnect.Instance, TimeSpan.FromMilliseconds(1));
 
         protected override void OnTransportInitializationFailed(Exception cause)
         {
