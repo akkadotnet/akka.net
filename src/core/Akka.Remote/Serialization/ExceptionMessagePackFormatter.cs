@@ -26,7 +26,6 @@ internal sealed class ExceptionMessagePackFormatter : IAkkaMessagePackFormatter<
     public void Write(ref BufferWriterWriteBuffer writer, Exception value) => Write(ref writer, value, 0);
 
     // Inner exceptions past MaxDepth are dropped. Failing the write would stall the system-message stream.
-
     private static void Write(ref BufferWriterWriteBuffer writer, Exception value, int depth)
     {
         writer.WriteArrayHeader(FieldCount);
