@@ -104,6 +104,8 @@ namespace Akka.Remote.Tests.Artery
                 var association = TransportOf(a.System).Registry.AssociationFor(silent);
 
                 // A message without a sender takes its recipient's lane, which the recipient's uid decides.
+                // Each send names no sender: on the test's own thread the implicit sender is the test
+                // actor, and a message with a sender takes its sender-recipient pair's lane instead.
                 long UidOnLane(int lane) => Enumerable.Range(1, 1000).First(uid => Association.SelectLane(uid, 2) == lane);
                 IActorRef On(int lane) => RARP.For(a.System).Provider.ResolveActorRef($"{silent}/user/target#{UidOnLane(lane)}");
                 var laneZero = On(0);
@@ -118,11 +120,11 @@ namespace Akka.Remote.Tests.Artery
                 a.System.EventStream.Subscribe(new SynchronousSubscriber(a.System, message =>
                 {
                     if (message is Dropped { Message: "queued-on-lane-one" } && Interlocked.Exchange(ref sentLate, 1) == 0)
-                        laneZero.Tell("on-lane-zero");
+                        laneZero.Tell("on-lane-zero", ActorRefs.NoSender);
                 }), typeof(Dropped));
 
-                laneOne.Tell("held-on-lane-one");
-                laneOne.Tell("queued-on-lane-one");
+                laneOne.Tell("held-on-lane-one", ActorRefs.NoSender);
+                laneOne.Tell("queued-on-lane-one", ActorRefs.NoSender);
                 await ExpectDroppedAsync(dropped, new object[] { "held-on-lane-one", "queued-on-lane-one", "on-lane-zero" });
                 await AwaitAssertAsync(() => AssertNothingPending(association), QuietWithin, cancellationToken: cancellation);
             }
