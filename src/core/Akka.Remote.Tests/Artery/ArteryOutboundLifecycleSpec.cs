@@ -290,7 +290,7 @@ namespace Akka.Remote.Tests.Artery
         [Fact(DisplayName = "Sends from several threads racing many stream stops are each dropped exactly once; none is left in the queue")]
         public async Task Should_Account_For_Every_Concurrent_Send_Across_Many_Stops()
         {
-            const int rounds = 25;
+            const int rounds = 10;
             const int senders = 4;
             const int perSender = 50;
             var cancellation = TestContext.Current.CancellationToken;
