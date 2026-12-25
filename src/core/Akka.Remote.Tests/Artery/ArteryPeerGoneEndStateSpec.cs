@@ -91,6 +91,10 @@ namespace Akka.Remote.Tests.Artery
         // Three restarts wait 2 + 4 + 8 seconds.
         private static readonly TimeSpan CloseRowBackoff = 2.Seconds();
 
+        // QuietWindow for the close rows' survivor: long enough to see a restart loop of any of its
+        // streams, whose runs last up to its handshake timeout.
+        private static readonly TimeSpan CloseRowQuietWindow = CloseRowHandshakeTimeout + CloseRowBackoff * 4;
+
         /// <summary>
         /// Every case. A system that never completed a handshake with this one cannot send it a shutdown
         /// notice, and quarantine acts only on the uid of a completed handshake, so those rows are left out.
@@ -150,7 +154,7 @@ namespace Akka.Remote.Tests.Artery
         {
             if (departure != Departure.Close)
             {
-                await RunRowAsync(Sys, handshake, departure, pending, QuietWithin);
+                await RunRowAsync(Sys, handshake, departure, pending, QuietWithin, QuietWindow);
                 return;
             }
 
@@ -162,7 +166,12 @@ namespace Akka.Remote.Tests.Artery
                 // requests of an ordinary run still waiting for its answer) ends with the slow runs it
                 // starts. A handshake request queued as control stops starts one more control run,
                 // which ends at its own handshake timeout.
-                await RunRowAsync(survivor, handshake, departure, pending, QuietWithin + CloseRowHandshakeTimeout * 2);
+                // One row per stream kind (control, ordinary, large) watches for a whole slow run: with
+                // no handshake a run lasts up to the survivor's handshake timeout. The other close
+                // rows keep the short window, which still catches any stream that is running.
+                var wholeRun = handshake == Handshake.Never && pending is (Pending.Watch or Pending.Ordinary or Pending.Large);
+                await RunRowAsync(survivor, handshake, departure, pending, QuietWithin + CloseRowHandshakeTimeout * 2,
+                    wholeRun ? CloseRowQuietWindow : QuietWindow);
             }
             finally
             {
@@ -171,7 +180,7 @@ namespace Akka.Remote.Tests.Artery
         }
 
         private async Task RunRowAsync(ActorSystem survivor, Handshake handshake, Departure departure, Pending pending,
-            TimeSpan settleWithin)
+            TimeSpan settleWithin, TimeSpan quietWindow)
         {
             var cancellation = TestContext.Current.CancellationToken;
 
@@ -240,7 +249,7 @@ namespace Akka.Remote.Tests.Artery
                 await watcher.ExpectTerminatedAsync(target, settleWithin, cancellationToken: cancellation);
 
             await AwaitAssertAsync(() => AssertNothingPending(association), settleWithin, cancellationToken: cancellation);
-            await AssertStaysQuietAsync(this, association, QuietWindow);
+            await AssertStaysQuietAsync(this, association, quietWindow);
             await AssertDroppedAsync(dropped, sent, exactlyOnce: handshake == Handshake.Never, cancellation);
 
             // Alternate who speaks first across the table, so both orders are covered.

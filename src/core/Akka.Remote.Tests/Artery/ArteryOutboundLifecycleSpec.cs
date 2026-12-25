@@ -607,7 +607,7 @@ namespace Akka.Remote.Tests.Artery
                     var state = association.CurrentState;
                     state.UniqueRemoteAddress!.Value.Uid.Should().NotBe(oldUid);
                     state.OutboundHandshakeCompleted.Should().BeTrue();
-                }, 40.Seconds(), cancellationToken: cancellation);
+                }, 50.Seconds(), cancellationToken: cancellation);
 
                 // A send that races the old stream's stop is dropped with it, so the exchange may need a retry.
                 hold.Set();
@@ -888,7 +888,9 @@ namespace Akka.Remote.Tests.Artery
         {
             var cancellation = TestContext.Current.CancellationToken;
             // The default ratio: the stop setting is shorter than the heartbeat interval, so the wait is
-            // three heartbeat intervals.
+            // three heartbeat intervals. The slack is one interval because a live peer is heard from at
+            // least every two intervals and the rule waits three, so a stall of more than about a second
+            // here would fail the test.
             var heartbeat = 1.Seconds();
             var settings = $"""
                 akka.remote.artery.advanced.control-heartbeat-interval = {(int)heartbeat.TotalMilliseconds}ms
@@ -1095,7 +1097,10 @@ namespace Akka.Remote.Tests.Artery
                         if (HoldOrdinary is { } hold)
                         {
                             OrdinaryHeld.TrySetResult();
-                            hold.Wait(TimeSpan.FromSeconds(30));
+                            // Longer than control's three reconnects in the peer-restart test
+                            // (4 + 8 + 16 seconds) by more than 15 s, so a slow new system still
+                            // installs its uid while the ordinary connection is held.
+                            hold.Wait(TimeSpan.FromSeconds(60));
                         }
                     }
                     if (streamId != ArteryStreamId.Control)
