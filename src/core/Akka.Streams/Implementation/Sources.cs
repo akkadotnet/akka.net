@@ -977,17 +977,22 @@ namespace Akka.Streams.Implementation
 
             public override void PostStop()
             {
-                if (!_state.HasValue)
-                    return;
+                if (_state.HasValue)
+                    _ = CloseAfterStop(_state.Value, Log);
+            }
 
-                // Stopping does not wait for the resource to close, but the task still has to be consumed: it may be
-                // pooled, and nobody else is left to see it fail
-                var log = Log;
-                _ = NotifyClosed(_stage._close(_state.Value), closed =>
+            // Stopping does not wait for the resource to close, but the task still has to be consumed: it may be
+            // pooled, and nobody else is left to see it fail
+            private async Task CloseAfterStop(TSource resource, ILoggingAdapter log)
+            {
+                try
                 {
-                    if (!closed.IsSuccess)
-                        log.Error(closed.Failure.Value, "Failed to close the resource of a stopped UnfoldResourceValueTaskAsync");
-                });
+                    await _stage._close(resource).ConfigureAwait(false);
+                }
+                catch (Exception ex) // including cancellation
+                {
+                    log.Error(ex, "Failed to close the resource of a stopped UnfoldResourceValueTaskAsync");
+                }
             }
 
             private void RestartResource()
@@ -1028,9 +1033,10 @@ namespace Akka.Streams.Implementation
                 closedCallback(result);
             }
 
-            private void CreateResource() => _ = NotifyCreated(_stage._create(_stage._createState));
+            // the logger is taken here because NotifyCreated continues outside the stage, where getting it is not safe
+            private void CreateResource() => _ = NotifyCreated(_stage._create(_stage._createState), Log);
 
-            private async Task NotifyCreated(ValueTask<TSource> creating)
+            private async Task NotifyCreated(ValueTask<TSource> creating, ILoggingAdapter log)
             {
                 Try<TSource> resource;
                 try
@@ -1051,7 +1057,7 @@ namespace Akka.Streams.Implementation
                     // stream stopped before created callback could be invoked, we need
                     // to close the resource if it is was opened, to not leak it
                     if (resource.IsSuccess)
-                        await _stage._close(resource.Success.Value).ConfigureAwait(false);
+                        await CloseAfterStop(resource.Success.Value, log).ConfigureAwait(false);
                 }
             }
         }

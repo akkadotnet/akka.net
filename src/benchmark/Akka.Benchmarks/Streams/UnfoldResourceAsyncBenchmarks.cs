@@ -6,8 +6,6 @@
 //-----------------------------------------------------------------------
 
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
-using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using Akka.Actor;
@@ -47,7 +45,6 @@ public class UnfoldResourceAsyncBenchmarks
     private Channel<IntOrCompletion> vtAsyncYieldCh;
     private Channel<IntOrCompletion> straightCh;
     private Task straightTask;
-    private CancellationTokenSource straightChTokenSource;
     private Channel<IntOrCompletion> straightYieldCh;
     private Task straightYieldTask;
 
@@ -127,16 +124,15 @@ public class UnfoldResourceAsyncBenchmarks
                     }
                 }, (r) => ValueTask.CompletedTask)
             .RunWith(Sink.Ignore<int>(), materializer);
-        straightChTokenSource = new CancellationTokenSource();
         straightCh = Channel.CreateUnbounded<IntOrCompletion>();
 
 
         straightTask = Task.Run(async () =>
         {
             static async IAsyncEnumerable<int> GetEnumerator(
-                ChannelReader<IntOrCompletion> reader, [EnumeratorCancellation] CancellationToken token)
+                ChannelReader<IntOrCompletion> reader)
             {
-                while (token.IsCancellationRequested == false)
+                while (true)
                 {
                     await Task.Yield();
                     var a = await reader.ReadAsync();
@@ -151,10 +147,16 @@ public class UnfoldResourceAsyncBenchmarks
                     }
                 }
             }
-            var r = straightCh.Reader;
-            await foreach (var v in GetEnumerator(r,straightChTokenSource.Token))
+            try
             {
+                await foreach (var v in GetEnumerator(straightCh.Reader))
+                {
 
+                }
+            }
+            catch (ChannelClosedException)
+            {
+                // completed by Cleanup
             }
         });
 
@@ -164,9 +166,9 @@ public class UnfoldResourceAsyncBenchmarks
         straightYieldTask = Task.Run(async () =>
         {
             static async IAsyncEnumerable<int> GetEnumerator(
-                ChannelReader<IntOrCompletion> reader, [EnumeratorCancellation] CancellationToken token)
+                ChannelReader<IntOrCompletion> reader)
             {
-                while (token.IsCancellationRequested == false)
+                while (true)
                 {
                     var a = await reader.ReadAsync();
                     if (a.Completion != null)
@@ -180,20 +182,31 @@ public class UnfoldResourceAsyncBenchmarks
                     }
                 }
             }
-            var r = straightYieldCh.Reader;
-            await foreach (var v in GetEnumerator(r,straightChTokenSource.Token))
+            try
             {
+                await foreach (var v in GetEnumerator(straightYieldCh.Reader))
+                {
 
+                }
+            }
+            catch (ChannelClosedException)
+            {
+                // completed by Cleanup
             }
         });
     }
 
     [GlobalCleanup]
-    public void Cleanup()
+    public async Task Cleanup()
     {
         materializer.Dispose();
         system.Dispose();
-        straightChTokenSource.Cancel();
+
+        // Completing the channels ends the pending reads. A cancellation token would do so too, but a channel cannot
+        // reuse its pending read when there is one, which would add allocations to what is measured.
+        straightCh.Writer.TryComplete();
+        straightYieldCh.Writer.TryComplete();
+        await Task.WhenAll(straightTask, straightYieldTask);
     }
 
     [Benchmark]

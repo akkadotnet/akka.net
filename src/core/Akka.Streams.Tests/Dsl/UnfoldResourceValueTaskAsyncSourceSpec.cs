@@ -856,4 +856,45 @@ public class UnfoldResourceValueTaskAsyncSourceSpec : AkkaSpec
                 await CancelAndClose();
         }, Materializer);
     }
+
+    public enum CloseFailure
+    {
+        Throws,
+        Faults,
+        IsCancelled
+    }
+
+    [Theory]
+    [InlineData(CloseFailure.Throws)]
+    [InlineData(CloseFailure.Faults)]
+    [InlineData(CloseFailure.IsCancelled)]
+    public async Task A_UnfoldResourceValueTaskAsyncSource_must_log_when_closing_a_resource_that_is_created_after_the_stream_stopped_fails(CloseFailure failure)
+    {
+        await this.AssertAllStagesStoppedAsync(async () =>
+        {
+            var created = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var (done, probe) = Source.UnfoldResourceValueTaskAsync(
+                    () => new ValueTask<string>(created.Task),
+                    _ => new ValueTask<Option<int>>(Option<int>.None),
+                    _ => failure switch
+                    {
+                        CloseFailure.Throws => throw new TestException("late-close-error"),
+                        CloseFailure.Faults => ValueTask.FromException(new TestException("late-close-error")),
+                        _ => ValueTask.FromException(new OperationCanceledException("late-close-error"))
+                    })
+                .WatchTermination(Keep.Right)
+                .ToMaterialized(this.SinkProbe<int>(), Keep.Both)
+                .Run(Materializer);
+
+            await probe.CancelAsync();
+            await done.WaitAsync(3.Seconds());
+
+            await EventFilter.Error(contains: "Failed to close the resource").ExpectOneAsync(() =>
+            {
+                created.SetResult("late");
+                return Task.CompletedTask;
+            });
+        }, Materializer);
+    }
 }
