@@ -2326,15 +2326,13 @@ namespace Akka.Remote.Artery
 
             if (isControlStream)
             {
-                // The heartbeat and system-message delivery stages sit before the handshake stage, so
-                // what they emit waits for the handshake like everything else.
                 var delivery = new SystemMessageDeliveryStage(
                     context, association.SystemMessageDeliveryState, _settings.SystemMessageBufferSize,
                     _settings.SystemMessageResendInterval, _settings.GiveUpSystemMessageAfter);
                 stopped.Add(delivery.Stopped);
-                source = source
-                    .Via(Flow.FromGraph(new ArteryHeartbeatStage(_settings.ControlHeartbeatInterval)))
-                    .Via(Flow.FromGraph(delivery));
+                var heartbeat = new ArteryHeartbeatStage(_settings.ControlHeartbeatInterval,
+                    envelope => DropOutbound(envelope, dropReason));
+                source = source.Via(ControlStages(delivery, heartbeat));
             }
 
             var handshake = new OutboundHandshakeStage(
@@ -2381,6 +2379,16 @@ namespace Akka.Remote.Artery
 
             return source.Via(Flow.FromGraph(encode));
         }
+
+        /// <summary>
+        /// The control stream's own stages, both before the handshake stage, so what they emit waits for
+        /// the handshake like everything else. The heartbeat stage comes after system-message delivery:
+        /// an element it holds has left the queue, and a system message among them is then already in the
+        /// delivery buffer, which sends it again or reports it when the run stops.
+        /// </summary>
+        internal static Flow<IOutboundEnvelope, IOutboundEnvelope, NotUsed> ControlStages(
+            SystemMessageDeliveryStage delivery, ArteryHeartbeatStage heartbeat) =>
+            Flow.FromGraph(delivery).Via(Flow.FromGraph(heartbeat));
 
         /// <summary>
         /// The ordinary stream at <c>outbound-lanes &gt; 1</c>: one chain per lane, merged into one

@@ -8,7 +8,11 @@
 #nullable enable
 
 using System;
+using System.Collections.Concurrent;
+using System.Linq;
 using System.Threading.Tasks;
+using Akka.Actor;
+using Akka.Dispatch.SysMsg;
 using Akka.Remote.Artery;
 using Akka.Streams;
 using Akka.Streams.Dsl;
@@ -103,6 +107,51 @@ namespace Akka.Remote.Tests.Artery
                     (await sub.ExpectNextAsync()).Should().BeSameAs(second);
                     await sub.ExpectCompleteAsync();
                     break;
+            }
+        }
+
+        private sealed record TestSystemMessage : ISystemMessage;
+
+        [Theory(DisplayName = "Should_Keep_Or_Report_The_Held_Element_When_The_Control_Run_Stops")]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task Should_Keep_Or_Report_The_Held_Element_When_The_Control_Run_Stops(bool systemMessage)
+        {
+            // The control stream's own stages, as the transport chains them.
+            var remote = new Address("akka", "remote-sys", "remote-host", 2552);
+            var context = new AssociationRegistryOutboundContext(new AssociationRegistry(),
+                new UniqueAddress(new Address("akka", "local-sys", "local-host", 2551), 111L), remote,
+                sendControl: _ => { }, subscribeControl: _ => { }, unsubscribeControl: _ => { }, quarantine: (_, _) => { });
+            var state = new SystemMessageDeliveryState();
+            var delivery = new SystemMessageDeliveryStage(context, state, 100, 30.Seconds(), 30.Seconds());
+            var reported = new ConcurrentQueue<IOutboundEnvelope>();
+            var heartbeat = new ArteryHeartbeatStage(100.Milliseconds(), reported.Enqueue);
+            var (pub, sub) = this.SourceProbe<IOutboundEnvelope>()
+                .ViaMaterialized(ArteryRemoting.ControlStages(delivery, heartbeat), Keep.Left)
+                .ToMaterialized(this.SinkProbe<IOutboundEnvelope>(), Keep.Both)
+                .Run(ActorMaterializer.Create(Sys));
+
+            // A heartbeat takes the last demand the connection gave, so the next element waits.
+            await sub.RequestAsync(1);
+            (await sub.ExpectNextAsync(1.Seconds())).Message.Should().BeOfType<ArteryHeartbeat>();
+            var element = new OutboundEnvelope(systemMessage ? new TestSystemMessage() : "ordinary", null, $"{remote}/user/target");
+            await pub.SendNextAsync(element);
+            await sub.ExpectNoMsgAsync(200.Milliseconds());
+
+            // The run stops from the head, as a stop from outside the chain does.
+            await pub.SendErrorAsync(new OutboundStreamStoppedException("stopped by the test"));
+            await sub.ExpectErrorAsync();
+
+            if (systemMessage)
+            {
+                // In the delivery buffer, the run-stop handler sends it again or reports it.
+                state.Buffer.Select(entry => ((SystemMessageEnvelope)entry.Envelope.Message).Message).Should().ContainSingle()
+                    .Which.Should().BeOfType<TestSystemMessage>("a held system message must not be lost unreported");
+            }
+            else
+            {
+                await AwaitConditionAsync(() => !reported.IsEmpty, 3.Seconds(), "the stop reports the held element");
+                reported.Should().ContainSingle().Which.Should().BeSameAs(element);
             }
         }
     }
