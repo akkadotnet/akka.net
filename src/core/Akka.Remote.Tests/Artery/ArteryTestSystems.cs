@@ -59,7 +59,8 @@ namespace Akka.Remote.Tests.Artery
         /// </summary>
         internal static int PortOutsideEphemeralRange()
         {
-            for (var attempt = 1; ; attempt++)
+            SocketException? taken = null;
+            for (var attempt = 0; attempt < 100; attempt++)
             {
                 var port = Random.Shared.Next(20000, 32000);
                 try
@@ -68,11 +69,14 @@ namespace Akka.Remote.Tests.Artery
                     probe.Bind(new IPEndPoint(IPAddress.Loopback, port));
                     return port;
                 }
-                catch (SocketException) when (attempt < 100)
+                catch (SocketException e)
                 {
-                    // Taken; try another.
+                    // The port is taken; try another, and keep the reason for the failure below.
+                    taken = e;
                 }
             }
+
+            throw new InvalidOperationException("No free loopback port was found between 20000 and 32000 in 100 tries.", taken);
         }
 
         /// <summary>An Artery address on which nothing listens; see <see cref="PortOutsideEphemeralRange"/>.</summary>
