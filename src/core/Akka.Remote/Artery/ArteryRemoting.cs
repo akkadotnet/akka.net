@@ -311,9 +311,15 @@ namespace Akka.Remote.Artery
                 options: _arterySocketOptions, halfClose: false, connectionTimeout: AbandonedConnectLimit);
         }
 
-        // The TCP layer's own connect timeout ends a connect that Artery's deadline abandoned (see
-        // ConnectionWithRestart). It must be later than the deadline, which is the one that counts.
-        private TimeSpan AbandonedConnectLimit => TimeSpan.FromTicks(_settings.TcpConnectionTimeout.Ticks * 3);
+        // How long an outbound connect may take (see ConnectionWithRestart). With TLS the connect
+        // completes only after the TLS handshake, which has its own timeout.
+        private TimeSpan ConnectDeadline => _tlsSettings is null
+            ? _settings.TcpConnectionTimeout
+            : _settings.TcpConnectionTimeout + _tlsSettings.HandshakeTimeout;
+
+        // The TCP layer's own connect timeout ends a connect that Artery's deadline abandoned. It must
+        // be later than the deadline, which is the one that counts.
+        private TimeSpan AbandonedConnectLimit => ConnectDeadline + _settings.TcpConnectionTimeout + _settings.TcpConnectionTimeout;
 
         private readonly IImmutableList<Inet.SocketOption> _arterySocketOptions;
         private ArteryTlsSettings? _tlsSettings;
@@ -2529,7 +2535,7 @@ namespace Akka.Remote.Artery
                         () => connectionSwitch.Abort(new IOException("Artery outbound connection aborted by test hook.")));
                 }
 
-                // The connect must complete within connection-timeout, whatever the TCP layer retries.
+                // The connect must complete within its deadline, whatever the TCP layer retries.
                 // A late one fails this attempt the way a refused one does: the switch cancels the
                 // connection's read side, which closes the connection if it is open, and the restart
                 // counts the attempt. It sits on the read side, which carries nothing on an outbound
@@ -2544,7 +2550,7 @@ namespace Akka.Remote.Artery
                     .ToMaterialized(Sink.Ignore<ReadOnlySequence<byte>>(), Keep.Left)
                     .MapMaterializedValue(connected =>
                     {
-                        var timeout = _settings.TcpConnectionTimeout;
+                        var timeout = ConnectDeadline;
                         var timer = System.Scheduler.Advanced.ScheduleOnceCancelable(timeout, () =>
                         {
                             if (attempt.TryExpire())

@@ -223,8 +223,12 @@ SQ = `SendQueue.scala`.
    - a connect that has not completed within `advanced.tcp.connection-timeout` (5 s) fails and
      counts like a refused one, as in Pekko (T, the `connectTimeout` of `outgoingConnection`).
      Artery enforces it over the whole connect, whatever the TCP layer retries; a connect that
-     completes after the deadline is closed and does not count as the run's connection. One
-     attempt therefore costs at most the backoff plus `connection-timeout` on any platform.
+     completes after the deadline is closed and does not count as the run's connection. With TLS
+     the connect completes only after the TLS handshake, so the deadline is `connection-timeout`
+     plus the TLS handshake timeout; Pekko's covers the TCP connect alone. One attempt therefore
+     costs at most the backoff plus that deadline on any platform. A deadline that passes just as
+     the connect completes may let a few frames into the connection before it closes: frames
+     handed to a connection that then failed, as in the list of losses at a stop.
 2. **A stopped run drains (SQ:154-189, H:127-138, SMD:131).** Whatever stops a run (handshake
    timeout, budget used up, quarantine, cluster removal, transport shutdown), the elements it
    holds and its queue end up published as `Dropped` on the event stream, never kept, except
