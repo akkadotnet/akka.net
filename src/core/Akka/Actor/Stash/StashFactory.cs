@@ -42,8 +42,7 @@ namespace Akka.Actor
 
         /// <summary>
         /// Creates a new <see cref="IStash"/> for the given <paramref name="actorType"/>.
-        /// Returns a <see cref="BoundedStashImpl"/> for <see cref="IWithBoundedStash"/>,
-        /// an <see cref="UnboundedStashImpl"/> for <see cref="IWithUnboundedStash"/>,
+        /// Returns an <see cref="UnboundedStashImpl"/> for <see cref="IWithUnboundedStash"/>
         /// or an unrestricted stash for <see cref="IWithUnrestrictedStash"/>.
         /// </summary>
         /// <param name="context">The actor context used to configure the stash and its underlying mailbox.</param>
@@ -54,11 +53,6 @@ namespace Akka.Actor
         /// <returns>A new <see cref="IStash"/> instance appropriate for the actor type.</returns>
         public static IStash CreateStash(this IActorContext context, Type actorType)
         {
-#pragma warning disable CS0618 // Type or member is obsolete
-            if (actorType.Implements<IWithBoundedStash>())
-                return new BoundedStashImpl(context);
-#pragma warning restore CS0618 // Type or member is obsolete
-
             if (actorType.Implements<IWithUnboundedStash>())
                 return new UnboundedStashImpl(context);
 
