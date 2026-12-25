@@ -251,24 +251,22 @@ namespace Akka.Remote.Tests.Artery
             registry.CompleteHandshake(Remote, v);
             registry.CompleteHandshake(Remote, w);
 
-            var run = new OutboundRun(ArteryStreamId.Ordinary, KillSwitches.Shared("newest"), TimeSpan.FromHours(1), TimeSpan.FromHours(1));
+            var run = new OutboundRun(ArteryStreamId.Ordinary, TimeSpan.FromHours(1), TimeSpan.FromHours(1));
             association.SetRun(run);
             run.HandshakeCompleted(w.Uid);
-            var stopped = Source.Maybe<int>().Via(run.KillSwitch.Flow<int>()).RunWith(Sink.Ignore<int>(), ActorMaterializer.Create(Sys));
 
             // What the handshake that installed v does if it resumes only now.
             association.StopMessageRunsNotFor(v.Uid);
 
-            (await AwaitConditionNoThrowAsync(() => stopped.IsCompleted, TimeSpan.FromMilliseconds(300), cancellationToken: cancellation))
+            (await AwaitConditionNoThrowAsync(() => run.StopSignal.IsCompleted, TimeSpan.FromMilliseconds(300), cancellationToken: cancellation))
                 .Should().BeFalse("the run serves the current uid");
 
-            var older = new OutboundRun(ArteryStreamId.Large, KillSwitches.Shared("older"), TimeSpan.FromHours(1), TimeSpan.FromHours(1));
+            var older = new OutboundRun(ArteryStreamId.Large, TimeSpan.FromHours(1), TimeSpan.FromHours(1));
             association.SetRun(older);
             older.HandshakeCompleted(v.Uid);
-            var olderStopped = Source.Maybe<int>().Via(older.KillSwitch.Flow<int>()).RunWith(Sink.Ignore<int>(), ActorMaterializer.Create(Sys));
             association.StopMessageRunsNotFor(v.Uid);
-            await FluentActions.Awaiting(() => olderStopped.WaitAsync(TimeSpan.FromSeconds(3), cancellation))
-                .Should().ThrowAsync<OutboundStreamStoppedException>("a run on a replaced uid stops");
+            (await older.StopSignal.WaitAsync(TimeSpan.FromSeconds(3), cancellation))
+                .Should().BeOfType<OutboundStreamStoppedException>("a run on a replaced uid stops");
         }
 
         [Fact(DisplayName = "A run that stops with everything acknowledged keeps the next sequence number for the same incarnation")]

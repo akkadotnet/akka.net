@@ -9,8 +9,8 @@
 
 using System;
 using System.Threading;
+using System.Threading.Tasks;
 using Akka.Event;
-using Akka.Streams;
 using Akka.Util;
 
 namespace Akka.Remote.Artery
@@ -19,7 +19,7 @@ namespace Akka.Remote.Artery
     /// INTERNAL API.
     ///
     /// One run of an association's outbound stream, from the send that started it to its stop
-    /// (design.md group 9). Holds the switch that stops the run and the budget for retrying its TCP
+    /// (design.md group 9). Holds the stop signal of the run and the budget for retrying its TCP
     /// connection inside the run.
     /// </summary>
     internal sealed class OutboundRun
@@ -36,7 +36,6 @@ namespace Akka.Remote.Artery
         private long _outageStartTicks = MonotonicClock.Elapsed.Ticks;
 
         /// <param name="streamId">The stream this run belongs to.</param>
-        /// <param name="killSwitch">Woven into every part of the run; aborting it stops the run.</param>
         /// <param name="budgetReset">
         /// How long a connection must have been established before its loss starts a fresh budget.
         /// </param>
@@ -45,23 +44,34 @@ namespace Akka.Remote.Artery
         /// normal budget applies, so a system message that never reaches the delivery stage cannot keep
         /// the run retrying for ever (give-up-system-message-after).
         /// </param>
-        public OutboundRun(ArteryStreamId streamId, SharedKillSwitch killSwitch, TimeSpan budgetReset, TimeSpan unlimitedFor)
+        public OutboundRun(ArteryStreamId streamId, TimeSpan budgetReset, TimeSpan unlimitedFor)
         {
             StreamId = streamId;
-            KillSwitch = killSwitch;
             _budgetReset = budgetReset;
             _unlimitedFor = unlimitedFor;
         }
 
         public ArteryStreamId StreamId { get; }
 
-        public SharedKillSwitch KillSwitch { get; }
+        private readonly TaskCompletionSource<Exception?> _stopSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>
+        /// Completes when the run ends: with the reason its parts fail with, or <see langword="null"/>
+        /// when they complete instead. The head of each chain watches it (<see cref="OutboundQueueSource"/>).
+        /// </summary>
+        public Task<Exception?> StopSignal => _stopSignal.Task;
+
+        /// <summary>
+        /// Ends the run at the head of each chain: it fails with <paramref name="reason"/>, or completes
+        /// when that is <see langword="null"/>. The first call decides.
+        /// </summary>
+        public void End(Exception? reason) => _stopSignal.TrySetResult(reason);
 
         /// <summary>Stops the run with <paramref name="reason"/>. Its stop handler drains what it queued and held.</summary>
         public void Stop(Exception reason)
         {
             Volatile.Write(ref _stopping, 1);
-            KillSwitch.Abort(reason);
+            End(reason);
         }
 
         private int _stopping;

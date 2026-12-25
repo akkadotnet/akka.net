@@ -371,12 +371,15 @@ Notes on each:
 5. Pekko swaps in new lazy queues and has producers drain a retired queue (SQ:77-104, 174-189). A
    .NET `Channel` allows a concurrent `TryRead`, so the channel stays and the run's stop handler
    drains it, resets the gate and checks again. No per-send `retired` check is needed.
-6. A run counts as stopped once its handshake stage, its delivery stage (control) and its write
-   side have all stopped. The write side can finish before upstream `postStop` runs
-   (A:1132-1136); draining or starting the next run before then would race the old stages. The
-   run's kill switch sits after the encoder, so it costs once per encoded element (a batch on the
-   ordinary stream), not once per message; stopping it fails what is downstream and cancels every
-   stage upstream, down to the queue reader.
+6. A run counts as stopped once the head of each chain, its handshake stage, its delivery stage
+   (control) and its write side have all stopped. The write side can finish before upstream
+   `postStop` runs (A:1132-1136); draining or starting the next run before then would race the
+   old stages. A stop of the run takes effect at the head of each chain, the stage that reads the
+   queue (`OutboundQueueSource`): it stops reading and fails with the run's reason, so the failure
+   flows down and each stage gets the element in transit to it before the failure. Pekko gets the
+   same with a kill switch at the head (Association.scala:1124, 1209, 1237, 1322); here the head
+   does it itself, so no stage is added to every message. With several lanes the merge tail ends
+   once every lane has ended, so it cannot cancel a lane from below while the stop flows down.
 7. Pekko leaves the work of a stream that failed to start waiting for a later send. Here the
    queue is drained, the gate reset and the queue drained once more.
 8. Pekko quarantines the peer when control fails (A:1470-1480). Here a control run with an
@@ -428,11 +431,17 @@ are not seen, and all of them were lost the same way before this change (`d60937
 - one element the lost connection never took, waiting in the restart stage during backoff (an
   encoded frame, or an encoded batch on the ordinary stream);
 - with `outbound-lanes` above 1, encoded batches buffered in the merge hub (up to 16 per lane);
-- an element the queue reader had just read when the run's kill switch stopped an interpreter
-  that was paused at its event limit.
+- when something inside the chain ends it (a handshake timeout, the restart budget used up, or
+  the transport's kill switch once `flush-wait-on-shutdown` has passed), the stages upstream of
+  that point are cancelled, and an element in transit between two of them is lost: at most one
+  per stage boundary, and only when the interpreter was paused at its event limit. On control
+  such an element can be a system message that has left the queue but not yet reached the
+  delivery buffer.
+A stop of the run from outside the chain (quarantine, close, a new incarnation, control stopping
+the message streams) starts at the head and loses nothing between the queue and the encoder.
 None of these is reachable without changing Akka.Streams' restart stage, merge hub or interpreter.
-A system message among them is still in the delivery buffer, which reports or resends it; an
-ordinary message, a selection or a remote deployment request is lost unreported.
+A system message already in the delivery buffer is reported or resent from there; an ordinary
+message, a selection or a remote deployment request among these is lost unreported.
 
 **Quarantine notices.** A notice dropped with a stopped control stream is not sent again. The
 peer learns of its quarantine the next time it speaks to this system: the inbound quarantine check

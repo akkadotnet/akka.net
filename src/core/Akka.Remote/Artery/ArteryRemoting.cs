@@ -2165,8 +2165,7 @@ namespace Akka.Remote.Artery
                 return;
             }
 
-            var run = new OutboundRun(streamId, KillSwitches.Shared($"artery-outbound-{streamId}-{remoteAddress}"),
-                _settings.OutboundRestartBackoff, _settings.GiveUpSystemMessageAfter);
+            var run = new OutboundRun(streamId, _settings.OutboundRestartBackoff, _settings.GiveUpSystemMessageAfter);
             association.SetRun(run);
 
             // Every stage that reports what it held when it stops, plus the write side of the run.
@@ -2303,7 +2302,11 @@ namespace Akka.Remote.Artery
                 },
                 isTransportTerminating: IsTransportTerminating);
 
-            var source = ChannelSource.FromReader(reader);
+            // The head of the chain is where a stop of the run takes effect: it stops reading and fails
+            // with the run's reason, so the failure flows down and each stage reports what it held.
+            var head = new OutboundQueueSource(reader, run.StopSignal);
+            stopped.Add(head.Stopped);
+            var source = Source.FromGraph(head);
 
             // Test-mode failure injection. On ordinary and large streams it sits before the handshake
             // stage, so the stage's own HandshakeReqs are never dropped (Pekko's placement).
@@ -2365,17 +2368,15 @@ namespace Akka.Remote.Artery
                     streamId == ArteryStreamId.Large ? _settings.MaximumLargeFrameSize : _settings.MaximumFrameSize,
                     encodeBufferPool);
 
-            // The run's kill switch sits after the encoder, so it costs once per encoded element (a batch
-            // of frames on the ordinary stream) rather than once per message. Stopping the run fails
-            // everything downstream and cancels every stage upstream, down to the queue reader; each
-            // stage still reports what it held from PostStop.
-            return source.Via(Flow.FromGraph(encode)).Via(run.KillSwitch.Flow<ReadOnlySequence<byte>>());
+            return source.Via(Flow.FromGraph(encode));
         }
 
         /// <summary>
         /// The ordinary stream at <c>outbound-lanes &gt; 1</c>: one chain per lane, merged into one
-        /// connection, one socket per association (Pekko does the same). The lanes and the merge tail
-        /// share the run's kill switch, so whichever ends first stops the others.
+        /// connection, one socket per association (Pekko does the same). Whichever of the lanes and the
+        /// merge tail ends first ends the run, which stops each lane at its head. The tail ends once
+        /// every lane has: ended sooner, it would cancel the lanes from below while their stop flows
+        /// down from the head.
         /// </summary>
         /// <returns>The write side of the merge tail.</returns>
         private Task RunOrdinaryLanes(
@@ -2385,9 +2386,10 @@ namespace Akka.Remote.Artery
             // Crossing into the connection costs per element, so under load the tail joins the frames
             // already waiting into one element of up to LaneWriteBatchMaxBytes. Bytes still held when
             // the stream stops are already encoded, so they are reported as a count.
+            var tailSwitch = KillSwitches.Shared($"artery-outbound-lanes-{remoteAddress}");
             var (mergeSink, written) = MergeHub.Source<ReadOnlySequence<byte>>()
                 .Via(_killSwitch.Flow<ReadOnlySequence<byte>>())
-                .Via(run.KillSwitch.Flow<ReadOnlySequence<byte>>())
+                .Via(tailSwitch.Flow<ReadOnlySequence<byte>>())
                 .WatchTermination(Keep.Both)
                 .Via(Flow.FromGraph(new LaneWriteBatchStage(LaneWriteBatchMaxBytes,
                     onDropped: bytes => System.EventStream.Publish(new Dropped(
@@ -2400,20 +2402,41 @@ namespace Akka.Remote.Artery
 
             StopRunWhenDone(run, written, "the ordinary lanes' connection");
 
-            for (var lane = 0; lane < association.OutboundLanes; lane++)
+            var lanes = new Task[association.OutboundLanes];
+            try
             {
-                // RecoverWithRetries after WatchTermination: the lane's own task still sees a failure,
-                // while MergeHub sees a plain completion and does not log it (Pekko does the same).
-                var laneWritten = Frames(remoteAddress, association, run, association.LaneReader(lane), _laneEncodeBufferPools![lane], stopped)
-                    .WatchTermination(Keep.Right)
-                    .Via(Flow.Create<ReadOnlySequence<byte>>()
-                        .RecoverWithRetries(_ => Source.Empty<ReadOnlySequence<byte>>(), attempts: -1))
-                    .To(mergeSink)
-                    .Run(_materializer!);
+                for (var lane = 0; lane < association.OutboundLanes; lane++)
+                {
+                    // RecoverWithRetries after WatchTermination: the lane's own task still sees a failure,
+                    // while MergeHub sees a plain completion and does not log it (Pekko does the same).
+                    var laneWritten = Frames(remoteAddress, association, run, association.LaneReader(lane), _laneEncodeBufferPools![lane], stopped)
+                        .WatchTermination(Keep.Right)
+                        .Via(Flow.Create<ReadOnlySequence<byte>>()
+                            .RecoverWithRetries(_ => Source.Empty<ReadOnlySequence<byte>>(), attempts: -1))
+                        .To(mergeSink)
+                        .Run(_materializer!);
 
-                StopRunWhenDone(run, laneWritten, $"ordinary lane {lane}");
-                stopped.Add(laneWritten);
+                    StopRunWhenDone(run, laneWritten, $"ordinary lane {lane}");
+                    stopped.Add(laneWritten);
+                    lanes[lane] = laneWritten;
+                }
             }
+            catch (Exception e)
+            {
+                // The caller stops the run; the lanes that did start stop at their heads.
+                tailSwitch.Abort(e);
+                throw;
+            }
+
+            // A lane ends only when the run does, so the run's reason is set by the time the last one has.
+            Task.WhenAll(lanes).ContinueWith(t =>
+            {
+                run.End(t.IsFaulted ? t.Exception!.GetBaseException() : null);
+                if (run.StopSignal.Result is { } reason)
+                    tailSwitch.Abort(reason);
+                else
+                    tailSwitch.Shutdown();
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
             return written;
         }
@@ -2421,10 +2444,7 @@ namespace Akka.Remote.Artery
         private static void StopRunWhenDone(OutboundRun run, Task part, string name) =>
             part.ContinueWith(t =>
             {
-                if (t.IsFaulted)
-                    run.KillSwitch.Abort(t.Exception!.GetBaseException());
-                else
-                    run.KillSwitch.Shutdown();
+                run.End(t.IsFaulted ? t.Exception!.GetBaseException() : null);
             }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
         /// <summary>

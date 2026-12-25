@@ -28,7 +28,7 @@ namespace Akka.Remote.Artery
     ///
     /// <para>
     /// Every envelope still passes, one at a time, through every stage upstream of this one (the
-    /// kill switch, the test stage and <see cref="OutboundHandshakeStage"/>); this stage never reads
+    /// queue reader, the test stage and <see cref="OutboundHandshakeStage"/>); this stage never reads
     /// the lane channel itself. It sits upstream of the inner connection restart, so envelopes it
     /// holds while a connection is re-established are pushed, in order, once the new connection
     /// pulls. If the stage stops, fails or is cancelled while holding envelopes, PostStop hands them,

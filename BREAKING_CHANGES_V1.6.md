@@ -127,8 +127,9 @@ add `Wire` when the bytes on the wire change.
     messages are at-most-once across a stop, as in Pekko; a lost system message also
     quarantines the peer. In flight at a stop and not reported (as before this change): frames
     already handed to a connection that failed, one element waiting in the connection's restart
-    stage, encoded batches in the lane merge buffer when `outbound-lanes` is above 1, and an
-    element just read when the stream was stopped.
+    stage, encoded batches in the lane merge buffer when `outbound-lanes` is above 1, and, when
+    the stream ends from inside (a handshake timeout or the connection giving up), an element
+    passing between two of its stages.
   - *Restarts.* A peer that restarts at the same address does not receive what was queued for
     its previous incarnation.
   - *Waiting system messages.* System messages (a `Watch`, say) sent to an address that has

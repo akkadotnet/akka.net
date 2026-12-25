@@ -11,7 +11,6 @@ using System;
 using Akka.Actor;
 using Akka.Dispatch.SysMsg;
 using Akka.Remote.Artery;
-using Akka.Streams;
 using FluentAssertions;
 using Xunit;
 
@@ -29,7 +28,7 @@ namespace Akka.Remote.Tests.Artery
         private static Address NewRemote() => new("akka", "remote-sys", "remote-host", 2552);
 
         private static OutboundRun NewRun(ArteryStreamId streamId, TimeSpan? budgetReset = null, TimeSpan? unlimitedFor = null) =>
-            new(streamId, KillSwitches.Shared($"test-{streamId}"), budgetReset ?? TimeSpan.FromHours(1), unlimitedFor ?? TimeSpan.FromHours(1));
+            new(streamId, budgetReset ?? TimeSpan.FromHours(1), unlimitedFor ?? TimeSpan.FromHours(1));
 
         private static readonly Exception Reason = new OutboundStreamStoppedException("test");
 
