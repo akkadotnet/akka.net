@@ -8,6 +8,7 @@
 using System;
 using System.Threading.Tasks;
 using Akka.Actor;
+using Akka.Cluster.TestKit;
 using Akka.TestKit;
 using FluentAssertions;
 using FluentAssertions.Extensions;

@@ -1225,8 +1225,6 @@ namespace Akka.Actor
         void Become(Akka.Actor.UntypedReceive receive);
         void BecomeStacked(Akka.Actor.UntypedReceive receive);
     }
-    [System.Obsolete("Use `IWithStash` with a configured BoundedDeque-based mailbox instead.")]
-    public interface IWithBoundedStash : Akka.Actor.IActorStash, Akka.Actor.IWithUnrestrictedStash, Akka.Dispatch.IRequiresMessageQueue<Akka.Dispatch.IBoundedDequeBasedMessageQueueSemantics> { }
     public interface IWithStash : Akka.Actor.IActorStash, Akka.Actor.IWithUnrestrictedStash, Akka.Dispatch.IRequiresMessageQueue<Akka.Dispatch.IDequeBasedMessageQueueSemantics> { }
     public interface IWithTimers
     {
@@ -2068,10 +2066,6 @@ namespace Akka.Actor.Internal
         public override bool TryGetExtension(System.Type extensionType, out object extension) { }
         public override bool TryGetExtension<T>(out T extension)
             where T :  class, Akka.Actor.IExtension { }
-    }
-    public class BoundedStashImpl : Akka.Actor.Internal.AbstractStash
-    {
-        public BoundedStashImpl(Akka.Actor.IActorContext context) { }
     }
     public class ChildNameReserved : Akka.Actor.Internal.IChildStats
     {
