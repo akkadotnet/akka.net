@@ -9,9 +9,12 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Configuration;
+using Akka.Event;
 using Akka.Remote.Artery;
 using Akka.TestKit;
 using Akka.TestKit.Extensions;
@@ -75,9 +78,18 @@ namespace Akka.Remote.Tests.Artery
             Large
         }
 
+        // Several of each, so the queue holds some behind the one a stage holds.
+        private const int PendingCount = 3;
+
+        // A close stops the runs at once. Without it the stream that holds the pending messages would
+        // end on its own only after handshake-timeout (no uid known) or the restart budget with its
+        // backoff (uid known), both longer.
+        private static readonly TimeSpan CloseStopsWithin = 500.Milliseconds();
+
         /// <summary>
         /// Every case. A system that never completed a handshake with this one cannot send it a shutdown
         /// notice, and quarantine acts only on the uid of a completed handshake, so those rows are left out.
+        /// So are the rows with no handshake and nothing pending: no stream ever starts in them.
         /// </summary>
         public static IEnumerable<object[]> Cases()
         {
@@ -86,6 +98,8 @@ namespace Akka.Remote.Tests.Artery
             foreach (var pending in Enum.GetValues<Pending>())
             {
                 if (handshake == Handshake.Never && departure is Departure.ShutdownNotice or Departure.Quarantine)
+                    continue;
+                if (handshake == Handshake.Never && pending == Pending.Nothing)
                     continue;
 
                 yield return new object[] { handshake, departure, pending };
@@ -151,20 +165,29 @@ namespace Akka.Remote.Tests.Artery
                 await AwaitAssertAsync(() => AssertNoStream(association), QuietWithin, cancellationToken: cancellation);
 
             var watcher = CreateTestProbe(survivor);
+            var dropped = CreateTestProbe(survivor);
+            survivor.EventStream.Subscribe(dropped.Ref, typeof(Dropped));
             var target = RARP.For(survivor).Provider.ResolveActorRef($"{gone}/user/target");
+            var sent = new List<string>();
+            if (pending is Pending.Ordinary or Pending.Selection or Pending.Large)
+            {
+                for (var i = 0; i < PendingCount; i++)
+                    sent.Add($"pending-{pending}-{i}".ToLowerInvariant());
+            }
             switch (pending)
             {
                 case Pending.Ordinary:
-                    target.Tell("pending-ordinary");
+                    sent.ForEach(m => target.Tell(m));
                     break;
                 case Pending.Selection:
-                    survivor.ActorSelection($"{gone}/user/target").Tell("pending-selection");
+                    sent.ForEach(m => survivor.ActorSelection($"{gone}/user/target").Tell(m));
                     break;
                 case Pending.Watch:
                     await watcher.WatchAsync(target);
                     break;
                 case Pending.Large:
-                    RARP.For(survivor).Provider.ResolveActorRef($"{gone}/user/large").Tell("pending-large");
+                    var large = RARP.For(survivor).Provider.ResolveActorRef($"{gone}/user/large");
+                    sent.ForEach(m => large.Tell(m));
                     break;
             }
 
@@ -172,6 +195,8 @@ namespace Akka.Remote.Tests.Artery
             {
                 case Departure.Close:
                     TransportOf(survivor).CloseAssociation(gone, uid, "the cluster member was removed");
+                    await AwaitAssertAsync(() => AssertPendingStreamStopped(association, pending), CloseStopsWithin,
+                        cancellationToken: cancellation);
                     break;
                 case Departure.Quarantine:
                     TransportOf(survivor).Quarantine(gone, uid);
@@ -183,6 +208,7 @@ namespace Akka.Remote.Tests.Artery
 
             await AwaitAssertAsync(() => AssertNothingPending(association), QuietWithin, cancellationToken: cancellation);
             await AssertStaysQuietAsync(this, association, QuietWindow);
+            await AssertDroppedAsync(dropped, sent, exactlyOnce: handshake == Handshake.Never, cancellation);
 
             // Alternate who speaks first across the table, so both orders are covered.
             var survivorSendsFirst = ((int)handshake + (int)departure + (int)pending) % 2 == 0;
@@ -216,6 +242,50 @@ namespace Akka.Remote.Tests.Artery
             finally
             {
                 await newcomer.Terminate().AwaitWithTimeout(10.Seconds());
+            }
+        }
+
+        /// <summary>
+        /// Each of <paramref name="sent"/> is published as <see cref="Dropped"/> at most once, and exactly
+        /// once when <paramref name="exactlyOnce"/>. Without a handshake the stop sees every one of them:
+        /// the handshake stage holds the first and the queue the rest. Once the uid is known, a frame can
+        /// wait in the restart stage for a connection that never comes, and that one is lost unreported
+        /// (design.md, "In flight at a stop").
+        /// </summary>
+        private static async Task AssertDroppedAsync(TestProbe dropped, List<string> sent, bool exactlyOnce,
+            CancellationToken cancellation)
+        {
+            var seen = new Dictionary<string, int>();
+            while (await dropped.ReceiveOneAsync(200.Milliseconds(), cancellation) is Dropped d)
+            {
+                var message = d.Message is ActorSelectionMessage selection ? selection.Message : d.Message;
+                if (message is string text && sent.Contains(text))
+                    seen[text] = seen.TryGetValue(text, out var count) ? count + 1 : 1;
+            }
+
+            seen.Where(entry => entry.Value != 1).Should().BeEmpty("a message is dropped at most once");
+            if (exactlyOnce)
+                seen.Keys.Should().BeEquivalentTo(sent, "every message the stop can see is published as Dropped");
+        }
+
+        /// <summary>The stream that held the pending messages has stopped and its queue is empty.</summary>
+        private static void AssertPendingStreamStopped(Association association, Pending pending)
+        {
+            switch (pending)
+            {
+                case Pending.Ordinary or Pending.Selection:
+                    association.IsOutboundMaterialized.Should().BeFalse("the close stops the ordinary stream");
+                    for (var lane = 0; lane < association.OutboundLanes; lane++)
+                        association.LaneQueueCount(lane).Should().Be(0, "the close drops the ordinary queue");
+                    break;
+                case Pending.Large:
+                    association.IsLargeOutboundMaterialized.Should().BeFalse("the close stops the large-message stream");
+                    association.LargeQueueCount.Should().Be(0, "the close drops the large-message queue");
+                    break;
+                case Pending.Watch:
+                    // The remote watcher's heartbeats may start control again at once, so only the Watch counts.
+                    association.SystemMessageDeliveryState.Buffer.Count.Should().Be(0, "the close drops the Watch");
+                    break;
             }
         }
     }

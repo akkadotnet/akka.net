@@ -78,17 +78,21 @@ namespace Akka.Remote.Tests.Artery
             var registry = new AssociationRegistry();
             var remote = NewRemote();
             var association = registry.AssociationFor(remote);
-            association.SetRun(NewRun(ArteryStreamId.Ordinary));
+            var beforeHandshake = NewRun(ArteryStreamId.Ordinary);
+            association.SetRun(beforeHandshake);
 
             association.Close(42L, Reason).Should().BeTrue("no handshake has said whom the queued work is for");
+            beforeHandshake.IsStopping.Should().BeTrue("the close stops the run, not only reports it");
             association.IsClosed(42L).Should().BeTrue();
             association.Close(42L, Reason).Should().BeNull("a repeated close changes nothing");
             registry.CompleteHandshake(remote, new UniqueAddress(remote, 42L)).UniqueRemoteAddress.Should().BeNull(
                 "a closed uid may not come back");
 
             registry.CompleteHandshake(remote, new UniqueAddress(remote, 43L));
-            association.SetRun(NewRun(ArteryStreamId.Control));
+            var control = NewRun(ArteryStreamId.Control);
+            association.SetRun(control);
             association.Close(43L, Reason).Should().BeTrue();
+            control.IsStopping.Should().BeTrue("closing the current uid stops its streams");
             association.CurrentState.OutboundHandshakeCompleted.Should().BeFalse();
         }
 
@@ -99,9 +103,11 @@ namespace Akka.Remote.Tests.Artery
             var remote = NewRemote();
             var association = registry.AssociationFor(remote);
             registry.CompleteHandshake(remote, new UniqueAddress(remote, 43L));
-            association.SetRun(NewRun(ArteryStreamId.Ordinary));
+            var newer = NewRun(ArteryStreamId.Ordinary);
+            association.SetRun(newer);
 
             association.Close(42L, Reason).Should().BeFalse();
+            newer.IsStopping.Should().BeFalse("the run serves uid 43");
             association.IsClosed(42L).Should().BeTrue();
             association.CurrentState.UniqueRemoteAddress!.Value.Uid.Should().Be(43L);
         }

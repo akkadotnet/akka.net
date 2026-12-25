@@ -14,6 +14,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Configuration;
+using Akka.Dispatch.SysMsg;
 using Akka.Event;
 using Akka.Remote.Artery;
 using Akka.TestKit;
@@ -90,6 +91,64 @@ namespace Akka.Remote.Tests.Artery
                     missing.Remove((await dropped.ExpectMsgAsync<Dropped>(cancellationToken: cancellation)).Message);
                 missing.Should().BeEmpty("every message to an address that never answers must be published as Dropped");
             }, QuietWithin, cancellationToken: cancellation);
+        }
+
+        [Fact(DisplayName = "A send made while a stopped run drains, into a lane it has already drained, starts the next run and is dropped")]
+        public async Task Should_Start_The_Next_Run_For_A_Send_That_Lands_In_A_Drained_Lane()
+        {
+            var cancellation = TestContext.Current.CancellationToken;
+            var a = Node.Create(this, "OutboundLifecycleA", extra: "akka.remote.artery.advanced.outbound-lanes = 2");
+            try
+            {
+                var silent = SilentAddress(PeerSystemName);
+                var association = TransportOf(a.System).Registry.AssociationFor(silent);
+
+                // A message without a sender takes its recipient's lane, which the recipient's uid decides.
+                long UidOnLane(int lane) => Enumerable.Range(1, 1000).First(uid => Association.SelectLane(uid, 2) == lane);
+                IActorRef On(int lane) => RARP.For(a.System).Provider.ResolveActorRef($"{silent}/user/target#{UidOnLane(lane)}");
+                var laneZero = On(0);
+                var laneOne = On(1);
+
+                // Lane 1's handshake stage holds its first message; the second waits in lane 1's queue.
+                // The stop drains lane 0, then lane 1. When it reports that second message, a send lands
+                // in lane 0 while the run's gate is still closed: only the check after the gate opens
+                // can start a run for it.
+                var dropped = SubscribeDropped(a.System);
+                var sentLate = 0;
+                a.System.EventStream.Subscribe(new SynchronousSubscriber(a.System, message =>
+                {
+                    if (message is Dropped { Message: "queued-on-lane-one" } && Interlocked.Exchange(ref sentLate, 1) == 0)
+                        laneZero.Tell("on-lane-zero");
+                }), typeof(Dropped));
+
+                laneOne.Tell("held-on-lane-one");
+                laneOne.Tell("queued-on-lane-one");
+                await ExpectDroppedAsync(dropped, new object[] { "held-on-lane-one", "queued-on-lane-one", "on-lane-zero" });
+                await AwaitAssertAsync(() => AssertNothingPending(association), QuietWithin, cancellationToken: cancellation);
+            }
+            finally
+            {
+                await a.System.Terminate().AwaitWithTimeout(10.Seconds());
+            }
+        }
+
+        /// <summary>Handles each event on the publishing thread, inside the publisher's own call.</summary>
+        private sealed class SynchronousSubscriber : MinimalActorRef
+        {
+            private readonly Action<object> _onEvent;
+
+            public SynchronousSubscriber(ActorSystem system, Action<object> onEvent)
+            {
+                Provider = RARP.For(system).Provider;
+                Path = new RootActorPath(Provider.DefaultAddress) / "temp" / $"synchronous-{Guid.NewGuid():N}";
+                _onEvent = onEvent;
+            }
+
+            public override ActorPath Path { get; }
+
+            public override IActorRefProvider Provider { get; }
+
+            protected override void TellInternal(object message, IActorRef sender) => _onEvent(message);
         }
 
         [Fact(DisplayName = "A send to an address that never answers is dropped after handshake-timeout, and nothing reconnects")]
@@ -211,6 +270,13 @@ namespace Akka.Remote.Tests.Artery
                 }
 
                 await all;
+
+                // A send that raced the round's last stop must have been drained by it or have started
+                // a run. One more stop, with no send racing it, then nothing may be left: a message
+                // stranded in the queue with no run would stay there.
+                association.StopRun(ArteryStreamId.Ordinary, reason);
+                await AwaitAssertAsync(() => AssertNothingPending(association, streamsMayRun: true), QuietWindow,
+                    cancellationToken: cancellation);
             }
 
             stops.Should().BeGreaterThan(rounds, "the test must stop runs while senders write");
@@ -618,6 +684,156 @@ namespace Akka.Remote.Tests.Artery
             }
         }
 
+        [Fact(DisplayName = "A Watch still in the control queue when control to a dead peer stops is dropped, and the peer is quarantined")]
+        public async Task Should_Quarantine_When_Control_Stops_With_A_Watch_The_Delivery_Stage_Never_Took()
+        {
+            var cancellation = TestContext.Current.CancellationToken;
+            // No remote-watch heartbeats: the remote watcher must not quarantine the dead peer itself.
+            var a = Node.Create(this, "OutboundLifecycleA", extra: """
+                akka.remote.artery.advanced.give-up-system-message-after = 2s
+                akka.remote.watch-failure-detector.heartbeat-interval = 1h
+                """);
+            var b = Node.Create(this, "OutboundLifecycleB");
+            try
+            {
+                a.System.ActorOf(Props.Create(() => new Echo()), "echo");
+                b.System.ActorOf(Props.Create(() => new Echo()), "echo");
+                b.System.ActorOf(Props.Create(() => new Echo()), "target");
+                await ExchangeAsync(this, a.System, b.Address);
+                await ExchangeAsync(this, b.System, a.Address);
+                var remoteTarget = await a.System.ActorSelection($"{b.Address}/user/target").ResolveOne(5.Seconds(), cancellation);
+                var association = a.AssociationTo(b);
+                var uid = association.CurrentState.UniqueRemoteAddress!.Value.Uid;
+
+                await b.System.Terminate().AwaitWithTimeout(10.Seconds());
+                await AwaitAssertAsync(() => AssertNoStream(association), QuietWithin, cancellationToken: cancellation);
+
+                var quarantined = CreateTestProbe(a.System);
+                a.System.EventStream.Subscribe(quarantined.Ref, typeof(QuarantinedEvent));
+                var dropped = SubscribeDropped(a.System);
+
+                // Housekeeping ahead of the Watch fills what the stages after the delivery stage hold
+                // while no connection takes anything, so the delivery stage never takes the Watch and
+                // never gives up on it. Only the stop can see it is lost.
+                for (var i = 0; i < 64; i++)
+                    SendControlHeartbeat(a.System, b.Address);
+                var watcher = CreateTestProbe(a.System);
+                await watcher.WatchAsync(remoteTarget);
+
+                var notice = await quarantined.ExpectMsgAsync<QuarantinedEvent>(QuietWithin, cancellationToken: cancellation);
+                notice.Uid.Should().Be(uid);
+                await dropped.FishForMessageAsync<Dropped>(d => d.Message is Watch, QuietWithin, cancellationToken: cancellation);
+                await AwaitAssertAsync(() => AssertNothingPending(association), QuietWithin, cancellationToken: cancellation);
+            }
+            finally
+            {
+                await a.System.Terminate().AwaitWithTimeout(10.Seconds());
+                await b.System.Terminate().AwaitWithTimeout(10.Seconds());
+            }
+        }
+
+        [Fact(DisplayName = "A send whose handshake answer comes too late is dropped; once answers flow again the next send is delivered and nothing loops")]
+        public async Task Should_Deliver_The_Next_Send_After_A_Handshake_Answer_Came_Too_Late()
+        {
+            var cancellation = TestContext.Current.CancellationToken;
+            var a = Node.Create(this, "OutboundLifecycleA");
+            var b = Node.Create(this, "OutboundLifecycleB");
+            try
+            {
+                var received = CreateTestProbe(b.System);
+                b.System.ActorOf(Props.Create(() => new Forward(received.Ref)), "sink");
+                var sink = RARP.For(a.System).Provider.ResolveActorRef($"{b.Address}/user/sink");
+                var association = a.AssociationTo(b);
+                var dropped = SubscribeDropped(a.System);
+
+                // B answers no handshake request for longer than handshake-timeout.
+                b.DropHandshakeReplies = true;
+                sink.Tell("before-the-answer");
+                await ExpectDroppedAsync(dropped, new object[] { "before-the-answer" });
+                await AwaitAssertAsync(() => AssertNothingPending(association), QuietWithin, cancellationToken: cancellation);
+                await AssertStaysQuietAsync(this, association, QuietWindow);
+
+                b.DropHandshakeReplies = false;
+                sink.Tell("after-the-answer");
+                await received.ExpectMsgAsync("after-the-answer", QuietWithin, cancellationToken: cancellation);
+
+                // The healed association is stable: no connection is lost and opened again.
+                var faults = TotalFaults(association);
+                (await AwaitConditionNoThrowAsync(() => TotalFaults(association) != faults, QuietWindow,
+                        cancellationToken: cancellation))
+                    .Should().BeFalse("nothing reconnects once the peer answers");
+                received.HasMessages.Should().BeFalse("the dropped send must not arrive after all");
+            }
+            finally
+            {
+                await a.System.Terminate().AwaitWithTimeout(10.Seconds());
+                await b.System.Terminate().AwaitWithTimeout(10.Seconds());
+            }
+        }
+
+        [Fact(DisplayName = "A stream that fails to start drops what was queued, and a later send is handled the same way, not left in the queue")]
+        public async Task Should_Drop_Queued_Messages_When_A_Stream_Fails_To_Start()
+        {
+            var cancellation = TestContext.Current.CancellationToken;
+            // No port: the stream cannot open a connection, so it fails to start. The provider resolves
+            // such a path locally, so the test builds the remote reference itself.
+            var address = new Address("akka", PeerSystemName, "127.0.0.1");
+            var dropped = SubscribeDropped();
+            var association = Transport.Registry.AssociationFor(address);
+            var target = new RemoteActorRef(Transport, AddressOf(Sys), new RootActorPath(address) / "user" / "target",
+                ActorRefs.Nobody, null, null);
+
+            target.Tell("first");
+            await ExpectDroppedAsync(dropped, new object[] { "first" });
+            await AwaitAssertAsync(() => AssertNothingPending(association), QuietWithin, cancellationToken: cancellation);
+
+            target.Tell("second");
+            await ExpectDroppedAsync(dropped, new object[] { "second" });
+            await AwaitAssertAsync(() => AssertNothingPending(association), QuietWithin, cancellationToken: cancellation);
+            await AssertStaysQuietAsync(this, association, QuietWindow);
+        }
+
+        [Fact(DisplayName = "After a quarantine, a large message reaches the new system at the same address")]
+        public async Task Should_Deliver_A_Large_Message_To_A_New_Incarnation_After_A_Quarantine()
+        {
+            var cancellation = TestContext.Current.CancellationToken;
+            const string large = """akka.remote.artery.large-message-destinations = ["/user/large"]""";
+            var a = Node.Create(this, "OutboundLifecycleA", extra: large);
+            var old = await Node.CreateOnFreePortAsync(this, PeerSystemName, large);
+            var address = old.Address;
+            ActorSystem? replacement = null;
+            try
+            {
+                a.System.ActorOf(Props.Create(() => new Echo()), "echo");
+                var oldReceived = CreateTestProbe(old.System);
+                old.System.ActorOf(Props.Create(() => new Forward(oldReceived.Ref)), "large");
+                old.System.ActorOf(Props.Create(() => new Echo()), "echo");
+                var toLarge = RARP.For(a.System).Provider.ResolveActorRef($"{address}/user/large");
+                toLarge.Tell("to-the-old-system");
+                await oldReceived.ExpectMsgAsync("to-the-old-system", QuietWithin, cancellationToken: cancellation);
+
+                var association = a.AssociationTo(old);
+                TransportOf(a.System).Quarantine(address, association.CurrentState.UniqueRemoteAddress!.Value.Uid);
+                await old.System.Terminate().AwaitWithTimeout(10.Seconds());
+
+                replacement = await CreateOnPortAsync(this, PeerSystemName, NodeConfig(address.Port!.Value, large));
+                var newReceived = CreateTestProbe(replacement);
+                replacement.ActorOf(Props.Create(() => new Forward(newReceived.Ref)), "large");
+                // The new system speaks first, so this side learns its uid.
+                await ExchangeAsync(this, replacement, a.Address);
+
+                toLarge.Tell("to-the-new-system");
+                await newReceived.ExpectMsgAsync("to-the-new-system", QuietWithin, cancellationToken: cancellation);
+            }
+            finally
+            {
+                await a.System.Terminate().AwaitWithTimeout(10.Seconds());
+                await old.System.Terminate().AwaitWithTimeout(10.Seconds());
+                if (replacement is not null)
+                    await replacement.Terminate().AwaitWithTimeout(10.Seconds());
+            }
+        }
+
         [Fact(DisplayName = "A quarantined peer that sends one heartbeat after the streams to it stopped is told it is quarantined, and the streams stop again")]
         public async Task Should_Tell_A_Quarantined_Peer_That_Only_Heartbeats_After_The_Streams_Stopped()
         {
@@ -831,6 +1047,9 @@ namespace Akka.Remote.Tests.Artery
             public volatile bool DropAcks;
             public volatile bool Blip;
 
+            /// <summary>While set, this system answers no handshake request.</summary>
+            public volatile bool DropHandshakeReplies;
+
             /// <summary>While set and not signalled, a new ordinary connection waits for it before it opens.</summary>
             public volatile ManualResetEventSlim? HoldOrdinary;
 
@@ -850,15 +1069,15 @@ namespace Akka.Remote.Tests.Artery
                 return node;
             }
 
-            public static async Task<Node> CreateOnFreePortAsync(TestKitBase kit, string name)
+            public static async Task<Node> CreateOnFreePortAsync(TestKitBase kit, string name, string extra = "")
             {
                 var node = new Node();
-                node.System = await ArteryTestSystems.CreateOnFreePortAsync(kit, name, port => NodeConfig(port), node.Setup());
+                node.System = await ArteryTestSystems.CreateOnFreePortAsync(kit, name, port => NodeConfig(port, extra), node.Setup());
                 return node;
             }
 
             private ArteryTransportSetup Setup() => new(
-                dropOutboundControlMessage: message => message is SysAck && DropAcks,
+                dropOutboundControlMessage: message => message is SysAck && DropAcks || message is HandshakeRsp && DropHandshakeReplies,
                 onOutboundConnectionStarted: (_, streamId, abort) =>
                 {
                     if (streamId == ArteryStreamId.Ordinary)

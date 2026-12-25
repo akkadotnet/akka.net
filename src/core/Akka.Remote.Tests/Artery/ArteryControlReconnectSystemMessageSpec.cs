@@ -68,10 +68,12 @@ namespace Akka.Remote.Tests.Artery
             public Address Address => RARP.For(System).Provider.DefaultAddress;
             public Association AssociationTo(Node other) => ((ArteryRemoting)RARP.For(System).Provider.Transport).Registry.AssociationFor(other.Address);
 
-            public static Node Create(string name, int port = 0, bool flushOnShutdown = true)
+            public static Node Create(string name, int port = 0, bool flushOnShutdown = true, bool debugLog = false)
             {
                 var node = new Node();
                 var config = ArteryConfig(port);
+                if (debugLog)
+                    config = ConfigurationFactory.ParseString("akka.loglevel = DEBUG").WithFallback(config);
                 if (!flushOnShutdown)
                     config = ConfigurationFactory.ParseString("akka.remote.artery.advanced.flush-wait-on-shutdown = 0s").WithFallback(config);
                 var setup = ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(config))
@@ -275,8 +277,11 @@ namespace Akka.Remote.Tests.Artery
         [InlineData(false)]
         public async Task Should_StopRemoteActor_When_PeerRestartedAndFirstSystemMessageToNewIncarnationIsSent(bool leaveUnacked)
         {
-            var a = Node.Create("RestartUnackedA");
-            var b1 = Node.Create("RestartUnackedB");
+            // All three systems log to the test output, so a failure shows what each side saw.
+            var a = Node.Create("RestartUnackedA", debugLog: true);
+            var b1 = Node.Create("RestartUnackedB", debugLog: true);
+            InitializeLogger(a.System, "A: ");
+            InitializeLogger(b1.System, "B1: ");
             Node? b2 = null;
             try
             {
@@ -297,7 +302,8 @@ namespace Akka.Remote.Tests.Artery
                 await b1.System.Terminate().AwaitWithTimeout(10.Seconds());
 
                 // Same address, new uid.
-                b2 = Node.Create("RestartUnackedB", port);
+                b2 = Node.Create("RestartUnackedB", port, debugLog: true);
+                InitializeLogger(b2.System, "B2: ");
                 var target = b2.System.ActorOf(Props.Create(() => new Echo()), "new");
                 var targetProbe = CreateTestProbe(b2.System);
                 await targetProbe.WatchAsync(target);
