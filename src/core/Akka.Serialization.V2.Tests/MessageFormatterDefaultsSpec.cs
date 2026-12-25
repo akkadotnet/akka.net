@@ -16,8 +16,8 @@ using Akka.Serialization.V2.Tests.Harness;
 using Akka.Util;
 using FluentAssertions;
 using MessagePack;
-using SerializerFoundation;
 using Microsoft.CodeAnalysis;
+using SerializerFoundation;
 using Xunit;
 
 namespace Akka.Serialization.V2.Tests;
