@@ -687,7 +687,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                 {
                     using var cts = new CancellationTokenSource(Settings.StorageTimeout);
                     var reminder = CreateScheduledReminder(scheduleSingle);
-                    if (!Enum.IsDefined(typeof(ReminderRetryPolicy), reminder.RetryPolicy)
+                    if (!Enum.IsDefined(reminder.RetryPolicy)
                         || (reminder.RetryPolicy == ReminderRetryPolicy.UntilAcknowledged && reminder.RepeatInterval.HasValue))
                     {
                         replyTo.Tell(new ReminderProtocol.ReminderScheduled(scheduleSingle,
