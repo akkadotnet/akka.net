@@ -67,6 +67,14 @@ public sealed class FSharpBridgeSpec : AkkaSpec
         { "C# nullable tuple", new CSharpTuple(null) },
     };
 
+    [Fact(DisplayName = "Should_ThrowSerializationException_When_AnFSharpUnionNestsTooDeeply")]
+    public void Should_ThrowSerializationException_When_AnFSharpUnionNestsTooDeeply()
+    {
+        var tooDeep = new Nested(Created, Token.NewToken(new TokenValue("abc")),
+            Enumerable.Range(1, 100).Aggregate(Chain.End, (tail, head) => Chain.NewLink(head, tail)), Position.Unknown, Array.Empty<ProtocolEvent>());
+        Assert.Throws<SerializationException>(() => Sys.Serialization.FindSerializerFor(tooDeep).ToBinary(tooDeep));
+    }
+
     [Theory(DisplayName = "Should_RoundTrip_When_ProtocolIsDeclaredInFSharp")]
     [MemberData(nameof(Values))]
     public void Should_RoundTrip_When_ProtocolIsDeclaredInFSharp(string shape, object value)

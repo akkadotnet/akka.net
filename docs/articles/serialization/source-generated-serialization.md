@@ -1312,6 +1312,8 @@ public sealed record Comment(
     [property: AkkaField(2)] Comment? ReplyTo);
 ```
 
+Every message on the way back to the same type counts as a level, and so do an F# `voption` and `Result`.
+
 Past the limit, writing, sizing, and reading all throw a `SerializationException`. Without the limit, deep
 nesting would overflow the stack and kill the process. The limit is on depth, not size: a `List<Comment>`
 with 10,000 separate comments is fine. Send deeper data as a flat collection.
