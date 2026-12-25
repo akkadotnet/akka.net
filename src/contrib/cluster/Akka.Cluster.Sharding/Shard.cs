@@ -2118,7 +2118,7 @@ namespace Akka.Cluster.Sharding
                 _typeName, _shardId, messageCount, entityIds.Count);
 
             foreach (var entityId in entityIds)
-                DropBufferFor(entityId, "the shard stopped or restarted before the entity was started");
+                DropBufferFor(entityId, "the shard stopped or restarted before the buffered messages could be delivered");
         }
     }
 }

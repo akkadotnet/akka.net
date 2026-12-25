@@ -6,11 +6,13 @@
 //-----------------------------------------------------------------------
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Cluster.Tools.Singleton;
 using Akka.Configuration;
+using Akka.Event;
 using Akka.TestKit;
 using Akka.Util;
 using FluentAssertions;
@@ -36,6 +38,20 @@ namespace Akka.Cluster.Sharding.Tests
             public object Msg { get; }
         }
 
+        /// <summary>
+        /// A stop message that <see cref="StoppingActor"/> acknowledges without stopping, so the entity stays
+        /// in passivation until something else stops it.
+        /// </summary>
+        private sealed class AckWithoutStopping
+        {
+            public AckWithoutStopping(IActorRef replyTo)
+            {
+                ReplyTo = replyTo;
+            }
+
+            public IActorRef ReplyTo { get; }
+        }
+
         private class StoppingActor : ActorBase
         {
             public static Props Props() => Actor.Props.Create(() => new StoppingActor());
@@ -55,6 +71,12 @@ namespace Akka.Cluster.Sharding.Tests
                         return true;
                     case "passivate":
                         Context.Parent.Tell(new Passivate("stop"));
+                        return true;
+                    case "passivate-without-stopping":
+                        Context.Parent.Tell(new Passivate(new AckWithoutStopping(Sender)));
+                        return true;
+                    case AckWithoutStopping ack:
+                        ack.ReplyTo.Tell("passivating");
                         return true;
                 }
                 return false;
@@ -258,6 +280,56 @@ namespace Akka.Cluster.Sharding.Tests
             // and stop proving that nothing restarted in the meantime.
             var regionState = await QueryRegionStateAsync(sharding, TimeSpan.FromSeconds(5));
             regionState.Shards.First().EntityIds.Should().BeEmpty();
+        }
+
+        [Fact]
+        public async Task Sharding_when_an_entity_is_passivating_must_send_buffered_messages_to_dead_letters_if_the_shard_stops()
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            await JoinSelfAsync();
+            var droppedProbe = CreateTestProbe();
+            Sys.EventStream.Subscribe(droppedProbe.Ref, typeof(DeadLetter));
+
+            var sharding = await ClusterSharding.Get(Sys).StartAsync(
+                "passivating",
+                StoppingActor.Props(),
+                ClusterShardingSettings.Create(Sys).WithRememberEntities(false),
+                new MessageExtractor());
+
+            var probe = CreateTestProbe();
+            sharding.Tell(new EntityEnvelope("1", "ping"), probe.Ref);
+            await probe.ExpectMsgAsync("pong-1", TimeSpan.FromSeconds(10), cancellationToken: cancellationToken);
+
+            // The shard marks the entity as passivating before it sends the stop message, so from this reply on
+            // every message for the entity is buffered.
+            sharding.Tell(new EntityEnvelope("1", "passivate-without-stopping"), probe.Ref);
+            await probe.ExpectMsgAsync("passivating", TimeSpan.FromSeconds(3), cancellationToken: cancellationToken);
+
+            var buffered = new[] { new EntityEnvelope("1", "late-a"), new EntityEnvelope("1", "late-b") };
+            foreach (var message in buffered)
+                sharding.Tell(message, probe.Ref);
+
+            // The query follows the messages through the region and the shard, so its reply means that both are
+            // buffered. Without it, stopping the region could overtake them.
+            await QueryRegionStateAsync(sharding, TimeSpan.FromSeconds(5));
+
+            Sys.Stop(sharding);
+
+            var dropped = new List<Dropped>();
+            while (dropped.Count < buffered.Length)
+            {
+                var deadLetter = (DeadLetter)await droppedProbe.FishForMessageAsync(
+                    m => m is DeadLetter { Message: Dropped { Message: EntityEnvelope } },
+                    TimeSpan.FromSeconds(5),
+                    cancellationToken: cancellationToken);
+                dropped.Add((Dropped)deadLetter.Message);
+            }
+
+            dropped.Select(d => d.Message).Should().Equal(buffered);
+            dropped.Should().OnlyContain(d => d.Sender.Equals(probe.Ref));
+            // the entity was running, so the reason must not claim that it had not started yet
+            dropped.Should().OnlyContain(
+                d => d.Reason == "the shard stopped or restarted before the buffered messages could be delivered");
         }
     }
 }
