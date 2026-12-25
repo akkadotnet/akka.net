@@ -1606,7 +1606,7 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG008 | Error | Formatter type must not be abstract | A registered `TFormatter` is abstract and can't be instantiated. |
 | AKKASG009 | Error | Duplicate formatter registration | A serializer or message declares more than one formatter for the same target type in its own scope. |
 | AKKASG010 | Error | Formatter constructor not usable | A formatter has neither a public parameterless constructor nor one taking `ExtendedActorSystem`. |
-| AKKASG011 | Error | Formatter target type is not supported | Use a closed named type. For `Nullable<T>` fields, register a formatter for the underlying `T`. |
+| AKKASG011 | Error | Formatter target type is not supported | Use a closed named type other than `object`, which would claim every message. For `Nullable<T>` fields, register a formatter for the underlying `T`. |
 | AKKASG012 | Error | Duplicate top-level message manifest | Two top-level messages on the same serializer share a manifest. |
 | AKKASG013 | Error | Duplicate serializer id | Two `[AkkaSerializer]` classes in the compilation declare the same `SerializerId`. |
 | AKKASG014 | Error | Enum underlying type is not supported | An enum field's underlying type isn't fully `int32`-representable (for example `long` or `uint`). |
