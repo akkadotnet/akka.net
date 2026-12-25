@@ -38,20 +38,6 @@ namespace Akka.Cluster.Sharding.Tests
             public object Msg { get; }
         }
 
-        /// <summary>
-        /// A stop message that <see cref="StoppingActor"/> acknowledges without stopping, so the entity stays
-        /// in passivation until something else stops it.
-        /// </summary>
-        private sealed class AckWithoutStopping
-        {
-            public AckWithoutStopping(IActorRef replyTo)
-            {
-                ReplyTo = replyTo;
-            }
-
-            public IActorRef ReplyTo { get; }
-        }
-
         private class StoppingActor : ActorBase
         {
             public static Props Props() => Actor.Props.Create(() => new StoppingActor());
@@ -73,10 +59,10 @@ namespace Akka.Cluster.Sharding.Tests
                         Context.Parent.Tell(new Passivate("stop"));
                         return true;
                     case "passivate-without-stopping":
-                        Context.Parent.Tell(new Passivate(new AckWithoutStopping(Sender)));
+                        Context.Parent.Tell(new Passivate("ignore-stop"));
+                        Sender.Tell("passivating");
                         return true;
-                    case AckWithoutStopping ack:
-                        ack.ReplyTo.Tell("passivating");
+                    case "ignore-stop":
                         return true;
                 }
                 return false;
@@ -300,8 +286,8 @@ namespace Akka.Cluster.Sharding.Tests
             sharding.Tell(new EntityEnvelope("1", "ping"), probe.Ref);
             await probe.ExpectMsgAsync("pong-1", TimeSpan.FromSeconds(10), cancellationToken: cancellationToken);
 
-            // The shard marks the entity as passivating before it sends the stop message, so from this reply on
-            // every message for the entity is buffered.
+            // The entity asks the shard for passivation before it replies, and then ignores the stop message. The
+            // shard therefore handles the request before any message sent after this reply, and buffers them all.
             sharding.Tell(new EntityEnvelope("1", "passivate-without-stopping"), probe.Ref);
             await probe.ExpectMsgAsync("passivating", TimeSpan.FromSeconds(3), cancellationToken: cancellationToken);
 
