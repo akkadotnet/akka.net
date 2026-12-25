@@ -210,8 +210,9 @@ SQ = `SendQueue.scala`.
    - ordinary and large: no limit while the peer's uid is unknown (`handshake-timeout` ends the
      run), then 3 restarts; the count resets once a connection has stayed up for
      `outbound-restart-backoff` (T:170-205).
-   - control: no limit while a system message waits anywhere in the control queue (counted on
-     the way in and out, off the ordinary send path) or for its acknowledgement, for at most
+   - control: no limit while a system message waits anywhere in the control queue (counted when
+     queued and uncounted when the stream's source or a drain reads it, off the ordinary send
+     path; one lost in flight after it was read no longer counts) or for its acknowledgement, for at most
      `give-up-system-message-after` without an established connection
      (a queued message the delivery stage never pulled has no give-up timer of its own). Otherwise
      the same budget as the message streams. Heartbeats, handshake
@@ -261,14 +262,19 @@ SQ = `SendQueue.scala`.
    peer answered, so the next message-stream run waits for a fresh answer before it sends: a peer
    that came back under a new uid never receives frames it cannot place. This costs one round
    trip after a stop and replaces the forced re-handshake (`ForceReqOnStart`, `HandshakeGeneration`).
-8. **Quarantine stops the streams (A:880-906).** `stop-quarantined-after-idle` (3 s, new key)
-   after a quarantine, every stream of the association stops, once the quarantine notice has had
-   time to go out. The timer is armed again by any send or control message toward the quarantined
-   uid (a quarantine notice answering the peer's heartbeat, a handshake reply) and when a uid
-   quarantined before its handshake handshakes, so traffic that starts control again stops it
-   again. When it fires it stops the streams if the current uid is quarantined, whichever uid armed
-   it. Pekko waits for that long without sends; here the timer runs from the first arming, so no
-   send pays for it.
+8. **Quarantine stops the streams (A:880-906).** Once a quarantined uid has been idle for
+   `stop-quarantined-after-idle` (3 s, new key), every stream of the association stops. As in
+   Pekko the timer counts idle time: a send or control message toward the quarantined uid (a
+   selection, a quarantine notice answering the peer's message, a handshake reply) pushes it back,
+   and a uid quarantined before its handshake arms it when it handshakes. Only that quarantined
+   path pays: it records the time, and the timer, when it fires early, schedules itself for the
+   rest. The answers to the peer's housekeeping, the notice its heartbeat drew (at most one a
+   second, #9010) and the reply to its handshake request, neither push the timer back nor start
+   control: they go out only while control runs. So a quarantined peer that stays up, heartbeats
+   and asks opens no connection once the streams have stopped, and cannot keep control up. What
+   bounds control to a quarantined peer is other traffic: ours to it, or its messages to us; 3 s
+   after the last of it, control stops.
+   When the timer fires it stops the streams if the current uid is quarantined.
 9. **Cluster removal ends the same way (#9277, #9297).** `ClusterRemoteWatcher` still closes a
    gracefully removed member's uid `quarantine-removed-node-after` the removal. The close now
    stops every stream and drains every queue when the uid is the current one **or no uid is known
@@ -301,11 +307,15 @@ SQ = `SendQueue.scala`.
     when a handshake with the address next completes: any send, or the peer dialling us, starts
     control. A later death of a watched actor there then still produces `Terminated`, which the
     cluster's remote watcher would not otherwise repair: it re-watches only nodes it heartbeats,
-    and it does not heartbeat members. They are dropped (published as `Dropped`) when the cluster
-    closes a uid, on any quarantine of the address (with or without a uid: the remote watcher gives
-    up on an address that never answered with a uid-less quarantine), on transport shutdown, and
-    by the next control run once they are older than `give-up-system-message-after`. At most `system-message-buffer-size` wait; more are
-    dropped. Pekko drops them, and the base kept them in a stream that retried for ever.
+    and it does not heartbeat members. Their `give-up-system-message-after` counts from the moment
+    the first uid is known, not from when they started to wait, so a peer that answers late is
+    not quarantined for the wait. They are published as `Dropped` when the cluster closes a uid,
+    on any quarantine of the address (with or without a uid: the remote watcher gives up on an
+    address that never answered with a uid-less quarantine), and on transport shutdown, whatever
+    uid a handshake that completed just before the stop installed. The drop by a uid-less
+    quarantine also covers a control run alive at that moment; once done, later system messages
+    may wait again. At most `system-message-buffer-size` wait; more are dropped. Pekko drops
+    them, and the base kept them in a stream that retried for ever.
 
 **Deviations from Pekko's mechanism.**
 
@@ -332,8 +342,17 @@ SQ = `SendQueue.scala`.
 - **Replies restart control.** As in Pekko, a reply this side owes a live peer (`HandshakeRsp`
   to its liveness request, a heartbeat reply, an `Ack`) is a send and starts the control stream.
   A live peer that keeps talking to us therefore keeps prompting reconnects after a stop; a
-  silent or departed peer prompts none. To a quarantined peer each such run stops again after
-  `stop-quarantined-after-idle` (rule 8).
+  silent or departed peer prompts none. A quarantined peer's messages draw notices that start
+  control and keep it up while they come; its heartbeats and handshake requests do not (rule 8).
+- **System messages wait for an address that never answered (rule 12).** Pekko drops them when
+  the handshake times out. Here a `Watch`, `Unwatch` or other system message sent to an address
+  that has never answered waits in memory, with no connection and no timer, and is delivered
+  when the address first answers. Only one stop keeps them: a control stream that stops on a
+  handshake timeout while no uid is known. Everything else drops them, published as `Dropped`:
+  a cluster close, any quarantine of the address (the remote watcher's give-up on a non-cluster
+  address is one), transport shutdown, and give-up. At most `system-message-buffer-size`
+  (default 20,000) wait per address. A cluster member that is never downed and never answers
+  holds them for ever, with nothing running; down it, or let the cluster remove it, to free them.
 - **Eager reconnects.** See rule 1. A lazy connection is a larger change; the cost is three
   reconnects per stream after a handshaked peer dies idle, logged as one WARNING per outage.
 - **Not built:** `stop-idle-outbound-after` (rule 4 already stops idle streams to a dead peer;
@@ -364,7 +383,11 @@ ordinary message, a selection or a remote deployment request is lost unreported.
 
 **Quarantine notices.** A notice dropped with a stopped control stream is not sent again. The
 peer learns of its quarantine the next time it speaks to this system: the inbound quarantine check
-answers with a fresh notice (heartbeats at most once a second). Re-sending on every stop would keep
+answers with a fresh notice (heartbeats at most once a second, and only while control runs). So a
+quarantined peer that, after this side's streams to it have stopped, sends only heartbeats (#9010's
+node that sees every other member as unreachable) is not told again until it sends a message; it
+was told while control ran, unless that notice was lost. This trades #9010's late notice for a
+quarantined peer that stays up not opening a connection every few seconds. Re-sending on every stop would keep
 a departed peer's control stream starting for ever.
 
 **What a user sees.** Ordinary messages are at-most-once across stream stops: a message queued for
@@ -383,8 +406,9 @@ longer than the budget with an unacknowledged system message is not quarantined;
 alone does not reconnect; give-up fires while connections fail fast; numbering across a clean
 restart and a new incarnation; a restarted peer does not receive the old incarnation's messages,
 also when it restarts under running streams; a run started from an actor's async handler; a Watch
-left from a lost control connection; a quarantined peer that keeps talking; a Watch queued behind
-handshake requests; a Watch sent before the address first answered);
+left from a lost control connection; a quarantined peer that keeps heartbeating, and one that keeps
+talking; a Watch queued behind handshake requests; a Watch sent before the address first answered,
+waiting longer than give-up);
 `NodeLeavingAndExitingAndBeingRemovedSpec` over Artery with a survivor cut off from the leaving
 member before any handshake.
 

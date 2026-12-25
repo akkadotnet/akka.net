@@ -111,7 +111,7 @@ sending to it. The reply from a quarantined incarnation SHALL NOT be delivered.
 #### Scenario: Inbound traffic from a quarantined uid is dropped
 - **WHEN** an envelope arrives whose origin uid this system has quarantined
 - **THEN** the envelope SHALL be dropped before dispatch, system messages included
-- **AND** a quarantine control notice SHALL be sent to the origin, unless the dropped message is itself a quarantine notice or a heartbeat
+- **AND** a quarantine control notice SHALL be sent to the origin, unless the dropped message is itself a quarantine notice; for a heartbeat, at most one a second and only while the control stream to the origin runs
 
 #### Scenario: New incarnation lifts quarantine
 - **WHEN** a completed handshake installs a different uid for a quarantined association
@@ -163,6 +163,15 @@ An outbound stream's queue SHALL survive connection retries inside a running str
 - **WHEN** the control stream stops on a handshake timeout while system messages wait and no uid is known for the address
 - **THEN** they SHALL wait, with no stream running, and SHALL be delivered when a handshake with the address next completes
 - **AND** they SHALL be published as `Dropped` when the address is closed or quarantined or the transport shuts down
+- **AND** `give-up-system-message-after` SHALL count from the moment the address first answers, not from when they started to wait
+
+#### Scenario: A quarantined peer that only heartbeats
+- **WHEN** a quarantined peer stays up and keeps sending heartbeats and handshake requests after this side's streams to it have stopped
+- **THEN** no outbound connection SHALL be opened toward it
+
+#### Scenario: Quarantined streams stop when idle
+- **WHEN** no traffic other than the peer's heartbeats and handshake requests and their answers has passed to or from a quarantined uid for `stop-quarantined-after-idle`
+- **THEN** every outbound stream to it SHALL stop
 
 #### Scenario: New incarnation while a message stream runs
 - **WHEN** a handshake installs a new uid for an address while an ordinary or large stream whose handshake completed against the old uid is running

@@ -116,24 +116,40 @@ add `Wire` when the bytes on the wire change.
 * **Proposed #9297 (replaces the #8857 note), `Akka.Remote` / Artery (behavior):** outbound
   streams follow Pekko's lifecycle. A stream reconnects inside its run, without limit until
   the peer's uid is known and then up to 3 times in a row; the control stream keeps going
-  while a system message waits in its queue or for its acknowledgement. Unlike Pekko, a lost
-  connection is opened again at once rather than on the next message, so a peer that dies with
-  nothing to send costs each stream three reconnects over about 12 s; this logs one WARNING per
-  outage, then DEBUG, and one INFO line when a stream gives up. A stream that stops publishes
-  what it had queued as `Dropped`, so ordinary messages are at-most-once across a stop, as in
-  Pekko; a lost system message also quarantines the peer. In flight at a stop, not reported (as
-  before this change): frames already handed to a connection that failed, one element waiting in
-  the connection's restart stage, encoded batches in the lane merge buffer when
-  `outbound-lanes` is above 1, and an element just read when the stream was stopped. Only a new
-  send starts a stopped stream. A peer that restarts at the same address does not receive what
-  was queued for its previous incarnation. System messages (a `Watch`, say) sent to an address
-  that has never answered wait, with nothing running, until it does, and are dropped if the
-  address is closed or quarantined. Quarantine stops the streams after the new
-  `akka.remote.artery.advanced.stop-quarantined-after-idle` (default `3s`), and again after any
-  later traffic to the quarantined peer starts one; a cluster member removed gracefully has its
-  streams stopped. A quarantine of a uid that has not handshaked yet is remembered and applies
-  once it does. There is no public API or wire change. Callers that relied on queued messages
-  surviving a lost connection must resend them, as they would with Pekko.
+  while a system message waits in its queue or for its acknowledgement. Only a new send starts
+  a stopped stream.
+  - *Eager reconnects.* Unlike Pekko, a lost connection is opened again at once rather than on
+    the next message, so a peer that dies with nothing to send costs each stream three
+    reconnects over about 12 s. Logs: one WARNING per outage ("Artery {stream} outbound
+    connection to [{address}] lost; reconnecting. Further attempts are logged at DEBUG."), each
+    further attempt at DEBUG, one INFO line when a stream gives up, recovery at INFO.
+  - *Drops.* A stream that stops publishes what it had queued as `Dropped`, so ordinary
+    messages are at-most-once across a stop, as in Pekko; a lost system message also
+    quarantines the peer. In flight at a stop and not reported (as before this change): frames
+    already handed to a connection that failed, one element waiting in the connection's restart
+    stage, encoded batches in the lane merge buffer when `outbound-lanes` is above 1, and an
+    element just read when the stream was stopped.
+  - *Restarts.* A peer that restarts at the same address does not receive what was queued for
+    its previous incarnation.
+  - *Waiting system messages.* System messages (a `Watch`, say) sent to an address that has
+    never answered wait, with nothing running, until it does, at most
+    `system-message-buffer-size` of them; they are dropped on a close, any quarantine of the
+    address, shutdown, or give-up. A cluster member that is never downed and never answers
+    holds them for ever.
+  - *Quarantine.* Quarantine stops the streams once the quarantined peer has been idle for the
+    new `akka.remote.artery.advanced.stop-quarantined-after-idle` (default `3s`); the quarantine
+    notice answering the peer's heartbeat and the reply to its handshake request go out only
+    while control runs, so a quarantined peer that stays up and only heartbeats opens no new
+    connection. A quarantine of a uid that
+    has not handshaked yet is remembered and applies once it does. A cluster member removed
+    gracefully has its streams stopped.
+  - *Akka.Streams.* The sources from `ChannelSource.Create` and `ChannelSource.FromReader` now
+    run their reader-completion continuation on the thread pool instead of the task scheduler
+    current when the stream was materialized, so a source materialized from inside an actor
+    still completes after that actor stops.
+
+  There is no public API or wire change. Callers that relied on queued messages surviving a
+  lost connection must resend them, as they would with Pekko.
 
 * **Artery** is new in v1.6 (v1.5.71 has no Artery), so changes to its behavior and settings
   are not listed. Remote.conf always registers its `artery-control` serializer (id 23, inside
