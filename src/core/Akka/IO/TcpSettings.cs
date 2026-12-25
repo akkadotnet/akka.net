@@ -223,9 +223,8 @@ namespace Akka.IO
         public int TransferToLimit { get; set; }
 
         /// <summary>
-        /// The number of times to retry the `finishConnect` call after being notified about
-        /// OP_CONNECT. Retries are needed if the OP_CONNECT notification doesn't imply that
-        /// `finishConnect` will succeed, which is the case on Android.
+        /// Not used. .NET only reports a connect once it has succeeded or failed,
+        /// so there is no unfinished connect to retry.
         /// </summary>
         public int FinishConnectRetries { get; init; }
 
