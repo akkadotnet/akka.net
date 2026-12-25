@@ -127,6 +127,7 @@ namespace Akka.Remote.Tests.Artery
             association.LargeQueueCount.Should().Be(0, $"nothing may stay queued for {address} on the large stream");
             association.ControlQueueCount.Should().Be(0, $"nothing may stay queued for {address} on the control stream");
             association.SystemMessageDeliveryState.Buffer.Count.Should().Be(0, $"nothing may wait for {address} to acknowledge it");
+            association.SystemMessageDeliveryState.QueuedForControl.Should().Be(0, $"no system message may still count as owed to {address}");
             if (!streamsMayRun)
                 AssertNoStream(association);
         }

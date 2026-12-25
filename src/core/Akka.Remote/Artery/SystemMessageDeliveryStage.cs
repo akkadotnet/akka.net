@@ -57,7 +57,7 @@ namespace Akka.Remote.Artery
         /// <summary>A system message went into the control queue.</summary>
         public void SystemMessageQueued() => Interlocked.Increment(ref _queuedForControl);
 
-        /// <summary>A system message left the control queue: a delivery stage took it, or a drain did.</summary>
+        /// <summary>A system message left the control queue: the stream's source or a drain read it.</summary>
         public void SystemMessageTaken() => Interlocked.Decrement(ref _queuedForControl);
 
         /// <summary>Numbers <paramref name="message"/> and adds it to <see cref="Buffer"/>. Only its current owner calls this.</summary>
@@ -73,8 +73,39 @@ namespace Akka.Remote.Artery
         /// <summary>Hands every buffered envelope to <paramref name="dropped"/>. Only its current owner calls this.</summary>
         public void DropBuffer(Action<IOutboundEnvelope> dropped)
         {
+            WaitingForFirstUid = false;
             while (Buffer.Count > 0)
                 dropped(Buffer.Dequeue().Envelope);
+        }
+
+        /// <summary>
+        /// Set while the buffer holds system messages that waited for an address that had never
+        /// answered (design.md group 9 rule 12). Their wait does not count toward
+        /// give-up-system-message-after: see <see cref="StartGiveUpClockOnFirstUid"/>. Only its current
+        /// owner reads or writes this.
+        /// </summary>
+        public bool WaitingForFirstUid { get; set; }
+
+        /// <summary>
+        /// Once the first uid is known, dates the waiting entries from now, so give-up counts only
+        /// the time since the address first answered. Returns whether no uid is known yet and entries
+        /// still wait, in which case the caller must not give up on them.
+        /// </summary>
+        public bool StartGiveUpClockOnFirstUid(AssociationState association)
+        {
+            if (!WaitingForFirstUid)
+                return false;
+            if (association.UniqueRemoteAddress is null)
+                return true;
+
+            WaitingForFirstUid = false;
+            var now = DateTime.UtcNow;
+            for (var i = Buffer.Count; i > 0; i--)
+            {
+                var (seq, envelope, _) = Buffer.Dequeue();
+                Buffer.Enqueue((seq, envelope, now));
+            }
+            return false;
         }
 
         /// <summary>
@@ -466,11 +497,12 @@ namespace Akka.Remote.Artery
                         break;
 
                     case ISystemMessage systemMessage:
-                        State.SystemMessageTaken();
                         var association = _stage.Context.AssociationState;
                         if (association.UniqueRemoteAddress is not { } peer ||
                             !(association.IsQuarantined(peer.Uid) || association.IsClosed(peer.Uid)))
                             EnqueueSystemMessage(systemMessage, elem);
+                        else
+                            _stage.Context.Dropped(elem);
                         break;
 
                     default:
@@ -521,7 +553,7 @@ namespace Akka.Remote.Artery
 
                 RefreshIncarnation();
 
-                if (State.Buffer.Count == 0)
+                if (State.Buffer.Count == 0 || State.StartGiveUpClockOnFirstUid(_stage.Context.AssociationState))
                     return;
 
                 var oldest = State.Buffer.Peek();

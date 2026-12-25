@@ -63,6 +63,13 @@ namespace Akka.Remote.Artery
         void SendControl(Address to, object message);
 
         /// <summary>
+        /// Sends a quarantined peer the answer to its housekeeping: the notice its heartbeat drew
+        /// (#9010), or the reply to its handshake request. It goes out only while control to
+        /// <paramref name="to"/> runs, never starts it, and does not push back its quarantined stop.
+        /// </summary>
+        void SendToQuarantinedPeer(Address to, object message);
+
+        /// <summary>
         /// Whether <paramref name="originUid"/> is a known (handshake-completed) association,
         /// per the SHARED <see cref="AssociationRegistry"/> reverse index — NOT a per-connection
         /// flag. This is what lets <see cref="InboundHandshakeStage"/> gate ordinary-stream
@@ -134,15 +141,18 @@ namespace Akka.Remote.Artery
     {
         private readonly AssociationRegistry _registry;
         private readonly Action<Address, object> _sendControl;
+        private readonly Action<Address, object> _sendToQuarantinedPeer;
 
         public AssociationRegistryInboundContext(
             AssociationRegistry registry,
             UniqueAddress localAddress,
-            Action<Address, object> sendControl)
+            Action<Address, object> sendControl,
+            Action<Address, object>? sendToQuarantinedPeer = null)
         {
             _registry = registry;
             LocalAddress = localAddress;
             _sendControl = sendControl;
+            _sendToQuarantinedPeer = sendToQuarantinedPeer ?? sendControl;
         }
 
         /// <inheritdoc/>
@@ -156,6 +166,9 @@ namespace Akka.Remote.Artery
 
         /// <inheritdoc/>
         public void SendControl(Address to, object message) => _sendControl(to, message);
+
+        /// <inheritdoc/>
+        public void SendToQuarantinedPeer(Address to, object message) => _sendToQuarantinedPeer(to, message);
 
         /// <inheritdoc/>
         public bool IsKnownOrigin(long originUid) => _registry.TryGetByUid(originUid) is not null;

@@ -218,6 +218,59 @@ namespace Akka.Remote.Tests.Artery
             context.DroppedEnvelopes.Should().ContainSingle().Which.Should().BeSameAs(deploy);
         }
 
+        [Fact(DisplayName = "A system message queued before its uid was quarantined is reported as dropped, not sent")]
+        public async Task Should_Report_A_System_Message_Queued_Before_A_Quarantine()
+        {
+            var cancellation = TestContext.Current.CancellationToken;
+            var (registry, association, context) = Handshaked();
+            registry.CompleteOutboundHandshake(Remote, Peer);
+            var stage = Stage(context, association.SystemMessageDeliveryState);
+            var (pub, sub) = this.SourceProbe<IOutboundEnvelope>()
+                .Via(Flow.FromGraph(stage))
+                .ToMaterialized(this.SinkProbe<IOutboundEnvelope>(), Keep.Both)
+                .Run(ActorMaterializer.Create(Sys));
+
+            association.Quarantine(Peer.Uid).Should().BeTrue();
+            await sub.RequestAsync(1);
+            var watch = RawWatch();
+            await pub.SendNextAsync(watch);
+
+            await AwaitAssertAsync(() => context.DroppedEnvelopes.Should().ContainSingle().Which.Message.Should().BeSameAs(watch.Message),
+                TimeSpan.FromSeconds(3), cancellationToken: cancellation);
+            await sub.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(200), cancellation);
+        }
+
+        [Fact(DisplayName = "A late stop for a replaced uid leaves a run that handshaked against the newest uid running")]
+        public async Task Should_Not_Stop_A_Run_On_The_Newest_Uid_When_A_Late_Stop_Names_An_Older_One()
+        {
+            var cancellation = TestContext.Current.CancellationToken;
+            var registry = new AssociationRegistry();
+            var association = registry.AssociationFor(Remote);
+            var v = new UniqueAddress(Remote, 41L);
+            var w = new UniqueAddress(Remote, 42L);
+            registry.CompleteHandshake(Remote, v);
+            registry.CompleteHandshake(Remote, w);
+
+            var run = new OutboundRun(ArteryStreamId.Ordinary, KillSwitches.Shared("newest"), TimeSpan.FromHours(1), TimeSpan.FromHours(1));
+            association.SetRun(run);
+            run.HandshakeCompleted(w.Uid);
+            var stopped = Source.Maybe<int>().Via(run.KillSwitch.Flow<int>()).RunWith(Sink.Ignore<int>(), ActorMaterializer.Create(Sys));
+
+            // What the handshake that installed v does if it resumes only now.
+            association.StopMessageRunsNotFor(v.Uid);
+
+            (await AwaitConditionNoThrowAsync(() => stopped.IsCompleted, TimeSpan.FromMilliseconds(300), cancellationToken: cancellation))
+                .Should().BeFalse("the run serves the current uid");
+
+            var older = new OutboundRun(ArteryStreamId.Large, KillSwitches.Shared("older"), TimeSpan.FromHours(1), TimeSpan.FromHours(1));
+            association.SetRun(older);
+            older.HandshakeCompleted(v.Uid);
+            var olderStopped = Source.Maybe<int>().Via(older.KillSwitch.Flow<int>()).RunWith(Sink.Ignore<int>(), ActorMaterializer.Create(Sys));
+            association.StopMessageRunsNotFor(v.Uid);
+            await FluentActions.Awaiting(() => olderStopped.WaitAsync(TimeSpan.FromSeconds(3), cancellation))
+                .Should().ThrowAsync<OutboundStreamStoppedException>("a run on a replaced uid stops");
+        }
+
         [Fact(DisplayName = "A run that stops with everything acknowledged keeps the next sequence number for the same incarnation")]
         public async Task Should_Keep_Numbering_When_A_Run_Stops_With_Nothing_Owed()
         {

@@ -58,7 +58,16 @@ namespace Akka.Remote.Artery
         public SharedKillSwitch KillSwitch { get; }
 
         /// <summary>Stops the run with <paramref name="reason"/>. Its stop handler drains what it queued and held.</summary>
-        public void Stop(Exception reason) => KillSwitch.Abort(reason);
+        public void Stop(Exception reason)
+        {
+            Volatile.Write(ref _stopping, 1);
+            KillSwitch.Abort(reason);
+        }
+
+        private int _stopping;
+
+        /// <summary>Whether <see cref="Stop"/> was called: what is queued now may outlive the run.</summary>
+        public bool IsStopping => Volatile.Read(ref _stopping) == 1;
 
         private long _handshakeUid;
 

@@ -506,7 +506,8 @@ namespace Akka.Remote.Artery
                     advertisedHost = IpExtensions.SafeMapIPv6(ip);
                 var address = new Address("akka", System.Name, advertisedHost, advertisedPort);
                 _localUniqueAddress = new UniqueAddress(address, AddressUidExtension.Uid(System));
-                _inboundContext = new AssociationRegistryInboundContext(_registry, _localUniqueAddress, SendControlToAddress);
+                _inboundContext = new AssociationRegistryInboundContext(_registry, _localUniqueAddress, SendControlToAddress,
+                SendToQuarantinedPeer);
                 _defaultAddress = address;
                 _addresses = new HashSet<Address> { address };
                 _onBoundPortKnown?.Invoke(_inboundContext is not null);
@@ -640,10 +641,15 @@ namespace Akka.Remote.Artery
                     ActorRefs.NoSender,
                     System.DeadLetters)));
 
-                // System messages that waited, with no run, for an address that never answered.
-                if (!association.IsControlOutboundMaterialized && association.CurrentState.UniqueRemoteAddress is null)
-                    association.SystemMessageDeliveryState.DropBuffer(envelope => DropOutbound(envelope,
+                // System messages that waited, with no run, for an address that never answered. Under
+                // the gate, which a quarantine dropping them at the same time also takes; a running
+                // control stream drops them when it stops.
+                association.EnsureControlOutboundMaterialized(a =>
+                {
+                    a.SystemMessageDeliveryState.DropBuffer(envelope => DropOutbound(envelope,
                         $"System message to [{remoteAddress}] dropped on transport shutdown"));
+                    a.ResetControlGate();
+                });
             }
 
             // Drain the INBOUND remote-deploy retry buffers the same way: first-messages still
@@ -1054,16 +1060,38 @@ namespace Akka.Remote.Artery
         /// </summary>
         /// <remarks>
         /// Armed by every send and control message toward a quarantined uid, and when a uid quarantined
-        /// before its handshake handshakes, so a run that traffic started again stops again.
+        /// before its handshake handshakes, so a run that traffic started again stops again. As in
+        /// Pekko, it counts idle time: each call with <paramref name="restartsIdle"/> pushes the stop
+        /// back. An answer to the peer's housekeeping does not (<see cref="SendToQuarantinedPeer"/>), so
+        /// its heartbeats and handshake requests alone cannot keep control up.
         /// </remarks>
-        private void ArmQuarantinedStop(Address remoteAddress, Association association)
+        private void ArmQuarantinedStop(Address remoteAddress, Association association, bool restartsIdle = true)
         {
+            if (restartsIdle)
+                association.QuarantinedTraffic();
             if (!association.TryArmQuarantinedStop())
                 return;
+            if (!restartsIdle)
+                association.QuarantinedTraffic();
 
-            System.Scheduler.Advanced.ScheduleOnce(_settings.StopQuarantinedAfterIdle, () =>
+            ScheduleQuarantinedStop(remoteAddress, association, _settings.StopQuarantinedAfterIdle);
+        }
+
+        private void ScheduleQuarantinedStop(Address remoteAddress, Association association, TimeSpan delay)
+        {
+            System.Scheduler.Advanced.ScheduleOnce(delay, () =>
             {
+                // Disarmed before the idle time is read: traffic after this either is seen here, or
+                // finds the stop disarmed and arms a new one.
                 association.DisarmQuarantinedStop();
+                var idle = association.QuarantinedIdle;
+                if (idle < _settings.StopQuarantinedAfterIdle)
+                {
+                    if (association.TryArmQuarantinedStop())
+                        ScheduleQuarantinedStop(remoteAddress, association, _settings.StopQuarantinedAfterIdle - idle);
+                    return;
+                }
+
                 var state = association.CurrentState;
                 if (state.UniqueRemoteAddress is not { } peer || !state.IsQuarantined(peer.Uid))
                     return;
@@ -1087,6 +1115,7 @@ namespace Akka.Remote.Artery
                 var delivery = a.SystemMessageDeliveryState;
                 delivery.DropBuffer(envelope => DropOutbound(envelope, $"System message to [{remoteAddress}] dropped: {reason}"));
                 delivery.NextSeq = 1;
+                a.ClearGiveUpBeforeUid();
                 a.ResetControlGate();
                 if (a.HasQueued(ArteryStreamId.Control))
                     StartOutbound(remoteAddress, a, ArteryStreamId.Control);
@@ -1905,7 +1934,9 @@ namespace Akka.Remote.Artery
         /// <see cref="ISystemMessage"/> destined for reliable delivery takes (also this same queue,
         /// but with its recipient path attached).
         /// </summary>
-        private void EnqueueControl(Address remoteAddress, object message)
+        private void EnqueueControl(Address remoteAddress, object message) => EnqueueControlCore(remoteAddress, message, false);
+
+        private void EnqueueControlCore(Address remoteAddress, object message, bool toQuarantinedIfRunning)
         {
             // Fault-injection test hook (design.md gate G3 correctness suite -- induced ack loss /
             // DeathWatch-under-loss). Production default is null (disabled) -- see
@@ -1937,13 +1968,28 @@ namespace Akka.Remote.Artery
             if (!association.TryEnqueueControl(new OutboundEnvelope(message, null, null)))
                 HandleControlOverflow(remoteAddress, association, message);
 
-            if (!association.IsControlOutboundMaterialized)
+            // An answer to a quarantined peer's housekeeping never starts control: see SendToQuarantinedPeer.
+            if (!toQuarantinedIfRunning && !association.IsControlOutboundMaterialized)
                 association.EnsureControlOutboundMaterialized(a => MaterializeControlOutbound(remoteAddress, a));
 
             // A notice or a reply to a quarantined peer may have started control again (Pekko arms
-            // its idle stop on every control send).
+            // its idle stop on every send).
             if (association.CurrentState is { UniqueRemoteAddress: { } peer } state && state.IsQuarantined(peer.Uid))
-                ArmQuarantinedStop(remoteAddress, association);
+                ArmQuarantinedStop(remoteAddress, association, restartsIdle: !toQuarantinedIfRunning);
+        }
+
+        /// <summary>
+        /// Sends a quarantined peer the answer to its housekeeping (the notice its heartbeat drew, #9010,
+        /// or the reply to its handshake request), only while control to it runs. A quarantined peer
+        /// that stays up keeps heartbeating and asking; once the streams to it have stopped, that must
+        /// not open a connection again.
+        /// </summary>
+        private void SendToQuarantinedPeer(Address to, object message)
+        {
+            // Not to a run being stopped: its stop handler would find the message queued and start
+            // control again for it.
+            if (_registry.AssociationFor(to).CurrentRun(ArteryStreamId.Control) is { IsStopping: false })
+                EnqueueControlCore(to, message, toQuarantinedIfRunning: true);
         }
 
         /// <summary>
@@ -2032,17 +2078,19 @@ namespace Akka.Remote.Artery
         /// systems no longer agree on what was watched or delivered. Not when the uid is unknown,
         /// closed or already quarantined, and not while the transport shuts down.
         /// </summary>
-        private void QuarantineForLostSystemMessage(Address remoteAddress, Association association)
+        /// <returns>Whether it quarantined the current uid.</returns>
+        private bool QuarantineForLostSystemMessage(Address remoteAddress, Association association)
         {
             if (IsTransportTerminating() ||
                 association.CurrentState is not { UniqueRemoteAddress: { } peer } state ||
                 state.IsQuarantined(peer.Uid) || state.IsClosed(peer.Uid))
-                return;
+                return false;
 
             _log.Warning(
                 "A system message to [{0}] was dropped when its stream stopped. Quarantining uid [{1}].",
                 remoteAddress, peer.Uid);
             Quarantine(remoteAddress, peer.Uid);
+            return true;
         }
 
         private void MaterializeOutbound(Address remoteAddress, Association association) =>
@@ -2413,12 +2461,15 @@ namespace Akka.Remote.Artery
                 if (streamId == ArteryStreamId.Control && !first)
                 {
                     var firstElement = true;
-                    flow = flow.Where(_ =>
+                    flow = flow.Where(frame =>
                     {
                         if (!firstElement)
                             return true;
                         firstElement = false;
-                        return !run.LastSentWasSystemMessage;
+                        if (!run.LastSentWasSystemMessage)
+                            return true;
+                        Akka.IO.OwnedSequenceSegmentExtensions.DisposeOwnedSegments(frame);
+                        return false;
                     });
                 }
 
@@ -2492,42 +2543,45 @@ namespace Akka.Remote.Artery
                 ? $"Outbound Artery {streamId} stream to [{remoteAddress}] stopped"
                 : $"Outbound Artery {streamId} stream to [{remoteAddress}] stopped: {cause.Message}";
             var droppedSystemMessage = false;
-            if (streamId == ArteryStreamId.Control && association.CurrentState.UniqueRemoteAddress is null)
+            var delivery = association.SystemMessageDeliveryState;
+            var keep = false;
+            if (streamId == ArteryStreamId.Control &&
+                (shutDown || association.CurrentState.UniqueRemoteAddress is null))
             {
                 // No uid: no peer has seen these system messages. After a handshake timeout they wait
-                // for the address to answer, with nothing running (design.md group 9 rule 12).
-                var delivery = association.SystemMessageDeliveryState;
-                if (!shutDown && cause is HandshakeTimeoutException && association.CanKeepUnansweredSystemMessages)
-                {
-                    association.Drain(streamId, envelope =>
-                    {
-                        if (envelope.Message is ISystemMessage systemMessage && delivery.Buffer.Count < _settings.SystemMessageBufferSize)
-                            delivery.Add(systemMessage, envelope.RecipientPath, _localUniqueAddress);
-                        else
-                            DropOutbound(envelope, reason);
-                    });
-                }
-                else
+                // for the address to answer, with nothing running (design.md group 9 rule 12). At
+                // shutdown they are dropped whatever the uid: a handshake that completed just before
+                // this handler ran left them to it.
+                keep = !shutDown && cause is HandshakeTimeoutException && association.CanKeepUnansweredSystemMessages;
+                if (!keep)
                 {
                     delivery.DropBuffer(envelope => DropOutbound(envelope, reason));
                     delivery.NextSeq = 1;
+                    association.ClearGiveUpBeforeUid();
                 }
             }
 
-            association.Drain(streamId, envelope => droppedSystemMessage |= DropOutbound(envelope, reason));
+            // One pass decides, per message, whether it waits or is dropped.
+            association.Drain(streamId, envelope =>
+            {
+                if (keep && envelope.Message is ISystemMessage systemMessage && delivery.Buffer.Count < _settings.SystemMessageBufferSize)
+                    delivery.Add(systemMessage, envelope.RecipientPath, _localUniqueAddress);
+                else
+                    droppedSystemMessage |= DropOutbound(envelope, reason);
+            });
+            if (keep && delivery.Buffer.Count > 0)
+                delivery.WaitingForFirstUid = true;
 
             // Shutdown keeps the gate latched: that stream must stay down.
             if (shutDown)
                 return;
 
-            if (droppedSystemMessage)
-            {
-                QuarantineForLostSystemMessage(remoteAddress, association);
-                // The quarantine notice alone must not start control again: the peer learns of its
-                // quarantine from its next message.
-                if (streamId == ArteryStreamId.Control)
-                    association.Drain(streamId, envelope => DropOutbound(envelope, reason));
-            }
+            // The quarantine notice alone must not start control again: the peer learns of its
+            // quarantine from its next message. Only when a quarantine happened: with no uid none does,
+            // and what senders queued meanwhile (a handshake reply, say) must stay.
+            if (droppedSystemMessage && QuarantineForLostSystemMessage(remoteAddress, association) &&
+                streamId == ArteryStreamId.Control)
+                association.Drain(streamId, envelope => DropOutbound(envelope, reason));
 
             // The next message-stream run waits for the peer to answer again before it sends.
             association.ResetOutboundHandshake();

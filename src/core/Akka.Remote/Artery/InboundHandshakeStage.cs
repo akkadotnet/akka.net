@@ -221,8 +221,16 @@ namespace Akka.Remote.Artery
                 }
 
                 var state = _stage.Context.CompleteHandshake(req.From);
-                if (!state.IsClosed(req.From.Uid))
-                    _stage.Context.SendControl(req.From.Address, new HandshakeRsp(_stage.Context.LocalAddress));
+                if (state.IsClosed(req.From.Uid))
+                    return;
+
+                // A quarantined peer that stays up keeps asking; its asking must not open a
+                // connection once the streams to it have stopped.
+                var rsp = new HandshakeRsp(_stage.Context.LocalAddress);
+                if (state.IsQuarantined(req.From.Uid))
+                    _stage.Context.SendToQuarantinedPeer(req.From.Address, rsp);
+                else
+                    _stage.Context.SendControl(req.From.Address, rsp);
             }
 
             // CompleteOutboundHandshake, not CompleteHandshake: a Rsp is the only proof that the

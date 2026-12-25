@@ -1025,12 +1025,8 @@ namespace Akka.Remote.Artery
                         "Dropping message [{0}] from [{1}#{2}] because the system is quarantined",
                         quarantinedMessage.GetType(), quarantinedOrigin, decoded.Header.OriginUid);
 
-                    if (quarantinedOrigin is not null && InboundQuarantineCheckStage.ShouldNotifyOrigin(quarantinedMessage, _stage.InboundContext!, decoded.Header.OriginUid))
-                    {
-                        _stage.InboundContext!.SendControl(
-                            quarantinedOrigin,
-                            new ArteryQuarantined(_stage.InboundContext!.LocalAddress, decoded.Header.OriginUid));
-                    }
+                    if (quarantinedOrigin is not null)
+                        InboundQuarantineCheckStage.NotifyOrigin(quarantinedMessage, _stage.InboundContext!, decoded.Header.OriginUid, quarantinedOrigin);
 
                     return true;
                 }

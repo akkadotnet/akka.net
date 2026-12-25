@@ -64,7 +64,7 @@ namespace Akka.Remote.Artery
     /// There is one exception. If <c>inbound-lanes</c> is more than 1, lane-routed traffic on an
     /// ordinary connection does not go through the sink. Therefore
     /// <c>ArteryInboundProcessingStage.ProcessFrameLaneMode</c> does the same check in its own code.
-    /// The two sites call <see cref="ShouldNotifyOrigin"/> so that they stay in agreement.
+    /// The two sites call <see cref="NotifyOrigin"/> so that they stay in agreement.
     /// </para>
     /// </summary>
     internal sealed class InboundQuarantineCheckStage : GraphStage<FlowShape<IInboundEnvelope, IInboundEnvelope>>
@@ -100,7 +100,8 @@ namespace Akka.Remote.Artery
         /// that sees every other member as unreachable sends only heartbeats. Without this, a node
         /// that missed the one-time notice from <see cref="ArteryRemoting.Quarantine"/> (for
         /// example, because the link was down) would never learn that it was quarantined. The rate
-        /// limit keeps the outbound traffic to a quarantined peer small. See #9010.
+        /// limit keeps the outbound traffic to a quarantined peer small. See #9010. The notice goes
+        /// out only while control to the peer runs (<see cref="NotifyOrigin"/>).
         /// </description></item>
         /// <item><description>
         /// Any other message always causes a notice.
@@ -126,6 +127,23 @@ namespace Akka.Remote.Artery
                 return false;
 
             return !IsHeartbeat(message) || context.TryClaimHeartbeatQuarantineNotice(originUid);
+        }
+
+        /// <summary>
+        /// Sends <paramref name="origin"/> a quarantine notice if <see cref="ShouldNotifyOrigin"/> says
+        /// so. A notice that a heartbeat drew goes out only while control runs, so a quarantined peer
+        /// that keeps heartbeating does not open a connection once the streams have stopped.
+        /// </summary>
+        internal static void NotifyOrigin(object message, IInboundContext context, long originUid, Address origin)
+        {
+            if (!ShouldNotifyOrigin(message, context, originUid))
+                return;
+
+            var notice = new ArteryQuarantined(context.LocalAddress, originUid);
+            if (IsHeartbeat(message))
+                context.SendToQuarantinedPeer(origin, notice);
+            else
+                context.SendControl(origin, notice);
         }
 
         /// <summary>
@@ -197,14 +215,8 @@ namespace Akka.Remote.Artery
                 // Reactive re-notification, per the SHARED skip set (see ShouldNotifyOrigin's
                 // remarks -- applies ONLY to whether we react, never to whether we drop: every
                 // message from a quarantined uid is dropped either way, just below).
-                if (ShouldNotifyOrigin(envelope.Message, _stage.Context, envelope.OriginUid))
-                {
-                    var origin = _stage.Context.TryResolveOriginAddress(envelope.OriginUid);
-                    if (origin is not null)
-                        _stage.Context.SendControl(
-                            origin,
-                            new ArteryQuarantined(_stage.Context.LocalAddress, envelope.OriginUid));
-                }
+                if (_stage.Context.TryResolveOriginAddress(envelope.OriginUid) is { } origin)
+                    NotifyOrigin(envelope.Message, _stage.Context, envelope.OriginUid, origin);
 
                 Pull(_stage.In); // drop message
             }

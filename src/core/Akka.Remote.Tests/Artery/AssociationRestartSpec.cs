@@ -216,5 +216,18 @@ namespace Akka.Remote.Tests.Artery
             association.DrainControlToDropped(_ => { });
             association.IsSystemMessageOwed.Should().BeFalse("the drain took the Watch");
         }
+
+        [Fact(DisplayName = "A system message read from the control queue is no longer owed, even if the run loses it before the delivery stage")]
+        public void Should_Stop_Owing_A_System_Message_Once_It_Is_Read()
+        {
+            var association = new AssociationRegistry().AssociationFor(NewRemote());
+            association.TryEnqueueControl(new OutboundEnvelope(new Watch(ActorRefs.Nobody, ActorRefs.Nobody), null, "/user/target")).Should().BeTrue();
+
+            // What the stream's source does; the run may then be aborted with the element in flight.
+            association.ControlReader.TryRead(out _).Should().BeTrue();
+
+            association.IsSystemMessageOwed.Should().BeFalse("it is in flight, not owed");
+            association.SystemMessageDeliveryState.QueuedForControl.Should().Be(0);
+        }
     }
 }

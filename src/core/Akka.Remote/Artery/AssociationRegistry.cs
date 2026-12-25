@@ -179,6 +179,9 @@ namespace Akka.Remote.Artery
         // 1 while a quarantined-association stop is scheduled; see TryArmQuarantinedStop.
         private int _quarantinedStopArmed;
 
+        // Monotonic ticks of the last traffic that restarts the quarantined stop's idle clock.
+        private long _quarantinedTrafficTicks;
+
         // 1 once a lost connection of the current outage has been logged at WARNING; see TryClaimOutageWarning.
         private int _outageWarned;
 
@@ -339,6 +342,7 @@ namespace Akka.Remote.Artery
                 SingleWriter = false,
                 FullMode = BoundedChannelFullMode.Wait
             });
+            _controlReader = new OwedCountingReader(_controlChannel.Reader, _systemMessageDeliveryState);
             _largeChannel = Channel.CreateBounded<IOutboundEnvelope>(new BoundedChannelOptions(largeQueueCapacity)
             {
                 SingleReader = true,
@@ -411,7 +415,44 @@ namespace Akka.Remote.Artery
         /// infrastructure from <see cref="OutboundReader"/> (task 6.1). Consumed by exactly one
         /// materialized outbound stream, per <see cref="EnsureControlOutboundMaterialized"/>.
         /// </summary>
-        public ChannelReader<IOutboundEnvelope> ControlReader => _controlChannel.Reader;
+        public ChannelReader<IOutboundEnvelope> ControlReader => _controlReader;
+
+        private readonly OwedCountingReader _controlReader;
+
+        /// <summary>
+        /// The control queue's reader, which takes each system message it reads off the owed count
+        /// (<see cref="IsSystemMessageOwed"/>). Both the stream's source and the drains read through
+        /// it, so a system message the run loses after reading it is in flight, not owed.
+        /// </summary>
+        private sealed class OwedCountingReader : ChannelReader<IOutboundEnvelope>
+        {
+            private readonly ChannelReader<IOutboundEnvelope> _inner;
+            private readonly SystemMessageDeliveryState _delivery;
+
+            public OwedCountingReader(ChannelReader<IOutboundEnvelope> inner, SystemMessageDeliveryState delivery)
+            {
+                _inner = inner;
+                _delivery = delivery;
+            }
+
+            public override Task Completion => _inner.Completion;
+            public override bool CanCount => _inner.CanCount;
+            public override int Count => _inner.Count;
+            public override bool CanPeek => _inner.CanPeek;
+            public override bool TryPeek(out IOutboundEnvelope item) => _inner.TryPeek(out item!);
+
+            public override bool TryRead(out IOutboundEnvelope item)
+            {
+                if (!_inner.TryRead(out item!))
+                    return false;
+                if (item.Message is ISystemMessage)
+                    _delivery.SystemMessageTaken();
+                return true;
+            }
+
+            public override ValueTask<bool> WaitToReadAsync(CancellationToken cancellationToken = default) =>
+                _inner.WaitToReadAsync(cancellationToken);
+        }
 
         /// <summary>
         /// The reading side of this association's bounded LARGE-MESSAGE outbound queue (task
@@ -558,14 +599,16 @@ namespace Akka.Remote.Artery
         };
 
         /// <summary>
-        /// Stops each message run whose handshake completed against a uid other than
-        /// <paramref name="uid"/>: what it queued was meant for an incarnation that has gone
-        /// (design.md group 9 rule 6). A run still waiting for its answer goes on to the new one.
+        /// Stops each message run whose handshake completed against a uid other than the current one
+        /// (<paramref name="installed"/> if none): what it queued was meant for an incarnation that has
+        /// gone (design.md group 9 rule 6). A run still waiting for its answer goes on to the new one.
+        /// The current uid is read now, so a late call for an older uid leaves a newer run alone.
         /// </summary>
-        public void StopMessageRunsNotFor(long uid)
+        public void StopMessageRunsNotFor(long installed)
         {
-            StopIfNotFor(_ordinaryRun, uid);
-            StopIfNotFor(_largeRun, uid);
+            var current = CurrentState.UniqueRemoteAddress?.Uid ?? installed;
+            StopIfNotFor(_ordinaryRun, current);
+            StopIfNotFor(_largeRun, current);
         }
 
         internal static void StopIfNotFor(OutboundRun? run, long uid)
@@ -591,6 +634,12 @@ namespace Akka.Remote.Artery
         /// </summary>
         public bool TryArmQuarantinedStop() => Interlocked.CompareExchange(ref _quarantinedStopArmed, 1, 0) == 0;
 
+        /// <summary>Traffic to the quarantined uid: its stop counts idle time from now.</summary>
+        public void QuarantinedTraffic() => Interlocked.Exchange(ref _quarantinedTrafficTicks, _monotonicClock().Ticks);
+
+        /// <summary>How long since <see cref="QuarantinedTraffic"/> was last called.</summary>
+        public TimeSpan QuarantinedIdle => TimeSpan.FromTicks(_monotonicClock().Ticks - Interlocked.Read(ref _quarantinedTrafficTicks));
+
         /// <summary>
         /// Whether the caller logs this outage's lost connection at WARNING: true for the first stream
         /// of the association to lose one, until a connection is established again. The other attempts
@@ -605,6 +654,12 @@ namespace Akka.Remote.Artery
         public void GiveUpBeforeUid() => _givenUpBeforeUid = true;
 
         /// <summary>
+        /// The system messages that waited when the address was given up on have been dropped: later
+        /// ones may wait again (design.md group 9 rule 12).
+        /// </summary>
+        public void ClearGiveUpBeforeUid() => _givenUpBeforeUid = false;
+
+        /// <summary>
         /// Whether system messages to this address may wait, with nothing running, for it to answer a
         /// handshake for the first time (design.md group 9 rule 12): no uid is known, and nothing has
         /// closed, quarantined or given up on the address.
@@ -614,7 +669,7 @@ namespace Akka.Remote.Artery
             state.ClosedUids.IsEmpty && !_givenUpBeforeUid;
 
         /// <summary>Called by the scheduled stop when it runs; see <see cref="TryArmQuarantinedStop"/>.</summary>
-        public void DisarmQuarantinedStop() => Volatile.Write(ref _quarantinedStopArmed, 0);
+        public void DisarmQuarantinedStop() => Interlocked.Exchange(ref _quarantinedStopArmed, 0);
 
         /// <summary>
         /// Publishes the write-side completion task of <paramref name="streamId"/>'s current
@@ -1001,12 +1056,8 @@ namespace Akka.Remote.Artery
         /// </summary>
         public void DrainControlToDropped(Action<IOutboundEnvelope> onDrained)
         {
-            while (_controlChannel.Reader.TryRead(out var envelope))
-            {
-                if (envelope.Message is ISystemMessage)
-                    SystemMessageDeliveryState.SystemMessageTaken();
+            while (_controlReader.TryRead(out var envelope))
                 onDrained(envelope);
-            }
         }
 
         /// <summary>
