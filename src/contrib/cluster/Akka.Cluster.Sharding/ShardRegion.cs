@@ -639,6 +639,13 @@ namespace Akka.Cluster.Sharding
 
         private void InitializeShard(ShardId id, IActorRef shardRef)
         {
+            // may be late, from a shard that is handing off or that was already replaced
+            if (!_shards.TryGetValue(id, out var current) || !current.Equals(shardRef) || _handingOff.Contains(shardRef))
+            {
+                _log.Debug("{0}: Ignoring late initialization of shard [{1}]", _typeName, id);
+                return;
+            }
+
             _log.Debug("{0}: Shard was initialized [{1}]", _typeName, id);
             _startingShards = _startingShards.Remove(id);
             DeliverBufferedMessages(id, shardRef);
@@ -1178,18 +1185,7 @@ namespace Akka.Cluster.Sharding
                     var shard = bho.Shard;
                     _log.Debug("{0}: BeginHandOff shard [{1}]", _typeName, shard);
                     if (_regionByShard.TryGetValue(shard, out var regionRef))
-                    {
-                        if (!_regions.TryGetValue(regionRef, out var updatedShards))
-                            updatedShards = ImmutableHashSet<ShardId>.Empty;
-
-                        updatedShards = updatedShards.Remove(shard);
-
-                        _regions = updatedShards.Count == 0
-                            ? _regions.Remove(regionRef)
-                            : _regions.SetItem(regionRef, updatedShards);
-
-                        _regionByShard.Remove(shard);
-                    }
+                        RemoveShardHome(shard, regionRef);
 
                     Sender.Tell(new ShardCoordinator.BeginHandOffAck(shard));
                 }
@@ -1229,6 +1225,20 @@ namespace Akka.Cluster.Sharding
                     Unhandled(message);
                     break;
             }
+        }
+
+        private void RemoveShardHome(ShardId shard, IActorRef regionRef)
+        {
+            if (!_regions.TryGetValue(regionRef, out var updatedShards))
+                updatedShards = ImmutableHashSet<ShardId>.Empty;
+
+            updatedShards = updatedShards.Remove(shard);
+
+            _regions = updatedShards.Count == 0
+                ? _regions.Remove(regionRef)
+                : _regions.SetItem(regionRef, updatedShards);
+
+            _regionByShard.Remove(shard);
         }
 
         private void UpdateRegionShards(IActorRef regionRef, string shard)
@@ -1307,7 +1317,14 @@ namespace Akka.Cluster.Sharding
             if (_startingShards.Count > 0 && _startingShards.Contains(id))
                 return ActorRefs.Nobody;
 
-            if (_shards.TryGetValue(id, out var shard)) return shard ?? ActorRefs.Nobody;
+            if (_shards.TryGetValue(id, out var shard))
+            {
+                // a shard that is handing off doesn't process messages anymore, they are buffered until it has terminated
+                if (_handingOff.Count > 0 && _handingOff.Contains(shard))
+                    return ActorRefs.Nobody;
+                return shard ?? ActorRefs.Nobody;
+            }
+
             if (_entityProps == null)
                 throw new IllegalStateException("Shard must not be allocated to a proxy only ShardRegion");
 
@@ -1429,6 +1446,13 @@ namespace Akka.Cluster.Sharding
                     // The coordinator's Active handler will only deallocate if no rebalance
                     // is currently in progress for this shard.
                     _coordinator?.Tell(new ShardCoordinator.ShardStopped(shard));
+
+                    // The coordinator may now allocate the shard to another region, so don't start it here again
+                    // before the coordinator has answered where it is located.
+                    if (_regionByShard.TryGetValue(shard, out var owner) && owner.Equals(Self))
+                        RemoveShardHome(shard, owner);
+                    if (_shardBuffers.Contains(shard))
+                        _coordinator?.Tell(new ShardCoordinator.GetShardHome(shard));
                 }
                 else
                 {
