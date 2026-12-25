@@ -107,10 +107,14 @@ public abstract class V2PortSpec : AkkaSpec
     /// <summary>Starts the snapshot file names: <c>Snapshots/{SnapshotPrefix}.{case}.legacy.verified.txt</c>. Defaults to the spec's type name.</summary>
     protected virtual string SnapshotPrefix => GetType().Name;
 
-    /// <summary>Use one compact snapshot per wire format, with one hex-encoded row per corpus case.</summary>
+    /// <summary>The corpus the legacy serializer must round-trip.</summary>
     protected virtual IReadOnlyList<V2PortCase> LegacyCases => Cases;
 
+    /// <summary>Use one compact snapshot per wire format, with one hex-encoded row per corpus case.</summary>
     protected virtual bool UseCompactGoldenSnapshots => false;
+
+    /// <summary>Returns the corpus for the selected golden snapshot.</summary>
+    protected virtual IReadOnlyList<V2PortCase> GetGoldenCases(bool legacy) => legacy ? LegacyCases : Cases;
 
     /// <summary>Overrides comparison of compact legacy snapshots for platform-specific wire metadata.</summary>
     protected virtual StringCompare? LegacyCompactSnapshotComparer => null;
@@ -165,11 +169,11 @@ public abstract class V2PortSpec : AkkaSpec
         var legacy = CreateLegacy(Node);
         var v2 = CreateV2(Node);
 
-        foreach (var c in Cases)
-        {
+        foreach (var c in LegacyCases)
             AssertSame(c, Sys.Serialization.Deserialize(legacy.ToBinary(c.Message), legacy.Identifier, c.Manifest), "legacy id");
+
+        foreach (var c in Cases)
             AssertSame(c, Sys.Serialization.Deserialize(v2.ToBinary(c.Message), v2.Identifier, c.V2Manifest ?? c.Manifest), "V2 id");
-        }
     }
 
     [Fact(DisplayName = "Should_KeepLegacyBinding_When_V2RowIsReadOnly")]
@@ -273,7 +277,7 @@ public abstract class V2PortSpec : AkkaSpec
     private async Task VerifyAll(string kind, int serializerId, Func<V2PortCase, byte[]> serialize,
         Func<V2PortCase, string> manifest)
     {
-        var cases = kind == "legacy" ? LegacyCases : Cases;
+        var cases = GetGoldenCases(legacy: kind == "legacy");
         if (UseCompactGoldenSnapshots)
         {
             var snapshot = new StringBuilder().Append("serializer-id: ").AppendLine(serializerId.ToString());

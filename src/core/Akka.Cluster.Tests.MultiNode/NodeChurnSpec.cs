@@ -34,29 +34,18 @@ namespace Akka.Cluster.Tests.MultiNode
             CommonConfig = DebugConfig(false)
                 .WithFallback(ConfigurationFactory.ParseString(@"
                   akka.cluster.run-coordinated-shutdown-when-down = on
-                  # MultiNodeSpec.BaseConfig sets cluster.downing-provider-class to empty
-                  # (MultiNodeSpec.cs:420), so ANY value here selects the legacy AutoDowning provider
-                  # (ClusterSettings.cs:95-103), not the keep-majority SBR that Cluster.cs:128-130
-                  # promises in its warning. AutoDowning has no quorum logic: both sides of a
-                  # partition down each other and neither heals.
-                  #
-                  # This spec does not need a downing provider. It removes every transient member with
+                  # MultiNodeSpec.BaseConfig sets cluster.downing-provider-class to empty, which selects
+                  # NoDowning. This spec does not need a downing provider. It removes every transient member with
                   # an explicit Leave (odd rounds) or Down (even rounds) and waits for the removal in
                   # AwaitRemovedAsync. The leader removes a Down or Exiting member as soon as it is
                   # unreachable or terminated (ClusterDaemon.cs:2345-2348 with
                   # MembershipState.RemoveUnreachableWithMemberStatus), which needs only the failure
                   # detector.
                   #
-                  # Pekko's NodeChurnSpec keeps auto-down-unreachable-after = 1s; this port turns it
-                  # off on purpose, not by omission. Legacy auto-down is a second, uncoordinated
-                  # downing path with no quorum logic of its own, so leaving it on here would race the
-                  # explicit Leave/Down calls above with an independent auto-down decision. With it
-                  # off, the widened acceptable-heartbeat-pause below is the only guard against the
-                  # measured 5.628s heartbeat stall - there is no second downing path left to catch
-                  # what it misses.
-                  akka.cluster.auto-down-unreachable-after = off
-
-                  # Only guard against that stall now that auto-down above is off.
+                  # Pekko's NodeChurnSpec uses auto-down; this port leaves it out on purpose, because an
+                  # independent auto-down decision would race the explicit Leave/Down calls. The widened
+                  # acceptable-heartbeat-pause below is the only guard against the measured 5.628s
+                  # heartbeat stall.
                   # MultiNodeClusterSpec.ClusterConfig() sets heartbeat-interval = 500ms but leaves
                   # acceptable-heartbeat-pause at the 3s default (Cluster.conf:219), and
                   # akka.test.timefactor does not dilate failure-detector settings. Measured: a

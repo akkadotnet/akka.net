@@ -263,6 +263,27 @@ Remote deployment requires resolving the actor type on the receiving node. With
 `Akka.DynamicTypeLoading` disabled, create the actor locally on the destination and send it
 messages.
 
+## Miscellaneous Remoting Messages
+
+Akka.Remote can read both the original Protobuf serializer, ID 16, and its MessagePack
+counterpart, ID 56. Both use the same manifests for actor identification and references,
+control messages, watcher heartbeats, status replies, and routing configuration.
+
+Leave `akka.actor.serialization-v2` off while peers still need the ID 16 writer. Once all
+readers support ID 56, turn V2 on to select `akka-misc-v2` for the types bound to `akka-misc`.
+Systems that already have V2 enabled select ID 56 on upgrade. To keep writing ID 16 with V2
+enabled for other protocols, explicitly pin all of the `akka-misc` bindings to that alias.
+
+The MessagePack writer preserves configured virtual node counts in consistent-hashing pools.
+Both readers apply the same remote exception rules to `Status.Failure`. A cause represented
+by `RemoteException` records the original type name along with the message, source, stack
+trace, and inner exception. Correlation IDs, status payloads, and custom resizers continue
+to use their configured serializers.
+
+ID 56 writes `DefaultResizer`, `FromConfig` and `RemoteScope` only as those exact types. ID 16
+replaced a subclass with its base type without an error; ID 56 throws. Bind your own subclass to
+its own serializer before enabling V2.
+
 ## Enabling Artery
 
 Moving an existing deployment? Follow [Migrating From DotNetty to Artery](docs/articles/remoting/dotnetty-to-artery.md)

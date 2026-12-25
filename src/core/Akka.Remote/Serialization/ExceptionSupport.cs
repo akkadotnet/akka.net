@@ -5,17 +5,18 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
+using System.Runtime.Serialization;
 using System.Threading.Tasks;
 using Akka.Actor;
+using Akka.Remote.Serialization.Proto.Msg;
 using Akka.Util;
 using Google.Protobuf;
-using System.Runtime.Serialization;
-using Akka.Remote.Serialization.Proto.Msg;
 
 namespace Akka.Remote.Serialization
 {
@@ -46,30 +47,30 @@ namespace Akka.Remote.Serialization
             _wrappedPayloadSupport = new WrappedPayloadSupport(system);
         }
 
-        public byte[] SerializeException(Exception exception)
+        public byte[] SerializeException(Exception? exception)
         {
             return ExceptionToProto(exception).ToByteArray();
         }
 
-        internal Proto.Msg.ExceptionData ExceptionToProto(Exception exception)
+        internal Proto.Msg.ExceptionData ExceptionToProto(Exception? exception)
         {
             return ExceptionToProtoNet(exception);
         }
 
-        public Exception DeserializeException(byte[] bytes)
+        public Exception? DeserializeException(byte[] bytes)
         {
             var proto = Proto.Msg.ExceptionData.Parser.ParseFrom(bytes);
             return ExceptionFromProto(proto);
         }
 
-        internal Exception ExceptionFromProto(Proto.Msg.ExceptionData proto)
+        internal Exception? ExceptionFromProto(Proto.Msg.ExceptionData? proto)
         {
             return ExceptionFromProtoNet(proto);
         }
 
         private readonly FormatterConverter _defaultFormatterConverter = new();
 
-        public Proto.Msg.ExceptionData ExceptionToProtoNet(Exception exception)
+        public Proto.Msg.ExceptionData ExceptionToProtoNet(Exception? exception)
         {
             var message = new Proto.Msg.ExceptionData();
 
@@ -79,7 +80,7 @@ namespace Akka.Remote.Serialization
             var exceptionType = exception.GetType();
 
             // an exception from another node keeps the type it had there, so sending it on changes nothing
-            message.TypeName = exception is RemoteException remote ? remote.OriginalTypeName : exceptionType.TypeQualifiedName();
+            message.TypeName = GetOriginalTypeName(exception);
             message.Message = exception.Message;
             message.StackTrace = exception.StackTrace ?? "";
             message.Source = exception.Source ?? "";
@@ -90,7 +91,7 @@ namespace Akka.Remote.Serialization
                 ? forwardedFrom.AssemblyFullName[..forwardedFrom.AssemblyFullName.IndexOf(',')] 
                 : string.Empty;
 
-            var serializable = exception as ISerializable;
+            var serializable = (ISerializable)exception;
             var serializationInfo = new SerializationInfo(exceptionType, _defaultFormatterConverter);
             serializable.GetObjectData(serializationInfo, new StreamingContext());
 
@@ -116,15 +117,22 @@ namespace Akka.Remote.Serialization
         /// Reads an exception as a <see cref="RemoteException"/>. The types Akka's own code matches on keep their type;
         /// they are built through their public constructors. Custom fields are not read.
         /// </summary>
-        public Exception ExceptionFromProtoNet(Proto.Msg.ExceptionData proto)
+        public Exception? ExceptionFromProtoNet(Proto.Msg.ExceptionData? proto)
         {
             if (proto is null || string.IsNullOrEmpty(proto.TypeName))
                 return null;
 
-            var message = proto.Message;
-            var inner = ExceptionFromProto(proto.InnerException);
+            return RestoreException(proto.TypeName, proto.Message, proto.Source, proto.StackTrace,
+                ExceptionFromProto(proto.InnerException));
+        }
 
-            var typeName = proto.TypeName.AsSpan();
+        internal static string GetOriginalTypeName(Exception exception)
+            => exception is RemoteException remote ? remote.OriginalTypeName : exception.GetType().TypeQualifiedName();
+
+        internal static Exception RestoreException(string originalTypeName, string? message, string? source,
+            string? stackTrace, Exception? inner)
+        {
+            var typeName = originalTypeName.AsSpan();
             var comma = typeName.IndexOf(',');
             Exception exception = (comma < 0 ? typeName : typeName[..comma]) switch
             {
@@ -137,17 +145,14 @@ namespace Akka.Remote.Serialization
                 // TailChopping routees catch these two
                 "Akka.Actor.AskTimeoutException" => new AskTimeoutException(message),
                 "System.Threading.Tasks.TaskCanceledException" => new TaskCanceledException(message, inner),
-                _ => new RemoteException(proto.TypeName, message, inner)
+                _ => new RemoteException(originalTypeName, message, inner)
             };
 
-            exception.Source = ValueOrNull(proto.Source);
-            if (!string.IsNullOrEmpty(proto.StackTrace))
-                ExceptionDispatchInfo.SetRemoteStackTrace(exception, proto.StackTrace);
+            exception.Source = string.IsNullOrEmpty(source) ? null : source;
+            if (!string.IsNullOrEmpty(stackTrace))
+                ExceptionDispatchInfo.SetRemoteStackTrace(exception, stackTrace);
 
             return exception;
         }
-
-        private static string ValueOrNull(string value)
-            => string.IsNullOrEmpty(value) ? null : value;
     }
 }

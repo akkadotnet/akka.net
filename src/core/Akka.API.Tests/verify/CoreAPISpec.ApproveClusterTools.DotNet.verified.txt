@@ -14,32 +14,42 @@ namespace Akka.Cluster.Tools.Client
         protected override void PreStart() { }
         protected override bool Receive(object message) { }
         public static Akka.Actor.Props Props(Akka.Cluster.Tools.Client.ClusterClientSettings settings) { }
+        [Akka.Serialization.V2.AkkaSerializable(Manifest="AC")]
         [System.Serializable]
         public sealed class Publish : Akka.Cluster.Tools.Client.IClusterClientProtocolMessage, System.IEquatable<Akka.Cluster.Tools.Client.ClusterClient.Publish>
         {
             public Publish(string topic, object message) { }
+            [Akka.Serialization.V2.AkkaField(2)]
             public object Message { get; }
+            [Akka.Serialization.V2.AkkaField(1)]
             public string Topic { get; }
             public bool Equals(Akka.Cluster.Tools.Client.ClusterClient.Publish other) { }
             public override bool Equals(object obj) { }
             public override int GetHashCode() { }
         }
+        [Akka.Serialization.V2.AkkaSerializable(Manifest="AA")]
         [System.Serializable]
         public sealed class Send : Akka.Cluster.Tools.Client.IClusterClientProtocolMessage, System.IEquatable<Akka.Cluster.Tools.Client.ClusterClient.Send>
         {
             public Send(string path, object message, bool localAffinity = false) { }
+            [Akka.Serialization.V2.AkkaField(3)]
             public bool LocalAffinity { get; }
+            [Akka.Serialization.V2.AkkaField(2)]
             public object Message { get; }
+            [Akka.Serialization.V2.AkkaField(1)]
             public string Path { get; }
             public bool Equals(Akka.Cluster.Tools.Client.ClusterClient.Send other) { }
             public override bool Equals(object obj) { }
             public override int GetHashCode() { }
         }
+        [Akka.Serialization.V2.AkkaSerializable(Manifest="AB")]
         [System.Serializable]
         public sealed class SendToAll : Akka.Cluster.Tools.Client.IClusterClientProtocolMessage, System.IEquatable<Akka.Cluster.Tools.Client.ClusterClient.SendToAll>
         {
             public SendToAll(string path, object message) { }
+            [Akka.Serialization.V2.AkkaField(2)]
             public object Message { get; }
+            [Akka.Serialization.V2.AkkaField(1)]
             public string Path { get; }
             public bool Equals(Akka.Cluster.Tools.Client.ClusterClient.SendToAll other) { }
             public override bool Equals(object obj) { }

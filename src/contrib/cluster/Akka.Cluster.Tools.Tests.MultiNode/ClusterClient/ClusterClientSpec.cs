@@ -34,7 +34,11 @@ public class ClusterClientSpecConfig : MultiNodeConfig
     public RoleName Third { get; }
     public RoleName Fourth { get; }
 
-    public ClusterClientSpecConfig()
+    public ClusterClientSpecConfig() : this(ConfigurationFactory.Empty)
+    {
+    }
+
+    protected ClusterClientSpecConfig(Config overrides)
     {
         Client = Role("client");
         First = Role("first");
@@ -42,12 +46,11 @@ public class ClusterClientSpecConfig : MultiNodeConfig
         Third = Role("third");
         Fourth = Role("fourth");
 
-        CommonConfig = ConfigurationFactory.ParseString(@"
+        CommonConfig = overrides.WithFallback(ConfigurationFactory.ParseString(@"
                 akka.loglevel = DEBUG
                 akka.testconductor.query-timeout = 1m # we were having timeouts shutting down nodes with 5s default
                 akka.actor.provider = cluster
                 akka.remote.log-remote-lifecycle-events = off
-                akka.cluster.auto-down-unreachable-after = 0s
                 akka.cluster.failure-detector.acceptable-heartbeat-pause = 6s # de-flake: cluster-level FD (distinct from client FD below); absorb CI stalls during formation
                 akka.cluster.client.heartbeat-interval = 1s
                 akka.cluster.client.acceptable-heartbeat-pause = 3s
@@ -58,7 +61,8 @@ public class ClusterClientSpecConfig : MultiNodeConfig
                 akka.cluster.client.receptionist.acceptable-heartbeat-pause = 10s
                 akka.cluster.client.receptionist.failure-detection-interval = 1s
                 akka.test.filter-leeway = 10s
-            ")
+            "))
+            .WithFallback(AutoDowning.GetConfig(TimeSpan.Zero))
             .WithFallback(ClusterClientReceptionist.DefaultConfig())
             .WithFallback(DistributedPubSub.DefaultConfig());
 
