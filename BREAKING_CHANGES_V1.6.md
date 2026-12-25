@@ -136,12 +136,15 @@ add `Wire` when the bytes on the wire change.
     `system-message-buffer-size` of them; they are dropped on a close, any quarantine of the
     address, shutdown, or give-up. A cluster member that is never downed and never answers
     holds them for ever.
-  - *Quarantine.* Quarantine stops the streams once the quarantined peer has been idle for the
-    new `akka.remote.artery.advanced.stop-quarantined-after-idle` (default `3s`). Only the
-    peer's own traffic, heartbeats included, holds the stop off; nothing this side sends does.
-    A heartbeat from a quarantined peer still draws a notice at most once a second, and that
-    notice starts control again if it has stopped (#9010), so a peer that keeps talking has one
-    connection, and its streams stop once it goes quiet. A quarantine of a uid that
+  - *Quarantine.* Quarantine stops the streams once nothing has arrived from the quarantined
+    peer for the new `akka.remote.artery.advanced.stop-quarantined-after-idle` (default `3s`),
+    but never less than three `control-heartbeat-interval`s (15 s at the defaults). All the
+    peer's traffic holds the stop off, heartbeats and its answers to our heartbeats included;
+    nothing this side sends does. A live quarantined peer therefore keeps one control
+    connection for as long as it lives, as before; a gone one answers nothing, and its streams
+    stop. A heartbeat from a quarantined peer still draws a notice at most once a second, and
+    any other message draws one every time, as before. The notice starts control again if it
+    has stopped (#9010). A quarantine of a uid that
     has not handshaked yet is remembered and applies once it does. A cluster member removed
     gracefully has its streams stopped.
   - *Akka.Streams.* The sources from `ChannelSource.Create` and `ChannelSource.FromReader` now
