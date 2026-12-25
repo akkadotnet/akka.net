@@ -128,8 +128,11 @@ add `Wire` when the bytes on the wire change.
     quarantines the peer. In flight at a stop and not reported (as before this change): frames
     already handed to a connection that failed, one element waiting in the connection's restart
     stage, encoded batches in the lane merge buffer when `outbound-lanes` is above 1, and, when
-    the stream ends from inside (a handshake timeout or the connection giving up), an element
-    passing between two of its stages.
+    the stream ends from inside (a handshake timeout, the connection giving up, a stage that
+    fails by itself such as a system message that cannot be serialized, or the transport's kill
+    switch at shutdown once `flush-wait-on-shutdown` has passed), an element passing between two
+    of its stages. On the ordinary stream that element can be an encoded batch of up to 32
+    messages.
   - *Restarts.* A peer that restarts at the same address does not receive what was queued for
     its previous incarnation.
   - *Waiting system messages.* System messages (a `Watch`, say) sent to an address that has

@@ -425,18 +425,28 @@ the run (rule 6). So frames reach the new system only in the time between it lea
 us learning its uid: at most about one network trip. Pekko has the same gap. Closing it needs a
 wire change. A run that started after a stop is not exposed (rule 7).
 
+**Known limit.** When a lane fails to start, the gate is reset while the lanes that did start are
+still stopping, so an old lane's head can read one message meant for the next run and lose it,
+unreported, in the aborted merge hub. Only a failed start does this, in practice at teardown.
+
+**Known limit.** Once a head has completed because its queue completed (only at transport
+shutdown), a later stop of the run no longer reaches the stages below it; the transport's kill
+switch ends them. Pekko, and a kill switch at the head, behave the same.
+
 **In flight at a stop, not reported.** A stop publishes `Dropped` for everything it can see. These
 are not seen, and all of them were lost the same way before this change (`d60937c99`):
 - frames handed to a TCP connection that then failed;
 - one element the lost connection never took, waiting in the restart stage during backoff (an
   encoded frame, or an encoded batch on the ordinary stream);
 - with `outbound-lanes` above 1, encoded batches buffered in the merge hub (up to 16 per lane);
-- when something inside the chain ends it (a handshake timeout, the restart budget used up, or
-  the transport's kill switch once `flush-wait-on-shutdown` has passed), the stages upstream of
-  that point are cancelled, and an element in transit between two of them is lost: at most one
-  per stage boundary, and only when the interpreter was paused at its event limit. On control
-  such an element can be a system message that has left the queue but not yet reached the
-  delivery buffer.
+- when something inside the chain ends it (a handshake timeout, the restart budget used up, a
+  stage that fails by itself, such as the encoder on a system message it cannot serialize, or the
+  transport's kill switch once `flush-wait-on-shutdown` has passed), the stages upstream of that
+  point are cancelled, and an element in transit between two of them is lost: at most one per
+  stage boundary, and only when the interpreter was paused at its event limit. Past the encoder
+  that element is already encoded: on the ordinary stream, a batch of up to 32 messages. On
+  control such an element can be a system message that has left the queue but not yet reached
+  the delivery buffer.
 A stop of the run from outside the chain (quarantine, close, a new incarnation, control stopping
 the message streams) starts at the head and loses nothing between the queue and the encoder.
 None of these is reachable without changing Akka.Streams' restart stage, merge hub or interpreter.
