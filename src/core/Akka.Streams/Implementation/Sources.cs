@@ -991,9 +991,12 @@ namespace Akka.Streams.Implementation
                 }
                 catch (Exception ex) // including cancellation
                 {
-                    log.Error(ex, "Failed to close the resource of a stopped UnfoldResourceValueTaskAsync");
+                    LogCloseFailure(ex, log);
                 }
             }
+
+            private static void LogCloseFailure(Exception ex, ILoggingAdapter log)
+                => log.Error(ex, "Failed to close the resource of a stopped UnfoldResourceValueTaskAsync");
 
             private void RestartResource()
             {
@@ -1005,7 +1008,7 @@ namespace Akka.Streams.Implementation
 
             private void CloseResource(Action onClosed)
             {
-                var closedCallback = GetAsyncCallback<Try<Done>>(done =>
+                var closedCallback = GetTypedAsyncCallback<Try<Done>>(done =>
                 {
                     if (done.IsSuccess) onClosed();
                     else FailStage(done.Failure.Value);
@@ -1014,10 +1017,10 @@ namespace Akka.Streams.Implementation
                 // if this throws the stage fails with the resource still open, and PostStop tries to close it again
                 var closing = _stage._close(_state.Value);
                 _state = Option<TSource>.None;
-                _ = NotifyClosed(closing, closedCallback);
+                _ = NotifyClosed(closing, closedCallback, Log);
             }
 
-            private static async Task NotifyClosed(ValueTask closing, Action<Try<Done>> closedCallback)
+            private static async Task NotifyClosed(ValueTask closing, IAsyncCallback<Try<Done>> closedCallback, ILoggingAdapter log)
             {
                 Try<Done> result;
                 try
@@ -1030,7 +1033,16 @@ namespace Akka.Streams.Implementation
                     result = new Try<Done>(ex);
                 }
 
-                closedCallback(result);
+                try
+                {
+                    await closedCallback.InvokeWithFeedback(result).ConfigureAwait(false);
+                }
+                catch (StreamDetachedException)
+                {
+                    // stream stopped while the resource was closing, so the stage can no longer fail with the error
+                    if (!result.IsSuccess)
+                        LogCloseFailure(result.Failure.Value, log);
+                }
             }
 
             // the logger is taken here because NotifyCreated continues outside the stage, where getting it is not safe
@@ -1041,7 +1053,11 @@ namespace Akka.Streams.Implementation
                 Try<TSource> resource;
                 try
                 {
-                    resource = new Try<TSource>(await creating.ConfigureAwait(false));
+                    var created = await creating.ConfigureAwait(false);
+                    // a Try holding null is neither a success nor a failure
+                    resource = created is null
+                        ? new Try<TSource>(new InvalidOperationException("The create function of UnfoldResourceValueTaskAsync returned null instead of a resource"))
+                        : new Try<TSource>(created);
                 }
                 catch (Exception ex) // including cancellation
                 {

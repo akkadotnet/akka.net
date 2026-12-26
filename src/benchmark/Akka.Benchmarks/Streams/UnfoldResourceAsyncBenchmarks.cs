@@ -147,16 +147,9 @@ public class UnfoldResourceAsyncBenchmarks
                     }
                 }
             }
-            try
+            await foreach (var v in GetEnumerator(straightCh.Reader))
             {
-                await foreach (var v in GetEnumerator(straightCh.Reader))
-                {
 
-                }
-            }
-            catch (ChannelClosedException)
-            {
-                // completed by Cleanup
             }
         });
 
@@ -182,16 +175,9 @@ public class UnfoldResourceAsyncBenchmarks
                     }
                 }
             }
-            try
+            await foreach (var v in GetEnumerator(straightYieldCh.Reader))
             {
-                await foreach (var v in GetEnumerator(straightYieldCh.Reader))
-                {
 
-                }
-            }
-            catch (ChannelClosedException)
-            {
-                // completed by Cleanup
             }
         });
     }
@@ -206,7 +192,11 @@ public class UnfoldResourceAsyncBenchmarks
         // reuse its pending read when there is one, which would add allocations to what is measured.
         straightCh.Writer.TryComplete();
         straightYieldCh.Writer.TryComplete();
-        await Task.WhenAll(straightTask, straightYieldTask);
+        await Task.WhenAll(EndOfChannel(straightTask), EndOfChannel(straightYieldTask));
+
+        // The consumers read until the channel is closed. Anything else that ended them is a failed benchmark.
+        static Task EndOfChannel(Task consumer)
+            => consumer.ContinueWith(t => t.Exception?.Handle(e => e is ChannelClosedException), TaskScheduler.Default);
     }
 
     [Benchmark]

@@ -116,10 +116,11 @@ Can be used to implement many stateful sources without having to touch the more 
 ### UnfoldValueTaskAsync
 
 Just like ``UnfoldAsync``, but the fold function returns a ``ValueTask``, with internal pooling to minimize allocation and improve latency.
+The result is an ``Option`` holding a tuple of the next state and the element to emit. Return ``None`` to end the source.
 
-**emits** when there is demand and unfold state returned task completes with not null value
+**emits** when there is demand and the ``ValueTask`` returned by the unfold function completes with ``Some`` value
 
-**completes** when the task returned by the unfold function completes with an null value
+**completes** when the ``ValueTask`` returned by the unfold function completes with ``None``
 
 ### Empty
 
