@@ -31,7 +31,8 @@ namespace Akka.Persistence.Tests.Serialization
         private const string SwitchName = "Akka.DynamicTypeLoading";
 
         public PersistenceManifestSpec(ITestOutputHelper output)
-            : base(ConfigurationFactory.FromResource<Persistence>("Akka.Persistence.persistence.conf"), output)
+            : base(ConfigurationFactory.ParseString("akka.actor.serialization-settings.allow-unregistered-types = on")
+                .WithFallback(ConfigurationFactory.FromResource<Persistence>("Akka.Persistence.persistence.conf")), output)
         {
         }
 

@@ -129,7 +129,7 @@ namespace Akka.Cluster.Sharding
         public override int GetHashCode() { }
         public override string ToString() { }
     }
-    public sealed class EntityLocation
+    public sealed class EntityLocation : Akka.Actor.INoSerializationVerificationNeeded
     {
         public EntityLocation(string entityId, string shardId, Akka.Actor.Address shardRegion, Akka.Util.Option<Akka.Actor.IActorRef> entityRef) { }
         public string EntityId { get; }
@@ -164,7 +164,7 @@ namespace Akka.Cluster.Sharding
         public static readonly Akka.Cluster.Sharding.GetCurrentRegions Instance;
         public override string ToString() { }
     }
-    public sealed class GetEntityLocation : Akka.Cluster.Sharding.IShardRegionQuery
+    public sealed class GetEntityLocation : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Sharding.IShardRegionQuery
     {
         public GetEntityLocation(string entityId, System.TimeSpan timeout) { }
         public string EntityId { get; }
@@ -185,7 +185,7 @@ namespace Akka.Cluster.Sharding
         public override string ToString() { }
     }
     [System.Serializable]
-    public sealed class GracefulShutdown : Akka.Cluster.Sharding.IShardRegionCommand
+    public sealed class GracefulShutdown : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Sharding.IShardRegionCommand
     {
         public static readonly Akka.Cluster.Sharding.GracefulShutdown Instance;
     }
@@ -218,7 +218,7 @@ namespace Akka.Cluster.Sharding
         System.Threading.Tasks.Task<Akka.Actor.IActorRef> AllocateShard(Akka.Actor.IActorRef requester, string shardId, System.Collections.Immutable.IImmutableDictionary<Akka.Actor.IActorRef, System.Collections.Immutable.IImmutableList<string>> currentShardAllocations);
         System.Threading.Tasks.Task<System.Collections.Immutable.IImmutableSet<string>> Rebalance(System.Collections.Immutable.IImmutableDictionary<Akka.Actor.IActorRef, System.Collections.Immutable.IImmutableList<string>> currentShardAllocations, System.Collections.Immutable.IImmutableSet<string> rebalanceInProgress);
     }
-    public interface IShardRegionCommand { }
+    public interface IShardRegionCommand : Akka.Actor.INoSerializationVerificationNeeded { }
     public interface IShardRegionQuery { }
     [Akka.Annotations.InternalApi]
     public interface IShardingBufferMessageAdapter
@@ -239,7 +239,7 @@ namespace Akka.Cluster.Sharding
         public override System.Threading.Tasks.Task<System.Collections.Immutable.IImmutableSet<string>> Rebalance(System.Collections.Immutable.IImmutableDictionary<Akka.Actor.IActorRef, System.Collections.Immutable.IImmutableList<string>> currentShardAllocations, System.Collections.Immutable.IImmutableSet<string> rebalanceInProgress) { }
     }
     [System.Serializable]
-    public sealed class Passivate : Akka.Cluster.Sharding.IShardRegionCommand
+    public sealed class Passivate : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Sharding.IShardRegionCommand
     {
         public Passivate(object stopMessage) { }
         public object StopMessage { get; }
@@ -452,15 +452,15 @@ namespace Akka.Cluster.Sharding.Delivery
     public static class ShardingProducerController
     {
         public static Akka.Actor.Props Create<T>(string producerId, Akka.Actor.IActorRef shardRegion, Akka.Util.Option<Akka.Actor.Props> durableQueue, Akka.Cluster.Sharding.Delivery.ShardingProducerController.Settings settings) { }
-        public interface IShardingProducerControllerCommand<T> { }
-        public sealed class MessageWithConfirmation<T> : Akka.Cluster.Sharding.Delivery.ShardingProducerController.IShardingProducerControllerCommand<T>, System.IEquatable<Akka.Cluster.Sharding.Delivery.ShardingProducerController.MessageWithConfirmation<T>>
+        public interface IShardingProducerControllerCommand<T> : Akka.Actor.INoSerializationVerificationNeeded { }
+        public sealed class MessageWithConfirmation<T> : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Sharding.Delivery.ShardingProducerController.IShardingProducerControllerCommand<T>, System.IEquatable<Akka.Cluster.Sharding.Delivery.ShardingProducerController.MessageWithConfirmation<T>>
         {
             public MessageWithConfirmation(string EntityId, T Message, Akka.Actor.IActorRef ReplyTo) { }
             public string EntityId { get; init; }
             public T Message { get; init; }
             public Akka.Actor.IActorRef ReplyTo { get; init; }
         }
-        public sealed class RequestNext<T> : System.IEquatable<Akka.Cluster.Sharding.Delivery.ShardingProducerController.RequestNext<T>>
+        public sealed class RequestNext<T> : Akka.Actor.INoSerializationVerificationNeeded, System.IEquatable<Akka.Cluster.Sharding.Delivery.ShardingProducerController.RequestNext<T>>
         {
             public RequestNext(Akka.Actor.IActorRef SendNextTo, Akka.Actor.IActorRef AskNextToRef, System.Collections.Immutable.ImmutableHashSet<string> EntitiesWithDemand, System.Collections.Immutable.ImmutableDictionary<string, int> BufferedForEntitiesWithoutDemand) { }
             public Akka.Actor.IActorRef AskNextToRef { get; init; }
@@ -480,7 +480,7 @@ namespace Akka.Cluster.Sharding.Delivery
             public static Akka.Cluster.Sharding.Delivery.ShardingProducerController.Settings Create(Akka.Actor.ActorSystem system) { }
             public static Akka.Cluster.Sharding.Delivery.ShardingProducerController.Settings Create(Akka.Configuration.Config config, Akka.Configuration.Config producerControllerConfig) { }
         }
-        public sealed class Start<T> : Akka.Cluster.Sharding.Delivery.ShardingProducerController.IShardingProducerControllerCommand<T>
+        public sealed class Start<T> : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Sharding.Delivery.ShardingProducerController.IShardingProducerControllerCommand<T>
         {
             public Start(Akka.Actor.IActorRef producer) { }
             public Akka.Actor.IActorRef Producer { get; }

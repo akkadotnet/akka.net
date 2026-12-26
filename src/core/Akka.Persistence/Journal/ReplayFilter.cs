@@ -90,7 +90,8 @@ namespace Akka.Persistence.Journal
                 throw new ArgumentNullException(nameof(maxOldWriters), "maxOldWriters must be > 0");
             if (mode == ReplayFilterMode.Disabled)
                 throw new ArgumentNullException(nameof(mode), "mode must not be Disabled");
-            return Actor.Props.Create(() => new ReplayFilter(persistentActor, mode, windowSize, maxOldWriters, debugEnabled));
+            return Actor.Props.Create(() => new ReplayFilter(persistentActor, mode, windowSize, maxOldWriters, debugEnabled))
+                .WithDeploy(Deploy.Local);
         }
 
         /// <summary>

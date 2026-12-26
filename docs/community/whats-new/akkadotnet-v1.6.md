@@ -11,6 +11,12 @@ Akka.NET v1.6 is in beta. Breaking changes are tracked in [`BREAKING_CHANGES_V1.
 
 `Ask` without an explicit timeout now defaults to `5s` and fails with `AskTimeoutException` if no reply arrives. To restore the previous default, set `akka.actor.ask-timeout = infinite` or use `WithActorAskTimeout(Timeout.InfiniteTimeSpan)` in Akka.Hosting.
 
+## Types Need a Serializer Binding
+
+A type without a serializer binding can no longer be sent to another node or persisted. Akka.NET v1.5 wrote such types with Newtonsoft.Json; v1.6 throws a `SerializationException` that names the type. Plain values such as `string`, `int` and `Guid` still work, and data that is already stored can still be read.
+
+Give your messages a [source-generated serializer](xref:source-generated-serialization), or set `akka.actor.serialization-settings.allow-unregistered-types = true` (`WithStrictSerialization(false)` in Akka.Hosting) to keep the old behavior. If you bound `System.Object` to a serializer such as Hyperion, you need that setting too. See [Unregistered Types](xref:serialization#unregistered-types).
+
 ## Serialization V2 (Source-Generated MessagePack Serializers)
 
 Serialization V2 lets you declare a message's wire schema with attributes and have a Roslyn source generator write the serializer at compile time. The generated code uses [MessagePack](https://msgpack.org/), does not use reflection, and registers serializers without runtime type scanning, which suits AOT and trimming. The full reference is [Source-Generated MessagePack Serialization](xref:source-generated-serialization).

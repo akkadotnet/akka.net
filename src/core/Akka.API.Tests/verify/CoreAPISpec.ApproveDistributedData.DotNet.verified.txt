@@ -161,7 +161,7 @@ namespace Akka.DistributedData
         public FlagKey(string id) { }
     }
     [System.Serializable]
-    public sealed class FlushChanges
+    public sealed class FlushChanges : Akka.Actor.INoSerializationVerificationNeeded
     {
         public static readonly Akka.DistributedData.FlushChanges Instance;
         public override bool Equals(object obj) { }
@@ -260,7 +260,7 @@ namespace Akka.DistributedData
         public override string ToString() { }
     }
     [System.Serializable]
-    public class GetKeyIds
+    public class GetKeyIds : Akka.Actor.INoSerializationVerificationNeeded
     {
         public static readonly Akka.DistributedData.GetKeyIds Instance;
         public override bool Equals(object obj) { }
@@ -277,7 +277,7 @@ namespace Akka.DistributedData
         public override string ToString() { }
     }
     [System.Serializable]
-    public sealed class GetReplicaCount
+    public sealed class GetReplicaCount : Akka.Actor.INoSerializationVerificationNeeded
     {
         public static readonly Akka.DistributedData.GetReplicaCount Instance;
     }
@@ -791,7 +791,7 @@ namespace Akka.DistributedData
         public override string ToString() { }
     }
     [System.Serializable]
-    public sealed class ReplicaCount : System.IEquatable<Akka.DistributedData.ReplicaCount>
+    public sealed class ReplicaCount : Akka.Actor.INoSerializationVerificationNeeded, System.IEquatable<Akka.DistributedData.ReplicaCount>
     {
         public ReplicaCount(int n) { }
         public int N { get; }
@@ -1045,21 +1045,21 @@ namespace Akka.DistributedData.Durable
         public override bool Equals(object obj) { }
         public override int GetHashCode() { }
     }
-    public sealed class LoadAll : System.IEquatable<Akka.DistributedData.Durable.LoadAll>
+    public sealed class LoadAll : Akka.Actor.INoSerializationVerificationNeeded, System.IEquatable<Akka.DistributedData.Durable.LoadAll>
     {
         public static readonly Akka.DistributedData.Durable.LoadAll Instance;
         public bool Equals(Akka.DistributedData.Durable.LoadAll other) { }
         public override bool Equals(object obj) { }
         public override int GetHashCode() { }
     }
-    public sealed class LoadAllCompleted : System.IEquatable<Akka.DistributedData.Durable.LoadAllCompleted>
+    public sealed class LoadAllCompleted : Akka.Actor.INoSerializationVerificationNeeded, System.IEquatable<Akka.DistributedData.Durable.LoadAllCompleted>
     {
         public static readonly Akka.DistributedData.Durable.LoadAllCompleted Instance;
         public bool Equals(Akka.DistributedData.Durable.LoadAllCompleted other) { }
         public override bool Equals(object obj) { }
         public override int GetHashCode() { }
     }
-    public sealed class LoadData
+    public sealed class LoadData : Akka.Actor.INoSerializationVerificationNeeded
     {
         public readonly System.Collections.Immutable.ImmutableDictionary<string, Akka.DistributedData.Durable.DurableDataEnvelope> Data;
         public LoadData(System.Collections.Immutable.ImmutableDictionary<string, Akka.DistributedData.Durable.DurableDataEnvelope> data) { }
@@ -1070,7 +1070,7 @@ namespace Akka.DistributedData.Durable
         public LoadFailedException(System.Runtime.Serialization.SerializationInfo info, System.Runtime.Serialization.StreamingContext context) { }
         public LoadFailedException(string message, System.Exception cause) { }
     }
-    public sealed class Store
+    public sealed class Store : Akka.Actor.INoSerializationVerificationNeeded
     {
         public readonly Akka.DistributedData.Durable.DurableDataEnvelope Data;
         public readonly string Key;

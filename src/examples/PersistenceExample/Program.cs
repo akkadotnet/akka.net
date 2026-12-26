@@ -16,7 +16,9 @@ namespace PersistenceExample
     {
         public static void Main(string[] args)
         {
-            using var system = ActorSystem.Create("example");
+            using var system = ActorSystem.Create("example",
+                // the snapshots of this sample have no serializer binding
+                "akka.actor.serialization-settings.allow-unregistered-types = on");
             
             //SqlServerPersistence.Init(system);
             //BasicUsage(system);

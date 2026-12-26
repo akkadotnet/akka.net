@@ -48,7 +48,7 @@ namespace Akka.Remote
         /// <summary>
         /// Message requesting that a remote-deployed actor be watched on behalf of its supervisor.
         /// </summary>
-        internal sealed class WatchRemote
+        internal sealed class WatchRemote : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Creates a watch request for a remote-deployed actor and its supervisor.

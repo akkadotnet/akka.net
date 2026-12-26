@@ -12,6 +12,7 @@ using System.Collections.Immutable;
 using Akka.Actor;
 using Akka.Cluster.Configuration;
 using Akka.Cluster.Serialization;
+using Akka.Configuration;
 using Akka.Delivery;
 using Akka.Delivery.Internal;
 using Akka.Event;
@@ -33,7 +34,8 @@ namespace Akka.Cluster.Tests.Serialization;
 public class ReliableDeliveryMessagePackSerializerSpecs : AkkaSpec
 {
     public ReliableDeliveryMessagePackSerializerSpecs(ITestOutputHelper outputHelper) : base(
-        ClusterConfigFactory.Default(), outputHelper)
+        ConfigurationFactory.ParseString("akka.actor.serialization-settings.allow-unregistered-types = on")
+            .WithFallback(ClusterConfigFactory.Default()), outputHelper)
     {
         RegisterPayloads(Sys);
         MsgPackSerializer = new ReliableDeliveryMessagePackSerializer((ExtendedActorSystem)Sys);

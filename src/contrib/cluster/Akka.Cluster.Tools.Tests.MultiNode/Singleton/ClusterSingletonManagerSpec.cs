@@ -47,6 +47,7 @@ public class ClusterSingletonManagerSpecConfig : MultiNodeConfig
         CommonConfig = ConfigurationFactory.ParseString(@"
                 akka.loglevel = INFO
                 akka.actor.provider = ""Akka.Cluster.ClusterActorRefProvider, Akka.Cluster""
+                akka.actor.serialization-settings.allow-unregistered-types = on
                 akka.remote.log-remote-lifecycle-events = off
                 akka.cluster.failure-detector.acceptable-heartbeat-pause = 6s # de-flake: absorb CI stalls during formation (default 3s); keep zero-delay TestKit downing (spec crashes nodes)
             ")

@@ -355,7 +355,7 @@ namespace Akka.Hosting.TestKit
             /// <summary>
             /// Sent once the TestActor is final. Ends buffering and flushes everything buffered so far.
             /// </summary>
-            public sealed class Activate
+            public sealed class Activate : INoSerializationVerificationNeeded
             {
                 public Activate(IActorRef target)
                 {

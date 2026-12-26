@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using Akka.Actor;
 using Newtonsoft.Json;
 
 namespace Akka.Persistence
@@ -457,7 +458,7 @@ namespace Akka.Persistence
     /// This offer is received before any further replayed messages.
     /// </summary>
     [Serializable]
-    public sealed class SnapshotOffer : IEquatable<SnapshotOffer>
+    public sealed class SnapshotOffer : IEquatable<SnapshotOffer>, INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Initializes a new instance of the <see cref="SnapshotOffer"/> class.

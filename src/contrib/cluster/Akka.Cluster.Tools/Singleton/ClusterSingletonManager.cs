@@ -113,7 +113,7 @@ namespace Akka.Cluster.Tools.Singleton
     /// Initialize the oldest changed buffer actor.
     /// </summary>
     [Serializable]
-    internal sealed class StartOldestChangedBuffer
+    internal sealed class StartOldestChangedBuffer : INoSerializationVerificationNeeded
     {
         public static StartOldestChangedBuffer Instance { get; } = new();
 
@@ -403,7 +403,7 @@ namespace Akka.Cluster.Tools.Singleton
     /// until the node shuts itself down.
     /// </summary>
     [Serializable]
-    internal sealed class DelayedMemberRemoved
+    internal sealed class DelayedMemberRemoved : INoSerializationVerificationNeeded
     {
         /// <summary>
         /// The removed member.
@@ -421,7 +421,7 @@ namespace Akka.Cluster.Tools.Singleton
     ///
     /// Used for graceful termination as part of <see cref="CoordinatedShutdown"/>.
     /// </summary>
-    internal sealed class SelfExiting
+    internal sealed class SelfExiting : INoSerializationVerificationNeeded
     {
         private SelfExiting()
         {
