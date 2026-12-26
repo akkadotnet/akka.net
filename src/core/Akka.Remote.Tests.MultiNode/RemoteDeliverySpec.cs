@@ -27,6 +27,7 @@ namespace Akka.Remote.Tests.MultiNode
 
             CommonConfig = DebugConfig(true)
                 .WithFallback(ConfigurationFactory.ParseString(@"
+                  akka.actor.serialization-settings.allow-unregistered-types = on
                   # Classic (DotNetty) only; Artery has no batching switch and ignores this key.
                   akka.remote.dot-netty.tcp.batching.enabled = false # disable batching
                 "));

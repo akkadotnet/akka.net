@@ -28,7 +28,7 @@ namespace Akka.Cluster.Sharding
     internal sealed class DDataShardCoordinator : ActorBase, IWithTimers, IWithUnboundedStash
     {
 
-        private sealed class RememberEntitiesStoreStopped
+        private sealed class RememberEntitiesStoreStopped : INoSerializationVerificationNeeded
         {
             public static RememberEntitiesStoreStopped Instance = new();
 
@@ -37,7 +37,7 @@ namespace Akka.Cluster.Sharding
             }
         }
 
-        private sealed class RememberEntitiesTimeout
+        private sealed class RememberEntitiesTimeout : INoSerializationVerificationNeeded
         {
             public RememberEntitiesTimeout(ShardId shardId)
             {
@@ -47,7 +47,7 @@ namespace Akka.Cluster.Sharding
             public string ShardId { get; }
         }
 
-        private sealed class RememberEntitiesLoadTimeout
+        private sealed class RememberEntitiesLoadTimeout : INoSerializationVerificationNeeded
         {
             public static readonly RememberEntitiesLoadTimeout Instance = new();
 
@@ -90,6 +90,10 @@ namespace Akka.Cluster.Sharding
         private int _initialStateRetries = 0;
         private readonly Queue<Action> _queuedUpdates = new();
         private bool _updateInProgress = false;
+
+        // shards that were reported as stopped during the update that is in progress
+        private ImmutableHashSet<ShardId> _stashedShardStopped = ImmutableHashSet<ShardId>.Empty;
+
         private readonly IActorRef? _rememberEntitiesStore;
         private readonly bool _rememberEntities;
 
@@ -425,8 +429,14 @@ namespace Akka.Cluster.Sharding
                         return true;
 
                     case GetShardHome g:
-                        if (!_baseImpl.HandleGetShardHome(g.Shard))
+                        // a request must not overtake ShardStopped, the answer would be the old home of the shard
+                        if (_stashedShardStopped.Contains(g.Shard) || !_baseImpl.HandleGetShardHome(g.Shard))
                             StashGetShardHomeRequest(Sender, g); // must wait for update that is in progress
+                        return true;
+
+                    case ShardStopped s:
+                        _stashedShardStopped = _stashedShardStopped.Add(s.Shard);
+                        Stash.Stash();
                         return true;
 
                     case Terminate _:
@@ -522,6 +532,7 @@ namespace Akka.Cluster.Sharding
             if (!_updateInProgress && _queuedUpdates.Count > 0)
                 _queuedUpdates.Dequeue().Invoke();
             UnstashOneGetShardHomeRequest();
+            _stashedShardStopped = ImmutableHashSet<ShardId>.Empty;
             Stash.UnstashAll();
         }
 

@@ -14,7 +14,7 @@ namespace Akka.Cluster.Tools.Client.Serialization;
 /// <summary>
 /// Source-generated MessagePack version of the Cluster Client protocol. Both id 15 and id 55 readers stay
 /// registered. The global V2 switch redirects the module's default bindings; ClusterClientSettings still
-/// honors use-legacy-serialization by removing the public client-protocol binding when requested.
+/// honors use-legacy-serialization by moving the public client-protocol binding to the object serializer.
 /// The messages carry <c>[AkkaSerializable]</c> directly. User payloads keep their independently registered
 /// serializers through the generated object envelope.
 /// </summary>

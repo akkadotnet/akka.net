@@ -138,7 +138,7 @@ namespace Akka.Persistence
         public override string ToString() { }
     }
     [System.Serializable]
-    public sealed class DeleteMessagesSuccess : System.IEquatable<Akka.Persistence.DeleteMessagesSuccess>
+    public sealed class DeleteMessagesSuccess : Akka.Actor.INoSerializationVerificationNeeded, System.IEquatable<Akka.Persistence.DeleteMessagesSuccess>
     {
         public DeleteMessagesSuccess(long toSequenceNr) { }
         public long ToSequenceNr { get; }
@@ -529,7 +529,7 @@ namespace Akka.Persistence
         protected void RecoverAny(System.Action<object> handler) { }
     }
     [System.Serializable]
-    public sealed class Recovery
+    public sealed class Recovery : Akka.Actor.INoSerializationVerificationNeeded
     {
         public Recovery() { }
         public Recovery(Akka.Persistence.SnapshotSelectionCriteria fromSnapshot) { }
@@ -542,7 +542,7 @@ namespace Akka.Persistence
         public static Akka.Persistence.Recovery None { get; }
     }
     [System.Serializable]
-    public sealed class RecoveryCompleted
+    public sealed class RecoveryCompleted : Akka.Actor.INoSerializationVerificationNeeded
     {
         public static readonly Akka.Persistence.RecoveryCompleted Instance;
         public override bool Equals(object? obj) { }
@@ -669,7 +669,7 @@ namespace Akka.Persistence
         public override string ToString() { }
     }
     [System.Serializable]
-    public sealed class SnapshotOffer : System.IEquatable<Akka.Persistence.SnapshotOffer>
+    public sealed class SnapshotOffer : Akka.Actor.INoSerializationVerificationNeeded, System.IEquatable<Akka.Persistence.SnapshotOffer>
     {
         public SnapshotOffer(Akka.Persistence.SnapshotMetadata metadata, object snapshot) { }
         public Akka.Persistence.SnapshotMetadata Metadata { get; }
@@ -724,7 +724,7 @@ namespace Akka.Persistence
         public override string ToString() { }
     }
     [System.Serializable]
-    public sealed class UnconfirmedWarning : System.IEquatable<Akka.Persistence.UnconfirmedWarning>
+    public sealed class UnconfirmedWarning : Akka.Actor.INoSerializationVerificationNeeded, System.IEquatable<Akka.Persistence.UnconfirmedWarning>
     {
         public UnconfirmedWarning(Akka.Persistence.UnconfirmedDelivery[] unconfirmedDeliveries) { }
         public Akka.Persistence.UnconfirmedDelivery[] UnconfirmedDeliveries { get; }
@@ -1189,7 +1189,7 @@ namespace Akka.Persistence.Journal
         protected override bool Receive(object message) { }
         public static void SetTargetLocation(Akka.Actor.ActorSystem system, Akka.Actor.Address address) { }
         public static void Start(Akka.Actor.ActorSystem system) { }
-        public sealed class TargetLocation
+        public sealed class TargetLocation : Akka.Actor.INoSerializationVerificationNeeded
         {
             public TargetLocation(Akka.Actor.Address address) { }
             public Akka.Actor.Address Address { get; }

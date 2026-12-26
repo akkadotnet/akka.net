@@ -22,6 +22,7 @@ namespace ChatClient
 akka {  
     actor {
         provider = remote
+        serialization-settings.allow-unregistered-types = on
     }
     remote {
         dot-netty.tcp {

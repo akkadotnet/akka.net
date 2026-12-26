@@ -26,6 +26,7 @@ namespace Akka.Persistence.Tests
             var configString = string.Format(@"
                 akka.actor.serialize-creators = {0}
                 akka.actor.serialize-messages = {0}
+                akka.actor.serialization-settings.allow-unregistered-types = on
                 akka.persistence.publish-plugin-commands = on
                 akka.persistence.snapshot-store.local.dir = ""target/snapshots-{1}/""
                 akka.test.single-expect-default = 10s", serialization ?? "on", test);

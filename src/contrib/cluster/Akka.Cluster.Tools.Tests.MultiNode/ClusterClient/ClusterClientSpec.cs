@@ -50,6 +50,7 @@ public class ClusterClientSpecConfig : MultiNodeConfig
                 akka.loglevel = DEBUG
                 akka.testconductor.query-timeout = 1m # we were having timeouts shutting down nodes with 5s default
                 akka.actor.provider = cluster
+                akka.actor.serialization-settings.allow-unregistered-types = on
                 akka.remote.log-remote-lifecycle-events = off
                 akka.cluster.failure-detector.acceptable-heartbeat-pause = 6s # de-flake: cluster-level FD (distinct from client FD below); absorb CI stalls during formation
                 akka.cluster.client.heartbeat-interval = 1s

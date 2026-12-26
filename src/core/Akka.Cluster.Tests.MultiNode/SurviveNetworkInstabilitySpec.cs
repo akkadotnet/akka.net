@@ -55,6 +55,7 @@ public class SurviveNetworkInstabilitySpecConfig : MultiNodeConfig
 
         CommonConfig = DebugConfig(false)
             .WithFallback(ConfigurationFactory.ParseString(@"
+                    akka.actor.serialization-settings.allow-unregistered-types = on
                     ## BOTH transports' system-message buffers must be shrunk to 100 so the
                     ## quarantine scenario's SysMsgBufferSize+1 Watch flood deterministically
                     ## overflows whichever transport the run uses (Pekko pins the same pair in its

@@ -63,7 +63,7 @@ namespace Akka.Persistence.Embedded.Internal
         /// <param name="system">The actor system.</param>
         /// <param name="serializerName">
         /// The <c>serializer</c> setting: a registered serializer name used for payload types that have no binding of their own.
-        /// Null keeps the System.Object fallback. Only writes use it.
+        /// With null, a type without a binding fails unless allow-unregistered-types is on. Only writes use it.
         /// </param>
         public RowCodec(ExtendedActorSystem system, string? serializerName = null)
         {
