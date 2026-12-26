@@ -132,7 +132,8 @@ registered, so a node can read ID 15 (Protobuf) and ID 55 (MessagePack) with eit
 | Client commands and ticks with `akka.cluster.client.use-legacy-serialization = off` | ID 15 | ID 55 |
 
 The client setting applies when `ClusterClientSettings.Create(system)` runs. The object serializer
-defaults to JSON when fallback is available. The built-in serializers use the payload's own registered
+is JSON unless you bind `System.Object` to another one. It also writes the message inside `Send`, `SendToAll` or
+`Publish`, but that message still needs its own binding if the receptionist forwards it to another node. The built-in serializers use the payload's own registered
 serializer for the message inside `Send`, `SendToAll` or `Publish`.
 
 To keep Cluster Client on ID 15 while other protocols use V2, configure both marker interfaces.

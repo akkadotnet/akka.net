@@ -28,6 +28,7 @@ public class DeliveryDocSpecs : TestKit
         akka.persistence.snapshot-store.plugin = ""akka.persistence.snapshot-store.inmem""
         akka.persistence.journal.inmem.test-serialization = on # NOT IMPLEMENTED
         akka.persistence.publish-plugin-commands = on
+        akka.actor.serialization-settings.allow-unregistered-types = on
     ";
 
     public DeliveryDocSpecs(ITestOutputHelper output) : base(Config, output: output)

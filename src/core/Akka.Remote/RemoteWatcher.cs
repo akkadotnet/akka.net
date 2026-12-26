@@ -62,7 +62,7 @@ namespace Akka.Remote
         /// <summary>
         /// Base message carrying a watch or unwatch operation for a remote actor.
         /// </summary>
-        public abstract class WatchCommand
+        public abstract class WatchCommand : INoSerializationVerificationNeeded
         {
             readonly IInternalActorRef _watchee;
             readonly IInternalActorRef _watcher;

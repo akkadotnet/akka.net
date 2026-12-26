@@ -25,6 +25,7 @@ namespace Akka.Remote.Tests.MultiNode
 
             CommonConfig = DebugConfig(false).WithFallback(ConfigurationFactory.ParseString(@"
               akka.loglevel = WARNING
+              akka.actor.serialization-settings.allow-unregistered-types = on
               akka.remote.log-remote-lifecycle-events = WARNING
 
               # Keep it long, we don't want reconnects

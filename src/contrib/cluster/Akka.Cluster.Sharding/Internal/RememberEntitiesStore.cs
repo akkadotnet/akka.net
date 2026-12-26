@@ -46,7 +46,7 @@ namespace Akka.Cluster.Sharding.Internal
         /// <summary>
         /// SPI protocol for a remember entities shard store
         /// </summary>
-        public interface ICommand
+        public interface ICommand : INoSerializationVerificationNeeded
         {
         }
 
@@ -217,7 +217,7 @@ namespace Akka.Cluster.Sharding.Internal
         /// <summary>
         /// SPI protocol for a remember entities coordinator store
         /// </summary>
-        public interface ICommand
+        public interface ICommand : INoSerializationVerificationNeeded
         {
         }
 

@@ -91,6 +91,7 @@ public sealed class ReliableDeliveryV2RemotingSpec : AkkaSpec
 
     private static Config RemoteConfig(bool artery, bool serializationV2) => ConfigurationFactory.ParseString($$"""
         akka.actor.provider = "Akka.Remote.RemoteActorRefProvider, Akka.Remote"
+        akka.actor.serialization-settings.allow-unregistered-types = on
         akka.actor.serialization-v2 = {{(serializationV2 ? "on" : "off")}}
         akka.remote.dot-netty.tcp {
             hostname = "127.0.0.1"

@@ -52,6 +52,9 @@ namespace ShoppingCart
                     # We need to tell Akka to provide us cluster enabled actors
                     akka.actor.provider = cluster
 
+                    # The messages of this sample have no serializer binding
+                    akka.actor.serialization-settings.allow-unregistered-types = on
+
                     # This tells Akka which role this node belongs to
                     akka.cluster.roles=[{role}]
 

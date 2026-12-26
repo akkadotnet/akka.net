@@ -58,7 +58,8 @@ namespace Akka.Persistence.TestKit.Performance
         private IReadOnlyList<int> Commands => Enumerable.Range(1, EventsCount).ToList();
 
         protected JournalPerfSpec(Config config, string actorSystem, ITestOutputHelper output)
-            : base(config ?? Config.Empty, actorSystem, output)
+            : base((config ?? Config.Empty).WithFallback(
+                "akka.actor.serialization-settings.allow-unregistered-types = on"), actorSystem, output)
         {
             _testProbe = CreateTestProbe();
         }

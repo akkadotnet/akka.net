@@ -756,6 +756,7 @@ namespace Akka.Tests.Serialization
                   """ + typeof(NativeV2Message).AssemblyQualifiedName + @""" = native-v2
                 }
                 serialization-settings {
+                    allow-unregistered-types = on
                     dummy2 {
                         test-key = ""test value""
                     }
@@ -935,14 +936,8 @@ namespace Akka.Tests.Serialization
 
     public class DisallowUnregisteredTypesSpec : AkkaSpec
     {
-        private static readonly Config StrictConfig = ConfigurationFactory.ParseString(@"
-            akka.actor.serialization-settings.allow-unregistered-types = false
-        ");
-
-        public DisallowUnregisteredTypesSpec() : base(StrictConfig) { }
-
-        [Fact(DisplayName = "Should throw for unregistered type when fallback disabled")]
-        public void Should_throw_for_unregistered_type_when_fallback_disabled()
+        [Fact(DisplayName = "Should throw for unregistered type by default")]
+        public void Should_throw_for_unregistered_type_by_default()
         {
             var serialization = Sys.Serialization;
             var unregisteredType = new UnregisteredMessage("test");
@@ -954,8 +949,20 @@ namespace Akka.Tests.Serialization
             ex.Message.Should().Contain("allow-unregistered-types");
         }
 
-        [Fact(DisplayName = "Should still work for explicitly bound types when fallback disabled")]
-        public void Should_still_work_for_explicitly_bound_types_when_fallback_disabled()
+        public static readonly TheoryData<object> SimpleValues = new()
+        {
+            "text", true, 'c', 1, 2L, 3.5d, 4.5m, Guid.Empty, DateTime.UnixEpoch, DateTimeOffset.UnixEpoch, TimeSpan.FromSeconds(1)
+        };
+
+        [Theory(DisplayName = "Should find a serializer for simple values without a binding")]
+        [MemberData(nameof(SimpleValues))]
+        public void Should_find_a_serializer_for_simple_values_without_a_binding(object value)
+        {
+            Sys.Serialization.FindSerializerFor(value).Should().BeOfType<NewtonSoftJsonSerializer>();
+        }
+
+        [Fact(DisplayName = "Should still work for explicitly bound types by default")]
+        public void Should_still_work_for_explicitly_bound_types_by_default()
         {
             var serialization = Sys.Serialization;
             // byte[] is explicitly bound in default config
@@ -972,16 +979,10 @@ namespace Akka.Tests.Serialization
 
     public class AllowUnregisteredTypesSpec : AkkaSpec
     {
-        [Fact(DisplayName = "Should have allow-unregistered-types enabled by default")]
-        public void Should_have_allow_unregistered_types_enabled_by_default()
-        {
-            var config = Sys.Settings.Config;
-            var allowUnregisteredTypes = config.GetBoolean("akka.actor.serialization-settings.allow-unregistered-types");
-            allowUnregisteredTypes.Should().BeTrue();
-        }
+        public AllowUnregisteredTypesSpec() : base("akka.actor.serialization-settings.allow-unregistered-types = true") { }
 
-        [Fact(DisplayName = "Should use object fallback by default")]
-        public void Should_use_object_fallback_by_default()
+        [Fact(DisplayName = "Should use object fallback when unregistered types are allowed")]
+        public void Should_use_object_fallback_when_unregistered_types_are_allowed()
         {
             var serialization = Sys.Serialization;
             var unregisteredType = new SomeRandomType();

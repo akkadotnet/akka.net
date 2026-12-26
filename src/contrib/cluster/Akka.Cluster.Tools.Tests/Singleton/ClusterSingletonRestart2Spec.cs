@@ -29,6 +29,7 @@ namespace Akka.Cluster.Tools.Tests.Singleton
                                                                              
                                                                                            akka.loglevel = INFO
                                                                                            akka.actor.provider = "cluster"
+                                                                                           akka.actor.serialization-settings.allow-unregistered-types = on
                                                                                            akka.cluster.roles = [singleton]
                                                                                            akka.cluster.split-brain-resolver.stable-after = 2s
                                                                                            akka.cluster.singleton.min-number-of-hand-over-retries = 5
