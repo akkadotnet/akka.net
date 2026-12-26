@@ -1900,10 +1900,13 @@ namespace Akka.Cluster.Sharding
                             Log.Info("{0}: Shard [{1}] stopped - performing late deallocation " +
                                      "(rebalance worker timed out). Sender [{2}] matches current owner.",
                                 TypeName, m.Shard, _context.Sender);
+                            // defer requests for the shard home until the old home has been removed, as for a rebalance
+                            _rebalanceInProgress = _rebalanceInProgress.SetItem(m.Shard, ImmutableHashSet<IActorRef>.Empty);
                             Update(new ShardHomeDeallocated(m.Shard), evt =>
                             {
                                 State = State.Updated(evt);
                                 Log.Debug("{0}: Shard [{1}] deallocated (late)", TypeName, m.Shard);
+                                ClearRebalanceInProgress(m.Shard);
                                 AllocateShardHomesForRememberEntities();
                                 _context.Self.Tell(new GetShardHome(m.Shard), _ignoreRef);
                             });
