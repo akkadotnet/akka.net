@@ -1,3 +1,5 @@
+#nullable enable
+
 using Akka.Reminders.Storage;
 using BenchmarkDotNet.Attributes;
 
@@ -5,7 +7,7 @@ namespace Akka.Reminders.Benchmarks;
 
 /// <summary>
 /// Benchmarks the critical path: fetching due reminders in batches and marking them complete.
-/// Uses a real PostgreSQL instance to measure actual I/O performance.
+/// Uses a dedicated PostgreSQL or MySQL database.
 /// </summary>
 [Config(typeof(ReminderBenchmarkConfig))]
 public class ReminderStorageBenchmarks : SqlReminderBenchmarkBase

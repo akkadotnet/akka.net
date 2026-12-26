@@ -2,13 +2,30 @@
 
 using System.Data;
 using System.Data.Common;
+using Akka.Reminders.Sql.Shared;
 using Microsoft.Data.SqlClient;
+using static Akka.Reminders.Sql.Shared.SqlBatchParameters;
 
 namespace Akka.Reminders.SqlServer.Internal;
 
-internal sealed class SqlServerDialect : ISqlDialect
+internal sealed class SqlServerDialect
 {
     public static readonly SqlServerDialect Instance = new();
+
+    private static readonly BatchSql Upserts = BatchSql.UpsertRows(true);
+    private static readonly BatchSql LegacyUpserts = BatchSql.UpsertRows(false);
+    private static readonly BatchSql Completions = OccurrenceRows();
+    private static readonly BatchSql AwaitingAck = OccurrenceRows(Occurrence.Delivered, Occurrence.AckDeadline);
+    private static readonly BatchSql Acknowledgements = OccurrenceRows(Occurrence.Acked);
+
+    private static BatchSql OccurrenceRows(params BatchParameter[] timestamps)
+        => BatchSql.Rows((sql, i) =>
+        {
+            sql.Append($"({Occurrence.Region[i]}, {Occurrence.EntityId[i]}, {Occurrence.Key[i]}, {Occurrence.Due[i]}");
+            foreach (var timestamp in timestamps)
+                sql.Append($", {timestamp[i]}");
+            sql.Append(')');
+        });
 
     private SqlServerDialect() { }
 
@@ -79,9 +96,7 @@ internal sealed class SqlServerDialect : ISqlDialect
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
         var retryPolicyColumn = includeRetryPolicy ? "RetryPolicy, " : "";
-        var values = string.Join(",\n                ",
-            Enumerable.Range(0, count).Select(i =>
-                $"(@ShardRegionName{i}, @EntityId{i}, @ReminderKey{i}, @WhenUtc{i}, @DueTimeUtc{i}, @RepeatIntervalTicks{i}, @SerializerId{i}, @Manifest{i}, @Payload{i}, @AttemptCount{i}, {(includeRetryPolicy ? $"@RetryPolicy{i}, " : "")}@LastFailureReason{i}, @MaxDeliveryWindowTicks{i}, @DeliveryDeadlineUtc{i})"));
+        var values = (includeRetryPolicy ? Upserts : LegacyUpserts).Get(count);
 
         var whenMatched = insertIfAbsent ? "" : $"""
             WHEN MATCHED THEN
@@ -151,8 +166,7 @@ internal sealed class SqlServerDialect : ISqlDialect
     public string GetBatchConditionalRetriesSql(string schemaName, string tableName, int count)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
-        var values = string.Join(",\n                ", Enumerable.Range(0, count).Select(i =>
-            $"(@sr{i}, @eid{i}, @rk{i}, @due{i}, @expectedWhen{i}, @expectedAttempt{i}, @expectedAck{i}, @when{i}, @attempt{i}, @reason{i}, @status{i}, @completed{i})"));
+        var values = BatchSql.RetryRows.Get(count);
 
         return $"""
             UPDATE t
@@ -178,8 +192,7 @@ internal sealed class SqlServerDialect : ISqlDialect
     public string GetBatchMarkCompletedSql(string schemaName, string tableName, int count, bool activeOnly = false)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
-        var values = string.Join(",\n                ",
-            Enumerable.Range(0, count).Select(i => $"(@sr{i}, @eid{i}, @rk{i}, @due{i})"));
+        var values = Completions.Get(count);
 
         return $"""
             UPDATE t
@@ -315,8 +328,7 @@ internal sealed class SqlServerDialect : ISqlDialect
     public string GetBatchMarkAsAwaitingAckSql(string schemaName, string tableName, int count)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
-        var values = string.Join(",\n                ",
-            Enumerable.Range(0, count).Select(i => $"(@sr{i}, @eid{i}, @rk{i}, @due{i}, @del{i}, @ack{i})"));
+        var values = AwaitingAck.Get(count);
 
         return $"""
             UPDATE t
@@ -380,8 +392,7 @@ internal sealed class SqlServerDialect : ISqlDialect
     public string GetBatchAcknowledgeRemindersSql(string schemaName, string tableName, int count)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
-        var values = string.Join(",\n                ",
-            Enumerable.Range(0, count).Select(i => $"(@sr{i}, @eid{i}, @rk{i}, @due{i}, @acked{i})"));
+        var values = Acknowledgements.Get(count);
 
         return $"""
             UPDATE t
@@ -408,6 +419,8 @@ internal sealed class SqlServerDialect : ISqlDialect
     {
         return new SqlConnection(connectionString);
     }
+
+    internal static bool Matched(int affected, int expected) => affected == expected;
 
     public void AddParameter(DbCommand command, string name, object value)
     {

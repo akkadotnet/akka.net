@@ -2,13 +2,44 @@
 
 using System.Data.Common;
 using System.Globalization;
+using System.Text;
+using Akka.Reminders.Sql.Shared;
 using Microsoft.Data.Sqlite;
+using static Akka.Reminders.Sql.Shared.SqlBatchParameters;
 
 namespace Akka.Reminders.Sqlite.Internal;
 
-internal sealed class SqliteDialect : ISqlDialect
+internal sealed class SqliteDialect
 {
     public static readonly SqliteDialect Instance = new();
+
+    private const string InitialState = ", 0, NULL, 'Pending', NULL, NULL";
+    private static readonly BatchSql Upserts = BatchSql.UpsertRows(true, InitialState);
+    private static readonly BatchSql LegacyUpserts = BatchSql.UpsertRows(false, InitialState);
+    private static readonly BatchSql Predicates = BatchSql.Rows(static (sql, i) =>
+    {
+        sql.Append('(');
+        AppendOccurrence(sql, i);
+        sql.Append(')');
+    }, " OR ");
+
+    private static readonly BatchSql DeliveredCases = TimestampCases(Occurrence.Delivered);
+    private static readonly BatchSql AckCases = TimestampCases(Occurrence.AckDeadline);
+    private static readonly BatchSql AckedCases = TimestampCases(Occurrence.Acked);
+
+    private static void AppendOccurrence(StringBuilder sql, int i)
+    {
+        sql.Append($"shard_region_name = {Occurrence.Region[i]} AND entity_id = {Occurrence.EntityId[i]} ");
+        sql.Append($"AND reminder_key = {Occurrence.Key[i]} AND due_time_utc = {Occurrence.Due[i]}");
+    }
+
+    private static BatchSql TimestampCases(BatchParameter parameter)
+        => BatchSql.Rows((sql, i) =>
+        {
+            sql.Append("WHEN ");
+            AppendOccurrence(sql, i);
+            sql.Append($" THEN {parameter[i]}");
+        }, "\n                ");
 
     private SqliteDialect() { }
 
@@ -61,9 +92,7 @@ internal sealed class SqliteDialect : ISqlDialect
     {
         var fullTableName = QuoteIdentifier(tableName);
         var retryPolicyColumn = includeRetryPolicy ? "retry_policy, " : "";
-        var values = string.Join(",\n                ",
-            Enumerable.Range(0, count).Select(i =>
-                $"(@ShardRegionName{i}, @EntityId{i}, @ReminderKey{i}, @WhenUtc{i}, @DueTimeUtc{i}, @RepeatIntervalTicks{i}, @SerializerId{i}, @Manifest{i}, @Payload{i}, @AttemptCount{i}, {(includeRetryPolicy ? $"@RetryPolicy{i}, " : "")}@LastFailureReason{i}, @MaxDeliveryWindowTicks{i}, @DeliveryDeadlineUtc{i}, 0, NULL, 'Pending', NULL, NULL)"));
+        var values = (includeRetryPolicy ? Upserts : LegacyUpserts).Get(count);
 
         var onConflict = insertIfAbsent ? "DO NOTHING" : $"""
             DO UPDATE SET
@@ -122,8 +151,7 @@ internal sealed class SqliteDialect : ISqlDialect
     public string GetBatchConditionalRetriesSql(string tableName, int count)
     {
         var fullTableName = QuoteIdentifier(tableName);
-        var values = string.Join(",\n                ", Enumerable.Range(0, count).Select(i =>
-            $"(@sr{i}, @eid{i}, @rk{i}, @due{i}, @expectedWhen{i}, @expectedAttempt{i}, @expectedAck{i}, @when{i}, @attempt{i}, @reason{i}, @status{i}, @completed{i})"));
+        var values = BatchSql.RetryRows.Get(count);
 
         return $"""
             WITH v(region, entity, reminder, due, expected_when, expected_attempt, expected_ack, retry_at, retry_attempt, reason, status, completed_at) AS (VALUES {values})
@@ -150,9 +178,7 @@ internal sealed class SqliteDialect : ISqlDialect
     {
         var fullTableName = QuoteIdentifier(tableName);
 
-        var predicates = string.Join(" OR ",
-            Enumerable.Range(0, count).Select(i =>
-                $"(shard_region_name = @sr{i} AND entity_id = @eid{i} AND reminder_key = @rk{i} AND due_time_utc = @due{i})"));
+        var predicates = Predicates.Get(count);
 
         return $"""
             UPDATE {fullTableName}
@@ -280,15 +306,9 @@ internal sealed class SqliteDialect : ISqlDialect
     public string GetBatchMarkAsAwaitingAckSql(string tableName, int count)
     {
         var fullTableName = QuoteIdentifier(tableName);
-        var predicates = string.Join(" OR ",
-            Enumerable.Range(0, count).Select(i =>
-                $"(shard_region_name = @sr{i} AND entity_id = @eid{i} AND reminder_key = @rk{i} AND due_time_utc = @due{i})"));
-        var deliveredCases = string.Join("\n                ",
-            Enumerable.Range(0, count).Select(i =>
-                $"WHEN shard_region_name = @sr{i} AND entity_id = @eid{i} AND reminder_key = @rk{i} AND due_time_utc = @due{i} THEN @del{i}"));
-        var ackCases = string.Join("\n                ",
-            Enumerable.Range(0, count).Select(i =>
-                $"WHEN shard_region_name = @sr{i} AND entity_id = @eid{i} AND reminder_key = @rk{i} AND due_time_utc = @due{i} THEN @ack{i}"));
+        var predicates = Predicates.Get(count);
+        var deliveredCases = DeliveredCases.Get(count);
+        var ackCases = AckCases.Get(count);
 
         return $"""
             UPDATE {fullTableName}
@@ -352,12 +372,8 @@ internal sealed class SqliteDialect : ISqlDialect
     public string GetBatchAcknowledgeRemindersSql(string tableName, int count)
     {
         var fullTableName = QuoteIdentifier(tableName);
-        var predicates = string.Join(" OR ",
-            Enumerable.Range(0, count).Select(i =>
-                $"(shard_region_name = @sr{i} AND entity_id = @eid{i} AND reminder_key = @rk{i} AND due_time_utc = @due{i})"));
-        var ackedCases = string.Join("\n                ",
-            Enumerable.Range(0, count).Select(i =>
-                $"WHEN shard_region_name = @sr{i} AND entity_id = @eid{i} AND reminder_key = @rk{i} AND due_time_utc = @due{i} THEN @acked{i}"));
+        var predicates = Predicates.Get(count);
+        var ackedCases = AckedCases.Get(count);
 
         return $"""
             UPDATE {fullTableName}
@@ -383,6 +399,8 @@ internal sealed class SqliteDialect : ISqlDialect
     {
         return new SqliteConnection(connectionString);
     }
+
+    internal static bool Matched(int affected, int expected) => affected == expected;
 
     public void AddParameter(DbCommand command, string name, object value)
     {

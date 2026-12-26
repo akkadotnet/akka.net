@@ -1,3 +1,5 @@
+#nullable enable
+
 using Akka.Actor;
 using Akka.Reminders.PostgreSql;
 using Akka.Reminders.PostgreSql.Configuration;
@@ -6,18 +8,16 @@ using Akka.Reminders.SqlServer.Configuration;
 using Akka.Reminders.Sqlite;
 using Akka.Reminders.Sqlite.Configuration;
 using Akka.Reminders.Storage;
-using Testcontainers.MsSql;
 using Testcontainers.PostgreSql;
 
 namespace Akka.Reminders.Tests.Storage;
 
 [Collection("SqlServer")]
-public class SqlServerReminderStorageSpecs : ReminderStorageSpecBase
+public sealed class SqlServerReminderStorageSpecs(MsSqlContainerFixture database)
+    : SqlReminderStorageSpecBase, IClassFixture<MsSqlContainerFixture>
 {
-    private MsSqlContainer? _container;
-    private ActorSystem? _system;
-
-    private string? _connectionString;
+    private readonly ActorSystem _system = ActorSystem.Create("test-system");
+    private readonly string _table = $"r_{Guid.NewGuid():N}";
 
     [Fact(DisplayName = "Should_RoundTripAndCancel_When_SqlServerPrimaryKeyIs900Bytes")]
     public async Task Should_RoundTripAndCancel_When_SqlServerPrimaryKeyIs900Bytes()
@@ -33,51 +33,40 @@ public class SqlServerReminderStorageSpecs : ReminderStorageSpecBase
 
     protected override async Task<bool> CorruptPayloadAsync(ScheduledReminder reminder)
     {
-        await using var connection = new Microsoft.Data.SqlClient.SqlConnection(_connectionString);
+        await using var connection = new Microsoft.Data.SqlClient.SqlConnection(database.ConnectionString);
         await connection.OpenAsync(TestContext.Current.CancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = $"UPDATE [reminders].[scheduled_reminders] SET SerializerId = 987654 WHERE ReminderKey = '{reminder.Key.Name}'";
+        command.CommandText = $"UPDATE [reminders].[{_table}] SET SerializerId = 987654 WHERE ReminderKey = '{reminder.Key.Name}'";
         Assert.Equal(1, await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken));
         return true;
     }
 
-    protected override async Task<IReminderStorage> CreateStorage()
+    protected override Task<IReminderStorage> CreateStorage()
     {
-        _system = ActorSystem.Create("test-system");
-
-        _container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest")
-            .WithPassword("yourStrong(!)Password")
-            .Build();
-
-        await _container.StartAsync();
-        var connectionString = _container.GetConnectionString();
-        _connectionString = connectionString;
-        var settings = SqlServerReminderStorageSettings.Create(connectionString);
-
-        return new SqlServerReminderStorage(settings, _system);
+        var settings = SqlServerReminderStorageSettings.Create(database.ConnectionString, tableName: _table);
+        return Task.FromResult<IReminderStorage>(new SqlServerReminderStorage(settings, _system));
     }
 
-    protected override async Task CleanupStorage(IReminderStorage storage)
-    {
-        if (_container != null)
-        {
-            await _container.DisposeAsync();
-        }
+    protected override async Task CleanupStorage(IReminderStorage storage) => await _system.Terminate();
+}
 
-        if (_system != null)
-        {
-            await _system.Terminate();
-        }
-    }
+public sealed class PostgreSqlContainerFixture : IAsyncLifetime
+{
+    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder("postgres:16-alpine").Build();
+
+    public string ConnectionString => _container.GetConnectionString();
+
+    public async ValueTask InitializeAsync() => await _container.StartAsync(TestContext.Current.CancellationToken);
+
+    public ValueTask DisposeAsync() => _container.DisposeAsync();
 }
 
 [Collection("PostgreSQL")]
-public class PostgreSqlReminderStorageSpecs : ReminderStorageSpecBase
+public sealed class PostgreSqlReminderStorageSpecs(PostgreSqlContainerFixture database)
+    : SqlReminderStorageSpecBase, IClassFixture<PostgreSqlContainerFixture>
 {
-    private PostgreSqlContainer? _container;
-    private ActorSystem? _system;
-
-    private string? _connectionString;
+    private readonly ActorSystem _system = ActorSystem.Create("test-system");
+    private readonly string _table = $"r_{Guid.NewGuid():N}";
 
     [Fact(DisplayName = "Should_RoundTrip_When_PostgreSqlKeyIsAtCombinedByteLimit")]
     public async Task Should_RoundTrip_When_PostgreSqlKeyIsAtCombinedByteLimit()
@@ -101,45 +90,25 @@ public class PostgreSqlReminderStorageSpecs : ReminderStorageSpecBase
 
     protected override async Task<bool> CorruptPayloadAsync(ScheduledReminder reminder)
     {
-        await using var connection = new Npgsql.NpgsqlConnection(_connectionString);
+        await using var connection = new Npgsql.NpgsqlConnection(database.ConnectionString);
         await connection.OpenAsync(TestContext.Current.CancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = $"UPDATE \"reminders\".\"scheduled_reminders\" SET serializer_id = 987654 WHERE reminder_key = '{reminder.Key.Name}'";
+        command.CommandText = $"UPDATE \"reminders\".\"{_table}\" SET serializer_id = 987654 WHERE reminder_key = '{reminder.Key.Name}'";
         Assert.Equal(1, await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken));
         return true;
     }
 
-    protected override async Task<IReminderStorage> CreateStorage()
+    protected override Task<IReminderStorage> CreateStorage()
     {
-        _system = ActorSystem.Create("test-system");
-
-        _container = new PostgreSqlBuilder("postgres:16-alpine")
-            .Build();
-
-        await _container.StartAsync();
-        var connectionString = _container.GetConnectionString();
-        _connectionString = connectionString;
-        var settings = PostgreSqlReminderStorageSettings.Create(connectionString);
-
-        return new PostgreSqlReminderStorage(settings, _system);
+        var settings = PostgreSqlReminderStorageSettings.Create(database.ConnectionString, tableName: _table);
+        return Task.FromResult<IReminderStorage>(new PostgreSqlReminderStorage(settings, _system));
     }
 
-    protected override async Task CleanupStorage(IReminderStorage storage)
-    {
-        if (_container != null)
-        {
-            await _container.DisposeAsync();
-        }
-
-        if (_system != null)
-        {
-            await _system.Terminate();
-        }
-    }
+    protected override async Task CleanupStorage(IReminderStorage storage) => await _system.Terminate();
 }
 
 [Collection("Sqlite")]
-public class SqliteReminderStorageSpecs : ReminderStorageSpecBase
+public class SqliteReminderStorageSpecs : SqlReminderStorageSpecBase
 {
     private ActorSystem? _system;
 
@@ -153,6 +122,28 @@ public class SqliteReminderStorageSpecs : ReminderStorageSpecBase
         command.CommandText = $"UPDATE scheduled_reminders SET serializer_id = 987654 WHERE reminder_key = '{reminder.Key.Name}'";
         Assert.Equal(1, await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken));
         return true;
+    }
+
+    [Fact(DisplayName = "Should_StopReadingAtPageEnd_When_LaterRowHasInvalidTimestamp")]
+    public async Task Should_StopReadingAtPageEnd_When_LaterRowHasInvalidTimestamp()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var entity = CreateTestEntity();
+        var now = WholeSecondNow();
+        var first = CreateTestReminder(entity, CreateTestKey("first"), now);
+        var later = CreateTestReminder(entity, CreateTestKey("later"), now.AddMinutes(1));
+        Assert.True(await Storage!.UpsertReminderOccurrencesAsync([first, later], ct));
+
+        // Unlike a corrupt payload, a malformed timestamp throws if the reader reaches it.
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection(_connectionString);
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE scheduled_reminders SET due_time_utc = 'invalid' WHERE reminder_key = 'later'";
+        Assert.Equal(1, await command.ExecuteNonQueryAsync(ct));
+
+        var page = await Storage.GetRemindersForEntityAsync(entity, take: 1, ct: ct);
+        Assert.Equal(first.Key, Assert.Single(page).Key);
+        await Assert.ThrowsAsync<FormatException>(() => Storage.GetRemindersForEntityAsync(entity, take: 2, ct: ct));
     }
 
     [Theory]

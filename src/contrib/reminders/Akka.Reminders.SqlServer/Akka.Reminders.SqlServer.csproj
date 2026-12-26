@@ -12,7 +12,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Akka.Reminders.Tests" />
     <ProjectReference Include="..\Akka.Reminders\Akka.Reminders.csproj" />
+    <ProjectReference Include="..\Akka.Reminders.Sql.Shared\Akka.Reminders.Sql.Shared.csproj" />
   </ItemGroup>
 
   <ItemGroup>
