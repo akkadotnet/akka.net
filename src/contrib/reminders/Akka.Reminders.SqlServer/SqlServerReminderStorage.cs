@@ -124,7 +124,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
 
             return new ReminderProtocol.ReminderScheduled(reminder.ToScheduleReminder(), ReminderScheduleResponseCode.Success);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
             return new ReminderProtocol.ReminderScheduled(reminder.ToScheduleReminder(), ReminderScheduleResponseCode.Error, ex.Message);
         }
@@ -223,7 +223,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
 
             return true;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch
         {
             return false;
         }
@@ -267,7 +267,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
             await connection.OpenAsync(cancellationToken);
             return await MarkRemindersAsCompletedAsync(connection, null, groups, cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch
         {
             return false;
         }
@@ -331,7 +331,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
             await command.ExecuteNonQueryAsync(cancellationToken);
             return true;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch
         {
             return false;
         }
@@ -357,7 +357,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
                 ? new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Success, [key])
                 : new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.NotFound, []);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
             return new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Error, [], ex.Message);
         }
@@ -400,7 +400,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
 
             return new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Success, cancelledKeys.ToList());
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
             return new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Error, [], ex.Message);
         }
@@ -439,7 +439,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
             await connection.OpenAsync(cancellationToken);
             return await MarkRemindersAsAwaitingAckAsync(connection, null, remindersList, cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch
         {
             return false;
         }

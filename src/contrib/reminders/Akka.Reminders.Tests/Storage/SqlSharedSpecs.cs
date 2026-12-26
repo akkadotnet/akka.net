@@ -120,23 +120,52 @@ public sealed class SqlSharedSpecs
         });
     }
 
-    [Theory(DisplayName = "Should_PropagateCancellation_When_AcknowledgingBatchOrFallback")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Should_PropagateCancellation_When_AcknowledgingBatchOrFallback(bool fallback)
+    [Theory(DisplayName = "Should_PreserveProviderBehavior_When_CancelledAfterFirstAcknowledgement")]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Should_PreserveProviderBehavior_When_CancelledAfterFirstAcknowledgement(
+        bool fallback, bool propagateCancellation)
     {
         var ct = TestContext.Current.CancellationToken;
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync(ct);
+        await using var check = connection.CreateCommand();
+        check.CommandText = "CREATE TABLE acknowledgements (id INTEGER PRIMARY KEY)";
+        await check.ExecuteNonQueryAsync(ct);
+
         using var source = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var writer = new AcknowledgementWriter(1, 30, (command, _, _, _) =>
-        {
-            if (!fallback)
-                source.Cancel();
-            command.CommandText = "SELECT 1";
-        }, (_, _) => source.Cancel(), SqliteDialect.Matched);
-        var ack = new ReminderAcknowledgement(new ReminderEntity("region", "id"), new ReminderKey("key"),
+        var first = new ReminderAcknowledgement(new ReminderEntity("region", "id"), new ReminderKey("first"),
             DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch);
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writer.WriteAsync(connection, [ack], source.Token));
+        var second = first with { Key = new ReminderKey("second") };
+        const string insert = "INSERT INTO acknowledgements DEFAULT VALUES";
+        var writer = new AcknowledgementWriter(fallback ? 2 : 1, 30, (command, _, offset, _) =>
+        {
+            // Force a row count mismatch to exercise the single-row fallback.
+            command.CommandText = fallback ? "DELETE FROM acknowledgements WHERE 0" : insert;
+            if (offset == 1)
+                source.Cancel();
+        }, (command, row) =>
+        {
+            command.CommandText = insert;
+            if (row == second)
+                source.Cancel();
+        }, SqliteDialect.Matched, propagateCancellation);
+
+        var write = writer.WriteAsync(connection, [first, second], source.Token);
+        if (propagateCancellation)
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => write);
+        }
+        else
+        {
+            var results = await write;
+            Assert.Equal(ReminderAckStorageStatus.Success, results[0].Status);
+            Assert.Equal(ReminderAckStorageStatus.Error, results[1].Status);
+        }
+
+        check.CommandText = "SELECT COUNT(*) FROM acknowledgements";
+        Assert.Equal(1L, await check.ExecuteScalarAsync(ct));
     }
 }

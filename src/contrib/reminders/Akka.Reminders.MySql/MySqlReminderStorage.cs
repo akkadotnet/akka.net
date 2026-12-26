@@ -46,9 +46,9 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
             _dialect.GetNextReminderTimeSql(),
             (command, skip) => _dialect.AddParameter(command, "@Skip", skip));
         _mutations = new MutationWriter(_log, UpsertReminderOccurrencesAsync, ApplyConditionalRetriesAsync,
-            MarkRemindersAsCompletedAsync, MarkRemindersAsAwaitingAckAsync);
+            MarkRemindersAsCompletedAsync, MarkRemindersAsAwaitingAckAsync, propagateCancellation: true);
         _acknowledgements = new AcknowledgementWriter(MaxRemindersPerStatusUpdate, (int)Math.Ceiling(settings.CommandTimeout.TotalSeconds),
-            BindAcknowledgements, BindAcknowledgement, MySqlDialect.Matched);
+            BindAcknowledgements, BindAcknowledgement, MySqlDialect.Matched, propagateCancellation: true);
         _connectionString = new Lazy<string>(() =>
         {
             // Completion checks need matched rows, including unchanged rows on replay.

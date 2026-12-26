@@ -22,7 +22,8 @@ internal sealed class MutationWriter(
     Func<DbConnection, DbTransaction, IReadOnlyList<ConditionalReminderRetry>, CancellationToken, Task> retry,
     WriteCompletions complete,
     Func<DbConnection, DbTransaction, IReadOnlyList<AwaitingAckReminder>, CancellationToken, Task<bool>> awaitAck,
-    Func<CompletedReminder, CompletedReminder>? normalizeCompletion = null)
+    Func<CompletedReminder, CompletedReminder>? normalizeCompletion = null,
+    bool propagateCancellation = false)
 {
     internal async Task<bool> CommitAsync(DbConnection connection, ReminderMutationBatch batch,
         CancellationToken cancellationToken)
@@ -39,10 +40,11 @@ internal sealed class MutationWriter(
             await transaction.CommitAsync(cancellationToken);
             return true;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!propagateCancellation || ex is not OperationCanceledException)
         {
-            // Disposal rolls back an open transaction. Never retry a potentially successful commit.
-            log.Error(ex, "Failed to commit reminder mutations using [{0}]", connection.GetType().Name);
+            if (ex is not OperationCanceledException)
+                log.Error(ex, "Failed to commit reminder mutations using [{0}]", connection.GetType().Name);
+            await transaction.RollbackAsync(cancellationToken);
             return false;
         }
     }

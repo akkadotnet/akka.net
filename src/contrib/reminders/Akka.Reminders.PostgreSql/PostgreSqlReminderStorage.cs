@@ -130,7 +130,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
 
             return new ReminderProtocol.ReminderScheduled(adjustedReminder.ToScheduleReminder(), ReminderScheduleResponseCode.Success);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
             return new ReminderProtocol.ReminderScheduled(adjustedReminder.ToScheduleReminder(), ReminderScheduleResponseCode.Error, ex.Message);
         }
@@ -229,7 +229,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
 
             return true;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch
         {
             return false;
         }
@@ -267,7 +267,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
             await connection.OpenAsync(cancellationToken);
             return await MarkRemindersAsCompletedAsync(connection, null, groups, cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch
         {
             return false;
         }
@@ -328,7 +328,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
             await command.ExecuteNonQueryAsync(cancellationToken);
             return true;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch
         {
             return false;
         }
@@ -353,7 +353,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
                 ? new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Success, [key])
                 : new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.NotFound, []);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
             return new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Error, [], ex.Message);
         }
@@ -396,7 +396,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
 
             return new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Success, cancelledKeys.ToList());
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
             return new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Error, [], ex.Message);
         }
@@ -434,7 +434,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
             await connection.OpenAsync(cancellationToken);
             return await MarkRemindersAsAwaitingAckAsync(connection, null, remindersList, cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch
         {
             return false;
         }

@@ -99,7 +99,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
                 reminder.ToScheduleReminder(),
                 ReminderScheduleResponseCode.Success);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
             return new ReminderProtocol.ReminderScheduled(
                 reminder.ToScheduleReminder(),
@@ -201,7 +201,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
 
             return true;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch
         {
             return false;
         }
@@ -245,7 +245,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
             await connection.OpenAsync(cancellationToken);
             return await MarkRemindersAsCompletedAsync(connection, null, groups, cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch
         {
             return false;
         }
@@ -318,7 +318,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
             await command.ExecuteNonQueryAsync(cancellationToken);
             return true;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch
         {
             return false;
         }
@@ -349,7 +349,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
                 ? new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Success, [key])
                 : new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.NotFound, []);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
             return new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Error, [], ex.Message);
         }
@@ -399,7 +399,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
 
             return new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Success, cancelledKeys.ToList());
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
             return new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Error, [], ex.Message);
         }
@@ -446,7 +446,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
             await connection.OpenAsync(cancellationToken);
             return await MarkRemindersAsAwaitingAckAsync(connection, null, remindersList, cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch
         {
             return false;
         }

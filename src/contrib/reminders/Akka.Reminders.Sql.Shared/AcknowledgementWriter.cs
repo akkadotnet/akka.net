@@ -11,7 +11,8 @@ internal sealed class AcknowledgementWriter(
     int commandTimeout,
     Action<DbCommand, IReadOnlyList<ReminderAcknowledgement>, int, int> bindBatch,
     Action<DbCommand, ReminderAcknowledgement> bindSingle,
-    Func<int, int, bool> matched)
+    Func<int, int, bool> matched,
+    bool propagateCancellation = false)
 {
     internal async Task<IReadOnlyList<AckResult>> WriteAsync(DbConnection connection,
         IReadOnlyList<ReminderAcknowledgement> rows, CancellationToken cancellationToken)
@@ -38,7 +39,7 @@ internal sealed class AcknowledgementWriter(
 
                 await transaction.RollbackAsync(cancellationToken);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (!propagateCancellation || ex is not OperationCanceledException)
             {
                 for (var i = offset; i < offset + count; i++)
                     results[i] = Error(rows[i], ex);
@@ -59,7 +60,7 @@ internal sealed class AcknowledgementWriter(
                         : new AckResult(row.Entity, row.Key, row.DueTimeUtc, ReminderAckStorageStatus.NotFound,
                             "Reminder occurrence was not awaiting acknowledgement or was already stale.");
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (!propagateCancellation || ex is not OperationCanceledException)
                 {
                     results[i] = Error(row, ex);
                 }
