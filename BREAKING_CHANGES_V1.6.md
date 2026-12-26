@@ -48,6 +48,7 @@ add `Wire` when the bytes on the wire change.
 
 | Status | PR | Component | Type | Change | Migration |
 |--------|----|-----------|------|--------|-----------|
+| Pending | [#9309](https://github.com/akkadotnet/akka.net/pull/9309) | `Akka.Serialization.V2` generator | Behavior | A message whose type can contain itself can now nest at most 100 levels deep. Writing, sizing and reading a deeper one throw `SerializationException`; very deep ones used to overflow the stack and kill the process. | Send deeply nested data as a flat collection. Data a 1.6 beta already stored with deeper nesting cannot be read after you rebuild the serializer, so convert it first. |
 | Pending | [#9294](https://github.com/akkadotnet/akka.net/pull/9294) | `Akka.Remote` (miscellaneous messages) | Behavior + Wire | With `akka.actor.serialization-v2 = on`, the miscellaneous remoting messages previously bound to ID 16 write MessagePack with ID 56 and the same manifests. V2 carries the configured consistent-hashing virtual node count, and throws for a subclass of `DefaultResizer`, `FromConfig` or `RemoteScope` instead of sending the base type. Both IDs remain readable. | Upgrade all peers before writing ID 56. Keep V2 off on nodes that still need to write ID 16, or pin the miscellaneous message bindings to `akka-misc`. Check virtual node settings for deployments using consistent hashing, and bind such subclasses to their own serializer. |
 | Pending | [#9292](https://github.com/akkadotnet/akka.net/pull/9292) | `Akka.Remote` (System Messages V2) | Behavior + Wire | With `akka.actor.serialization-v2 = on`, Remote writes system messages including DeathWatch with MessagePack ID 62. Nodes with this port can read IDs 22 and 62. | Upgrade all peers to a version that reads ID 62 before enabling V2 writes. Pin `"Akka.Dispatch.SysMsg.SystemMessage, Akka"` to `akka-system-msg` to keep writing ID 22 when V2 is enabled elsewhere. |
 | Proposed | [#9293](https://github.com/akkadotnet/akka.net/pull/9293) | `Akka.Remote` | Behavior + Wire | With `akka.actor.serialization-v2 = on`, actor selection messages use MessagePack serializer ID 46 and manifest `a`. Protobuf ID 6 remains readable. Remote `**` selections work only with the V2 format. | Upgrade all peers before enabling V2. Bind `"Akka.Actor.ActorSelectionMessage, Akka"` to `akka-containers` to keep writing ID 6. |
@@ -119,13 +120,56 @@ add `Wire` when the bytes on the wire change.
   delivery guarantee. Artery is new in v1.6, so this changes unreleased behavior only.
 
 
-* **Proposed #8857, `Akka.Remote` / Artery (behavior):** a failed stream with no
-  queued traffic or unacknowledged system messages becomes dormant instead of retrying a
-  departed peer forever. Channels and reliable delivery state stay intact; normal sends and
-  `ActorSelection.ResolveOne` wake the association with a fresh handshake. Pending reliable
-  work still retries until acknowledged or its existing give-up policy applies. There is no
-  public API or wire change. Callers observing idle peer reincarnations must initiate demand
-  rather than expect background re-handshakes without any traffic.
+* **Proposed #9297 (replaces the #8857 note), `Akka.Remote` / Artery (behavior):** outbound
+  streams follow Pekko's lifecycle. A stream reconnects inside its run, without limit until
+  the peer's uid is known and then up to 3 times in a row; the control stream keeps going
+  while a system message waits in its queue or for its acknowledgement. Only a new send starts
+  a stopped stream.
+  - *Eager reconnects.* Unlike Pekko, a lost connection is opened again at once rather than on
+    the next message, so a peer that dies with nothing to send costs each stream three
+    reconnects over about 12 s. Logs: one WARNING per outage ("Artery {stream} outbound
+    connection to [{address}] lost; reconnecting. Further attempts are logged at DEBUG."), each
+    further attempt at DEBUG, one INFO line when a stream gives up, recovery at INFO.
+  - *Connect timeout.* A connect that has not completed within the new
+    `akka.remote.artery.advanced.tcp.connection-timeout` (default `5s`, as in Pekko) fails and
+    counts as a failed attempt, like a refused one. With TLS on, the limit is this plus the TLS
+    handshake timeout. Before, a connect to an address that drops packets, such as a peer that is
+    gone, waited for the operating system to give up.
+  - *Drops.* A stream that stops publishes what it had queued as `Dropped`, so ordinary
+    messages are at-most-once across a stop, as in Pekko; a lost system message also
+    quarantines the peer. In flight at a stop and not reported (as before this change): frames
+    already handed to a connection that failed, one element waiting in the connection's restart
+    stage, encoded batches in the lane merge buffer when `outbound-lanes` is above 1, and, when
+    the stream ends from inside (a handshake timeout, the connection giving up, a stage that
+    fails by itself such as a system message that cannot be serialized, or the transport's kill
+    switch at shutdown once `flush-wait-on-shutdown` has passed), an element passing between two
+    of its stages. On the ordinary stream that element can be an encoded batch of up to 32
+    messages.
+  - *Restarts.* A peer that restarts at the same address does not receive what was queued for
+    its previous incarnation.
+  - *Waiting system messages.* System messages (a `Watch`, say) sent to an address that has
+    never answered wait, with nothing running, until it does, at most
+    `system-message-buffer-size` of them; they are dropped on a close, any quarantine of the
+    address, shutdown, or give-up. A cluster member that is never downed and never answers
+    holds them for ever.
+  - *Quarantine.* Quarantine stops the streams once nothing has arrived from the quarantined
+    peer for the new `akka.remote.artery.advanced.stop-quarantined-after-idle` (default `3s`),
+    but never less than three `control-heartbeat-interval`s (15 s at the defaults). All the
+    peer's traffic holds the stop off, heartbeats and its answers to our heartbeats included;
+    nothing this side sends does. A live quarantined peer therefore keeps one control
+    connection for as long as it lives, as before; a gone one answers nothing, and its streams
+    stop. A heartbeat from a quarantined peer still draws a notice at most once a second, and
+    any other message draws one every time, as before. The notice starts control again if it
+    has stopped (#9010). A quarantine of a uid that
+    has not handshaked yet is remembered and applies once it does. A cluster member removed
+    gracefully has its streams stopped.
+  - *Akka.Streams.* The sources from `ChannelSource.Create` and `ChannelSource.FromReader` now
+    run their reader-completion continuation on the thread pool instead of the task scheduler
+    current when the stream was materialized, so a source materialized from inside an actor
+    still completes after that actor stops.
+
+  There is no public API or wire change. Callers that relied on queued messages surviving a
+  lost connection must resend them, as they would with Pekko.
 
 * **Artery** is new in v1.6 (v1.5.71 has no Artery), so changes to its behavior and settings
   are not listed. Remote.conf always registers its `artery-control` serializer (id 23, inside

@@ -184,21 +184,18 @@ namespace Akka.Remote.Tests.Artery
                 var echoRef = await systemA.ActorSelection(SelectionPath(systemB, "echo")).ResolveOne(TimeSpan.FromSeconds(10));
                 var probe = CreateTestProbe(systemA);
 
-                // INNER-tier tripwire: every inner connection restart logs RestartFlow's
-                // "Restarting graph due to failure." warning (RestartFlow.cs) on systemA, so a
-                // zero-count filter over the whole trickle catches restart churn the OUTER marker
-                // below cannot see (HasOutboundEverRestarted only observes whole-assembly
-                // restarts). An EventFilter on a hand-created system is silently VACUOUS unless
-                // that system's config carries the TestEventListener logger (see ArteryConfig) --
-                // so first PROVE this filter is armed by asserting it catches one synthetic
-                // warning logged directly through systemA's own event stream.
-                await CreateEventFilter(systemA).Warning(contains: "Restarting graph").ExpectOneAsync(() =>
+                // Tripwire: a lost connection or a stopped run logs a WARNING naming the outbound
+                // stream, so a zero-count filter over the whole trickle catches churn. An EventFilter
+                // on a hand-created system is silently VACUOUS unless that system's config carries
+                // the TestEventListener logger (see ArteryConfig) -- so first PROVE this filter is
+                // armed by asserting it catches one synthetic warning logged through systemA.
+                await CreateEventFilter(systemA).Warning(contains: "outbound stream to").ExpectOneAsync(() =>
                 {
-                    systemA.Log.Warning("Restarting graph due to failure. (synthetic probe: proves the filter below is armed, never emitted by production code with this suffix)");
+                    systemA.Log.Warning("Artery Ordinary outbound stream to [synthetic probe] proves the filter below is armed.");
                     return Task.CompletedTask;
                 });
 
-                await CreateEventFilter(systemA).Warning(contains: "Restarting graph").ExpectAsync(0, async () =>
+                await CreateEventFilter(systemA).Warning(contains: "outbound stream to").ExpectAsync(0, async () =>
                 {
                     for (var i = 0; i < iterations; i++)
                     {
@@ -212,14 +209,11 @@ namespace Akka.Remote.Tests.Artery
                     }
                 });
 
-                // No restart thrash: the ordinary assembly of a healthy, mostly-idle association
-                // must never have been torn down and rebuilt across the whole trickle. This is the
-                // regression tripwire for the RestartFlow-vs-half-close completion semantics (a
-                // one-way connection's read side EOFs immediately; that must not count as failure
-                // OR completion of the write side).
+                // No reconnect churn: a one-way connection's read side ends as soon as it opens, and
+                // that must not count as losing the connection.
                 var association = AssociationFor(systemA, RemoteAddressOf(systemB));
-                association.HasOutboundEverRestarted.Should().BeFalse(
-                    "an idle-but-healthy lanes assembly must not be restarted between sparse sends");
+                association.OutboundRestartFaultCount(ArteryStreamId.Ordinary).Should().Be(0,
+                    "an idle-but-healthy lanes assembly must not reconnect between sparse sends");
             }
             finally
             {

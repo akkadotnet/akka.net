@@ -22,33 +22,31 @@ namespace Akka.Serialization.V2;
 public abstract class AkkaSerializer : SerializerV2
 {
     /// <summary>
-    /// Maximum depth of nested envelope payloads (properties whose static type is <c>object</c> or
-    /// <c>object?</c>) permitted within a single serialize / deserialize / size operation. Envelopes
-    /// legitimately nest a level or two (a
-    /// delivery message wraps a user payload that may itself be an enveloped message), but unbounded
-    /// nesting is only reachable when a message type declares itself (directly or transitively) as its own
-    /// envelope payload — an application bug. Left unchecked that recurses until the thread's stack
-    /// overflows, which in .NET is an uncatchable process kill. Past this depth we throw an ordinary,
-    /// catchable <see cref="SerializationException"/> instead, matching the recursion limit
-    /// <c>Google.Protobuf</c> already enforces. This is a robustness guard against accidental self-nesting,
-    /// not a security control: Akka remoting carries one application's own traffic between its own nodes.
+    /// How deep one serialize, deserialize or size call may nest, counting <c>object</c>-typed payloads and
+    /// messages whose type can contain itself. Without a limit, deep nesting overflows the stack, which kills the
+    /// process. <c>Google.Protobuf</c> has the same limit.
     /// </summary>
-    private const int MaxEnvelopePayloadDepth = 100;
+    private const int MaxNestingDepth = 100;
 
-    [ThreadStatic] private static int _envelopePayloadDepth;
+    [ThreadStatic] private static int _nestingDepth;
 
-    private static void EnterEnvelopePayload()
+    /// <summary>
+    /// Enters one level of nesting. Generated code calls this for message types that can contain themselves.
+    /// Pair it with <see cref="ExitNested"/> in a <c>finally</c> block.
+    /// </summary>
+    /// <exception cref="SerializationException">The message is nested too deeply.</exception>
+    protected static void EnterNested()
     {
-        if (_envelopePayloadDepth >= MaxEnvelopePayloadDepth)
+        if (_nestingDepth >= MaxNestingDepth)
             throw new SerializationException(
-                $"Envelope payload nesting exceeded the maximum depth of {MaxEnvelopePayloadDepth}. " +
-                "This almost always means a message type declares an object-typed envelope field that (directly " +
-                "or transitively) holds itself, causing unbounded recursion. Break the self-reference in the message graph.");
+                $"Message nesting exceeded the maximum depth of {MaxNestingDepth}. " +
+                "Send deeply nested data as a flat collection, and check that the message does not contain itself.");
 
-        _envelopePayloadDepth++;
+        _nestingDepth++;
     }
 
-    private static void ExitEnvelopePayload() => _envelopePayloadDepth--;
+    /// <summary>Leaves the level entered by <see cref="EnterNested"/>.</summary>
+    protected static void ExitNested() => _nestingDepth--;
 
     protected AkkaSerializer(ExtendedActorSystem system) : base(system)
     {
@@ -190,28 +188,28 @@ public abstract class AkkaSerializer : SerializerV2
             // straight into this writer under key 4, with no staging buffer, copy or length header.
             WriteEnvelopeHeader(ref writer, serializer.Identifier, manifest);
             writer.WriteInt32(4);
-            EnterEnvelopePayload();
+            EnterNested();
             try
             {
                 akkaSerializer.SerializeMessagePack(payload, ref writer);
             }
             finally
             {
-                ExitEnvelopePayload();
+                ExitNested();
             }
         }
         else if (serializer is SerializerV2 serializerV2)
         {
             using var buffer = new AkkaPooledBufferWriter();
             int bytesWritten;
-            EnterEnvelopePayload();
+            EnterNested();
             try
             {
                 bytesWritten = serializerV2.Serialize(payload, buffer);
             }
             finally
             {
-                ExitEnvelopePayload();
+                ExitNested();
             }
 
             if (bytesWritten != buffer.WrittenCount)
@@ -283,7 +281,7 @@ public abstract class AkkaSerializer : SerializerV2
                     if (serializerId is { } inlineId && !manifest.IsEmpty &&
                         system.Serialization.TryGetSerializerById(inlineId) is AkkaSerializer inlineSerializer)
                     {
-                        EnterEnvelopePayload();
+                        EnterNested();
                         var oldInfo = Serialization.CurrentTransportInformation;
                         try
                         {
@@ -296,7 +294,7 @@ public abstract class AkkaSerializer : SerializerV2
                         finally
                         {
                             Serialization.CurrentTransportInformation = oldInfo;
-                            ExitEnvelopePayload();
+                            ExitNested();
                         }
                     }
 
@@ -316,14 +314,14 @@ public abstract class AkkaSerializer : SerializerV2
         if (bytes is null)
             throw new SerializationException("Missing envelope payload bytes.");
 
-        EnterEnvelopePayload();
+        EnterNested();
         try
         {
             return system.Serialization.Deserialize(bytes.Value, serializerId.Value, manifest);
         }
         finally
         {
-            ExitEnvelopePayload();
+            ExitNested();
         }
     }
 
@@ -337,14 +335,14 @@ public abstract class AkkaSerializer : SerializerV2
             return SerializerV2.UnknownSize;
 
         int payloadSize;
-        EnterEnvelopePayload();
+        EnterNested();
         try
         {
             payloadSize = serializerV2.SizeHint(payload);
         }
         finally
         {
-            ExitEnvelopePayload();
+            ExitNested();
         }
 
         if (payloadSize < 0)

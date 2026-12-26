@@ -108,7 +108,7 @@ namespace Akka.Remote.Artery
     /// <para>
     /// <b>Why control/large connections and lanes=1 never touch this machinery.</b> An
     /// <see cref="ArteryStreamId.Control"/> connection carries handshake/heartbeat/quarantine-notice/
-    /// reliable-system-message traffic (see <c>ArteryRemoting.MaterializeOutboundStream</c>'s
+    /// reliable-system-message traffic (see <c>ArteryRemoting.RunOutbound</c>'s
     /// remarks: every control-classified message is enqueued via <c>EnqueueControl</c>/
     /// <c>EnqueueSystemMessage</c>, which ALWAYS materializes the CONTROL outbound stream -- never
     /// the ordinary one), so an <see cref="ArteryStreamId.Ordinary"/> connection never carries a
@@ -1042,12 +1042,8 @@ namespace Akka.Remote.Artery
                         "Dropping message [{0}] from [{1}#{2}] because the system is quarantined",
                         quarantinedMessage.GetType(), quarantinedOrigin, decoded.Header.OriginUid);
 
-                    if (quarantinedOrigin is not null && InboundQuarantineCheckStage.ShouldNotifyOrigin(quarantinedMessage, _stage.InboundContext!, decoded.Header.OriginUid))
-                    {
-                        _stage.InboundContext!.SendControl(
-                            quarantinedOrigin,
-                            new ArteryQuarantined(_stage.InboundContext!.LocalAddress, decoded.Header.OriginUid));
-                    }
+                    if (quarantinedOrigin is not null)
+                        InboundQuarantineCheckStage.NotifyOrigin(quarantinedMessage, _stage.InboundContext!, decoded.Header.OriginUid, quarantinedOrigin);
 
                     return true;
                 }

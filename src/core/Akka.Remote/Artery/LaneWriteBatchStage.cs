@@ -21,7 +21,7 @@ namespace Akka.Remote.Artery
     ///
     /// <para>
     /// <b>Reachability.</b> This stage is only materialized by
-    /// <see cref="ArteryRemoting.MaterializeOrdinaryOutboundWithLanes"/>, which
+    /// <see cref="ArteryRemoting.RunOrdinaryLanes"/>, which
     /// <c>MaterializeOutbound</c> only calls when <c>akka.remote.artery.advanced.outbound-lanes</c>
     /// is greater than 1. The shipping default is <c>outbound-lanes = 1</c> (see <c>Remote.conf</c>,
     /// which itself says to raise it only after validating), so on every default deployment this
@@ -43,8 +43,7 @@ namespace Akka.Remote.Artery
         /// this point the data is already-ENCODED, merged-lane frame bytes -- it crossed
         /// <see cref="OutboundHandshakeStage"/> and <see cref="ArteryEncodeStage"/> long ago and the
         /// MergeHub upstream has already interleaved multiple lanes' output into one sequence -- so,
-        /// unlike <see cref="IOutboundContext.ReturnUndelivered"/>, there is no single
-        /// <see cref="IOutboundEnvelope"/> left to hand back to an association-owned channel. The
+        /// there is no single <see cref="IOutboundEnvelope"/> left to report. The
         /// caller's own job is only to make the loss VISIBLE (publish a <see cref="Akka.Event.Dropped"/>
         /// event) instead of the silent pooled-buffer reclaim this stage used to do alone. Defaults to
         /// a no-op so existing callers (and the lane-batching unit specs, which never drive a mid-batch

@@ -45,13 +45,16 @@ namespace Akka.Streams.Implementation
                 GetAsyncCallback<Exception>(OnValueReadFailure);
             _onReaderComplete = GetAsyncCallback<Exception?>(OnReaderComplete);
             _onWaitCompleted = OnWaitCompleted;
+            // TaskScheduler.Default: the logic is built on the materializing thread, which may be
+            // running on an actor's task scheduler; a continuation queued there is lost when that
+            // actor stops.
             _reader.Completion.ContinueWith(t =>
             {
                 if (t.Exception is { } failure) _onReaderComplete(failure);
                 else if (t.IsCanceled)
                     _onReaderComplete(new TaskCanceledException(t));
                 else _onReaderComplete(null);
-            });
+            }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
 
             SetHandler(_outlet, this);
         }
