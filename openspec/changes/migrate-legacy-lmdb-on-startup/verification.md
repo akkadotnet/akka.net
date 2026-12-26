@@ -85,3 +85,41 @@ worktree changes. Running them directly in the worktree passed 320 DistributedDa
 267 sharding, 38 RemotePingPong, 37 API approval and 36 cluster hosting tests.
 One pre-existing DistributedData merge fuzzing test was skipped. The targeted
 multi-node runs passed another 10 durable data and 18 remembered-entity tests.
+
+### Repeatable process interruption test
+
+`LmdbCrashRecoverySpec` runs the actual storage code in a child process against
+a fresh copy of the compressed 1,500-row fixture. It pauses on the last verification
+callback or after the published database has reopened. At each point the parent
+verifies that another owner cannot acquire the directory, kills the child without
+running its cleanup, and waits for the OS to release the lock.
+
+After the first interruption the test requires the original active file and an
+abandoned stage. After the second it requires a current store that loads with
+migration disabled and stays byte-identical. Both restarts compare every ordered
+key and value with a fresh scan of the preserved backup. These tests exercise
+process death with the OS still running. They do not simulate a power failure.
+
+Run this command from the repository root on the target host. The platform
+override lets the .NET host select the native architecture on Apple Silicon.
+
+```sh
+dotnet test src/contrib/cluster/Akka.DistributedData.Tests -c Release -p:PlatformTarget=AnyCPU --filter FullyQualifiedName~LmdbCrashRecoverySpec --logger "console;verbosity=detailed"
+```
+
+For a mounted filesystem, set `TMPDIR` on Unix or `TEMP` and `TMP` on Windows
+to a writable directory on that volume before starting the runner. Verify the
+reported path. Each run uses a new disposable subdirectory. Do not point these
+variables at a live database. Record the filesystem, OS and architecture with
+the test output, including any failures during lock, backup, sync or replacement.
+
+| Linux x64 filesystem | Runs | Interruptions recovered | Median time to verification | Median time to published |
+| --- | ---: | ---: | ---: | ---: |
+| ext4 | 3 | 6 of 6 | 219 ms | 229 ms |
+| tmpfs under `/dev/shm` | 3 | 6 of 6 | 218 ms | 224 ms |
+
+Times include starting a new .NET process and xUnit discovery. At the two
+checkpoints the logical store sizes were 9,506,816 and 6,340,608 bytes,
+respectively. Peak child working set reached 94,593,024 bytes including the
+runner. These sources are Linux x64 files with 4 KiB pages. A successful
+destination test does not establish support for 16 KiB legacy files.
