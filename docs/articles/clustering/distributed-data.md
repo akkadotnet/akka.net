@@ -195,7 +195,7 @@ before replication or durable storage.
 
 One of the issue of CRDTs, is that they accumulate history of changes (including removed elements), producing a garbage, that effectively pile up in memory. While this is still a problem, it can be limited by replicator, which is able to remove data associated with nodes, that no longer exist in the cluster. This process is known as a pruning.
 
-## LMDB storage and recovery
+## LMDB Storage and Recovery
 
 The built-in `Akka.DistributedData.LightningDB` store supports automatic conversion
 of LMDB 0.9 databases written by 1.5 and early 1.6 betas. The default native engine
@@ -221,7 +221,7 @@ The default `auto` converts supported legacy files during initial recovery. With
 a legacy file fails recovery before backup or conversion. Custom stores implement their
 own upgrade policy.
 
-### Before starting
+### Before Starting
 
 Stop all users of the volume and take an independent backup. Plan downtime for copying,
 syncing and verifying every row. Reserve space for two additional files, a complete
@@ -236,7 +236,7 @@ default ordering and a single named `ddata` database. Keep nested application se
 installed with their original IDs. Unframed values require the built-in Protobuf outer
 envelope. Convert custom unframed outer formats with the old application first.
 
-### Recovery and rollback
+### Recovery and Rollback
 
 The store retains a byte-for-byte `data.mdb.0.9.bak`, writes a private stage, reopens
 it and compares every row while decoding the envelopes. Only then does it replace

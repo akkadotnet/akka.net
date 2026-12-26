@@ -51,6 +51,7 @@
         "journaled",
         "Kubernetes",
         "lifecycles",
+        "LMDB",
         "materializer",
         "Microservices",
         "MNTR",
