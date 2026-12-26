@@ -2622,36 +2622,12 @@ namespace Akka.Streams.Implementation.Fusing
                 var message = Grab(_stage.In);
                 Debug.Assert(_buffer != null, nameof(_buffer) + " != null");
                 Debug.Assert(message != null, nameof(message) + " != null");
+                Task<TOut> task;
+                bool isCompleted;
                 try
                 {
-                    var task = _stage._mapFunc(message);
-                    var holder = new Holder<TOut>(message, NotYetThere);
-                    _buffer!.Enqueue(holder);
-
-                    // We dispatch the task if it's ready to optimize away
-                    // scheduling it to an execution context
-                    if (task.IsCompleted)
-                    {
-                        HolderCompleted(holder, Result.FromTask(task));
-                    }
-                    else
-                    {
-                        async Task WaitForTask()
-                        {
-                            try
-                            {
-                                var result = Result.Success(await task);
-                                _taskCallback((holder, result));
-                            }
-                            catch(Exception ex){
-                                var result = Result.Failure<TOut>(ex);
-                                _taskCallback((holder, result));
-                            }
-                        }
-                        
-                        _ = WaitForTask();
-                    }
-                       
+                    task = _stage._mapFunc(message);
+                    isCompleted = task.IsCompleted; // inside the try block, as the function may return null
                 }
                 catch (Exception e)
                 {
@@ -2670,7 +2646,40 @@ namespace Akka.Streams.Implementation.Fusing
                         default:
                             throw new ArgumentOutOfRangeException($"Unknown SupervisionStrategy directive: {strategy}", e);
                     }
+
+                    PullIfNeeded();
+                    return;
                 }
+
+                var holder = new Holder<TOut>(message, NotYetThere);
+                _buffer!.Enqueue(holder);
+
+                // We dispatch the task if it's ready to optimize away
+                // scheduling it to an execution context.
+                // This is outside the try block above, so that an exception thrown by the decider fails the stage
+                // instead of being passed to the decider again.
+                if (isCompleted)
+                {
+                    HolderCompleted(holder, Result.FromTask(task));
+                }
+                else
+                {
+                    async Task WaitForTask()
+                    {
+                        try
+                        {
+                            var result = Result.Success(await task);
+                            _taskCallback((holder, result));
+                        }
+                        catch(Exception ex){
+                            var result = Result.Failure<TOut>(ex);
+                            _taskCallback((holder, result));
+                        }
+                    }
+
+                    _ = WaitForTask();
+                }
+
                 PullIfNeeded();
             }
 
@@ -2698,43 +2707,23 @@ namespace Akka.Streams.Implementation.Fusing
             {
                 Debug.Assert(_buffer != null, nameof(_buffer) + " != null");
                 
-                while (true)
+                // an unfinished element at the head blocks the ones behind it, to keep the order
+                while (!_buffer!.IsEmpty && _buffer.Peek()!.Element.Exception != NotYetThereException)
                 {
-                    if (_buffer!.IsEmpty)
-                        PullIfNeeded();
-                    else if (_buffer.Peek()!.Element.Exception == NotYetThereException) // Shebang is fine, we checked that the buffer is not empty
-                        PullIfNeeded(); // ahead of line blocking to keep order
-                    else if(IsAvailable(_stage.Out))
-                    {
-                        var holder = _buffer.Dequeue();
-                        var result = holder.Element;
-                        if (!result.IsSuccess)
-                        {
-                            // this could happen if we are looping in PushOne and end up on a failed Task before the
-                            // HolderCompleted callback has run
-                            var strategy = _decider(result.Exception);
-                            switch (strategy)
-                            {
-                                case Directive.Stop:
-                                    FailStage(result.Exception);
-                                    return;
-                        
-                                case Directive.Resume:
-                                case Directive.Restart:
-                                    break;
-                        
-                                default:
-                                    throw new ArgumentOutOfRangeException($"Unknown SupervisionStrategy directive: {strategy}", result.Exception);
-                            }
-                            continue;
-                        }
+                    // A value has to wait for demand. A dropped failure does not: if it stayed in the buffer, the
+                    // stage could not complete until downstream asked for an element that will never come.
+                    var result = _buffer.Peek()!.Element;
+                    if (result.IsSuccess && !IsAvailable(_stage.Out))
+                        break;
 
+                    _buffer.Dequeue();
+
+                    // A failure only gets here if the supervision strategy, applied in HolderCompleted, was to drop it
+                    if (result.IsSuccess)
                         Push(_stage.Out!, result.Value);
-                        PullIfNeeded();
-                    }
-
-                    break;
                 }
+
+                PullIfNeeded();
             }
 
             private void PullIfNeeded()
@@ -2750,14 +2739,15 @@ namespace Akka.Streams.Implementation.Fusing
             {
                 // we may not be at the front of the line right now, so save the result for later
                 holder.SetElement(result);
-                if (result.IsSuccess)
+
+                // not the result itself, as the holder turns a null value into a failure
+                if (holder.Element.IsSuccess)
                 {
-                    if (IsAvailable(_stage.Out))
-                        PushOne();
+                    PushOne();
                     return;
                 }
                 
-                var exception = result.Exception;
+                var exception = holder.Element.Exception;
                 var strategy = _decider(exception);
                 Log.Error(exception, "An exception occured inside SelectAsync while executing Task. Supervision strategy: {0}", strategy);
                 switch (strategy)
@@ -2768,8 +2758,7 @@ namespace Akka.Streams.Implementation.Fusing
                     
                     case Directive.Resume:
                     case Directive.Restart:
-                        if (IsAvailable(_stage.Out))
-                            PushOne();
+                        PushOne();
                         break;
                     
                     default:

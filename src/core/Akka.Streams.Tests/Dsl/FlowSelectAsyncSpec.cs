@@ -796,5 +796,143 @@ namespace Akka.Streams.Tests.Dsl
             // Stream should still work, it should not throw a `StreamDetachedException` 
             Assert.IsType<QueueOfferResult.Enqueued>(await queue.OfferAsync(1));
         }
+
+        /// <summary>
+        /// A task that fails, either right away or after the stage has started waiting for it.
+        /// </summary>
+        private static async Task<T> Failed<T>(bool alreadyCompleted)
+        {
+            if (!alreadyCompleted)
+                await Task.Delay(20);
+
+            throw new TestException("failed");
+        }
+
+        [Theory]
+        [InlineData(true, Directive.Resume)]
+        [InlineData(false, Directive.Resume)]
+        [InlineData(true, Directive.Restart)]
+        [InlineData(false, Directive.Restart)]
+        public async Task A_Flow_with_SelectAsync_must_complete_without_further_demand_when_the_last_element_is_dropped(bool alreadyCompleted, Directive directive)
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var probe = Source.From(Enumerable.Range(1, 2))
+                    .SelectAsync(2, n => n == 2 ? Failed<int>(alreadyCompleted) : Task.FromResult(n))
+                    .WithAttributes(ActorAttributes.CreateSupervisionStrategy(_ => directive))
+                    .RunWith(this.SinkProbe<int>(), Materializer);
+
+                await probe.RequestAsync(1);
+                await probe.ExpectNextAsync(1);
+                await probe.ExpectCompleteAsync();
+            }, Materializer);
+        }
+
+        [Fact]
+        public async Task A_Flow_with_SelectAsync_must_complete_without_further_demand_when_the_last_element_is_null()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var probe = Source.From(["a", "b"])
+                    .SelectAsync(2, s => Task.FromResult(s == "b" ? null : s))
+                    .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
+                    .RunWith(this.SinkProbe<string>(), Materializer);
+
+                await probe.RequestAsync(1);
+                await probe.ExpectNextAsync("a");
+                await probe.ExpectCompleteAsync();
+            }, Materializer);
+        }
+
+        [Fact]
+        public async Task A_Flow_with_SelectAsync_must_complete_without_further_demand_when_dropped_elements_wait_behind_the_last_one()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var first = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var dropped = new AtomicCounter(0);
+                var probe = Source.From(Enumerable.Range(1, 3))
+                    .SelectAsync(3, n => n == 1 ? first.Task : Failed<int>(true))
+                    .WithAttributes(ActorAttributes.CreateSupervisionStrategy(_ =>
+                    {
+                        dropped.IncrementAndGet();
+                        return Directive.Resume;
+                    }))
+                    .RunWith(this.SinkProbe<int>(), Materializer);
+
+                await probe.RequestAsync(1);
+                await AwaitConditionAsync(() => Task.FromResult(dropped.Current == 2), 3.Seconds());
+                first.SetResult(1);
+                await probe.ExpectNextAsync(1);
+                await probe.ExpectCompleteAsync();
+            }, Materializer);
+        }
+
+        [Fact]
+        public async Task A_Flow_with_SelectAsync_must_keep_a_result_until_there_is_demand()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var probe = Source.From(Enumerable.Range(1, 4))
+                    .SelectAsync(4, n => n % 2 == 0 ? Failed<int>(true) : Task.FromResult(n))
+                    .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
+                    .RunWith(this.SinkProbe<int>(), Materializer);
+
+                await probe.RequestAsync(1);
+                await probe.ExpectNextAsync(1);
+                await probe.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(200));
+                await probe.RequestAsync(1);
+                await probe.ExpectNextAsync(3);
+                await probe.ExpectCompleteAsync();
+            }, Materializer);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task A_Flow_with_SelectAsync_must_fail_when_the_decider_throws(bool alreadyCompleted)
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var calls = new AtomicCounter(0);
+                var probe = Source.From(Enumerable.Range(1, 3))
+                    .SelectAsync(1, _ => Failed<int>(alreadyCompleted))
+                    .WithAttributes(ActorAttributes.CreateSupervisionStrategy(_ =>
+                        calls.IncrementAndGet() == 1 ? throw new TestException("decider") : Directive.Resume))
+                    .RunWith(this.SinkProbe<int>(), Materializer);
+
+                await probe.RequestAsync(1);
+                (await probe.ExpectErrorAsync()).Message.Should().Be("decider");
+                calls.Current.Should().Be(1);
+            }, Materializer);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task A_Flow_with_SelectAsync_must_call_the_decider_once_per_failure(bool alreadyCompleted)
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var calls = new AtomicCounter(0);
+                var result = await Source.From(Enumerable.Range(1, 5))
+                    .SelectAsync(2, n => n switch
+                    {
+                        2 => Failed<string>(alreadyCompleted),
+                        4 => Task.FromResult<string>(null),
+                        _ => Task.FromResult(n.ToString())
+                    })
+                    .WithAttributes(ActorAttributes.CreateSupervisionStrategy(_ =>
+                    {
+                        calls.IncrementAndGet();
+                        return Directive.Resume;
+                    }))
+                    .RunWith(Sink.Seq<string>(), Materializer)
+                    .WaitAsync(3.Seconds());
+
+                result.Should().Equal("1", "3", "5");
+                calls.Current.Should().Be(2);
+            }, Materializer);
+        }
     }
 }
