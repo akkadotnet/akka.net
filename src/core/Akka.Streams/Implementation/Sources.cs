@@ -11,13 +11,16 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Annotations;
+using Akka.Event;
 using Akka.Pattern;
 using Akka.Streams.Dsl;
+using Akka.Streams.Implementation.Fusing;
 using Akka.Streams.Implementation.Stages;
 using Akka.Streams.Stage;
 using Akka.Streams.Supervision;
 using Akka.Util;
 using Akka.Util.Internal;
+using Debug = System.Diagnostics.Debug;
 
 namespace Akka.Streams.Implementation
 {
@@ -855,6 +858,283 @@ namespace Akka.Streams.Implementation
         /// </summary>
         /// <returns><c>UnfoldResourceSourceAsync</c>.</returns>
         public override string ToString() => "UnfoldResourceSourceAsync";
+    }
+
+    /// <summary>
+    /// INTERNAL API
+    /// </summary>
+    /// <typeparam name="TOut">The type of elements read from the resource.</typeparam>
+    /// <typeparam name="TCreateState">The type of state passed to the function that opens the resource.</typeparam>
+    /// <typeparam name="TSource">The type representing the asynchronously opened resource.</typeparam>
+    [InternalApi]
+    public sealed class UnfoldResourceSourceValueTaskAsync<TOut, TCreateState, TSource> : GraphStage<SourceShape<TOut>>
+    {
+        #region Logic
+
+        private sealed class Logic : PooledAwaitOutGraphStageLogic<Option<TOut>>
+        {
+            private readonly UnfoldResourceSourceValueTaskAsync<TOut, TCreateState, TSource> _stage;
+            private readonly Lazy<Decider> _decider;
+            private readonly IAsyncCallback<Try<TSource>> _createdCallback;
+            private Option<TSource> _state = Option<TSource>.None;
+
+            public Logic(UnfoldResourceSourceValueTaskAsync<TOut, TCreateState, TSource> stage, Attributes inheritedAttributes)
+                : base(stage.Shape)
+            {
+                _stage = stage;
+                _decider = new Lazy<Decider>(() =>
+                {
+                    var strategy = inheritedAttributes.GetAttribute<ActorAttributes.SupervisionStrategy>(null);
+                    return strategy != null ? strategy.Decider : Deciders.StoppingDecider;
+                });
+
+                _createdCallback = GetTypedAsyncCallback<Try<TSource>>(resource =>
+                {
+                    if (resource.IsSuccess)
+                    {
+                        _state = resource.Success;
+                        if (IsAvailable(_stage.Out)) OnPull();
+                    }
+                    else FailStage(resource.Failure.Value);
+                });
+
+                SetPooledCompletionCallback(OnRead);
+                SetHandler(_stage.Out, this);
+            }
+
+            private void ErrorHandler(Exception ex)
+            {
+                switch (_decider.Value(ex))
+                {
+                    case Directive.Stop:
+                        FailStage(ex);
+                        break;
+                    case Directive.Restart:
+                        try
+                        {
+                            RestartResource();
+                        }
+                        catch (Exception ex1)
+                        {
+                            FailStage(ex1);
+                        }
+                        break;
+                    case Directive.Resume:
+                        OnPull();
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException();
+                }
+            }
+
+            private void OnRead(SlimResult<Option<TOut>> read)
+            {
+                if (!read.IsSuccess())
+                    ErrorHandler(read.Error);
+                else if (read.Result.HasValue)
+                    Push(_stage.Out, read.Result.Value);
+                else if (_state.HasValue)
+                    CloseResource(CompleteStage); // end of resource reached, lets close it
+                else
+                    // cannot happen, but for good measure
+                    throw new InvalidOperationException("Reached end of data but there is no open resource");
+            }
+
+            public override void PreStart()
+            {
+                base.PreStart();
+                CreateResource();
+            }
+
+            public override void OnPull()
+            {
+                if (_state.HasValue)
+                {
+                    ValueTask<Option<TOut>> task;
+                    try
+                    {
+                        task = _stage._readData(_state.Value);
+                    }
+                    catch (Exception ex)
+                    {
+                        task = ValueTask.FromException<Option<TOut>>(ex);
+                    }
+
+                    // Failures always take the asynchronous path, so that a resource that keeps failing with a
+                    // resuming decider does not recurse through ErrorHandler
+                    if (task.IsCompletedSuccessfully)
+                        OnRead(SlimResult<Option<TOut>>.FromValueTask(task));
+                    else
+                        SetContinuation(task);
+                }
+                else
+                {
+                    // we got a pull but there is no open resource, we are either
+                    // currently creating/restarting then the read will be triggered when creating the
+                    // resource completes, or shutting down and then the pull does not matter anyway
+                }
+            }
+
+            public override void PostStop()
+            {
+                if (_state.HasValue)
+                    _ = CloseAfterStop(_state.Value, Log);
+            }
+
+            // Stopping does not wait for the resource to close, but the task still has to be consumed: it may be
+            // pooled, and nobody else is left to see it fail
+            private async Task CloseAfterStop(TSource resource, ILoggingAdapter log)
+            {
+                try
+                {
+                    await _stage._close(resource).ConfigureAwait(false);
+                }
+                catch (Exception ex) // including cancellation
+                {
+                    LogCloseFailure(ex, log);
+                }
+            }
+
+            private static void LogCloseFailure(Exception ex, ILoggingAdapter log)
+                => log.Error(ex, "Failed to close the resource of a stopped UnfoldResourceValueTaskAsync");
+
+            private void RestartResource()
+            {
+                if (_state.HasValue)
+                    CloseResource(CreateResource); // wait for the resource to close before restarting
+                else
+                    CreateResource();
+            }
+
+            private void CloseResource(Action onClosed)
+            {
+                var closedCallback = GetTypedAsyncCallback<Try<Done>>(done =>
+                {
+                    if (done.IsSuccess) onClosed();
+                    else FailStage(done.Failure.Value);
+                });
+
+                // if this throws the stage fails with the resource still open, and PostStop tries to close it again
+                var closing = _stage._close(_state.Value);
+                _state = Option<TSource>.None;
+                _ = NotifyClosed(closing, closedCallback, Log);
+            }
+
+            private static async Task NotifyClosed(ValueTask closing, IAsyncCallback<Try<Done>> closedCallback, ILoggingAdapter log)
+            {
+                Try<Done> result;
+                try
+                {
+                    await closing.ConfigureAwait(false);
+                    result = new Try<Done>(Done.Instance);
+                }
+                catch (Exception ex) // including cancellation
+                {
+                    result = new Try<Done>(ex);
+                }
+
+                try
+                {
+                    await closedCallback.InvokeWithFeedback(result).ConfigureAwait(false);
+                }
+                catch (StreamDetachedException)
+                {
+                    // stream stopped while the resource was closing, so the stage can no longer fail with the error
+                    if (!result.IsSuccess)
+                        LogCloseFailure(result.Failure.Value, log);
+                }
+            }
+
+            // the logger is taken here because NotifyCreated continues outside the stage, where getting it is not safe
+            private void CreateResource() => _ = NotifyCreated(_stage._create(_stage._createState), Log);
+
+            private async Task NotifyCreated(ValueTask<TSource> creating, ILoggingAdapter log)
+            {
+                Try<TSource> resource;
+                try
+                {
+                    var created = await creating.ConfigureAwait(false);
+                    // a Try holding null is neither a success nor a failure
+                    resource = created is null
+                        ? new Try<TSource>(new InvalidOperationException("The create function of UnfoldResourceValueTaskAsync returned null instead of a resource"))
+                        : new Try<TSource>(created);
+                }
+                catch (Exception ex) // including cancellation
+                {
+                    resource = new Try<TSource>(ex);
+                }
+
+                try
+                {
+                    await _createdCallback.InvokeWithFeedback(resource).ConfigureAwait(false);
+                }
+                catch (StreamDetachedException)
+                {
+                    // stream stopped before created callback could be invoked, we need
+                    // to close the resource if it is was opened, to not leak it
+                    if (resource.IsSuccess)
+                        await CloseAfterStop(resource.Success.Value, log).ConfigureAwait(false);
+                }
+            }
+        }
+
+        #endregion
+
+        private readonly Func<TCreateState, ValueTask<TSource>> _create;
+        private readonly Func<TSource, ValueTask<Option<TOut>>> _readData;
+        private readonly Func<TSource, ValueTask> _close;
+        private readonly TCreateState _createState;
+
+        /// <summary>
+        /// Creates a source that asynchronously opens a resource and reads elements on demand. It awaits the close
+        /// task when reading ends; if the stage stops while the resource is open, it invokes the close function without
+        /// awaiting its completion as part of stopping.
+        /// </summary>
+        /// <param name="createState">The state passed to <paramref name="create"/>.</param>
+        /// <param name="create">Asynchronously opens and returns the resource used for reading.</param>
+        /// <param name="readData">Asynchronously reads the next element, or returns <see cref="Option{T}.None"/> when exhausted.</param>
+        /// <param name="close">Asynchronously closes a resource opened by <paramref name="create"/>.</param>
+        public UnfoldResourceSourceValueTaskAsync(TCreateState createState,
+            Func<TCreateState, ValueTask<TSource>> create,
+            Func<TSource, ValueTask<Option<TOut>>> readData,
+            Func<TSource, ValueTask> close)
+        {
+            _createState = createState;
+            _create = create;
+            _readData = readData;
+            _close = close;
+
+            Shape = new SourceShape<TOut>(Out);
+        }
+
+        /// <summary>
+        /// The default attributes for this asynchronous resource source.
+        /// </summary>
+        protected override Attributes InitialAttributes => DefaultAttributes.UnfoldResourceSourceValueTaskAsync;
+
+        /// <summary>
+        /// The outlet that emits values read from the resource.
+        /// </summary>
+        public Outlet<TOut> Out { get; } = new("UnfoldResourceSourceValueTaskAsync.out");
+
+        /// <summary>
+        /// The source shape containing <see cref="Out"/>.
+        /// </summary>
+        public override SourceShape<TOut> Shape { get; }
+
+        /// <summary>
+        /// Creates stage logic that opens and reads the resource asynchronously, applying the inherited supervision
+        /// strategy to read failures.
+        /// </summary>
+        /// <param name="inheritedAttributes">The attributes used to select the supervision strategy.</param>
+        /// <returns>The stage logic for this source.</returns>
+        protected override GraphStageLogic CreateLogic(Attributes inheritedAttributes) => new Logic(this, inheritedAttributes);
+
+        /// <summary>
+        /// Returns the diagnostic name of this source.
+        /// </summary>
+        /// <returns><c>UnfoldResourceSourceValueTaskAsync</c>.</returns>
+        public override string ToString() => "UnfoldResourceSourceValueTaskAsync";
     }
 
     /// <summary>
