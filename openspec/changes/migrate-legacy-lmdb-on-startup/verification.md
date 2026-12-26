@@ -49,10 +49,6 @@ describe this machine and are not performance thresholds.
   read-only. Separate probe traces confirmed no backup access or store directory
   enumeration on current loads. The tests themselves open the backup to verify it.
 
-Windows and macOS filesystem and crash behavior remain unverified. Test those
-platforms with the native fixtures before release, including volume mount points.
-The reader deliberately rejects unsupported page layouts such as 16 KiB.
-
 ### Current-store performance
 
 ```sh
@@ -91,8 +87,10 @@ multi-node runs passed another 10 durable data and 18 remembered-entity tests.
 `LmdbCrashRecoverySpec` runs the actual storage code in a child process against
 a fresh copy of the compressed 1,500-row fixture. It pauses on the last verification
 callback or after the published database has reopened. At each point the parent
-verifies that another owner cannot acquire the directory, kills the child without
-running its cleanup, and waits for the OS to release the lock.
+waits for an empty test marker in the disposable directory, verifies that
+another owner cannot acquire the directory, kills the child without running
+its cleanup, and waits for process exit. Neither lock acquisition nor recovery
+is retried. Only removal of the test directory retries Windows sharing violations.
 
 After the first interruption the test requires the original active file and an
 abandoned stage. After the second it requires a current store that loads with
@@ -113,13 +111,30 @@ reported path. Each run uses a new disposable subdirectory. Do not point these
 variables at a live database. Record the filesystem, OS and architecture with
 the test output, including any failures during lock, backup, sync or replacement.
 
-| Linux x64 filesystem | Runs | Interruptions recovered | Median time to verification | Median time to published |
-| --- | ---: | ---: | ---: | ---: |
-| ext4 | 3 | 6 of 6 | 219 ms | 229 ms |
-| tmpfs under `/dev/shm` | 3 | 6 of 6 | 218 ms | 224 ms |
+The Windows x64 and macOS runners tested the merged store at `12e2668a8` with
+the new crash test. Each passed all 38 LightningDB tests. Both Mac runners
+also repeated the crash test on a separately mounted 256 MiB APFS image.
+The Linux runs used the same test against ext4 and tmpfs.
 
-Times include starting a new .NET process and xUnit discovery. At the two
-checkpoints the logical store sizes were 9,506,816 and 6,340,608 bytes,
-respectively. Peak child working set reached 94,593,024 bytes including the
-runner. These sources are Linux x64 files with 4 KiB pages. A successful
-destination test does not establish support for 16 KiB legacy files.
+| Host and filesystem | Runs | Interruptions recovered | To verification | To published |
+| --- | ---: | ---: | ---: | ---: |
+| Linux x64, ext4 | 3 | 6 of 6 | 205 ms | 192 ms |
+| Linux x64, tmpfs under `/dev/shm` | 3 | 6 of 6 | 196 ms | 192 ms |
+| Windows Server 2025 x64, NTFS | 1 | 2 of 2 | 2,851 ms | 2,273 ms |
+| macOS 15 Intel, APFS | 1 | 2 of 2 | 868 ms | 1,348 ms |
+| macOS 15 Intel, mounted APFS image | 1 | 2 of 2 | 1,158 ms | 1,399 ms |
+| macOS 15 Arm64, APFS | 1 | 2 of 2 | 272 ms | 269 ms |
+| macOS 15 Arm64, mounted APFS image | 1 | 2 of 2 | 214 ms | 230 ms |
+
+Times include starting a new .NET process, xUnit discovery and test coordination.
+Linux times are medians. These are single-machine observations and unsuitable
+for comparing host performance. Peak child working set including the runner
+reached 94,707,712 bytes on Linux and 65,708,032 bytes on Windows.
+The macOS `PeakWorkingSet64` counter returned zero, so no usable peak memory
+measurement is available for those jobs.
+
+The logical file sizes at verification and after publication were 9,506,816
+and 6,340,608 bytes on the x64 hosts. On Arm64 macOS the sizes were 9,560,064
+and 6,393,856 bytes. The Apple Silicon host reported 16 KiB system pages, and
+the Intel Mac reported 4 KiB. Both read the same 4 KiB-page legacy fixture.
+The reader still rejects 16 KiB **source** pages.

@@ -21,7 +21,7 @@ public sealed class LmdbCrashRecoverySpec(ITestOutputHelper output)
     private const int MapSize = 100 << 20;
     private const int Rows = 1500;
     private const string ChildPhase = "AKKA_TEST_LMDB_CRASH_PHASE";
-    private const string Ready = "LMDB checkpoint reached";
+    private const string Ready = ".test-checkpoint";
 
     [Fact(DisplayName = "Should_RecoverAllRows_When_OwnerDiesBeforeOrAfterReplacement")]
     public async Task Should_RecoverAllRows_When_OwnerDiesBeforeOrAfterReplacement()
@@ -56,8 +56,9 @@ public sealed class LmdbCrashRecoverySpec(ITestOutputHelper output)
 
         void Pause()
         {
-            using var pipe = new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true };
-            pipe.WriteLine(Ready);
+            // Runner banners and terminal formatting can share the child's stdout.
+            // An empty marker in this test's unique directory is unambiguous.
+            File.Create(Path.Combine(path, Ready)).Dispose();
             // EOF also releases the child if the test runner itself dies.
             input.ReadLine();
             throw new EndOfStreamException("Parent exited before terminating the LMDB owner.");
@@ -70,6 +71,7 @@ public sealed class LmdbCrashRecoverySpec(ITestOutputHelper output)
         var path = directory.FullName;
         var data = Path.Combine(path, "data.mdb");
         var backup = Path.Combine(path, LmdbStartup.Backup);
+        var verified = false;
         try
         {
             var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "lmdb-1.5.76", "large.mdb.gz");
@@ -105,10 +107,36 @@ public sealed class LmdbCrashRecoverySpec(ITestOutputHelper output)
             if (!beforeReplacement)
                 Assert.Equal(active, File.ReadAllBytes(data));
             LmdbStartup.CheckCurrent(path, MapSize);
+            verified = true;
         }
         finally
         {
-            directory.Delete(recursive: true);
+            try
+            {
+                await DeleteTestDirectoryAsync(directory);
+            }
+            catch (IOException ex) when (!verified)
+            {
+                output.WriteLine($"Cleanup also failed: {ex}");
+            }
+        }
+    }
+
+    private static async Task DeleteTestDirectoryAsync(DirectoryInfo directory)
+    {
+        // Windows can briefly retain a mapping of the abandoned stage after
+        // process termination. Never retry the actual lock or recovery checks.
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                directory.Delete(recursive: true);
+                return;
+            }
+            catch (IOException ex) when (OperatingSystem.IsWindows() && (ex.HResult & 0xffff) == 32 && attempt < 5)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(50 << attempt), CancellationToken.None);
+            }
         }
     }
 
@@ -119,7 +147,7 @@ public sealed class LmdbCrashRecoverySpec(ITestOutputHelper output)
         {
             ArgumentList =
             {
-                type.Assembly.Location, "-method",
+                "exec", type.Assembly.Location, "-method",
                 $"{type.FullName}.{nameof(Should_RecoverAllRows_When_OwnerDiesBeforeOrAfterReplacement)}"
             },
             Environment = { [ChildPhase] = phase },
@@ -132,16 +160,15 @@ public sealed class LmdbCrashRecoverySpec(ITestOutputHelper output)
         output.WriteLine($"Starting LMDB owner for {phase} in [{path}].");
         var timer = Stopwatch.StartNew();
         using var child = Process.Start(start) ?? throw new InvalidOperationException("Could not start LMDB owner.");
+        var diagnostics = child.StandardOutput.ReadToEndAsync(timeout.Token);
         try
         {
             await child.StandardInput.WriteLineAsync(path.AsMemory(), timeout.Token);
-            while (true)
+            var marker = Path.Combine(path, Ready);
+            while (!File.Exists(marker))
             {
-                var line = await child.StandardOutput.ReadLineAsync(timeout.Token);
-                Assert.True(line != null, $"LMDB owner exited before reaching {phase}. See child output above.");
-                if (line == Ready)
-                    break;
-                output.WriteLine(line);
+                Assert.False(child.HasExited, $"LMDB owner exited before reaching {phase}.");
+                await Task.Delay(10, timeout.Token);
             }
             var elapsed = timer.ElapsedMilliseconds;
             var bytes = new DirectoryInfo(path).EnumerateFiles("*", SearchOption.AllDirectories).Sum(file => file.Length);
@@ -153,6 +180,8 @@ public sealed class LmdbCrashRecoverySpec(ITestOutputHelper output)
             if (!child.HasExited)
                 child.Kill();
             await child.WaitForExitAsync(CancellationToken.None);
+            if (!timeout.IsCancellationRequested)
+                output.WriteLine(await diagnostics);
         }
     }
 }

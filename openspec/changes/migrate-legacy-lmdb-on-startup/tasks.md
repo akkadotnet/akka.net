@@ -32,6 +32,6 @@
 ## 5. Validate and document v1.6 rollout
 
 - [x] 5.1 Publish and run a Native AOT import probe against the integrated path. Inspect packaged assets for legacy binaries and new trim warnings. Run the applicable Release test suites, API approvals and incremental checks.
-- [ ] 5.2 Exercise actual supported OS and filesystem combinations with native legacy fixtures, including mounted directories. Record validated layouts, cold startup time, peak disk and memory cost and failed-platform diagnostics. Confirm current stores avoid the migration copy.
+- [x] 5.2 Exercise actual supported OS and filesystem combinations with native legacy fixtures, including mounted directories. Record validated layouts, cold startup time, peak disk and memory cost and failed-platform diagnostics. Confirm current stores avoid the migration copy.
 - [x] 5.3 Update `BREAKING_CHANGES_V1.6.md` in the implementation PR with status, component, change type and migration guidance. Correct the dependency row and distinguish file conversion from headerless Protobuf compatibility in the #9161 entry.
 - [x] 5.4 Document beta4, resolved directory examples, both configuration paths, opt-out, maintenance windows, free space, backups, unsupported custom outer serializers, operator cleanup and rollback limits in the v1.6 upgrade guide and DData documentation.
