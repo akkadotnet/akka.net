@@ -4,6 +4,8 @@
     <TargetFrameworks>$(NetStandardLibVersion);net10.0</TargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!-- Keep the legacy facade available to compatibility tests only. -->
+    <IsPackable>false</IsPackable>
     <Description>Compatibility package for SQL Server, PostgreSQL, and SQLite storage in Akka.Reminders.</Description>
     <PackageTags>$(AkkaPackageTags);reminders;sql;sqlserver;postgresql;sqlite;compatibility</PackageTags>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
