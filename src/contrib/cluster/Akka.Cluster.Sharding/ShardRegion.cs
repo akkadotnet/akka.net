@@ -427,6 +427,9 @@ namespace Akka.Cluster.Sharding
         private IImmutableSet<ShardId> _startingShards = ImmutableHashSet<ShardId>.Empty;
         private IImmutableSet<IActorRef> _handingOff = ImmutableHashSet<IActorRef>.Empty;
 
+        // shards that were handed off, and until when a ShardHome that names this region is treated as outdated
+        private readonly Dictionary<ShardId, TimeSpan> _handedOff = new();
+
         private IActorRef? _coordinator;
         private int _retryCount;
         private readonly TimeSpan _retryInterval;
@@ -1135,6 +1138,7 @@ namespace Akka.Cluster.Sharding
                     {
                         var shard = hs.Shard;
                         _log.Debug("{0}: Host shard [{1}]", _typeName, shard);
+                        _handedOff.Remove(shard);
                         _regionByShard[shard] = Self;
                         UpdateRegionShards(Self, shard);
 
@@ -1147,6 +1151,18 @@ namespace Akka.Cluster.Sharding
                     break;
                 case ShardCoordinator.ShardHome home:
                     _log.Debug("{0}: Shard [{1}] located at [{2}]", _typeName, home.Shard, home.Ref);
+
+                    if (home.Ref.Equals(Self) && IsHandedOff(home.Shard))
+                    {
+                        // The coordinator sends HostShard first when it allocates a shard, so it answered this before it
+                        // knew that the shard has stopped. It may have missed that, so report it again. The messages
+                        // stay buffered, and the next retry asks for the home again.
+                        _log.Debug("{0}: Ignoring outdated home of shard [{1}], it was handed off", _typeName, home.Shard);
+                        _coordinator?.Tell(new ShardCoordinator.ShardStopped(home.Shard));
+                        break;
+                    }
+
+                    _handedOff.Remove(home.Shard);
 
                     if (_regionByShard.TryGetValue(home.Shard, out var region))
                     {
@@ -1239,6 +1255,16 @@ namespace Akka.Cluster.Sharding
                 : _regions.SetItem(regionRef, updatedShards);
 
             _regionByShard.Remove(shard);
+        }
+
+        /// <summary>
+        /// Whether this region has handed off the shard, and the coordinator hasn't told since where it is located.
+        /// This ends after the shard-start-timeout, because a coordinator of an older version can ignore that a region
+        /// reports a stopped shard, and would never allocate it again.
+        /// </summary>
+        private bool IsHandedOff(ShardId shard)
+        {
+            return _handedOff.TryGetValue(shard, out var until) && Context.System.Scheduler.MonotonicClock < until;
         }
 
         private void UpdateRegionShards(IActorRef regionRef, string shard)
@@ -1451,6 +1477,7 @@ namespace Akka.Cluster.Sharding
                     // before the coordinator has answered where it is located.
                     if (_regionByShard.TryGetValue(shard, out var owner) && owner.Equals(Self))
                         RemoveShardHome(shard, owner);
+                    _handedOff[shard] = Context.System.Scheduler.MonotonicClock + _settings.TuningParameters.ShardStartTimeout;
                     if (_shardBuffers.Contains(shard))
                         _coordinator?.Tell(new ShardCoordinator.GetShardHome(shard));
                 }
