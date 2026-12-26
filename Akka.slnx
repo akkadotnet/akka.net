@@ -80,6 +80,7 @@
   <Folder Name="/Contrib/Reminders/">
     <Project Path="src/contrib/reminders/Akka.Reminders.Benchmarks/Akka.Reminders.Benchmarks.csproj" />
     <Project Path="src/contrib/reminders/Akka.Reminders.Migration.Tests/Akka.Reminders.Migration.Tests.csproj" />
+    <Project Path="src/contrib/reminders/Akka.Reminders.MySql/Akka.Reminders.MySql.csproj" />
     <Project Path="src/contrib/reminders/Akka.Reminders.PostgreSql/Akka.Reminders.PostgreSql.csproj" />
     <Project Path="src/contrib/reminders/Akka.Reminders.Sql/Akka.Reminders.Sql.csproj" />
     <Project Path="src/contrib/reminders/Akka.Reminders.SqlServer/Akka.Reminders.SqlServer.csproj" />

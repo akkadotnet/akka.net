@@ -14,7 +14,7 @@ Akka.Reminders provides a reliable way to schedule reminders (time-delayed messa
 ## Features
 
 - ✅ **Single and recurring reminders** - Schedule one-time or repeating time-based messages
-- ✅ **SQL storage backends** - Production-ready SQL Server, PostgreSQL, and SQLite support
+- ✅ **SQL storage backends** - SQL Server, PostgreSQL, MySQL, and SQLite support
 - ✅ **Automatic retries** - A timeout on the initial attempt gets a prompt retry. Later timeouts, nacks, and missing shard regions use capped exponential backoff.
 - ✅ **Cluster singleton** - Reminder scheduler with automatic failover
 - ✅ **Akka.Hosting integration** - First-class configuration API
@@ -30,6 +30,7 @@ Akka.Reminders provides a reliable way to schedule reminders (time-delayed messa
 - [Configuration](#configuration)
   - [SQL Server Storage](#sql-server-storage)
   - [PostgreSQL Storage](#postgresql-storage)
+  - [MySQL Storage](#mysql-storage)
   - [SQLite Storage](#sqlite-storage)
   - [In-Memory Storage](#in-memory-storage)
   - [Reminder Settings](#reminder-settings)
@@ -57,12 +58,17 @@ dotnet add package Akka.Reminders.SqlServer
 dotnet add package Akka.Reminders.PostgreSql
 ```
 
+**MySQL Storage**
+```bash
+dotnet add package Akka.Reminders.MySql
+```
+
 **SQLite Storage:**
 ```bash
 dotnet add package Akka.Reminders.Sqlite
 ```
 
-**Legacy Compatibility Package (all providers):**
+**Legacy Compatibility Package (SQL Server, PostgreSQL, SQLite):**
 ```bash
 dotnet add package Akka.Reminders.Sql
 ```
@@ -74,9 +80,10 @@ dotnet add package Akka.Reminders.Sql
 | In-Memory | `Akka.Reminders` | N/A | Built-in (development/testing only) |
 | SQL Server | `Akka.Reminders.SqlServer` | Yes | [SQL Server Schema](https://github.com/akkadotnet/akka.net/blob/dev/src/contrib/reminders/Akka.Reminders.SqlServer/Scripts/SqlServer-Create.sql) |
 | PostgreSQL | `Akka.Reminders.PostgreSql` | Yes | [PostgreSQL Schema](https://github.com/akkadotnet/akka.net/blob/dev/src/contrib/reminders/Akka.Reminders.PostgreSql/Scripts/PostgreSql-Create.sql) |
+| MySQL | `Akka.Reminders.MySql` | Yes | [MySQL Schema](https://github.com/akkadotnet/akka.net/blob/dev/src/contrib/reminders/Akka.Reminders.MySql/Scripts/MySql-Create.sql) |
 | SQLite | `Akka.Reminders.Sqlite` | Yes | [SQLite Schema](https://github.com/akkadotnet/akka.net/blob/dev/src/contrib/reminders/Akka.Reminders.Sqlite/Scripts/Sqlite-Create.sql) |
 
-> **Compatibility:** `Akka.Reminders.Sql` remains available and fully functional as a compatibility package, but new projects should prefer provider-specific packages (`SqlServer`, `PostgreSql`, or `Sqlite`).
+> **Compatibility:** `Akka.Reminders.Sql` remains available and fully functional as a compatibility package, but new projects should prefer provider-specific packages (`SqlServer`, `PostgreSql`, `MySql`, or `Sqlite`).
 
 > **Note:** For production deployments, you can manually create database schemas using the provided SQL scripts instead of using auto-initialization.
 
@@ -334,6 +341,48 @@ akka.reminders.postgresql {
 .WithReminders("reminder-host", reminders => reminders
     .WithPostgreSqlStorageFromConfig())
 ```
+
+### MySQL Storage
+
+Import `Akka.Reminders.MySql.Hosting` and pass a MySqlConnector connection string that selects an existing database.
+The provider uses MySQL 8.0.19 or later with InnoDB. It creates the `scheduled_reminders` table on first use by default.
+
+```csharp
+.WithReminders("reminder-host", reminders => reminders
+    .WithMySqlStorage(connectionString, tableName: "scheduled_reminders", autoInitialize: false))
+```
+
+You can also pass `MySqlReminderStorageSettings` from `Akka.Reminders.MySql.Configuration` or load HOCON
+with `.WithMySqlStorageFromConfig()`. The following example shows the defaults and reads credentials from the environment.
+
+```hocon
+akka.reminders.mysql {
+  connection-string = ${MYSQL_CONNECTION_STRING}
+  table-name = "scheduled_reminders"
+  auto-initialize = true
+  command-timeout = 30s
+}
+```
+
+The legacy Akka.Persistence.MySql setting `connection-timeout` is accepted as a fallback for `command-timeout`.
+Set the connection opening timeout in the MySqlConnector connection string. The Reminders provider needs no
+journal, snapshot, or metadata tables.
+
+The provider sets `UseAffectedRows=false` for its connections so that replaying a completed reminder
+counts as a match even when the stored values are unchanged. A missing occurrence still fails the batch.
+Failure reasons are limited to 65,535 UTF-8 bytes. Longer reasons are truncated at a complete Unicode
+code point so the retry can still be saved.
+
+For PlanetScale with safe migrations, apply the [MySQL schema](https://github.com/akkadotnet/akka.net/blob/dev/src/contrib/reminders/Akka.Reminders.MySql/Scripts/MySql-Create.sql)
+on a development branch and deploy it before starting the scheduler. Set `auto-initialize = false` to skip all DDL.
+The table uses no foreign keys, triggers, or stored procedures. Use a writable endpoint and keep the reminders
+table in an unsharded keyspace so a scheduler batch can commit atomically across entities.
+
+The region, entity ID and reminder key each allow 255 Unicode code points. The binary collation preserves
+case, accents and trailing spaces. An auto-incrementing `BIGINT` primary key keeps InnoDB secondary indexes small.
+A unique index on the region, entity ID, reminder key and original due time identifies each occurrence.
+That index requires InnoDB's 3,072-byte index limit (default 16 KiB pages).
+UTC instants are stored as .NET ticks to preserve occurrence identity down to 100 nanoseconds.
 
 ### SQLite Storage
 

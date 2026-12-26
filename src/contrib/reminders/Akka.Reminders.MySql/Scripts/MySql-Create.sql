@@ -1,0 +1,27 @@
+-- All UTC instants are signed 64-bit .NET ticks since 0001-01-01.
+CREATE TABLE IF NOT EXISTS `scheduled_reminders` (
+    shard_region_name VARCHAR(255) NOT NULL,
+    entity_id VARCHAR(255) NOT NULL,
+    reminder_key VARCHAR(255) NOT NULL,
+    when_utc BIGINT NOT NULL,
+    due_time_utc BIGINT NOT NULL,
+    repeat_interval_ticks BIGINT NULL,
+    serializer_id INTEGER NOT NULL,
+    manifest VARCHAR(500) NULL,
+    payload LONGBLOB NOT NULL,
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    retry_policy INTEGER NOT NULL DEFAULT 0,
+    last_failure_reason TEXT NULL,
+    max_delivery_window_ticks BIGINT NULL,
+    delivery_deadline_utc BIGINT NULL,
+    is_completed BOOLEAN NOT NULL DEFAULT FALSE,
+    completed_at_utc BIGINT NULL,
+    completion_status VARCHAR(20) NOT NULL DEFAULT 'Pending',
+    delivered_at_utc BIGINT NULL,
+    ack_deadline_utc BIGINT NULL,
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    UNIQUE KEY occurrence (shard_region_name, entity_id, reminder_key, due_time_utc),
+    INDEX ix_due (is_completed, completion_status, when_utc),
+    INDEX ix_cleanup (is_completed, completed_at_utc),
+    INDEX ix_awaiting_ack (is_completed, completion_status, ack_deadline_utc)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
