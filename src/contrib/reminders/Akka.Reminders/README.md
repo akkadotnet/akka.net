@@ -68,11 +68,6 @@ dotnet add package Akka.Reminders.MySql
 dotnet add package Akka.Reminders.Sqlite
 ```
 
-**Legacy Compatibility Package (SQL Server, PostgreSQL, SQLite):**
-```bash
-dotnet add package Akka.Reminders.Sql
-```
-
 ## Supported Storage Backends
 
 | Storage Backend | Package | Auto-Initialize | Documentation |
@@ -83,7 +78,9 @@ dotnet add package Akka.Reminders.Sql
 | MySQL | `Akka.Reminders.MySql` | Yes | [MySQL Schema](https://github.com/akkadotnet/akka.net/blob/dev/src/contrib/reminders/Akka.Reminders.MySql/Scripts/MySql-Create.sql) |
 | SQLite | `Akka.Reminders.Sqlite` | Yes | [SQLite Schema](https://github.com/akkadotnet/akka.net/blob/dev/src/contrib/reminders/Akka.Reminders.Sqlite/Scripts/Sqlite-Create.sql) |
 
-> **Compatibility:** `Akka.Reminders.Sql` remains available and fully functional as a compatibility package, but new projects should prefer provider-specific packages (`SqlServer`, `PostgreSql`, `MySql`, or `Sqlite`).
+`Akka.Reminders.Sql` is retired. Replace it with the package for your database from the table above.
+For Akka.Hosting, import that package's `.Hosting` namespace and use `WithSqlServerStorage`,
+`WithPostgreSqlStorage`, `WithMySqlStorage`, or `WithSqliteStorage`. Keep your existing connection string, schema, and table name.
 
 > **Note:** For production deployments, you can manually create database schemas using the provided SQL scripts instead of using auto-initialization.
 
