@@ -7,8 +7,12 @@ using Akka.Reminders.MySql.Internal;
 using Akka.Reminders.PostgreSql;
 using Akka.Reminders.PostgreSql.Configuration;
 using Akka.Reminders.PostgreSql.Internal;
+using Akka.Reminders.SqlServer;
+using Akka.Reminders.SqlServer.Configuration;
+using Akka.Reminders.SqlServer.Internal;
 using Akka.Reminders.Storage;
 using BenchmarkDotNet.Attributes;
+using Microsoft.Data.SqlClient;
 using MySqlConnector;
 using Npgsql;
 
@@ -20,6 +24,8 @@ public class BatchConstructionBenchmarks
 {
     private readonly MySqlDialect _mysql = new("scheduled_reminders");
     private readonly PostgreSqlDialect _postgres = PostgreSqlDialect.Instance;
+    private readonly SqlServerDialect _sqlServer = SqlServerDialect.Instance;
+    private SqlServerReminderStorage _sqlServerStorage = null!;
     private ActorSystem _system = null!;
     private MySqlReminderStorage _mysqlStorage = null!;
     private PostgreSqlReminderStorage _postgresStorage = null!;
@@ -34,15 +40,12 @@ public class BatchConstructionBenchmarks
         _system = ActorSystem.Create("batch-benchmarks");
         _mysqlStorage = new MySqlReminderStorage(MySqlReminderStorageSettings.Create("Server=localhost"), _system);
         _postgresStorage = new PostgreSqlReminderStorage(PostgreSqlReminderStorageSettings.Create("Host=localhost"), _system);
-        _rows = Enumerable.Range(0, Count).Select(i => new ReminderAcknowledgement(
-            new ReminderEntity("region", $"entity-{i}"), new ReminderKey($"key-{i}"),
-            DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddMinutes(1))).ToArray();
-        // Keep the original parameter names in the baseline and compare SQL shape only during setup.
-        var expectedSql = OriginalPostgresSql()
-            .Replace("@sr", "@a").Replace("@eid", "@b").Replace("@rk", "@c")
-            .Replace("@due", "@d").Replace("@acked", "@e");
-        if (expectedSql != PostgresSql() || OriginalPostgresBinding() != PostgresBinding())
-            throw new InvalidOperationException("Acknowledgement batch shape changed.");
+        _sqlServerStorage = new SqlServerReminderStorage(SqlServerReminderStorageSettings.Create("Server=localhost"), _system);
+        _rows = AcknowledgementInputs.Create(Count);
+        AcknowledgementInputs.Check(OriginalPostgresSql(), PostgresSql(), OriginalPostgresBinding(), PostgresBinding(), Count);
+        AcknowledgementInputs.Check(OriginalSqlServerSql(), SqlServerSql(), OriginalSqlServerBinding(), SqlServerBinding(), Count);
+        if (MySqlBinding() != 5 * Count)
+            throw new InvalidOperationException("Unexpected MySQL acknowledgement parameter count.");
     }
 
     [GlobalCleanup]
@@ -113,5 +116,77 @@ public class BatchConstructionBenchmarks
               AND t.is_completed = FALSE
               AND (t.delivery_deadline_utc IS NULL OR t.delivery_deadline_utc > v.acked_at_utc);
             """;
+    }
+
+    [Benchmark]
+    public string SqlServerSql() => _sqlServer.GetBatchAcknowledgeRemindersSql("reminders", "scheduled_reminders", Count);
+
+    [Benchmark]
+    public int SqlServerBinding()
+    {
+        using var command = new SqlCommand();
+        _sqlServerStorage.BindAcknowledgementParameters(command, _rows, 0, Count);
+        return command.Parameters.Count;
+    }
+
+    // Keep the interpolated parameter names and SQL generation from dev at bb9facb7d.
+    [Benchmark]
+    public int OriginalSqlServerBinding()
+    {
+        using var command = new SqlCommand();
+        for (var i = 0; i < Count; i++)
+        {
+            var row = _rows[i];
+            _sqlServer.AddParameter(command, $"@sr{i}", row.Entity.ShardRegionName);
+            _sqlServer.AddParameter(command, $"@eid{i}", row.Entity.EntityId);
+            _sqlServer.AddParameter(command, $"@rk{i}", row.Key.Name);
+            _sqlServer.AddParameter(command, $"@due{i}", row.DueTimeUtc.UtcDateTime);
+            _sqlServer.AddParameter(command, $"@acked{i}", row.AckedAt.UtcDateTime);
+        }
+        return command.Parameters.Count;
+    }
+
+    [Benchmark]
+    public string OriginalSqlServerSql()
+    {
+        var fullTableName = SqlServerDialect.QualifyTableName("reminders", "scheduled_reminders");
+        var values = string.Join(",\n                ",
+            Enumerable.Range(0, Count).Select(i => $"(@sr{i}, @eid{i}, @rk{i}, @due{i}, @acked{i})"));
+
+        return $"""
+            UPDATE t
+            SET t.IsCompleted = 1,
+                t.CompletedAtUtc = v.AckedAtUtc,
+                t.CompletionStatus = 'Delivered',
+                t.DeliveredAtUtc = NULL,
+                t.AckDeadlineUtc = NULL
+            FROM {fullTableName} t
+            INNER JOIN (VALUES
+                {values}
+            ) AS v(ShardRegionName, EntityId, ReminderKey, DueTimeUtc, AckedAtUtc)
+            ON t.ShardRegionName = v.ShardRegionName
+               AND t.EntityId = v.EntityId
+               AND t.ReminderKey = v.ReminderKey
+               AND t.DueTimeUtc = v.DueTimeUtc
+            WHERE t.CompletionStatus = 'AwaitingAck'
+              AND t.IsCompleted = 0
+              AND (t.DeliveryDeadlineUtc IS NULL OR t.DeliveryDeadlineUtc > v.AckedAtUtc);
+            """;
+    }
+}
+
+internal static class AcknowledgementInputs
+{
+    internal static ReminderAcknowledgement[] Create(int count)
+        => Enumerable.Range(0, count).Select(i => new ReminderAcknowledgement(
+            new ReminderEntity("region", $"entity-{i}"), new ReminderKey($"key-{i}"),
+            DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddMinutes(1))).ToArray();
+
+    internal static void Check(string original, string current, int before, int after, int count)
+    {
+        var expected = original.Replace("@sr", "@a").Replace("@eid", "@b").Replace("@rk", "@c")
+            .Replace("@due", "@d").Replace("@acked", "@e");
+        if (expected != current || before != count * 5 || after != before)
+            throw new InvalidOperationException("Acknowledgement batch shape changed.");
     }
 }

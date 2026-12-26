@@ -6,6 +6,7 @@ using System.Text.Json;
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.Pattern;
+using Akka.Reminders.MySql;
 using Akka.Reminders.Sharding;
 using Akka.Reminders.Storage;
 
@@ -26,6 +27,7 @@ public sealed class SchedulerThroughput : SqlReminderBenchmarkBase
             throw new ArgumentOutOfRangeException(nameof(args), "Count and repeats must be positive, and latency nonnegative.");
         var bench = new SchedulerThroughput();
         await bench.GlobalSetup();
+        var provider = bench.Storage is MySqlReminderStorage ? "mysql" : "postgresql";
         using var system = ActorSystem.Create("scheduler-throughput", ConfigurationFactory.ParseString("akka.loglevel = OFF\nakka.stdout-loglevel = OFF"));
         try
         {
@@ -106,7 +108,7 @@ public sealed class SchedulerThroughput : SqlReminderBenchmarkBase
                 await actor.GracefulStop(TimeSpan.FromSeconds(30));
                 Console.WriteLine(JsonSerializer.Serialize(new
                 {
-                    scenario, count, run, commands, warmup = run == 0, extraLatencyMs,
+                    scenario, provider, count, run, commands, warmup = run == 0, extraLatencyMs,
                     elapsedMs = watch.Elapsed.TotalMilliseconds,
                     commandMs = TimeSpan.FromTicks(commandTicks).TotalMilliseconds,
                     statusReads = proxy.StatusReads, fetches = proxy.Fetches,

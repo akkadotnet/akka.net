@@ -13,6 +13,8 @@
     <ProjectReference Include="..\Akka.Reminders\Akka.Reminders.csproj" />
     <ProjectReference Include="..\Akka.Reminders.MySql\Akka.Reminders.MySql.csproj" />
     <ProjectReference Include="..\Akka.Reminders.PostgreSql\Akka.Reminders.PostgreSql.csproj" />
+    <ProjectReference Include="..\Akka.Reminders.Sqlite\Akka.Reminders.Sqlite.csproj" />
+    <ProjectReference Include="..\Akka.Reminders.SqlServer\Akka.Reminders.SqlServer.csproj" />
   </ItemGroup>
 
   <ItemGroup>

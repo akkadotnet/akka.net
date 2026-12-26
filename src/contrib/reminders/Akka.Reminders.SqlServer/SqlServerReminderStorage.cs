@@ -586,7 +586,12 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         int offset, int count)
     {
         command.CommandText = _dialect.GetBatchAcknowledgeRemindersSql(_settings.SchemaName, _settings.TableName, count);
+        BindAcknowledgementParameters(command, acknowledgements, offset, count);
+    }
 
+    internal void BindAcknowledgementParameters(DbCommand command, IReadOnlyList<ReminderAcknowledgement> acknowledgements,
+        int offset, int count)
+    {
         for (var i = 0; i < count; i++)
         {
             var acknowledgement = acknowledgements[offset + i];
