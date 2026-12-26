@@ -12,8 +12,12 @@ internal sealed class AcknowledgementWriter(
     Action<DbCommand, IReadOnlyList<ReminderAcknowledgement>, int, int> bindBatch,
     Action<DbCommand, ReminderAcknowledgement> bindSingle,
     Func<int, int, bool> matched,
-    bool propagateCancellation = false)
+    bool propagateCancellation = false,
+    Func<DbCommand, CancellationToken, Task<int>>? executeUpdate = null)
 {
+    private readonly Func<DbCommand, CancellationToken, Task<int>> _executeUpdate =
+        executeUpdate ?? (static (command, ct) => command.ExecuteNonQueryAsync(ct));
+
     internal async Task<IReadOnlyList<AckResult>> WriteAsync(DbConnection connection,
         IReadOnlyList<ReminderAcknowledgement> rows, CancellationToken cancellationToken)
     {
@@ -28,7 +32,7 @@ internal sealed class AcknowledgementWriter(
                 command.Transaction = transaction;
                 command.CommandTimeout = commandTimeout;
                 bindBatch(command, rows, offset, count);
-                var updated = await command.ExecuteNonQueryAsync(cancellationToken);
+                var updated = await _executeUpdate(command, cancellationToken);
                 if (matched(updated, count))
                 {
                     await transaction.CommitAsync(cancellationToken);
@@ -55,7 +59,7 @@ internal sealed class AcknowledgementWriter(
                     await using var command = connection.CreateCommand();
                     command.CommandTimeout = commandTimeout;
                     bindSingle(command, row);
-                    results[i] = matched(await command.ExecuteNonQueryAsync(cancellationToken), 1)
+                    results[i] = matched(await _executeUpdate(command, cancellationToken), 1)
                         ? Success(row)
                         : new AckResult(row.Entity, row.Key, row.DueTimeUtc, ReminderAckStorageStatus.NotFound,
                             "Reminder occurrence was not awaiting acknowledgement or was already stale.");

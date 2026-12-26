@@ -57,7 +57,8 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         _mutations = new MutationWriter(_log, UpsertReminderOccurrencesAsync, ApplyConditionalRetriesAsync,
             MarkRemindersAsCompletedAsync, MarkRemindersAsAwaitingAckAsync);
         _acknowledgements = new AcknowledgementWriter(MaxRemindersPerStatusUpdate, (int)settings.CommandTimeout.TotalSeconds,
-            BindAcknowledgements, BindAcknowledgement, SqlServerDialect.Matched);
+            BindAcknowledgements, BindAcknowledgement, SqlServerDialect.Matched,
+            executeUpdate: SqlServerDialect.ExecuteUpdateAsync);
     }
 
     string? IReminderKeyLimitStorage.ValidateKey(ReminderEntity entity, ReminderKey key) => ValidateKey(entity, key);
@@ -109,7 +110,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
                 _dialect.AddParameter(cancelCommand, "@EntityId", reminder.Entity.EntityId);
                 _dialect.AddParameter(cancelCommand, "@ReminderKey", reminder.Key.Name);
                 _dialect.AddParameter(cancelCommand, "@CompletedAtUtc", DateTimeOffset.UtcNow.UtcDateTime);
-                await cancelCommand.ExecuteNonQueryAsync(cancellationToken);
+                await SqlServerDialect.ExecuteUpdateAsync(cancelCommand, cancellationToken);
             }
 
             if (!await UpsertReminderOccurrencesAsync(connection, transaction, [reminder], cancellationToken))
@@ -284,7 +285,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         command.CommandText = _dialect.GetExpireRemindersSql(_settings.SchemaName, _settings.TableName);
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         _dialect.AddParameter(command, "@Now", now.UtcDateTime);
-        return await command.ExecuteNonQueryAsync(cancellationToken);
+        return await SqlServerDialect.ExecuteUpdateAsync(command, cancellationToken);
     }
 
     public async Task<ReminderOverview> GetRemindersOverviewAsync(DateTimeOffset now, CancellationToken cancellationToken = default)
@@ -353,7 +354,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
             _dialect.AddParameter(command, "@EntityId", entity.EntityId);
             _dialect.AddParameter(command, "@ReminderKey", key.Name);
             _dialect.AddParameter(command, "@CompletedAtUtc", DateTimeOffset.UtcNow.UtcDateTime);
-            var count = await command.ExecuteNonQueryAsync(cancellationToken);
+            var count = await SqlServerDialect.ExecuteUpdateAsync(command, cancellationToken);
             return count > 0
                 ? new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Success, [key])
                 : new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.NotFound, []);
@@ -709,7 +710,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
                     _dialect.AddParameter(command, Occurrence.Due[i], chunk[i].DueTimeUtc.UtcDateTime);
                 }
 
-                var updated = await command.ExecuteNonQueryAsync(cancellationToken);
+                var updated = await SqlServerDialect.ExecuteUpdateAsync(command, cancellationToken);
                 if (!activeOnly && !SqlServerDialect.Matched(updated, chunk.Length))
                     return false;
             }
@@ -742,7 +743,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
                 _dialect.AddParameter(command, Occurrence.AckDeadline[i], reminder.AckDeadline.UtcDateTime);
             }
 
-            var updated = await command.ExecuteNonQueryAsync(cancellationToken);
+            var updated = await SqlServerDialect.ExecuteUpdateAsync(command, cancellationToken);
             if (!SqlServerDialect.Matched(updated, count))
                 return false;
         }

@@ -43,7 +43,8 @@ public class BatchConstructionBenchmarks
         _sqlServerStorage = new SqlServerReminderStorage(SqlServerReminderStorageSettings.Create("Server=localhost"), _system);
         _rows = AcknowledgementInputs.Create(Count);
         AcknowledgementInputs.Check(OriginalPostgresSql(), PostgresSql(), OriginalPostgresBinding(), PostgresBinding(), Count);
-        AcknowledgementInputs.Check(OriginalSqlServerSql(), SqlServerSql(), OriginalSqlServerBinding(), SqlServerBinding(), Count);
+        var expectedSqlServer = OriginalSqlServerSql() + Environment.NewLine + "SET @ReminderRows = @@ROWCOUNT;";
+        AcknowledgementInputs.Check(expectedSqlServer.ReplaceLineEndings(), SqlServerSql().ReplaceLineEndings(), OriginalSqlServerBinding(), SqlServerBinding(), Count);
         if (MySqlBinding() != 5 * Count)
             throw new InvalidOperationException("Unexpected MySQL acknowledgement parameter count.");
     }

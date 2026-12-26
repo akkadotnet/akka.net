@@ -210,6 +210,7 @@ internal sealed class SqlServerDialect
                AND t.ReminderKey = v.ReminderKey
                AND t.DueTimeUtc = v.DueTimeUtc
             {(activeOnly ? "WHERE t.CompletionStatus IN ('Pending', 'AwaitingAck')" : "")};
+            {CaptureRowCount}
             """;
     }
 
@@ -228,6 +229,7 @@ internal sealed class SqlServerDialect
               AND DeliveryDeadlineUtc IS NOT NULL
               AND DeliveryDeadlineUtc <= @Now
               AND (CompletionStatus <> 'Pending' OR RepeatIntervalTicks IS NULL);
+            {CaptureRowCount}
             """;
     }
 
@@ -285,6 +287,7 @@ internal sealed class SqlServerDialect
               AND EntityId = @EntityId
               AND ReminderKey = @ReminderKey
               AND IsCompleted = 0;
+            {CaptureRowCount}
             """;
     }
 
@@ -345,6 +348,7 @@ internal sealed class SqlServerDialect
                AND t.DueTimeUtc = v.DueTimeUtc
             WHERE t.IsCompleted = 0
               AND t.CompletionStatus = 'Pending';
+            {CaptureRowCount}
             """;
     }
 
@@ -386,6 +390,7 @@ internal sealed class SqlServerDialect
               AND CompletionStatus = 'AwaitingAck'
               AND IsCompleted = 0
               AND (DeliveryDeadlineUtc IS NULL OR DeliveryDeadlineUtc > @AckedAtUtc);
+            {CaptureRowCount}
             """;
     }
 
@@ -412,12 +417,25 @@ internal sealed class SqlServerDialect
             WHERE t.CompletionStatus = 'AwaitingAck'
               AND t.IsCompleted = 0
               AND (t.DeliveryDeadlineUtc IS NULL OR t.DeliveryDeadlineUtc > v.AckedAtUtc);
+            {CaptureRowCount}
             """;
     }
 
     public DbConnection CreateConnection(string connectionString)
     {
         return new SqlConnection(connectionString);
+    }
+
+    // ExecuteNonQuery includes writes performed by triggers. Capture the target UPDATE's
+    // count immediately, using an output parameter so trigger result sets cannot mask it.
+    private const string CaptureRowCount = "SET @ReminderRows = @@ROWCOUNT;";
+
+    internal static async Task<int> ExecuteUpdateAsync(DbCommand command, CancellationToken cancellationToken)
+    {
+        var rows = new SqlParameter("@ReminderRows", SqlDbType.Int) { Direction = ParameterDirection.Output };
+        command.Parameters.Add(rows);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+        return (int)rows.Value;
     }
 
     internal static bool Matched(int affected, int expected) => affected == expected;

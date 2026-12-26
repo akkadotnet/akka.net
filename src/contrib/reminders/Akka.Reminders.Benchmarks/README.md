@@ -11,7 +11,9 @@ per row to a fresh command. They need no database server. Each provider runs wit
 caches at 1 row, 100 rows and its statement limit (200 rows for SQLite and 300 elsewhere).
 The original PostgreSQL, SQL Server and SQLite cases preserve the interpolation loops
 from before the refactor. Setup compares SQL after normalizing the parameter names and
-checks the number of bindings. MySQL already cached complete statements on the baseline.
+checks the number of input bindings. SQL Server also captures the target update count in an
+output parameter added during execution, outside the binding benchmark. MySQL already
+cached complete statements on the baseline.
 
 ```bash
 bench=src/contrib/reminders/Akka.Reminders.Benchmarks

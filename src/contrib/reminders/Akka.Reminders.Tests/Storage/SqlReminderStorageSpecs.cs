@@ -31,6 +31,124 @@ public sealed class SqlServerReminderStorageSpecs(MsSqlContainerFixture database
         Assert.Equal(ReminderCancelResponseCode.Success, (await Storage.CancelReminderAsync(entity, reminder.Key, ct)).ResponseCode);
     }
 
+    [Theory(DisplayName = "Should_ReportOnlyDeliveredOccurrences_When_AuditTriggerRuns")]
+    [InlineData(false, "single")]
+    [InlineData(true, "single")]
+    [InlineData(false, "missing")]
+    [InlineData(true, "missing")]
+    [InlineData(false, "duplicate")]
+    [InlineData(true, "duplicate")]
+    public async Task Should_ReportOnlyDeliveredOccurrences_When_AuditTriggerRuns(bool noCount, string scenario)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var now = DateTimeOffset.UtcNow;
+        var entity = CreateTestEntity();
+        var key = CreateTestKey("r0");
+        var missing = CreateTestKey("r999");
+        var row = new ScheduledReminder(entity, key, now, "payload");
+        var ack = new ReminderAcknowledgement(entity, key, now, now);
+        Assert.True(await Storage!.CommitReminderMutationsAsync(new ReminderMutationBatch([row], [],
+            [new AwaitingAckReminder(entity, key, now, now, now.AddMinutes(1))]), ct));
+        await InstallAuditTriggerAsync(noCount, ct);
+
+        if (scenario == "single")
+        {
+            var result = await Storage.AcknowledgeReminderAsync(entity, key, now, now, ct);
+            Assert.Equal(ReminderAckStorageStatus.Success, result.Status);
+        }
+        else
+        {
+            var second = scenario == "duplicate" ? ack : ack with { Key = missing };
+            var results = await Storage.AcknowledgeRemindersAsync([ack, second], ct);
+            Assert.Equal(ReminderAckStorageStatus.Success, results[0].Status);
+            Assert.Equal(ReminderAckStorageStatus.NotFound, results[1].Status);
+        }
+
+        var status = await Storage.GetReminderOccurrenceStatusAsync(entity, key, now, ct);
+        Assert.Equal(ReminderCompletionStatus.Delivered, status?.CompletionStatus);
+        Assert.Null(await Storage.GetReminderOccurrenceStatusAsync(entity, missing, now, ct));
+        Assert.True(await Storage.CommitReminderMutationsAsync(ReminderMutationBatch.Empty with
+        {
+            ConditionalRetries = [new ConditionalReminderRetry(row, now.AddMinutes(2), 1, "stale")],
+            ActiveCompletions = [new CompletedReminder(entity, key, now, now, ReminderCompletionStatus.Failed)]
+        }, ct));
+        Assert.Equal(status, await Storage.GetReminderOccurrenceStatusAsync(entity, key, now, ct));
+    }
+
+    [Theory(DisplayName = "Should_RollBackMissingRequiredTransitions_When_AuditTriggerRuns")]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Should_RollBackMissingRequiredTransitions_When_AuditTriggerRuns(bool noCount, bool complete)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var now = DateTimeOffset.UtcNow;
+        var entity = CreateTestEntity();
+        var key = CreateTestKey("r2");
+        var missing = CreateTestKey("r999");
+        var unrelated = new ScheduledReminder(entity, CreateTestKey("r400"), now, "payload");
+        AwaitingAckReminder Awaiting(ReminderKey k) => new(entity, k, now, now, now.AddMinutes(1));
+        CompletedReminder Completed(ReminderKey k) => new(entity, k, now, now);
+
+        Assert.True(await Storage!.UpsertReminderOccurrencesAsync([new ScheduledReminder(entity, key, now, "payload")], ct));
+        if (complete)
+            Assert.True(await Storage.MarkRemindersAsAwaitingAckAsync([Awaiting(key)], ct));
+        await InstallAuditTriggerAsync(noCount, ct);
+
+        var batch = complete
+            ? new ReminderMutationBatch([unrelated], [Completed(key), Completed(missing)], [])
+            : new ReminderMutationBatch([unrelated], [], [Awaiting(key), Awaiting(missing)]);
+        Assert.False(await Storage.CommitReminderMutationsAsync(batch, ct));
+        var status = await Storage.GetReminderOccurrenceStatusAsync(entity, key, now, ct);
+        Assert.Equal(complete ? ReminderCompletionStatus.AwaitingAck : ReminderCompletionStatus.Pending, status?.CompletionStatus);
+        Assert.Null(await Storage.GetReminderOccurrenceStatusAsync(entity, unrelated.Key, now, ct));
+        Assert.Null(await Storage.GetReminderOccurrenceStatusAsync(entity, missing, now, ct));
+    }
+
+    [Fact(DisplayName = "Should_CountOnlyExpiredReminders_When_AuditTriggerReportsRows")]
+    public async Task Should_CountOnlyExpiredReminders_When_AuditTriggerReportsRows()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var now = DateTimeOffset.UtcNow;
+        var row = new ScheduledReminder(CreateTestEntity(), CreateTestKey("expired"), now.AddMinutes(-2), "payload",
+            MaxDeliveryWindow: TimeSpan.FromMinutes(1), DeliveryDeadlineUtc: now.AddMinutes(-1));
+        Assert.True(await Storage!.UpsertReminderOccurrencesAsync([row], ct));
+        await InstallAuditTriggerAsync(false, ct);
+        Assert.Equal(1, await Storage.ExpireRemindersAsync(now, ct));
+        Assert.Equal(0, await Storage.ExpireRemindersAsync(now, ct));
+    }
+
+    [Fact(DisplayName = "Should_ReportMissingCancellation_When_TriggerAuditsEveryStatement")]
+    public async Task Should_ReportMissingCancellation_When_TriggerAuditsEveryStatement()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var row = CreateTestReminder();
+        Assert.True(await Storage!.UpsertReminderOccurrencesAsync([row], ct));
+        await InstallAuditTriggerAsync(false, ct, auditEveryStatement: true);
+        Assert.Equal(ReminderCancelResponseCode.Success, (await Storage.CancelReminderAsync(row.Entity, row.Key, ct)).ResponseCode);
+        Assert.Equal(ReminderCancelResponseCode.NotFound, (await Storage.CancelReminderAsync(row.Entity, row.Key, ct)).ResponseCode);
+    }
+
+    private async Task InstallAuditTriggerAsync(bool noCount, CancellationToken ct, bool auditEveryStatement = false)
+    {
+        await using var connection = new Microsoft.Data.SqlClient.SqlConnection(database.ConnectionString);
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"CREATE TABLE [reminders].[audit_{_table}] (k nvarchar(255));";
+        await command.ExecuteNonQueryAsync(ct);
+        command.CommandText = $"""
+            CREATE TRIGGER [reminders].[trigger_{_table}] ON [reminders].[{_table}]
+            AFTER UPDATE AS
+            BEGIN
+                SET NOCOUNT {(noCount ? "ON" : "OFF")};
+                INSERT INTO [reminders].[audit_{_table}] (k)
+                    {(auditEveryStatement ? "VALUES ('update')" : "SELECT ReminderKey FROM inserted")};
+            END;
+            """;
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
     protected override async Task<bool> CorruptPayloadAsync(ScheduledReminder reminder)
     {
         await using var connection = new Microsoft.Data.SqlClient.SqlConnection(database.ConnectionString);
