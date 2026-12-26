@@ -2095,11 +2095,37 @@ namespace Akka.Cluster.Sharding
             throw new InvalidOperationException($"Remember entities store [{msg.Store}] crashed");
         }
 
+        protected override void PreRestart(Exception reason, object message)
+        {
+            // drained here because PostStop, which the base method calls, doesn't know the reason
+            DropAllBuffers($"restarting because [{reason.Message}]");
+            base.PreRestart(reason, message);
+        }
+
         protected override void PostStop()
         {
             ReleaseLeaseIfNeeded();
             _passivateIdleTask.CancelIfNotNull();
+            DropAllBuffers("stopping");
             Log.Debug("{0}: Shard [{1}] shutting down", _typeName, _shardId);
+        }
+
+        /// <summary>
+        /// The region removed its own copy of these messages when it handed them to this shard, so
+        /// nothing can redeliver them once the shard stops or restarts.
+        /// </summary>
+        private void DropAllBuffers(string cause)
+        {
+            var messageCount = _messageBuffers.TotalCount;
+            if (messageCount == 0)
+                return;
+
+            var entityIds = _messageBuffers.Select(kv => kv.Key).ToList();
+            Log.Info("{0}: Shard [{1}] is {2}, dropping [{3}] buffered messages for [{4}] entities",
+                _typeName, _shardId, cause, messageCount, entityIds.Count);
+
+            foreach (var entityId in entityIds)
+                DropBufferFor(entityId, "the shard stopped or restarted before the buffered messages could be delivered");
         }
     }
 }
