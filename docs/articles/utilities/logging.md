@@ -22,7 +22,7 @@ Use the `Trace`, `Debug`, `Info`, `Warning` and `Error` methods to log.
 _log.Debug("Some message");
 ```
 
-### Trace logging
+### Trace Logging
 
 Starting in Akka.NET 1.6, set `akka.loglevel = TRACE` to include detailed diagnostics alongside Debug and higher levels. Set `akka.stdout-loglevel = TRACE` separately if you also need trace output from the startup logger. With Akka.Hosting, use `setup.LogLevel = LogLevel.TraceLevel` and ensure your logging provider accepts Trace.
 
