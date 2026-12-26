@@ -16,11 +16,21 @@ To log in an actor, create a logger and assign it to a private field:
 private readonly ILoggingAdapter _log = Logging.GetLogger(Context);
 ```
 
-Use the `Debug`, `Info`, `Warning` and `Error` methods to log.
+Use the `Trace`, `Debug`, `Info`, `Warning` and `Error` methods to log.
 
 ```csharp
 _log.Debug("Some message");
 ```
+
+### Trace Logging
+
+Starting in Akka.NET 1.6, set `akka.loglevel = TRACE` to include detailed diagnostics alongside Debug and higher levels. Set `akka.stdout-loglevel = TRACE` separately if you also need trace output from the startup logger. With Akka.Hosting, use `setup.LogLevel = LogLevel.TraceLevel` and ensure your logging provider accepts Trace.
+
+```csharp
+_log.Trace("Received message {MessageId}", message.Id);
+```
+
+Use `_log.IsTraceEnabled()` before computing expensive arguments. Existing `DEBUG` configurations exclude trace events. Custom adapters must implement `ITraceLoggingAdapter` to opt in. Otherwise, `Trace()` returns without calling the adapter. Custom logger actors can handle `TraceLogEvent`.
 
 ## Semantic Logging
 

@@ -25,6 +25,32 @@ public partial class EventFilterFactory
     private readonly TestKitBase _testkit;
     private readonly ActorSystem _system;
 
+    /// <summary>Filters trace events by message and source.</summary>
+    public IEventFilterApplier Trace(string? message = null, string? start = null, string? contains = null, string? source = null)
+    {
+        return Trace(CreateMessageMatcher(message, start, contains), source);
+    }
+
+    /// <summary>Filters trace events by message pattern and source.</summary>
+    public IEventFilterApplier Trace(Regex pattern, string? source = null)
+    {
+        return Trace(new RegexMatcher(pattern), source);
+    }
+
+    private IEventFilterApplier Trace(IStringMatcher? matcher, string? source)
+    {
+        var sourceMatcher = source == null ? null : new EqualsStringAndPathMatcher(source);
+        return CreateApplier(new TraceFilter(matcher, sourceMatcher), _system);
+    }
+
+    private sealed class TraceFilter(IStringMatcher? message, IStringMatcher? source) : EventFilterBase(message, source)
+    {
+        protected override bool IsMatch(LogEvent evt) =>
+            evt is TraceLogEvent && InternalDoMatch(evt.LogSource, evt.Message);
+
+        protected override string FilterDescriptiveName => "Trace";
+    }
+
     /// <summary>
     /// Creates a factory that applies event filters using the test kit's actor system.
     /// </summary>
@@ -208,6 +234,8 @@ public partial class EventFilterFactory
     {
         switch(logLevel)
         {
+            case LogLevel.TraceLevel:
+                return Trace(message, start, contains, source);
             case LogLevel.DebugLevel:
                 return Debug(message, start, contains, source);
             case LogLevel.InfoLevel:
@@ -238,6 +266,8 @@ public partial class EventFilterFactory
     {
         switch(logLevel)
         {
+            case LogLevel.TraceLevel:
+                return Trace(pattern, source);
             case LogLevel.DebugLevel:
                 return Debug(pattern, source);
             case LogLevel.InfoLevel:
