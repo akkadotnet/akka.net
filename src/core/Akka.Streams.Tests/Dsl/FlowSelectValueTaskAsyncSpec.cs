@@ -49,13 +49,13 @@ public class FlowSelectValueTaskAsyncSpec : AkkaSpec
             var sub = await c.ExpectSubscriptionAsync();
 
             sub.Request(2);
-            await c.ExpectNext(1)
-                .ExpectNext(2)
-                .ExpectNoMsgAsync(TimeSpan.FromMilliseconds(200));
+            await c.ExpectNextAsync(1);
+            await c.ExpectNextAsync(2);
+            await c.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(200));
             sub.Request(2);
 
-            await c.ExpectNext(3)
-                .ExpectCompleteAsync();
+            await c.ExpectNextAsync(3);
+            await c.ExpectCompleteAsync();
         }, Materializer);
     }
 
