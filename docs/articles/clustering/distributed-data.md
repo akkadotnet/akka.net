@@ -195,6 +195,66 @@ before replication or durable storage.
 
 One of the issue of CRDTs, is that they accumulate history of changes (including removed elements), producing a garbage, that effectively pile up in memory. While this is still a problem, it can be limited by replicator, which is able to remove data associated with nodes, that no longer exist in the cluster. This process is known as a pruning.
 
+## LMDB Storage and Recovery
+
+The built-in `Akka.DistributedData.LightningDB` store supports automatic conversion
+of LMDB 0.9 databases written by 1.5 and early 1.6 betas. The default native engine
+changed to LMDB 1.0 in 1.6.0-beta4. The actual file format determines whether conversion
+runs. This local operation leaves cluster messages and stored key and value bytes unchanged.
+
+```hocon
+akka.cluster.distributed-data.durable.lmdb {
+  dir = "/var/lib/orders/replica-1"
+  migration-mode = auto
+}
+akka.cluster.sharding.distributed-data.durable.lmdb {
+  dir = "/var/lib/orders/shards-1"
+  migration-mode = off
+}
+```
+
+Use a separate directory per store and node. Paths ending in `ddata` expand to
+`<path>-<actor-system>-<parent-actor>-<port>`, for example `ddata-Orders-ddataReplicator-2552`.
+Check the resolved path in the logs, especially when the port is dynamic. Sharding
+inherits the DData policy unless overridden. Both modes allow fresh and current stores.
+The default `auto` converts supported legacy files during initial recovery. With `off`,
+a legacy file fails recovery before backup or conversion. Custom stores implement their
+own upgrade policy.
+
+### Before Starting
+
+Stop all users of the volume and take an independent backup. Plan downtime for copying,
+syncing and verifying every row. Reserve space for two additional files, a complete
+backup and the new database, plus growth. Use a private, writable directory on a
+filesystem supporting exclusive locks, durable flushes, atomic replacement and, on
+Unix, hard links. The lifetime lock on `.akka-ddata.lock` coordinates upgraded actors.
+Older binaries and external tools can ignore it. Never delete the guard while a store
+could be running.
+
+The importer supports 64-bit little-endian LMDB 0.9 files with 4096-byte pages,
+default ordering and a single named `ddata` database. Keep nested application serializers
+installed with their original IDs. Unframed values require the built-in Protobuf outer
+envelope. Convert custom unframed outer formats with the old application first.
+
+### Recovery and Rollback
+
+The store retains a byte-for-byte `data.mdb.0.9.bak`, writes a private stage, reopens
+it and compares every row while decoding the envelopes. Only then does it replace
+`data.mdb` and reopen it. A current database loads directly even when a backup exists.
+Verify the migration log, recovered keys and remembered entities before restoring traffic.
+
+If startup fails, stop all owners and preserve the directory. Check the reported phase,
+path, permissions, disk space, configured `map-size` and serializers. Retry with an intact
+legacy file and identical backup. A conflicting backup, missing file with remnants,
+or unsupported layout requires operator review. Use compatible offline tools on a copy
+for unsupported formats. Never delete the active file to trigger recovery.
+
+A restart uses the active file. It never promotes an abandoned `.akka-ddata-*` directory
+or restores the backup automatically. After verifying recovery, inspect and remove
+abandoned stages offline. Protect the backup until the rollback window closes.
+Older engines cannot read the new file. To roll back, stop all owners and restore a
+compatible pre-upgrade snapshot, accounting for lost later writes and pruning state.
+
 ## Settings
 
 There are several different HOCON settings, that can be used to configure distributed data plugin. By default, they all live under `akka.cluster.distributed-data` node:

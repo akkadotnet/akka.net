@@ -57,3 +57,9 @@ references. Its assembly name matches the DData test assembly so it can use
 the released pruning API exposed to that assembly. DotNetty binds an ephemeral
 port for the generator cluster. The generator fixes the advertised port and sets
 the UID before cluster startup so the genuine Sharding writes are reproducible.
+
+## Physical LMDB 0.9 upgrade fixtures
+
+The generator also saves closed `crdts.mdb` (14 rows), `shards.mdb` (4 rows) and `empty.mdb` (zero rows) files from the released actors. Tests copy each to a disposable directory as `data.mdb` before starting the current store. The ordered TSV remains the independent native cursor reference. `large.mdb.gz` contains a separate 1,500-key actor store with Unicode keys, application serializer 871601, and 150 multi-page payloads. Compression keeps repeated test values small in Git.
+
+These files were produced on Linux x64, 4096-byte pages, with Akka.NET 1.5.76, LightningDB 0.16.0 and LMDB 0.9.29. Regenerate only with the pinned generator above. Use an empty output directory first and compare the TSV. The physical page layout can vary between runs. Never open the committed originals for writing.
