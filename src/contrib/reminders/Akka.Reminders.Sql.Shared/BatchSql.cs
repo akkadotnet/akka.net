@@ -2,7 +2,7 @@
 
 using System.Text;
 using Microsoft.Extensions.ObjectPool;
-using static Akka.Reminders.Sql.Shared.SqlBatchParameters;
+using static Akka.Reminders.Sql.Shared.SqlBatchParameters.Prefixed;
 
 namespace Akka.Reminders.Sql.Shared;
 
@@ -30,16 +30,21 @@ internal sealed class BatchSql(Func<StringBuilder, int, string> build)
 
     // PostgreSQL, SQL Server and SQLite bind the same ordered values. The dialect supplies
     // any trailing initial state columns. Legacy tables omit the retry policy parameter.
-    internal static BatchSql UpsertRows(bool includeRetryPolicy, string initialState = "")
-        => Rows((sql, i) =>
+    internal static BatchSql UpsertRows(bool includeRetryPolicy, string initialState = "", bool bindWithoutPrefix = false)
+    {
+        var occurrence = bindWithoutPrefix ? SqlBatchParameters.Unprefixed.Occurrence : Occurrence;
+        var upsert = bindWithoutPrefix ? SqlBatchParameters.Unprefixed.Upsert : Upsert;
+        var marker = bindWithoutPrefix ? "@" : "";
+        return Rows((sql, i) =>
         {
-            sql.Append($"({Occurrence.Region[i]}, {Occurrence.EntityId[i]}, {Occurrence.Key[i]}, {Upsert.WhenUtc[i]}, {Occurrence.Due[i]}, ");
-            sql.Append($"{Upsert.RepeatIntervalTicks[i]}, {Upsert.SerializerId[i]}, {Upsert.Manifest[i]}, {Upsert.Payload[i]}, {Upsert.AttemptCount[i]}, ");
+            sql.Append($"({marker}{occurrence.Region[i]}, {marker}{occurrence.EntityId[i]}, {marker}{occurrence.Key[i]}, {marker}{upsert.WhenUtc[i]}, {marker}{occurrence.Due[i]}, ");
+            sql.Append($"{marker}{upsert.RepeatIntervalTicks[i]}, {marker}{upsert.SerializerId[i]}, {marker}{upsert.Manifest[i]}, {marker}{upsert.Payload[i]}, {marker}{upsert.AttemptCount[i]}, ");
             if (includeRetryPolicy)
-                sql.Append($"{Upsert.RetryPolicy[i]}, ");
-            sql.Append($"{Upsert.LastFailureReason[i]}, {Upsert.MaxDeliveryWindowTicks[i]}, {Upsert.DeliveryDeadlineUtc[i]}");
+                sql.Append($"{marker}{upsert.RetryPolicy[i]}, ");
+            sql.Append($"{marker}{upsert.LastFailureReason[i]}, {marker}{upsert.MaxDeliveryWindowTicks[i]}, {marker}{upsert.DeliveryDeadlineUtc[i]}");
             sql.Append(initialState).Append(')');
         });
+    }
 
     // SQL Server and SQLite accept the same retry rows. PostgreSQL casts nullable timestamps.
     internal static readonly BatchSql RetryRows = Rows(static (sql, i) =>

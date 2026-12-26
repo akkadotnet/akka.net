@@ -4,7 +4,7 @@ using System.Data;
 using System.Data.Common;
 using Akka.Reminders.Sql.Shared;
 using Microsoft.Data.SqlClient;
-using static Akka.Reminders.Sql.Shared.SqlBatchParameters;
+using static Akka.Reminders.Sql.Shared.SqlBatchParameters.Prefixed;
 
 namespace Akka.Reminders.SqlServer.Internal;
 

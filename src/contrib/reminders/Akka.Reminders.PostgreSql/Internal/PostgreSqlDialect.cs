@@ -5,7 +5,7 @@ using System.Data.Common;
 using Akka.Reminders.Sql.Shared;
 using Npgsql;
 using NpgsqlTypes;
-using static Akka.Reminders.Sql.Shared.SqlBatchParameters;
+using static Akka.Reminders.Sql.Shared.SqlBatchParameters.Unprefixed;
 
 namespace Akka.Reminders.PostgreSql.Internal;
 
@@ -14,14 +14,14 @@ internal sealed class PostgreSqlDialect
     public static readonly PostgreSqlDialect Instance = new();
 
     private const string InitialState = ", FALSE, NULL, 'Pending', NULL, NULL";
-    private static readonly BatchSql Upserts = BatchSql.UpsertRows(true, InitialState);
-    private static readonly BatchSql LegacyUpserts = BatchSql.UpsertRows(false, InitialState);
+    private static readonly BatchSql Upserts = BatchSql.UpsertRows(true, InitialState, bindWithoutPrefix: true);
+    private static readonly BatchSql LegacyUpserts = BatchSql.UpsertRows(false, InitialState, bindWithoutPrefix: true);
     private static readonly BatchSql Retries = BatchSql.Rows(static (sql, i) =>
     {
-        sql.Append($"({Occurrence.Region[i]}, {Occurrence.EntityId[i]}, {Occurrence.Key[i]}, {Occurrence.Due[i]}, ");
-        sql.Append($"{Retry.ExpectedWhen[i]}, {Retry.ExpectedAttempt[i]}, CAST({Retry.ExpectedAck[i]} AS timestamptz), ");
-        sql.Append($"{Retry.When[i]}, {Retry.Attempt[i]}, {Retry.Reason[i]}, {Retry.Status[i]}, ");
-        sql.Append($"CAST({Retry.Completed[i]} AS timestamptz))");
+        sql.Append($"(@{Occurrence.Region[i]}, @{Occurrence.EntityId[i]}, @{Occurrence.Key[i]}, @{Occurrence.Due[i]}, ");
+        sql.Append($"@{Retry.ExpectedWhen[i]}, @{Retry.ExpectedAttempt[i]}, CAST(@{Retry.ExpectedAck[i]} AS timestamptz), ");
+        sql.Append($"@{Retry.When[i]}, @{Retry.Attempt[i]}, @{Retry.Reason[i]}, @{Retry.Status[i]}, ");
+        sql.Append($"CAST(@{Retry.Completed[i]} AS timestamptz))");
     });
 
     private static readonly BatchSql Completions = OccurrenceRows();
@@ -31,10 +31,10 @@ internal sealed class PostgreSqlDialect
     private static BatchSql OccurrenceRows(params BatchParameter[] timestamps)
         => BatchSql.Rows((sql, i) =>
         {
-            sql.Append($"({Occurrence.Region[i]}::varchar, {Occurrence.EntityId[i]}::varchar, ");
-            sql.Append($"{Occurrence.Key[i]}::varchar, {Occurrence.Due[i]}::timestamptz");
+            sql.Append($"(@{Occurrence.Region[i]}::varchar, @{Occurrence.EntityId[i]}::varchar, ");
+            sql.Append($"@{Occurrence.Key[i]}::varchar, @{Occurrence.Due[i]}::timestamptz");
             foreach (var timestamp in timestamps)
-                sql.Append($", {timestamp[i]}::timestamptz");
+                sql.Append($", @{timestamp[i]}::timestamptz");
             sql.Append(')');
         });
 

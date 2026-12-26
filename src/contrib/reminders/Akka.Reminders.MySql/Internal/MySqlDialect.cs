@@ -4,7 +4,7 @@ using System.Data.Common;
 using System.Text;
 using Akka.Reminders.Sql.Shared;
 using MySqlConnector;
-using static Akka.Reminders.MySql.Internal.BatchParameters;
+using static Akka.Reminders.Sql.Shared.SqlBatchParameters.Unprefixed;
 
 namespace Akka.Reminders.MySql.Internal;
 
@@ -143,8 +143,9 @@ internal sealed class MySqlDialect
 
     private string BuildBatchConditionalRetriesSql(StringBuilder sql, int count)
     {
-        JoinOccurrences(sql, count, Retry.ExpectedWhen, Retry.ExpectedAttempt, Retry.ExpectedAck,
-            Retry.When, Retry.Attempt, Retry.Reason, Retry.Status, Retry.Completed);
+        JoinOccurrences(sql, count, (Retry.ExpectedWhen, "expectedWhen"), (Retry.ExpectedAttempt, "expectedAttempt"),
+            (Retry.ExpectedAck, "expectedAck"), (Retry.When, "when"), (Retry.Attempt, "attempt"),
+            (Retry.Reason, "reason"), (Retry.Status, "status"), (Retry.Completed, "completed"));
         return sql.Append("""
             SET when_utc = v.`when`,
                 attempt_count = v.attempt,
@@ -279,7 +280,7 @@ internal sealed class MySqlDialect
 
     private string BuildBatchMarkAsAwaitingAckSql(StringBuilder sql, int count)
     {
-        JoinOccurrences(sql, count, Occurrence.Delivered, Occurrence.AckDeadline);
+        JoinOccurrences(sql, count, (Occurrence.Delivered, "del"), (Occurrence.AckDeadline, "ack"));
         return sql.Append("""
             SET completion_status = 'AwaitingAck',
                 delivered_at_utc = v.del,
@@ -330,7 +331,7 @@ internal sealed class MySqlDialect
 
     private string BuildBatchAcknowledgeRemindersSql(StringBuilder sql, int count)
     {
-        JoinOccurrences(sql, count, Occurrence.Acked);
+        JoinOccurrences(sql, count, (Occurrence.Acked, "acked"));
         return sql.Append("""
             SET is_completed = TRUE,
                 completed_at_utc = v.acked,
@@ -345,7 +346,7 @@ internal sealed class MySqlDialect
 
     // Match each occurrence using the same binary, non-padding collation as the unique occurrence key,
     // even if the server default is case-insensitive.
-    private void JoinOccurrences(StringBuilder sql, int count, params ReadOnlySpan<BatchParameter> fields)
+    private void JoinOccurrences(StringBuilder sql, int count, params ReadOnlySpan<(BatchParameter Parameter, string Alias)> fields)
     {
         sql.EnsureCapacity(800 + count * (260 + fields.Length * 32));
         sql.AppendLine($"UPDATE {Table} t").Append("JOIN (");
@@ -361,7 +362,7 @@ internal sealed class MySqlDialect
                        @{Occurrence.Due[i]} AS due
                 """);
             foreach (var field in fields)
-                sql.Append($", @{field[i]} AS `{field.Alias}`");
+                sql.Append($", @{field.Parameter[i]} AS `{field.Alias}`");
         }
 
         sql.AppendLine("""

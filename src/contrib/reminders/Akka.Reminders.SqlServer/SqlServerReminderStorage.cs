@@ -9,6 +9,7 @@ using Akka.Reminders.SqlServer.Internal;
 using Akka.Reminders.Storage;
 using static Akka.Reminders.Sql.Shared.ReminderBatches;
 using static Akka.Reminders.Sql.Shared.SqlBatchParameters;
+using static Akka.Reminders.Sql.Shared.SqlBatchParameters.Prefixed;
 
 namespace Akka.Reminders.SqlServer;
 

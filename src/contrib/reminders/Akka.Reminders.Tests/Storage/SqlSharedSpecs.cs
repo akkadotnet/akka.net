@@ -50,6 +50,16 @@ public sealed class SqlSharedSpecs
             columns.LastFailureReason, columns.MaxWindow, columns.DeliveryDeadline }.Select(reader.GetName));
     }
 
+    [Fact(DisplayName = "Should_ReuseSlotsAcrossStatements_When_DriversUseDifferentParameterMarkers")]
+    public void Should_ReuseSlotsAcrossStatements_When_DriversUseDifferentParameterMarkers()
+    {
+        const int last = SqlBatchParameters.MaxRemindersPerStatusUpdate - 1;
+        Assert.Equal("b299", SqlBatchParameters.Unprefixed.Occurrence.EntityId[last]);
+        Assert.Equal("@b299", SqlBatchParameters.Prefixed.Occurrence.EntityId[last]);
+        Assert.Same(SqlBatchParameters.Unprefixed.Occurrence.Acked, SqlBatchParameters.Unprefixed.Upsert.WhenUtc);
+        Assert.Same(SqlBatchParameters.Prefixed.Occurrence.Acked, SqlBatchParameters.Prefixed.Upsert.WhenUtc);
+    }
+
     [Fact(DisplayName = "Should_UseDistinctParameterNames_When_BuildingFullBatches")]
     public void Should_UseDistinctParameterNames_When_BuildingFullBatches()
     {
@@ -75,10 +85,14 @@ public sealed class SqlSharedSpecs
     {
         var current = BatchSql.UpsertRows(includeRetryPolicy: true);
         var legacy = BatchSql.UpsertRows(includeRetryPolicy: false);
+        var bareCurrent = BatchSql.UpsertRows(includeRetryPolicy: true, bindWithoutPrefix: true);
+        var bareLegacy = BatchSql.UpsertRows(includeRetryPolicy: false, bindWithoutPrefix: true);
         foreach (var count in new[] { 1, 8, 60, 100, 120 })
         {
             var rows = current.Get(count);
             Assert.Same(rows, current.Get(count));
+            Assert.Equal(rows, bareCurrent.Get(count));
+            Assert.Equal(legacy.Get(count), bareLegacy.Get(count));
             Assert.StartsWith("(@a0, @b0, @c0, @e0, @d0, ", rows);
             Assert.Contains($"@j{count - 1}, @k{count - 1}, @l{count - 1}", rows);
             Assert.DoesNotContain($"@i{count},", rows);

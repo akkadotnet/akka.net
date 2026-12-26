@@ -2,68 +2,85 @@
 
 namespace Akka.Reminders.Sql.Shared;
 
-// PostgreSQL, SQL Server and SQLite use the same parameter spelling. The arrays
-// cover the largest statement supported by these providers. SQLite uses a subset.
+// SQL always uses @. MySqlConnector and Npgsql strip it from bound names, so they
+// share bare names. SqlClient and SQLite can use the prefixed names directly.
 internal static class SqlBatchParameters
 {
     internal const int MaxUpsertedRemindersPerStatement = 120;
     internal const int MaxRemindersPerStatusUpdate = 300;
 
-    // Slots are local to a statement. The first four identify the occurrence in every shape.
-    // Status updates need at most six slots per row. Only smaller batches use the rest.
-    private static class ParamHolder
+    internal static class Prefixed
     {
-        internal static readonly BatchParameter PReminders0 = new("@a", MaxRemindersPerStatusUpdate);
-        internal static readonly BatchParameter PReminders1 = new("@b", MaxRemindersPerStatusUpdate);
-        internal static readonly BatchParameter PReminders2 = new("@c", MaxRemindersPerStatusUpdate);
-        internal static readonly BatchParameter PReminders3 = new("@d", MaxRemindersPerStatusUpdate);
-        internal static readonly BatchParameter PReminders4 = new("@e", MaxRemindersPerStatusUpdate);
-        internal static readonly BatchParameter PReminders5 = new("@f", MaxRemindersPerStatusUpdate);
-
-        internal static readonly BatchParameter PUpsert0 = new("@g", MaxUpsertedRemindersPerStatement);
-        internal static readonly BatchParameter PUpsert1 = new("@h", MaxUpsertedRemindersPerStatement);
-        internal static readonly BatchParameter PUpsert2 = new("@i", MaxUpsertedRemindersPerStatement);
-        internal static readonly BatchParameter PUpsert3 = new("@j", MaxUpsertedRemindersPerStatement);
-        internal static readonly BatchParameter PUpsert4 = new("@k", MaxUpsertedRemindersPerStatement);
-        internal static readonly BatchParameter PUpsert5 = new("@l", MaxUpsertedRemindersPerStatement);
-        internal static readonly BatchParameter PUpsert6 = new("@m", MaxUpsertedRemindersPerStatement);
-        internal static readonly BatchParameter PUpsert7 = new("@n", MaxUpsertedRemindersPerStatement);
+        private static readonly ParamHolder Slots = new("@");
+        internal static readonly OccurrenceParameters Occurrence = new(Slots);
+        internal static readonly RetryParameters Retry = new(Slots);
+        internal static readonly UpsertParameters Upsert = new(Slots);
     }
 
-    internal static class Occurrence
+    internal static class Unprefixed
     {
-        internal static readonly BatchParameter Region = ParamHolder.PReminders0;
-        internal static readonly BatchParameter EntityId = ParamHolder.PReminders1;
-        internal static readonly BatchParameter Key = ParamHolder.PReminders2;
-        internal static readonly BatchParameter Due = ParamHolder.PReminders3;
-        internal static readonly BatchParameter AckDeadline = ParamHolder.PReminders5;
-        internal static readonly BatchParameter Acked = ParamHolder.PReminders4;
-        internal static readonly BatchParameter Delivered = ParamHolder.PReminders4;
+        private static readonly ParamHolder Slots = new("");
+        internal static readonly OccurrenceParameters Occurrence = new(Slots);
+        internal static readonly RetryParameters Retry = new(Slots);
+        internal static readonly UpsertParameters Upsert = new(Slots);
     }
 
-    internal static class Retry
+    // Every statement uses P_300_0 through P_300_3 for the occurrence identity. Retries and upserts
+    // reuse the two remaining 300-row slots for their first two extra fields, then use
+    // the P_120_* slots. A slot can only represent one field within a statement.
+    internal sealed class ParamHolder(string prefix)
     {
-        internal static readonly BatchParameter ExpectedWhen = ParamHolder.PReminders4;
-        internal static readonly BatchParameter ExpectedAttempt = ParamHolder.PReminders5;
-        internal static readonly BatchParameter ExpectedAck = ParamHolder.PUpsert0;
-        internal static readonly BatchParameter When = ParamHolder.PUpsert1;
-        internal static readonly BatchParameter Attempt = ParamHolder.PUpsert2;
-        internal static readonly BatchParameter Reason = ParamHolder.PUpsert3;
-        internal static readonly BatchParameter Status = ParamHolder.PUpsert4;
-        internal static readonly BatchParameter Completed = ParamHolder.PUpsert5;
+        internal readonly BatchParameter P_300_0 = new(prefix + "a", MaxRemindersPerStatusUpdate);
+        internal readonly BatchParameter P_300_1 = new(prefix + "b", MaxRemindersPerStatusUpdate);
+        internal readonly BatchParameter P_300_2 = new(prefix + "c", MaxRemindersPerStatusUpdate);
+        internal readonly BatchParameter P_300_3 = new(prefix + "d", MaxRemindersPerStatusUpdate);
+        internal readonly BatchParameter P_300_4 = new(prefix + "e", MaxRemindersPerStatusUpdate);
+        internal readonly BatchParameter P_300_5 = new(prefix + "f", MaxRemindersPerStatusUpdate);
+
+        internal readonly BatchParameter P_120_0 = new(prefix + "g", MaxUpsertedRemindersPerStatement);
+        internal readonly BatchParameter P_120_1 = new(prefix + "h", MaxUpsertedRemindersPerStatement);
+        internal readonly BatchParameter P_120_2 = new(prefix + "i", MaxUpsertedRemindersPerStatement);
+        internal readonly BatchParameter P_120_3 = new(prefix + "j", MaxUpsertedRemindersPerStatement);
+        internal readonly BatchParameter P_120_4 = new(prefix + "k", MaxUpsertedRemindersPerStatement);
+        internal readonly BatchParameter P_120_5 = new(prefix + "l", MaxUpsertedRemindersPerStatement);
+        internal readonly BatchParameter P_120_6 = new(prefix + "m", MaxUpsertedRemindersPerStatement);
+        internal readonly BatchParameter P_120_7 = new(prefix + "n", MaxUpsertedRemindersPerStatement);
     }
 
-    internal static class Upsert
+    internal sealed class OccurrenceParameters(ParamHolder slots)
     {
-        internal static readonly BatchParameter WhenUtc = ParamHolder.PReminders4;
-        internal static readonly BatchParameter RepeatIntervalTicks = ParamHolder.PReminders5;
-        internal static readonly BatchParameter SerializerId = ParamHolder.PUpsert0;
-        internal static readonly BatchParameter Manifest = ParamHolder.PUpsert1;
-        internal static readonly BatchParameter Payload = ParamHolder.PUpsert2;
-        internal static readonly BatchParameter AttemptCount = ParamHolder.PUpsert3;
-        internal static readonly BatchParameter RetryPolicy = ParamHolder.PUpsert4;
-        internal static readonly BatchParameter LastFailureReason = ParamHolder.PUpsert5;
-        internal static readonly BatchParameter MaxDeliveryWindowTicks = ParamHolder.PUpsert6;
-        internal static readonly BatchParameter DeliveryDeadlineUtc = ParamHolder.PUpsert7;
+        internal readonly BatchParameter Region = slots.P_300_0;
+        internal readonly BatchParameter EntityId = slots.P_300_1;
+        internal readonly BatchParameter Key = slots.P_300_2;
+        internal readonly BatchParameter Due = slots.P_300_3;
+        internal readonly BatchParameter AckDeadline = slots.P_300_5;
+        internal readonly BatchParameter Acked = slots.P_300_4;
+        internal readonly BatchParameter Delivered = slots.P_300_4;
+    }
+
+    internal sealed class RetryParameters(ParamHolder slots)
+    {
+        internal readonly BatchParameter ExpectedWhen = slots.P_300_4;
+        internal readonly BatchParameter ExpectedAttempt = slots.P_300_5;
+        internal readonly BatchParameter ExpectedAck = slots.P_120_0;
+        internal readonly BatchParameter When = slots.P_120_1;
+        internal readonly BatchParameter Attempt = slots.P_120_2;
+        internal readonly BatchParameter Reason = slots.P_120_3;
+        internal readonly BatchParameter Status = slots.P_120_4;
+        internal readonly BatchParameter Completed = slots.P_120_5;
+    }
+
+    internal sealed class UpsertParameters(ParamHolder slots)
+    {
+        internal readonly BatchParameter WhenUtc = slots.P_300_4;
+        internal readonly BatchParameter RepeatIntervalTicks = slots.P_300_5;
+        internal readonly BatchParameter SerializerId = slots.P_120_0;
+        internal readonly BatchParameter Manifest = slots.P_120_1;
+        internal readonly BatchParameter Payload = slots.P_120_2;
+        internal readonly BatchParameter AttemptCount = slots.P_120_3;
+        internal readonly BatchParameter RetryPolicy = slots.P_120_4;
+        internal readonly BatchParameter LastFailureReason = slots.P_120_5;
+        internal readonly BatchParameter MaxDeliveryWindowTicks = slots.P_120_6;
+        internal readonly BatchParameter DeliveryDeadlineUtc = slots.P_120_7;
     }
 }

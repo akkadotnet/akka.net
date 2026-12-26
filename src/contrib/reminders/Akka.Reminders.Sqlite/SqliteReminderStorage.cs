@@ -9,7 +9,7 @@ using Akka.Reminders.Sqlite.Configuration;
 using Akka.Reminders.Sqlite.Internal;
 using Akka.Reminders.Storage;
 using static Akka.Reminders.Sql.Shared.ReminderBatches;
-using static Akka.Reminders.Sql.Shared.SqlBatchParameters;
+using static Akka.Reminders.Sql.Shared.SqlBatchParameters.Prefixed;
 
 namespace Akka.Reminders.Sqlite;
 

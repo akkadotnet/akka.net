@@ -9,8 +9,9 @@ using Akka.Reminders.MySql.Internal;
 using Akka.Reminders.Sql.Shared;
 using Akka.Reminders.Storage;
 using MySqlConnector;
-using static Akka.Reminders.MySql.Internal.BatchParameters;
 using static Akka.Reminders.Sql.Shared.ReminderBatches;
+using static Akka.Reminders.Sql.Shared.SqlBatchParameters;
+using static Akka.Reminders.Sql.Shared.SqlBatchParameters.Unprefixed;
 
 namespace Akka.Reminders.MySql;
 

@@ -5,7 +5,7 @@ using System.Globalization;
 using System.Text;
 using Akka.Reminders.Sql.Shared;
 using Microsoft.Data.Sqlite;
-using static Akka.Reminders.Sql.Shared.SqlBatchParameters;
+using static Akka.Reminders.Sql.Shared.SqlBatchParameters.Prefixed;
 
 namespace Akka.Reminders.Sqlite.Internal;
 

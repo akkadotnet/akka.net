@@ -10,6 +10,7 @@ using Akka.Reminders.Sql.Shared;
 using Akka.Reminders.Storage;
 using static Akka.Reminders.Sql.Shared.ReminderBatches;
 using static Akka.Reminders.Sql.Shared.SqlBatchParameters;
+using static Akka.Reminders.Sql.Shared.SqlBatchParameters.Unprefixed;
 
 namespace Akka.Reminders.PostgreSql;
 
