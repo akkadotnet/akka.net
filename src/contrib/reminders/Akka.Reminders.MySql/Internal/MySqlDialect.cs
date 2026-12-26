@@ -58,6 +58,7 @@ internal sealed class MySqlDialect
         }
     }
 
+    private readonly string _rowAlias;
     private readonly BatchSql _upserts;
     private readonly BatchSql _inserts;
     private readonly BatchSql _retries;
@@ -69,6 +70,8 @@ internal sealed class MySqlDialect
     internal MySqlDialect(string tableName)
     {
         Table = $"`{tableName.Replace("`", "``")}`";
+        // MySQL requires the new-row alias to differ from the target table.
+        _rowAlias = tableName.Equals("incoming", StringComparison.OrdinalIgnoreCase) ? "incoming_row" : "incoming";
         _upserts = new BatchSql((sql, count) => BuildBatchUpsertRemindersSql(sql, count, insertIfAbsent: false));
         _inserts = new BatchSql((sql, count) => BuildBatchUpsertRemindersSql(sql, count, insertIfAbsent: true));
         _retries = new BatchSql(BuildBatchConditionalRetriesSql);
@@ -117,24 +120,6 @@ internal sealed class MySqlDialect
 
     private string BuildBatchUpsertRemindersSql(StringBuilder sql, int count, bool insertIfAbsent)
     {
-        var onConflict = insertIfAbsent ? "when_utc = when_utc" : """
-                when_utc = incoming.when_utc,
-                repeat_interval_ticks = incoming.repeat_interval_ticks,
-                serializer_id = incoming.serializer_id,
-                manifest = incoming.manifest,
-                payload = incoming.payload,
-                attempt_count = incoming.attempt_count,
-                retry_policy = incoming.retry_policy,
-                last_failure_reason = incoming.last_failure_reason,
-                max_delivery_window_ticks = incoming.max_delivery_window_ticks,
-                delivery_deadline_utc = incoming.delivery_deadline_utc,
-                is_completed = FALSE,
-                completed_at_utc = NULL,
-                completion_status = 'Pending',
-                delivered_at_utc = NULL,
-                ack_deadline_utc = NULL
-            """;
-
         // Approximate character counts for the fixed SQL and each parameterized row.
         sql.EnsureCapacity(1120 + count * 310);
         sql.AppendLine($"""
@@ -159,9 +144,27 @@ internal sealed class MySqlDialect
         }
 
         sql.AppendLine();
-        if (!insertIfAbsent)
-            sql.Append("AS incoming ");
-        return sql.AppendLine("ON DUPLICATE KEY UPDATE").Append(onConflict).Append(';').ToString();
+        if (insertIfAbsent)
+            return sql.Append("ON DUPLICATE KEY UPDATE when_utc = when_utc;").ToString();
+
+        return sql.Append($"""
+            AS {_rowAlias} ON DUPLICATE KEY UPDATE
+                when_utc = {_rowAlias}.when_utc,
+                repeat_interval_ticks = {_rowAlias}.repeat_interval_ticks,
+                serializer_id = {_rowAlias}.serializer_id,
+                manifest = {_rowAlias}.manifest,
+                payload = {_rowAlias}.payload,
+                attempt_count = {_rowAlias}.attempt_count,
+                retry_policy = {_rowAlias}.retry_policy,
+                last_failure_reason = {_rowAlias}.last_failure_reason,
+                max_delivery_window_ticks = {_rowAlias}.max_delivery_window_ticks,
+                delivery_deadline_utc = {_rowAlias}.delivery_deadline_utc,
+                is_completed = FALSE,
+                completed_at_utc = NULL,
+                completion_status = 'Pending',
+                delivered_at_utc = NULL,
+                ack_deadline_utc = NULL;
+            """).ToString();
     }
 
     public string GetSelectDueRemindersSql(int maxCount)
@@ -415,8 +418,6 @@ internal sealed class MySqlDialect
              AND t.reminder_key = v.rk AND t.due_time_utc = v.due
             """);
     }
-
-    public DbConnection CreateConnection(string connectionString) => new MySqlConnection(connectionString);
 
     public void AddParameter(DbCommand command, string name, object? value)
     {

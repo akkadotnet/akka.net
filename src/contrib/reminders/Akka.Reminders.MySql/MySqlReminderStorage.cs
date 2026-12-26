@@ -2,10 +2,12 @@
 
 using System.Data;
 using System.Data.Common;
+using System.Text;
 using Akka.Actor;
 using Akka.Reminders.MySql.Configuration;
 using Akka.Reminders.MySql.Internal;
 using Akka.Reminders.Storage;
+using MySqlConnector;
 using static Akka.Reminders.MySql.Internal.BatchParameters;
 
 namespace Akka.Reminders.MySql;
@@ -17,6 +19,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
 {
     private readonly MySqlReminderStorageSettings _settings;
     private readonly MySqlDialect _dialect;
+    private readonly Lazy<string> _connectionString;
     private readonly Akka.Serialization.Serialization _serialization;
     private readonly ILoggingAdapter _log;
     private readonly SemaphoreSlim _initLock = new(1, 1);
@@ -33,6 +36,16 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         _serialization = system.Serialization;
         _log = Logging.GetLogger(system, GetType());
         _dialect = new MySqlDialect(settings.TableName);
+        _connectionString = new Lazy<string>(() =>
+        {
+            // Completion checks need matched rows, including unchanged rows on replay.
+            var builder = new MySqlConnectionStringBuilder(settings.ConnectionString);
+            if (!builder.UseAffectedRows)
+                return settings.ConnectionString;
+
+            builder.UseAffectedRows = false;
+            return builder.ConnectionString;
+        });
     }
 
     string? IReminderKeyLimitStorage.ValidateKey(ReminderEntity entity, ReminderKey key) => ValidateKey(entity, key);
@@ -57,6 +70,36 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
 
         static string DescribeLength(string field, int length)
             => length > MaxKeyColumnLength ? $"{field} ({length}, over the limit)" : $"{field} ({length})";
+    }
+
+    // MySQL TEXT holds 65,535 bytes. Keep the retry even if its diagnostic text is larger.
+    private string? LimitFailureReason(ScheduledReminder reminder, string? reason)
+    {
+        const int maxBytes = 65_535;
+        // A UTF-16 code unit requires at most three UTF-8 bytes, even for surrogate pairs.
+        if (reason is null || reason.Length <= maxBytes / 3)
+            return reason;
+
+        var remaining = maxBytes;
+        var length = 0;
+        foreach (var rune in reason.EnumerateRunes())
+        {
+            if (rune.Utf8SequenceLength > remaining)
+            {
+                if (_log.IsWarningEnabled)
+                {
+                    _log.Warning("Truncating MySQL failure reason for reminder [{0}] / [{1}] due at [{2}] from {3} to {4} UTF-8 bytes",
+                        reminder.Entity, reminder.Key, reminder.DueTimeUtc, Encoding.UTF8.GetByteCount(reason), maxBytes - remaining);
+                }
+
+                return reason[..length];
+            }
+
+            remaining -= rune.Utf8SequenceLength;
+            length += rune.Utf16SequenceLength;
+        }
+
+        return reason;
     }
 
     private static int CountCharacters(string? value)
@@ -88,7 +131,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         await EnsureInitializedAsync(cancellationToken);
         try
         {
-            await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
+            await using var connection = CreateConnection();
             await connection.OpenAsync(cancellationToken);
             await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
@@ -128,7 +171,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
     {
         await EnsureInitializedAsync(cancellationToken);
 
-        await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
+        await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
         return await UpsertReminderOccurrencesAsync(connection, null, AsReadOnlyList(reminders), cancellationToken);
     }
@@ -139,7 +182,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         await EnsureInitializedAsync(cancellationToken);
         if (mutationBatch.IsEmpty)
             return true;
-        await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
+        await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
@@ -218,7 +261,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
                 _dialect.AddParameter(command, Retry.ExpectedAck[i], (object?)observed.AckDeadlineUtc?.ToUniversalTime() ?? DBNull.Value);
                 _dialect.AddParameter(command, Retry.When[i], retry.When.ToUniversalTime());
                 _dialect.AddParameter(command, Retry.Attempt[i], retry.AttemptCount);
-                _dialect.AddParameter(command, Retry.Reason[i], retry.FailureReason);
+                _dialect.AddParameter(command, Retry.Reason[i], LimitFailureReason(observed, retry.FailureReason));
                 _dialect.AddParameter(command, Retry.Status[i], retry.Status.ToString());
                 _dialect.AddParameter(command, Retry.Completed[i], (object?)retry.CompletedAt?.ToUniversalTime() ?? DBNull.Value);
             }
@@ -270,7 +313,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         await EnsureInitializedAsync(cancellationToken);
 
         var reminders = new List<ScheduledReminder>();
-        await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
+        await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
 
         var unreadable = new List<CompletedReminder>();
@@ -394,7 +437,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
 
         try
         {
-            await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
+            await using var connection = CreateConnection();
             await connection.OpenAsync(cancellationToken);
             return await MarkRemindersAsCompletedAsync(connection, null, groups, cancellationToken);
         }
@@ -409,7 +452,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
     public async Task<int> ExpireRemindersAsync(DateTimeOffset now, CancellationToken cancellationToken = default)
     {
         await EnsureInitializedAsync(cancellationToken);
-        await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
+        await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
         await using var command = CreateCommand(connection, null);
         command.CommandText = _dialect.GetExpireRemindersSql();
@@ -421,7 +464,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
     public async Task<ReminderOverview> GetRemindersOverviewAsync(DateTimeOffset now, CancellationToken cancellationToken = default)
     {
         await EnsureInitializedAsync(cancellationToken);
-        await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
+        await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
         await using var command = CreateCommand(connection, null);
         command.CommandText = _dialect.GetOverviewAggregateSql();
@@ -452,7 +495,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         await EnsureInitializedAsync(cancellationToken);
         try
         {
-            await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
+            await using var connection = CreateConnection();
             await connection.OpenAsync(cancellationToken);
             await using var command = CreateCommand(connection, null);
             command.CommandText = _dialect.GetCleanupSql();
@@ -473,7 +516,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         await EnsureInitializedAsync(cancellationToken);
         try
         {
-            await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
+            await using var connection = CreateConnection();
             await connection.OpenAsync(cancellationToken);
             await using var command = CreateCommand(connection, null);
             command.CommandText = _dialect.GetCancelReminderSql();
@@ -498,7 +541,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         await EnsureInitializedAsync(cancellationToken);
         try
         {
-            await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
+            await using var connection = CreateConnection();
             await connection.OpenAsync(cancellationToken);
             await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
             var cancelledKeys = new HashSet<ReminderKey>();
@@ -547,7 +590,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
             return [];
 
         var reminders = new List<ScheduledReminder>();
-        await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
+        await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
         await using var command = CreateCommand(connection, null);
         command.CommandText = _dialect.GetFetchRemindersSql();
@@ -593,7 +636,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
 
         try
         {
-            await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
+            await using var connection = CreateConnection();
             await connection.OpenAsync(cancellationToken);
             return await MarkRemindersAsAwaitingAckAsync(connection, null,
                 remindersList, cancellationToken);
@@ -611,7 +654,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         await EnsureInitializedAsync(cancellationToken);
 
         var reminders = new List<ScheduledReminder>();
-        await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
+        await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
 
         var skipped = 0;
@@ -672,7 +715,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         CancellationToken cancellationToken = default)
     {
         await EnsureInitializedAsync(cancellationToken);
-        await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
+        await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
         await using var command = CreateCommand(connection, null);
         command.CommandText = $"""
@@ -703,7 +746,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
     public async Task<DateTimeOffset?> GetNextAwaitingAckDeadlineAsync(CancellationToken cancellationToken = default)
     {
         await EnsureInitializedAsync(cancellationToken);
-        await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
+        await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
         await using var command = CreateCommand(connection, null);
         command.CommandText = $"SELECT MIN(ack_deadline_utc) FROM {_dialect.Table} WHERE completion_status = 'AwaitingAck' AND is_completed = FALSE;";
@@ -730,7 +773,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         if (ackList.Count == 0)
             return results;
 
-        await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
+        await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
 
         for (var offset = 0; offset < ackList.Count; offset += MaxRemindersPerStatusUpdate)
@@ -750,7 +793,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         CancellationToken cancellationToken = default)
     {
         await EnsureInitializedAsync(cancellationToken);
-        await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
+        await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
         await using var command = CreateCommand(connection, null);
         command.CommandText = $"""
@@ -817,7 +860,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
             if (_initialized)
                 return;
 
-            await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
+            await using var connection = CreateConnection();
             await connection.OpenAsync(cancellationToken);
             await using var command = CreateCommand(connection, null);
             command.CommandText = _dialect.GetCreateTableSql();
@@ -988,6 +1031,8 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         return true;
     }
 
+    private DbConnection CreateConnection() => new MySqlConnection(_connectionString.Value);
+
     private DbCommand CreateCommand(
         DbConnection connection,
         DbTransaction? transaction)
@@ -1013,7 +1058,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         _dialect.AddParameter(command, Upsert.Payload[index], payload);
         _dialect.AddParameter(command, Upsert.AttemptCount[index], reminder.AttemptCount);
         _dialect.AddParameter(command, Upsert.RetryPolicy[index], (int)reminder.RetryPolicy);
-        _dialect.AddParameter(command, Upsert.LastFailureReason[index], reminder.LastFailureReason ?? (object)DBNull.Value);
+        _dialect.AddParameter(command, Upsert.LastFailureReason[index], LimitFailureReason(reminder, reminder.LastFailureReason));
         _dialect.AddParameter(command, Upsert.MaxDeliveryWindowTicks[index], reminder.MaxDeliveryWindow?.Ticks ?? (object)DBNull.Value);
         _dialect.AddParameter(command, Upsert.DeliveryDeadlineUtc[index], reminder.DeliveryDeadlineUtc.HasValue ? reminder.DeliveryDeadlineUtc.Value : (object)DBNull.Value);
     }

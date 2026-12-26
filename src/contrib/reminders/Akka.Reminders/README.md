@@ -368,6 +368,11 @@ The legacy Akka.Persistence.MySql setting `connection-timeout` is accepted as a 
 Set the connection opening timeout in the MySqlConnector connection string. The Reminders provider needs no
 journal, snapshot, or metadata tables.
 
+The provider sets `UseAffectedRows=false` for its connections so that replaying a completed reminder
+counts as a match even when the stored values are unchanged. A missing occurrence still fails the batch.
+Failure reasons are limited to 65,535 UTF-8 bytes. Longer reasons are truncated at a complete Unicode
+code point so the retry can still be saved.
+
 For PlanetScale with safe migrations, apply the [MySQL schema](https://github.com/akkadotnet/akka.net/blob/dev/src/contrib/reminders/Akka.Reminders.MySql/Scripts/MySql-Create.sql)
 on a development branch and deploy it before starting the scheduler. Set `auto-initialize = false` to skip all DDL.
 The table uses no foreign keys, triggers, or stored procedures. Use a writable endpoint and keep the reminders

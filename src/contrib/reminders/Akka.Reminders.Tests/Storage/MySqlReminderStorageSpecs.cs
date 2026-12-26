@@ -4,6 +4,8 @@ using Akka.Actor;
 using Akka.Reminders.MySql;
 using Akka.Reminders.MySql.Configuration;
 using Akka.Reminders.Storage;
+using Akka.TestKit;
+using Akka.TestKit.Xunit;
 using MySqlConnector;
 using Testcontainers.MySql;
 
@@ -42,6 +44,94 @@ public sealed class MySqlReminderStorageSpecs(MySqlFixture fixture) : ReminderSt
         command.Parameters.AddWithValue("@key", reminder.Key.Name);
         Assert.Equal(1, await command.ExecuteNonQueryAsync(ct));
         return true;
+    }
+
+    [Fact(DisplayName = "Should_CommitReplayedCompletion_When_UseAffectedRowsIsEnabled")]
+    public async Task Should_CommitReplayedCompletion_When_UseAffectedRowsIsEnabled()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var builder = new MySqlConnectionStringBuilder(_settings.ConnectionString) { UseAffectedRows = true };
+        var storage = new MySqlReminderStorage(_settings with { ConnectionString = builder.ConnectionString }, _system);
+        var first = CreateTestReminder();
+        var completed = new CompletedReminder(first.Entity, first.Key, first.DueTimeUtc, DateTimeOffset.UtcNow);
+        Assert.True(await storage.UpsertReminderOccurrencesAsync([first], ct));
+        Assert.True(await storage.MarkRemindersAsCompletedAsync([completed], ct));
+
+        var next = CreateTestReminder(first.Entity, CreateTestKey("next"));
+        Assert.True(await storage.CommitReminderMutationsAsync(new ReminderMutationBatch([next], [completed], []), ct));
+        Assert.Equal(next.Key, Assert.Single(await storage.GetRemindersForEntityAsync(first.Entity, cancellationToken: ct)).Key);
+    }
+
+    [Fact(DisplayName = "Should_RollBackOtherWrites_When_CompletedOccurrenceIsMissing")]
+    public async Task Should_RollBackOtherWrites_When_CompletedOccurrenceIsMissing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var next = CreateTestReminder();
+        var missing = new CompletedReminder(next.Entity, CreateTestKey("missing"), next.DueTimeUtc, DateTimeOffset.UtcNow);
+        Assert.False(await Storage!.CommitReminderMutationsAsync(new ReminderMutationBatch([next], [missing], []), ct));
+        Assert.Empty(await Storage.GetRemindersForEntityAsync(next.Entity, ct: ct));
+    }
+
+    [Theory(DisplayName = "Should_InsertAndUpdate_When_TableNameMatchesUpsertAlias")]
+    [InlineData("incoming")]
+    [InlineData("Incoming")]
+    public async Task Should_InsertAndUpdate_When_TableNameMatchesUpsertAlias(string tableName)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var storage = new MySqlReminderStorage(_settings with { TableName = tableName }, _system);
+        var reminder = CreateTestReminder(CreateTestEntity("region", Guid.NewGuid().ToString("N")));
+        var scheduled = await storage.ScheduleReminderAsync(reminder, ct);
+        Assert.Equal(ReminderScheduleResponseCode.Success, scheduled.ResponseCode);
+        Assert.True(await storage.UpsertReminderOccurrencesAsync([reminder with { Message = "updated" }], ct));
+        Assert.Equal("updated", Assert.Single(await storage.GetRemindersForEntityAsync(reminder.Entity, cancellationToken: ct)).Message);
+    }
+
+    [Fact(DisplayName = "Should_PersistRetry_When_ReasonExceedsTextCapacity")]
+    public async Task Should_PersistRetry_When_ReasonExceedsTextCapacity()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var now = DateTimeOffset.UtcNow;
+        var row = CreateTestReminder(when: now);
+        Assert.True(await Storage!.UpsertReminderOccurrencesAsync([row], ct));
+        var awaiting = new AwaitingAckReminder(row.Entity, row.Key, row.DueTimeUtc, now, now.AddMinutes(1));
+        Assert.True(await Storage.MarkRemindersAsAwaitingAckAsync([awaiting], ct));
+        var observed = await Storage.GetAwaitingAckReminderAsync(row.Entity, row.Key, row.DueTimeUtc, ct);
+        Assert.NotNull(observed);
+
+        var reason = new string('a', 65_536);
+        var retry = new ConditionalReminderRetry(observed, now.AddMinutes(2), 1, reason);
+        Assert.True(await Storage.CommitReminderMutationsAsync(
+            ReminderMutationBatch.Empty with { ConditionalRetries = [retry] }, ct));
+        var pending = Assert.Single(await Storage.GetRemindersForEntityAsync(row.Entity, ct: ct));
+        Assert.Equal(reason[..65_535], pending.LastFailureReason);
+        Assert.Equal(retry.When, pending.When);
+    }
+
+    [Theory(DisplayName = "Should_KeepWholeUnicodeScalars_When_UpsertingAtTextLimit")]
+    [InlineData(65_531, true)]
+    [InlineData(65_532, false)]
+    public async Task Should_KeepWholeUnicodeScalars_When_UpsertingAtTextLimit(int prefixLength, bool fits)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var prefix = new string('a', prefixLength);
+        var reason = prefix + "\U0001F642";
+        var reminder = CreateTestReminder() with { LastFailureReason = reason };
+        var warnings = new TestProbe(_system, new XunitAssertions());
+        _system.EventStream.Subscribe(warnings.Ref, typeof(Warning));
+        Assert.True(await Storage!.UpsertReminderOccurrencesAsync([reminder], ct));
+        if (!fits)
+        {
+            var warning = await warnings.ExpectMsgAsync<Warning>(TimeSpan.FromSeconds(5), cancellationToken: ct);
+            var message = warning.Message.ToString();
+            Assert.Contains(reminder.Key.Name, message);
+            Assert.Contains("from 65536 to 65532 UTF-8 bytes", message);
+            Assert.DoesNotContain(prefix, message);
+        }
+
+        await warnings.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(100), ct);
+        _system.EventStream.Unsubscribe(warnings.Ref);
+        var stored = Assert.Single(await Storage.GetRemindersForEntityAsync(reminder.Entity, ct: ct));
+        Assert.Equal(fits ? reason : prefix, stored.LastFailureReason);
     }
 
     [Fact(DisplayName = "Should_PreserveRowId_When_UpsertingTheSameOccurrence")]
