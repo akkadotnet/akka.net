@@ -897,4 +897,69 @@ public class UnfoldResourceValueTaskAsyncSourceSpec : AkkaSpec
             });
         }, Materializer);
     }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task A_UnfoldResourceValueTaskAsyncSource_must_log_when_a_pending_close_fails_after_the_stream_stopped(bool restarting, bool cancelled)
+    {
+        await this.AssertAllStagesStoppedAsync(async () =>
+        {
+            var closeCalled = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var closing = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var (done, probe) = Source.UnfoldResourceValueTaskAsync(
+                    () => new ValueTask<string>("resource"),
+                    _ => restarting ? throw new TestException("read-error") : new ValueTask<Option<int>>(Option<int>.None),
+                    _ =>
+                    {
+                        closeCalled.TrySetResult(Done.Instance);
+                        return new ValueTask(closing.Task);
+                    })
+                .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.RestartingDecider))
+                .WatchTermination(Keep.Right)
+                .ToMaterialized(this.SinkProbe<int>(), Keep.Both)
+                .Run(Materializer);
+
+            await probe.RequestAsync(1);
+            await closeCalled.Task.WaitAsync(3.Seconds());
+            await probe.CancelAsync();
+            await done.WaitAsync(3.Seconds());
+
+            await EventFilter.Error(contains: "Failed to close the resource").ExpectOneAsync(() =>
+            {
+                if (cancelled)
+                    closing.SetCanceled();
+                else
+                    closing.SetException(new TestException("pending-close-error"));
+                return Task.CompletedTask;
+            });
+        }, Materializer);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_UnfoldResourceValueTaskAsyncSource_must_fail_when_create_returns_null(bool alreadyCompleted)
+    {
+        await this.AssertAllStagesStoppedAsync(async () =>
+        {
+            async ValueTask<string> CreateLater()
+            {
+                await Task.Yield();
+                return null;
+            }
+
+            var result = Source.UnfoldResourceValueTaskAsync(
+                    () => alreadyCompleted ? default : CreateLater(),
+                    _ => new ValueTask<Option<int>>(Option<int>.None),
+                    _ => default)
+                .RunWith(Sink.Seq<int>(), Materializer);
+
+            (await FluentActions.Awaiting(() => result.WaitAsync(3.Seconds())).Should().ThrowAsync<InvalidOperationException>())
+                .WithMessage("*returned null*");
+        }, Materializer);
+    }
 }
