@@ -312,7 +312,7 @@ namespace Akka.DistributedData.Internal
     /// Internal message asking a replicator to merge a value observed during a read.
     /// </summary>
     [Serializable]
-    internal sealed class ReadRepair : IEquatable<ReadRepair>
+    internal sealed class ReadRepair : IEquatable<ReadRepair>, INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Identifier of the replicated-data key to repair.
@@ -362,7 +362,7 @@ namespace Akka.DistributedData.Internal
     /// Internal acknowledgment sent after processing a read repair.
     /// </summary>
     [Serializable]
-    internal sealed class ReadRepairAck
+    internal sealed class ReadRepairAck : INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Singleton acknowledgment instance.

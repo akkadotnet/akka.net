@@ -57,7 +57,10 @@ namespace Akka.Tests.Actor
             public Guid C { get; set; }
         }
 
-        public WhenSerializeAllMessagesIsOn():base(@"akka.actor.serialize-messages = on")
+        public WhenSerializeAllMessagesIsOn():base("""
+            akka.actor.serialize-messages = on
+            akka.actor.serialization-settings.allow-unregistered-types = on
+            """)
         {
         }
        

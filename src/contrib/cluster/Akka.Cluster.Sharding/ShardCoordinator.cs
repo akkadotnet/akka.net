@@ -30,7 +30,7 @@ namespace Akka.Cluster.Sharding
         /// <summary>
         /// Used as a special termination message from <see cref="ClusterSharding"/>
         /// </summary>
-        internal sealed class Terminate : IDeadLetterSuppression
+        internal sealed class Terminate : IDeadLetterSuppression, INoSerializationVerificationNeeded
         {
             public static readonly Terminate Instance = new();
 
@@ -1085,7 +1085,7 @@ namespace Akka.Cluster.Sharding
         /// Internal signal that the coordinator's backing state has finished initialization.
         /// </summary>
         [Serializable]
-        internal sealed class StateInitialized
+        internal sealed class StateInitialized : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// The singleton signal that the coordinator's backing state is initialized.
@@ -1385,7 +1385,7 @@ namespace Akka.Cluster.Sharding
         /// <summary>
         /// End of rebalance process performed by <see cref="RebalanceWorker"/>.
         /// </summary>
-        internal sealed class RebalanceDone
+        internal sealed class RebalanceDone : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Gets the id of the shard processed by the rebalance worker.
@@ -1460,7 +1460,7 @@ namespace Akka.Cluster.Sharding
         /// Result of <see cref="IShardAllocationStrategy.AllocateShard"/> is piped to self with this message.
         /// </summary>
         [Serializable]
-        private sealed class AllocateShardResult
+        private sealed class AllocateShardResult : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Gets the shard id for the completed asynchronous allocation request.
@@ -1496,7 +1496,7 @@ namespace Akka.Cluster.Sharding
         /// Result of <see cref="IShardAllocationStrategy.Rebalance"/> is piped to self with this message.
         /// </summary>
         [Serializable]
-        private sealed class RebalanceResult
+        private sealed class RebalanceResult : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Gets the shard ids selected by the allocation strategy for rebalance.
@@ -1529,7 +1529,7 @@ namespace Akka.Cluster.Sharding
 #nullable enable
         internal class RebalanceWorker : ActorBase, IWithTimers
         {
-            public sealed class ShardRegionTerminated
+            public sealed class ShardRegionTerminated : INoSerializationVerificationNeeded
             {
                 public ShardRegionTerminated(IActorRef region)
                 {

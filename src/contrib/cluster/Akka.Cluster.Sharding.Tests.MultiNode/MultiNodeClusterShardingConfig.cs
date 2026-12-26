@@ -78,6 +78,7 @@ namespace Akka.Cluster.Sharding.Tests
                         serialization-bindings {{
                             ""System.Object"" = hyperion
                         }}
+                        serialization-settings.allow-unregistered-types = on
                     }}
                     ")
                     .WithFallback(Sharding.ClusterSharding.DefaultConfig())

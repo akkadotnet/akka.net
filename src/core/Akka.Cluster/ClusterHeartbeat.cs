@@ -370,7 +370,7 @@ namespace Akka.Cluster
         /// <summary>
         /// Sent to self only
         /// </summary>
-        private class HeartbeatTick { }
+        private class HeartbeatTick : INoSerializationVerificationNeeded { }
 
         /// <summary>
         /// Delayed message that triggers failure detector initialization for a heartbeat receiver.

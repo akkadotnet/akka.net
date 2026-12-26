@@ -790,7 +790,7 @@ namespace Akka.Remote
                 };
             }
 
-            public sealed class TransportShutdown
+            public sealed class TransportShutdown : INoSerializationVerificationNeeded
             {
                 private TransportShutdown() { }
                 public static TransportShutdown Instance { get; } = new();

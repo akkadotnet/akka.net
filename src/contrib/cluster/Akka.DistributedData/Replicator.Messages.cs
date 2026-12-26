@@ -16,7 +16,7 @@ using Akka.Serialization.V2;
 namespace Akka.DistributedData
 {
     [Serializable]
-    public class GetKeyIds
+    public class GetKeyIds : INoSerializationVerificationNeeded
     {
         public static readonly GetKeyIds Instance = new();
 
@@ -1053,7 +1053,7 @@ namespace Akka.DistributedData
     /// Will reply to sender with <see cref="ReplicaCount"/>.
     /// </summary>
     [Serializable]
-    public sealed class GetReplicaCount
+    public sealed class GetReplicaCount : INoSerializationVerificationNeeded
     {
         public static readonly GetReplicaCount Instance = new();
 
@@ -1064,7 +1064,7 @@ namespace Akka.DistributedData
     /// Current number of replicas. Reply to <see cref="GetReplicaCount"/>.
     /// </summary>
     [Serializable]
-    public sealed class ReplicaCount : IEquatable<ReplicaCount>
+    public sealed class ReplicaCount : IEquatable<ReplicaCount>, INoSerializationVerificationNeeded
     {
         public int N { get; }
 
@@ -1091,7 +1091,7 @@ namespace Akka.DistributedData
     /// with the configured `notify-subscribers-interval`.
     /// </summary>
     [Serializable]
-    public sealed class FlushChanges
+    public sealed class FlushChanges : INoSerializationVerificationNeeded
     {
         public static readonly FlushChanges Instance = new();
 

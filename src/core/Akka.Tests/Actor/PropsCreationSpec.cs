@@ -55,7 +55,10 @@ namespace Akka.Tests.Actor
             }
         }
 
-        public PropsCreationSpec() : base(ConfigurationFactory.ParseString("akka.actor.serialize-creators = on"))
+        public PropsCreationSpec() : base(ConfigurationFactory.ParseString("""
+            akka.actor.serialize-creators = on
+            akka.actor.serialization-settings.allow-unregistered-types = on
+            """))
         {
         }
 

@@ -33,6 +33,7 @@ namespace Akka.Cluster.Tests.MultiNode
 
             CommonConfig = DebugConfig(false)
                 .WithFallback(ConfigurationFactory.ParseString(@"
+                    akka.actor.serialization-settings.allow-unregistered-types = on
                     akka.cluster.allow-weakly-up-members = off"))
                 .WithFallback(MultiNodeClusterSpec.ClusterConfig());
 

@@ -38,7 +38,7 @@ namespace Akka.Cluster.Tools.Client
 
             if (config.GetBoolean("use-legacy-serialization"))
             {
-                system.Serialization.RemoveSerializationMap(typeof(IClusterClientProtocolMessage));
+                system.Serialization.UseObjectSerializer(typeof(IClusterClientProtocolMessage));
             }
             
             return Create(config);

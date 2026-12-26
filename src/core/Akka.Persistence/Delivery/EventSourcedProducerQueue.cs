@@ -86,7 +86,7 @@ public static class EventSourcedProducerQueue
     /// <summary>
     /// INTERNAL API
     /// </summary>
-    internal sealed class CleanupTick
+    internal sealed class CleanupTick : INoSerializationVerificationNeeded
     {
         public static readonly CleanupTick Instance = new();
 

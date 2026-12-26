@@ -204,6 +204,9 @@ namespace Akka.Serialization
         // consults stale default bookkeeping.
         private HashSet<string> _defaultSerializerAliases = new(StringComparer.Ordinal);
         private HashSet<Type> _defaultBoundTypes = new();
+
+        // module messages that use the object serializer when nothing binds them
+        private readonly List<Type> _objectSerializerTypes = new();
         private Dictionary<int, string> _defaultSerializerIdAlias = new();
         private Dictionary<string, (SerializerV2 Serializer, ImmutableHashSet<Type> UseFor)> _moduleDefaultsByAlias = new(StringComparer.Ordinal);
 
@@ -364,6 +367,8 @@ namespace Akka.Serialization
                     continue;
                 }
 
+                _objectSerializerTypes.AddRange(raw.ObjectSerializerTypes);
+
                 if (serializationV2 && built.Takeovers.Count > 0)
                     (takeoverModules ??= new List<LoadedModule>()).Add(built);
 
@@ -386,7 +391,7 @@ namespace Akka.Serialization
             var serializersConfig = system.Settings.Config.GetConfig("akka.actor.serializers").AsEnumerable().ToList();
             var serializerBindingConfig = system.Settings.Config.GetConfig("akka.actor.serialization-bindings").AsEnumerable().ToList();
             var serializerSettingsConfig = system.Settings.Config.GetConfig("akka.actor.serialization-settings");
-            _allowUnregisteredTypes = serializerSettingsConfig.GetBoolean("allow-unregistered-types", true);
+            _allowUnregisteredTypes = serializerSettingsConfig.GetBoolean("allow-unregistered-types", false);
 
             _serializerDetails = system.Settings.Setup.Get<SerializationSetup>()
                 .Select(x => x.CreateSerializers(system)).GetOrElse(ImmutableHashSet<SerializerDetails>.Empty);
@@ -917,48 +922,25 @@ namespace Akka.Serialization
         }
 
         /// <summary>
-        /// Remove the serializer mapping for <see cref="Type"/> <paramref name="type"/> and all other types
-        /// that were derived from it.
+        /// Replaces the binding of <paramref name="type"/> with the <see cref="object"/> serializer, if there is one.
         /// </summary>
-        /// <param name="type">The <see cref="Type"/> that will be removed from the serializer mapping</param>
-        /// <exception cref="InvalidOperationException">>Thrown when <paramref name="type"/> is of type <see cref="Object"/></exception>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal void RemoveSerializationMap(Type type)
+        internal void UseObjectSerializer(Type type)
         {
-            if (type == typeof(object))
-                throw new InvalidOperationException("Could not remove the default object type serializer.");
-            
-            if(!_serializerMap.ContainsKey(type))
-                return;
-            
-            if (!_serializerMap.TryRemove(type, out _))
-            {
-                LogWarning($"Failed to remove serializer for type [{type}]");
-            }
-            
-            foreach (var serializerType in _serializerMap.Keys)
-            {
-                if (serializerType.IsAssignableFrom(type) && serializerType != _objectType)
-                {
-                    if (!_serializerMap.TryRemove(serializerType, out _))
-                    {
-                        LogWarning($"Failed to remove serializer for type [{serializerType}] which derives from type [{type}]");
-                    }
-                }
-            }
+            if (_serializerMap.TryGetValue(_objectType, out var serializer))
+                _serializerMap[type] = serializer;
         }
 
         /// <summary>
         /// A deployed module whose serializer table fails with a version-skew error contributes no defaults. Startup
         /// carries on, since an app that never uses the module should still run, but nothing may hide the loss: its
-        /// messages fall back to other serializers.
+        /// messages fail to serialize or use other serializers.
         /// </summary>
         private void LogModuleSkew(string assembly, Exception error)
         {
             _initializationLogger.Tell(new Error(error, nameof(Serialization), typeof(Serialization),
                 $"The serializers of module [{assembly}] are not registered: its serializer table failed to load, " +
-                $"most likely because [{assembly}] and Akka.dll are different versions. Its messages will fall back to " +
-                $"other serializers. Cause: {error.GetType().Name}: {error.Message}"), ActorRefs.Nobody);
+                $"most likely because [{assembly}] and Akka.dll are different versions. Its messages will " +
+                $"fail to serialize or use other serializers. Cause: {error.GetType().Name}: {error.Message}"), ActorRefs.Nobody);
         }
 
         /// <summary>
@@ -1189,7 +1171,30 @@ namespace Akka.Serialization
             return AsPublicSerializer(FindSerializerV2ForType(objectType, defaultSerializerName));
         }
 
-        internal SerializerV2 FindSerializerV2ForType(Type objectType, string defaultSerializerName = null)
+        /// <summary>
+        /// Plain values, actor references, Akka's own core types and the types modules declare can always use the
+        /// <see cref="object"/> serializer. Core types include envelopes such as <see cref="Routing.Broadcast"/>, whose
+        /// inner message is written along with them.
+        /// </summary>
+        private bool CanAlwaysUseObjectSerializer(Type type)
+            => type.IsPrimitive
+               || type == typeof(string)
+               || type == typeof(decimal)
+               || type == typeof(Guid)
+               || type == typeof(DateTime)
+               || type == typeof(DateTimeOffset)
+               || type == typeof(TimeSpan)
+               || type.Assembly == typeof(Serialization).Assembly
+               || typeof(IActorRef).IsAssignableFrom(type)
+               || _objectSerializerTypes.Exists(t => t.IsAssignableFrom(type));
+
+        /// <summary>
+        /// Finds a serializer without requiring a binding, for data that is not a message of its own.
+        /// </summary>
+        internal Serializer FindSerializerAllowingUnregistered(object obj)
+            => AsPublicSerializer(obj == null ? _nullSerializer : FindSerializerV2ForType(obj.GetType(), allowUnregistered: true));
+
+        internal SerializerV2 FindSerializerV2ForType(Type objectType, string defaultSerializerName = null, bool allowUnregistered = false)
         {
             if (_serializerMap.TryGetValue(objectType, out var fullMatchSerializer))
                 return fullMatchSerializer;
@@ -1212,7 +1217,7 @@ namespace Akka.Serialization
                 serializer = GetSerializerByName(defaultSerializerName);
 
             // do a final check for the "object" serializer (if allowed)
-            if (serializer == null && _allowUnregisteredTypes)
+            if (serializer == null && (_allowUnregisteredTypes || allowUnregistered || CanAlwaysUseObjectSerializer(type)))
                 _serializerMap.TryGetValue(_objectType, out serializer);
 
             if (serializer == null)
@@ -1234,7 +1239,9 @@ namespace Akka.Serialization
                 throw new SerializationException(message);
             }
 
-            AddSerializationMap(type, serializer);
+            // caching the fallback would register the type
+            if (!allowUnregistered)
+                AddSerializationMap(type, serializer);
             return serializer;
         }
         
