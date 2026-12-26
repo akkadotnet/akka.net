@@ -6,6 +6,7 @@
 //-----------------------------------------------------------------------
 
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 
@@ -574,6 +575,71 @@ namespace Akka.Cluster.Sharding.Tests
                 sharding.Tell(new EntityEnvelope(11, "hello-11-2"), probe.Ref);
                 probe.ExpectMsg("hello-11-2");
             }, TimeSpan.FromSeconds(10));
+            Sys.Stop(sharding);
+        }
+
+        [Fact]
+        public async Task Shard_should_publish_buffered_messages_as_dropped_when_restarted_by_a_remember_entities_write_timeout()
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            var storeProbe = CreateTestProbe();
+            Sys.EventStream.Subscribe(storeProbe.Ref, typeof(ShardStoreCreated));
+            var droppedProbe = CreateTestProbe();
+            Sys.EventStream.Subscribe(droppedProbe.Ref, typeof(AllDeadLetters));
+
+            var sharding = await ClusterSharding.Get(Sys).StartAsync(
+                "shardRestartDropsBuffer",
+                Props.Create(() => new EntityActor()),
+                ClusterShardingSettings.Create(Sys).WithRememberEntities(true),
+                new MessageExtractor());
+
+            // trigger shard start and store creation
+            var probe = CreateTestProbe();
+            sharding.Tell(new EntityEnvelope(1, "hello-1"), probe.Ref);
+            var shardStore = (await storeProbe.ExpectMsgAsync<ShardStoreCreated>(cancellationToken: cancellationToken)).Store;
+            await probe.ExpectMsgAsync("hello-1", cancellationToken: cancellationToken);
+
+            // the next entity start is never acknowledged, so the shard buffers until its write times out
+            shardStore.Tell(new FakeShardStoreActor.FailUpdateEntity(new NoResponse()), storeProbe.Ref);
+            await storeProbe.ExpectMsgAsync<Done>(cancellationToken: cancellationToken);
+
+            // same shard, two entities, neither of them started yet
+            var buffered = new[]
+            {
+                new EntityEnvelope(11, "hello-11-a"),
+                new EntityEnvelope(11, "hello-11-b"),
+                new EntityEnvelope(21, "hello-21")
+            };
+
+            // the log line must say why the shard restarted
+            await EventFilter.Info(start: "shardRestartDropsBuffer: Shard [1] is restarting because [Async write timed out after")
+                .ExpectOneAsync(TimeSpan.FromSeconds(10), async () =>
+                {
+                    foreach (var message in buffered)
+                        sharding.Tell(message, probe.Ref);
+
+                    // a new store means that the shard was restarted
+                    await storeProbe.ExpectMsgAsync<ShardStoreCreated>(TimeSpan.FromSeconds(10), cancellationToken: cancellationToken);
+                });
+
+            // DeadLetterActorRef publishes a Dropped wrapped inside a DeadLetter
+            static Dropped AsDroppedEnvelope(object message)
+            {
+                var dropped = message as Dropped ?? (message as DeadLetter)?.Message as Dropped;
+                return dropped?.Message is EntityEnvelope ? dropped : null;
+            }
+
+            var droppedEnvelopes = new List<Dropped>();
+            foreach (var _ in buffered)
+            {
+                var message = await droppedProbe.FishForMessageAsync(
+                    m => AsDroppedEnvelope(m) != null, TimeSpan.FromSeconds(3), cancellationToken: cancellationToken);
+                droppedEnvelopes.Add(AsDroppedEnvelope(message));
+            }
+
+            droppedEnvelopes.Select(d => d.Message).Should().BeEquivalentTo(buffered);
+            droppedEnvelopes.Should().OnlyContain(d => d.Sender.Equals(probe.Ref));
+
             Sys.Stop(sharding);
         }
 
