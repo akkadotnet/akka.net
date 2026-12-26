@@ -44,7 +44,7 @@ public class FlowSelectValueTaskAsyncSpec : AkkaSpec
         await this.AssertAllStagesStoppedAsync(async() => {
             var c = this.CreateManualSubscriberProbe<int>();
             Source.From(Enumerable.Range(1, 3))
-                .SelectValueTaskAsync(4, static async a => a)
+                .SelectValueTaskAsync(4, static a => new ValueTask<int>(a))
                 .RunWith(Sink.FromSubscriber(c), Materializer);
             var sub = await c.ExpectSubscriptionAsync();
 
