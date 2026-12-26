@@ -10,7 +10,7 @@ using System.Collections.Generic;
 
 namespace Akka.Event
 {
-    public static class LoggingExtensions
+    public static partial class LoggingExtensions
     {
         public static ILoggingAdapter WithContext(this ILoggingAdapter log, string name, object value)
         {

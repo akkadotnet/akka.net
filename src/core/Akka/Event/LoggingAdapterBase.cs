@@ -57,6 +57,8 @@ namespace Akka.Event
         {
             switch(logLevel)
             {
+                case LogLevel.TraceLevel:
+                    return this.IsTraceEnabled();
                 case LogLevel.DebugLevel:
                     return IsDebugEnabled;
                 case LogLevel.InfoLevel:
