@@ -175,6 +175,7 @@ namespace Akka.MultiNode.TestAdapter.Internal.Sinks
             var color = ConsoleColor.DarkGray;
             switch (level)
             {
+                case LogLevel.TraceLevel:
                 case LogLevel.DebugLevel:
                     color = ConsoleColor.Gray;
                     break;

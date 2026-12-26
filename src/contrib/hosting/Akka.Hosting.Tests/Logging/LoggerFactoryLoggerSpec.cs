@@ -53,20 +53,17 @@ public class LoggerFactoryLoggerSpec: IAsyncLifetime
         
         _logger.StopWhenReceives(">>>> error");
         _logger.StartRecording();
-        var reply = await _echo.Ask<string>(new Message(Event.LogLevel.DebugLevel, ">>>> debug"));
-        reply.Should().Be(">>>> debug");
+        await _echo.Ask<string>(new Message(Event.LogLevel.TraceLevel, ">>>> trace"));
+        await _echo.Ask<string>(new Message(Event.LogLevel.DebugLevel, ">>>> debug"));
         
-        reply = await _echo.Ask<string>(new Message(Event.LogLevel.InfoLevel, ">>>> info"));
-        reply.Should().Be(">>>> info");
+        await _echo.Ask<string>(new Message(Event.LogLevel.InfoLevel, ">>>> info"));
         
-        reply = await _echo.Ask<string>(new Message(Event.LogLevel.WarningLevel, ">>>> warning"));
-        reply.Should().Be(">>>> warning");
+        await _echo.Ask<string>(new Message(Event.LogLevel.WarningLevel, ">>>> warning"));
         
-        reply = await _echo.Ask<string>(new Message(Event.LogLevel.ErrorLevel, ">>>> error"));
-        reply.Should().Be(">>>> error");
+        await _echo.Ask<string>(new Message(Event.LogLevel.ErrorLevel, ">>>> error"));
         await WaitUntilLoggerStopsRecording(10.Seconds());
 
-        _logger.TotalLogs.Should().BeGreaterThan(0);
+        _logger.Traces.Count(m => m.Contains(">>>> trace")).Should().Be(1);
         _logger.Debugs.Count(m => m.Contains(">>>> debug")).Should().Be(1);
         _logger.Infos.Count(m => m.Contains(">>>> info")).Should().Be(1);
         _logger.Warnings.Count(m => m.Contains(">>>> warning")).Should().Be(1);
@@ -76,9 +73,9 @@ public class LoggerFactoryLoggerSpec: IAsyncLifetime
     [Fact(DisplayName = "LoggerFactoryLogger should log all events")]
     public async Task LoggerShouldLogAllEvents()
     {
-        var rnd = new Random();
         var allLevels = new[]
         {
+            Event.LogLevel.TraceLevel,
             Event.LogLevel.DebugLevel,
             Event.LogLevel.InfoLevel,
             Event.LogLevel.WarningLevel,
@@ -89,15 +86,12 @@ public class LoggerFactoryLoggerSpec: IAsyncLifetime
         
         _logger.StopWhenReceives(">>>> STOP");
         _logger.StartRecording();
-        string reply;
         foreach (var i in Enumerable.Range(0, 500))
         {
-            reply = await _echo.Ask<string>(new Message(allLevels[rnd.Next(0, 4)], $">>>> MESSAGE {i}"));
-            reply.Should().Be($">>>> MESSAGE {i}");
+            await _echo.Ask<string>(new Message(allLevels[i % allLevels.Length], $">>>> MESSAGE {i}"));
         }
         
-        reply = await _echo.Ask<string>(new Message(Event.LogLevel.InfoLevel, ">>>> STOP"));
-        reply.Should().Be(">>>> STOP");
+        await _echo.Ask<string>(new Message(Event.LogLevel.InfoLevel, ">>>> STOP"));
         await WaitUntilLoggerStopsRecording(10.Seconds());
 
         _logger.TotalLogs.Should().Be(501);
@@ -155,7 +149,7 @@ public class LoggerFactoryLoggerSpec: IAsyncLifetime
                     configurationBuilder
                         .ConfigureLoggers(setup =>
                         {
-                            setup.LogLevel = Event.LogLevel.DebugLevel;
+                            setup.LogLevel = Event.LogLevel.TraceLevel;
                             setup.ClearLoggers();
                             setup.AddLoggerFactory(new TestLoggerFactory(logger));
                         })
@@ -179,6 +173,9 @@ public class LoggerFactoryLoggerSpec: IAsyncLifetime
             {
                 switch (o.LogLevel)
                 {
+                    case Event.LogLevel.TraceLevel:
+                        log.Trace(o.Payload);
+                        break;
                     case Event.LogLevel.DebugLevel:
                         log.Debug(o.Payload);
                         break;

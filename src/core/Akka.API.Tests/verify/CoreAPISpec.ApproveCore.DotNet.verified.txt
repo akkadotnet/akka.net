@@ -3258,13 +3258,14 @@ namespace Akka.Event
         public Akka.Actor.IActorRef Sender { get; }
         public override string ToString() { }
     }
-    public sealed class BusLogging : Akka.Event.LoggingAdapterBase
+    public sealed class BusLogging : Akka.Event.LoggingAdapterBase, Akka.Event.ILoggingAdapter, Akka.Event.ITraceLoggingAdapter
     {
         public BusLogging(Akka.Event.LoggingBus bus, string logSource, System.Type logClass, Akka.Event.ILogMessageFormatter logMessageFormatter) { }
         public Akka.Event.LoggingBus Bus { get; }
         public override bool IsDebugEnabled { get; }
         public override bool IsErrorEnabled { get; }
         public override bool IsInfoEnabled { get; }
+        public bool IsTraceEnabled { get; }
         public override bool IsWarningEnabled { get; }
         public System.Type LogClass { get; }
         public string LogSource { get; }
@@ -3371,6 +3372,10 @@ namespace Akka.Event
     {
         Akka.Event.ILoggingAdapter Log { get; }
     }
+    public interface ITraceLoggingAdapter : Akka.Event.ILoggingAdapter
+    {
+        bool IsTraceEnabled { get; }
+    }
     public class Info : Akka.Event.LogEvent
     {
         public Info(string logSource, System.Type logClass, object message) { }
@@ -3452,6 +3457,7 @@ namespace Akka.Event
         InfoLevel = 1,
         WarningLevel = 2,
         ErrorLevel = 3,
+        TraceLevel = -1,
     }
     public abstract class LogMessage
     {
@@ -3583,6 +3589,7 @@ namespace Akka.Event
         public static void Info<T1, T2, T3, T4, T5>(this Akka.Event.ILoggingAdapter log, System.Exception cause, string format, T1 arg1, T2 arg2, T3 arg3, T4 arg4, T5 arg5) { }
         public static void Info<T1, T2, T3, T4, T5, T6>(this Akka.Event.ILoggingAdapter log, string format, T1 arg1, T2 arg2, T3 arg3, T4 arg4, T5 arg5, T6 arg6) { }
         public static void Info<T1, T2, T3, T4, T5, T6>(this Akka.Event.ILoggingAdapter log, System.Exception cause, string format, T1 arg1, T2 arg2, T3 arg3, T4 arg4, T5 arg5, T6 arg6) { }
+        public static bool IsTraceEnabled(this Akka.Event.ILoggingAdapter log) { }
         public static void Log(this Akka.Event.ILoggingAdapter log, Akka.Event.LogLevel level, string format) { }
         public static void Log(this Akka.Event.ILoggingAdapter log, Akka.Event.LogLevel level, string format, object[] args) { }
         public static void Log(this Akka.Event.ILoggingAdapter log, Akka.Event.LogLevel level, System.Exception cause, string format, object[] args) { }
@@ -3592,6 +3599,22 @@ namespace Akka.Event
         public static void Log<T1, T2, T3, T4>(this Akka.Event.ILoggingAdapter log, Akka.Event.LogLevel logLevel, System.Exception cause, string format, T1 arg1, T2 arg2, T3 arg3, T4 arg4) { }
         public static void Log<T1, T2, T3, T4, T5>(this Akka.Event.ILoggingAdapter log, Akka.Event.LogLevel logLevel, System.Exception cause, string format, T1 arg1, T2 arg2, T3 arg3, T4 arg4, T5 arg5) { }
         public static void Log<T1, T2, T3, T4, T5, T6>(this Akka.Event.ILoggingAdapter log, Akka.Event.LogLevel logLevel, System.Exception cause, string format, T1 arg1, T2 arg2, T3 arg3, T4 arg4, T5 arg5, T6 arg6) { }
+        public static void Trace(this Akka.Event.ILoggingAdapter log, string format) { }
+        public static void Trace(this Akka.Event.ILoggingAdapter log, System.Exception? cause, string format) { }
+        public static void Trace(this Akka.Event.ILoggingAdapter log, string format, object[] args) { }
+        public static void Trace(this Akka.Event.ILoggingAdapter log, System.Exception? cause, string format, object[] args) { }
+        public static void Trace<T1>(this Akka.Event.ILoggingAdapter log, string format, T1 arg1) { }
+        public static void Trace<T1>(this Akka.Event.ILoggingAdapter log, System.Exception? cause, string format, T1 arg1) { }
+        public static void Trace<T1, T2>(this Akka.Event.ILoggingAdapter log, string format, T1 arg1, T2 arg2) { }
+        public static void Trace<T1, T2>(this Akka.Event.ILoggingAdapter log, System.Exception? cause, string format, T1 arg1, T2 arg2) { }
+        public static void Trace<T1, T2, T3>(this Akka.Event.ILoggingAdapter log, string format, T1 arg1, T2 arg2, T3 arg3) { }
+        public static void Trace<T1, T2, T3>(this Akka.Event.ILoggingAdapter log, System.Exception? cause, string format, T1 arg1, T2 arg2, T3 arg3) { }
+        public static void Trace<T1, T2, T3, T4>(this Akka.Event.ILoggingAdapter log, string format, T1 arg1, T2 arg2, T3 arg3, T4 arg4) { }
+        public static void Trace<T1, T2, T3, T4>(this Akka.Event.ILoggingAdapter log, System.Exception? cause, string format, T1 arg1, T2 arg2, T3 arg3, T4 arg4) { }
+        public static void Trace<T1, T2, T3, T4, T5>(this Akka.Event.ILoggingAdapter log, string format, T1 arg1, T2 arg2, T3 arg3, T4 arg4, T5 arg5) { }
+        public static void Trace<T1, T2, T3, T4, T5>(this Akka.Event.ILoggingAdapter log, System.Exception? cause, string format, T1 arg1, T2 arg2, T3 arg3, T4 arg4, T5 arg5) { }
+        public static void Trace<T1, T2, T3, T4, T5, T6>(this Akka.Event.ILoggingAdapter log, string format, T1 arg1, T2 arg2, T3 arg3, T4 arg4, T5 arg5, T6 arg6) { }
+        public static void Trace<T1, T2, T3, T4, T5, T6>(this Akka.Event.ILoggingAdapter log, System.Exception? cause, string format, T1 arg1, T2 arg2, T3 arg3, T4 arg4, T5 arg5, T6 arg6) { }
         public static void Warning(this Akka.Event.ILoggingAdapter log, string format) { }
         public static void Warning(this Akka.Event.ILoggingAdapter log, System.Exception cause, string format) { }
         public static void Warning(this Akka.Event.ILoggingAdapter log, string format, object[] args) { }
@@ -3669,6 +3692,12 @@ namespace Akka.Event
     public sealed class SuppressedDeadLetter : Akka.Event.AllDeadLetters
     {
         public SuppressedDeadLetter(object message, Akka.Actor.IActorRef sender, Akka.Actor.IActorRef recipient) { }
+    }
+    public sealed class TraceLogEvent : Akka.Event.LogEvent
+    {
+        public TraceLogEvent(string logSource, System.Type logClass, object message) { }
+        public TraceLogEvent(System.Exception? cause, string logSource, System.Type logClass, object message) { }
+        public override Akka.Event.LogLevel LogLevel() { }
     }
     public class TraceLogger : Akka.Actor.UntypedActor
     {
