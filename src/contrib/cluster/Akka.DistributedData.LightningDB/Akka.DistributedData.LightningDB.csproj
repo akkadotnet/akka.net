@@ -8,6 +8,8 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <InternalsVisibleTo Include="Akka.DistributedData.Tests" />
+        <InternalsVisibleTo Include="Akka.Benchmarks" />
         <ProjectReference Include="..\Akka.DistributedData\Akka.DistributedData.csproj"/>
     </ItemGroup>
 
