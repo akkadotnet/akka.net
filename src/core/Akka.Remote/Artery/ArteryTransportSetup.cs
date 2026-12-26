@@ -30,7 +30,7 @@ namespace Akka.Remote.Artery
     /// via <c>System.Settings.Setup.Get&lt;ArteryTransportSetup&gt;()</c> and hands
     /// <see cref="EncodeBufferPool"/> to EVERY <see cref="ArteryEncodeStage"/> it subsequently
     /// materializes -- both the ordinary AND the control outbound stream (see
-    /// <c>ArteryRemoting.MaterializeOutboundStream</c>).
+    /// <c>ArteryRemoting.RunOutbound</c>).
     /// </para>
     ///
     /// <para>
@@ -76,8 +76,8 @@ namespace Akka.Remote.Artery
         /// <param name="onBoundPortKnown">
         /// Test-observability hook -- see <see cref="OnBoundPortKnown"/>.
         /// </param>
-        /// <param name="onOutboundControlStarted">
-        /// Fault-injection test hook -- see <see cref="OnOutboundControlStarted"/>.
+        /// <param name="onOutboundConnectionStarted">
+        /// Fault-injection test hook -- see <see cref="OnOutboundConnectionStarted"/>.
         /// </param>
         /// <param name="beforeInboundContextInitialized">
         /// Startup test hook -- see <see cref="BeforeInboundContextInitialized"/>.
@@ -87,10 +87,10 @@ namespace Akka.Remote.Artery
             Func<object, bool>? dropOutboundControlMessage = null,
             Action<int>? onInboundLanesInitialized = null,
             Action<bool>? onBoundPortKnown = null,
-            Action<Address, Action>? onOutboundControlStarted = null,
+            Action<Address, ArteryStreamId, Action>? onOutboundConnectionStarted = null,
             Func<IPEndPoint, Task, Task>? beforeInboundContextInitialized = null)
         {
-            OnOutboundControlStarted = onOutboundControlStarted;
+            OnOutboundConnectionStarted = onOutboundConnectionStarted;
             EncodeBufferPool = encodeBufferPool;
             DropOutboundControlMessage = dropOutboundControlMessage;
             OnInboundLanesInitialized = onInboundLanesInitialized;
@@ -141,10 +141,10 @@ namespace Akka.Remote.Artery
         public Func<IPEndPoint, Task, Task>? BeforeInboundContextInitialized { get; }
 
         /// <summary>
-        /// Fault-injection test hook: invoked every time an outbound CONTROL connection to a remote address
-        /// is materialized, with that address and an action that aborts that one connection (as a socket
+        /// Fault-injection test hook: invoked each time an outbound stream opens a TCP connection, with
+        /// the remote address, the stream, and an action that aborts that one connection (as a socket
         /// failure would). <see langword="null"/> (the default, and the only production value) disables it.
         /// </summary>
-        public Action<Address, Action>? OnOutboundControlStarted { get; }
+        public Action<Address, ArteryStreamId, Action>? OnOutboundConnectionStarted { get; }
     }
 }

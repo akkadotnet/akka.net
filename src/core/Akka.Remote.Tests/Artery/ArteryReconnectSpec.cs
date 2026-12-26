@@ -130,7 +130,7 @@ namespace Akka.Remote.Tests.Artery
             }
         }
 
-        [Fact(DisplayName = "9.3: B restarts on the SAME port with a NEW uid -- A re-associates (new incarnation visible via the registry), post-restart ordinary sends reach the new incarnation, the pre-kill Watch's Terminated arrives, and a stale-uid Quarantine call for the OLD uid is ignored")]
+        [Fact(DisplayName = "9.3: B restarts on the SAME port with a NEW uid -- A re-associates (new incarnation visible via the registry), post-restart ordinary sends reach the new incarnation, the pre-kill Watch's Terminated arrives, and a stale-uid Quarantine call for the OLD uid leaves the new incarnation alone")]
         public async Task Should_Reassociate_After_Peer_Restarts_With_New_Uid()
         {
             const string peerSystemName = "ArteryReconnect93Peer";
@@ -233,14 +233,11 @@ namespace Akka.Remote.Tests.Artery
                 // own give-up-timeout path to time out on) -- it just needs to arrive.
                 await terminatedProbe.ExpectMsgAsync<Terminated>(TimeSpan.FromSeconds(60));
 
-                // A stale-uid Quarantine call (the OLD uid, now superseded by the new incarnation)
-                // must be IGNORED -- design.md/AssociationState.Quarantine's documented, pre-existing
-                // G2 semantics ("Acts ONLY if uid equals the CURRENT UniqueRemoteAddress's uid -- a
-                // stale-uid request is ignored"), unaffected by group 9: a plain uid change does not
-                // auto-quarantine the old uid, and an explicit LATE attempt to quarantine it after
-                // the fact is a deliberate no-op, not an error.
+                // A stale-uid Quarantine call (the old uid, now superseded by the new incarnation)
+                // only records that uid (design.md group 9 rule 11); the current incarnation is
+                // untouched and nothing is notified.
                 transportA.Quarantine(bAddress, oldUid);
-                associationToB.IsQuarantined(oldUid).Should().BeFalse("a stale-uid Quarantine call (superseded by the new incarnation) must be ignored");
+                associationToB.IsQuarantined(oldUid).Should().BeTrue("the superseded uid is remembered, so it stays cut off");
                 associationToB.IsQuarantined(newUid).Should().BeFalse("the current incarnation must be entirely unaffected by a stale-uid Quarantine call");
             }
             finally

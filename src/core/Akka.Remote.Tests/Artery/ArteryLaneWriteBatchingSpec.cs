@@ -275,11 +275,10 @@ namespace Akka.Remote.Tests.Artery
         /// the pooled buffer is memory hygiene; without <c>onDropped</c> that is ALL that happened --
         /// the bytes a producer had already handed to this stage vanished with no
         /// <see cref="Akka.Event.Dropped"/> event and no log at any level, exactly the "silent
-        /// discard" shape <see cref="OutboundHandshakeStage.Logic.PostStop"/> used to have before it
-        /// started returning its held element through <see cref="IOutboundContext.ReturnUndelivered"/>.
-        /// This stage cannot do that -- it sits downstream of encode and the lane merge, so there is
-        /// no single <see cref="IOutboundEnvelope"/> left to hand back -- but it can, and after this
-        /// fix does, make the loss OBSERVABLE.
+        /// discard" shape <see cref="OutboundHandshakeStage"/> had before it reported its held element
+        /// through <see cref="IOutboundContext.Dropped"/>. This stage sits downstream of encode and the
+        /// lane merge, so there is no single <see cref="IOutboundEnvelope"/> left to report, but it can,
+        /// and does, make the loss OBSERVABLE.
         /// </summary>
         [Fact(DisplayName = "Should_ReportBytesDropped_When_DownstreamCancelsWithARetainedBatch")]
         public async Task Should_ReportBytesDropped_When_DownstreamCancelsWithARetainedBatch()

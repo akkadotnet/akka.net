@@ -904,13 +904,16 @@ public sealed partial class AkkaSerializerGenerator
             // Write/Read/SizeOf call sites below (GenerateSizeField et al.) that look a helper up by
             // BuildUnionSignature(field) rather than iterating the plan.
             var unionHelpers = resolved.UnionPlan.Helpers.ToImmutableDictionary(helper => helper.Signature, helper => helper.HelperName, StringComparer.Ordinal);
+            var recursiveTypes = CollectRecursiveTypes(resolved.ReachableMessages);
             foreach (var message in resolved.ReachableMessages)
             {
-                GenerateSizeMessage(w, message, unionHelpers);
-                GenerateWriteMessage(w, message, unionHelpers, exactTypes);
+                // An F# case is only reached through its union, which already counts the level.
+                var isRecursive = message.FSharpCase is null && recursiveTypes.Contains(message.Key);
+                GenerateSizeMessage(w, message, unionHelpers, isRecursive);
+                GenerateWriteMessage(w, message, unionHelpers, exactTypes, isRecursive);
                 if (serializer.OrdinalStringCollectionWriters.Contains(message.Key))
-                    GenerateWriteMessage(w, message, unionHelpers, exactTypes, ordinalStringCollections: true);
-                GenerateReadMessage(w, message, unionHelpers);
+                    GenerateWriteMessage(w, message, unionHelpers, exactTypes, isRecursive, ordinalStringCollections: true);
+                GenerateReadMessage(w, message, unionHelpers, isRecursive);
             }
 
             GenerateUnionHelpers(w, resolved.UnionPlan);
@@ -1593,11 +1596,12 @@ public sealed partial class AkkaSerializerGenerator
         w.BlankLine();
     }
 
-    private static void GenerateSizeMessage(CodeWriter w, MessageInfo message, ImmutableDictionary<string, string> unionHelpers)
+    private static void GenerateSizeMessage(CodeWriter w, MessageInfo message, ImmutableDictionary<string, string> unionHelpers, bool isRecursive)
     {
         w.Raw("private int SizeOf").Identifier(GetMessageMethodName(message))
             .Raw("(").Type(TypeName.Global(message.FullyQualifiedName)).Line(" message)");
         using (w.Block())
+        using (w.Nesting(isRecursive))
         {
             if (message.BackingFormatter is { } sizeFormatter)
             {
@@ -1914,7 +1918,7 @@ public sealed partial class AkkaSerializerGenerator
     private const string OrdinalStringCollectionWriter = "WriteWithOrdinalStringCollections";
 
     private static void GenerateWriteMessage(CodeWriter w, MessageInfo message, ImmutableDictionary<string, string> unionHelpers, HashSet<TypeKey> exactTypes,
-        bool ordinalStringCollections = false)
+        bool isRecursive, bool ordinalStringCollections = false)
     {
         if (ordinalStringCollections)
             w.Raw("private partial void ").Identifier(OrdinalStringCollectionWriter);
@@ -1922,6 +1926,7 @@ public sealed partial class AkkaSerializerGenerator
             w.Raw("private void Write").Identifier(GetMessageMethodName(message));
         w.Raw("(ref global::SerializerFoundation.BufferWriterWriteBuffer writer, ").Type(TypeName.Global(message.FullyQualifiedName)).Line(" message)");
         using (w.Block())
+        using (w.Nesting(isRecursive))
         {
             if (message.BackingFormatter is { } writeFormatter)
             {
@@ -1948,11 +1953,12 @@ public sealed partial class AkkaSerializerGenerator
         w.BlankLine();
     }
 
-    private static void GenerateReadMessage(CodeWriter w, MessageInfo message, ImmutableDictionary<string, string> unionHelpers)
+    private static void GenerateReadMessage(CodeWriter w, MessageInfo message, ImmutableDictionary<string, string> unionHelpers, bool isRecursive)
     {
         w.Raw("private ").Type(TypeName.Global(message.FSharpCase?.UnionType ?? message.FullyQualifiedName)).Raw(" Read").Identifier(GetMessageMethodName(message))
             .Line("(ref global::MessagePack.MessagePackReader reader, in ReadOnlySequence<byte> __source)");
         using (w.Block())
+        using (w.Nesting(isRecursive))
         {
             if (message.BackingFormatter is { } readFormatter)
             {

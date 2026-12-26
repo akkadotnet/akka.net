@@ -97,13 +97,14 @@ BenchmarkDotNet harness (naked, baseline-first, `MemoryDiagnoser` on), socket by
 - [x] 9.4 Verify quarantine events are published correctly (already covered: `ArteryBackpressureSpec` asserts `QuarantinedEvent` on the quarantining side; `ArteryControlStreamSpec.Should_Notify_Peer_On_Quarantine` asserts `ThisActorSystemQuarantinedEvent` on the quarantined side -- no gaps found, not extended)
 - [x] 9.5 Verify cluster formation with Artery TCP if cluster scope is included in MVP (`Akka.Cluster.Tests.ArteryClusterFormationSpec.Should_Form_Cluster_Over_Artery_Via_Seed_Nodes` -- new spec, lives in `Akka.Cluster.Tests` since `Akka.Remote.Tests` does not reference `Akka.Cluster`; two nodes, `akka://` scheme seed node via the production seed-nodes bootstrap path, both reach `MemberStatus.Up` via `ClusterEvent.MemberUp` subscriptions, clean `CoordinatedShutdown`. No production changes were needed -- the `akka://` scheme and seed-node join path worked correctly against Artery out of the box)
 
-Group 9 also covers design.md's "Association outbound-stream lifecycle: reconnect" section in full:
-outbound-stream restart with unlimited retries at a fixed `advanced.outbound-restart-backoff`
-(default 1s, new `ArterySettings`/`Remote.conf` key), the quarantined-association restart asymmetry
-(control always restarts, ordinary does not while the current uid is quarantined), and the pinned
-pre-restart ordinary-message semantics (buffered-but-undelivered envelopes survive and are
-delivered in order -- see design.md's updated "Group 9 correctness suite" paragraph and
-`ArteryReconnectSpec.Should_Redeliver_Queued_Ordinary_Messages_After_Reconnect`).
+Group 9 also covers design.md's "Association outbound-stream lifecycle" section, REVISED
+2026-12-24 to follow Pekko: connection retries inside a running stream keep the queue; a stopped
+stream drains its queue and held elements as `Dropped`; only a send starts the next run.
+
+- [x] 9.6 Rebuild the outbound lifecycle on Pekko's rules (design.md group 9 rules 1-10): in-stream retry budget per stream, control budget that housekeeping cannot extend, drain then reset then re-check on every stop, unacknowledged system messages quarantine on stop, control stop stops the message streams, new incarnation stops the message streams, quarantine stops every stream after `stop-quarantined-after-idle`, cluster removal before any handshake stops every stream (#9297), system messages wait for a fresh answer after a control reconnect
+- [x] 9.7 Delete the machinery the old rule needed: eager restart scheduling and demand checks, carry-over slots, returning held elements, forced re-handshake, quarantine-notice deadlines, control-driven kill-switch trips
+- [x] 9.8 Outcome tests: `ArteryPeerGoneEndStateSpec`, `ArteryOutboundLifecycleSpec`, `NodeLeavingAndExitingAndBeingRemovedSpec` with a survivor that never completed a handshake
+- [x] 9.9 Review fixes (design.md group 9 rules 3, 4, 6, 8, 10, 11, 12): stop handler on the thread pool; rule 6 per run; remembered quarantine holds traffic and arms the stop at the handshake; the quarantined stop re-armed by control traffic; the system message left from a lost control connection; owed system messages counted for the control budget; system messages to an address that never answered wait for it; one reconnect WARNING per outage
 
 ## 10. Deferred Follow-Ups
 
