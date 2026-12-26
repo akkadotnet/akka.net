@@ -33,7 +33,7 @@ internal sealed class BatchSql(Func<StringBuilder, int, string> build)
     internal static BatchSql UpsertRows(bool includeRetryPolicy, string initialState = "")
         => Rows((sql, i) =>
         {
-            sql.Append($"({Upsert.ShardRegionName[i]}, {Upsert.EntityId[i]}, {Upsert.ReminderKey[i]}, {Upsert.WhenUtc[i]}, {Upsert.DueTimeUtc[i]}, ");
+            sql.Append($"({Occurrence.Region[i]}, {Occurrence.EntityId[i]}, {Occurrence.Key[i]}, {Upsert.WhenUtc[i]}, {Occurrence.Due[i]}, ");
             sql.Append($"{Upsert.RepeatIntervalTicks[i]}, {Upsert.SerializerId[i]}, {Upsert.Manifest[i]}, {Upsert.Payload[i]}, {Upsert.AttemptCount[i]}, ");
             if (includeRetryPolicy)
                 sql.Append($"{Upsert.RetryPolicy[i]}, ");

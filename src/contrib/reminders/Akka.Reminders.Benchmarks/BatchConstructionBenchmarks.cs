@@ -37,7 +37,11 @@ public class BatchConstructionBenchmarks
         _rows = Enumerable.Range(0, Count).Select(i => new ReminderAcknowledgement(
             new ReminderEntity("region", $"entity-{i}"), new ReminderKey($"key-{i}"),
             DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddMinutes(1))).ToArray();
-        if (OriginalPostgresSql() != PostgresSql() || OriginalPostgresBinding() != PostgresBinding())
+        // Keep the original parameter names in the baseline and compare SQL shape only during setup.
+        var expectedSql = OriginalPostgresSql()
+            .Replace("@sr", "@a").Replace("@eid", "@b").Replace("@rk", "@c")
+            .Replace("@due", "@d").Replace("@acked", "@e");
+        if (expectedSql != PostgresSql() || OriginalPostgresBinding() != PostgresBinding())
             throw new InvalidOperationException("Acknowledgement batch shape changed.");
     }
 

@@ -1,6 +1,7 @@
 #nullable enable
 
 using System.Data;
+using System.Text.RegularExpressions;
 using Akka.Reminders.PostgreSql.Internal;
 using Akka.Reminders.Sql.Shared;
 using Akka.Reminders.Sqlite.Internal;
@@ -49,6 +50,26 @@ public sealed class SqlSharedSpecs
             columns.LastFailureReason, columns.MaxWindow, columns.DeliveryDeadline }.Select(reader.GetName));
     }
 
+    [Fact(DisplayName = "Should_UseDistinctParameterNames_When_BuildingFullBatches")]
+    public void Should_UseDistinctParameterNames_When_BuildingFullBatches()
+    {
+        const int writes = SqlBatchParameters.MaxUpsertedRemindersPerStatement;
+        const int updates = SqlBatchParameters.MaxRemindersPerStatusUpdate;
+        var dialect = PostgreSqlDialect.Instance;
+        AssertNames(dialect.GetBatchUpsertRemindersSql("s", "t", writes), writes * 14);
+        AssertNames(dialect.GetBatchUpsertRemindersSql("s", "t", writes, includeRetryPolicy: false), writes * 13);
+        AssertNames(dialect.GetBatchConditionalRetriesSql("s", "t", writes), writes * 12);
+        AssertNames(dialect.GetBatchMarkCompletedSql("s", "t", updates), updates * 4);
+        AssertNames(dialect.GetBatchAcknowledgeRemindersSql("s", "t", updates), updates * 5);
+        AssertNames(dialect.GetBatchMarkAsAwaitingAckSql("s", "t", updates), updates * 6);
+
+        static void AssertNames(string sql, int expected)
+        {
+            var names = Regex.Matches(sql, @"@[a-z]+[0-9]+").Select(match => match.Value);
+            Assert.Equal(expected, names.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        }
+    }
+
     [Fact(DisplayName = "Should_KeepCachedRowsSeparate_When_SchemaOrBatchSizeChanges")]
     public void Should_KeepCachedRowsSeparate_When_SchemaOrBatchSizeChanges()
     {
@@ -58,9 +79,10 @@ public sealed class SqlSharedSpecs
         {
             var rows = current.Get(count);
             Assert.Same(rows, current.Get(count));
-            Assert.Contains($"@AttemptCount{count - 1}, @RetryPolicy{count - 1}, @LastFailureReason{count - 1}", rows);
-            Assert.DoesNotContain($"@Payload{count},", rows);
-            Assert.DoesNotContain("@RetryPolicy", legacy.Get(count));
+            Assert.StartsWith("(@a0, @b0, @c0, @e0, @d0, ", rows);
+            Assert.Contains($"@j{count - 1}, @k{count - 1}, @l{count - 1}", rows);
+            Assert.DoesNotContain($"@i{count},", rows);
+            Assert.DoesNotContain("@k", legacy.Get(count));
         }
     }
 
@@ -113,9 +135,9 @@ public sealed class SqlSharedSpecs
             foreach (var sql in statements)
             {
                 Assert.Contains(table, sql);
-                Assert.Equal(current, sql.Contains("@RetryPolicy0"));
-                Assert.Contains($"@Payload{count - 1},", sql);
-                Assert.DoesNotContain($"@Payload{count},", sql);
+                Assert.Equal(current, sql.Contains("@k0"));
+                Assert.Contains($"@i{count - 1},", sql);
+                Assert.DoesNotContain($"@i{count},", sql);
             }
         });
     }

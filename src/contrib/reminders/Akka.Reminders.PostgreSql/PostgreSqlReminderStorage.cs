@@ -752,11 +752,11 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
     {
         var (serializerId, manifest, payload) = ReminderPayload.Serialize(_serialization, reminder.Message);
 
-        _dialect.AddParameter(command, Upsert.ShardRegionName[index], reminder.Entity.ShardRegionName);
-        _dialect.AddParameter(command, Upsert.EntityId[index], reminder.Entity.EntityId);
-        _dialect.AddParameter(command, Upsert.ReminderKey[index], reminder.Key.Name);
+        _dialect.AddParameter(command, Occurrence.Region[index], reminder.Entity.ShardRegionName);
+        _dialect.AddParameter(command, Occurrence.EntityId[index], reminder.Entity.EntityId);
+        _dialect.AddParameter(command, Occurrence.Key[index], reminder.Key.Name);
         _dialect.AddParameter(command, Upsert.WhenUtc[index], TruncateToMicroseconds(reminder.When));
-        _dialect.AddParameter(command, Upsert.DueTimeUtc[index], TruncateToMicroseconds(reminder.DueTimeUtc));
+        _dialect.AddParameter(command, Occurrence.Due[index], TruncateToMicroseconds(reminder.DueTimeUtc));
         _dialect.AddParameter(command, Upsert.RepeatIntervalTicks[index], reminder.RepeatInterval?.Ticks ?? (object)DBNull.Value);
         _dialect.AddParameter(command, Upsert.SerializerId[index], serializerId);
         _dialect.AddParameter(command, Upsert.Manifest[index], manifest ?? (object)DBNull.Value);
