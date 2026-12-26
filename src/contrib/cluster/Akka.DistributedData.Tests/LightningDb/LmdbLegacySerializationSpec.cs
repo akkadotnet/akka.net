@@ -9,6 +9,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Runtime.Serialization;
 using System.Text;
@@ -40,6 +41,157 @@ public sealed class LmdbLegacySerializationSpec
     public LmdbLegacySerializationSpec(ITestOutputHelper output)
     {
         _output = output;
+    }
+
+    private static string Fixture(string name) =>
+        Path.Combine(AppContext.BaseDirectory, "Fixtures", "lmdb-1.5.76", name);
+
+    [Fact(DisplayName = "Should_RecoverAllApplicationValues_When_DirectPropsOmitMigrationMode")]
+    public async Task Should_RecoverAllApplicationValues_When_DirectPropsOmitMigrationMode()
+    {
+        var directory = Directory.CreateTempSubdirectory("akka-lmdb-batches-");
+        try
+        {
+            using (var input = new GZipStream(File.OpenRead(Fixture("large.mdb.gz")), CompressionMode.Decompress))
+            using (var output = File.Create(Path.Combine(directory.FullName, "data.mdb")))
+                input.CopyTo(output);
+
+            var direct = ConfigurationFactory.ParseString($$"""
+                lmdb {
+                    dir = "{{directory.FullName.Replace(Path.DirectorySeparatorChar, '/')}}"
+                    write-behind-interval = off
+                }
+                """);
+            var config = StoreConfig(directory.FullName, "off", true, false).WithFallback(GoldenNoteSerializer.Binding);
+            await using var kit = new ActorTestKit(config, GoldenSharding.SystemName, _output);
+            var store = kit.Sys.ActorOf(LmdbDurableStore.Props(direct));
+            var probe = kit.CreateTestProbe();
+            store.Tell(LoadAll.Instance, probe.Ref);
+            var data = (await probe.ExpectMsgAsync<LoadData>(Timeout)).Data;
+            await probe.ExpectMsgAsync<LoadAllCompleted>(Timeout);
+            Assert.Equal(1500, data.Count);
+            for (var i = 0; i < data.Count; i++)
+            {
+                var key = $"tenant/雪/{i:D4}/" + new string('x', 160);
+                var register = Assert.IsType<LWWRegister<GoldenNote>>(data[key].Data);
+                Assert.Equal(new string('雪', i % 10 == 0 ? 5000 : 25) + i, register.Value.Text);
+            }
+            await kit.ShutdownAsync(Timeout, verifySystemShutdown: true);
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    [Fact(DisplayName = "Should_RejectInvalidMode_When_StartingBeforeDirectoryCreation")]
+    public async Task Should_RejectInvalidMode_When_StartingBeforeDirectoryCreation()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var config = ConfigurationFactory.ParseString("akka.cluster.distributed-data.durable.lmdb.migration-mode = invalid")
+            .WithFallback(StoreConfig(path, "off", true, false));
+        await using var kit = new ActorTestKit(config, GoldenSharding.SystemName, _output);
+        await kit.EventFilter.Exception<ActorInitializationException>().ExpectOneAsync(Timeout, () =>
+        {
+            kit.Sys.ActorOf(LmdbDurableStore.Props(config.GetConfig("akka.cluster.distributed-data.durable")));
+            return Task.CompletedTask;
+        });
+        Assert.False(Directory.Exists(path));
+    }
+
+    [Theory(DisplayName = "Should_KeepLegacyFileAndWithholdReplies_When_RecoveryFails")]
+    [InlineData("off")]
+    [InlineData("auto")] // A missing nested application serializer prevents publication.
+    public async Task Should_KeepLegacyFileAndWithholdReplies_When_RecoveryFails(string mode)
+    {
+        var directory = Directory.CreateTempSubdirectory("akka-lmdb-failed-");
+        var path = Path.Combine(directory.FullName, "data.mdb");
+        var original = File.ReadAllBytes(Fixture("crdts.mdb"));
+        try
+        {
+            File.WriteAllBytes(path, original);
+            var config = StoreConfig(directory.FullName, "off", true, false);
+            await using var kit = new ActorTestKit(config, GoldenSharding.SystemName, _output);
+            var ddata = config.GetConfig("akka.cluster.distributed-data");
+            var sharding = ConfigurationFactory.ParseString($"""
+                durable.keys = ["shard-*"]
+                durable.lmdb.migration-mode = {mode}
+                """).WithFallback(ddata);
+            Assert.Equal("auto", ddata.GetString("durable.lmdb.migration-mode"));
+            var store = kit.Sys.ActorOf(ReplicatorSettings.Create(sharding).DurableStoreProps);
+            var probe = kit.CreateTestProbe();
+            var watcher = kit.CreateTestProbe();
+            watcher.Watch(store);
+            await kit.EventFilter.Exception<LoadFailedException>().ExpectOneAsync(Timeout, () =>
+            {
+                store.Tell(LoadAll.Instance, probe.Ref);
+                store.Tell(new Store("new", new DurableDataEnvelope(GCounter.Empty),
+                    new StoreReply("success", "failure", probe.Ref)), probe.Ref);
+                return Task.CompletedTask;
+            });
+            await watcher.ExpectTerminatedAsync(store, Timeout);
+            await probe.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(100));
+            Assert.Equal(original, File.ReadAllBytes(path));
+            Assert.Equal(mode == "auto", File.Exists(path + ".0.9.bak"));
+            Assert.Empty(directory.GetDirectories());
+            using var lease = LmdbFiles.Acquire(directory.FullName);
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    [Theory(DisplayName = "Should_ReopenMigratedDatabase_When_UpgradingFromAkka1576")]
+    [InlineData("off", true)]
+    [InlineData("10ms", false)]
+    public async Task Should_ReopenMigratedDatabase_When_UpgradingFromAkka1576(string writeBehind, bool v2)
+    {
+        var directory = Directory.CreateTempSubdirectory("akka-lmdb-upgrade-");
+        var file = Path.Combine(directory.FullName, "data.mdb");
+        var original = File.ReadAllBytes(Fixture("crdts.mdb"));
+        var expected = GoldenRows.Data();
+        var after = new DurableDataEnvelope(GCounter.Empty.Increment(GoldenRows.Node, 42));
+        try
+        {
+            File.WriteAllBytes(file, original);
+            await Recover(first: true);
+            Assert.Equal(original, File.ReadAllBytes(file + ".0.9.bak"));
+            var records = ReadRecords(directory.FullName); // independent LMDB 1.0 reader
+            foreach (var line in File.ReadLines(Fixture(GoldenRows.FileName)))
+            {
+                var row = line.Split('\t');
+                if (expected.ContainsKey(row[0]))
+                    Assert.Equal(Convert.FromHexString(row[1]), records[row[0]]);
+            }
+            Assert.Equal(0, records["after"][0]);
+
+            await Recover(first: false);
+            Assert.Equal(original, File.ReadAllBytes(file + ".0.9.bak"));
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+
+        async Task Recover(bool first)
+        {
+            var config = StoreConfig(directory.FullName, writeBehind, first ? v2 : !v2, false)
+                .WithFallback(GoldenNoteSerializer.Binding);
+            await using var kit = new ActorTestKit(config, GoldenSharding.SystemName, _output);
+            var store = kit.Sys.ActorOf(LmdbDurableStore.Props(config.GetConfig("akka.cluster.distributed-data.durable")));
+            var probe = kit.CreateTestProbe();
+            store.Tell(LoadAll.Instance, probe.Ref);
+            var data = (await probe.ExpectMsgAsync<LoadData>(Timeout)).Data;
+            await probe.ExpectMsgAsync<LoadAllCompleted>(Timeout);
+            AssertGoldenRecords(expected, data);
+            Assert.Equal(expected.Count + (first ? 0 : 1), data.Count);
+            if (first)
+                await Store(kit, store, "after", after);
+            else
+                Assert.Equal(after.DataEnvelope, data["after"].DataEnvelope);
+            await kit.ShutdownAsync(Timeout, verifySystemShutdown: true);
+        }
     }
 
     [Theory(DisplayName = "Should_RecoverLegacyAndFramedRecords_When_TheWriterBindingChanges")]
@@ -129,9 +281,7 @@ public sealed class LmdbLegacySerializationSpec
         var directory = Directory.CreateTempSubdirectory("akka-lmdb-legacy-sharding-");
         try
         {
-            var shardingKeys = GoldenRows.Sharding().Keys.ToHashSet(StringComparer.Ordinal);
-            var fixture = SeedLegacyRecords(directory.FullName, shardingKeys);
-            Assert.Equal(shardingKeys.Count, fixture.Count);
+            File.Copy(Fixture("shards.mdb"), Path.Combine(directory.FullName, "data.mdb"));
 
             await Restart(serializationV2, GoldenSharding.EntityIds, startExtraEntity: serializationV2);
             if (serializationV2)
@@ -285,7 +435,7 @@ public sealed class LmdbLegacySerializationSpec
         }
     }
 
-    private static Dictionary<string, byte[]> SeedLegacyRecords(string directory, HashSet<string>? keys = null)
+    private static Dictionary<string, byte[]> SeedLegacyRecords(string directory)
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "lmdb-1.5.76", GoldenRows.FileName);
         var records = new Dictionary<string, byte[]>(StringComparer.Ordinal);
@@ -293,8 +443,6 @@ public sealed class LmdbLegacySerializationSpec
         {
             var pair = line.Split('\t');
             var key = pair[0];
-            if (keys is not null && !keys.Contains(key))
-                continue;
 
             var bytes = Convert.FromHexString(pair[1]);
             Assert.NotEqual(0, bytes[0]);
@@ -337,7 +485,7 @@ public sealed class LmdbLegacySerializationSpec
     private static IReadOnlyDictionary<string, byte[]> ReadRecords(string directory)
     {
         using var environment = new LightningEnvironment(directory) { MapSize = MapSize, MaxDatabases = 1 };
-        environment.Open(EnvironmentOpenFlags.NoLock);
+        environment.Open(EnvironmentOpenFlags.NoLock | EnvironmentOpenFlags.ReadOnly);
         using var transaction = environment.BeginTransaction(TransactionBeginFlags.ReadOnly);
         using var database = transaction.OpenDatabase(LmdbDurableStore.DatabaseName);
         using var cursor = transaction.CreateCursor(database);

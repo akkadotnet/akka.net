@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -51,6 +52,29 @@ try
 
     await Verify(dataPath, rows);
     await Verify(shardingPath, shardRows);
+
+    // Keep closed physical databases as well as the independent cursor dump.
+    File.Copy(Path.Combine(dataPath, "data.mdb"), Path.Combine(args[0], "crdts.mdb"), true);
+    File.Copy(Path.Combine(shardingPath, "data.mdb"), Path.Combine(args[0], "shards.mdb"), true);
+
+    var empty = Path.Combine(directory.FullName, "empty");
+    await WriteData(empty, new Dictionary<string, DataEnvelope>());
+    File.Copy(Path.Combine(empty, "data.mdb"), Path.Combine(args[0], "empty.mdb"), true);
+
+    var large = Path.Combine(directory.FullName, "large");
+    var extra = new Dictionary<string, DataEnvelope>();
+    for (var i = 0; i < 1500; i++)
+    {
+        var key = $"tenant/雪/{i:D4}/" + new string('x', 160);
+        var note = new GoldenNote(new string('雪', i % 10 == 0 ? 5000 : 25) + i);
+        extra.Add(key, new DataEnvelope(new LWWRegister<GoldenNote>(GoldenRows.Node, note, i + 1)));
+    }
+    await WriteData(large, extra);
+    await Verify(large, extra);
+    using (var input = File.OpenRead(Path.Combine(large, "data.mdb")))
+    using (var output = File.Create(Path.Combine(args[0], "large.mdb.gz")))
+    using (var gzip = new GZipStream(output, CompressionLevel.SmallestSize))
+        input.CopyTo(gzip);
 
     var outputPath = Path.Combine(args[0], GoldenRows.FileName);
     var lines = records.OrderBy(pair => pair.Key, StringComparer.Ordinal)

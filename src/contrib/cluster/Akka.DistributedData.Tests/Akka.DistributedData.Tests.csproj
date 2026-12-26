@@ -12,7 +12,7 @@
     <Compile Remove="Fixtures/lmdb-1.5.76/generator/**" />
     <None Remove="Fixtures/lmdb-1.5.76/generator/**" />
     <EmbeddedResource Remove="Fixtures/lmdb-1.5.76/generator/**" />
-    <None Update="Fixtures/lmdb-1.5.76/records.tsv" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures/lmdb-1.5.76/records.tsv;Fixtures/lmdb-1.5.76/*.mdb;Fixtures/lmdb-1.5.76/*.mdb.gz" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
