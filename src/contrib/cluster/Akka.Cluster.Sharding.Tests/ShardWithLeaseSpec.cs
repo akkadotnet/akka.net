@@ -95,7 +95,7 @@ namespace Akka.Cluster.Sharding.Tests
             private readonly ShardWithLeaseSpec spec;
             public IActorRef Sharding { get; }
 
-            public Setup(ShardWithLeaseSpec spec)
+            public Setup(ShardWithLeaseSpec spec, object handOffStopMessage = null)
             {
                 settings = ClusterShardingSettings.Create(spec.Sys).WithLeaseSettings(new LeaseUsageSettings("test-lease", TimeSpan.FromSeconds(2)));
 
@@ -103,7 +103,8 @@ namespace Akka.Cluster.Sharding.Tests
                 TypeName = $"type{spec.NextTypeIdx()}";
 
                 Sharding = ClusterSharding.Get(spec.Sys)
-                    .Start(TypeName, Props.Create(() => new EntityActor()), settings, new MessageExtractor());
+                    .Start(TypeName, Props.Create(() => new EntityActor()), settings, new MessageExtractor(),
+                        ClusterSharding.Get(spec.Sys).DefaultShardAllocationStrategy(settings), handOffStopMessage ?? PoisonPill.Instance);
                 this.spec = spec;
             }
 
@@ -252,6 +253,37 @@ namespace Akka.Cluster.Sharding.Tests
 
             // The shard should respond with ShardStopped immediately since it has no entities.
             // BUG: Currently fails because AwaitingLease stashes HandOff indefinitely.
+            await handOffProbe.ExpectMsgAsync<ShardCoordinator.ShardStopped>(TimeSpan.FromSeconds(3));
+        }
+
+        /// <summary>
+        /// Another node may get the lease now, so the shard must not wait for entities that take long to stop.
+        /// </summary>
+        [Fact]
+        public async Task Lease_handling_in_sharding_should_stop_entities_at_once_if_lease_is_lost_during_hand_off()
+        {
+            // the entity replies to this message like to any other, and keeps running
+            var setup = new Setup(this, handOffStopMessage: "stop");
+            var probe = CreateTestProbe();
+            setup.Sharding.Tell(new EntityEnvelope(1, "hello"), probe.Ref);
+            var lease = setup.LeaseFor("1");
+            lease.InitialPromise.SetResult(true);
+            await probe.ExpectMsgAsync("ack hello");
+            await probe.WatchAsync(probe.LastSender);
+
+            var handOffProbe = CreateTestProbe();
+            await EventFilter.Info("Msg stop").ExpectOneAsync(() =>
+            {
+                setup.Sharding.Tell(new ShardCoordinator.HandOff("1"), handOffProbe.Ref);
+                return Task.CompletedTask;
+            });
+            await EventFilter.Error(start: $"{setup.TypeName}: Shard id [1] lease lost").ExpectOneAsync(() =>
+            {
+                lease.GetCurrentCallback()(new BadLease("bye bye lease"));
+                return Task.CompletedTask;
+            });
+
+            await probe.ExpectTerminatedAsync(probe.LastSender, TimeSpan.FromSeconds(3));
             await handOffProbe.ExpectMsgAsync<ShardCoordinator.ShardStopped>(TimeSpan.FromSeconds(3));
         }
 

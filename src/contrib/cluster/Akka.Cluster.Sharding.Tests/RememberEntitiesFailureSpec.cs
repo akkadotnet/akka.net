@@ -415,6 +415,7 @@ namespace Akka.Cluster.Sharding.Tests
                 akka.cluster.sharding.updating-state-timeout = 1s
                 akka.cluster.sharding.verbose-debug-logging = on
                 akka.cluster.sharding.fail-on-invalid-entity-state-transition = on")
+                .WithFallback(TestLease.Configuration)
                 .WithFallback(ClusterSingleton.DefaultConfig()
                 .WithFallback(ClusterSharding.DefaultConfig()));
 
@@ -491,6 +492,60 @@ namespace Akka.Cluster.Sharding.Tests
                 });
 
                 Sys.Stop(sharding);
+            }
+            finally
+            {
+                _failShardGetEntities = ImmutableDictionary<string, IFail>.Empty;
+            }
+        }
+
+        [Fact]
+        public Task Shard_should_answer_HandOff_while_loading_remembered_entities()
+        {
+            return WhileShardIsLoadingAsync("load-hand-off", async (region, _, _) =>
+            {
+                var handOffProbe = CreateTestProbe();
+                region.Tell(new ShardCoordinator.HandOff("1"), handOffProbe.Ref);
+                await handOffProbe.ExpectMsgAsync<ShardCoordinator.ShardStopped>(TimeSpan.FromSeconds(3));
+            });
+        }
+
+        [Fact]
+        public Task Shard_should_not_lose_messages_when_the_lease_is_lost_while_loading_remembered_entities()
+        {
+            return WhileShardIsLoadingAsync("load-lease-lost", async (_, lease, probe) =>
+            {
+                _failShardGetEntities = ImmutableDictionary<string, IFail>.Empty;
+                lease.GetCurrentCallback()(new InvalidOperationException("lease lost"));
+
+                // the region still has the message, and delivers it to the shard that it starts after the backoff
+                await probe.ExpectMsgAsync("hello-1", TimeSpan.FromSeconds(10));
+            });
+        }
+
+        /// <summary>
+        /// Runs the test while shard 1 has its lease, and waits for a store that doesn't answer.
+        /// </summary>
+        private async Task WhileShardIsLoadingAsync(string typeName, Func<IActorRef, TestLease, TestProbe, Task> test)
+        {
+            _failShardGetEntities = ImmutableDictionary<string, IFail>.Empty.Add("1", new NoResponse());
+            try
+            {
+                var config = ConfigurationFactory.ParseString("use-lease = test-lease, updating-state-timeout = 30s")
+                    .WithFallback(Sys.Settings.Config.GetConfig("akka.cluster.sharding"));
+                var region = await ClusterSharding.Get(Sys).StartAsync(typeName, Props.Create(() => new EntityActor()),
+                    ClusterShardingSettings.Create(config, Sys.Settings.Config.GetConfig("akka.cluster.singleton")), new MessageExtractor());
+
+                var probe = CreateTestProbe();
+                TestLease lease = null;
+                await EventFilter.Debug("Sending no response for GetEntities").ExpectOneAsync(async () =>
+                {
+                    region.Tell(new EntityEnvelope(1, "hello-1"), probe.Ref);
+                    await AwaitAssertAsync(() => lease = TestLeaseExt.Get(Sys).GetTestLease($"{Sys.Name}-shard-{typeName}-1"));
+                    lease.InitialPromise.SetResult(true);
+                });
+
+                await test(region, lease, probe);
             }
             finally
             {
