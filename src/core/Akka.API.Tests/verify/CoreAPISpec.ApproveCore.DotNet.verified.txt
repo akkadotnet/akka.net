@@ -4195,6 +4195,7 @@ namespace Akka.IO
         public long ReceivedMessageSizeLimit { get; }
         public System.TimeSpan? RegisterTimeout { get; init; }
         public int SendBufferSize { get; init; }
+        [System.Obsolete("Obsolete since v1.6.0. Use akka.loglevel = TRACE for socket diagnostics.")]
         public bool TraceLogging { get; init; }
         [System.Obsolete("This property is unused")]
         public int TransferToLimit { get; set; }
@@ -4475,6 +4476,7 @@ namespace Akka.IO
         public string FileIODispatcher { get; }
         public int InitialSocketAsyncEventArgs { get; }
         public string ManagementDispatcher { get; }
+        [System.Obsolete("Obsolete since v1.6.0. Use akka.loglevel = TRACE for socket diagnostics.")]
         public bool TraceLogging { get; }
         public static Akka.IO.UdpSettings Create(Akka.Actor.ActorSystem system) { }
         public static Akka.IO.UdpSettings Create(Akka.Configuration.Config config) { }

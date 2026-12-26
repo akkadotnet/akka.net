@@ -64,7 +64,7 @@ namespace Akka.Cluster.Sharding
             if (message is Tick)
             {
                 TriggerStartAll();
-                Context.System.Log.Debug("Periodic ping sent to [{0}] processes", Identities.Length);
+                Context.System.Log.Trace("Periodic ping sent to [{0}] processes", Identities.Length);
             }
         }
 

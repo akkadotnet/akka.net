@@ -71,7 +71,7 @@ namespace Akka.DistributedData
                         // +1 because local node is not included in 'Nodes'
                         var n = Nodes.Count + 1;
                         var w = CalculateMajority(write.MinCapacity, n, 0);
-                        Log.Debug("WriteMajority [{0}] [{1}] of [{2}].", _key, w, n);
+                        Log.Trace("WriteMajority [{0}] [{1}] of [{2}].", _key, w, n);
                         return n - w;
                     }
                 case WriteMajorityPlus write:
@@ -79,7 +79,7 @@ namespace Akka.DistributedData
                         // +1 because local node is not included in 'Nodes'
                         var n = Nodes.Count + 1;
                         var w = CalculateMajority(write.MinCapacity, n, write.Additional);
-                        Log.Debug("WriteMajorityPlus [{0}] [{1}] of [{2}].", _key, w, n);
+                        Log.Trace("WriteMajorityPlus [{0}] [{1}] of [{2}].", _key, w, n);
                         return n - w;
                     }
                 case WriteLocal _: throw new ArgumentException("WriteAggregator does not support WriteLocal");
@@ -161,7 +161,7 @@ namespace Akka.DistributedData
             var isDelete = _envelope.Data is DeletedData;
             var done = DoneWhenRemainingSize;
             var isSuccess = Remaining.Count <= DoneWhenRemainingSize && !notEnoughNodes;
-            Log.Debug("write acks remaining: {0}, done when: {1}", Remaining.Count, done);
+            Log.Trace("write acks remaining: {0}, done when: {1}", Remaining.Count, done);
             var isTimeoutOrNotEnoughNodes = isTimeout || notEnoughNodes || _gotNackFrom.IsEmpty;
 
             object reply;
