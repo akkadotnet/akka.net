@@ -47,6 +47,9 @@ namespace Akka.TestKit
         /// <summary>
         /// Signals arrival at the barrier and waits using the configured default timeout.
         /// </summary>
+        /// <exception cref="TimeoutException">
+        /// This exception is thrown when the default timeout elapses before all participants arrive.
+        /// </exception>
         public void Await()
         {
             Await(_defaultTimeout);
@@ -56,9 +59,14 @@ namespace Akka.TestKit
         /// Signals arrival at the barrier and waits until all participants arrive or the timeout elapses.
         /// </summary>
         /// <param name="timeout">The maximum wait duration before timeout dilation.</param>
+        /// <exception cref="TimeoutException">
+        /// This exception is thrown when the timeout elapses before all participants arrive.
+        /// </exception>
         public void Await([AutoDilate] TimeSpan timeout)
         {
-            _barrier.SignalAndWait(_testKit.Dilated(timeout));
+            var dilated = _testKit.Dilated(timeout);
+            if (!_barrier.SignalAndWait(dilated))
+                throw new TimeoutException($"Timeout of {dilated} waiting for {_count} participants to arrive at the barrier");
         }
 
         /// <summary>
