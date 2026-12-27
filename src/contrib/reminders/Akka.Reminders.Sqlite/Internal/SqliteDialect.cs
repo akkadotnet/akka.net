@@ -25,7 +25,8 @@ internal sealed class SqliteDialect
 
     private static readonly BatchSql DeliveredCases = TimestampCases(Occurrence.Delivered);
     private static readonly BatchSql AckCases = TimestampCases(Occurrence.AckDeadline);
-    private static readonly BatchSql AckedCases = TimestampCases(Occurrence.Acked);
+    private static readonly BatchSql Acknowledgements = BatchSql.Rows(static (sql, i) =>
+        sql.Append($"({Occurrence.Region[i]}, {Occurrence.EntityId[i]}, {Occurrence.Key[i]}, {Occurrence.Due[i]}, {Occurrence.Acked[i]})"));
 
     private static void AppendOccurrence(StringBuilder sql, int i)
     {
@@ -372,26 +373,21 @@ internal sealed class SqliteDialect
     public string GetBatchAcknowledgeRemindersSql(string tableName, int count)
     {
         var fullTableName = QuoteIdentifier(tableName);
-        var predicates = Predicates.Get(count);
-        var ackedCases = AckedCases.Get(count);
+        var values = Acknowledgements.Get(count);
 
         return $"""
-            UPDATE {fullTableName}
+            WITH v(region, entity, reminder, due, acked) AS (VALUES {values})
+            UPDATE {fullTableName} AS t
             SET is_completed = 1,
-                completed_at_utc = CASE
-                    {ackedCases}
-                    ELSE completed_at_utc
-                END,
+                completed_at_utc = v.acked,
                 completion_status = 'Delivered',
                 delivered_at_utc = NULL,
                 ack_deadline_utc = NULL
-            WHERE completion_status = 'AwaitingAck'
-              AND is_completed = 0
-              AND ({predicates})
-              AND (delivery_deadline_utc IS NULL OR delivery_deadline_utc > CASE
-                    {ackedCases}
-                    ELSE completed_at_utc
-                END);
+            FROM v
+            WHERE t.shard_region_name = v.region AND t.entity_id = v.entity
+              AND t.reminder_key = v.reminder AND t.due_time_utc = v.due
+              AND t.completion_status = 'AwaitingAck' AND t.is_completed = 0
+              AND (t.delivery_deadline_utc IS NULL OR t.delivery_deadline_utc > v.acked);
             """;
     }
 
