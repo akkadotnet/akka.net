@@ -156,5 +156,16 @@ namespace Akka.TestKit.Internal
             }
             return a < bValue ? a : bValue;
         }
+
+        /// <summary>
+        /// Rounds the wait up to whole milliseconds. <see cref="System.Threading.Tasks.Task.Delay(TimeSpan)"/> drops
+        /// the fraction, so it can complete before the wait is over.
+        /// </summary>
+        /// <param name="timeSpan">The time to wait.</param>
+        /// <returns>The timespan rounded up to whole milliseconds.</returns>
+        internal static TimeSpan RoundUpToMilliseconds(this TimeSpan timeSpan)
+        {
+            return TimeSpan.FromMilliseconds(Math.Ceiling(timeSpan.TotalMilliseconds));
+        }
     }
 }
