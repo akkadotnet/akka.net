@@ -447,6 +447,24 @@ internal sealed class SqlServerDialect
 
     internal static bool Matched(int affected, int expected) => affected == expected;
 
+    internal const int MaxKeyColumnLength = 255;
+
+    internal static void BindBatchKey(DbCommand command, int index, ReminderEntity entity, ReminderKey key)
+    {
+        var parameters = ((SqlCommand)command).Parameters;
+        Add(Occurrence.Region[index], entity.ShardRegionName);
+        Add(Occurrence.EntityId[index], entity.EntityId);
+        Add(Occurrence.Key[index], key.Name);
+
+        void Add(string name, string? value)
+        {
+            // Match the indexed columns so SQL Server can seek on the VALUES join.
+            // SqlClient truncates to Size. Keep oversized inputs intact for direct callers.
+            var size = value is { Length: > MaxKeyColumnLength } ? -1 : MaxKeyColumnLength;
+            parameters.Add(name, SqlDbType.NVarChar, size).Value = (object?)value ?? DBNull.Value;
+        }
+    }
+
     public void AddParameter(DbCommand command, string name, object value)
     {
         var sqlCommand = (SqlCommand)command;
