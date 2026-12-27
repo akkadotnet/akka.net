@@ -54,6 +54,41 @@ namespace Akka.TestKit.Tests.TestKitBaseTests
                 }, TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(300)))
                 .Should().ThrowAsync<EqualException>();
         }
+
+        [Fact]
+        public async Task AwaitAssertAsync_must_wait_between_attempts_until_the_timeout()
+        {
+            // Whether the last wait ends early depends on the timer resolution, so try different timeouts
+            for (var timeout = 40; timeout < 56; timeout++)
+            {
+                var attempts = 0;
+                await Awaiting(async () => await AwaitAssertAsync(() =>
+                    {
+                        attempts++;
+                        Assert.Equal("foo", "bar");
+                    }, TimeSpan.FromMilliseconds(timeout / 2.0), TimeSpan.FromMilliseconds(20)))
+                    .Should().ThrowAsync<EqualException>();
+                attempts.Should().BeLessOrEqualTo(10);
+            }
+        }
+
+        [Fact]
+        public async Task AwaitAssertAsync_with_async_delegate_must_wait_between_attempts_until_the_timeout()
+        {
+            // Whether the last wait ends early depends on the timer resolution, so try different timeouts
+            for (var timeout = 40; timeout < 56; timeout++)
+            {
+                var attempts = 0;
+                await Awaiting(async () => await AwaitAssertAsync(() =>
+                    {
+                        attempts++;
+                        Assert.Equal("foo", "bar");
+                        return Task.CompletedTask;
+                    }, TimeSpan.FromMilliseconds(timeout / 2.0), TimeSpan.FromMilliseconds(20)))
+                    .Should().ThrowAsync<EqualException>();
+                attempts.Should().BeLessOrEqualTo(10);
+            }
+        }
     }
 }
 
