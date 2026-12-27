@@ -488,25 +488,37 @@ namespace Akka.Cluster
         /// <summary>Request downing with a reason for local diagnostic readers.</summary>
         public void Down(Address address, string? reason) => Down(address, MembershipRequestSource.Api, reason);
 
-        internal void Down(Address address, MembershipRequestSource source, string? reason = null)
+        internal void Down(UniqueAddress node, MembershipRequestSource source) =>
+            Down(node.Address, source, incarnation: node);
+
+        internal void Down(Address address, MembershipRequestSource source, string? reason = null,
+            UniqueAddress? incarnation = null)
         {
             var target = FillLocal(address);
-            PublishRequest(target, MembershipOperation.Down, source, reason);
+            PublishRequest(target, MembershipOperation.Down, source, reason, incarnation);
             ClusterCore.Tell(new ClusterUserAction.Down(target));
         }
 
-        private void PublishRequest(Address target, MembershipOperation operation, MembershipRequestSource source, string? reason)
+        private static Member? FindMember(ImmutableSortedSet<Member> members, Address target, UniqueAddress? incarnation)
+        {
+            // The set is ordered by unique address. Never fall back to a replacement at the same address.
+            if (incarnation is not null)
+                return members.TryGetValue(Member.Removed(incarnation), out var match) ? match : null;
+
+            foreach (var candidate in members)
+            {
+                if (candidate.Address == target)
+                    return candidate;
+            }
+
+            return null;
+        }
+
+        private void PublishRequest(Address target, MembershipOperation operation, MembershipRequestSource source,
+            string? reason, UniqueAddress? incarnation = null)
         {
             var state = State;
-            Member? member = null;
-            foreach (var candidate in state.Members)
-            {
-                if (candidate.Address != target)
-                    continue;
-
-                member = candidate;
-                break;
-            }
+            var member = FindMember(state.Members, target, incarnation);
 
             System.EventStream.Publish(new MembershipChangeRequested(SelfUniqueAddress, target, member,
                 member == null ? null : !state.Unreachable.Contains(member), operation, source, reason));

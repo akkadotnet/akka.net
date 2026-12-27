@@ -140,8 +140,10 @@ namespace Akka.Cluster.Tests
             : base(output)
         { }
 
-        [Fact]
-        public async Task A_cluster_must_not_log_verbose_cluster_events_by_default()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task A_cluster_must_not_log_verbose_cluster_events_by_default(bool staleIncarnation)
         {
             _cluster.Settings.LogInfoVerbose.ShouldBeFalse();
 
@@ -168,7 +170,17 @@ namespace Akka.Cluster.Tests
                 .Info(contains: downLogMessage)
                 .ExpectAsync(0, async () =>
                 {
-                    _cluster.Down(_selfAddress);
+                    var events = CreateTestProbe();
+                    Sys.EventStream.Subscribe(events.Ref, typeof(MembershipChangeRequested));
+                    var self = _cluster.SelfUniqueAddress;
+                    var target = staleIncarnation ? new UniqueAddress(self.Address, self.Uid ^ 1) : self;
+                    _cluster.Down(target, MembershipRequestSource.SplitBrainResolver);
+                    var request = await events.ExpectMsgAsync<MembershipChangeRequested>(Timeout);
+                    Assert.Equal(MembershipRequestSource.SplitBrainResolver, request.Source);
+                    Assert.Equal(staleIncarnation ? null : self, request.Member?.UniqueAddress);
+                    Assert.Equal<MemberStatus?>(staleIncarnation ? null : MemberStatus.Up, request.Member?.Status);
+                    Assert.Equal<bool?>(staleIncarnation ? null : true, request.IsReachable);
+
                     // Wait for the cluster to shut down, confirming that
                     // MemberDowned events have been published and the
                     // EventBusListener has had a chance to log them.

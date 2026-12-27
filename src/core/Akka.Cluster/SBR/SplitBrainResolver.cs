@@ -63,7 +63,7 @@ namespace Akka.Cluster.SBR
         public override void Down(UniqueAddress node, IDecision decision)
         {
             Log.Info("SBR is downing [{0}]", node);
-            _cluster.Down(node.Address, MembershipRequestSource.SplitBrainResolver);
+            _cluster.Down(node, MembershipRequestSource.SplitBrainResolver);
         }
     }
 
