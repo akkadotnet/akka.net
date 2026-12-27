@@ -296,10 +296,12 @@ internal sealed class FailableReminderStorage : IConditionalReminderMutationStor
         return _inner.AcknowledgeReminderAsync(entity, key, dueTimeUtc, ackedAt, ct);
     }
 
+    public Func<IEnumerable<ReminderAcknowledgement>, CancellationToken, Task<IReadOnlyList<AckResult>>>? WriteAcks { get; init; }
+
     public Task<IReadOnlyList<AckResult>> AcknowledgeRemindersAsync(IEnumerable<ReminderAcknowledgement> acknowledgements, CancellationToken ct = default)
     {
         if (FailWrites)
             throw new TimeoutException("Simulated database write timeout");
-        return _inner.AcknowledgeRemindersAsync(acknowledgements, ct);
+        return WriteAcks?.Invoke(acknowledgements, ct) ?? _inner.AcknowledgeRemindersAsync(acknowledgements, ct);
     }
 }
