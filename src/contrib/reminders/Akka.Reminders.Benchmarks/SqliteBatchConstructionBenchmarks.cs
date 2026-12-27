@@ -28,7 +28,24 @@ public class SqliteBatchConstructionBenchmarks
         _system = ActorSystem.Create("sqlite-batch-benchmarks");
         _sqliteStorage = new SqliteReminderStorage(SqliteReminderStorageSettings.Create("Data Source=:memory:"), _system);
         _rows = AcknowledgementInputs.Create(Count);
-        AcknowledgementInputs.Check(OriginalSqliteSql(), SqliteSql(), OriginalSqliteBinding(), SqliteBinding(), Count);
+
+        // The CASE and VALUES queries differ. Execute both with their own bindings outside the timed loop.
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = _sqlite.GetCreateTableSql("scheduled_reminders");
+        command.ExecuteNonQuery();
+
+        command.CommandText = OriginalSqliteSql();
+        BindOriginal(command);
+        command.ExecuteNonQuery();
+        var originalCount = command.Parameters.Count;
+        command.Parameters.Clear();
+        command.CommandText = SqliteSql();
+        _sqliteStorage.BindAcknowledgementParameters(command, _rows, 0, Count);
+        command.ExecuteNonQuery();
+        if (originalCount != Count * 5 || command.Parameters.Count != originalCount)
+            throw new InvalidOperationException("Unexpected acknowledgement parameter count.");
     }
 
     [GlobalCleanup]
@@ -50,6 +67,12 @@ public class SqliteBatchConstructionBenchmarks
     public int OriginalSqliteBinding()
     {
         using var command = new SqliteCommand();
+        BindOriginal(command);
+        return command.Parameters.Count;
+    }
+
+    private void BindOriginal(SqliteCommand command)
+    {
         for (var i = 0; i < Count; i++)
         {
             var row = _rows[i];
@@ -59,7 +82,6 @@ public class SqliteBatchConstructionBenchmarks
             _sqlite.AddParameter(command, $"@due{i}", row.DueTimeUtc.UtcDateTime);
             _sqlite.AddParameter(command, $"@acked{i}", row.AckedAt.UtcDateTime);
         }
-        return command.Parameters.Count;
     }
 
     [Benchmark]
