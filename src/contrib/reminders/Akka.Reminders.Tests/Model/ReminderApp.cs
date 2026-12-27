@@ -121,7 +121,7 @@ public sealed class ReminderApp
         var late = _unanswered.Where(d => entity is null || d.Entity == entity).GroupBy(d => (d.Entity, d.Key, d.Due)).Select(g => g.Last()).ToList();
         _unanswered.RemoveAll(d => entity is null || d.Entity == entity);
         // In batches: a long-silent entity can owe thousands of acks, and each ask has a real-time limit.
-        foreach (var batch in late.Chunk(200))
+        foreach (var batch in Enumerable.Chunk(late, 200))
             await AckAllAsync(batch);
     });
 
@@ -362,7 +362,7 @@ public sealed class ReminderApp
     private async Task AckAllAsync(IReadOnlyList<Delivered> deliveries)
     {
         var size = Settings.AckGroup > 0 ? Settings.AckGroup : Math.Max(1, deliveries.Count);
-        foreach (var group in deliveries.Chunk(size))
+        foreach (var group in Enumerable.Chunk(deliveries, size))
             await AckGroupAsync(group);
     }
 

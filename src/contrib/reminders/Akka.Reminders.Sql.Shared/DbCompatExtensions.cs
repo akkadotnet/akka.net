@@ -9,7 +9,9 @@ using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Akka.Reminders.Sqlite;
+#nullable enable
+
+namespace Akka.Reminders.Sql.Shared;
 
 /// <summary>
 /// Shims for ADO.NET APIs that exist on modern .NET but not on netstandard2.0.

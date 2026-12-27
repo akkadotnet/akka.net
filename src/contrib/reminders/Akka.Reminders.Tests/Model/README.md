@@ -78,16 +78,16 @@ matching test-harness storage interface; do not overwrite a working checkout's r
 
 ```bash
 # local model tests (SQL providers run separately)
-dotnet test src/Akka.Reminders.Tests -c Release --filter "FullyQualifiedName~Akka.Reminders.Tests.Model&Category!=ModelSql"
+dotnet test src/contrib/reminders/Akka.Reminders.Tests -c Release --filter "FullyQualifiedName~Akka.Reminders.Tests.Model&Category!=ModelSql"
 
 # more lists per test
-CsCheck_Iter=5000 dotnet test src/Akka.Reminders.Tests -c Release --filter "FullyQualifiedName~ReminderFaultSpecs.InMemory"
+CsCheck_Iter=5000 dotnet test src/contrib/reminders/Akka.Reminders.Tests -c Release --filter "FullyQualifiedName~ReminderFaultSpecs.InMemory"
 
-# PostgreSQL and SQL Server too (needs Docker)
-REMINDERS_CSCHECK_SQL=1 dotnet test src/Akka.Reminders.Tests -c Release --filter "Category=ModelSql"
+# MySQL, PostgreSQL and SQL Server too (needs Docker)
+REMINDERS_CSCHECK_SQL=1 dotnet test src/contrib/reminders/Akka.Reminders.Tests -c Release --filter "Category=ModelSql"
 ```
 
-Defaults: 100 lists for manual acknowledgements (CsCheck's own default), 120 in-memory with faults, 60 in-memory with healthy storage, 30 SQLite. A list has up to 127 operations.
+Defaults: 100 lists for manual acknowledgements (CsCheck's own default), 120 in-memory with faults, 60 in-memory with healthy storage, 30 SQLite and 10 per Docker provider. The SQL tests first replay a lost commit response followed by a scheduler restart. A list has up to 127 operations.
 
 When the fault layer fails, it prints settings and commands. To keep the case across generator changes, add the concrete inputs to `ModelRegressionSpecs.cs`. To shrink further on the same generator, run again with the printed seed and a larger `CsCheck_Iter` or `CsCheck_Time` budget.
 
