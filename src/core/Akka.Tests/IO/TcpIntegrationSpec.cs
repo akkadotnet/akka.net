@@ -606,6 +606,54 @@ namespace Akka.Tests.IO
             });
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task Should_finish_ConfirmedClose_when_the_peer_closes_while_a_write_is_pending(bool keepOpenOnPeerClosed)
+        {
+            // Larger than both socket buffers, so the write stays pending until the peer reads
+            const int totalBytes = 4 * 1024 * 1024;
+
+            using var listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            listener.ReceiveBufferSize = 4096;
+            listener.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            listener.Listen(1);
+
+            var handler = CreateTestProbe();
+            handler.Send(Sys.Tcp(), new Tcp.Connect(listener.LocalEndPoint, options: [new Inet.SO.SendBufferSize(4096)])
+            {
+                TcpSettings = TcpSettings.Create(Sys) with { WriteCommandsQueueMaxSize = -1 }
+            });
+            await handler.ExpectMsgAsync<Tcp.Connected>();
+            var connection = handler.LastSender;
+            using var peer = listener.Accept();
+            peer.ReceiveTimeout = 10_000;
+
+            handler.Send(connection, new Tcp.Register(handler.Ref, keepOpenOnPeerClosed));
+            handler.Send(connection, Tcp.Write.Create(ByteString.FromBytes(new byte[totalBytes])));
+            await EventFilter.Debug(contains: "write is still pending").ExpectOneAsync(() =>
+            {
+                handler.Send(connection, Tcp.ConfirmedClose.Instance);
+                return Task.CompletedTask;
+            });
+            await EventFilter.Debug(contains: "EOF received").ExpectOneAsync(() =>
+            {
+                peer.Shutdown(SocketShutdown.Send);
+                return Task.CompletedTask;
+            });
+
+            var buffer = new byte[64 * 1024];
+            for (var received = 0; received < totalBytes;)
+            {
+                var read = peer.Receive(buffer);
+                read.Should().BeGreaterThan(0);
+                received += read;
+            }
+
+            await handler.ExpectMsgAsync<Tcp.ConfirmedClosed>();
+            await VerifyActorTermination(connection);
+        }
+
         private async Task ChitChat(TestSetup.ConnectionDetail actors, int rounds = 100)
         {
             var testData = ByteString.FromBytes([0]);

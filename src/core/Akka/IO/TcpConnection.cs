@@ -461,7 +461,10 @@ namespace Akka.IO
                     if (_traceLogging)
                         Log.Debug("[TcpConnection] EOF received");
                     _state = _state with { PeerClosed = true };
-                    HandleClose(closeCommander ?? _handler!, PeerClosed.Instance);
+
+                    // If a close is already waiting for pending writes, let it finish once they are sent
+                    if (closeCommander is null)
+                        HandleClose(_handler!, PeerClosed.Instance);
                 }
             }
         }
