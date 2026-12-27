@@ -810,6 +810,10 @@ namespace Akka.Streams.Implementation
                 var log = Log; // not safe to get from the callback below, which does not run inside the stage
                 _stage._create().OnComplete(resource =>
                 {
+                    // a Try holding null is neither a success nor a failure
+                    if (!resource.IsSuccess && !resource.Failure.HasValue)
+                        resource = new Try<TSource>(new InvalidOperationException("The create function of UnfoldResourceAsync returned null instead of a resource"));
+
                     async Task InvokeCallback()
                     {
                         try

@@ -778,6 +778,32 @@ namespace Akka.Streams.Tests.Dsl
         }
 
         [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task A_UnfoldResourceAsyncSource_must_fail_when_create_returns_null(bool alreadyCompleted)
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                async Task<string> CreateNull()
+                {
+                    if (!alreadyCompleted)
+                        await Task.Delay(20);
+
+                    return null;
+                }
+
+                var result = Source.UnfoldResourceAsync(
+                        CreateNull,
+                        _ => Task.FromResult(Option<int>.None),
+                        _ => Task.FromResult(Done.Instance))
+                    .RunWith(Sink.Seq<int>(), Materializer);
+
+                (await FluentActions.Awaiting(() => result.WaitAsync(3.Seconds())).Should().ThrowAsync<InvalidOperationException>())
+                    .WithMessage("*returned null*");
+            }, Materializer);
+        }
+
+        [Theory]
         [InlineData(false, false)]
         [InlineData(false, true)]
         [InlineData(true, false)]
