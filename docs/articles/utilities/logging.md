@@ -32,6 +32,8 @@ _log.Trace("Received message {MessageId}", message.Id);
 
 Use `_log.IsTraceEnabled()` before computing expensive arguments. Existing `DEBUG` configurations exclude trace events. Custom adapters must implement `ITraceLoggingAdapter` to opt in. Otherwise, `Trace()` returns without calling the adapter. Custom logger actors can handle `TraceLogEvent`.
 
+TCP, UDP and connected UDP use the same `TRACE` threshold for socket diagnostics. In 1.6, remove the old `trace-logging` setting from `akka.io.tcp`, `akka.io.udp` and `akka.io.udp-connected`. These settings no longer control logging. Enabling `TRACE` also includes routine protocol messages from other components, so check log volume before leaving it enabled.
+
 ## Semantic Logging
 
 Semantic logging, also known as structured logging, treats each log statement as a message template plus a set of named property values rather than a pre-formatted string. Instead of writing:

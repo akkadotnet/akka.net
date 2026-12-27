@@ -1976,7 +1976,7 @@ namespace Akka.Cluster
 
             }
 
-            _log.Debug("Cluster Node [{0}] - Receiving gossip from [{1}]", _cluster.SelfAddress, from);
+            _log.Trace("Cluster Node [{0}] - Receiving gossip from [{1}]", _cluster.SelfAddress, from);
 
             if (comparison == VectorClock.Ordering.Concurrent)
             {

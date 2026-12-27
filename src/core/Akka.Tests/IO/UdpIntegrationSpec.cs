@@ -29,7 +29,8 @@ namespace Akka.Tests.IO
                     akka.actor.serialize-messages = on
                     akka.io.udp.max-channels = unlimited
                     akka.io.udp.nr-of-selectors = 1
-                    # akka.io.udp.trace-logging = true
+                    # Legacy opt-in must no longer emit per-write diagnostics at DEBUG.
+                    akka.io.udp.trace-logging = on
                     akka.loglevel = DEBUG", output)
         {
         }
@@ -56,9 +57,13 @@ namespace Akka.Tests.IO
         {
             var (_, localEndpoint) = await BindUdpAsync(TestActor);
             var data = Encoding.ASCII.GetBytes("To infinity and beyond!").AsMemory();
-            (await SimpleSender()).Tell(Udp.Send.Create(data, localEndpoint));
-
-            await ExpectMsgAsync<Udp.Received>(x => x.Data.Span.SequenceEqual(data.Span).Should().BeTrue());
+            var sender = await SimpleSender();
+            await EventFilter.Debug(start: "Wrote [").ExpectAsync(0, TimeSpan.FromMilliseconds(100), async () =>
+            {
+                sender.Tell(Udp.Send.Create(data, localEndpoint));
+                await ExpectMsgAsync<Udp.Received>(x => x.Data.Span.SequenceEqual(data.Span).Should().BeTrue(),
+                    TimeSpan.FromSeconds(3));
+            });
         }
 
         [Fact]

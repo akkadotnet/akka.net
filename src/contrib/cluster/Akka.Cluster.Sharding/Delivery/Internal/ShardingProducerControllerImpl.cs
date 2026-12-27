@@ -420,10 +420,8 @@ internal sealed class ShardingProducerController<T> : ReceiveActor, IWithStash, 
     {
         if (CurrentState.OutStates.TryGetValue(ack.OutKey, out var outState))
         {
-            // TODO: support tracing loglevel
-            if (_log.IsDebugEnabled)
-                _log.Debug("Received Ack, confirmed [{0}], current [{1}]", ack.ConfirmedSeqNr,
-                    CurrentState.CurrentSeqNr);
+            _log.Trace("Received Ack, confirmed [{0}], current [{1}]", ack.ConfirmedSeqNr,
+                CurrentState.CurrentSeqNr);
             var newUnconfirmed = OnAck(outState, ack.ConfirmedSeqNr);
             var newUsedTime = newUnconfirmed.Count != outState.Unconfirmed.Count
                 ? _timeProvider.Now.Ticks
@@ -457,9 +455,7 @@ internal sealed class ShardingProducerController<T> : ReceiveActor, IWithStash, 
                 throw new IllegalStateException($"Received RequestNext but already has demand for [{outKey}]");
 
             var confirmedSeqNr = w.RequestNext.ConfirmedSeqNr;
-            // TODO: support tracing loglevel
-            if (_log.IsDebugEnabled)
-                _log.Debug("Received RequestNext from [{0}], confirmed seqNr [{1}]", outState.EntityId, confirmedSeqNr);
+            _log.Trace("Received RequestNext from [{0}], confirmed seqNr [{1}]", outState.EntityId, confirmedSeqNr);
 
             var newUnconfirmed = OnAck(outState, confirmedSeqNr);
             if (outState.Buffered.Any())
@@ -627,8 +623,8 @@ internal sealed class ShardingProducerController<T> : ReceiveActor, IWithStash, 
 
     private void Send(T msg, OutKey outKey, OutSeqNr outSeqNr, IActorRef nextTo)
     {
-        if (_log.IsDebugEnabled) // TODO: add trace support
-            _log.Debug("Sending [{0}] to [{1}] with outSeqNr [{2}]", msg?.GetType().Name, nextTo, outSeqNr);
+        if (_log.IsTraceEnabled())
+            _log.Trace("Sending [{0}] to [{1}] with outSeqNr [{2}]", msg?.GetType().Name, nextTo, outSeqNr);
 
         var self = Self;
         nextTo.Ask<long>(Transform, Settings.InternalAskTimeout, CancellationToken.None)
