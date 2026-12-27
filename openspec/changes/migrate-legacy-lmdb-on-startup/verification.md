@@ -9,11 +9,13 @@ dotnet test src/contrib/cluster/Akka.DistributedData.Tests -c Release \
   --filter 'FullyQualifiedName~LightningDb'
 ```
 
-The upgrade test failed on the original store. Both cases now start from a copy of
-`crdts.mdb`, verify recovered state, write a framed record, shut the actor system down,
-check the backup and native cursor, and start another system with the other serializer
-setting. The original TSV still matches the released writer. Sharding starts from
-`shards.mdb` and recovers remembered entities without incoming entity messages.
+The upgrade test failed on the original store. It now migrates copies of
+`crdts.mdb` and `shards.mdb`, verifies recovered state, and writes a framed record
+using the legacy, v2, or custom envelope serializer. After shutdown it checks
+the backup, compares all 18 legacy values across the two fixtures against
+`records.tsv` through a native cursor, and verifies the new frame. A second actor
+system reopens each store with the opposite serialization-v2 setting. A separate
+sharding test recovers remembered entities without incoming entity messages.
 The large actor test checks all 1,500 Unicode keys and application values.
 
 ### Additional Linux checks
@@ -112,7 +114,8 @@ variables at a live database. Record the filesystem, OS and architecture with
 the test output, including any failures during lock, backup, sync or replacement.
 
 The Windows x64 and macOS runners tested the merged store at `12e2668a8` with
-the new crash test. Each passed all 38 LightningDB tests. Both Mac runners
+the new crash test. Each passed all 38 LightningDB tests before the six upgrade
+and serializer cases were consolidated into four. Both Mac runners
 also repeated the crash test on a separately mounted 256 MiB APFS image.
 The Linux runs used the same test against ext4 and tmpfs.
 
