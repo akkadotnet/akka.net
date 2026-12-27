@@ -37,6 +37,8 @@ public sealed class RebalanceWorkerSpec : AkkaSpec
     public async Task Should_CompleteHandoff_When_OwnerTerminatesBeforeAcknowledgementsFinish(
         bool ownerAcknowledged, bool ownerTerminatesLast, bool isRebalance)
     {
+        var events = CreateTestProbe();
+        Sys.EventStream.Subscribe(events.Ref, typeof(ShardHandOff));
         var owner = CreateTestProbe();
         var survivor = CreateTestProbe();
         var worker = await ChildActorOfAsync(RebalanceWorker.Props("Entity", "1", owner.Ref,
@@ -60,6 +62,12 @@ public sealed class RebalanceWorkerSpec : AkkaSpec
         var completed = await ExpectMsgAsync<RebalanceDone>(ExpectationTimeout);
         completed.Shard.Should().Be("1");
         completed.Ok.Should().BeTrue();
+        var started = await events.ExpectMsgAsync<ShardHandOff>(ExpectationTimeout);
+        started.Phase.Should().Be(ShardHandOffPhase.Started);
+        started.FromRegion.Should().Be(owner.Ref);
+        started.IsRebalance.Should().Be(isRebalance);
+        (await events.ExpectMsgAsync<ShardHandOff>(ExpectationTimeout))
+            .Should().Be(started with { Phase = ShardHandOffPhase.Completed });
         await owner.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(100));
         await WatchAsync(worker);
         await ExpectTerminatedAsync(worker, ExpectationTimeout);

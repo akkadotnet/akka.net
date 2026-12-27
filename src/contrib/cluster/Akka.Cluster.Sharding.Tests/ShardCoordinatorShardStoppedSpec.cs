@@ -73,10 +73,11 @@ public sealed class ShardCoordinatorShardStoppedSpec : AkkaSpec
     private sealed class AllocateToTarget : IShardAllocationStrategy
     {
         public volatile IActorRef Target = ActorRefs.Nobody;
+        public volatile Func<Task<IActorRef>>? Allocation;
 
         public Task<IActorRef> AllocateShard(IActorRef requester, string shardId,
             IImmutableDictionary<IActorRef, IImmutableList<string>> currentShardAllocations)
-            => Task.FromResult(Target);
+            => Allocation?.Invoke() ?? Task.FromResult(Target);
 
         public Task<IImmutableSet<string>> Rebalance(
             IImmutableDictionary<IActorRef, IImmutableList<string>> currentShardAllocations,
@@ -130,11 +131,42 @@ public sealed class ShardCoordinatorShardStoppedSpec : AkkaSpec
         return coordinator;
     }
 
+    [Fact(DisplayName = "Should report region removal and each failure to reallocate its shard")]
+    public async Task Should_ReportRemovalAndFailure_When_ReallocationFails()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var coordinator = await StartDDataCoordinatorAsync(cancellationToken);
+        var events = CreateTestProbe();
+        Sys.EventStream.Subscribe(events.Ref, typeof(IClusterDiagnosticEvent));
+        coordinator.Tell(new RegionStopped(_oldHome.Ref), _oldHome.Ref);
+        await AcknowledgeUpdateAsync<ShardRegionTerminated>(cancellationToken);
+        var removed = await events.ExpectMsgAsync<ShardRegionRemoved>(Timeout, cancellationToken: cancellationToken);
+        removed.Region.Should().Be(_oldHome.Ref);
+        removed.ShardIds.Should().ContainSingle().Which.Should().Be(ShardId);
+
+        _strategy.Allocation = () => Task.FromCanceled<IActorRef>(new CancellationToken(true));
+        coordinator.Tell(new GetShardHome(ShardId), _newHome.Ref);
+        (await events.ExpectMsgAsync<ShardAllocationFailed>(Timeout, cancellationToken: cancellationToken))
+            .Should().Be(new ShardAllocationFailed("Entity", ShardId));
+
+        _strategy.Allocation = () => throw new InvalidOperationException("Allocation rejected");
+        await EventFilter.Exception<InvalidOperationException>(message: "Allocation rejected").ExpectOneAsync(async () =>
+        {
+            coordinator.Tell(new GetShardHome(ShardId), _newHome.Ref);
+            (await events.ExpectMsgAsync<ShardAllocationFailed>(Timeout, cancellationToken: cancellationToken))
+                .Should().Be(new ShardAllocationFailed("Entity", ShardId));
+        }, cancellationToken);
+    }
+
     [Fact(DisplayName = "Should_NotNameTheOldHome_When_TheShardStoppedDuringAnotherStateUpdate")]
     public async Task Should_NotNameTheOldHome_When_TheShardStoppedDuringAnotherStateUpdate()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
+        var events = CreateTestProbe();
+        Sys.EventStream.Subscribe(events.Ref, typeof(ShardAllocated));
         var coordinator = await StartDDataCoordinatorAsync(cancellationToken);
+        (await events.ExpectMsgAsync<ShardAllocated>(Timeout, cancellationToken: cancellationToken))
+            .Should().Be(new ShardAllocated("Entity", ShardId, _oldHome.Ref));
         coordinator.Tell(new ShardStarted(ShardId), _oldHome.Ref);
 
         // the coordinator writes the home of another shard, and can't handle ShardStopped before that is done

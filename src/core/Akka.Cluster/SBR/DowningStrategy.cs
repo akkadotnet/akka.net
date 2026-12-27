@@ -16,6 +16,9 @@ namespace Akka.Cluster.SBR
 {
     internal interface IDecision
     {
+        /// <summary>The public value reported by <see cref="SplitBrainDecision"/>.</summary>
+        SplitBrainDecisionType Type { get; }
+
         bool IsIndirectlyConnected { get; }
     }
 
@@ -26,6 +29,8 @@ namespace Akka.Cluster.SBR
         private DownReachable()
         {
         }
+
+        public SplitBrainDecisionType Type => SplitBrainDecisionType.DownReachable;
 
         public bool IsIndirectlyConnected => false;
     }
@@ -38,6 +43,8 @@ namespace Akka.Cluster.SBR
         {
         }
 
+        public SplitBrainDecisionType Type => SplitBrainDecisionType.DownUnreachable;
+
         public bool IsIndirectlyConnected => false;
     }
 
@@ -49,6 +56,8 @@ namespace Akka.Cluster.SBR
         {
         }
 
+        public SplitBrainDecisionType Type => SplitBrainDecisionType.DownAll;
+
         public bool IsIndirectlyConnected => false;
     }
 
@@ -59,6 +68,8 @@ namespace Akka.Cluster.SBR
         private DownIndirectlyConnected()
         {
         }
+
+        public SplitBrainDecisionType Type => SplitBrainDecisionType.DownIndirectlyConnected;
 
         public bool IsIndirectlyConnected => true;
     }
@@ -74,6 +85,8 @@ namespace Akka.Cluster.SBR
         {
             AcquireDelay = acquireDelay;
         }
+
+        public SplitBrainDecisionType Type => SplitBrainDecisionType.DownUnreachable;
 
         public bool IsIndirectlyConnected => false;
 
@@ -105,6 +118,8 @@ namespace Akka.Cluster.SBR
             AcquireDelay = acquireDelay;
         }
 
+        public SplitBrainDecisionType Type => SplitBrainDecisionType.DownIndirectlyConnected;
+
         public bool IsIndirectlyConnected => true;
 
         public TimeSpan AcquireDelay { get; }
@@ -131,6 +146,8 @@ namespace Akka.Cluster.SBR
     {
         public static readonly ReverseDownIndirectlyConnected Instance = new();
 
+        public SplitBrainDecisionType Type => SplitBrainDecisionType.DownReachableAndIndirectlyConnected;
+
         public bool IsIndirectlyConnected => true;
 
         private ReverseDownIndirectlyConnected()
@@ -150,6 +167,8 @@ namespace Akka.Cluster.SBR
         }
 
         public UniqueAddress Self { get; }
+
+        public SplitBrainDecisionType Type => SplitBrainDecisionType.DownSelf;
 
         public bool IsIndirectlyConnected => false;
 
@@ -182,6 +201,9 @@ namespace Akka.Cluster.SBR
         {
             AllMembers = ImmutableSortedSet<Member>.Empty.WithComparer(Ordering);
         }
+
+        /// <summary>The strategy's name in <c>akka.cluster.split-brain-resolver.active-strategy</c>.</summary>
+        public abstract string Name { get; }
 
         protected IComparer<Member> Ordering { get; set; } = Member.Ordering;
 
@@ -540,6 +562,8 @@ namespace Akka.Cluster.SBR
     /// </summary>
     internal class StaticQuorum : DowningStrategy
     {
+        public override string Name => SplitBrainResolverSettings.StaticQuorumName;
+
         public StaticQuorum(int quorumSize, string role)
         {
             QuorumSize = quorumSize;
@@ -574,6 +598,8 @@ namespace Akka.Cluster.SBR
     /// </summary>
     internal class KeepMajority : DowningStrategy
     {
+        public override string Name => SplitBrainResolverSettings.KeepMajorityName;
+
         public KeepMajority(string role)
         {
             Role = role;
@@ -661,6 +687,8 @@ namespace Akka.Cluster.SBR
     /// </summary>
     internal class KeepOldest : DowningStrategy
     {
+        public override string Name => SplitBrainResolverSettings.KeepOldestName;
+
         public KeepOldest(bool downIfAlone, string role)
         {
             DownIfAlone = downIfAlone;
@@ -748,6 +776,8 @@ namespace Akka.Cluster.SBR
     /// </summary>
     internal class DownAllNodes : DowningStrategy
     {
+        public override string Name => SplitBrainResolverSettings.DownAllName;
+
         public override IDecision Decide()
         {
             return DownAll.Instance;
@@ -764,6 +794,8 @@ namespace Akka.Cluster.SBR
     /// </summary>
     internal class LeaseMajority : DowningStrategy
     {
+        public override string Name => SplitBrainResolverSettings.LeaseMajorityName;
+
         public LeaseMajority(string role, Lease lease, TimeSpan acquireLeaseDelayForMinority, TimeSpan releaseAfter)
         {
             Role = role;
