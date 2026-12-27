@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>$(NetStandardLibVersion);net10.0</TargetFrameworks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Description>Shared SQL storage infrastructure for Akka.Reminders providers.</Description>
+    <PackageTags>$(AkkaPackageTags);reminders;sql</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Akka.Reminders\Akka.Reminders.csproj" />
+    <PackageReference Include="Microsoft.Extensions.ObjectPool" Version="$(MsExtVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Akka.Reminders.MySql" />
+    <InternalsVisibleTo Include="Akka.Reminders.PostgreSql" />
+    <InternalsVisibleTo Include="Akka.Reminders.Sqlite" />
+    <InternalsVisibleTo Include="Akka.Reminders.SqlServer" />
+    <InternalsVisibleTo Include="Akka.Reminders.Tests" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == '$(NetStandardLibVersion)'">
+    <PackageReference Include="Polyfill" Version="1.28.0" PrivateAssets="all" ExcludeAssets="contentFiles" />
+    <Compile Include="$(NuGetPackageRoot)polyfill/1.28.0/contentFiles/cs/netstandard2.0/Polyfill/IsExternalInit.cs" Link="IsExternalInit.cs" />
+  </ItemGroup>
+
+</Project>

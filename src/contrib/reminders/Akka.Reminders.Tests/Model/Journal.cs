@@ -181,7 +181,7 @@ public sealed class History(List<Event> all)
         string.Join("\n", all.Where(e => e is not (Done or Trouble)).TakeLast(last).Select(e => $"  {Journal.T(e.At),7}  {e}"));
 
     /// <summary>The schedule call whose payload a delivery carries, or null.</summary>
-    public Scheduled? Call(int id) => _calls.GetValueOrDefault(id);
+    public Scheduled? Call(int id) => _calls.TryGetValue(id, out var call) ? call : null;
 
     /// <summary>The answered cancel or the successful re-schedule that ended this call's reminder, or null.</summary>
     public Event? EndOf(Scheduled c) => all.FirstOrDefault(e => e.Seq > c.Seq && e switch

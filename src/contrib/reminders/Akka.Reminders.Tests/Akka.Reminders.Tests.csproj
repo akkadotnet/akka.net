@@ -20,6 +20,7 @@
     <PackageReference Include="CsCheck" Version="4.9.1" />
     <PackageReference Include="coverlet.collector" Version="10.1.0" />
     <PackageReference Include="Testcontainers.MsSql" Version="4.15.0" />
+    <PackageReference Include="Testcontainers.MySql" Version="4.15.0" />
     <PackageReference Include="Testcontainers.PostgreSql" Version="4.15.0" />
   </ItemGroup>
 
@@ -27,6 +28,8 @@
     <ProjectReference Include="..\..\hosting\Akka.Cluster.Hosting\Akka.Cluster.Hosting.csproj" />
     <ProjectReference Include="..\..\hosting\Akka.Hosting.TestKit\Akka.Hosting.TestKit.csproj" />
     <ProjectReference Include="..\Akka.Reminders\Akka.Reminders.csproj" />
+    <ProjectReference Include="..\Akka.Reminders.Sql.Shared\Akka.Reminders.Sql.Shared.csproj" />
+    <ProjectReference Include="..\Akka.Reminders.MySql\Akka.Reminders.MySql.csproj" />
     <ProjectReference Include="..\Akka.Reminders.PostgreSql\Akka.Reminders.PostgreSql.csproj" />
     <ProjectReference Include="..\Akka.Reminders.Sql\Akka.Reminders.Sql.csproj" />
     <ProjectReference Include="..\Akka.Reminders.SqlServer\Akka.Reminders.SqlServer.csproj" />
@@ -50,6 +53,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="..\Akka.Reminders.MySql\Scripts\MySql-Create.sql"
+          Link="MySql-Create.sql"
+          CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\docs\migrations\retry-policy\*.sql"
           Link="RetryPolicyMigrations\%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" />

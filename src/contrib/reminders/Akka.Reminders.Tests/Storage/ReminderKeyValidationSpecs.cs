@@ -1,4 +1,8 @@
+#nullable enable
+
 using Akka.Hosting;
+using Akka.Reminders.MySql;
+using Akka.Reminders.MySql.Configuration;
 using Akka.Reminders.PostgreSql;
 using Akka.Reminders.PostgreSql.Configuration;
 using Akka.Reminders.Sql;
@@ -26,7 +30,7 @@ public sealed class ReminderKeyValidationSpecs(ITestOutputHelper output) : Akka.
     {
         var entity = new ReminderEntity(new string('r', regionLength), new string('e', entityLength));
         var key = new ReminderKey(new string('k', keyLength));
-        foreach (var (provider, unit) in new[] { ("SqlServer", "UTF-16 code units"), ("PostgreSql", "characters") })
+        foreach (var (provider, unit) in new[] { ("SqlServer", "UTF-16 code units"), ("PostgreSql", "characters"), ("MySql", "characters") })
         {
             var error = CreateStorage(provider).ValidateKey(entity, key);
             if (oversized)
@@ -72,6 +76,19 @@ public sealed class ReminderKeyValidationSpecs(ITestOutputHelper output) : Akka.
         Assert.Contains("reminder key (256, over the limit)", postgres.ValidateKey(entity, new ReminderKey(atPostgreSqlLimit.Name + "k")));
     }
 
+    [Fact(DisplayName = "Should_ReportExactCodePointCounts_When_OneMySqlKeyFieldExceedsTheLimit")]
+    public void Should_ReportExactCodePointCounts_When_OneMySqlKeyFieldExceedsTheLimit()
+    {
+        var storage = CreateStorage("MySql");
+        var entity = new ReminderEntity("r🙂", "🙂");
+        var limit = string.Concat(Enumerable.Repeat("🙂", 255));
+
+        Assert.Null(storage.ValidateKey(entity, new ReminderKey("short🙂")));
+        Assert.Null(storage.ValidateKey(entity, new ReminderKey(limit)));
+        var error = storage.ValidateKey(entity, new ReminderKey(limit + "x"));
+        Assert.Contains("shard region name (2), entity ID (1), and reminder key (256, over the limit)", error);
+    }
+
     [Fact(DisplayName = "Should_EnforceCombinedKeyByteLimit_When_ValidatingPostgreSqlKeys")]
     public void Should_EnforceCombinedKeyByteLimit_When_ValidatingPostgreSqlKeys()
     {
@@ -99,6 +116,7 @@ public sealed class ReminderKeyValidationSpecs(ITestOutputHelper output) : Akka.
     [Theory(DisplayName = "Should_RejectOversizedKeysBeforeConnecting_When_SchedulingDirectlyToSqlStorage")]
     [InlineData("SqlServer")]
     [InlineData("PostgreSql")]
+    [InlineData("MySql")]
     public async Task Should_RejectOversizedKeysBeforeConnecting_When_SchedulingDirectlyToSqlStorage(string provider)
     {
         var storage = CreateStorage(provider);
@@ -125,6 +143,7 @@ public sealed class ReminderKeyValidationSpecs(ITestOutputHelper output) : Akka.
     {
         // A malformed connection string makes accidental connection creation fail immediately.
         "SqlServer" => new SqlServerReminderStorage(SqlServerReminderStorageSettings.Create("invalid connection string"), Sys),
+        "MySql" => new MySqlReminderStorage(MySqlReminderStorageSettings.Create("invalid connection string"), Sys),
         "PostgreSql" => new PostgreSqlReminderStorage(PostgreSqlReminderStorageSettings.Create("invalid connection string"), Sys),
         _ => throw new ArgumentOutOfRangeException(nameof(provider), provider, null)
     };

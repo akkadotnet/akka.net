@@ -1,12 +1,14 @@
+#nullable enable
+
 using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.Pattern;
+using Akka.Reminders.MySql;
 using Akka.Reminders.Sharding;
 using Akka.Reminders.Storage;
-using Npgsql;
 
 namespace Akka.Reminders.Benchmarks;
 
@@ -25,6 +27,7 @@ public sealed class SchedulerThroughput : SqlReminderBenchmarkBase
             throw new ArgumentOutOfRangeException(nameof(args), "Count and repeats must be positive, and latency nonnegative.");
         var bench = new SchedulerThroughput();
         await bench.GlobalSetup();
+        var provider = bench.Storage is MySqlReminderStorage ? "mysql" : "postgresql";
         using var system = ActorSystem.Create("scheduler-throughput", ConfigurationFactory.ParseString("akka.loglevel = OFF\nakka.stdout-loglevel = OFF"));
         try
         {
@@ -55,17 +58,18 @@ public sealed class SchedulerThroughput : SqlReminderBenchmarkBase
                 await actor.Ask<ReminderProtocol.RemindersForEntity>(query, TimeSpan.FromSeconds(30));
                 var due = scenario == "early-recurring" ? clock.Now.AddSeconds(2) : clock.Now;
                 if (scenario == "recurring-retry") due = clock.Now.AddMinutes(-1);
-                await bench.PopulateReminders(count, due);
-                if (scenario != "one-off")
+                if (scenario == "one-off")
                 {
-                    await using var conn = new NpgsqlConnection(ConnectionString);
-                    await conn.OpenAsync();
-                    await using var command = conn.CreateCommand();
-                    command.CommandText = "UPDATE reminders.scheduled_reminders SET repeat_interval_ticks = @interval, delivery_deadline_utc = due_time_utc + interval '1 hour', when_utc = @when, attempt_count = @attempt";
-                    command.Parameters.AddWithValue("interval", TimeSpan.FromHours(1).Ticks);
-                    command.Parameters.AddWithValue("when", scenario == "recurring-retry" ? clock.Now : due);
-                    command.Parameters.AddWithValue("attempt", scenario == "recurring-retry" ? 1 : 0);
-                    await command.ExecuteNonQueryAsync();
+                    await bench.PopulateReminders(count, due);
+                }
+                else
+                {
+                    var retry = scenario == "recurring-retry";
+                    var rows = Enumerable.Range(0, count).Select(i => CreateReminder(i, retry ? clock.Now : due,
+                        dueTimeUtc: due, repeatInterval: TimeSpan.FromHours(1), attemptCount: retry ? 1 : 0,
+                        deliveryDeadlineUtc: due.AddHours(1)));
+                    if (!await bench.Storage.UpsertReminderOccurrencesAsync(rows))
+                        throw new InvalidOperationException("Recurring setup failed.");
                     if (scenario == "recurring-retry")
                     {
                         var next = Enumerable.Range(0, count).Select(i => CreateReminder(i, due.AddHours(1), repeatInterval: TimeSpan.FromHours(1), deliveryDeadlineUtc: due.AddHours(2))).ToList();
@@ -78,6 +82,22 @@ public sealed class SchedulerThroughput : SqlReminderBenchmarkBase
                 proxy.Overviews = 0;
                 var fetchType = type.GetNestedType("FetchReminders", BindingFlags.NonPublic)!;
                 var fetch = fetchType.GetField("Instance", BindingFlags.Public | BindingFlags.Static)!.GetValue(null)!;
+                var commands = 0;
+                long commandTicks = 0;
+                using var listener = new ActivityListener
+                {
+                    ShouldListenTo = source => source.Name is "Npgsql" or "MySqlConnector",
+                    Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+                    ActivityStopped = activity =>
+                    {
+                        if (activity.GetTagItem("db.statement") is not null || activity.GetTagItem("db.query.text") is not null)
+                        {
+                            Interlocked.Increment(ref commands);
+                            Interlocked.Add(ref commandTicks, activity.Duration.Ticks);
+                        }
+                    }
+                };
+                ActivitySource.AddActivityListener(listener);
                 var watch = Stopwatch.StartNew();
                 actor.Tell(fetch);
                 // Same sender queues this behind Fetch; RunTask suspends the mailbox until the pass ends.
@@ -88,8 +108,9 @@ public sealed class SchedulerThroughput : SqlReminderBenchmarkBase
                 await actor.GracefulStop(TimeSpan.FromSeconds(30));
                 Console.WriteLine(JsonSerializer.Serialize(new
                 {
-                    scenario, count, run, warmup = run == 0, extraLatencyMs,
+                    scenario, provider, count, run, commands, warmup = run == 0, extraLatencyMs,
                     elapsedMs = watch.Elapsed.TotalMilliseconds,
+                    commandMs = TimeSpan.FromTicks(commandTicks).TotalMilliseconds,
                     statusReads = proxy.StatusReads, fetches = proxy.Fetches,
                     commits = proxy.Commits, overviews = proxy.Overviews,
                     deliveries = resolver.Deliveries
