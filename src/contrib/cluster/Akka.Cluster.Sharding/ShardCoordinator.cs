@@ -1685,9 +1685,8 @@ namespace Akka.Cluster.Sharding
 
             private void PublishHandOff(ShardHandOffPhase phase)
             {
-                if (Context.System.EventStream.HasSubscribers(typeof(ShardHandOff)))
-                    Context.System.EventStream.Publish(new ShardHandOff(_typeName, _shard, _shardRegionFrom,
-                        _isRebalance, Self.Path.ToSerializationFormat(), phase));
+                Context.System.EventStream.Publish(new ShardHandOff(_typeName, _shard, _shardRegionFrom,
+                    _isRebalance, Self.Path.ToSerializationFormat(), phase));
             }
 
             private void Done(bool ok)
@@ -2356,8 +2355,7 @@ namespace Akka.Cluster.Sharding
                 Update(new ShardRegionTerminated(@ref), evt =>
                 {
                     State = State.Updated(evt);
-                    if (_context.System.EventStream.HasSubscribers(typeof(ShardRegionRemoved)))
-                        _context.System.EventStream.Publish(new ShardRegionRemoved(TypeName, @ref, shards));
+                    _context.System.EventStream.Publish(new ShardRegionRemoved(TypeName, @ref, shards));
                     _gracefulShutdownInProgress = _gracefulShutdownInProgress.Remove(@ref);
                     _regionTerminationInProgress = _regionTerminationInProgress.Remove(@ref);
                     _aliveRegions = _aliveRegions.Remove(@ref);
@@ -2414,8 +2412,7 @@ namespace Akka.Cluster.Sharding
 
         private void PublishAllocationFailure(ShardId shard)
         {
-            if (_context.System.EventStream.HasSubscribers(typeof(ShardAllocationFailed)))
-                _context.System.EventStream.Publish(new ShardAllocationFailed(TypeName, shard));
+            _context.System.EventStream.Publish(new ShardAllocationFailed(TypeName, shard));
         }
 
         private void ContinueGetShardHome(ShardId shard, IActorRef region, IActorRef getShardHomeSender)
@@ -2437,8 +2434,7 @@ namespace Akka.Cluster.Sharding
                         Update(new ShardHomeAllocated(shard, region), evt =>
                         {
                             State = State.Updated(evt);
-                            if (_context.System.EventStream.HasSubscribers(typeof(ShardAllocated)))
-                                _context.System.EventStream.Publish(new ShardAllocated(TypeName, shard, region));
+                            _context.System.EventStream.Publish(new ShardAllocated(TypeName, shard, region));
 
                             Log.Debug("{0}: Shard [{1}] allocated at [{2}]",
                               TypeName,

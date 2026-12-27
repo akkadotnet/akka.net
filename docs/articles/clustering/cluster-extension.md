@@ -204,7 +204,7 @@ To receive a snapshot of the state of the cluster on demand, use the [`SendCurre
 Cluster.SendCurrentClusterState (Self);
 ```
 
-## Observing local cluster decisions
+## Observing Local Cluster Decisions
 
 Subscribe a diagnostic reader on **each node** to capture decisions at their source.
 
@@ -214,7 +214,7 @@ system.EventStream.Subscribe(reader, typeof(Akka.Cluster.IClusterDiagnosticEvent
 
 You can also subscribe to individual event types. These events have no replay. A partition can produce different decisions on each side, and the resolver may down its own node immediately after publishing.
 
-* `SplitBrainDecision` reports the final outcome on the deciding node, including lease reversal, unstable reachability and quarantine. Use `Downed` and `Kept` for the selected member incarnations.
+* `SplitBrainDecision` reports the final outcome on the deciding node, including lease reversal, unstable reachability and quarantine. `Strategy` is the configured `active-strategy` name, such as `keep-majority`. Use `Downed` and `Kept` for the selected member incarnations.
 * `MembershipChangeRequested` reports a local Down or Leave request, including its source and the requesting node's view of reachability. Pass a reason with `cluster.Down(address, reason)` or `cluster.Leave(address, reason)`. Use membership events to confirm the outcome.
 * `Akka.Cluster.Sharding.ShardHandOff` reports start, completion or timeout on the coordinator node. Match phases by `RoundId`. A completed hand-off releases the old home. The coordinator chooses the destination later.
 * `Akka.Cluster.Sharding.ShardRegionRemoved` reports the region and its remaining shard IDs when the coordinator removes it.

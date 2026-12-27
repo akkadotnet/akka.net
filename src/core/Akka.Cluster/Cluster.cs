@@ -497,9 +497,6 @@ namespace Akka.Cluster
 
         private void PublishRequest(Address target, MembershipOperation operation, MembershipRequestSource source, string? reason)
         {
-            if (!System.EventStream.HasSubscribers(typeof(MembershipChangeRequested)))
-                return;
-
             var state = State;
             Member? member = null;
             foreach (var candidate in state.Members)

@@ -185,16 +185,6 @@ namespace Akka.Event
             }
         }
 
-        // EventStream classifies by type. Reuse its subscription cache so publishers
-        // can skip constructing diagnostics while still honoring base type subscriptions.
-        internal bool HasSubscribers(TClassifier eventClass)
-        {
-            if (_cache.TryGetValue(eventClass, out var cached))
-                return cached.Count != 0;
-
-            return UpdateCacheForEventClassifier(default!, eventClass, byType: true).Count != 0;
-        }
-
         private void PublishToSubscribers(TEvent @event, List<TSubscriber> cachedSubscribers)
         {
             foreach (var subscriber in cachedSubscribers)
@@ -203,7 +193,7 @@ namespace Akka.Event
             }
         }
 
-        private List<TSubscriber> UpdateCacheForEventClassifier(TEvent @event, TClassifier eventClass, bool byType = false)
+        private List<TSubscriber> UpdateCacheForEventClassifier(TEvent @event, TClassifier eventClass)
         {
             lock (_classifiers)
             {
@@ -214,8 +204,7 @@ namespace Akka.Event
                     var classifier = kvp.Key;
                     var set = kvp.Value;
 
-                    var matches = byType ? IsSubClassification(classifier, eventClass) : Classify(@event, classifier);
-                    if (!matches)
+                    if (!Classify(@event, classifier)) 
                         continue;
 
                     foreach (var subscriber in set)

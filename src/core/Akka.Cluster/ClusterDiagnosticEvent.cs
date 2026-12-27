@@ -61,11 +61,32 @@ public enum SplitBrainDecisionCause
     Fallback
 }
 
+/// <summary>Which members the resolver chose to down.</summary>
+public enum SplitBrainDecisionType
+{
+    /// <summary>Down the unreachable members.</summary>
+    DownUnreachable,
+    /// <summary>Down the reachable members, including this node.</summary>
+    DownReachable,
+    /// <summary>Down all members.</summary>
+    DownAll,
+    /// <summary>
+    /// Down the indirectly connected members, plus any the strategy selects when a clean
+    /// partition or crash happens at the same time.
+    /// </summary>
+    DownIndirectlyConnected,
+    /// <summary>Down the reachable and the indirectly connected members.</summary>
+    DownReachableAndIndirectlyConnected,
+    /// <summary>Down only this node.</summary>
+    DownSelf
+}
+
 /// <summary>
-/// Final resolver outcome before any down requests. Strategy and Decision name the
-/// strategy and effective decision. Member identities include their incarnation.
+/// Final resolver outcome before any down requests. Strategy is the configured
+/// <c>active-strategy</c> name, such as <c>keep-majority</c>. Decision is the effective
+/// decision, after any lease result. Member identities include their incarnation.
 /// </summary>
-public sealed record SplitBrainDecision(UniqueAddress DecidedBy, string Strategy, string Decision,
+public sealed record SplitBrainDecision(UniqueAddress DecidedBy, string Strategy, SplitBrainDecisionType Decision,
     SplitBrainDecisionCause Cause, ImmutableHashSet<UniqueAddress> Downed,
     ImmutableHashSet<UniqueAddress> Kept, ImmutableHashSet<UniqueAddress> IndirectlyConnected,
     int UnreachableCount) : IClusterDiagnosticEvent

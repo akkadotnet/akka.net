@@ -530,17 +530,14 @@ namespace Akka.Cluster.SBR
 
             ObserveDecision(decision, nodesToDown);
 
-            if (Context.System.EventStream.HasSubscribers(typeof(SplitBrainDecision)))
-            {
-                if (cause == SplitBrainDecisionCause.Strategy && decision is IAcquireLeaseDecision)
-                    cause = SplitBrainDecisionCause.LeaseAcquired;
+            if (cause == SplitBrainDecisionCause.Strategy && decision is IAcquireLeaseDecision)
+                cause = SplitBrainDecisionCause.LeaseAcquired;
 
-                var kept = Strategy.GetMembers(includingPossiblyUp: true, excludingPossiblyExiting: false)
-                    .Select(m => m.UniqueAddress).Except(nodesToDown).ToImmutableHashSet();
-                Context.System.EventStream.Publish(new SplitBrainDecision(SelfUniqueAddress, Strategy.GetType().Name,
-                    cause == SplitBrainDecisionCause.Fallback ? nameof(DownAll) : decision.GetType().Name,
-                    cause, nodesToDown, kept, Strategy.IndirectlyConnected, Strategy.Unreachable.Count));
-            }
+            var kept = Strategy.GetMembers(includingPossiblyUp: true, excludingPossiblyExiting: false)
+                .Select(m => m.UniqueAddress).Except(nodesToDown).ToImmutableHashSet();
+            Context.System.EventStream.Publish(new SplitBrainDecision(SelfUniqueAddress, Strategy.Name,
+                cause == SplitBrainDecisionCause.Fallback ? DownAll.Instance.Type : decision.Type,
+                cause, nodesToDown, kept, Strategy.IndirectlyConnected, Strategy.Unreachable.Count));
 
             if (!nodesToDown.IsEmpty)
             {

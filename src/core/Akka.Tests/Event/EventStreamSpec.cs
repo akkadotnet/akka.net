@@ -69,14 +69,11 @@ namespace Akka.Tests.Event
 
             var bus = new EventStream(true);
             bus.StartUnsubscriber(Sys.AsInstanceOf<ActorSystemImpl>());
-            Assert.False(bus.HasSubscribers(typeof(M)));
             bus.Subscribe(TestActor, typeof(M));
-            Assert.True(bus.HasSubscribers(typeof(M)));
 
             bus.Publish(new M { Value = 42 });
             await ExpectMsgAsync(new M { Value = 42 });
             bus.Unsubscribe(TestActor);
-            Assert.False(bus.HasSubscribers(typeof(M)));
             bus.Publish(new M { Value = 43 });
             await ExpectNoMsgAsync(TimeSpan.FromSeconds(1));
         }

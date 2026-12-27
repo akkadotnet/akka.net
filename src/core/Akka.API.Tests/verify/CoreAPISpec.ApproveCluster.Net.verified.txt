@@ -296,10 +296,10 @@ namespace Akka.Cluster
     }
     public sealed class SplitBrainDecision : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.IClusterDiagnosticEvent, Akka.Event.IDeadLetterSuppression, System.IEquatable<Akka.Cluster.SplitBrainDecision>
     {
-        public SplitBrainDecision(Akka.Cluster.UniqueAddress DecidedBy, string Strategy, string Decision, Akka.Cluster.SplitBrainDecisionCause Cause, System.Collections.Immutable.ImmutableHashSet<Akka.Cluster.UniqueAddress> Downed, System.Collections.Immutable.ImmutableHashSet<Akka.Cluster.UniqueAddress> Kept, System.Collections.Immutable.ImmutableHashSet<Akka.Cluster.UniqueAddress> IndirectlyConnected, int UnreachableCount) { }
+        public SplitBrainDecision(Akka.Cluster.UniqueAddress DecidedBy, string Strategy, Akka.Cluster.SplitBrainDecisionType Decision, Akka.Cluster.SplitBrainDecisionCause Cause, System.Collections.Immutable.ImmutableHashSet<Akka.Cluster.UniqueAddress> Downed, System.Collections.Immutable.ImmutableHashSet<Akka.Cluster.UniqueAddress> Kept, System.Collections.Immutable.ImmutableHashSet<Akka.Cluster.UniqueAddress> IndirectlyConnected, int UnreachableCount) { }
         public Akka.Cluster.SplitBrainDecisionCause Cause { get; init; }
         public Akka.Cluster.UniqueAddress DecidedBy { get; init; }
-        public string Decision { get; init; }
+        public Akka.Cluster.SplitBrainDecisionType Decision { get; init; }
         public bool DownSelf { get; }
         public System.Collections.Immutable.ImmutableHashSet<Akka.Cluster.UniqueAddress> Downed { get; init; }
         public System.Collections.Immutable.ImmutableHashSet<Akka.Cluster.UniqueAddress> IndirectlyConnected { get; init; }
@@ -315,6 +315,15 @@ namespace Akka.Cluster
         Unstable = 3,
         Quarantined = 4,
         Fallback = 5,
+    }
+    public enum SplitBrainDecisionType
+    {
+        DownUnreachable = 0,
+        DownReachable = 1,
+        DownAll = 2,
+        DownIndirectlyConnected = 3,
+        DownReachableAndIndirectlyConnected = 4,
+        DownSelf = 5,
     }
     public sealed class SplitBrainResolver : Akka.Cluster.IDowningProvider
     {
