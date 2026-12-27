@@ -2,14 +2,41 @@
 
 using System.Data;
 using System.Data.Common;
+using Akka.Reminders.Sql.Shared;
 using Npgsql;
 using NpgsqlTypes;
+using static Akka.Reminders.Sql.Shared.SqlBatchParameters.Unprefixed;
 
 namespace Akka.Reminders.PostgreSql.Internal;
 
-internal sealed class PostgreSqlDialect : ISqlDialect
+internal sealed class PostgreSqlDialect
 {
     public static readonly PostgreSqlDialect Instance = new();
+
+    private const string InitialState = ", FALSE, NULL, 'Pending', NULL, NULL";
+    private static readonly BatchSql Upserts = BatchSql.UpsertRows(true, InitialState, bindWithoutPrefix: true);
+    private static readonly BatchSql LegacyUpserts = BatchSql.UpsertRows(false, InitialState, bindWithoutPrefix: true);
+    private static readonly BatchSql Retries = BatchSql.Rows(static (sql, i) =>
+    {
+        sql.Append($"(@{Occurrence.Region[i]}, @{Occurrence.EntityId[i]}, @{Occurrence.Key[i]}, @{Occurrence.Due[i]}, ");
+        sql.Append($"@{Retry.ExpectedWhen[i]}, @{Retry.ExpectedAttempt[i]}, CAST(@{Retry.ExpectedAck[i]} AS timestamptz), ");
+        sql.Append($"@{Retry.When[i]}, @{Retry.Attempt[i]}, @{Retry.Reason[i]}, @{Retry.Status[i]}, ");
+        sql.Append($"CAST(@{Retry.Completed[i]} AS timestamptz))");
+    });
+
+    private static readonly BatchSql Completions = OccurrenceRows();
+    private static readonly BatchSql AwaitingAck = OccurrenceRows(Occurrence.Delivered, Occurrence.AckDeadline);
+    private static readonly BatchSql Acknowledgements = OccurrenceRows(Occurrence.Acked);
+
+    private static BatchSql OccurrenceRows(params BatchParameter[] timestamps)
+        => BatchSql.Rows((sql, i) =>
+        {
+            sql.Append($"(@{Occurrence.Region[i]}::varchar, @{Occurrence.EntityId[i]}::varchar, ");
+            sql.Append($"@{Occurrence.Key[i]}::varchar, @{Occurrence.Due[i]}::timestamptz");
+            foreach (var timestamp in timestamps)
+                sql.Append($", @{timestamp[i]}::timestamptz");
+            sql.Append(')');
+        });
 
     private PostgreSqlDialect() { }
 
@@ -83,9 +110,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
         var retryPolicyColumn = includeRetryPolicy ? "retry_policy, " : "";
-        var values = string.Join(",\n                ",
-            Enumerable.Range(0, count).Select(i =>
-                $"(@ShardRegionName{i}, @EntityId{i}, @ReminderKey{i}, @WhenUtc{i}, @DueTimeUtc{i}, @RepeatIntervalTicks{i}, @SerializerId{i}, @Manifest{i}, @Payload{i}, @AttemptCount{i}, {(includeRetryPolicy ? $"@RetryPolicy{i}, " : "")}@LastFailureReason{i}, @MaxDeliveryWindowTicks{i}, @DeliveryDeadlineUtc{i}, FALSE, NULL, 'Pending', NULL, NULL)"));
+        var values = (includeRetryPolicy ? Upserts : LegacyUpserts).Get(count);
 
         var onConflict = insertIfAbsent ? "DO NOTHING" : $"""
             DO UPDATE SET
@@ -144,8 +169,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
     public string GetBatchConditionalRetriesSql(string schemaName, string tableName, int count)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
-        var values = string.Join(",\n                ", Enumerable.Range(0, count).Select(i =>
-            $"(@sr{i}, @eid{i}, @rk{i}, @due{i}, @expectedWhen{i}, @expectedAttempt{i}, CAST(@expectedAck{i} AS timestamptz), @when{i}, @attempt{i}, @reason{i}, @status{i}, CAST(@completed{i} AS timestamptz))"));
+        var values = Retries.Get(count);
 
         return $"""
             UPDATE {fullTableName} AS t
@@ -170,9 +194,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
     public string GetBatchMarkCompletedSql(string schemaName, string tableName, int count, bool activeOnly = false)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
-        var values = string.Join(",\n                ",
-            Enumerable.Range(0, count).Select(i =>
-                $"(@sr{i}::varchar, @eid{i}::varchar, @rk{i}::varchar, @due{i}::timestamptz)"));
+        var values = Completions.Get(count);
 
         return $"""
             UPDATE {fullTableName} t
@@ -307,9 +329,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
     public string GetBatchMarkAsAwaitingAckSql(string schemaName, string tableName, int count)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
-        var values = string.Join(",\n                ",
-            Enumerable.Range(0, count).Select(i =>
-                $"(@sr{i}::varchar, @eid{i}::varchar, @rk{i}::varchar, @due{i}::timestamptz, @del{i}::timestamptz, @ack{i}::timestamptz)"));
+        var values = AwaitingAck.Get(count);
 
         return $"""
             UPDATE {fullTableName} t
@@ -373,9 +393,7 @@ internal sealed class PostgreSqlDialect : ISqlDialect
     public string GetBatchAcknowledgeRemindersSql(string schemaName, string tableName, int count)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
-        var values = string.Join(",\n                ",
-            Enumerable.Range(0, count).Select(i =>
-                $"(@sr{i}::varchar, @eid{i}::varchar, @rk{i}::varchar, @due{i}::timestamptz, @acked{i}::timestamptz)"));
+        var values = Acknowledgements.Get(count);
 
         return $"""
             UPDATE {fullTableName} t
@@ -401,6 +419,8 @@ internal sealed class PostgreSqlDialect : ISqlDialect
     {
         return new NpgsqlConnection(connectionString);
     }
+
+    internal static bool Matched(int affected, int expected) => affected == expected;
 
     public void AddParameter(DbCommand command, string name, object value)
     {

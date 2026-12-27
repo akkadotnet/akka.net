@@ -1,19 +1,26 @@
+#nullable enable
+
 using Akka.Actor;
-using Akka.Reminders.Storage;
+using Akka.Reminders.MySql;
+using Akka.Reminders.MySql.Configuration;
 using Akka.Reminders.PostgreSql;
 using Akka.Reminders.PostgreSql.Configuration;
+using Akka.Reminders.Storage;
 using BenchmarkDotNet.Attributes;
+using MySqlConnector;
 using Npgsql;
 using NpgsqlTypes;
 
 namespace Akka.Reminders.Benchmarks;
 
 /// <summary>
-/// Abstract base class for reminder storage benchmarks using an external PostgreSQL instance.
-/// Start PostgreSQL before running benchmarks via: docker compose up -d
+/// Storage benchmarks against a dedicated PostgreSQL or MySQL database.
 /// </summary>
 public abstract class SqlReminderBenchmarkBase
 {
+    private static string? MySqlConnectionString =>
+        Environment.GetEnvironmentVariable("REMINDERS_BENCHMARK_MYSQL_CONNECTION_STRING");
+
     public static string ConnectionString =>
         Environment.GetEnvironmentVariable("REMINDERS_BENCHMARK_CONNECTION_STRING") ??
         "Host=localhost;Port=5432;Database=reminders_bench;Username=postgres;Password=postgres";
@@ -22,15 +29,17 @@ public abstract class SqlReminderBenchmarkBase
     protected const string BenchmarkMessage = "benchmark-message";
 
     private ActorSystem? _system;
-    protected PostgreSqlReminderStorage Storage { get; private set; } = null!;
+    private readonly string _mysqlTable = $"bench_{Guid.NewGuid():N}";
+    protected IReminderStorage Storage { get; private set; } = null!;
 
     [GlobalSetup]
     public async Task GlobalSetup()
     {
         _system = ActorSystem.Create("benchmark-system");
 
-        var settings = PostgreSqlReminderStorageSettings.Create(ConnectionString);
-        Storage = new PostgreSqlReminderStorage(settings, _system);
+        Storage = MySqlConnectionString is { } mysql
+            ? new MySqlReminderStorage(MySqlReminderStorageSettings.Create(mysql, _mysqlTable), _system)
+            : new PostgreSqlReminderStorage(PostgreSqlReminderStorageSettings.Create(ConnectionString), _system);
 
         // Force table creation via auto-initialize
         await Storage.GetRemindersOverviewAsync(DateTimeOffset.UtcNow);
@@ -42,18 +51,26 @@ public abstract class SqlReminderBenchmarkBase
     [GlobalCleanup]
     public async Task GlobalCleanup()
     {
+        if (MySqlConnectionString is { } mysql)
+            await ExecuteMySqlAsync(mysql, $"DROP TABLE IF EXISTS `{_mysqlTable}`");
+
         if (_system != null)
         {
             await _system.Terminate();
         }
     }
 
-    /// <summary>
-    /// Populates the database with N reminders all due at the same time using
-    /// PostgreSQL COPY for bulk insert performance (~100x faster than individual INSERTs).
-    /// </summary>
     protected async Task PopulateReminders(int count, DateTimeOffset dueAt)
     {
+        if (MySqlConnectionString is not null)
+        {
+            var rows = Enumerable.Range(0, count).Select(i => CreateReminder(i, dueAt));
+            if (!await Storage.UpsertReminderOccurrencesAsync(rows))
+                throw new InvalidOperationException("MySQL benchmark setup failed.");
+            return;
+        }
+
+        // PostgreSQL COPY keeps setup outside the measured operation.
         var serialization = _system!.Serialization;
         const string message = BenchmarkMessage;
         var serializer = serialization.FindSerializerFor(message);
@@ -102,11 +119,25 @@ public abstract class SqlReminderBenchmarkBase
     /// </summary>
     protected async Task ResetReminders()
     {
+        if (MySqlConnectionString is { } mysql)
+        {
+            await ExecuteMySqlAsync(mysql, $"TRUNCATE TABLE `{_mysqlTable}`");
+            return;
+        }
+
         await using var conn = new NpgsqlConnection(ConnectionString);
         await conn.OpenAsync();
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """TRUNCATE TABLE "reminders"."scheduled_reminders" """;
         await cmd.ExecuteNonQueryAsync();
+    }
+
+    private static async Task ExecuteMySqlAsync(string connectionString, string sql)
+    {
+        await using var connection = new MySqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = new MySqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync();
     }
 
     protected static ReminderEntity CreateEntity(int index)

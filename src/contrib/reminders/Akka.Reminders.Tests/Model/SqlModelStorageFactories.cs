@@ -1,4 +1,8 @@
+#nullable enable
+
 using Akka.Actor;
+using Akka.Reminders.MySql;
+using Akka.Reminders.MySql.Configuration;
 using Akka.Reminders.PostgreSql;
 using Akka.Reminders.PostgreSql.Configuration;
 using Akka.Reminders.Sqlite;
@@ -104,6 +108,33 @@ public sealed class SqlServerModelStorageFactory(string connectionString) : IMod
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = $"DROP TABLE IF EXISTS [reminders].[{table}]";
+        await command.ExecuteNonQueryAsync();
+    }
+}
+
+/// <summary>One table per scenario in a shared MySQL database.</summary>
+public sealed class MySqlModelStorageFactory(string connectionString) : IModelStorageFactory
+{
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<IReminderStorage, string> _tables = new();
+
+    public string Name => "MySql";
+
+    public Task<IReminderStorage> CreateAsync(ActorSystem system)
+    {
+        var table = $"m_{Guid.NewGuid():N}";
+        var storage = new MySqlReminderStorage(MySqlReminderStorageSettings.Create(connectionString, tableName: table), system);
+        _tables[storage] = table;
+        return Task.FromResult<IReminderStorage>(storage);
+    }
+
+    public async Task DestroyAsync(IReminderStorage storage)
+    {
+        if (!_tables.TryRemove(storage, out var table))
+            return;
+        await using var connection = new MySqlConnector.MySqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"DROP TABLE IF EXISTS `{table}`";
         await command.ExecuteNonQueryAsync();
     }
 }

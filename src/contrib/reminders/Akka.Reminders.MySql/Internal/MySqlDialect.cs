@@ -2,62 +2,14 @@
 
 using System.Data.Common;
 using System.Text;
-using Microsoft.Extensions.ObjectPool;
+using Akka.Reminders.Sql.Shared;
 using MySqlConnector;
-using static Akka.Reminders.MySql.Internal.BatchParameters;
+using static Akka.Reminders.Sql.Shared.SqlBatchParameters.Unprefixed;
 
 namespace Akka.Reminders.MySql.Internal;
 
 internal sealed class MySqlDialect
 {
-    // A cache belongs to one table and one statement shape. Caching every possible
-    // row count for all seven shapes would retain over 100 MiB per storage instance.
-    private sealed class BatchSql(Func<StringBuilder, int, string> build)
-    {
-        // Share only scratch buffers across tables. SQL contains placeholders, never payloads.
-        private static readonly ObjectPool<StringBuilder> Builders =
-            new DefaultObjectPoolProvider { MaximumRetained = 2 }.CreateStringBuilderPool(1024, 110_000);
-
-        private readonly string?[] _common = new string?[12];
-
-        public string Get(int count)
-        {
-            // Small batches, scheduler defaults (100, 256), and full provider chunks (120, 300).
-            var slot = count switch
-            {
-                >= 1 and <= 8 => count - 1,
-                100 => 8,
-                120 => 9,
-                256 => 10,
-                300 => 11,
-                _ => -1
-            };
-            if (slot < 0)
-                return Build(count);
-
-            ref var entry = ref _common[slot];
-            var sql = Volatile.Read(ref entry);
-            if (sql is not null)
-                return sql;
-
-            sql = Build(count);
-            return Interlocked.CompareExchange(ref entry, sql, null) ?? sql;
-        }
-
-        private string Build(int count)
-        {
-            var builder = Builders.Get();
-            try
-            {
-                return build(builder, count);
-            }
-            finally
-            {
-                Builders.Return(builder);
-            }
-        }
-    }
-
     private readonly string _rowAlias;
     private readonly BatchSql _upserts;
     private readonly BatchSql _inserts;
@@ -191,8 +143,9 @@ internal sealed class MySqlDialect
 
     private string BuildBatchConditionalRetriesSql(StringBuilder sql, int count)
     {
-        JoinOccurrences(sql, count, Retry.ExpectedWhen, Retry.ExpectedAttempt, Retry.ExpectedAck,
-            Retry.When, Retry.Attempt, Retry.Reason, Retry.Status, Retry.Completed);
+        JoinOccurrences(sql, count, (Retry.ExpectedWhen, "expectedWhen"), (Retry.ExpectedAttempt, "expectedAttempt"),
+            (Retry.ExpectedAck, "expectedAck"), (Retry.When, "when"), (Retry.Attempt, "attempt"),
+            (Retry.Reason, "reason"), (Retry.Status, "status"), (Retry.Completed, "completed"));
         return sql.Append("""
             SET when_utc = v.`when`,
                 attempt_count = v.attempt,
@@ -327,7 +280,7 @@ internal sealed class MySqlDialect
 
     private string BuildBatchMarkAsAwaitingAckSql(StringBuilder sql, int count)
     {
-        JoinOccurrences(sql, count, Occurrence.Delivered, Occurrence.AckDeadline);
+        JoinOccurrences(sql, count, (Occurrence.Delivered, "del"), (Occurrence.AckDeadline, "ack"));
         return sql.Append("""
             SET completion_status = 'AwaitingAck',
                 delivered_at_utc = v.del,
@@ -378,7 +331,7 @@ internal sealed class MySqlDialect
 
     private string BuildBatchAcknowledgeRemindersSql(StringBuilder sql, int count)
     {
-        JoinOccurrences(sql, count, Occurrence.Acked);
+        JoinOccurrences(sql, count, (Occurrence.Acked, "acked"));
         return sql.Append("""
             SET is_completed = TRUE,
                 completed_at_utc = v.acked,
@@ -393,7 +346,7 @@ internal sealed class MySqlDialect
 
     // Match each occurrence using the same binary, non-padding collation as the unique occurrence key,
     // even if the server default is case-insensitive.
-    private void JoinOccurrences(StringBuilder sql, int count, params ReadOnlySpan<Column> fields)
+    private void JoinOccurrences(StringBuilder sql, int count, params ReadOnlySpan<(BatchParameter Parameter, string Alias)> fields)
     {
         sql.EnsureCapacity(800 + count * (260 + fields.Length * 32));
         sql.AppendLine($"UPDATE {Table} t").Append("JOIN (");
@@ -409,7 +362,7 @@ internal sealed class MySqlDialect
                        @{Occurrence.Due[i]} AS due
                 """);
             foreach (var field in fields)
-                sql.Append($", @{field[i]} AS `{field.Alias}`");
+                sql.Append($", @{field.Parameter[i]} AS `{field.Alias}`");
         }
 
         sql.AppendLine("""
@@ -418,6 +371,9 @@ internal sealed class MySqlDialect
              AND t.reminder_key = v.rk AND t.due_time_utc = v.due
             """);
     }
+
+    // UseAffectedRows=false makes replayed completions count as matches.
+    internal static bool Matched(int affected, int expected) => affected == expected;
 
     public void AddParameter(DbCommand command, string name, object? value)
     {
