@@ -26,6 +26,7 @@ Akka.Reminders provides a reliable way to schedule reminders (time-delayed messa
 
 - [Installation](#installation)
 - [Supported Storage Backends](#supported-storage-backends)
+  - [Managing the schema with EF Core migrations](#managing-the-schema-with-ef-core-migrations)
 - [Quick Start](#quick-start)
 - [Configuration](#configuration)
   - [SQL Server Storage](#sql-server-storage)
@@ -70,7 +71,7 @@ dotnet add package Akka.Reminders.Sqlite
 
 ## Supported Storage Backends
 
-| Storage Backend | Package | Auto-Initialize | Documentation |
+| Storage Backend | Package | Auto-Initialize | Creation script (SQL) |
 |----------------|---------|-----------------|---------------|
 | In-Memory | `Akka.Reminders` | N/A | Built-in (development/testing only) |
 | SQL Server | `Akka.Reminders.SqlServer` | Yes | [SQL Server Schema](https://github.com/akkadotnet/akka.net/blob/dev/src/contrib/reminders/Akka.Reminders.SqlServer/Scripts/SqlServer-Create.sql) |
@@ -82,7 +83,19 @@ dotnet add package Akka.Reminders.Sqlite
 For Akka.Hosting, import that package's `.Hosting` namespace and use `WithSqlServerStorage`,
 `WithPostgreSqlStorage`, `WithMySqlStorage`, or `WithSqliteStorage`. Keep your existing connection string, schema, and table name.
 
-> **Note:** For production deployments, you can manually create database schemas using the provided SQL scripts instead of using auto-initialization.
+### Managing the schema with EF Core migrations
+
+Each SQL provider includes its creation script under `Scripts/` in the NuGet package.
+The links above show the current source. Use the script from the package version you deploy.
+
+1. For a new table, copy the SQL into your migration project. Match the schema and table names to your storage settings and preserve the column types, keys and indexes.
+2. With no pending model changes, scaffold a migration with `dotnet ef migrations add CreateReminderStorage`. In `Up`, call `migrationBuilder.Sql(creationSql)` with the script text. You can use a C# raw string literal or an embedded resource. No EF entity is required.
+3. Apply the migration before starting the scheduler. Set `autoInitialize: false` on the storage provider so your migrations manage the schema.
+
+For example, after applying the SQL Server script with its default names, configure storage with
+`WithSqlServerStorage(connectionString, autoInitialize: false)`.
+
+For existing tables missing the retry policy column, follow the [upgrade instructions](https://github.com/akkadotnet/akka.net/blob/dev/src/contrib/reminders/docs/migrations/retry-policy/README.md). Creation scripts do not upgrade existing tables.
 
 ## Quick Start
 
@@ -262,11 +275,6 @@ For production environments, you may prefer to manually create the database sche
 
 📄 [SQL Server Schema Script](https://github.com/akkadotnet/akka.net/blob/dev/src/contrib/reminders/Akka.Reminders.SqlServer/Scripts/SqlServer-Create.sql)
 
-```sql
--- Run this script against your database
--- Creates schema, table, and indexes
-```
-
 ### PostgreSQL Storage
 
 `ShardRegionName`, `EntityId`, and `ReminderKey` each allow up to 255 characters, measured
@@ -316,11 +324,6 @@ The `WithPostgreSqlStorage` extension method configures PostgreSQL as the remind
 For production environments, you may prefer to manually create the database schema. Use the provided SQL script:
 
 📄 [PostgreSQL Schema Script](https://github.com/akkadotnet/akka.net/blob/dev/src/contrib/reminders/Akka.Reminders.PostgreSql/Scripts/PostgreSql-Create.sql)
-
-```sql
--- Run this script against your database
--- Creates schema, table, and indexes
-```
 
 **HOCON Configuration:**
 
