@@ -39,6 +39,7 @@ namespace Akka.Remote.Tests.Transport
                   stdout-loglevel = ""DEBUG""
                   test.single-expect-default = 6s #to help overcome issues with gated connections
                   actor.provider = ""Akka.Remote.RemoteActorRefProvider, Akka.Remote""
+                  actor.serialization-settings.allow-unregistered-types = on
                   remote.dot-netty.tcp.hostname = ""localhost""
                   remote.log-remote-lifecycle-events = off
                   remote.retry-gate-closed-for = 1 s

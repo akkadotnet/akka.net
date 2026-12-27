@@ -148,6 +148,7 @@ namespace Akka.Event
             return n;
         }
 
+        private const string Trace = "TRACE";
         private const string Debug = "DEBUG";
         private const string Info = "INFO";
         private const string Warning = "WARNING";
@@ -165,6 +166,8 @@ namespace Akka.Event
         {
             switch (logLevel)
             {
+                case LogLevel.TraceLevel:
+                    return typeof(TraceLogEvent);
                 case LogLevel.DebugLevel:
                     return typeof (Debug);
                 case LogLevel.InfoLevel:
@@ -188,6 +191,8 @@ namespace Akka.Event
         {
             switch (logLevel)
             {
+                case LogLevel.TraceLevel:
+                    return Trace;
                 case LogLevel.DebugLevel:
                     return Debug;
                 case LogLevel.InfoLevel:
@@ -278,6 +283,8 @@ namespace Akka.Event
 
             switch (logLevel)
             {
+                case Trace:
+                    return LogLevel.TraceLevel;
                 case Debug:
                     return LogLevel.DebugLevel;
                 case Info:
@@ -289,7 +296,7 @@ namespace Akka.Event
                 case Off:
                     return OffLogLevel;
                 default:
-                    throw new ArgumentException($@"Unknown LogLevel: ""{logLevel}"". Valid values are: ""{Debug}"", ""{Info}"", ""{Warning}"", ""{Error}""", nameof(logLevel));
+                    throw new ArgumentException($@"Unknown LogLevel: ""{logLevel}"". Valid values are: ""{Trace}"", ""{Debug}"", ""{Info}"", ""{Warning}"", ""{Error}""", nameof(logLevel));
             }
         }
 
@@ -302,12 +309,13 @@ namespace Akka.Event
         public static LogLevel LogLevelFor<T>() where T:LogEvent
         {
             var type = typeof(T);
+            if(type == typeof(TraceLogEvent)) return LogLevel.TraceLevel;
             if(type == typeof(Debug)) return LogLevel.DebugLevel;
             if(type == typeof(Info)) return LogLevel.InfoLevel;
             if(type == typeof(Warning)) return LogLevel.WarningLevel;
             if(type == typeof(Error)) return LogLevel.ErrorLevel;
 
-            throw new ArgumentException($@"Unknown LogEvent type: ""{type.FullName}"". Valid types are: ""{typeof(Debug).FullName}"", ""{typeof(Info).FullName}"", ""{typeof(Warning).FullName}"", ""{typeof(Error).FullName}""");
+            throw new ArgumentException($@"Unknown LogEvent type: ""{type.FullName}"". Valid types are: ""{typeof(TraceLogEvent).FullName}"", ""{typeof(Debug).FullName}"", ""{typeof(Info).FullName}"", ""{typeof(Warning).FullName}"", ""{typeof(Error).FullName}""");
             
         }
     }

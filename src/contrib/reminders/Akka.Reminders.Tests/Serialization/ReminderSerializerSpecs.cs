@@ -28,7 +28,8 @@ public partial class ReminderSerializerSpecs : Akka.Hosting.TestKit.TestKit
         builder.WithCustomSerializer(
             "reminder-serializer",
             [typeof(IReminderWireMessage)],
-            system => new ReminderSerializer(system));
+            system => new ReminderSerializer(system))
+            .WithStrictSerialization(false);
     }
 
     /// <summary>

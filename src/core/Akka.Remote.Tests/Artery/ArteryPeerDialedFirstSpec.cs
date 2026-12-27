@@ -93,8 +93,7 @@ namespace Akka.Remote.Tests.Artery
             inboundSentControl[0].Message.Should().BeOfType<HandshakeRsp>("we answer the peer's Req, which is what put the association in this state");
             registry.AssociationFor(remoteAddress).CurrentState.UniqueRemoteAddress.Should().Be(peer);
 
-            // Now WE materialize our own outbound ORDINARY stream to that peer for the first time
-            // (forceReqOnStart: false -- this is a first materialization, not a reconnect).
+            // Now WE materialize our own outbound ORDINARY stream to that peer for the first time.
             var sentControl = new List<object>();
             var outboundContext = new AssociationRegistryOutboundContext(
                 registry, localAddress, remoteAddress, sentControl.Add);
@@ -103,8 +102,7 @@ namespace Akka.Remote.Tests.Artery
                 retryInterval: TimeSpan.FromMilliseconds(200),
                 handshakeTimeout: TimeSpan.FromSeconds(30),
                 injectHandshakeInterval: TimeSpan.FromSeconds(30),
-                isControlStream: false,
-                forceReqOnStart: false);
+                isControlStream: false);
 
             var (outPub, outSub) = this.SourceProbe<IOutboundEnvelope>()
                 .ViaMaterialized(Flow.FromGraph(stage), Keep.Left)
@@ -159,8 +157,7 @@ namespace Akka.Remote.Tests.Artery
                 retryInterval: TimeSpan.FromMilliseconds(200),
                 handshakeTimeout: TimeSpan.FromSeconds(30),
                 injectHandshakeInterval: TimeSpan.FromSeconds(30),
-                isControlStream: false,
-                forceReqOnStart: false);
+                isControlStream: false);
 
             var (outPub, outSub) = this.SourceProbe<IOutboundEnvelope>()
                 .ViaMaterialized(Flow.FromGraph(stage), Keep.Left)
@@ -184,7 +181,7 @@ namespace Akka.Remote.Tests.Artery
             delivered.Message.Should().Be("held-until-answered");
         }
 
-        [Fact(DisplayName = "OutboundHandshakeStage should still skip the HandshakeReq on a fresh materialization once OUR OWN handshake has been answered (fast path preserved)")]
+        [Fact(DisplayName = "OutboundHandshakeStage should not hold traffic on a fresh materialization once OUR OWN handshake has been answered, and sends one HandshakeReq alongside it")]
         public async Task OutboundHandshakeStage_should_keep_the_fast_path_after_our_own_handshake_completed()
         {
             var registry = new AssociationRegistry();
@@ -219,8 +216,7 @@ namespace Akka.Remote.Tests.Artery
                 retryInterval: TimeSpan.FromMilliseconds(200),
                 handshakeTimeout: TimeSpan.FromSeconds(30),
                 injectHandshakeInterval: TimeSpan.FromSeconds(30),
-                isControlStream: false,
-                forceReqOnStart: false);
+                isControlStream: false);
 
             var (outPub, outSub) = this.SourceProbe<IOutboundEnvelope>()
                 .ViaMaterialized(Flow.FromGraph(stage), Keep.Left)
@@ -232,7 +228,8 @@ namespace Akka.Remote.Tests.Artery
 
             var delivered = await outSub.ExpectNextAsync(TimeSpan.FromSeconds(5));
             delivered.Message.Should().Be("flows-immediately", "traffic must not be gated a second time once the peer has answered our own Req");
-            sentControl.Should().BeEmpty("a redundant HandshakeReq on every later stream would cost an extra round trip per materialization");
+            sentControl.Should().ContainSingle("a run that starts with the uid known sends one request ahead of its traffic, " +
+                "as Pekko does, so a peer that came back under a new uid answers it").Which.Should().BeOfType<HandshakeReq>();
         }
 
         [Fact(DisplayName = "OutboundHandshakeStage should release held traffic as soon as the peer answers, without waiting for a retry tick")]
@@ -271,8 +268,7 @@ namespace Akka.Remote.Tests.Artery
                 retryInterval: retryInterval,
                 handshakeTimeout: TimeSpan.FromMinutes(2),
                 injectHandshakeInterval: TimeSpan.FromMinutes(2),
-                isControlStream: false,
-                forceReqOnStart: false);
+                isControlStream: false);
 
             var (outPub, outSub) = this.SourceProbe<IOutboundEnvelope>()
                 .ViaMaterialized(Flow.FromGraph(stage), Keep.Left)
@@ -320,8 +316,7 @@ namespace Akka.Remote.Tests.Artery
                 retryInterval: TimeSpan.FromSeconds(30),
                 handshakeTimeout: TimeSpan.FromMinutes(2),
                 injectHandshakeInterval: TimeSpan.FromMinutes(2),
-                isControlStream: false,
-                forceReqOnStart: false);
+                isControlStream: false);
 
             var (_, outSub) = this.SourceProbe<IOutboundEnvelope>()
                 .ViaMaterialized(Flow.FromGraph(stage), Keep.Left)

@@ -210,7 +210,7 @@ namespace Akka.Streams.Implementation.StreamRef
                         _localRemainingRequested += addDemand;
                         var demand = new CumulativeDemand(_localCumulativeDemand);
 
-                        Log.Debug("[{0}] Demanding until [{1}] (+{2})", _stageActorName, _localCumulativeDemand, addDemand);
+                        Log.Trace("[{0}] Demanding until [{1}] (+{2})", _stageActorName, _localCumulativeDemand, addDemand);
                         PartnerRef.Tell(demand, Self);
                         ScheduleDemandRedelivery();
                     }
@@ -231,7 +231,7 @@ namespace Akka.Streams.Implementation.StreamRef
                             $"within subscription timeout: {SubscriptionTimeout.Timeout}!");
                         throw ex;
                     case DemandRedeliveryTimerKey:
-                        Log.Debug("[{0}] Scheduled re-delivery of demand until [{1}]", StageActorName, _localCumulativeDemand);
+                        Log.Trace("[{0}] Scheduled re-delivery of demand until [{1}]", StageActorName, _localCumulativeDemand);
                         PartnerRef.Tell(new CumulativeDemand(_localCumulativeDemand), Self);
                         ScheduleDemandRedelivery();
                         break;
@@ -261,7 +261,7 @@ namespace Akka.Streams.Implementation.StreamRef
                     case SequencedOnNext onNext:
                         ObserveAndValidateSender(sender, "Illegal sender in SequencedOnNext");
                         ObserveAndValidateSequenceNr(onNext.SeqNr, "Illegal sequence nr in SequencedOnNext");
-                        Log.Debug("[{0}] Received seq {1} from {2}", StageActorName, message, sender);
+                        Log.Trace("[{0}] Received seq {1} from {2}", StageActorName, message, sender);
                         OnReceiveElement(onNext.Payload);
                         TriggerCumulativeDemand();
                         break;

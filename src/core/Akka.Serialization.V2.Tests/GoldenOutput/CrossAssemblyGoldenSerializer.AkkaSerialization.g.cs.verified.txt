@@ -6,7 +6,7 @@ using global::MessagePack;
 
 namespace CrossAssemblyGolden.AssemblyB;
 
-public sealed partial class CrossAssemblyGoldenSerializer
+public sealed partial class CrossAssemblyGoldenSerializer : global::Akka.Serialization.ISerializerDetailsFactory
 {
     public CrossAssemblyGoldenSerializer(global::Akka.Actor.ExtendedActorSystem system) : base(system)
     {

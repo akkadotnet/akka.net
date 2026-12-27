@@ -17,117 +17,114 @@ using Xunit;
 namespace Akka.Remote.Tests.Artery
 {
     /// <summary>
-    /// Unit tests for the outbound-stream reconnect DECISION logic (design.md group 9,
-    /// "Association outbound-stream lifecycle: reconnect") that lives on
-    /// <see cref="Association"/>/<see cref="AssociationRegistry"/>: <c>ShouldRestartOutbound</c>/
-    /// <c>ShouldRestartControl</c>, the materialize-once gate reset, and the shutdown latch. No
-    /// <c>ActorSystem</c>, TCP, or streams are needed here -- these are pure state-machine checks;
-    /// the actual restart SCHEDULING (backoff timer, re-materialization) is exercised end-to-end by
-    /// <c>ArteryReconnectSpec</c> instead.
+    /// Pure state rules of the outbound stream lifecycle (design.md group 9) that live on
+    /// <see cref="Association"/>, <see cref="AssociationRegistry"/> and <see cref="OutboundRun"/>: the
+    /// connection retry budget, which close stops a run, the materialize-once gate and the last
+    /// control check. No actor system, TCP or streams; the end-to-end outcomes are in
+    /// <c>ArteryOutboundLifecycleSpec</c> and <c>ArteryPeerGoneEndStateSpec</c>.
     /// </summary>
     public class AssociationRestartSpec
     {
         private static Address NewRemote() => new("akka", "remote-sys", "remote-host", 2552);
 
-        [Fact(DisplayName = "ShouldRestartOutbound/ShouldRestartControl are both true before any handshake has completed (Associating, nothing quarantined, not shut down)")]
-        public void ShouldRestart_should_be_true_before_handshake()
-        {
-            var registry = new AssociationRegistry();
-            var association = registry.AssociationFor(NewRemote());
+        private static OutboundRun NewRun(ArteryStreamId streamId, TimeSpan? budgetReset = null, TimeSpan? unlimitedFor = null) =>
+            new(streamId, budgetReset ?? TimeSpan.FromHours(1), unlimitedFor ?? TimeSpan.FromHours(1));
 
-            association.ShouldRestartOutbound().Should().BeTrue();
-            association.ShouldRestartControl().Should().BeTrue();
+        private static readonly Exception Reason = new OutboundStreamStoppedException("test");
+
+        [Theory(DisplayName = "A run may reconnect three times in a row once the peer's uid is known, and without limit while it is not")]
+        [InlineData(false, 4)]
+        [InlineData(true, 50)]
+        public void Should_Limit_Reconnects_Only_After_The_Uid_Is_Known(bool unlimited, int allowed)
+        {
+            var run = NewRun(ArteryStreamId.Ordinary);
+
+            for (var connection = 1; connection <= allowed; connection++)
+                run.TryStartConnection(unlimited).Should().BeTrue($"connection {connection} is within the budget");
+
+            if (!unlimited)
+                run.TryStartConnection(unlimited).Should().BeFalse("the fourth loss in a row stops the run");
         }
 
-        [Fact(DisplayName = "Closing a UID before the first handshake records it without draining the association")]
-        public void Should_Record_Close_Without_Draining_Before_Handshake()
+        [Fact(DisplayName = "Unlimited retry ends once an outage outlasts give-up-system-message-after; then the normal budget applies")]
+        public void Should_Apply_The_Budget_When_An_Unlimited_Outage_Outlasts_The_Give_Up()
+        {
+            var run = NewRun(ArteryStreamId.Control, unlimitedFor: TimeSpan.Zero);
+            run.TryStartConnection(true).Should().BeTrue("the first connection of a run is always made");
+            for (var restart = 0; restart < OutboundRun.MaxRestartsAfterHandshake; restart++)
+                run.TryStartConnection(true).Should().BeTrue();
+
+            run.TryStartConnection(true).Should().BeFalse("an owed system message cannot keep a connectionless run going for ever");
+        }
+
+        [Fact(DisplayName = "A connection that stayed up longer than the reset window starts a fresh budget")]
+        public void Should_Reset_The_Budget_After_An_Established_Connection()
+        {
+            var run = NewRun(ArteryStreamId.Ordinary, budgetReset: TimeSpan.Zero);
+            run.TryStartConnection(false).Should().BeTrue();
+            for (var restart = 0; restart < OutboundRun.MaxRestartsAfterHandshake; restart++)
+                run.TryStartConnection(false).Should().BeTrue();
+
+            run.ConnectionEstablished();
+            run.ConnectionLost();
+
+            run.TryStartConnection(false).Should().BeTrue("the last connection was up for the whole window");
+        }
+
+        [Fact(DisplayName = "Closing the current uid, or any uid before the first handshake, stops the running streams")]
+        public void Should_Stop_Runs_When_The_Closed_Uid_Is_Current_Or_None_Is_Known()
         {
             var registry = new AssociationRegistry();
             var remote = NewRemote();
             var association = registry.AssociationFor(remote);
-            var queued = new OutboundEnvelope("pending", null, null);
-            association.TryEnqueueOutbound(queued).Should().BeTrue();
-            association.TryEnqueueLarge(queued).Should().BeTrue();
-            association.TryEnqueueControl(queued).Should().BeTrue();
+            var beforeHandshake = NewRun(ArteryStreamId.Ordinary);
+            association.SetRun(beforeHandshake);
 
-            association.Close(42L, _ => throw new InvalidOperationException("No queue should be drained")).Should().BeTrue();
+            association.Close(42L, Reason).Should().BeTrue("no handshake has said whom the queued work is for");
+            beforeHandshake.IsStopping.Should().BeTrue("the close stops the run, not only reports it");
             association.IsClosed(42L).Should().BeTrue();
-            association.CurrentState.UniqueRemoteAddress.Should().BeNull();
-            association.ShouldRestartOutbound().Should().BeTrue();
-            association.ShouldRestartLargeOutbound().Should().BeTrue();
-            association.ShouldRestartControl().Should().BeTrue();
-            association.OutboundQueueCount.Should().Be(1);
-            association.LargeQueueCount.Should().Be(1);
-            association.ControlQueueCount.Should().Be(1);
+            association.Close(42L, Reason).Should().BeNull("a repeated close changes nothing");
+            registry.CompleteHandshake(remote, new UniqueAddress(remote, 42L)).UniqueRemoteAddress.Should().BeNull(
+                "a closed uid may not come back");
 
-            registry.CompleteHandshake(remote, new UniqueAddress(remote, 42L)).UniqueRemoteAddress.Should().BeNull();
-            var replacement = new UniqueAddress(remote, 43L);
-            registry.CompleteHandshake(remote, replacement).UniqueRemoteAddress.Should().Be(replacement);
+            registry.CompleteHandshake(remote, new UniqueAddress(remote, 43L));
+            var control = NewRun(ArteryStreamId.Control);
+            association.SetRun(control);
+            association.Close(43L, Reason).Should().BeTrue();
+            control.IsStopping.Should().BeTrue("closing the current uid stops its streams");
+            association.CurrentState.OutboundHandshakeCompleted.Should().BeFalse();
         }
 
-        [Fact(DisplayName = "Quarantining the CURRENT peer uid stops ShouldRestartOutbound but NOT ShouldRestartControl (design.md group 9: control pierces quarantine, ordinary stays gated)")]
-        public void Quarantine_of_current_uid_gates_ordinary_restart_only()
+        [Fact(DisplayName = "Closing an old uid leaves the streams of a newer incarnation running")]
+        public void Should_Leave_A_Newer_Incarnation_Alone_When_An_Old_Uid_Is_Closed()
         {
             var registry = new AssociationRegistry();
             var remote = NewRemote();
             var association = registry.AssociationFor(remote);
-            var peer = new UniqueAddress(remote, 42L);
-            registry.CompleteHandshake(remote, peer);
+            registry.CompleteHandshake(remote, new UniqueAddress(remote, 43L));
+            var newer = NewRun(ArteryStreamId.Ordinary);
+            association.SetRun(newer);
 
-            association.ShouldRestartOutbound().Should().BeTrue("not quarantined yet");
-            association.ShouldRestartControl().Should().BeTrue();
-
-            association.Quarantine(42L).Should().BeTrue();
-
-            association.ShouldRestartOutbound().Should().BeFalse(
-                "Send() already gates ordinary sends for a quarantined uid -- reconnecting the ordinary stream would only waste a connection");
-            association.ShouldRestartControl().Should().BeTrue(
-                "the control stream restarts regardless of quarantine -- it is what lets the quarantine notice/give-up-system-message machinery keep working");
+            association.Close(42L, Reason).Should().BeFalse();
+            newer.IsStopping.Should().BeFalse("the run serves uid 43");
+            association.IsClosed(42L).Should().BeTrue();
+            association.CurrentState.UniqueRemoteAddress!.Value.Uid.Should().Be(43L);
         }
 
-        [Fact(DisplayName = "A stale (superseded) uid's quarantine does not gate restart for a NEW, non-quarantined incarnation")]
-        public void Quarantine_of_stale_uid_does_not_gate_new_incarnation()
+        [Fact(DisplayName = "A stopped run is forgotten only by itself, never by a run that replaced it")]
+        public void Should_Clear_Only_The_Current_Run()
         {
-            var registry = new AssociationRegistry();
-            var remote = NewRemote();
-            var association = registry.AssociationFor(remote);
+            var association = new AssociationRegistry().AssociationFor(NewRemote());
+            var old = NewRun(ArteryStreamId.Large);
+            var current = NewRun(ArteryStreamId.Large);
+            association.SetRun(old);
+            association.SetRun(current);
 
-            var oldPeer = new UniqueAddress(remote, 1L);
-            registry.CompleteHandshake(remote, oldPeer);
-            association.Quarantine(1L).Should().BeTrue();
-            association.ShouldRestartOutbound().Should().BeFalse("the old (current-at-the-time) uid is quarantined");
+            association.ClearRun(old);
+            association.StopRun(ArteryStreamId.Large, Reason).Should().BeTrue("the current run is still published");
 
-            // Remote restarts under a NEW uid -- a genuinely new incarnation. The OLD uid stays
-            // quarantined (design.md: quarantine is UID-scoped, not auto-inherited across a uid
-            // change), but the NEW uid is not, so ordinary restart must be allowed again.
-            var newPeer = new UniqueAddress(remote, 2L);
-            registry.CompleteHandshake(remote, newPeer);
-
-            association.ShouldRestartOutbound().Should().BeTrue("the new incarnation's uid was never quarantined");
-            association.IsQuarantined(1L).Should().BeTrue("the old uid must still be quarantinable/quarantined");
-            association.IsQuarantined(2L).Should().BeFalse();
-        }
-
-        [Fact(DisplayName = "CompleteOutbound/CompleteControlOutbound permanently latch ShouldRestartOutbound/ShouldRestartControl to false, independently per stream (design.md group 9's shutdown guard)")]
-        public void Shutdown_permanently_gates_restart_independently_per_stream()
-        {
-            var registry = new AssociationRegistry();
-            var association = registry.AssociationFor(NewRemote());
-
-            association.IsOutboundShutDown.Should().BeFalse();
-            association.IsControlShutDown.Should().BeFalse();
-
-            association.CompleteOutbound();
-
-            association.IsOutboundShutDown.Should().BeTrue();
-            association.ShouldRestartOutbound().Should().BeFalse("the ordinary stream was shut down for good");
-            association.IsControlShutDown.Should().BeFalse("shutting down the ordinary stream must not affect the control stream's independent gate");
-            association.ShouldRestartControl().Should().BeTrue();
-
-            association.CompleteControlOutbound();
-
-            association.IsControlShutDown.Should().BeTrue();
-            association.ShouldRestartControl().Should().BeFalse();
+            association.ClearRun(current);
+            association.StopRun(ArteryStreamId.Large, Reason).Should().BeFalse();
         }
 
         [Fact(DisplayName = "MaterializeOnceGate.Reset allows EnsureStarted to materialize again")]
@@ -154,7 +151,7 @@ namespace Akka.Remote.Tests.Artery
             association.IsOutboundMaterialized.Should().BeTrue();
         }
 
-        [Fact(DisplayName = "SystemMessageDeliveryState is the SAME instance across repeated lookups for the same Association -- it is what lets a restarted materialization attach to the prior unacked buffer")]
+        [Fact(DisplayName = "SystemMessageDeliveryState is the same instance across lookups, so the next sequence number outlives a run")]
         public void SystemMessageDeliveryState_is_stable_per_association()
         {
             var registry = new AssociationRegistry();
@@ -164,71 +161,6 @@ namespace Akka.Remote.Tests.Artery
             var second = registry.AssociationFor(remote).SystemMessageDeliveryState;
 
             second.Should().BeSameAs(first);
-        }
-
-        [Fact(DisplayName = "8857: failed control restart discards stale housekeeping without losing queued system messages")]
-        public void Should_Discard_Housekeeping_But_Preserve_Queued_System_Messages()
-        {
-            var association = new AssociationRegistry().AssociationFor(NewRemote());
-            var peer = new UniqueAddress(NewRemote(), 1L);
-            object[] housekeeping =
-            {
-                new HandshakeReq(peer, NewRemote()), new HandshakeRsp(peer),
-                new ArteryHeartbeat(), new ArteryHeartbeatRsp(),
-                new Akka.Remote.Artery.Ack(1L, peer), new Akka.Remote.Artery.Nack(1L, peer)
-            };
-            foreach (var message in housekeeping)
-                association.TryEnqueueControl(new OutboundEnvelope(message, null, null)).Should().BeTrue();
-            var watch = new OutboundEnvelope(new Watch(ActorRefs.Nobody, ActorRefs.Nobody), null, "/user/target");
-            association.TryEnqueueControl(watch).Should().BeTrue();
-
-            association.PrepareControlRestart().Should().BeFalse("no message has been wrapped into reliable state yet");
-            association.ControlQueueCount.Should().Be(1);
-            association.ControlReader.TryRead(out var retained).Should().BeTrue();
-            retained.Should().BeSameAs(watch);
-        }
-
-        [Fact(DisplayName = "8857: control restart must not discard a pending quarantine notification")]
-        public void Should_Preserve_Quarantine_Notification_Across_Restart()
-        {
-            var remote = NewRemote();
-            var association = new AssociationRegistry().AssociationFor(remote);
-            var notification = new OutboundEnvelope(new ArteryQuarantined(new UniqueAddress(remote, 42L), 42L), null, null);
-            association.TryEnqueueControl(new OutboundEnvelope(new ArteryHeartbeat(), null, null)).Should().BeTrue();
-            association.TryEnqueueControl(notification).Should().BeTrue();
-
-            association.PrepareControlRestart();
-
-            association.ControlQueueCount.Should().Be(1);
-            association.ControlReader.TryRead(out var retained).Should().BeTrue();
-            retained.Should().BeSameAs(notification);
-        }
-
-        [Fact(DisplayName = "Quarantine notification expiry is bounded and never renewed by requeue")]
-        public void Should_Expire_Quarantine_Notification_Without_Renewing_On_Return()
-        {
-            var now = TimeSpan.Zero;
-            var remote = NewRemote();
-            var association = new Association(remote, quarantineNotificationTimeout: TimeSpan.FromSeconds(20), monotonicClock: () => now);
-            var notification = new OutboundEnvelope(new ArteryQuarantined(new UniqueAddress(remote, 99L), 42L), null, null);
-            association.TryEnqueueControl(notification).Should().BeTrue();
-            association.ControlReader.TryRead(out var held).Should().BeTrue();
-            now = TimeSpan.FromSeconds(19);
-            association.TryEnqueueControl(held!).Should().BeTrue();
-            association.PrepareControlRestart().Should().BeFalse();
-            association.ControlQueueCount.Should().Be(1);
-
-            now = TimeSpan.FromSeconds(20);
-            association.PrepareControlRestart().Should().BeFalse();
-            association.ControlQueueCount.Should().Be(0, "the last expired notice must no longer drive retries");
-            association.ShouldSendControl(notification).Should().BeFalse();
-
-            var fresh = new OutboundEnvelope(notification.Message, null, null);
-            association.TryEnqueueControl(fresh).Should().BeTrue();
-            association.ShouldSendControl(fresh).Should().BeTrue("a genuinely new notice has its own deadline");
-            now = TimeSpan.FromSeconds(40);
-            association.PrepareControlRestart();
-            association.ControlQueueCount.Should().Be(0);
         }
 
         [Fact(DisplayName = "Quarantine notice target UID, rather than originating UID, controls retirement")]
@@ -244,57 +176,6 @@ namespace Akka.Remote.Tests.Artery
 
             registry.CompleteHandshake(remote, new UniqueAddress(remote, 43L));
             association.ShouldSendControl(notification).Should().BeFalse("the notice concerns the previous incarnation");
-            association.PrepareControlRestart();
-            association.ControlQueueCount.Should().Be(0);
-        }
-
-        [Fact(DisplayName = "Quarantine clears pending reliable replay before an earlier retained control frame")]
-        public void Should_Clear_Quarantined_Reliable_State_Before_Queued_Control()
-        {
-            var remote = NewRemote();
-            var registry = new AssociationRegistry();
-            var association = registry.AssociationFor(remote);
-            registry.CompleteHandshake(remote, new UniqueAddress(remote, 42L));
-            var state = association.SystemMessageDeliveryState;
-            state.CurrentIncarnation = association.CurrentState.Incarnation;
-            var watch = new OutboundEnvelope(new Watch(ActorRefs.Nobody, ActorRefs.Nobody), null, "/user/target");
-            state.Buffer.Enqueue((1L, watch, DateTime.UtcNow));
-            state.NextSeq = 2;
-            var earlier = new OutboundEnvelope("earlier-retained-control", null, null);
-            association.TryEnqueueControl(earlier).Should().BeTrue();
-            association.Quarantine(42L).Should().BeTrue();
-            association.TryEnqueueControl(new OutboundEnvelope(new ArteryQuarantined(new UniqueAddress(remote, 99L), 42L), null, null));
-            association.TryEnqueueControl(new OutboundEnvelope(new ClearSystemMessageDelivery(state.CurrentIncarnation), null, null));
-
-            association.PrepareControlRestart().Should().BeFalse("quarantine resets reliable state before any queue-head barrier");
-            state.Buffer.Should().BeEmpty();
-            state.NextSeq.Should().Be(1);
-            association.ControlReader.TryPeek(out var retained).Should().BeTrue();
-            retained.Should().BeSameAs(earlier);
-        }
-
-        [Fact(DisplayName = "Stale quarantine and clear do not reset replacement incarnation reliable state")]
-        public void Should_Preserve_Replacement_Reliable_State_After_Stale_Quarantine()
-        {
-            var remote = NewRemote();
-            var registry = new AssociationRegistry();
-            var association = registry.AssociationFor(remote);
-            registry.CompleteHandshake(remote, new UniqueAddress(remote, 42L));
-            var oldIncarnation = association.CurrentState.Incarnation;
-            association.Quarantine(42L).Should().BeTrue();
-            registry.CompleteHandshake(remote, new UniqueAddress(remote, 43L));
-            var state = association.SystemMessageDeliveryState;
-            state.CurrentIncarnation = association.CurrentState.Incarnation;
-            var envelope = new OutboundEnvelope("replacement-pending", null, null);
-            state.Buffer.Enqueue((7L, envelope, DateTime.UtcNow));
-            state.NextSeq = 8;
-            association.Quarantine(42L).Should().BeFalse();
-            association.TryEnqueueControl(new OutboundEnvelope(new ClearSystemMessageDelivery(oldIncarnation), null, null));
-
-            association.PrepareControlRestart().Should().BeTrue();
-            state.Buffer.Peek().Envelope.Should().BeSameAs(envelope);
-            state.NextSeq.Should().Be(8);
-            state.CurrentIncarnation.Should().Be(association.CurrentState.Incarnation);
         }
 
         [Fact(DisplayName = "The final control gate rejects reliable replay already held downstream when quarantined")]
@@ -315,54 +196,43 @@ namespace Akka.Remote.Tests.Artery
             association.ShouldSendControl(new OutboundEnvelope(new ArteryHeartbeat(), null, null)).Should().BeTrue();
         }
 
-        [Fact(DisplayName = "8857: unacknowledged delivery state survives an idle-control decision unchanged")]
-        public void Should_Preserve_Unacknowledged_Delivery_State()
-        {
-            var association = new AssociationRegistry().AssociationFor(NewRemote());
-            var state = association.SystemMessageDeliveryState;
-            var envelope = new OutboundEnvelope("unacknowledged", null, "/user/target");
-            var sentAt = DateTime.UtcNow;
-            state.Buffer.Enqueue((7L, envelope, sentAt));
-            state.NextSeq = 8;
-            state.CurrentIncarnation = 2;
-
-            association.PrepareControlRestart().Should().BeTrue("reliable work remains even with an empty channel");
-            state.Buffer.Peek().Should().Be((7L, envelope, sentAt));
-            state.NextSeq.Should().Be(8);
-            state.CurrentIncarnation.Should().Be(2);
-            association.IsControlShutDown.Should().BeFalse();
-        }
-
-        [Fact(DisplayName = "8857: failed-control cleanup applies local delivery clears but ignores stale incarnations")]
-        public void Should_Apply_Current_Delivery_Clear_Without_Reviving_Stale_State()
-        {
-            var association = new AssociationRegistry().AssociationFor(NewRemote());
-            var state = association.SystemMessageDeliveryState;
-            state.Buffer.Enqueue((1L, new OutboundEnvelope("pending", null, null), DateTime.UtcNow));
-            state.NextSeq = 2;
-            state.CurrentIncarnation = 2;
-            association.TryEnqueueControl(new OutboundEnvelope(new ClearSystemMessageDelivery(1), null, null));
-            association.PrepareControlRestart().Should().BeTrue();
-            state.Buffer.Count.Should().Be(1);
-            state.NextSeq.Should().Be(2);
-
-            association.TryEnqueueControl(new OutboundEnvelope(new ClearSystemMessageDelivery(2), null, null));
-            association.PrepareControlRestart().Should().BeFalse();
-            state.Buffer.Should().BeEmpty();
-            state.NextSeq.Should().Be(1);
-            state.CurrentIncarnation.Should().Be(2);
-            association.ControlQueueCount.Should().Be(0);
-        }
-
-        [Fact(DisplayName = "8857: pending traffic in any ordinary lane prevents quiescence")]
+        [Fact(DisplayName = "Queued traffic in any ordinary lane counts, so a stopping run restarts for it")]
         public void Should_Find_Pending_Traffic_In_All_Ordinary_Lanes()
         {
             var association = new AssociationRegistry(outboundLanes: 3).AssociationFor(NewRemote());
-            association.HasQueuedOutbound.Should().BeFalse();
+            association.HasQueued(ArteryStreamId.Ordinary).Should().BeFalse();
             association.TryEnqueueOutbound(new OutboundEnvelope("last-lane", null, null), 2).Should().BeTrue();
-            association.HasQueuedOutbound.Should().BeTrue();
+            association.HasQueued(ArteryStreamId.Ordinary).Should().BeTrue();
             association.LaneReader(2).TryRead(out _).Should().BeTrue();
-            association.HasQueuedOutbound.Should().BeFalse();
+            association.HasQueued(ArteryStreamId.Ordinary).Should().BeFalse();
+        }
+
+        [Fact(DisplayName = "Control retries without limit while a system message waits anywhere in its queue, not only at the head")]
+        public void Should_See_A_System_Message_Anywhere_In_The_Control_Queue()
+        {
+            var association = new AssociationRegistry().AssociationFor(NewRemote());
+            association.IsSystemMessageOwed.Should().BeFalse();
+            association.TryEnqueueControl(new OutboundEnvelope(new ArteryHeartbeat(), null, null)).Should().BeTrue();
+            association.IsSystemMessageOwed.Should().BeFalse("a heartbeat is housekeeping");
+
+            association.TryEnqueueControl(new OutboundEnvelope(new Watch(ActorRefs.Nobody, ActorRefs.Nobody), null, "/user/target")).Should().BeTrue();
+            association.IsSystemMessageOwed.Should().BeTrue("a Watch waits behind the heartbeat");
+
+            association.DrainControlToDropped(_ => { });
+            association.IsSystemMessageOwed.Should().BeFalse("the drain took the Watch");
+        }
+
+        [Fact(DisplayName = "A system message read from the control queue is no longer owed, even if the run loses it before the delivery stage")]
+        public void Should_Stop_Owing_A_System_Message_Once_It_Is_Read()
+        {
+            var association = new AssociationRegistry().AssociationFor(NewRemote());
+            association.TryEnqueueControl(new OutboundEnvelope(new Watch(ActorRefs.Nobody, ActorRefs.Nobody), null, "/user/target")).Should().BeTrue();
+
+            // What the stream's source does; the run may then be aborted with the element in flight.
+            association.ControlReader.TryRead(out _).Should().BeTrue();
+
+            association.IsSystemMessageOwed.Should().BeFalse("it is in flight, not owed");
+            association.SystemMessageDeliveryState.QueuedForControl.Should().Be(0);
         }
     }
 }

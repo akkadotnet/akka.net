@@ -12,7 +12,7 @@ namespace Akka.Event
     /// <summary>
     /// Internal wrapper used to enrich log messages with structured context properties.
     /// </summary>
-    internal sealed class ContextLoggingAdapter : ILoggingAdapter
+    internal sealed class ContextLoggingAdapter : ITraceLoggingAdapter
     {
         private readonly ILoggingAdapter _inner;
         private readonly KeyValuePair<string, object>[] _context;
@@ -25,6 +25,8 @@ namespace Akka.Event
 
         public ILogMessageFormatter Formatter => _inner.Formatter;
 
+        public bool IsTraceEnabled => _inner.IsTraceEnabled();
+
         public bool IsDebugEnabled => _inner.IsDebugEnabled;
 
         public bool IsInfoEnabled => _inner.IsInfoEnabled;
@@ -33,7 +35,7 @@ namespace Akka.Event
 
         public bool IsErrorEnabled => _inner.IsErrorEnabled;
 
-        public bool IsEnabled(LogLevel logLevel) => _inner.IsEnabled(logLevel);
+        public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.TraceLevel ? IsTraceEnabled : _inner.IsEnabled(logLevel);
 
         public ILoggingAdapter WithContext(string name, object value)
         {

@@ -59,6 +59,7 @@ public sealed class ClusterMessagePackSerializerSpec : ClusterV2PortSpec
     [Theory(DisplayName = "Should_ThrowSerializationException_When_NilRoleOrRouterPoolBytesAreInvalid")]
     [InlineData("join-nil-role")]
     [InlineData("pool-garbage")]
+    [InlineData("join-bad-app-version")]
     public void Should_ThrowSerializationException_When_NilRoleOrRouterPoolBytesAreInvalid(string kind)
     {
         // Arrange
@@ -66,6 +67,9 @@ public sealed class ClusterMessagePackSerializerSpec : ClusterV2PortSpec
         var manifest = kind == "pool-garbage" ? ClusterMessageSerializer.ClusterRouterPoolManifest : ClusterMessageSerializer.JoinManifest;
         var bytes = kind switch
         {
+            // "1.2.3-4" becomes "1.2.3.4"
+            "join-bad-app-version" => serializer.ToBinary(new InternalClusterAction.Join(ClusterWireCases.First, ImmutableHashSet<string>.Empty, AppVersion.Create("1.2.3-4")))
+                .Select(b => b == (byte)'-' ? (byte)'.' : b).ToArray(),
             "pool-garbage" => Pack((ref MessagePack.MessagePackWriter w) => w.WriteBinary(new byte[] { 0xff, 0xff, 0xff, 0xff })),
             _ => Pack((ref MessagePack.MessagePackWriter w) =>
             {

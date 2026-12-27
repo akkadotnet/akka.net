@@ -69,6 +69,28 @@ namespace Akka.Hosting.Tests
             system.Serialization.FindSerializerFor(CustomSerializedMessage.Instance).Should().BeOfType<CustomSerializer>();
         }
 
+        [Fact(DisplayName = "Should_RoundTripMessages_When_GeneratedSerializerPassedAsTypeArgument")]
+        public void Should_RoundTripMessages_When_GeneratedSerializerPassedAsTypeArgument()
+        {
+            var services = new ServiceCollection();
+            services.AddAkka("GenericSerializerSys", builder =>
+            {
+                builder.WithCustomSerializer<HostingGeneratedSerializer>().Should().BeSameAs(builder);
+            });
+
+            using var provider = services.BuildServiceProvider();
+            using var system = provider.GetRequiredService<ActorSystem>();
+            var message = new HostingGreeting("hello");
+            var serializer = system.Serialization.FindSerializerFor(message);
+            serializer.Should().BeOfType<HostingGeneratedSerializer>();
+            serializer.Identifier.Should().Be(120001);
+            system.Serialization.FindSerializerFor(new HostingAdditionalMessage()).Should().BeSameAs(serializer);
+
+            var bytes = serializer.ToBinary(message);
+            var manifest = Akka.Serialization.Serialization.ManifestFor(serializer, message);
+            system.Serialization.Deserialize(bytes, serializer.Identifier, manifest).Should().Be(message);
+        }
+
         [Fact]
         public void ShouldAddCustomSerializer()
         {
@@ -90,6 +112,9 @@ namespace Akka.Hosting.Tests
 
     [AkkaSerializable(Manifest = "generated", AllowEmpty = true)]
     public sealed class HostingGeneratedMessage : IHostingGeneratedMessage;
+
+    [AkkaSerializable(Manifest = "greeting")]
+    public sealed record HostingGreeting([property: AkkaField(1)] string Text) : IHostingGeneratedMessage;
 
     [AkkaSerializable(Manifest = "additional", AllowEmpty = true)]
     public sealed class HostingAdditionalMessage;

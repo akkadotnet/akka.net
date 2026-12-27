@@ -215,6 +215,7 @@ namespace Akka.Cluster.Benchmarks.Sharding
                 "Filename=file:memdb-journal-" + DbId.IncrementAndGet() + ".db;Mode=Memory;Cache=Shared";
             var config = $@"
                 akka.actor.provider = cluster
+                akka.actor.serialization-settings.allow-unregistered-types = on
                 akka.remote.dot-netty.tcp.port = 0
                 akka.cluster.sharding.state-store-mode=persistence
                 akka.cluster.sharding.remember-entities = {BoolToToggle(rememberEntities)}
@@ -240,6 +241,7 @@ namespace Akka.Cluster.Benchmarks.Sharding
         {
             var config = $@"
                 akka.actor.provider = cluster
+                akka.actor.serialization-settings.allow-unregistered-types = on
                 akka.remote.dot-netty.tcp.port = 0
                 akka.cluster.sharding.state-store-mode=ddata
                 akka.cluster.sharding.remember-entities = {BoolToToggle(rememberEntities)}";

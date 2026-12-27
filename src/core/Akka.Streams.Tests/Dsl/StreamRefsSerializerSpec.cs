@@ -31,6 +31,7 @@ namespace Akka.Streams.Tests
               actor {{
                 provider = remote
                 serialize-messages = off
+                serialization-settings.allow-unregistered-types = on
               }}
               remote.dot-netty.tcp {{
                 port = {address.Port}
@@ -138,6 +139,7 @@ namespace Akka.Streams.Tests
               actor {{
                 provider = remote
                 serialize-messages = off
+                serialization-settings.allow-unregistered-types = on
               }}
               remote.dot-netty.tcp {{
                 port = {address.Port}

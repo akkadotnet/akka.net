@@ -57,6 +57,7 @@ namespace Akka.Remote.Tests
                    
                                akka {
                                  actor.provider = remote
+                                 actor.serialization-settings.allow-unregistered-types = on
                    
                                  remote {
                                    transport = "Akka.Remote.Remoting,Akka.Remote"
@@ -108,6 +109,7 @@ namespace Akka.Remote.Tests
                    
                                akka {
                                  actor.provider = remote
+                                 actor.serialization-settings.allow-unregistered-types = on
                    
                                  remote {
                                    transport = "Akka.Remote.Remoting,Akka.Remote"

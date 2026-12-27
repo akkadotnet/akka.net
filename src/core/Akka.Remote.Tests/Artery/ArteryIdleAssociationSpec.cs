@@ -8,7 +8,6 @@
 #nullable enable
 
 using System;
-using System.Reflection;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Configuration;
@@ -32,9 +31,6 @@ namespace Akka.Remote.Tests.Artery
             akka.remote.artery.advanced.handshake-retry-interval = 100ms
             """);
 
-        private static readonly MethodInfo ScheduleRestart = typeof(ArteryRemoting).GetMethod(
-            "ScheduleOutboundRestart", BindingFlags.NonPublic | BindingFlags.Instance)!;
-
         public ArteryIdleAssociationSpec(ITestOutputHelper output) : base(ConfigFor(), output)
         {
         }
@@ -42,62 +38,6 @@ namespace Akka.Remote.Tests.Artery
         private sealed class Echo : ReceiveActor
         {
             public Echo() => ReceiveAny(message => Sender.Tell(message));
-        }
-
-        [Fact(DisplayName = "8857: a fresh ordinary handshake queued during control backoff eventually wakes the quiescent control stream")]
-        public async Task Should_Complete_Handshake_When_Fresh_Request_Arrives_During_Control_Backoff()
-        {
-            var cancellation = TestContext.Current.CancellationToken;
-            var peer = ActorSystem.Create("IdleHandshakePeer", ConfigFor());
-            try
-            {
-                peer.ActorOf(Props.Create(() => new Echo()), "echo");
-                var address = RARP.For(peer).Provider.DefaultAddress;
-                var transport = (ArteryRemoting)RARP.For(Sys).Provider.Transport;
-                var association = transport.Registry.AssociationFor(address);
-                // Hold the gate as a just-failed control materialization would. Its backoff
-                // callback may discard the first request; the handshake retry must wake it again.
-                association.EnsureControlOutboundMaterialized(_ => { });
-                ScheduleRestart.Invoke(transport, new object[] { address, association, ArteryStreamId.Control });
-                Sys.ActorSelection($"{address}/user/echo").Tell("fresh-demand", TestActor);
-                await ExpectMsgAsync("fresh-demand", TimeSpan.FromSeconds(10), cancellationToken: cancellation);
-                association.CurrentState.UniqueRemoteAddress.Should().NotBeNull();
-            }
-            finally
-            {
-                await peer.Terminate().AwaitWithTimeout(TimeSpan.FromSeconds(10));
-            }
-        }
-
-        [Fact(DisplayName = "8857: a handshake-held message returned after idle backoff still wakes a consumer")]
-        public async Task Should_Wake_On_A_Late_Returned_Handshake_Message()
-        {
-            var cancellation = TestContext.Current.CancellationToken;
-            var peer = ActorSystem.Create("LateReturnedMessagePeer", ConfigFor());
-            try
-            {
-                peer.ActorOf(Props.Create(() => new Echo()), "echo");
-                var address = RARP.For(peer).Provider.DefaultAddress;
-                var transport = (ArteryRemoting)RARP.For(Sys).Provider.Transport;
-                var association = transport.Registry.AssociationFor(address);
-                association.EnsureOutboundMaterialized(_ => { });
-                ScheduleRestart.Invoke(transport, new object[] { address, association, ArteryStreamId.Ordinary });
-                await AwaitAssertAsync(() => association.IsOutboundMaterialized.Should().BeFalse(),
-                    TimeSpan.FromSeconds(5), cancellationToken: cancellation);
-
-                // TerminationWatcher can complete before upstream PostStop returns its held
-                // envelope. The backoff may have already made the association dormant by then.
-                var returned = new OutboundEnvelope("late-return",
-                    TestActor.Path.ToStringWithAddress(RARP.For(Sys).Provider.DefaultAddress), $"{address}/user/echo");
-                var returnMethod = typeof(ArteryRemoting).GetMethod("ReturnUndeliveredOutboundElement",
-                    BindingFlags.NonPublic | BindingFlags.Instance)!;
-                returnMethod.Invoke(transport, new object[] { address, association, ArteryStreamId.Ordinary, returned, association.BeginCarryGeneration(0), 0 });
-                await ExpectMsgAsync("late-return", TimeSpan.FromSeconds(5), cancellationToken: cancellation);
-            }
-            finally
-            {
-                await peer.Terminate().AwaitWithTimeout(TimeSpan.FromSeconds(10));
-            }
         }
 
         [Fact(DisplayName = "8857: new traffic wakes an idle association and reaches a replacement actor system with a fresh UID")]

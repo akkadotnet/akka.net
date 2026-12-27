@@ -3074,7 +3074,8 @@ namespace Akka.Streams.Implementation.Fusing
                 }
             }
 
-            private bool IsEnabled(LogLevel level) => level != Attributes.LogLevels.Off;
+            private bool IsEnabled(LogLevel level) =>
+                level != Attributes.LogLevels.Off && (level != LogLevel.TraceLevel || _log.IsTraceEnabled());
         }
 
         #endregion

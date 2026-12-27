@@ -614,6 +614,21 @@ namespace Akka.Tests.Actor
                 .Should().Throw<IllegalActorNameException>();
         }
 
+        [Fact(DisplayName = "Should_KeepWildcardFanOutFlag_When_SelectionIsForwarded")]
+        public async Task Should_KeepWildcardFanOutFlag_When_SelectionIsForwarded()
+        {
+            // The parent receives the selection and forwards it through a child that has no local cell.
+            var parent = await CreateWideUidParent("fan-out-parent");
+            var probe = CreateTestProbe();
+            SelectionPathElement[] path = [new SelectChildName("wide"), new SelectChildName("missing")];
+
+            // A missing target is only reported when the selection did not come from a wildcard.
+            parent.Tell(new ActorSelectionMessage(new Identify(1), path, wildCardFanOut: true), probe.Ref);
+            parent.Tell(new ActorSelectionMessage(new Identify(2), path), probe.Ref);
+
+            (await probe.ExpectMsgAsync<ActorIdentity>()).MessageId.Should().Be(2);
+        }
+
         [Fact]
         public async Task An_ActorSelection_must_forward_to_selection()
         {

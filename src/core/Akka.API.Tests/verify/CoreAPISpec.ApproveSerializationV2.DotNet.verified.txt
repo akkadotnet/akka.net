@@ -37,6 +37,8 @@ namespace Akka.Serialization.V2
         public virtual bool TryMatchTypeManifest(Akka.Serialization.V2.ITypeVisitor<bool> matcher, out string manifest) { }
         public virtual bool TryVisitType<TResult>(string manifest, Akka.Serialization.V2.ITypeVisitor<TResult> visitor, out TResult result) { }
         protected void WriteEnvelopePayload(ref SerializerFoundation.BufferWriterWriteBuffer writer, object? payload) { }
+        protected static void EnterNested() { }
+        protected static void ExitNested() { }
         protected static byte ReadByte(ref MessagePack.MessagePackReader reader) { }
         protected static char ReadChar(ref MessagePack.MessagePackReader reader) { }
         protected static System.DateTime ReadDateTime(ref MessagePack.MessagePackReader reader) { }

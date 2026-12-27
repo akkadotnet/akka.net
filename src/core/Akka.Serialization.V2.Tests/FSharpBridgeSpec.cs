@@ -9,9 +9,11 @@
 
 using System;
 using System.Collections.Immutable;
+using System.Linq;
 using System.Runtime.Serialization;
 using Akka.Actor;
 using Akka.Actor.Setup;
+using Akka.Serialization.V2.FSharp.Bridge;
 using Akka.Serialization.V2.FSharp.TestTypes;
 using Akka.Serialization.V2.Tests.Harness;
 using Akka.TestKit;
@@ -41,6 +43,8 @@ public sealed class FSharpBridgeSpec : AkkaSpec
         { "struct union, fields", Position.NewRelative(3, 4) },
         { "unions nested in a record", new Nested(Created, Token.NewToken(new TokenValue("abc")),
             Chain.NewLink(1, Chain.NewLink(2, Chain.End)), Position.NewRelative(3, 4), new[] { ProtocolEvent.Heartbeat, Created }) },
+        { "self-nesting union at the depth limit", new Nested(Created, Token.NewToken(new TokenValue("abc")),
+            Enumerable.Range(1, 99).Aggregate(Chain.End, (tail, head) => Chain.NewLink(head, tail)), Position.Unknown, Array.Empty<ProtocolEvent>()) },
         { "union behind an interface field", new ProtocolEnvelope(Created) },
         { "F# collections", new Collections(ListModule.OfSeq(new[] { ProtocolEvent.Heartbeat, Created }),
             MapModule.OfSeq(new[] { Tuple.Create("events", ListModule.OfSeq(new[] { Created })),
@@ -62,6 +66,14 @@ public sealed class FSharpBridgeSpec : AkkaSpec
         { "C# named tuple with Rest", new CSharpTuple((1, 2, 3, 4, 5, 6, 7, null)) },
         { "C# nullable tuple", new CSharpTuple(null) },
     };
+
+    [Fact(DisplayName = "Should_ThrowSerializationException_When_AnFSharpUnionNestsTooDeeply")]
+    public void Should_ThrowSerializationException_When_AnFSharpUnionNestsTooDeeply()
+    {
+        var tooDeep = new Nested(Created, Token.NewToken(new TokenValue("abc")),
+            Enumerable.Range(1, 100).Aggregate(Chain.End, (tail, head) => Chain.NewLink(head, tail)), Position.Unknown, Array.Empty<ProtocolEvent>());
+        Assert.Throws<SerializationException>(() => Sys.Serialization.FindSerializerFor(tooDeep).ToBinary(tooDeep));
+    }
 
     [Theory(DisplayName = "Should_RoundTrip_When_ProtocolIsDeclaredInFSharp")]
     [MemberData(nameof(Values))]
@@ -158,16 +170,6 @@ public sealed class FSharpBridgeSpec : AkkaSpec
                 public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
             }
             """);
-}
-
-[AkkaSerializable(Manifest = "csharp-tuple")]
-public sealed record CSharpTuple([property: AkkaField(1)]
-    (int First, int Second, int Third, int Fourth, int Fifth, int Sixth, int Seventh, string? Eighth)? Value) : IProtocol;
-
-[AkkaSerializer<IProtocol>("fsharp-bridge", 130103)]
-public sealed partial class FSharpBridgeSerializer : AkkaSerializer
-{
-    public static partial SerializerDetails CreateSerializerDetails(ExtendedActorSystem system);
 }
 
 [AkkaSerializer<IOriginal>("fsharp-original", 130104)]

@@ -75,6 +75,7 @@ unless the application is deliberately changing it.
 | `akka.remote.dot-netty.tcp.port` and `public-port` | `akka.remote.artery.bind.port` and `canonical.port`, respectively. The default port changes from `2552` to `25520`. You can explicitly keep an existing port during a coordinated switch. |
 | `akka.remote.enabled-transports` | Select Artery with `akka.remote.artery.enabled = on`; do not add it as a classic transport driver. |
 | `akka.remote.dot-netty.tcp.maximum-frame-size` | Review `akka.remote.artery.advanced.maximum-frame-size` against actual serialized message sizes; the protocols have different envelope overhead. |
+| `akka.remote.dot-netty.tcp.connection-timeout` | `akka.remote.artery.advanced.tcp.connection-timeout`. The default changes from `15s` to `5s`. A connect that takes longer counts as a failed attempt of the outbound stream. With TLS on, the TLS handshake timeout is added to it. |
 | `akka.remote.dot-netty.tcp.ssl` | Create an `ArteryTlsSetup` or set the Hosting TLS profile, as described below. |
 | Classic buffer, batching, connection, and transport-adapter settings | Review the Artery settings individually; DotNetty-specific keys do not tune Artery. |
 

@@ -31,7 +31,7 @@ namespace Akka.Remote.Tests.Artery
             var context = new AssociationRegistryInboundContext(registry, Local, static (_, _) => { });
             context.CompleteHandshake(new UniqueAddress(Remote, RemoteUid));
             var association = registry.AssociationFor(Remote);
-            (close ? association.Close(RemoteUid) : association.Quarantine(RemoteUid)).Should().BeTrue();
+            (close ? association.Close(RemoteUid, new OutboundStreamStoppedException("test")) is not null : association.Quarantine(RemoteUid)).Should().BeTrue();
             return (context, association);
         }
 

@@ -645,7 +645,7 @@ namespace Akka.DistributedData
         {
             var localValue = GetData(key.Id);
 
-            _log.Debug("Received get for key {0}, local value {1}, consistency: {2}", key.Id, localValue, consistency);
+            _log.Trace("Received get for key {0}, local value {1}, consistency: {2}", key.Id, localValue, consistency);
 
             if (IsLocalGet(consistency))
             {
@@ -721,7 +721,7 @@ namespace Akka.DistributedData
 
                 // case Success((envelope, delta)) ⇒
 
-                _log.Debug("Received Update for key {0}", key);
+                _log.Trace("Received Update for key {0}", key);
 
                 if (!TryPrepareV2Data(key.Id, envelope, delta, out var digest, out var serializationError))
                 {
@@ -1117,9 +1117,8 @@ namespace Akka.DistributedData
         {
             try
             {
-                var isDebug = _log.IsDebugEnabled;
-                if (isDebug)
-                    _log.Debug("Received DeltaPropagation from [{0}], containing [{1}]", from.Address,
+                if (_log.IsTraceEnabled())
+                    _log.Trace("Received DeltaPropagation from [{0}], containing [{1}]", from.Address,
                         string.Join(", ", deltas.Select(d => $"{d.Key}:{d.Value.FromSeqNr}->{d.Value.ToSeqNr}")));
 
                 if (IsNodeRemoved(from, deltas.Keys))
@@ -1152,7 +1151,7 @@ namespace Akka.DistributedData
                             }
                             else
                             {
-                                _log.Debug("Applying DeltaPropagation from [{0}] for [{1}] with sequence numbers [{2}-{3}], current was [{4}]", from.Address, key, delta.FromSeqNr, delta.ToSeqNr, currentSeqNr);
+                                _log.Trace("Applying DeltaPropagation from [{0}] for [{1}] with sequence numbers [{2}-{3}], current was [{4}]", from.Address, key, delta.FromSeqNr, delta.ToSeqNr, currentSeqNr);
                                 var newEnvelope = envelope.WithDeltaVersions(VersionVector.Create(from, delta.ToSeqNr));
                                 WriteAndStore(key, newEnvelope, reply);
                             }

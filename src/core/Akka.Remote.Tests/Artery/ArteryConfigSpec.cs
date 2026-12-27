@@ -105,6 +105,7 @@ namespace Akka.Remote.Tests.Artery
 
             // Association outbound-stream lifecycle: reconnect (design.md group 9).
             settings.OutboundRestartBackoff.Should().Be(1.Seconds());
+            settings.TcpConnectionTimeout.Should().Be(5.Seconds(), "Pekko's default");
 
             // Shutdown flush -- same default as classic remoting's flush-wait-on-shutdown.
             settings.FlushWaitOnShutdown.Should().Be(2.Seconds());
@@ -165,6 +166,7 @@ namespace Akka.Remote.Tests.Artery
         [InlineData("akka.remote.artery.advanced.give-up-system-message-after = 0s")]
         [InlineData("akka.remote.artery.advanced.outbound-restart-backoff = 0s")]
         [InlineData("akka.remote.artery.advanced.tcp.pipe-buffer-size = 0b")]
+        [InlineData("akka.remote.artery.advanced.tcp.connection-timeout = 0s")]
         [InlineData("akka.remote.artery.advanced.outbound-message-queue-size = 0")]
         [InlineData("akka.remote.artery.advanced.outbound-control-queue-size = 0")]
         public void Should_ThrowConfigurationException_When_ArterySettingIsInvalid(string overrideHocon)

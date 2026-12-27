@@ -8,6 +8,8 @@
 #nullable enable
 using Akka.Actor;
 using Akka.Cluster;
+using Akka.Cluster.Metrics;
+using Akka.Dispatch.SysMsg;
 using Akka.Event;
 using Akka.Remote;
 using Akka.Serialization;
@@ -49,6 +51,9 @@ internal static class ArteryScenarios
             Require(legacySystem.Serialization.FindSerializerForType(typeof(IClusterMessage)).Identifier == 5
                     && v2System.Serialization.FindSerializerForType(typeof(IClusterMessage)).Identifier == 45,
                 "The two cluster nodes must use different wire formats for cluster messages.");
+            Require(legacySystem.Serialization.FindSerializerForType(typeof(Watch)).Identifier == 22
+                    && v2System.Serialization.FindSerializerForType(typeof(Watch)).Identifier == 62,
+                "The two cluster nodes must use different wire formats for system messages.");
 
             var v2Removed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var legacyMembership = ObserveMembership(legacy, v2.SelfAddress, v2Removed);
@@ -57,16 +62,29 @@ internal static class ArteryScenarios
             await v2.JoinAsync(legacy.SelfAddress, cancellationToken);
             await Task.WhenAll(legacyMembership, v2Membership).WaitAsync(cancellationToken);
 
+            // Exercise the default providers on a real cluster node with dynamic loading disabled.
+            var metrics = ClusterMetrics.Get(legacySystem);
+            Require(metrics.Strategy.MaxNumberOfRetries == metrics.Settings.SupervisorStrategyConfiguration.GetInt("maxNrOfRetries"),
+                "The default metrics strategy did not use its configured retry limit.");
+            using (var collector = new MetricsCollectorBuilder().Build(legacySystem))
+            {
+                Require(collector.Sample().Address.Equals(legacy.SelfAddress),
+                    "The default metrics collector did not sample the local cluster node.");
+            }
+
+            Require(legacySystem.Serialization.FindSerializerForType(typeof(ActorSelectionMessage)).Identifier == 6
+                    && v2System.Serialization.FindSerializerForType(typeof(ActorSelectionMessage)).Identifier == 46,
+                "The two nodes must use different wire formats for actor selections.");
+            await VerifyEchoAsync(v2System.ActorSelection($"{legacy.SelfAddress}/user/pr*"), "legacy", cancellationToken);
+            await VerifyEchoAsync(legacySystem.ActorSelection($"{v2.SelfAddress}/user/pr*"), "v2", cancellationToken);
+
             var remoteLegacy = await ResolveProbeAsync(v2System, legacy.SelfAddress, cancellationToken);
             var remoteV2 = await ResolveProbeAsync(legacySystem, v2.SelfAddress, cancellationToken);
             await VerifyEchoAsync(remoteLegacy, "legacy", cancellationToken);
             await VerifyEchoAsync(remoteV2, "v2", cancellationToken);
 
-            var terminated = new TaskCompletionSource<Terminated>(TaskCreationOptions.RunContinuationsAsynchronously);
-            legacySystem.ActorOf(Props.Create(() => new WatchAndStopActor(remoteV2, terminated)));
-            var result = await terminated.Task.WaitAsync(cancellationToken);
-            Require(result.ActorRef.Equals(remoteV2) && result.ExistenceConfirmed && !result.AddressTerminated,
-                $"Remote DeathWatch reported {result} for {remoteV2}, address terminated: {result.AddressTerminated}.");
+            await VerifyDeathWatchAsync(legacySystem, remoteV2, cancellationToken);
+            await VerifyDeathWatchAsync(v2System, remoteLegacy, cancellationToken);
 
             legacySystem.Log.Info(Marker);
             v2System.Log.Info(Marker);
@@ -85,7 +103,7 @@ internal static class ArteryScenarios
 
         v2Logs.ThrowIfAnyProblems("Artery V2 shutdown");
         legacyLogs.ThrowIfAnyProblems("Artery legacy shutdown");
-        Console.WriteLine("[artery-aot] OK members=2 round-trips=2 deathwatch=1");
+        Console.WriteLine("[artery-aot] OK members=2 round-trips=2 selection-round-trips=2 deathwatch=2");
     }
 
     private static async Task StopAsync(IHost host, ActorSystem? system)
@@ -120,6 +138,7 @@ internal static class ArteryScenarios
                     enabled = on
                     canonical.hostname = "127.0.0.1"
                     canonical.port = 0
+                    advanced.inbound-lanes = 4
                 }
                 """, HoconAddMode.Prepend);
             akka.WithCustomSerializer(ArteryProbeSerializer.CreateSerializerDetails);
@@ -150,11 +169,21 @@ internal static class ArteryScenarios
         return remote;
     }
 
-    private static async Task VerifyEchoAsync(IActorRef remote, string peer, CancellationToken cancellationToken)
+    private static async Task VerifyEchoAsync(ICanTell remote, string peer, CancellationToken cancellationToken)
     {
         var nonce = Guid.NewGuid().ToString("N");
         var response = await remote.Ask<ProbeReply>(new ProbeRequest(nonce), Timeout, cancellationToken);
         Require(response == new ProbeReply(peer, nonce), $"Unexpected response from {peer}: {response}.");
+    }
+
+    private static async Task VerifyDeathWatchAsync(ActorSystem system, IActorRef remote,
+        CancellationToken cancellationToken)
+    {
+        var terminated = new TaskCompletionSource<Terminated>(TaskCreationOptions.RunContinuationsAsynchronously);
+        system.ActorOf(Props.Create(() => new WatchAndStopActor(remote, terminated)));
+        var result = await terminated.Task.WaitAsync(cancellationToken);
+        Require(result.ActorRef.Equals(remote) && result.ExistenceConfirmed && !result.AddressTerminated,
+            $"Remote DeathWatch reported {result} for {remote}, address terminated: {result.AddressTerminated}.");
     }
 
     private static void Require(bool condition, string message)

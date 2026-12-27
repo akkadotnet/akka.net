@@ -68,17 +68,21 @@ namespace Akka.Remote.Tests.Artery
             public Address Address => RARP.For(System).Provider.DefaultAddress;
             public Association AssociationTo(Node other) => ((ArteryRemoting)RARP.For(System).Provider.Transport).Registry.AssociationFor(other.Address);
 
-            public static Node Create(string name, int port = 0, bool flushOnShutdown = true)
+            public static Node Create(string name, int port = 0, bool flushOnShutdown = true, bool debugLog = false)
             {
                 var node = new Node();
                 var config = ArteryConfig(port);
+                if (debugLog)
+                    config = ConfigurationFactory.ParseString("akka.loglevel = DEBUG").WithFallback(config);
                 if (!flushOnShutdown)
                     config = ConfigurationFactory.ParseString("akka.remote.artery.advanced.flush-wait-on-shutdown = 0s").WithFallback(config);
                 var setup = ActorSystemSetup.Create(BootstrapSetup.Create().WithConfig(config))
                     .WithSetup(new ArteryTransportSetup(
                         dropOutboundControlMessage: node.OnControl,
-                        onOutboundControlStarted: (_, abort) =>
+                        onOutboundConnectionStarted: (_, streamId, abort) =>
                         {
+                            if (streamId != ArteryStreamId.Control)
+                                return;
                             Volatile.Write(ref node._abort, abort);
                             Interlocked.Increment(ref node._connections);
                         }));
@@ -166,7 +170,7 @@ namespace Akka.Remote.Tests.Artery
                 association.TryEnqueueControl(new OutboundEnvelope(new Terminate(), null, old.Path.ToString())).Should().BeTrue();
                 var retiredStreams = new List<Task>();
                 association.CollectOutboundStreamCompletions(retiredStreams);
-                association.Close(uid).Should().BeTrue();
+                association.Close(uid, new OutboundStreamStoppedException("closed by the test")).Should().NotBeNull();
                 association.IsClosed(uid).Should().BeTrue();
                 association.IsQuarantined(uid).Should().BeFalse();
 
@@ -177,7 +181,7 @@ namespace Akka.Remote.Tests.Artery
                     association.IsOutboundMaterialized.Should().BeFalse();
                     association.SystemMessageDeliveryState.Buffer.Count.Should().Be(0);
                     association.ControlQueueCount.Should().Be(0);
-                    association.HasQueuedOutbound.Should().BeFalse();
+                    association.HasQueued(ArteryStreamId.Ordinary).Should().BeFalse();
                 }, 5.Seconds(), cancellationToken: cancellation);
                 attempts = a.Connections;
                 a.System.ActorSelection($"{b.Address}/system/remote-watcher").Tell(RemoteWatcher.Heartbeat.Instance);
@@ -192,7 +196,7 @@ namespace Akka.Remote.Tests.Artery
                 await ExpectRealTerminatedAsync(a, replacement, "new");
                 var replacementAddress = association.CurrentState.UniqueRemoteAddress!.Value;
                 replacementAddress.Uid.Should().NotBe(uid);
-                association.Close(uid).Should().BeFalse("repeating a close must leave the replacement alone");
+                association.Close(uid, new OutboundStreamStoppedException("closed by the test")).Should().BeNull("repeating a close must leave the replacement alone");
                 association.CompleteOutboundHandshake(new UniqueAddress(b.Address, uid))
                     .Updated.UniqueRemoteAddress.Should().Be(replacementAddress, "a late handshake from the old UID must not revive it");
             }
@@ -273,8 +277,11 @@ namespace Akka.Remote.Tests.Artery
         [InlineData(false)]
         public async Task Should_StopRemoteActor_When_PeerRestartedAndFirstSystemMessageToNewIncarnationIsSent(bool leaveUnacked)
         {
-            var a = Node.Create("RestartUnackedA");
-            var b1 = Node.Create("RestartUnackedB");
+            // All three systems log to the test output, so a failure shows what each side saw.
+            var a = Node.Create("RestartUnackedA", debugLog: true);
+            var b1 = Node.Create("RestartUnackedB", debugLog: true);
+            InitializeLogger(a.System, "A: ");
+            InitializeLogger(b1.System, "B1: ");
             Node? b2 = null;
             try
             {
@@ -295,7 +302,8 @@ namespace Akka.Remote.Tests.Artery
                 await b1.System.Terminate().AwaitWithTimeout(10.Seconds());
 
                 // Same address, new uid.
-                b2 = Node.Create("RestartUnackedB", port);
+                b2 = Node.Create("RestartUnackedB", port, debugLog: true);
+                InitializeLogger(b2.System, "B2: ");
                 var target = b2.System.ActorOf(Props.Create(() => new Echo()), "new");
                 var targetProbe = CreateTestProbe(b2.System);
                 await targetProbe.WatchAsync(target);

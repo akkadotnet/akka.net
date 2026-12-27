@@ -112,7 +112,8 @@ Can't edit the message type because it comes from a NuGet package? You can still
 
 Declare a `sealed partial class` that derives from `AkkaSerializer`. Annotate it with
 `[AkkaSerializer<TProtocol>("name", id)]`. The generator adds the public static
-`CreateSerializerDetails(system)` factory.
+`CreateSerializerDetails(system)` factory and declares that the class implements
+`ISerializerDetailsFactory`.
 
 ```csharp
 [AkkaSerializer<IOrderBenchmarkProtocol>("order-benchmark", 120001)]
@@ -145,6 +146,21 @@ With Akka.Hosting, pass the generated method directly:
 ```csharp
 builder.WithCustomSerializer(OrderBenchmarkSerializer.CreateSerializerDetails);
 ```
+
+You can also pass the serializer type. This form is available in releases after 1.6.0-beta10:
+
+```csharp
+builder.WithCustomSerializer<OrderBenchmarkSerializer>();
+```
+
+Generated serializers implement
+[`ISerializerDetailsFactory`](xref:Akka.Serialization.ISerializerDetailsFactory), which declares
+`CreateSerializerDetails` as a static abstract method. `WithCustomSerializer<TSerializer>()`
+accepts any serializer that implements it, so a hand-written serializer can implement the
+interface to use this overload too.
+
+F# code uses the type form because F# doesn't convert a method name to a delegate argument. See
+[Serializing F# Types](xref:fsharp-serialization).
 
 Without Hosting, compose one or more generated factories through core `SerializationSetup`:
 
@@ -468,7 +484,8 @@ public sealed class GapHeartbeat : IGapFixProtocol
 
 ### Nested `[AkkaSerializable]` Value Objects
 
-A field can be typed as another `[AkkaSerializable]` type, with unlimited nesting depth. A
+A field can be typed as another `[AkkaSerializable]` type. Only a type that can contain itself has a
+[nesting limit](#nesting-limit). A
 nested-only type never serves as a top-level protocol message. It needs no `Manifest`. Manifests
 exist for top-level dispatch. A nested type is never looked up by manifest on its own:
 
@@ -859,8 +876,8 @@ A field of type `Money` uses the formatter once the serializer registers it:
 * `[AkkaSerializerFormatter<Money, MoneyFormatter>]` names the formatter. The include is accepted
   only when the same serializer has this attribute for exactly the same type.
 * Register it like any generated serializer. `CreateSerializerDetails` also binds `Money` itself. In
-  HOCON, add a `serialization-bindings` row for `Money` next to the protocol interface's, or `Money`
-  silently falls back to the default serializer.
+  HOCON, add a `serialization-bindings` row for `Money` next to the protocol interface's, or
+  sending a `Money` on its own throws.
 
 [!code-csharp[Registration](../../../src/core/Akka.Docs.Tests/Serialization/ExternalTypeFormatterExample.cs?name=Registration)]
 
@@ -913,9 +930,9 @@ the matching type.
 * A new subclass is a new tag. Upgrade every node that reads before any node writes it, as in
   [Versioning and Rolling Upgrades](#versioning-and-rolling-upgrades).
 * A struct, an abstract class or an interface can also be the formatter's target, and the formatter
-  then has to cope with every implementation. If two included types are related, list the subclass
-  first: with `[AkkaSerializerIncludes<Charge>]` before `[AkkaSerializerIncludes<RecurringCharge>]`,
-  the generated code doesn't compile. Don't bind one type to two serializers that both match it.
+  then has to cope with every implementation. When included types are related, generated dispatch
+  checks the subclass before its base type regardless of registration order. Don't bind one type to
+  two serializers that both match it.
 
 A generic target such as `Box<int>` is rejected (**AKKASG011**). The generator writes `nil` itself
 for a null `?` field or collection element, and Akka.NET never sends a null message, so the
@@ -1283,14 +1300,23 @@ payload does not. An envelope can also report an [`UnknownSize`](xref:Akka.Seria
 hint, whenever the inner serializer cannot report an exact size. Unknown size is transitive. One
 unknown-size payload makes every enclosing serializer's `SizeHint` report unknown too.
 
-Envelope payloads legitimately nest a level or two. A delivery message might wrap a user payload
-that is itself enveloped. Unbounded nesting is only reachable when a message type declares itself,
-directly or transitively, as its own envelope payload. That is an application bug. Left unchecked,
-it recurses until the thread stack overflows, an uncatchable process kill. `AkkaSerializer` caps
-nesting at 100 per call. Past that depth, it throws a catchable `SerializationException` reporting
-it exceeded the maximum depth. This happens on write, size, and read alike. It matches the
-recursion limit `Google.Protobuf` already enforces. See `EnvelopeDepthGuardSpec` for the full
-behavior. That spec also proves the depth counter always unwinds after a failure.
+### Nesting Limit
+
+One message can be nested at most 100 levels deep. A level is an envelope payload, or a message whose
+type can contain itself, directly or through other messages:
+
+```csharp
+[AkkaSerializable]
+public sealed record Comment(
+    [property: AkkaField(1)] string Text,
+    [property: AkkaField(2)] Comment? ReplyTo);
+```
+
+Every message on the way back to the same type counts as a level, and so do an F# `voption` and `Result`.
+
+Past the limit, writing, sizing, and reading all throw a `SerializationException`. Without the limit, deep
+nesting would overflow the stack and kill the process. The limit is on depth, not size: a `List<Comment>`
+with 10,000 separate comments is fine. Send deeper data as a flat collection.
 
 ## Hand-Written Formatters
 
@@ -1442,6 +1468,11 @@ keys and values on that message. An explicit registration for the same target on
 takes precedence. When a serializer embeds a message from another assembly, it can use the
 default declared in that message's schema. Each nested message supplies its own defaults.
 
+Defaults declared on a base class also apply to messages that derive from it. A declaration for the
+same target on the derived message replaces the inherited one. A formatter for `Option<T>` handles an
+`Option<T>` field directly and chooses how to write `None`. If the field is missing from the bytes,
+it reads back as `None`.
+
 When the project references Akka.Streams, the generator handles `ISourceRef<T>` and
 `ISinkRef<T>` fields on its own, including collections of them. It uses `SourceRefFormatter<T>`
 and `SinkRefFormatter<T>` for the field's element type. No attribute is needed. A serializer
@@ -1585,7 +1616,7 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG008 | Error | Formatter type must not be abstract | A registered `TFormatter` is abstract and can't be instantiated. |
 | AKKASG009 | Error | Duplicate formatter registration | A serializer or message declares more than one formatter for the same target type in its own scope. |
 | AKKASG010 | Error | Formatter constructor not usable | A formatter has neither a public parameterless constructor nor one taking `ExtendedActorSystem`. |
-| AKKASG011 | Error | Formatter target type is not supported | Use a closed named type. For `Nullable<T>` fields, register a formatter for the underlying `T`. |
+| AKKASG011 | Error | Formatter target type is not supported | Use a closed named type other than `object`, which would claim every message. For `Nullable<T>` fields, register a formatter for the underlying `T`. |
 | AKKASG012 | Error | Duplicate top-level message manifest | Two top-level messages on the same serializer share a manifest. |
 | AKKASG013 | Error | Duplicate serializer id | Two `[AkkaSerializer]` classes in the compilation declare the same `SerializerId`. |
 | AKKASG014 | Error | Enum underlying type is not supported | An enum field's underlying type isn't fully `int32`-representable (for example `long` or `uint`). |

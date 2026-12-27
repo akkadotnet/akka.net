@@ -6,7 +6,7 @@ using global::MessagePack;
 
 namespace UnionElementsGolden;
 
-public sealed partial class UnionElementsSerializer
+public sealed partial class UnionElementsSerializer : global::Akka.Serialization.ISerializerDetailsFactory
 {
     public UnionElementsSerializer(global::Akka.Actor.ExtendedActorSystem system) : base(system)
     {

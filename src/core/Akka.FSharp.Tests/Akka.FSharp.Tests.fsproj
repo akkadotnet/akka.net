@@ -20,10 +20,14 @@
   <ItemGroup>
     <Content Include="App.config" />
     <Compile Include="SerializationSpecs.fs" />    
+    <Compile Include="SerializationV2Specs.fs" />
     <ProjectReference Include="..\..\contrib\cluster\Akka.Cluster.Tools\Akka.Cluster.Tools.csproj" />    
     <ProjectReference Include="..\..\contrib\serializers\Akka.Serialization.Hyperion\Akka.Serialization.Hyperion.csproj" />
     <ProjectReference Include="..\Akka.FSharp\Akka.FSharp.fsproj" />
     <ProjectReference Include="..\Akka.Remote\Akka.Remote.csproj" />
+    <ProjectReference Include="..\Akka.Serialization.V2.FSharp.Bridge\Akka.Serialization.V2.FSharp.Bridge.csproj" />
+    <ProjectReference Include="..\Akka.Serialization.V2.FSharp.TestTypes\Akka.Serialization.V2.FSharp.TestTypes.fsproj" />
+    <ProjectReference Include="..\..\contrib\hosting\Akka.Hosting\Akka.Hosting.csproj" />
     <ProjectReference Include="..\Akka.Tests.Shared.Internals.Xunit3\Akka.Tests.Shared.Internals.Xunit3.csproj" />
   </ItemGroup>
 
@@ -32,6 +36,7 @@
          Akka.Tests.Shared.Internals.Xunit3, otherwise it downgrades and NU1605 fails the restore.
          Use Update (not Include) so we don't duplicate the implicit reference (NU1504). -->
     <PackageReference Update="FSharp.Core" Version="$(FsharpVersion)" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="$(MsExtTestVersion)" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="$(TestSdkVersion)" />
     <PackageReference Include="xunit.v3" Version="$(Xunit3Version)" />
     <PackageReference Include="xunit.runner.visualstudio" Version="$(Xunit3RunnerVersion)" />

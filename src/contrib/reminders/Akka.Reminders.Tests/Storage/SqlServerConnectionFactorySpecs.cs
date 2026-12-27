@@ -1,3 +1,5 @@
+#nullable enable
+
 using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Security;
@@ -110,7 +112,9 @@ public sealed class SqlServerConnectionFactoryStorageSpecs(MsSqlContainerFixture
         var forEntity = await storage.GetRemindersForEntityAsync(entity, cancellationToken: ct);
         Assert.Equal(2, forEntity.Count);
 
+        var beforeFetch = factory.Invocations;
         var fetched = await storage.GetNextRemindersAsync(now.AddSeconds(1), now, new ReminderBatchSize(10), ct);
+        Assert.Equal(beforeFetch + 1, factory.Invocations);
         var fired = Assert.Single(fetched.Reminders);
         Assert.Equal(due.Key, fired.Key);
         Assert.Equal("due-payload", fired.Message);
@@ -147,7 +151,7 @@ public sealed class SqlServerConnectionFactoryStorageSpecs(MsSqlContainerFixture
         Assert.True(await storage.CleanUpCompletedRemindersAsync(now.AddDays(1), ct));
 
         // One connection per operation, and the storage disposed every one of them.
-        Assert.True(factory.Invocations >= 21, $"Factory invoked {factory.Invocations} time(s)");
+        Assert.Equal(20, factory.Invocations);
         Assert.Equal(factory.Invocations, factory.Disposed);
     }
 

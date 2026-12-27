@@ -6,7 +6,7 @@ using global::MessagePack;
 
 namespace FormatterGolden;
 
-public sealed partial class FormatterPositionsSerializer
+public sealed partial class FormatterPositionsSerializer : global::Akka.Serialization.ISerializerDetailsFactory
 {
     private readonly global::Akka.Serialization.V2.AddressFormatter _akkaFormatter_Akka_Actor_Address;
     private readonly global::FormatterGolden.RefFormatter _akkaFormatter_Akka_Actor_IActorRef;

@@ -6,7 +6,7 @@ using global::MessagePack;
 
 namespace ReferencedImplementorGolden.AssemblyB;
 
-public sealed partial class OrdersSerializer
+public sealed partial class OrdersSerializer : global::Akka.Serialization.ISerializerDetailsFactory
 {
     public OrdersSerializer(global::Akka.Actor.ExtendedActorSystem system) : base(system)
     {

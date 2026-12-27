@@ -6,6 +6,7 @@
 //-----------------------------------------------------------------------
 
 #nullable enable
+using System;
 using System.Collections.Immutable;
 using Akka.Actor;
 using Akka.Serialization;
@@ -23,5 +24,11 @@ namespace Akka.Persistence.Serialization
             SerializerDetails.Create("akka-persistence-snapshot", new PersistenceSnapshotSerializer(system),
                 ImmutableHashSet.Create(typeof(Snapshot)))
         );
+
+        // PersistencePluginProxy sends the plugin protocol between nodes
+        public override ImmutableHashSet<Type> ObjectSerializerTypes => ImmutableHashSet.Create(
+            typeof(IPersistenceMessage),
+            typeof(DeleteMessagesSuccess),
+            typeof(DeleteMessagesFailure));
     }
 }

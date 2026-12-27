@@ -210,8 +210,7 @@ namespace Akka.Actor
         /// <param name="m">The m.</param>
         private void ReceiveSelection(ActorSelectionMessage m)
         {
-            var selection = new ActorSelection(Self, m.Elements.ToArray());
-            selection.Tell(m.Message, Sender);
+            Akka.Actor.ActorSelection.DeliverSelection(_self, Sender, m);
         }
 
         /* SystemMessage handling */

@@ -97,6 +97,11 @@ akka {
             child.Tell("hello");
             //expect the child to forward the message to the eventstream
             await p.ExpectMsgAsync("hello");
+
+            // a recursive selection also reaches the child
+            daemon.Tell(new ActorSelectionMessage("recursive",
+                [new SelectChildName("user"), new SelectChildName("foo"), SelectChildRecursive.Instance]));
+            await p.ExpectMsgAsync("recursive");
         }
 
         [Theory(DisplayName = "Should_MatchChildByNameAndUid_When_UidDoesNotFitInInt")]

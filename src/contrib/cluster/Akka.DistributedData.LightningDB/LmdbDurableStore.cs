@@ -13,7 +13,6 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Runtime.Serialization;
 using System.Text;
 using Akka.Actor;
@@ -68,6 +67,8 @@ namespace Akka.DistributedData.LightningDB
         private readonly ReplicatorMessageSerializer _legacySerializer;
         private readonly string _legacyManifest;
         private readonly long _mapSize;
+        private readonly bool _migrate;
+        private FileStream? _lease;
 
         private readonly TimeSpan _writeBehindInterval;
         private readonly string _path;
@@ -99,6 +100,12 @@ namespace Akka.DistributedData.LightningDB
 
             _mapSize = _config.GetByteSize("map-size") ?? 100 * 1024 * 1024;
 
+            _migrate = _config.GetString("migration-mode", "auto").ToLowerInvariant() switch
+            {
+                "auto" => true,
+                "off" => false,
+                _ => throw new ConfigurationException("Expected durable.lmdb.migration-mode to be auto or off.")
+            };
             _path = _config.GetString("dir");
 
             if (string.IsNullOrEmpty(_path))
@@ -113,14 +120,37 @@ namespace Akka.DistributedData.LightningDB
         protected override void PostRestart(Exception reason)
         {
             base.PostRestart(reason);
-            // Load is only done on first start, not on restart
-            Become(Active);
+            if (reason is LoadFailedException)
+            {
+                Context.Stop(Self);
+                return;
+            }
+
+            // The replicator does not send LoadAll again after a write failure.
+            _lease = LmdbFiles.Acquire(_dir!);
+            try
+            {
+                LmdbStartup.CheckCurrent(_dir!, _mapSize);
+                Become(Active);
+            }
+            catch
+            {
+                _lease.Dispose();
+                throw;
+            }
         }
 
         protected override void PostStop()
         {
-            base.PostStop();
-            DoWriteBehind();
+            try
+            {
+                base.PostStop();
+                DoWriteBehind();
+            }
+            finally
+            {
+                _lease?.Dispose();
+            }
         }
 
         protected override void PreStart()
@@ -263,44 +293,29 @@ namespace Akka.DistributedData.LightningDB
         {
             Receive<LoadAll>(_ =>
             {
-
                 var t0 = Stopwatch.StartNew();
-                
                 try
                 {
-                    using (var env = GetLightningEnvironment())
-                    using (var tx = env.BeginTransaction(TransactionBeginFlags.ReadOnly))
-                    using(var db = tx.OpenDatabase(DatabaseName))
-                    using(var cursor = tx.CreateCursor(db))
+                    _lease = LmdbFiles.Acquire(_dir!);
+                    var data = ImmutableDictionary.CreateBuilder<string, DurableDataEnvelope>();
+                    LmdbStartup.Load(_dir!, _mapSize, _migrate, (key, value) =>
                     {
-                        var data = cursor.AsEnumerable().Select((x, _)
-                            => {
-                            var (key, value) = x;
-                            return new KeyValuePair<string, DurableDataEnvelope>(
-                                Encoding.UTF8.GetString(key.CopyToNewArray()),
-                                // Deserialized objects may retain payload slices after the LMDB transaction ends.
-                                ReadRecord(value.CopyToNewArray()));
-                        }).ToImmutableDictionary();
+                        // Deserialized objects may retain payload slices after the transaction ends.
+                        data.Add(Encoding.UTF8.GetString(key), ReadRecord(value.ToArray()));
+                    }, _log);
 
-                        if (data.Count > 0)
-                        {
-                            var loadData = new LoadData(data);
-                            Sender.Tell(loadData);
-                        }
+                    if (data.Count > 0)
+                        Sender.Tell(new LoadData(data.ToImmutable()));
+                    Sender.Tell(LoadAllCompleted.Instance);
+                    if (_log.IsDebugEnabled)
+                        _log.Debug($"Load all of [{data.Count}] entries took [{t0.ElapsedMilliseconds} ms]");
 
-                        Sender.Tell(LoadAllCompleted.Instance);
-
-                        t0.Stop();
-                        if (_log.IsDebugEnabled)
-                            _log.Debug($"Load all of [{data.Count}] entries took [{t0.ElapsedMilliseconds}]");
-
-                        Become(Active);
-                    }
+                    Become(Active);
                 }
                 catch (Exception e)
                 {
-                    if (t0.IsRunning) t0.Stop();
-                    throw new LoadFailedException("failed to load durable distributed-data", e);
+                    _lease?.Dispose();
+                    throw new LoadFailedException($"failed to load durable distributed-data in [{_dir}]. Check directory ownership, volume and store format before retrying.", e);
                 }
             });
         }

@@ -12,6 +12,7 @@ using System.Linq;
 using Akka.Actor;
 using Akka.Event;
 using Akka.Remote;
+using Akka.Serialization.V2;
 using Akka.Util.Internal;
 
 namespace Akka.Cluster.Tools.Client;
@@ -43,19 +44,23 @@ public sealed class ClusterClient : ActorBase, IWithTimers
     /// can prefer an entry in the receptionist's actor system when one is available.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "AA")]
     public sealed class Send: IClusterClientProtocolMessage, IEquatable<Send>
     {
         /// <summary>
         /// Actor path used to find a matching recipient in the cluster.
         /// </summary>
+        [AkkaField(1)]
         public string Path { get; }
         /// <summary>
         /// Message forwarded to the selected recipient.
         /// </summary>
+        [AkkaField(2)]
         public object Message { get; }
         /// <summary>
         /// Whether to prefer a matching recipient in the receptionist's local actor system.
         /// </summary>
+        [AkkaField(3)]
         public bool LocalAffinity { get; }
 
         /// <summary>
@@ -99,15 +104,18 @@ public sealed class ClusterClient : ActorBase, IWithTimers
     /// The message will be delivered to all recipients with a matching path.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "AB")]
     public sealed class SendToAll: IClusterClientProtocolMessage, IEquatable<SendToAll>
     {
         /// <summary>
         /// Actor path used to find matching recipients in the cluster.
         /// </summary>
+        [AkkaField(1)]
         public string Path { get; }
         /// <summary>
         /// Message forwarded to all matching recipients.
         /// </summary>
+        [AkkaField(2)]
         public object Message { get; }
 
         /// <summary>
@@ -147,15 +155,18 @@ public sealed class ClusterClient : ActorBase, IWithTimers
     /// to the named topic.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "AC")]
     public sealed class Publish: IClusterClientProtocolMessage, IEquatable<Publish>
     {
         /// <summary>
         /// Topic to which the message is published.
         /// </summary>
+        [AkkaField(1)]
         public string Topic { get; }
         /// <summary>
         /// Message published to subscribers of the topic.
         /// </summary>
+        [AkkaField(2)]
         public object Message { get; }
 
         /// <summary>
@@ -194,6 +205,7 @@ public sealed class ClusterClient : ActorBase, IWithTimers
     /// Internal tick used to refresh the contact points from cluster receptionists.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "AD", AllowEmpty = true)]
     internal sealed class RefreshContactsTick: IClusterClientProtocolMessage, IEquatable<RefreshContactsTick>
     {
         /// <summary>
@@ -216,6 +228,7 @@ public sealed class ClusterClient : ActorBase, IWithTimers
     /// Internal tick used to check whether the selected receptionist is still responsive.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "AE", AllowEmpty = true)]
     internal sealed class HeartbeatTick: IClusterClientProtocolMessage, IEquatable<HeartbeatTick>
     {
         /// <summary>
@@ -238,6 +251,7 @@ public sealed class ClusterClient : ActorBase, IWithTimers
     /// Internal tick that stops the client when it cannot reconnect before its configured deadline.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "AF", AllowEmpty = true)]
     internal sealed class ReconnectTimeout: IClusterClientProtocolMessage, IEquatable<ReconnectTimeout>
     {
         /// <summary>
@@ -318,7 +332,7 @@ public sealed class ClusterClient : ActorBase, IWithTimers
 
         if (_settings.UseLegacySerialization)
         {
-            Context.System.Serialization.RemoveSerializationMap(typeof(IClusterClientProtocolMessage));
+            Context.System.Serialization.UseObjectSerializer(typeof(IClusterClientProtocolMessage));
         }
             
         _failureDetector = new DeadlineFailureDetector(_settings.AcceptableHeartbeatPause, _settings.HeartbeatInterval);
@@ -670,7 +684,7 @@ public interface IContactPointChange
 /// Emitted to a subscriber when contact points have been
 /// received by the <see cref="ClusterClient"/> and a new one has been added.
 /// </summary>
-public sealed class ContactPointAdded : IContactPointChange
+public sealed class ContactPointAdded : IContactPointChange, INoSerializationVerificationNeeded
 {
     /// <summary>
     /// Creates a notification that a receptionist contact point was added.
@@ -691,7 +705,7 @@ public sealed class ContactPointAdded : IContactPointChange
 /// Emitted to a subscriber when contact points have been
 /// received by the <see cref="ClusterClient"/> and a new one has been added.
 /// </summary>
-public sealed class ContactPointRemoved : IContactPointChange
+public sealed class ContactPointRemoved : IContactPointChange, INoSerializationVerificationNeeded
 {
     /// <summary>
     /// Creates a notification that a receptionist contact point was removed.
@@ -723,7 +737,7 @@ public interface ISubscribeContactPoints
 /// The sender will automatically become unsubscribed when it
 /// terminates.
 /// </summary>
-public sealed class SubscribeContactPoints : ISubscribeContactPoints
+public sealed class SubscribeContactPoints : ISubscribeContactPoints, INoSerializationVerificationNeeded
 {
     /// <summary>
     /// Singleton instance of the subscribe request.
@@ -742,7 +756,7 @@ public interface IUnsubscribeContactPoints
 /// <summary>
 /// Explicitly unsubscribe from contact point change events.
 /// </summary>
-public sealed class UnsubscribeContactPoints : IUnsubscribeContactPoints
+public sealed class UnsubscribeContactPoints : IUnsubscribeContactPoints, INoSerializationVerificationNeeded
 {
     /// <summary>
     /// Singleton instance of the unsubscribe request.
@@ -762,7 +776,7 @@ public interface IGetContactPoints
 /// Get the contact points known to this client. A <see cref="ContactPoints"/> message
 /// will be replied.
 /// </summary>
-public sealed class GetContactPoints : IGetContactPoints
+public sealed class GetContactPoints : IGetContactPoints, INoSerializationVerificationNeeded
 {
     /// <summary>
     /// The singleton instance of this message.
@@ -774,7 +788,7 @@ public sealed class GetContactPoints : IGetContactPoints
 /// <summary>
 /// The reply to <see cref="GetContactPoints"/>.
 /// </summary>
-public sealed class ContactPoints
+public sealed class ContactPoints : INoSerializationVerificationNeeded
 {
     /// <summary>
     /// Creates a reply containing the contact points currently known to the client.

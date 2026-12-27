@@ -20,13 +20,15 @@ namespace Akka.Remote.Serialization
             _system = system;
         }
 
-        public Proto.Msg.Payload PayloadToProto(object payload)
+        public Proto.Msg.Payload PayloadToProto(object payload, bool allowUnregistered = false)
         {
             if (payload == null) // TODO: handle null messages
                 return new Proto.Msg.Payload();
 
             var payloadProto = new Proto.Msg.Payload();
-            var serializer = _system.Serialization.FindSerializerFor(payload);
+            var serializer = allowUnregistered
+                ? _system.Serialization.FindSerializerAllowingUnregistered(payload)
+                : _system.Serialization.FindSerializerFor(payload);
 
             payloadProto.Message = UnsafeByteOperations.UnsafeWrap(serializer.ToBinary(payload) ?? throw new SerializationException($"Serializer {serializer.GetType()} returned null for {payload?.GetType()}"));
             payloadProto.SerializerId = serializer.Identifier;

@@ -6,6 +6,7 @@
 //-----------------------------------------------------------------------
 
 using System;
+using Akka.Serialization.V2;
 
 namespace Akka.Actor
 {
@@ -13,6 +14,7 @@ namespace Akka.Actor
     /// This class represents a binding of an actor deployment to a remote system.
     /// Actors in this scope are deployed to a specified <see cref="Address"/>.
     /// </summary>
+    [AkkaSerializable(Manifest = "RS")]
     public class RemoteScope : Scope, IEquatable<RemoteScope>
     {
         /// <summary>
@@ -34,6 +36,7 @@ namespace Akka.Actor
         /// <summary>
         /// The address to which actors are deployed.
         /// </summary>
+        [AkkaField(1)]
         public Address Address { get; set; }
 
        

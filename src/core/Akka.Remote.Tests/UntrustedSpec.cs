@@ -25,6 +25,7 @@ namespace Akka.Remote.Tests
         public UntrustedSpec(ITestOutputHelper output)
             : base(@"
             akka.actor.provider = ""Akka.Remote.RemoteActorRefProvider, Akka.Remote""
+            akka.actor.serialization-settings.allow-unregistered-types = on
             akka.remote.untrusted-mode = on
             akka.remote.trusted-selection-paths = [""/user/receptionist"", ]    
             akka.remote.dot-netty.tcp = {

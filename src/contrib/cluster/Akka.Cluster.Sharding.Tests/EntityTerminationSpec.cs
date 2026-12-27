@@ -6,11 +6,13 @@
 //-----------------------------------------------------------------------
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Cluster.Tools.Singleton;
 using Akka.Configuration;
+using Akka.Event;
 using Akka.TestKit;
 using Akka.Util;
 using FluentAssertions;
@@ -55,6 +57,12 @@ namespace Akka.Cluster.Sharding.Tests
                         return true;
                     case "passivate":
                         Context.Parent.Tell(new Passivate("stop"));
+                        return true;
+                    case "passivate-without-stopping":
+                        Context.Parent.Tell(new Passivate("ignore-stop"));
+                        Sender.Tell("passivating");
+                        return true;
+                    case "ignore-stop":
                         return true;
                 }
                 return false;
@@ -258,6 +266,61 @@ namespace Akka.Cluster.Sharding.Tests
             // and stop proving that nothing restarted in the meantime.
             var regionState = await QueryRegionStateAsync(sharding, TimeSpan.FromSeconds(5));
             regionState.Shards.First().EntityIds.Should().BeEmpty();
+        }
+
+        [Fact]
+        public async Task Sharding_when_an_entity_is_passivating_must_send_buffered_messages_to_dead_letters_if_the_shard_stops()
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            await JoinSelfAsync();
+            var droppedProbe = CreateTestProbe();
+            Sys.EventStream.Subscribe(droppedProbe.Ref, typeof(DeadLetter));
+
+            var sharding = await ClusterSharding.Get(Sys).StartAsync(
+                "passivating",
+                StoppingActor.Props(),
+                ClusterShardingSettings.Create(Sys).WithRememberEntities(false),
+                new MessageExtractor());
+
+            var probe = CreateTestProbe();
+            sharding.Tell(new EntityEnvelope("1", "ping"), probe.Ref);
+            await probe.ExpectMsgAsync("pong-1", TimeSpan.FromSeconds(10), cancellationToken: cancellationToken);
+
+            // The entity asks the shard for passivation before it replies, and then ignores the stop message. The
+            // shard therefore handles the request before any message sent after this reply, and buffers them all.
+            sharding.Tell(new EntityEnvelope("1", "passivate-without-stopping"), probe.Ref);
+            await probe.ExpectMsgAsync("passivating", TimeSpan.FromSeconds(3), cancellationToken: cancellationToken);
+
+            var buffered = new[] { new EntityEnvelope("1", "late-a"), new EntityEnvelope("1", "late-b") };
+            foreach (var message in buffered)
+                sharding.Tell(message, probe.Ref);
+
+            // The query follows the messages through the region and the shard, so its reply means that both are
+            // buffered. Without it, stopping the region could overtake them.
+            await QueryRegionStateAsync(sharding, TimeSpan.FromSeconds(5));
+
+            await EventFilter.Info(contains: "Shard [1] is stopping, dropping [2] buffered messages for [1] entities")
+                .ExpectOneAsync(TimeSpan.FromSeconds(5), () =>
+                {
+                    Sys.Stop(sharding);
+                    return Task.CompletedTask;
+                });
+
+            var dropped = new List<Dropped>();
+            while (dropped.Count < buffered.Length)
+            {
+                var deadLetter = (DeadLetter)await droppedProbe.FishForMessageAsync(
+                    m => m is DeadLetter { Message: Dropped { Message: EntityEnvelope } },
+                    TimeSpan.FromSeconds(5),
+                    cancellationToken: cancellationToken);
+                dropped.Add((Dropped)deadLetter.Message);
+            }
+
+            dropped.Select(d => d.Message).Should().Equal(buffered);
+            dropped.Should().OnlyContain(d => d.Sender.Equals(probe.Ref));
+            // the entity was running, so the reason must not claim that it had not started yet
+            dropped.Should().OnlyContain(
+                d => d.Reason == "the shard stopped or restarted before the buffered messages could be delivered");
         }
     }
 }

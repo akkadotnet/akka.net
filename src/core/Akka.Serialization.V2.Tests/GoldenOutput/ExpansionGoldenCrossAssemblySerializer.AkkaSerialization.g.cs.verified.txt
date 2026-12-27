@@ -6,7 +6,7 @@ using global::MessagePack;
 
 namespace ExpansionGoldenCrossAssembly.AssemblyB;
 
-public sealed partial class ExpansionGoldenCrossAssemblySerializer
+public sealed partial class ExpansionGoldenCrossAssemblySerializer : global::Akka.Serialization.ISerializerDetailsFactory
 {
     public ExpansionGoldenCrossAssemblySerializer(global::Akka.Actor.ExtendedActorSystem system) : base(system)
     {

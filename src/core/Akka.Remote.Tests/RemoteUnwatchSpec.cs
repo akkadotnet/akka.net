@@ -9,6 +9,7 @@ using System.Reflection;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Configuration;
+using Akka.Dispatch.SysMsg;
 using Akka.TestKit;
 using Xunit;
 
@@ -19,25 +20,34 @@ public sealed class RemoteUnwatchSpec : AkkaSpec
     public RemoteUnwatchSpec(ITestOutputHelper output) : base(output) { }
 
     [Theory(DisplayName = "Should_RemoveRemoteSelfWatch_When_TheLastLocalWatcherUnwatches")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Should_RemoveRemoteSelfWatch_When_TheLastLocalWatcherUnwatches(bool artery)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    public async Task Should_RemoveRemoteSelfWatch_When_TheLastLocalWatcherUnwatches(bool artery, bool watcherV2,
+        bool targetV2)
     {
         // Arrange
         var config = ConfigurationFactory.ParseString($$"""
             akka.actor.provider = remote
-            akka.actor.serialization-v2 = off
             akka.remote.artery.enabled = {{(artery ? "on" : "off")}}
             akka.remote.artery.canonical.hostname = "127.0.0.1"
             akka.remote.artery.canonical.port = 0
             akka.remote.dot-netty.tcp.hostname = "127.0.0.1"
             akka.remote.dot-netty.tcp.port = 0
             """).WithFallback(AkkaSpecConfig);
-        var watchingSystem = ActorSystem.Create("watching", config);
+        Config Writer(bool v2) => ConfigurationFactory
+            .ParseString($"akka.actor.serialization-v2 = {(v2 ? "on" : "off")}").WithFallback(config);
+        var watchingSystem = ActorSystem.Create("watching", Writer(watcherV2));
         ActorSystem? targetSystem = null;
         try
         {
-            targetSystem = ActorSystem.Create("target", config);
+            targetSystem = ActorSystem.Create("target", Writer(targetV2));
+            Assert.Equal(watcherV2 ? 62 : 22,
+                watchingSystem.Serialization.FindSerializerForType(typeof(Unwatch)).Identifier);
+            Assert.Equal(targetV2 ? 62 : 22, targetSystem.Serialization.FindSerializerForType(typeof(Unwatch)).Identifier);
             var observer = CreateTestProbe(watchingSystem);
             var inspector = CreateTestProbe(targetSystem);
             var target = targetSystem.ActorOf(Props.Create(() => new WatchStateTarget()));

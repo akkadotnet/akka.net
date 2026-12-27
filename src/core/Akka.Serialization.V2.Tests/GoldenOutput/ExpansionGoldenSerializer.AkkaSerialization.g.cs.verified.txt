@@ -6,7 +6,7 @@ using global::MessagePack;
 
 namespace ExpansionGolden;
 
-public sealed partial class ExpansionGoldenSerializer
+public sealed partial class ExpansionGoldenSerializer : global::Akka.Serialization.ISerializerDetailsFactory
 {
     public ExpansionGoldenSerializer(global::Akka.Actor.ExtendedActorSystem system) : base(system)
     {

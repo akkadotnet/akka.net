@@ -11,6 +11,12 @@ Akka.NET v1.6 is in beta. Breaking changes are tracked in [`BREAKING_CHANGES_V1.
 
 `Ask` without an explicit timeout now defaults to `5s` and fails with `AskTimeoutException` if no reply arrives. To restore the previous default, set `akka.actor.ask-timeout = infinite` or use `WithActorAskTimeout(Timeout.InfiniteTimeSpan)` in Akka.Hosting.
 
+## Types Need a Serializer Binding
+
+A type without a serializer binding can no longer be sent to another node or persisted. Akka.NET v1.5 wrote such types with Newtonsoft.Json; v1.6 throws a `SerializationException` that names the type. Plain values such as `string`, `int` and `Guid` still work, and data that is already stored can still be read.
+
+Give your messages a [source-generated serializer](xref:source-generated-serialization), or set `akka.actor.serialization-settings.allow-unregistered-types = true` (`WithStrictSerialization(false)` in Akka.Hosting) to keep the old behavior. If you bound `System.Object` to a serializer such as Hyperion, you need that setting too. See [Unregistered Types](xref:serialization#unregistered-types).
+
 ## Serialization V2 (Source-Generated MessagePack Serializers)
 
 Serialization V2 lets you declare a message's wire schema with attributes and have a Roslyn source generator write the serializer at compile time. The generated code uses [MessagePack](https://msgpack.org/), does not use reflection, and registers serializers without runtime type scanning, which suits AOT and trimming. The full reference is [Source-Generated MessagePack Serialization](xref:source-generated-serialization).
@@ -64,13 +70,17 @@ Property initializers don't count, the parameter type must match the field type,
 
 ### Built-in Serializers
 
-The Cluster protocol messages and cluster router pools now have a generated V2 serializer with id 45. It supersedes the legacy Cluster serializer, id 5. A built-in serializer that replaces a legacy one sits behind one switch, off by default. Today that is only the Cluster serializer.
+The Cluster protocol messages and cluster router pools now have a generated V2 serializer with id 45. It supersedes the legacy Cluster serializer, id 5. Built-in serializers that supersede legacy serializers share a switch that is off by default.
 
 ```hocon
 akka.actor.serialization-v2 = off
 ```
 
-Set it to `on` and the V2 serializer takes over the bindings of the legacy serializer it replaces. The legacy serializer stays registered, so a node reads both formats whatever the setting is. Turn the switch on only once every node in the cluster runs a version that includes the Cluster V2 serializer (id 45). To roll back, turn it off. A type you bind yourself in `serialization-bindings` keeps your binding. Akka.Hosting's `WithSerializationV2()` turns the switch on. With it on, `akka.cluster.use-legacy-heartbeat-message` is ignored and a warning is logged. See the [serializer id table](xref:serializer-codes).
+Set it to `on` and each V2 serializer takes over the bindings of the legacy serializer it replaces. The legacy serializer stays registered, so a node reads both formats whatever the setting is. Turn the switch on only once every peer runs a version that can read the V2 formats you use. To roll back, turn it off. A type you bind yourself in `serialization-bindings` keeps your binding. Akka.Hosting's `WithSerializationV2()` turns the switch on. With it on, `akka.cluster.use-legacy-heartbeat-message` is ignored and a warning is logged. See the [serializer id table](xref:serializer-codes).
+
+Akka.Remote actor selections use legacy Protobuf id 6 by default. With the switch on, they use MessagePack id 46, and remote `**` selections work only with this format. Both formats are readable on upgraded peers. To pin the selection wrapper to id 6, bind `"Akka.Actor.ActorSelectionMessage, Akka"` to `akka-containers`. The application payload keeps its own serializer binding.
+
+Akka.Remote system messages, DeathWatch included, use Protobuf id 22 by default and MessagePack id 62 with the switch on. To keep writing id 22, bind `"Akka.Dispatch.SysMsg.SystemMessage, Akka"` to `akka-system-msg`.
 
 The Akka.Persistence serializers keep writing the same bytes. They now wrap the event or snapshot payload instead of copying it into the envelope.
 

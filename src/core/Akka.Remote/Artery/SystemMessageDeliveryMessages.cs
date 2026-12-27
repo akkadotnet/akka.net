@@ -101,11 +101,10 @@ namespace Akka.Remote.Artery
     /// recursively through <c>Serialization.FindSerializerFor</c>/<c>Deserialize</c>" for wrapping an
     /// arbitrary payload inside a hand-rolled msgpack message. <see cref="ISystemMessage"/> types
     /// (<see cref="Watch"/>/<see cref="Unwatch"/>/<see cref="DeathWatchNotification"/>/
-    /// <see cref="Terminate"/>) have classic (non-V2) serializers
-    /// (<see cref="Akka.Remote.Serialization.SystemMessageSerializer"/>) -- <c>WriteEnvelopePayload</c>
-    /// already handles the classic-serializer case (falls back to <c>serializer.ToBinary(payload)</c>
-    /// when the resolved serializer is not a <see cref="Akka.Serialization.SerializerV2"/>), so no new
-    /// nesting mechanism was written for this -- it is reused as-is. This was the "cleanest" option
+    /// <see cref="Terminate"/>) are written by <see cref="Akka.Remote.Serialization.SystemMessageSerializer"/>,
+    /// or by the id 62 <see cref="Akka.Serialization.SerializerV2"/> when Serialization V2 is on.
+    /// <c>WriteEnvelopePayload</c> handles both kinds of serializer, so no new nesting mechanism was
+    /// written for this -- it is reused as-is. This was the "cleanest" option
     /// investigated: a bespoke inner encoding would have duplicated this helper for no benefit.
     /// </para>
     /// <para>

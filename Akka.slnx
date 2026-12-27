@@ -80,7 +80,9 @@
   <Folder Name="/Contrib/Reminders/">
     <Project Path="src/contrib/reminders/Akka.Reminders.Benchmarks/Akka.Reminders.Benchmarks.csproj" />
     <Project Path="src/contrib/reminders/Akka.Reminders.Migration.Tests/Akka.Reminders.Migration.Tests.csproj" />
+    <Project Path="src/contrib/reminders/Akka.Reminders.MySql/Akka.Reminders.MySql.csproj" />
     <Project Path="src/contrib/reminders/Akka.Reminders.PostgreSql/Akka.Reminders.PostgreSql.csproj" />
+    <Project Path="src/contrib/reminders/Akka.Reminders.Sql.Shared/Akka.Reminders.Sql.Shared.csproj" />
     <Project Path="src/contrib/reminders/Akka.Reminders.Sql/Akka.Reminders.Sql.csproj" />
     <Project Path="src/contrib/reminders/Akka.Reminders.SqlServer/Akka.Reminders.SqlServer.csproj" />
     <Project Path="src/contrib/reminders/Akka.Reminders.Sqlite/Akka.Reminders.Sqlite.csproj" />
@@ -227,6 +229,7 @@
       <Build Solution="*|x64" Project="false" />
       <Build Solution="*|x86" Project="false" />
     </Project>
+    <Project Path="src/core/Akka.Serialization.V2.FSharp.Bridge/Akka.Serialization.V2.FSharp.Bridge.csproj" />
     <Project Path="src/core/Akka.Serialization.V2.FSharp.TestTypes/Akka.Serialization.V2.FSharp.TestTypes.fsproj" />
     <Project Path="src/core/Akka.Serialization.V2.Tests/Akka.Serialization.V2.Tests.csproj" />
     <Project Path="src/core/Akka.Serialization.V2.Generators/Akka.Serialization.V2.Generators.csproj" />

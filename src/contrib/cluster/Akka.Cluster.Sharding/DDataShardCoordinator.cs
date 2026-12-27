@@ -7,6 +7,7 @@
 
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Runtime.ExceptionServices;
@@ -27,7 +28,7 @@ namespace Akka.Cluster.Sharding
     internal sealed class DDataShardCoordinator : ActorBase, IWithTimers, IWithUnboundedStash
     {
 
-        private sealed class RememberEntitiesStoreStopped
+        private sealed class RememberEntitiesStoreStopped : INoSerializationVerificationNeeded
         {
             public static RememberEntitiesStoreStopped Instance = new();
 
@@ -36,7 +37,7 @@ namespace Akka.Cluster.Sharding
             }
         }
 
-        private sealed class RememberEntitiesTimeout
+        private sealed class RememberEntitiesTimeout : INoSerializationVerificationNeeded
         {
             public RememberEntitiesTimeout(ShardId shardId)
             {
@@ -46,7 +47,7 @@ namespace Akka.Cluster.Sharding
             public string ShardId { get; }
         }
 
-        private sealed class RememberEntitiesLoadTimeout
+        private sealed class RememberEntitiesLoadTimeout : INoSerializationVerificationNeeded
         {
             public static readonly RememberEntitiesLoadTimeout Instance = new();
 
@@ -87,6 +88,12 @@ namespace Akka.Cluster.Sharding
         private readonly LWWRegisterKey<ShardCoordinator.CoordinatorState> _coordinatorStateKey;
         private ImmutableHashSet<(IActorRef, GetShardHome)> _getShardHomeRequests = ImmutableHashSet<(IActorRef, GetShardHome)>.Empty;
         private int _initialStateRetries = 0;
+        private readonly Queue<Action> _queuedUpdates = new();
+        private bool _updateInProgress = false;
+
+        // shards that were reported as stopped during the update that is in progress
+        private ImmutableHashSet<ShardId> _stashedShardStopped = ImmutableHashSet<ShardId>.Empty;
+
         private readonly IActorRef? _rememberEntitiesStore;
         private readonly bool _rememberEntities;
 
@@ -140,6 +147,9 @@ namespace Akka.Cluster.Sharding
             }
             _rememberEntities = _rememberEntitiesStore != null;
             node.Subscribe(Self, ClusterEvent.SubscriptionInitialStateMode.InitialStateAsEvents, typeof(ClusterEvent.ClusterShuttingDown));
+
+            // subscribe before the first request, so that a replicator replaced from here on is never missed
+            Context.System.EventStream.Subscribe(Self, typeof(ClusterShardingGuardian.ReplicatorRecreated));
 
             // get state from ddata replicator, repeat until GetSuccess
             GetCoordinatorState();
@@ -200,6 +210,15 @@ namespace Akka.Cluster.Sharding
                         Log.Debug("{0}: Initial coordinator is empty.", TypeName);
                         // this.state is empty initially
                         OnInitialState(State, rememberedShards);
+                        return true;
+
+                    case ClusterShardingGuardian.ReplicatorRecreated m:
+                        if (m.IsFor(Settings))
+                        {
+                            // the old replicator can't answer any more
+                            Log.Debug("{0}: DData replicator was recreated, requesting the initial coordinator state again", TypeName);
+                            GetCoordinatorState();
+                        }
                         return true;
 
                     case RememberEntitiesCoordinatorStore.RememberedShards m:
@@ -303,6 +322,10 @@ namespace Akka.Cluster.Sharding
                     OnRememberEntitiesStoreStopped();
                     return true;
 
+                case ClusterShardingGuardian.ReplicatorRecreated _:
+                    // no replicator request in flight in this state
+                    return true;
+
                 case var _:
                     Stash.Stash();
                     return true;
@@ -376,6 +399,15 @@ namespace Akka.Cluster.Sharding
                         }
                         return true;
 
+                    case ClusterShardingGuardian.ReplicatorRecreated m:
+                        if (waitingForStateWrite && m.IsFor(Settings))
+                        {
+                            // the old replicator can't answer any more
+                            Log.Debug("{0}: DData replicator was recreated, sending the state update again, event={1}", TypeName, evt);
+                            SendCoordinatorStateUpdate(evt);
+                        }
+                        return true;
+
                     case ModifyFailure m:
                         Log.Error(
                             m.Cause,
@@ -397,8 +429,14 @@ namespace Akka.Cluster.Sharding
                         return true;
 
                     case GetShardHome g:
-                        if (!_baseImpl.HandleGetShardHome(g.Shard))
+                        // a request must not overtake ShardStopped, the answer would be the old home of the shard
+                        if (_stashedShardStopped.Contains(g.Shard) || !_baseImpl.HandleGetShardHome(g.Shard))
                             StashGetShardHomeRequest(Sender, g); // must wait for update that is in progress
+                        return true;
+
+                    case ShardStopped s:
+                        _stashedShardStopped = _stashedShardStopped.Add(s.Shard);
+                        Stash.Stash();
                         return true;
 
                     case Terminate _:
@@ -487,10 +525,14 @@ namespace Akka.Cluster.Sharding
         private void UnbecomeAfterUpdate<TEvent>(TEvent evt, Action<TEvent> afterUpdateCallback) where TEvent : IDomainEvent
         {
             Context.UnbecomeStacked();
+            _updateInProgress = false;
             afterUpdateCallback(evt);
             if (VerboseDebug)
                 Log.Debug("{0}: New coordinator state after [{1}]: [{2}]", TypeName, evt, State);
+            if (!_updateInProgress && _queuedUpdates.Count > 0)
+                _queuedUpdates.Dequeue().Invoke();
             UnstashOneGetShardHomeRequest();
+            _stashedShardStopped = ImmutableHashSet<ShardId>.Empty;
             Stash.UnstashAll();
         }
 
@@ -549,12 +591,30 @@ namespace Akka.Cluster.Sharding
                     // repeat until successful
                     GetAllRememberedShards();
                     return true;
+
+                case ClusterShardingGuardian.ReplicatorRecreated _:
+                    // no replicator request in flight in this state
+                    return true;
             }
             return false;
         }
 
+        /// <summary>
+        /// Writes one state change at a time. Each write replaces the whole state, so it has to be based on the
+        /// result of the one before it, and only the write at the top of the behavior stack is sent again when
+        /// the replicator was recreated. <see cref="ShardCoordinator.WatchStateActors"/> can ask for several at once.
+        /// </summary>
         private void Update<TEvent>(TEvent evt, Action<TEvent> handler) where TEvent : IDomainEvent
         {
+            if (_updateInProgress)
+                _queuedUpdates.Enqueue(() => StartUpdate(evt, handler));
+            else
+                StartUpdate(evt, handler);
+        }
+
+        private void StartUpdate<TEvent>(TEvent evt, Action<TEvent> handler) where TEvent : IDomainEvent
+        {
+            _updateInProgress = true;
             SendCoordinatorStateUpdate(evt);
             Receive waitingReceive;
             switch (evt)
@@ -664,6 +724,7 @@ namespace Akka.Cluster.Sharding
         protected override void PostStop()
         {
             base.PostStop();
+            Context.System.EventStream.Unsubscribe(Self);
             _baseImpl.PostStop();
         }
     }

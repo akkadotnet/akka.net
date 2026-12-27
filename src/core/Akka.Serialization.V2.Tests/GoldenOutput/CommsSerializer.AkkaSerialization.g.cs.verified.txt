@@ -6,7 +6,7 @@ using global::MessagePack;
 
 namespace PrefixExpansionGolden.AssemblyB;
 
-public sealed partial class CommsSerializer
+public sealed partial class CommsSerializer : global::Akka.Serialization.ISerializerDetailsFactory
 {
     public CommsSerializer(global::Akka.Actor.ExtendedActorSystem system) : base(system)
     {

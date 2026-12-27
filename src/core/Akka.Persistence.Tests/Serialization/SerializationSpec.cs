@@ -30,6 +30,7 @@ namespace Akka.Persistence.Tests.Serialization
 
         public SerializationSpec() : base(
             Configs.Config(
+                "akka.actor.serialization-settings.allow-unregistered-types = on",
                 Configs.CustomSerializers,
                 ConfigurationFactory.FromResource<Persistence>("Akka.Persistence.persistence.conf") // for akka-persistence-message
             ))

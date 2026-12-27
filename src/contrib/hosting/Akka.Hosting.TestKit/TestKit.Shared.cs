@@ -355,7 +355,7 @@ namespace Akka.Hosting.TestKit
             /// <summary>
             /// Sent once the TestActor is final. Ends buffering and flushes everything buffered so far.
             /// </summary>
-            public sealed class Activate
+            public sealed class Activate : INoSerializationVerificationNeeded
             {
                 public Activate(IActorRef target)
                 {
@@ -488,7 +488,7 @@ namespace Akka.Hosting.TestKit
         private static Event.LogLevel ToAkkaLogLevel(LogLevel logLevel)
             => logLevel switch
             {
-                LogLevel.Trace => Event.LogLevel.DebugLevel,
+                LogLevel.Trace => Event.LogLevel.TraceLevel,
                 LogLevel.Debug => Event.LogLevel.DebugLevel,
                 LogLevel.Information => Event.LogLevel.InfoLevel,
                 LogLevel.Warning => Event.LogLevel.WarningLevel,

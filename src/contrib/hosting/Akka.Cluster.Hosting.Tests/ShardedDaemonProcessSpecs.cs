@@ -1,6 +1,8 @@
-﻿using System;
+﻿#nullable enable
+
+using System;
 using System.Collections.Generic;
-using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Event;
@@ -15,6 +17,8 @@ namespace Akka.Cluster.Hosting.Tests;
 
 public class ShardedDaemonProcessSpecs: Akka.Hosting.TestKit.TestKit
 {
+    private const int ActorCount = 5;
+
     private sealed class Stop
     {
         public static Stop Instance { get; } = new();
@@ -75,8 +79,6 @@ public class ShardedDaemonProcessSpecs: Akka.Hosting.TestKit.TestKit
 
     internal enum ShardedDaemonRouter { }
 
-    private Cluster _cluster = null!;
-    
     public ShardedDaemonProcessSpecs(ITestOutputHelper output) : base(nameof(ShardedDaemonProcessSpecs), output)
     {
     }
@@ -89,16 +91,16 @@ public class ShardedDaemonProcessSpecs: Akka.Hosting.TestKit.TestKit
                 Port = 0
             })
             .WithClustering()
-            // Join cluster via WithActors (not AddStartup) so it runs before
-            // WithShardedDaemonProcess, which depends on cluster formation.
+            // Join the cluster before the daemon's actor starter runs.
             .WithActors(async (system, _) =>
             {
                 var cluster = Cluster.Get(system);
-                await cluster.JoinAsync(cluster.SelfAddress);
+                using var timeout = new CancellationTokenSource(StartupTimeout);
+                await cluster.JoinAsync(cluster.SelfAddress, timeout.Token);
             })
             .WithShardedDaemonProcess<ShardedDaemonRouter>(
                 name: "test", 
-                numberOfInstances: 5, 
+                numberOfInstances: ActorCount,
                 entityPropsFactory: (_, _, resolver) => id => resolver.Props(typeof(MyDaemonActor), id),
                 options: new ClusterDaemonOptions
                 {
@@ -106,70 +108,56 @@ public class ShardedDaemonProcessSpecs: Akka.Hosting.TestKit.TestKit
                 });
     }
 
-    protected override async Task BeforeTestStart()
-    {
-        _cluster = Cluster.Get(Sys);
-        
-        await AwaitAssertAsync(() => Assert.Equal(MemberStatus.Up, _cluster.SelfMember.Status), 30.Seconds());
-    }
-
     [Fact]
     public async Task ShardedDaemonProcess_must_start_N_actors_with_unique_ids()
     {
-        var started = new List<Started>();
-        await foreach (var message in ReceiveNAsync(5, 15.Seconds()))
-        {
-            started.Add((Started)message);
-        }
-        
-        Assert.Equal(5, started.Count);
-        Assert.Equal([0, 1, 2, 3, 4], started.Select(s => s.Id).OrderBy(s => s));
+        await ReceiveStartedActorsAsync();
         await ExpectNoMsgAsync(1.Seconds());
     }
 
     [Fact]
     public async Task ShardedDaemonProcess_must_restart_actors_if_they_stop()
     {
-        var startMessages = new List<Started>();
-        await foreach (var message in ReceiveNAsync(5, 15.Seconds()))
-        {
-            startMessages.Add((Started)message);
-        }
-        
-        Assert.Equal(5, startMessages.Count);
-        Assert.Equal([0, 1, 2, 3, 4], startMessages.Select(s => s.Id).OrderBy(s => s));
+        var started = await ReceiveStartedActorsAsync();
+        foreach (var actor in started.Values)
+            actor.Tell(Stop.Instance);
 
-        // Stop all entities
-        foreach (var start in startMessages)
+        var restarted = await ReceiveStartedActorsAsync();
+        foreach (var (id, actor) in started)
+            Assert.NotEqual(actor, restarted[id]);
+    }
+
+    private async Task<Dictionary<int, IActorRef>> ReceiveStartedActorsAsync()
+    {
+        var actors = new Dictionary<int, IActorRef>(ActorCount);
+        await foreach (var message in ReceiveNAsync(ActorCount, 15.Seconds()))
         {
-            start.SelfRef.Tell(Stop.Instance);
+            var started = Assert.IsType<Started>(message);
+            Assert.InRange(started.Id, 0, ActorCount - 1);
+            Assert.True(actors.TryAdd(started.Id, started.SelfRef), $"Daemon actor {started.Id} started more than once.");
         }
 
-        startMessages.Clear();
-        // the keep-alive pinger (500 ms in this spec) restarts the stopped entities; one overall deadline
-        await foreach (var message in ReceiveNAsync(5, 15.Seconds()))
-        {
-            startMessages.Add((Started)message);
-        }
-        
-        Assert.Equal(5, startMessages.Count);
-        Assert.Equal([0, 1, 2, 3, 4], startMessages.Select(s => s.Id).OrderBy(s => s));
+        return actors;
     }
 }
 
 public class ShardedDaemonProcessFailureSpecs : Akka.Hosting.TestKit.TestKit
 {
+    public ShardedDaemonProcessFailureSpecs(ITestOutputHelper output) : base(output: output)
+    {
+    }
+
     protected override void ConfigureAkka(AkkaConfigurationBuilder builder, IServiceProvider provider)
     {
         builder
             .WithRemoting()
             .WithClustering()
-            // Join cluster via WithActors (not AddStartup) so it runs before
-            // WithShardedDaemonProcess, which depends on cluster formation.
+            // Join the cluster before the daemon's actor starter runs.
             .WithActors(async (system, _) =>
             {
                 var cluster = Cluster.Get(system);
-                await cluster.JoinAsync(cluster.SelfAddress);
+                using var timeout = new CancellationTokenSource(StartupTimeout);
+                await cluster.JoinAsync(cluster.SelfAddress, timeout.Token);
             })
             .WithShardedDaemonProcess<ShardedDaemonProcessSpecs.ShardedDaemonRouter>(
                 name: "test", 

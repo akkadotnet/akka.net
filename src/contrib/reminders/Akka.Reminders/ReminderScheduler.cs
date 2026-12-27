@@ -687,7 +687,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                 {
                     using var cts = new CancellationTokenSource(Settings.StorageTimeout);
                     var reminder = CreateScheduledReminder(scheduleSingle);
-                    if (!Enum.IsDefined(typeof(ReminderRetryPolicy), reminder.RetryPolicy)
+                    if (!Enum.IsDefined(reminder.RetryPolicy)
                         || (reminder.RetryPolicy == ReminderRetryPolicy.UntilAcknowledged && reminder.RepeatInterval.HasValue))
                     {
                         replyTo.Tell(new ReminderProtocol.ReminderScheduled(scheduleSingle,
@@ -932,7 +932,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             // they're coalesced — all senders get the same response when the batch flushes.
             case ReminderProtocol.ReminderAck ack:
             {
-                _log.Debug("Received ReminderAck for [{0}] / [{1}] due at [{2}]", ack.Entity, ack.Key, ack.DueTimeUtc);
+                _log.Trace("Received ReminderAck for [{0}] / [{1}] due at [{2}]", ack.Entity, ack.Key, ack.DueTimeUtc);
                 var ackSender = Sender;
                 var occurrenceKey = ToOccurrenceKey(ack.Entity, ack.Key, ack.DueTimeUtc);
                 if (_bufferedAcknowledgements.TryGetValue(occurrenceKey, out var bufferedAck))
@@ -1843,7 +1843,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                 // the ack-timeout checker will find the unacked occurrence and retry it.
                 foreach (var delivery in deliveries)
                 {
-                    _log.Debug("Sending reminder occurrence [{0}] / [{1}] due at [{2}] to [{3}]",
+                    _log.Trace("Sending reminder occurrence [{0}] / [{1}] due at [{2}] to [{3}]",
                         delivery.Reminder.Entity,
                         delivery.Reminder.Key,
                         delivery.Reminder.DueTimeUtc,

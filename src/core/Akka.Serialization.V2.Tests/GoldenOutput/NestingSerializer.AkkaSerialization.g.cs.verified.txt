@@ -6,7 +6,7 @@ using global::MessagePack;
 
 namespace GoldenNesting;
 
-public sealed partial class NestingSerializer
+public sealed partial class NestingSerializer : global::Akka.Serialization.ISerializerDetailsFactory
 {
     public NestingSerializer(global::Akka.Actor.ExtendedActorSystem system) : base(system)
     {

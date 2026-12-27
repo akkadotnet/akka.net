@@ -23,13 +23,9 @@ namespace Akka.Remote.Tests.Artery
     /// <summary>
     /// Pins the PER-OUTAGE reconnect-log cadence (<c>ArteryRemoting</c>'s outbound fault
     /// continuations + <c>ReportOutboundConnectionEstablished</c>): while a peer stays
-    /// unreachable, restart attempt 1 logs at WARNING, every
-    /// <c>ReconnectWarningAttemptInterval</c>-th attempt logs another WARNING (with the attempt
-    /// count and outage duration, so a persistent failure stays visible), and every attempt in
-    /// between logs at DEBUG -- an unreachable peer no longer produces one WARNING per
-    /// <c>outbound-restart-backoff</c> per stream (which drowned test event filters and real
-    /// warnings). A subsequent successful reconnect reports ONCE at INFO with the outage's
-    /// failed-attempt count and resets the cadence.
+    /// unreachable, the first stream of the association to lose its connection logs one WARNING,
+    /// and every other attempt, on any stream, logs at DEBUG. A subsequent successful reconnect
+    /// reports ONCE at INFO with the outage's failed-attempt count and resets the cadence.
     ///
     /// <para>
     /// The testkit's own <c>Sys</c> IS the reconnecting node here (the Artery config is passed to
@@ -99,20 +95,6 @@ namespace Akka.Remote.Tests.Artery
             throw new InvalidOperationException($"Unreachable: failed to bind port {port} after {maxAttempts} attempts.");
         }
 
-        [Theory(DisplayName = "Reconnect warning cadence should warn on attempt one and every tenth attempt")]
-        [InlineData(1, true)]
-        [InlineData(2, false)]
-        [InlineData(9, false)]
-        [InlineData(10, true)]
-        [InlineData(11, false)]
-        [InlineData(19, false)]
-        [InlineData(20, true)]
-        [InlineData(0, false)]
-        public void Should_Select_Warning_Attempts_Deterministically(int attempt, bool expected)
-        {
-            ArteryRemoting.ShouldWarnReconnectAttempt(attempt).Should().Be(expected);
-        }
-
         [Fact(DisplayName = "Reconnect outage should warn once initially and report recovery")]
         public async Task Should_LogReconnectsOnPerOutageCadence_When_PeerIsUnreachable()
         {
@@ -125,9 +107,8 @@ namespace Akka.Remote.Tests.Artery
 
             var peerAddress = $"akka://{PeerSystemName}@127.0.0.1:{port}";
 
-            // All assertions are scoped to the CONTROL stream's messages: the control and
-            // ordinary streams each run this cadence independently (their attempt counters are
-            // per-stream), so a single-stream scope keeps the expected counts exact.
+            // The warning comes from whichever stream loses its connection first; the recovery line
+            // is scoped to the CONTROL stream, whose attempt counter is its own.
             var controlPrefix = $"Artery Control outbound connection to [{peerAddress}]";
 
             ActorSystem? rebornPeer = null;
@@ -136,7 +117,7 @@ namespace Akka.Remote.Tests.Artery
                 // Prove the live transport emits the initial operator-visible warning. Exact
                 // periodic cadence is covered by the pure theory above; waiting for ten real TCP
                 // reconnects made this test scheduler- and platform-sensitive.
-                await EventFilter.Warning(contains: controlPrefix).ExpectOneAsync(
+                await EventFilter.Warning(contains: $"outbound connection to [{peerAddress}] lost").ExpectOneAsync(
                     TimeSpan.FromSeconds(30), () =>
                 {
                     var target = RARP.For(Sys).Provider.ResolveActorRef($"{peerAddress}/user/nobody");

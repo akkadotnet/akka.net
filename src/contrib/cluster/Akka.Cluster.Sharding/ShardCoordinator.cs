@@ -30,7 +30,7 @@ namespace Akka.Cluster.Sharding
         /// <summary>
         /// Used as a special termination message from <see cref="ClusterSharding"/>
         /// </summary>
-        internal sealed class Terminate : IDeadLetterSuppression
+        internal sealed class Terminate : IDeadLetterSuppression, INoSerializationVerificationNeeded
         {
             public static readonly Terminate Instance = new();
 
@@ -1085,7 +1085,7 @@ namespace Akka.Cluster.Sharding
         /// Internal signal that the coordinator's backing state has finished initialization.
         /// </summary>
         [Serializable]
-        internal sealed class StateInitialized
+        internal sealed class StateInitialized : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// The singleton signal that the coordinator's backing state is initialized.
@@ -1385,7 +1385,7 @@ namespace Akka.Cluster.Sharding
         /// <summary>
         /// End of rebalance process performed by <see cref="RebalanceWorker"/>.
         /// </summary>
-        internal sealed class RebalanceDone
+        internal sealed class RebalanceDone : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Gets the id of the shard processed by the rebalance worker.
@@ -1460,7 +1460,7 @@ namespace Akka.Cluster.Sharding
         /// Result of <see cref="IShardAllocationStrategy.AllocateShard"/> is piped to self with this message.
         /// </summary>
         [Serializable]
-        private sealed class AllocateShardResult
+        private sealed class AllocateShardResult : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Gets the shard id for the completed asynchronous allocation request.
@@ -1496,7 +1496,7 @@ namespace Akka.Cluster.Sharding
         /// Result of <see cref="IShardAllocationStrategy.Rebalance"/> is piped to self with this message.
         /// </summary>
         [Serializable]
-        private sealed class RebalanceResult
+        private sealed class RebalanceResult : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Gets the shard ids selected by the allocation strategy for rebalance.
@@ -1529,7 +1529,7 @@ namespace Akka.Cluster.Sharding
 #nullable enable
         internal class RebalanceWorker : ActorBase, IWithTimers
         {
-            public sealed class ShardRegionTerminated
+            public sealed class ShardRegionTerminated : INoSerializationVerificationNeeded
             {
                 public ShardRegionTerminated(IActorRef region)
                 {
@@ -1879,6 +1879,15 @@ namespace Akka.Cluster.Sharding
                     return true;
 
                 case ShardStopped m:
+                    if (!_rebalanceInProgress.ContainsKey(m.Shard) && _unAckedHostShards.ContainsKey(m.Shard))
+                    {
+                        // A region answers HostShard at once, so this one was sent before the region received it.
+                        // It is about an earlier incarnation of the shard, and the region is about to start the next one.
+                        Log.Debug("{0}: Ignoring ShardStopped for shard [{1}] from [{2}] - HostShard has not been acknowledged yet.",
+                            TypeName, m.Shard, _context.Sender);
+                        return true;
+                    }
+
                     // Ported from Pekko: clean up unAckedHostShards when shard reports stopped
                     if (_unAckedHostShards.TryGetValue(m.Shard, out var stopCancel))
                     {
@@ -1900,10 +1909,13 @@ namespace Akka.Cluster.Sharding
                             Log.Info("{0}: Shard [{1}] stopped - performing late deallocation " +
                                      "(rebalance worker timed out). Sender [{2}] matches current owner.",
                                 TypeName, m.Shard, _context.Sender);
+                            // defer requests for the shard home until the old home has been removed, as for a rebalance
+                            _rebalanceInProgress = _rebalanceInProgress.SetItem(m.Shard, ImmutableHashSet<IActorRef>.Empty);
                             Update(new ShardHomeDeallocated(m.Shard), evt =>
                             {
                                 State = State.Updated(evt);
                                 Log.Debug("{0}: Shard [{1}] deallocated (late)", TypeName, m.Shard);
+                                ClearRebalanceInProgress(m.Shard);
                                 AllocateShardHomesForRememberEntities();
                                 _context.Self.Tell(new GetShardHome(m.Shard), _ignoreRef);
                             });
@@ -2146,6 +2158,16 @@ namespace Akka.Cluster.Sharding
                 }
                 _rebalanceInProgress = _rebalanceInProgress.Remove(shard);
             }
+        }
+
+        /// <summary>
+        /// The deallocation of a shard could not be stored, so the shard keeps its home. The region that has stopped it
+        /// reports that again when it is told that it still is the home.
+        /// </summary>
+        internal void DeallocationRejected(ShardId shard)
+        {
+            Log.Warning("{0}: Deallocation of shard [{1}] was rejected. It will be retried.", TypeName, shard);
+            ClearRebalanceInProgress(shard);
         }
 
         private void DeferGetShardHomeRequest(ShardId shard, IActorRef from)

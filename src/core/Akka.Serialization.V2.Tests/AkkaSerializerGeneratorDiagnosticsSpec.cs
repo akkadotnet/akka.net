@@ -280,10 +280,14 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
         diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
     }
 
-    [Theory(DisplayName = "Should_ReportAKKASG011_When_FormatterTargetsArrayOrNullable")]
+    [Theory(DisplayName = "Should_ReportAKKASG011_When_FormatterTargetIsNotSupported")]
     [InlineData("int[]")]
     [InlineData("System.Nullable<int>")]
-    public void Should_ReportAKKASG011_When_FormatterTargetsArrayOrNullable(string target)
+    [InlineData("object")]
+    [InlineData("object", "[AkkaSerializerIncludes<object>(Manifest = \"object\")]")]
+    [InlineData("object", "", "[AkkaMessageFormatter<object, UnsupportedFormatter>]")]
+    public void Should_ReportAKKASG011_When_FormatterTargetIsNotSupported(string target, string include = "",
+        string? messageFormatter = null)
     {
         var source = $$"""
             #nullable enable
@@ -306,13 +310,15 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
             }
 
             [AkkaSerializer<IProtocol>("sample", 120606)]
-            [AkkaSerializerFormatter<{{target}}, UnsupportedFormatter>]
+            {{include}}
+            {{(messageFormatter is null ? $"[AkkaSerializerFormatter<{target}, UnsupportedFormatter>]" : "")}}
             public sealed partial class SampleSerializer : AkkaSerializer
             {
                 public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
             }
 
             [AkkaSerializable(Manifest = "outer-v1")]
+            {{messageFormatter}}
             public sealed record Outer([property: AkkaField(1)] string Value) : IProtocol;
             """;
 

@@ -17,7 +17,8 @@ namespace RemotePingPong.Tests
 {
     public sealed class ValidatedBenchmarkSpec : Akka.TestKit.Xunit.TestKit
     {
-        public ValidatedBenchmarkSpec(ITestOutputHelper output) : base(output: output) { }
+        public ValidatedBenchmarkSpec(ITestOutputHelper output)
+            : base("akka.actor.serialization-settings.allow-unregistered-types = on", output: output) { }
 
         private static Agreement Settings(int messages = 3, int window = 2, bool oneWay = true) =>
             new(Guid.NewGuid(), messages, window, Math.Max(1, window / 2), oneWay, 352);

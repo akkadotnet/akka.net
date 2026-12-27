@@ -46,6 +46,40 @@ Before a rolling upgrade of a live cluster, read every `Wire` row in
 [`BREAKING_CHANGES_V1.6.md`](BREAKING_CHANGES_V1.6.md) - those are the changes that can break
 compatibility between a 1.5 node and a 1.6 node while both are up.
 
+### Upgrading durable DistributedData
+
+**Plan a maintenance window for each LMDB directory.** The default packages for 1.5 and
+1.6.0-beta1 through beta3 used LMDB 0.9. Beta4 switched to LMDB 1.0. A dependency
+override can move that boundary. The built-in store now upgrades supported 0.9 files
+automatically on first load. Already-current stores skip conversion. In-memory DData
+and unrelated custom durable stores are unaffected.
+
+1. Locate every node's actual DData and remembered-entity directories in its startup
+   logs. A path ending in `ddata` expands to include the system, parent actor and port,
+   for example `ddata-Orders-ddataReplicator-2552`. Changing the port can select an
+   empty directory. A path such as `/var/lib/orders/replica-1` is used as configured.
+2. Stop every writer and tool using each volume, including older nodes. Take an
+   independent, consistent backup. Allow space for the original, a full backup and
+   the new file, plus growth. Allow readiness checks enough time for copy and verification.
+3. Keep application serializers and their IDs available. Convert old custom **outer**
+   envelope formats to built-in Protobuf before upgrading. The importer copies raw
+   records unchanged, including application-defined CRDTs and nested payloads.
+4. Start one owner per volume. Verify the logged path, migrated count, application data
+   and remembered entities before admitting traffic. Keep `data.mdb.0.9.bak` protected.
+   A rollback requires stopping all owners and restoring a compatible pre-upgrade
+   snapshot. It loses subsequent writes and can reintroduce stale cluster state.
+
+To refuse conversion while checking an upgrade, set the relevant policy to `off`.
+Sharding inherits DData settings unless overridden.
+
+```hocon
+akka.cluster.distributed-data.durable.lmdb.migration-mode = auto
+akka.cluster.sharding.distributed-data.durable.lmdb.migration-mode = off
+```
+
+See [LMDB storage and recovery](docs/articles/clustering/distributed-data.md#lmdb-storage-and-recovery)
+for supported layouts, recovery after interruption and safe cleanup.
+
 ## Getting Started with Akka.Hosting
 
 ```xml
@@ -241,6 +275,48 @@ One message type can belong to only one serializer. The generator's analyzer cat
 conflict at compile time (for example, two serializers binding the same protocol interface).
 
 Full details: [Source-Generated MessagePack Serialization](docs/articles/serialization/source-generated-serialization.md).
+
+## Remote deployment wire format
+
+Akka.Remote registers two readers for remote deployment. The default writer, `daemon-create`,
+sends Protobuf with serializer ID 3 and an empty manifest. Once all peers can read ID 43, turn on
+`akka.actor.serialization-v2` to write MessagePack with the `daemon-create-v2` serializer and
+manifest `a`. Systems that already have V2 enabled begin writing ID 43 when they upgrade.
+
+Pin the daemon binding to Protobuf when any peer still requires ID 3.
+
+```hocon
+akka.actor.serialization-bindings {
+    "Akka.Remote.DaemonMsgCreate, Akka.Remote" = daemon-create
+}
+```
+
+The V2 format carries mailbox selections from both deployment records. Configure named
+mailboxes on the destination. Constructor arguments still use their registered serializers.
+Remote deployment requires resolving the actor type on the receiving node. With
+`Akka.DynamicTypeLoading` disabled, create the actor locally on the destination and send it
+messages.
+
+## Miscellaneous Remoting Messages
+
+Akka.Remote can read both the original Protobuf serializer, ID 16, and its MessagePack
+counterpart, ID 56. Both use the same manifests for actor identification and references,
+control messages, watcher heartbeats, status replies, and routing configuration.
+
+Leave `akka.actor.serialization-v2` off while peers still need the ID 16 writer. Once all
+readers support ID 56, turn V2 on to select `akka-misc-v2` for the types bound to `akka-misc`.
+Systems that already have V2 enabled select ID 56 on upgrade. To keep writing ID 16 with V2
+enabled for other protocols, explicitly pin all of the `akka-misc` bindings to that alias.
+
+The MessagePack writer preserves configured virtual node counts in consistent-hashing pools.
+Both readers apply the same remote exception rules to `Status.Failure`. A cause represented
+by `RemoteException` records the original type name along with the message, source, stack
+trace, and inner exception. Correlation IDs, status payloads, and custom resizers continue
+to use their configured serializers.
+
+ID 56 writes `DefaultResizer`, `FromConfig` and `RemoteScope` only as those exact types. ID 16
+replaced a subclass with its base type without an error; ID 56 throws. Bind your own subclass to
+its own serializer before enabling V2.
 
 ## Enabling Artery
 

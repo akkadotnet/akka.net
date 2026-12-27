@@ -235,8 +235,8 @@ The Hosting canary runs two hosted Cluster nodes over experimental Artery TCP
 split-brain resolver and failure detectors, exchange generated messages, and observe remote actor
 termination. One node writes legacy Cluster messages and the other writes V2 Cluster messages.
 
-With dynamic type loading off, Cluster recognizes the built-in `SplitBrainResolverProvider`,
-`NoDowning` and `AutoDowning` types. Remote and Cluster recognize the built-in
+With dynamic type loading off, Cluster recognizes the built-in `SplitBrainResolverProvider` and
+`NoDowning` types. Remote and Cluster recognize the built-in
 `DeadlineFailureDetector` and `PhiAccrualFailureDetector`. Use source-generated serializers for
 application messages and register them in code.
 

@@ -15,22 +15,27 @@ namespace Akka.Event
         /// <summary>
         /// The debug log level.
         /// </summary>
-        DebugLevel,
+        DebugLevel = 0,
 
         /// <summary>
         /// The information log level.
         /// </summary>
-        InfoLevel,
+        InfoLevel = 1,
 
         /// <summary>
         /// The warning log level.
         /// </summary>
-        WarningLevel,
+        WarningLevel = 2,
 
         /// <summary>
         /// The error log level.
         /// </summary>
-        ErrorLevel,
+        ErrorLevel = 3,
+
+        /// <summary>
+        /// Detailed diagnostics below Debug. Negative to preserve existing numeric values.
+        /// </summary>
+        TraceLevel = -1,
     }
 }
 

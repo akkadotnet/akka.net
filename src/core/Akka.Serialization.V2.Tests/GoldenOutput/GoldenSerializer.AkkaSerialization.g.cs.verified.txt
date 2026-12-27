@@ -6,7 +6,7 @@ using global::MessagePack;
 
 namespace GoldenSample;
 
-public sealed partial class GoldenSerializer
+public sealed partial class GoldenSerializer : global::Akka.Serialization.ISerializerDetailsFactory
 {
     private readonly global::GoldenSample.ForeignFormatter _akkaFormatter_GoldenSample_Foreign;
     private readonly global::GoldenSample.TemperatureFormatter _akkaFormatter_GoldenSample_Temperature;

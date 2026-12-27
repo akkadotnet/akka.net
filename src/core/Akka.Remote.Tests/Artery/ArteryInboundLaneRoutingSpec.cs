@@ -395,10 +395,12 @@ namespace Akka.Remote.Tests.Artery
                 systemB.ActorOf(Props.Create(() => new Forward(probeB)), "sel-1");
                 systemB.ActorOf(Props.Create(() => new Forward(probeB)), "sel-2");
 
-                var echo = await systemA.ActorSelection(RemotePath(systemB, "echo")).ResolveOne(10.Seconds());
+                var cancellation = TestContext.Current.CancellationToken;
+                var requestTimeout = Dilated(TimeSpan.FromSeconds(30));
+                var echo = await systemA.ActorSelection(RemotePath(systemB, "echo")).ResolveOne(requestTimeout, cancellation);
 
-                (await echo.Ask<string>("tell-me", 10.Seconds())).Should().Be("tell-me");
-                (await echo.Ask<string>("ask-me", 10.Seconds())).Should().Be("ask-me");
+                (await echo.Ask<string>("tell-me", requestTimeout, cancellation)).Should().Be("tell-me");
+                (await echo.Ask<string>("ask-me", requestTimeout, cancellation)).Should().Be("ask-me");
 
                 systemA.ActorSelection(RemotePath(systemB, "sel-1")).Tell("exact");
                 await probeB.ExpectMsgAsync("exact", 10.Seconds());

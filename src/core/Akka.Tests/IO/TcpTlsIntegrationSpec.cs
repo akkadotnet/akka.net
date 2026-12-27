@@ -33,7 +33,7 @@ namespace Akka.Tests.IO
         private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(10);
 
         public TcpTlsIntegrationSpec(ITestOutputHelper output)
-            : base("akka.loglevel = DEBUG\nakka.io.tcp.trace-logging = true", output: output)
+            : base("akka.loglevel = TRACE", output: output)
         {
         }
 

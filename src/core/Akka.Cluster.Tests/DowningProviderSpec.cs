@@ -7,13 +7,17 @@
 
 using System;
 using System.Threading;
+using System.Threading.Tasks;
 using Akka.Actor;
+using Akka.Actor.Setup;
 using Akka.Configuration;
+using Akka.Event;
 using Akka.TestKit;
 using Akka.TestKit.Xunit.Attributes;
 using Akka.Util;
 using FluentAssertions;
 using Xunit;
+using TestAutoDowning = Akka.Cluster.TestKit.AutoDowning;
 
 namespace Akka.Cluster.Tests
 {
@@ -53,8 +57,23 @@ namespace Akka.Cluster.Tests
         }
     }
 
+    internal class WarningForwarder : ReceiveActor
+    {
+        public WarningForwarder(IActorRef probe)
+        {
+            Receive<InitializeLogger>(_ => Sender.Tell(new LoggerInitialized()));
+            Receive<Warning>(w => probe.Tell(w.Message.ToString()));
+            ReceiveAny(_ => { });
+        }
+    }
+
     public class DowningProviderSpec : AkkaSpec
     {
+        public DowningProviderSpec(ITestOutputHelper output)
+            : base(output)
+        {
+        }
+
         public readonly Config BaseConfig = ConfigurationFactory.ParseString(@"
           akka {
             loglevel = WARNING
@@ -78,15 +97,67 @@ namespace Akka.Cluster.Tests
         }
 
         [Fact]
-        public void Downing_provider_should_ignore_AutoDowning_if_auto_down_unreachable_after_is_configured()
+        public async Task Downing_provider_should_ignore_removed_auto_down_setting()
         {
             var config = ConfigurationFactory.ParseString(@"
                 akka.cluster.downing-provider-class = """"
                 akka.cluster.auto-down-unreachable-after=18s");
-            using (var system = ActorSystem.Create("auto-downing", config.WithFallback(BaseConfig)))
+
+            // The warning is logged while the ActorSystem starts, too early for an EventFilter
+            var probe = TestActor;
+            var setup = BootstrapSetup.Create().WithConfig(config.WithFallback(BaseConfig))
+                .And(LoggerSetup.Create(Props.Create(() => new WarningForwarder(probe))));
+
+            var system = ActorSystem.Create("auto-downing", setup);
+            try
             {
-                Cluster.Get(system).DowningProvider.Should().BeOfType<AutoDowning>();
+                Cluster.Get(system).DowningProvider.Should().BeOfType<NoDowning>();
+                await FishForMessageAsync<string>(
+                    m => m.Contains("removed in Akka.NET v1.6 and is ignored") && m.Contains("[NoDowning], so unreachable members are never downed"),
+                    TimeSpan.FromSeconds(10));
             }
+            finally
+            {
+                await system.Terminate().WaitAsync(TimeSpan.FromSeconds(15));
+            }
+        }
+
+        [Fact(DisplayName = "TestKit AutoDowning configuration must load the TestKit provider")]
+        public async Task Downing_provider_should_load_testkit_auto_downing_from_generated_config()
+        {
+            var delay = TimeSpan.FromSeconds(18);
+            var config = TestAutoDowning.GetConfig(delay).WithFallback(BaseConfig);
+
+            config.GetString("akka.cluster.downing-provider-class")
+                .Should().Be(typeof(TestAutoDowning).AssemblyQualifiedName);
+            config.GetTimeSpan("akka.cluster.testkit.auto-down-unreachable-after", null)
+                .Should().Be(delay);
+
+            var system = ActorSystem.Create("testkit-auto-downing", config);
+            try
+            {
+                var provider = Cluster.Get(system).DowningProvider;
+                provider.Should().BeOfType<TestAutoDowning>();
+                provider.DowningActorProps.Should().NotBeNull();
+                provider.DowningActorProps!.NewActor().Should().NotBeNull();
+
+                // the test's own ActorSystem has no delay configured
+                var withoutDelay = new TestAutoDowning(Sys, Cluster.Get(system));
+                FluentActions.Invoking(() => withoutDelay.DowningActorProps)
+                    .Should().Throw<ConfigurationException>().WithMessage("*auto-down-unreachable-after*");
+            }
+            finally
+            {
+                await system.Terminate().WaitAsync(TimeSpan.FromSeconds(15));
+            }
+        }
+
+        [Fact(DisplayName = "TestKit AutoDowning configuration must reject a negative delay")]
+        public void Downing_provider_should_reject_negative_testkit_auto_down_delay()
+        {
+            var getConfig = () => TestAutoDowning.GetConfig(TimeSpan.FromMilliseconds(-1));
+
+            getConfig.Should().Throw<ArgumentOutOfRangeException>();
         }
 
         [Fact]

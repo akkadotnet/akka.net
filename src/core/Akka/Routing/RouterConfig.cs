@@ -232,6 +232,10 @@ namespace Akka.Routing
     /// </summary>
     public abstract class Pool : RouterConfig, IEquatable<Pool>
     {
+        // Reconstruct the dispatcher default used by the legacy pool wire protocol.
+        internal static string NormalizeRouterDispatcher(string routerDispatcher) =>
+            string.IsNullOrEmpty(routerDispatcher) ? Dispatchers.DefaultDispatcherId : routerDispatcher;
+
         /// <summary>
         /// Initializes a new instance of the <see cref="Pool"/> class.
         /// <note>

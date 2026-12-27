@@ -93,16 +93,20 @@ namespace Akka.Remote.Tests.Serialization
             VerifySerialization(new DaemonMsgCreate(Props.Create(() => new MyActor()), new Deploy(), "foo", _supervisor));
         }
 
-        [Fact]
-        public void Serialization_must_serialize_and_deserialize_DaemonMsgCreate_with_Deploy_and_RouterConfig()
+        public static readonly TheoryData<RouterConfig> Routers = new()
         {
-            var decider = Decider.From(
-              Directive.Escalate);
+            new RoundRobinPool(5, null, new OneForOneStrategy(3, TimeSpan.FromSeconds(10), Decider.From(Directive.Escalate)), null),
+            new SmallestMailboxPool(5),
+            new RoundRobinGroup("/user/a", "/user/b")
+        };
 
-            var supervisorStrategy = new OneForOneStrategy(3, TimeSpan.FromSeconds(10), decider);
+        [Theory]
+        [MemberData(nameof(Routers))]
+        public void Serialization_must_serialize_and_deserialize_DaemonMsgCreate_with_Deploy_and_RouterConfig(RouterConfig router)
+        {
             var deploy1 = new Deploy("path1",
                 ConfigurationFactory.ParseString("a=1"),
-                new RoundRobinPool(5, null, supervisorStrategy, null),
+                router,
                 new RemoteScope(new Address("akka", "Test", "host1", 1921)),
                 "mydispatcher").WithStashCapacity(10);
             var deploy2 = new Deploy("path2",

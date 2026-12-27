@@ -52,6 +52,8 @@ namespace Akka.Cluster
     /// </summary>
     public class Cluster : IExtension
     {
+        private const string RemovedAutoDownConfigPath = "akka.cluster.auto-down-unreachable-after";
+
         /// <summary>
         /// Retrieves the extension from the specified actor system.
         /// </summary>
@@ -119,15 +121,15 @@ namespace Akka.Cluster
 
             _log = Logging.GetLogger(system, "Cluster");
 
-            // log a warning if the user has set auto-down-unreachable-after to any value other than "off"
-            // obsolete setting, so suppress obsolete warning
-#pragma warning disable CS0618
-            if (Settings.AutoDownUnreachableAfter != null)
-#pragma warning restore CS0618
+            if (system.Settings.Config.HasPath(RemovedAutoDownConfigPath)
+                && system.Settings.Config.GetTimeSpanWithOffSwitch(RemovedAutoDownConfigPath) is not null)
             {
                 _log.Warning(
-                    "The `auto-down-unreachable-after` feature has been deprecated as of Akka.NET v1.5.2 and will be removed in a future version of Akka.NET. " +
-                    "The `keep-majority` split brain resolver will be used instead. See https://getakka.net/articles/cluster/split-brain-resolver.html for more details.");
+                    "`akka.cluster.auto-down-unreachable-after` was removed in Akka.NET v1.6 and is ignored. " +
+                    "The active downing provider is [{0}]{1}. " +
+                    "See https://getakka.net/articles/clustering/split-brain-resolver.html for more details.",
+                    Settings.DowningProviderType.Name,
+                    Settings.DowningProviderType == typeof(NoDowning) ? ", so unreachable members are never downed automatically" : string.Empty);
             }
 
             // The V2 row only takes over when the serialization-v2 switch is on and no pin keeps the legacy serializer.

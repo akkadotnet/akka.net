@@ -86,7 +86,7 @@ public static class EventSourcedProducerQueue
     /// <summary>
     /// INTERNAL API
     /// </summary>
-    internal sealed class CleanupTick
+    internal sealed class CleanupTick : INoSerializationVerificationNeeded
     {
         public static readonly CleanupTick Instance = new();
 
@@ -179,10 +179,8 @@ internal sealed class EventSourcedProducerQueue<T> : UntypedPersistentActor, IWi
                 var currentSeqNr = State.CurrentSeqNr;
                 if (sent.SeqNr == currentSeqNr)
                 {
-                    // TODO: add trace support
-                    if (_log.IsDebugEnabled)
-                        _log.Debug("StoreMessageSent seqNr [{0}], confirmationQualifier [{1}]", sent.SeqNr,
-                            sent.ConfirmationQualifier);
+                    _log.Trace("StoreMessageSent seqNr [{0}], confirmationQualifier [{1}]", sent.SeqNr,
+                        sent.ConfirmationQualifier);
                     Persist(sent, e =>
                     {
                         State = State.AddMessageSent(e);
@@ -207,10 +205,8 @@ internal sealed class EventSourcedProducerQueue<T> : UntypedPersistentActor, IWi
             }
             case StoreMessageConfirmed(var seqNr, var confirmationQualifier, var timestamp):
             {
-                // TODO: add trace support
-                if (_log.IsDebugEnabled)
-                    _log.Debug("StoreMessageConfirmed seqNr [{0}], confirmationQualifier [{1}]",
-                        seqNr, confirmationQualifier);
+                _log.Trace("StoreMessageConfirmed seqNr [{0}], confirmationQualifier [{1}]",
+                    seqNr, confirmationQualifier);
 
                 var previousConfirmedSeqNr = 0L;
                 if (State.ConfirmedSeqNr.TryGetValue(confirmationQualifier, out var confirmedNr))
