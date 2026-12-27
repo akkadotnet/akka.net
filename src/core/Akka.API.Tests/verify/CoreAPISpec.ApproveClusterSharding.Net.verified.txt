@@ -252,8 +252,7 @@ namespace Akka.Cluster.Sharding
     }
     public sealed class ShardAllocated : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.IClusterDiagnosticEvent, Akka.Event.IDeadLetterSuppression, System.IEquatable<Akka.Cluster.Sharding.ShardAllocated>
     {
-        public ShardAllocated(string TypeName, string ShardId, Akka.Actor.IActorRef Region, bool FollowsRegionRemoval) { }
-        public bool FollowsRegionRemoval { get; init; }
+        public ShardAllocated(string TypeName, string ShardId, Akka.Actor.IActorRef Region) { }
         public Akka.Actor.IActorRef Region { get; init; }
         public string ShardId { get; init; }
         public string TypeName { get; init; }
@@ -304,6 +303,13 @@ namespace Akka.Cluster.Sharding
             public override int GetHashCode() { }
             public override string ToString() { }
         }
+    }
+    public sealed class ShardRegionRemoved : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.IClusterDiagnosticEvent, Akka.Event.IDeadLetterSuppression, System.IEquatable<Akka.Cluster.Sharding.ShardRegionRemoved>
+    {
+        public ShardRegionRemoved(string TypeName, Akka.Actor.IActorRef Region, System.Collections.Immutable.IImmutableList<string> ShardIds) { }
+        public Akka.Actor.IActorRef Region { get; init; }
+        public System.Collections.Immutable.IImmutableList<string> ShardIds { get; init; }
+        public string TypeName { get; init; }
     }
     [Akka.Serialization.V2.AkkaSerializable(Manifest="DD")]
     [System.Serializable]

@@ -1698,7 +1698,6 @@ namespace Akka.Cluster.Sharding
             }
         }
 
-        private HashSet<ShardId>? _shardsFromRemovedRegions;
         private readonly IActorContext _context;
         private readonly Action<IDomainEvent, Action<IDomainEvent>> _update;
         private readonly Action _unstashOneGetShardHomeRequest;
@@ -1853,7 +1852,16 @@ namespace Akka.Cluster.Sharding
                         if (activeRegions.Count > 0)
                         {
                             var getShardHomeSender = _context.Sender;
-                            var regionTask = AllocationStrategy.AllocateShard(getShardHomeSender, m.Shard, activeRegions);
+                            Task<IActorRef> regionTask;
+                            try
+                            {
+                                regionTask = AllocationStrategy.AllocateShard(getShardHomeSender, m.Shard, activeRegions);
+                            }
+                            catch (Exception)
+                            {
+                                PublishAllocationFailure(m.Shard);
+                                throw;
+                            }
 
                             // if task completed immediately, just continue
                             if (regionTask.IsCompleted && !regionTask.IsFaulted)
@@ -1873,8 +1881,7 @@ namespace Akka.Cluster.Sharding
                     return true;
 
                 case AllocateShardResult m when m.ShardRegion == null:
-                    if (_context.System.EventStream.HasSubscribers(typeof(ShardAllocationFailed)))
-                        _context.System.EventStream.Publish(new ShardAllocationFailed(TypeName, m.Shard));
+                    PublishAllocationFailure(m.Shard);
                     Log.Debug("{0}: Shard [{1}] allocation failed. It will be retried.", TypeName, m.Shard);
                     return true;
 
@@ -2349,8 +2356,8 @@ namespace Akka.Cluster.Sharding
                 Update(new ShardRegionTerminated(@ref), evt =>
                 {
                     State = State.Updated(evt);
-                    if (_context.System.EventStream.HasSubscribers(typeof(ShardAllocated)))
-                        (_shardsFromRemovedRegions ??= new HashSet<ShardId>()).UnionWith(shards);
+                    if (_context.System.EventStream.HasSubscribers(typeof(ShardRegionRemoved)))
+                        _context.System.EventStream.Publish(new ShardRegionRemoved(TypeName, @ref, shards));
                     _gracefulShutdownInProgress = _gracefulShutdownInProgress.Remove(@ref);
                     _regionTerminationInProgress = _regionTerminationInProgress.Remove(@ref);
                     _aliveRegions = _aliveRegions.Remove(@ref);
@@ -2405,6 +2412,12 @@ namespace Akka.Cluster.Sharding
             }
         }
 
+        private void PublishAllocationFailure(ShardId shard)
+        {
+            if (_context.System.EventStream.HasSubscribers(typeof(ShardAllocationFailed)))
+                _context.System.EventStream.Publish(new ShardAllocationFailed(TypeName, shard));
+        }
+
         private void ContinueGetShardHome(ShardId shard, IActorRef region, IActorRef getShardHomeSender)
         {
             if (_rebalanceInProgress.ContainsKey(shard))
@@ -2424,9 +2437,8 @@ namespace Akka.Cluster.Sharding
                         Update(new ShardHomeAllocated(shard, region), evt =>
                         {
                             State = State.Updated(evt);
-                            var followsRemoval = _shardsFromRemovedRegions?.Remove(shard) == true;
                             if (_context.System.EventStream.HasSubscribers(typeof(ShardAllocated)))
-                                _context.System.EventStream.Publish(new ShardAllocated(TypeName, shard, region, followsRemoval));
+                                _context.System.EventStream.Publish(new ShardAllocated(TypeName, shard, region));
 
                             Log.Debug("{0}: Shard [{1}] allocated at [{2}]",
                               TypeName,

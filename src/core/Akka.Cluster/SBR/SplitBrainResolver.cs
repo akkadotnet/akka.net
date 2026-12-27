@@ -535,7 +535,8 @@ namespace Akka.Cluster.SBR
                 if (cause == SplitBrainDecisionCause.Strategy && decision is IAcquireLeaseDecision)
                     cause = SplitBrainDecisionCause.LeaseAcquired;
 
-                var kept = Strategy.Members.Select(m => m.UniqueAddress).Except(nodesToDown).ToImmutableHashSet();
+                var kept = Strategy.GetMembers(includingPossiblyUp: true, excludingPossiblyExiting: false)
+                    .Select(m => m.UniqueAddress).Except(nodesToDown).ToImmutableHashSet();
                 Context.System.EventStream.Publish(new SplitBrainDecision(SelfUniqueAddress, Strategy.GetType().Name,
                     cause == SplitBrainDecisionCause.Fallback ? nameof(DownAll) : decision.GetType().Name,
                     cause, nodesToDown, kept, Strategy.IndirectlyConnected, Strategy.Unreachable.Count));

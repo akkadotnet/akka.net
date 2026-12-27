@@ -7,6 +7,7 @@
 
 #nullable enable
 
+using System.Collections.Immutable;
 using Akka.Actor;
 
 namespace Akka.Cluster.Sharding;
@@ -29,12 +30,12 @@ public enum ShardHandOffPhase
 public sealed record ShardHandOff(string TypeName, string ShardId, IActorRef FromRegion,
     bool IsRebalance, string RoundId, ShardHandOffPhase Phase) : IClusterDiagnosticEvent;
 
-/// <summary>
-/// The coordinator committed a shard home. FollowsRegionRemoval indicates a removal
-/// observed while allocation diagnostics were subscribed on this coordinator.
-/// </summary>
-public sealed record ShardAllocated(string TypeName, string ShardId, IActorRef Region,
-    bool FollowsRegionRemoval) : IClusterDiagnosticEvent;
+/// <summary>The coordinator removed a region and its remaining shard assignments.</summary>
+public sealed record ShardRegionRemoved(string TypeName, IActorRef Region,
+    IImmutableList<string> ShardIds) : IClusterDiagnosticEvent;
+
+/// <summary>The coordinator committed a shard home.</summary>
+public sealed record ShardAllocated(string TypeName, string ShardId, IActorRef Region) : IClusterDiagnosticEvent;
 
 /// <summary>The allocation strategy failed to select a home for this shard.</summary>
 public sealed record ShardAllocationFailed(string TypeName, string ShardId) : IClusterDiagnosticEvent;

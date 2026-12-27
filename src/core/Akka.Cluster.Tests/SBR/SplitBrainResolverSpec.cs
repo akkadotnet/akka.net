@@ -1728,14 +1728,20 @@ namespace Akka.Cluster.Tests.SBR
         }
 
         [Fact]
-        public void Split_Brain_Resolver_must_down_unreachable_when_leader()
+        public async Task Split_Brain_Resolver_must_down_unreachable_when_leader()
         {
+            var events = CreateTestProbe();
+            Sys.EventStream.Subscribe(events.Ref, typeof(SplitBrainDecision));
             var setup = new SetupKeepMajority(this, TimeSpan.Zero, MemberA.UniqueAddress, null);
-            setup.MemberUp(MemberA, MemberB, MemberC);
+            setup.MemberUp(MemberA, MemberC, MemberD);
+            setup.MemberWeaklyUp(MemberBWeaklyUp);
+            setup.A.Tell(new ClusterEvent.MemberJoined(Joining(MemberE)));
             setup.Leader(MemberA);
-            setup.Unreachable(MemberB);
-            setup.Tick();
-            setup.ExpectDownCalled(MemberB);
+            setup.Unreachable(MemberC);
+            await setup.ExpectDownsOnTick(MemberC);
+            var decision = await events.ExpectMsgAsync<SplitBrainDecision>(TimeSpan.FromSeconds(3));
+            decision.Kept.Should().BeEquivalentTo(MemberA.UniqueAddress, MemberBWeaklyUp.UniqueAddress,
+                MemberD.UniqueAddress, MemberE.UniqueAddress);
             setup.Stop();
         }
 
