@@ -778,6 +778,46 @@ namespace Akka.Streams.Tests.Dsl
         }
 
         [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public async Task A_UnfoldResourceAsyncSource_must_log_a_failed_close_when_the_stream_is_cancelled_while_closing(bool restarting, bool closeIsCancelled)
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var closeCalled = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var close = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var (done, probe) = Source.UnfoldResourceAsync(
+                        () => Task.FromResult(Enumerable.Empty<int>().GetEnumerator()),
+                        iterator => restarting ? throw new TestException("read-error") : ReadNext(iterator),
+                        _ =>
+                        {
+                            closeCalled.TrySetResult(Done.Instance);
+                            return close.Task;
+                        })
+                    .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.RestartingDecider))
+                    .WatchTermination(Keep.Right)
+                    .ToMaterialized(this.SinkProbe<int>(), Keep.Both)
+                    .Run(Materializer);
+
+                await probe.RequestAsync(1);
+                await closeCalled.Task.WaitAsync(3.Seconds());
+                await probe.CancelAsync();
+                await done.WaitAsync(3.Seconds());
+
+                await EventFilter.Error(contains: "Failed to close the resource").ExpectOneAsync(() =>
+                {
+                    if (closeIsCancelled)
+                        close.SetCanceled();
+                    else
+                        close.SetException(new TestException("close-error"));
+                    return Task.CompletedTask;
+                });
+            }, Materializer);
+        }
+
+        [Theory]
         [InlineData(true)]
         [InlineData(false)]
         public async Task A_UnfoldResourceAsyncSource_must_log_a_failed_close_when_the_resource_is_created_after_the_stream_is_cancelled(bool closeThrows)
