@@ -2,6 +2,8 @@
   href: what-is-akka.md
 - name: What problems does the actor model solve?
   href: what-problems-does-actor-model-solve.md
+- name: When should you use Akka.NET?
+  href: when-to-use-akka.md
 - name: Akka.NET Libraries and Modules
   href: modules.md
 - name: Production Users and Use Cases for Akka.NET
