@@ -217,6 +217,10 @@ namespace Akka.Cluster.Sharding.Tests
             lease.InitialPromise.SetResult(true);
             probe.ExpectMsg("ack hello");
 
+            // The region re-creates the shard if it sees the old one stop before the next message arrives,
+            // so the new shard must not be able to get the lease back.
+            lease.SetNextAcquireResult(new TaskCompletionSource<bool>().Task);
+
             EventFilter.Error(
                 start: $"{setup.TypeName}: Shard id [1] lease lost, stopping shard and killing [1] entities. Reason for losing lease: {typeof(BadLease).FullName}: bye bye lease").ExpectOne(() =>
             {
