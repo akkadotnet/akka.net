@@ -372,7 +372,9 @@ namespace Akka.IO
             Receive<AckSocketAsyncEventArgs>(s =>
             {
                 HandleSendCompleted(s);
-                if (!_state.HasPending)
+
+                // after a failed send we are already stopping with ErrorClosed
+                if (!_state.HasPending && s.SocketError == SocketError.Success)
                 {
                     // we are finished sending
                     HandleClose(closeSender, e);
@@ -461,7 +463,12 @@ namespace Akka.IO
                     if (_traceLogging)
                         Log.Debug("[TcpConnection] EOF received");
                     _state = _state with { PeerClosed = true };
-                    HandleClose(closeCommander ?? _handler!, PeerClosed.Instance);
+
+                    // A close is already waiting for pending writes: tell the handler, but don't replace that close
+                    if (closeCommander is not null && _state.KeepOpenOnPeerClosed)
+                        _handler!.Tell(PeerClosed.Instance);
+                    else
+                        HandleClose(closeCommander ?? _handler!, PeerClosed.Instance);
                 }
             }
         }
