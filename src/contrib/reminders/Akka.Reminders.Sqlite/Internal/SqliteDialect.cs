@@ -283,7 +283,7 @@ internal sealed class SqliteDialect
             """;
     }
 
-    public string GetFetchRemindersSql(string tableName, bool includeRetryPolicy = true)
+    public string GetFetchRemindersSql(string tableName, bool includeRetryPolicy = true, bool paged = true)
     {
         var fullTableName = QuoteIdentifier(tableName);
         var retryPolicyColumn = includeRetryPolicy ? "retry_policy, " : "";
@@ -299,7 +299,7 @@ internal sealed class SqliteDialect
               AND (delivery_deadline_utc IS NULL
                    OR delivery_deadline_utc > @Now
                    OR (repeat_interval_ticks IS NOT NULL AND completion_status = 'Pending'))
-            ORDER BY when_utc ASC;
+            ORDER BY when_utc, reminder_key, due_time_utc{(paged ? " LIMIT @Limit" : "")};
             """;
     }
 

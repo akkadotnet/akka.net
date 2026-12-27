@@ -141,29 +141,54 @@ internal sealed class ReminderReader<TValues>(Akka.Serialization.Serialization s
         });
     }
 
-    internal async Task<IReadOnlyList<ScheduledReminder>> ReadListingAsync(DbDataReader reader, int take,
+    internal async Task<IReadOnlyList<ScheduledReminder>> ReadListingAsync(DbCommand command, int take,
         int skip, bool includeRetryPolicy, CancellationToken cancellationToken)
     {
+        // An unreadable row does not consume an offset. Limit the prefix on the server,
+        // then widen it only when the page is short and more rows may exist.
+        var limitParameter = command.CreateParameter();
+        limitParameter.ParameterName = "@Limit";
+        limitParameter.DbType = DbType.Int32;
+        command.Parameters.Add(limitParameter);
+        var limit = (int)Math.Min(int.MaxValue, (long)Math.Max(0, skip) + take);
         var reminders = new List<ScheduledReminder>();
-        var columns = new ReminderColumns(reader, includeRetryPolicy, pascalCase: pascalCase);
-        while (reminders.Count < take && await reader.ReadAsync(cancellationToken))
+        UnreadablePayloadException? firstSkipped = null;
+        while (true)
         {
-            try
+            // Rebuild from a single query so changes between reads cannot duplicate a row.
+            reminders.Clear();
+            var remainingSkip = skip;
+            limitParameter.Value = limit;
+            using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            var columns = new ReminderColumns(reader, includeRetryPolicy, pascalCase: pascalCase);
+            var rows = 0;
+            while (reminders.Count < take && await reader.ReadAsync(cancellationToken))
             {
-                var identity = ReadIdentity(reader, in columns);
-                var reminder = ReadReminderFromReader(reader, in columns, in identity);
-                // Only readable rows count toward the page offset.
-                if (skip > 0)
-                    skip--;
-                else
-                    reminders.Add(reminder);
+                rows++;
+                try
+                {
+                    var identity = ReadIdentity(reader, in columns);
+                    var reminder = ReadReminderFromReader(reader, in columns, in identity);
+                    if (remainingSkip > 0)
+                        remainingSkip--;
+                    else
+                        reminders.Add(reminder);
+                }
+                catch (UnreadablePayloadException ex)
+                {
+                    firstSkipped ??= ex;
+                }
             }
-            catch (UnreadablePayloadException ex)
-            {
-                log.Error(ex, "Skipping reminder [{0}] / [{1}] due at [{2}] in listing: payload could not be deserialized", ex.Entity, ex.Key, ex.DueTimeUtc);
-            }
+
+            if (reminders.Count == take || rows < limit || limit == int.MaxValue)
+                break;
+
+            limit = (int)Math.Min(int.MaxValue, limit * 2L);
         }
 
+        if (firstSkipped is not null)
+            log.Error(firstSkipped, "Skipped unreadable reminders in listing. First [{0}] / [{1}] due at [{2}]",
+                firstSkipped.Entity, firstSkipped.Key, firstSkipped.DueTimeUtc);
         return reminders;
     }
 

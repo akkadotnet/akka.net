@@ -429,8 +429,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         _dialect.AddParameter(command, "@EntityId", entity.EntityId);
         _dialect.AddParameter(command, "@Now", DateTimeOffset.UtcNow);
 
-        using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await _reader.ReadListingAsync(reader, take, skip, includeRetryPolicy: true, cancellationToken);
+        return await _reader.ReadListingAsync(command, take, skip, includeRetryPolicy: true, cancellationToken);
     }
 
     /// <inheritdoc/>
