@@ -26,7 +26,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="Scripts\MySql-Create.sql" Pack="true" PackagePath="Scripts/MySql-Create.sql" />
+    <Content Include="Scripts\MySql-Create.sql" Pack="true" PackagePath="Scripts/MySql-Create.sql" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == '$(NetStandardLibVersion)'">
