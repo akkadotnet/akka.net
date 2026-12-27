@@ -46,6 +46,16 @@ public sealed class MySqlReminderStorageSpecs(MySqlFixture fixture) : SqlReminde
         return true;
     }
 
+    [Theory(DisplayName = "Should_PropagateCancellation_When_UpdateIsBlocked")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Should_PropagateCancellation_When_UpdateIsBlocked(bool acknowledge)
+    {
+        await using var connection = new MySqlConnection(_settings.ConnectionString);
+        await CheckBlockedWriteAsync(connection, $"UPDATE `{_settings.TableName}` SET attempt_count = attempt_count WHERE reminder_key = 'test-reminder'",
+            $"SELECT COUNT(*) FROM information_schema.processlist WHERE ID <> CONNECTION_ID() AND INFO LIKE '%{_settings.TableName}%' AND INFO LIKE 'UPDATE%'", acknowledge);
+    }
+
     [Fact(DisplayName = "Should_CommitReplayedCompletion_When_UseAffectedRowsIsEnabled")]
     public async Task Should_CommitReplayedCompletion_When_UseAffectedRowsIsEnabled()
     {
