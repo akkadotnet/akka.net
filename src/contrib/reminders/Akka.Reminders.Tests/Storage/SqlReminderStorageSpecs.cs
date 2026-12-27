@@ -29,6 +29,32 @@ public sealed class SqlServerReminderStorageSpecs(MsSqlContainerFixture database
             "SELECT COUNT(*) FROM sys.dm_exec_requests WHERE blocking_session_id = @@SPID", acknowledge);
     }
 
+    [Fact(DisplayName = "Should_BindSchemaSizedKeys_When_AcknowledgingWithoutTruncation")]
+    public async Task Should_BindSchemaSizedKeys_When_AcknowledgingWithoutTruncation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var now = WholeSecondNow();
+        var entity = CreateTestEntity();
+        var key = CreateTestKey(new string('k', 253) + "\U0001F642");
+        var ack = new ReminderAcknowledgement(entity, key, now, now);
+        var storage = Assert.IsType<SqlServerReminderStorage>(Storage);
+        using var command = new Microsoft.Data.SqlClient.SqlCommand();
+        storage.BindAcknowledgementParameters(command, [ack], 0, 1);
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(System.Data.SqlDbType.NVarChar, command.Parameters[i].SqlDbType);
+            Assert.Equal(255, command.Parameters[i].Size);
+        }
+
+        // Direct storage callers can supply an oversized key that shares a valid prefix.
+        var row = CreateTestReminder(entity, key, now);
+        Assert.True(await storage.CommitReminderMutationsAsync(new ReminderMutationBatch([row], [],
+            [new AwaitingAckReminder(entity, key, now, now, now.AddMinutes(1))]), ct));
+        var miss = await storage.AcknowledgeReminderAsync(entity, CreateTestKey(key.Name + "x"), now, now, ct);
+        Assert.Equal(ReminderAckStorageStatus.NotFound, miss.Status);
+        Assert.True((await storage.AcknowledgeReminderAsync(entity, key, now, now, ct)).Success);
+    }
+
     [Fact(DisplayName = "Should_RoundTripAndCancel_When_SqlServerPrimaryKeyIs900Bytes")]
     public async Task Should_RoundTripAndCancel_When_SqlServerPrimaryKeyIs900Bytes()
     {
