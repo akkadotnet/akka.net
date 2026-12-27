@@ -784,7 +784,10 @@ namespace Akka.Streams.Implementation
                     else FailStage(done.Failure.Value);
                 });
 
-                _stage._close(_state.Value).OnComplete(done =>
+                // cleared first, so that PostStop does not close the resource again if this throws
+                var resource = _state.Value;
+                _state = Option<TSource>.None;
+                _stage._close(resource).OnComplete(done =>
                 {
                     async Task InvokeCallback()
                     {
@@ -802,7 +805,6 @@ namespace Akka.Streams.Implementation
 
                     _ = InvokeCallback();
                 });
-                _state = Option<TSource>.None;
             }
 
             private void CreateResource()

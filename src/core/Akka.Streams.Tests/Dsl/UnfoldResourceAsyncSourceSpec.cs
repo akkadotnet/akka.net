@@ -10,6 +10,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Pattern;
@@ -189,21 +190,29 @@ namespace Akka.Streams.Tests.Dsl
         [Fact]
         public async Task A_UnfoldResourceAsyncSource_must_fail_when_close_throws_exception()
         {
+            var closeCalls = 0;
             await this.AssertAllStagesStoppedAsync(async () =>
             {
                 var probe = this.CreateSubscriberProbe<Task>();
-                var testException = new TestException("");
+                var testException = new TestException("close-error");
 
                 Source.UnfoldResourceAsync(
                         () => Task.FromResult(Task.CompletedTask),
                         _ => Task.FromResult(Option<Task>.None),
-                        _ => throw testException)
+                        _ =>
+                        {
+                            Interlocked.Increment(ref closeCalls);
+                            throw testException;
+                        })
                     .RunWith(Sink.FromSubscriber(probe), Materializer);
 
                 await probe.EnsureSubscriptionAsync();
                 await probe.RequestAsync(1L);
-                await probe.ExpectErrorAsync();
+                (await probe.ExpectErrorAsync()).Should().BeSameAs(testException);
             }, Materializer);
+
+            // the stage has stopped by now, so this includes a second call from PostStop
+            closeCalls.Should().Be(1);
         }
 
         [Fact]
@@ -369,19 +378,28 @@ namespace Akka.Streams.Tests.Dsl
         [Fact]
         public async Task A_UnfoldResourceAsyncSource_must_fail_when_restarting_and_close_throws()
         {
+            var closeCalls = 0;
             await this.AssertAllStagesStoppedAsync(async () =>
             {
                 var probe = this.CreateSubscriberProbe<int>();
+                var testException = new TestException("close-error");
                 Source.UnfoldResourceAsync<int, IEnumerator>(
                         () => Task.FromResult(new[] { 1, 2, 3 }.GetEnumerator()),
                         _ => throw new TestException("read-error"),
-                        _ => throw new TestException("close-error"))
+                        _ =>
+                        {
+                            Interlocked.Increment(ref closeCalls);
+                            throw testException;
+                        })
                     .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.RestartingDecider))
                     .RunWith(Sink.FromSubscriber(probe), Materializer);
 
                 await probe.RequestAsync(1L);
-                (await probe.ExpectErrorAsync()).Message.ShouldBe("close-error");
+                (await probe.ExpectErrorAsync()).Should().BeSameAs(testException);
             }, Materializer);
+
+            // the stage has stopped by now, so this includes a second call from PostStop
+            closeCalls.Should().Be(1);
         }
 
         [Fact]
