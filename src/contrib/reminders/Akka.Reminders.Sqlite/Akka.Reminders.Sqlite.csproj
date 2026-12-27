@@ -26,6 +26,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Remove="$([System.IO.Path]::GetDirectoryName($(DirectoryBuildPropsPath)))/README.md" />
+    <None Include="..\Akka.Reminders\README.md" Pack="true" PackagePath="\" />
+    <Content Include="Scripts\Sqlite-Create.sql" Pack="true" PackagePath="Scripts/Sqlite-Create.sql" />
     <EmbeddedResource Include="Scripts\Sqlite-Create.sql" />
   </ItemGroup>
 
