@@ -61,7 +61,7 @@ namespace Akka.Cluster.SBR
         public override void Down(UniqueAddress node, IDecision decision)
         {
             Log.Info("SBR is downing [{0}]", node);
-            _cluster.Down(node.Address);
+            _cluster.Down(node, MembershipRequestSource.SplitBrainResolver);
         }
     }
 
@@ -331,7 +331,7 @@ namespace Akka.Cluster.SBR
             }
 
             Log.Warning("SBR: cluster member [{0}] quarantined this system, downing myself", remote);
-            ActOnDecision(new DownSelfQuarantinedByRemote(SelfUniqueAddress));
+            ActOnDecision(new DownSelfQuarantinedByRemote(SelfUniqueAddress), SplitBrainDecisionCause.Quarantined);
         }
 
         private void OnTick()
@@ -351,7 +351,7 @@ namespace Akka.Cluster.SBR
                         //ClusterLogMarker.sbrInstability,
                         "SBR detected instability and will down all nodes: {0}",
                         _reachabilityChangedStats);
-                    ActOnDecision(DownAll.Instance);
+                    ActOnDecision(DownAll.Instance, SplitBrainDecisionCause.Unstable);
                 }
                 else if (!downAllWhenUnstableEnabled && durationSinceLatestChange > StableAfter + StableAfter)
                 {
@@ -467,7 +467,7 @@ namespace Akka.Cluster.SBR
                                 "SBR couldn't acquire lease, reverse decision [{0}] to [{1}]",
                                 decision,
                                 reverseDecision);
-                            ActOnDecision(reverseDecision);
+                            ActOnDecision(reverseDecision, SplitBrainDecisionCause.LeaseNotAcquired);
                             _releaseLeaseCondition = ReleaseLeaseCondition.NoLease.Instance;
                         }
 
@@ -508,8 +508,9 @@ namespace Akka.Cluster.SBR
         /// <summary>
         /// </summary>
         /// <param name="decision"></param>
+        /// <param name="cause">Trigger for this decision.</param>
         /// <returns>the nodes that were downed</returns>
-        public ImmutableHashSet<UniqueAddress> ActOnDecision(IDecision decision)
+        public ImmutableHashSet<UniqueAddress> ActOnDecision(IDecision decision, SplitBrainDecisionCause cause = SplitBrainDecisionCause.Strategy)
         {
             ImmutableHashSet<UniqueAddress> nodesToDown;
             try
@@ -520,12 +521,22 @@ namespace Akka.Cluster.SBR
             {
                 Log.Warning(ex, ex.Message);
                 nodesToDown = Strategy.NodesToDown(DownAll.Instance);
+                cause = SplitBrainDecisionCause.Fallback;
             }
 
             ObserveDecision(decision, nodesToDown);
 
             if (!nodesToDown.IsEmpty)
             {
+                if (cause == SplitBrainDecisionCause.Strategy && decision is IAcquireLeaseDecision)
+                    cause = SplitBrainDecisionCause.LeaseAcquired;
+
+                var kept = Strategy.GetMembers(includingPossiblyUp: true, excludingPossiblyExiting: false)
+                    .Select(m => m.UniqueAddress).Except(nodesToDown).ToImmutableHashSet();
+                Context.System.EventStream.Publish(new SplitBrainDecision(SelfUniqueAddress, Strategy.Name,
+                    cause == SplitBrainDecisionCause.Fallback ? DownAll.Instance.Type : decision.Type,
+                    cause, nodesToDown, kept, Strategy.IndirectlyConnected, Strategy.Unreachable.Count));
+
                 var downMyself = nodesToDown.Contains(SelfUniqueAddress);
                 // downing is idempotent, and we also avoid calling down on nodes with status Down
                 // down selfAddress last, since it may shutdown itself if down alone

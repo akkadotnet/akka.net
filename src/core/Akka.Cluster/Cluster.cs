@@ -245,7 +245,7 @@ namespace Akka.Cluster
         /// once current cluster node will be moved into <see cref="MemberStatus.Up"/> state,
         /// or cancelled when provided <paramref name="token"/> cancellation triggers. Cancelling this
         /// token doesn't prevent current node from joining the cluster, therefore a manuall
-        /// call to <see cref="Leave"/>/<see cref="LeaveAsync()"/> may still be required in order to
+        /// call to <see cref="Leave(Address)"/>/<see cref="LeaveAsync()"/> may still be required in order to
         /// leave the cluster gracefully.
         ///
         /// An actor system can only join a cluster once. Additional attempts will be ignored.
@@ -321,7 +321,7 @@ namespace Akka.Cluster
         /// Returns a task, which completes once current cluster node has successfully joined the cluster
         /// or which cancels, when a cancellation <paramref name="token"/> has been cancelled. Cancelling this
         /// token doesn't prevent current node from joining the cluster, therefore a manuall
-        /// call to <see cref="Leave"/>/<see cref="LeaveAsync()"/> may still be required in order to
+        /// call to <see cref="Leave(Address)"/>/<see cref="LeaveAsync()"/> may still be required in order to
         /// leave the cluster gracefully.
         ///
         /// An actor system can only join a cluster once. Additional attempts will be ignored.
@@ -376,14 +376,22 @@ namespace Akka.Cluster
         /// to complete the removal.
         /// </summary>
         /// <param name="address">The address of the node leaving the cluster.</param>
-        public void Leave(Address address)
+        public void Leave(Address address) => Leave(address, null);
+
+#nullable enable annotations
+        /// <summary>Request a graceful departure with a reason for local diagnostic readers.</summary>
+        public void Leave(Address address, string? reason)
         {
-            if (FillLocal(address) == SelfAddress)
+            var target = FillLocal(address);
+            if (target == SelfAddress)
             {
-                LeaveSelf();
+                LeaveSelf(MembershipRequestSource.Api, reason);
             }
             else
-                ClusterCore.Tell(new ClusterUserAction.Leave(FillLocal(address)));
+            {
+                PublishRequest(target, MembershipOperation.Leave, MembershipRequestSource.Api, reason);
+                ClusterCore.Tell(new ClusterUserAction.Leave(target));
+            }
         }
 
         /// <summary>
@@ -395,7 +403,7 @@ namespace Akka.Cluster
         /// <returns>A <see cref="Task"/> that will return upon the current node being removed from the cluster.</returns>
         public Task LeaveAsync()
         {
-            return LeaveSelf();
+            return LeaveSelf(MembershipRequestSource.Api);
         }
 
         /// <summary>
@@ -411,12 +419,12 @@ namespace Akka.Cluster
         /// </remarks>
         public Task LeaveAsync(CancellationToken cancellationToken)
         {
-            return LeaveSelf().WithCancellation(cancellationToken);
+            return LeaveSelf(MembershipRequestSource.Api).WithCancellation(cancellationToken);
         }
 
         private Task _leaveTask;
 
-        private Task LeaveSelf()
+        internal Task LeaveSelf(MembershipRequestSource source, string? reason = null)
         {
             var tcs = new TaskCompletionSource<object>();
             var leaveTask = Interlocked.CompareExchange(ref _leaveTask, tcs.Task, null);
@@ -440,6 +448,7 @@ namespace Akka.Cluster
             // lifetime of the process, since the task was already memoized above. Re-sending is safe:
             // ClusterCoreDaemon.Leaving(address) is idempotent for a member that isn't
             // Joining/WeaklyUp/Up, so a Leave that arrives after the member already left is a no-op.
+            PublishRequest(SelfAddress, MembershipOperation.Leave, source, reason);
             ClusterCore.Tell(new ClusterUserAction.Leave(SelfAddress));
 
             return leaveTask ?? tcs.Task;
@@ -454,10 +463,47 @@ namespace Akka.Cluster
         /// this method.
         /// </summary>
         /// <param name="address">The address of the node we're going to mark as <see cref="MemberStatus.Down"/></param>
-        public void Down(Address address)
+        public void Down(Address address) => Down(address, null);
+
+        /// <summary>Request downing with a reason for local diagnostic readers.</summary>
+        public void Down(Address address, string? reason) => Down(address, MembershipRequestSource.Api, reason);
+
+        internal void Down(UniqueAddress node, MembershipRequestSource source) =>
+            Down(node.Address, source, incarnation: node);
+
+        internal void Down(Address address, MembershipRequestSource source, string? reason = null,
+            UniqueAddress? incarnation = null)
         {
-            ClusterCore.Tell(new ClusterUserAction.Down(FillLocal(address)));
+            var target = FillLocal(address);
+            PublishRequest(target, MembershipOperation.Down, source, reason, incarnation);
+            ClusterCore.Tell(new ClusterUserAction.Down(target));
         }
+
+        private static Member? FindMember(ImmutableSortedSet<Member> members, Address target, UniqueAddress? incarnation)
+        {
+            // The set is ordered by unique address. Never fall back to a replacement at the same address.
+            if (incarnation is not null)
+                return members.TryGetValue(Member.Removed(incarnation), out var match) ? match : null;
+
+            foreach (var candidate in members)
+            {
+                if (candidate.Address == target)
+                    return candidate;
+            }
+
+            return null;
+        }
+
+        private void PublishRequest(Address target, MembershipOperation operation, MembershipRequestSource source,
+            string? reason, UniqueAddress? incarnation = null)
+        {
+            var state = State;
+            var member = FindMember(state.Members, target, incarnation);
+
+            System.EventStream.Publish(new MembershipChangeRequested(SelfUniqueAddress, target, member,
+                member == null ? null : !state.Unreachable.Contains(member), operation, source, reason));
+        }
+#nullable restore annotations
 
         /// <summary>
         /// Registers the supplied callback to run once when the current cluster member is <see cref="MemberStatus.Up"/>.
@@ -476,7 +522,7 @@ namespace Akka.Cluster
         /// <summary>
         /// Registers the supplied callback to run once when the current cluster member is <see cref="MemberStatus.Removed"/>.
         ///
-        /// Typically used in combination with <see cref="Leave"/> and <see cref="ActorSystem.Terminate"/>.
+        /// Typically used in combination with <see cref="Leave(Address)"/> and <see cref="ActorSystem.Terminate"/>.
         /// </summary>
         /// <param name="callback">The callback that is run once when the current member achieves a status of <see cref="MemberStatus.Removed"/></param>
         public void RegisterOnMemberRemoved(Action callback)
@@ -592,7 +638,7 @@ namespace Akka.Cluster
         /// Shuts down all connections to other members, the cluster daemon and the periodic gossip and cleanup tasks.
         /// This should not be called directly by the user
         ///
-        /// The user can issue a <see cref="Leave"/> command which will tell the node
+        /// The user can issue a <see cref="Leave(Address)"/> command which will tell the node
         /// to go through graceful handoff process <c>LEAVE -> EXITING ->  REMOVED -> SHUTDOWN</c>.
         /// </summary>
         internal void Shutdown()

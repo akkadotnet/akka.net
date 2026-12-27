@@ -1716,14 +1716,28 @@ namespace Akka.Cluster.Tests.SBR
         }
 
         [Fact]
-        public void Split_Brain_Resolver_must_down_unreachable_when_leader()
+        public async Task Split_Brain_Resolver_must_down_unreachable_when_leader()
         {
+            var events = CreateTestProbe();
+            Sys.EventStream.Subscribe(events.Ref, typeof(SplitBrainDecision));
             var setup = new SetupKeepMajority(this, TimeSpan.Zero, MemberA.UniqueAddress, null);
-            setup.MemberUp(MemberA, MemberB, MemberC);
+            setup.MemberUp(MemberA, MemberC, MemberD);
+            setup.MemberWeaklyUp(MemberBWeaklyUp);
+            setup.A.Tell(new ClusterEvent.MemberJoined(Joining(MemberE)));
             setup.Leader(MemberA);
-            setup.Unreachable(MemberB);
+            setup.Unreachable(MemberC);
             setup.Tick();
-            setup.ExpectDownCalled(MemberB);
+            setup.ExpectDownCalled(MemberC);
+            var decision = await events.ExpectMsgAsync<SplitBrainDecision>(TimeSpan.FromSeconds(3));
+            decision.Strategy.Should().Be("keep-majority");
+            decision.Decision.Should().Be(SplitBrainDecisionType.DownUnreachable);
+            decision.Kept.Should().BeEquivalentTo(MemberA.UniqueAddress, MemberBWeaklyUp.UniqueAddress,
+                MemberD.UniqueAddress, MemberE.UniqueAddress);
+
+            // still unreachable but already downed, so there is nothing left to decide or report
+            setup.A.Tell(new ClusterEvent.MemberDowned(MemberC.Copy(MemberStatus.Down)));
+            setup.Tick();
+            await events.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(100));
             setup.Stop();
         }
 
@@ -2026,8 +2040,10 @@ namespace Akka.Cluster.Tests.SBR
         }
 
         [Fact]
-        public void Split_Brain_Resolver_must_down_all_when_unstable_scenario_1()
+        public async Task Split_Brain_Resolver_must_down_all_when_unstable_scenario_1()
         {
+            var events = CreateTestProbe();
+            Sys.EventStream.Subscribe(events.Ref, typeof(SplitBrainDecision));
             var setup = new SetupKeepMajority(this, TimeSpan.FromSeconds(2), MemberA.UniqueAddress, null, downAllWhenUnstable: TimeSpan.FromSeconds(1), tickInterval: TimeSpan.FromSeconds(100));
             setup.MemberUp(MemberA, MemberB, MemberC, MemberD, MemberE);
             setup.Leader(MemberA);
@@ -2057,6 +2073,12 @@ namespace Akka.Cluster.Tests.SBR
             setup.Reachable(MemberE);
             setup.Tick();
             setup.ExpectDownCalled(MemberA, MemberB, MemberC, MemberD, MemberE);
+            var decision = await events.ExpectMsgAsync<SplitBrainDecision>(TimeSpan.FromSeconds(3));
+            decision.Cause.Should().Be(SplitBrainDecisionCause.Unstable);
+            decision.Decision.Should().Be(SplitBrainDecisionType.DownAll);
+            decision.DownSelf.Should().BeTrue();
+            decision.Downed.Should().HaveCount(5);
+            decision.Kept.Should().BeEmpty();
         }
 
         [Fact]
@@ -2256,8 +2278,10 @@ namespace Akka.Cluster.Tests.SBR
         }
         
         [Fact]
-        public void Split_Brain_Resolver_must_down_other_side_when_lease_can_be_acquired()
+        public async Task Split_Brain_Resolver_must_down_other_side_when_lease_can_be_acquired()
         {
+            var events = CreateTestProbe();
+            Sys.EventStream.Subscribe(events.Ref, typeof(SplitBrainDecision));
             var setup = new SetupLeaseMajority(this, TimeSpan.Zero, MemberA.UniqueAddress, null, new TestLease(testLeaseSettings, ExtSystem));
             setup.MemberUp(MemberA, MemberB, MemberC);
             setup.Leader(MemberA);
@@ -2265,12 +2289,17 @@ namespace Akka.Cluster.Tests.SBR
             setup.TestLease.SetNextAcquireResult(Task.FromResult(true));
             setup.Tick();
             setup.ExpectDownCalled(MemberB);
+            var decision = await events.ExpectMsgAsync<SplitBrainDecision>(TimeSpan.FromSeconds(3));
+            decision.Cause.Should().Be(SplitBrainDecisionCause.LeaseAcquired);
+            decision.Decision.Should().Be(SplitBrainDecisionType.DownUnreachable);
             setup.Stop();
         }
 
         [Fact]
-        public void Split_Brain_Resolver_must_down_own_side_when_lease_cannot_be_acquired()
+        public async Task Split_Brain_Resolver_must_down_own_side_when_lease_cannot_be_acquired()
         {
+            var events = CreateTestProbe();
+            Sys.EventStream.Subscribe(events.Ref, typeof(SplitBrainDecision));
             var setup = new SetupLeaseMajority(this, TimeSpan.Zero, MemberA.UniqueAddress, null, new TestLease(testLeaseSettings, ExtSystem));
             setup.MemberUp(MemberA, MemberB, MemberC);
             setup.Leader(MemberA);
@@ -2278,6 +2307,11 @@ namespace Akka.Cluster.Tests.SBR
             setup.TestLease.SetNextAcquireResult(Task.FromResult(false));
             setup.Tick();
             setup.ExpectDownCalled(MemberA, MemberC);
+            var decision = await events.ExpectMsgAsync<SplitBrainDecision>(TimeSpan.FromSeconds(3));
+            decision.Cause.Should().Be(SplitBrainDecisionCause.LeaseNotAcquired);
+            decision.Strategy.Should().Be("lease-majority");
+            decision.Decision.Should().Be(SplitBrainDecisionType.DownReachable);
+            decision.Kept.Should().ContainSingle().Which.Should().Be(MemberB.UniqueAddress);
             setup.Stop();
         }
 

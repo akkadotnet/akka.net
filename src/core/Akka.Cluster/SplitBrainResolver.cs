@@ -337,7 +337,7 @@ namespace Akka.Cluster
 
                 foreach (var member in nodesToDown)
                 {
-                    _cluster.Down(member.Address);
+                    _cluster.Down(member.UniqueAddress, MembershipRequestSource.SplitBrainResolver);
                 }
             }
         }

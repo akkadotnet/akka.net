@@ -250,9 +250,41 @@ namespace Akka.Cluster.Sharding
         Eventsourced = 1,
         Custom = 2,
     }
+    [System.Runtime.CompilerServices.NullableAttribute(0)]
+    public sealed class ShardAllocated : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.IClusterDiagnosticEvent, Akka.Event.IDeadLetterSuppression, System.IEquatable<Akka.Cluster.Sharding.ShardAllocated>
+    {
+        public ShardAllocated(string TypeName, string ShardId, Akka.Actor.IActorRef Region) { }
+        public Akka.Actor.IActorRef Region { get; set; }
+        public string ShardId { get; set; }
+        public string TypeName { get; set; }
+    }
+    [System.Runtime.CompilerServices.NullableAttribute(0)]
+    public sealed class ShardAllocationFailed : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.IClusterDiagnosticEvent, Akka.Event.IDeadLetterSuppression, System.IEquatable<Akka.Cluster.Sharding.ShardAllocationFailed>
+    {
+        public ShardAllocationFailed(string TypeName, string ShardId) { }
+        public string ShardId { get; set; }
+        public string TypeName { get; set; }
+    }
     public class static ShardAllocationStrategy
     {
         public static Akka.Cluster.Sharding.IShardAllocationStrategy LeastShardAllocationStrategy(int absoluteLimit, double relativeLimit) { }
+    }
+    [System.Runtime.CompilerServices.NullableAttribute(0)]
+    public sealed class ShardHandOff : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.IClusterDiagnosticEvent, Akka.Event.IDeadLetterSuppression, System.IEquatable<Akka.Cluster.Sharding.ShardHandOff>
+    {
+        public ShardHandOff(string TypeName, string ShardId, Akka.Actor.IActorRef FromRegion, bool IsRebalance, string RoundId, Akka.Cluster.Sharding.ShardHandOffPhase Phase) { }
+        public Akka.Actor.IActorRef FromRegion { get; set; }
+        public bool IsRebalance { get; set; }
+        public Akka.Cluster.Sharding.ShardHandOffPhase Phase { get; set; }
+        public string RoundId { get; set; }
+        public string ShardId { get; set; }
+        public string TypeName { get; set; }
+    }
+    public enum ShardHandOffPhase
+    {
+        Started = 0,
+        Completed = 1,
+        TimedOut = 2,
     }
     [Akka.Annotations.InternalStableApiAttribute()]
     [System.Runtime.CompilerServices.NullableAttribute(0)]
@@ -276,6 +308,14 @@ namespace Akka.Cluster.Sharding
             public override int GetHashCode() { }
             public override string ToString() { }
         }
+    }
+    [System.Runtime.CompilerServices.NullableAttribute(0)]
+    public sealed class ShardRegionRemoved : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.IClusterDiagnosticEvent, Akka.Event.IDeadLetterSuppression, System.IEquatable<Akka.Cluster.Sharding.ShardRegionRemoved>
+    {
+        public ShardRegionRemoved(string TypeName, Akka.Actor.IActorRef Region, System.Collections.Immutable.IImmutableList<string> ShardIds) { }
+        public Akka.Actor.IActorRef Region { get; set; }
+        public System.Collections.Immutable.IImmutableList<string> ShardIds { get; set; }
+        public string TypeName { get; set; }
     }
     public sealed class ShardRegionStats : Akka.Cluster.Sharding.IClusterShardingSerializable, System.IEquatable<Akka.Cluster.Sharding.ShardRegionStats>
     {

@@ -460,7 +460,7 @@ namespace Akka.Cluster
         /// </summary>
         Exiting = 3,
         /// <summary>
-        /// Node was forcefully removed from the cluster by means of <see cref="Cluster.Down"/>
+        /// Node was forcefully removed from the cluster by means of <see cref="Cluster.Down(Address)"/>
         /// </summary>
         Down = 4,
         /// <summary>
