@@ -177,13 +177,10 @@ public sealed class SqlSharedSpecs
         });
     }
 
-    [Theory(DisplayName = "Should_PreserveProviderBehavior_When_CancelledAfterFirstAcknowledgement")]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task Should_PreserveProviderBehavior_When_CancelledAfterFirstAcknowledgement(
-        bool fallback, bool propagateCancellation)
+    [Theory(DisplayName = "Should_KeepCommittedResults_When_CancelledAfterFirstAcknowledgement")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Should_KeepCommittedResults_When_CancelledAfterFirstAcknowledgement(bool fallback)
     {
         var ct = TestContext.Current.CancellationToken;
         await using var connection = new SqliteConnection("Data Source=:memory:");
@@ -196,33 +193,68 @@ public sealed class SqlSharedSpecs
         var first = new ReminderAcknowledgement(new ReminderEntity("region", "id"), new ReminderKey("first"),
             DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch);
         var second = first with { Key = new ReminderKey("second") };
+        var third = first with { Key = new ReminderKey("third") };
+        var attempts = 0;
         const string insert = "INSERT INTO acknowledgements DEFAULT VALUES";
         var writer = new AcknowledgementWriter(fallback ? 2 : 1, 30, (command, _, offset, _) =>
         {
             // Force a row count mismatch to exercise the single-row fallback.
             command.CommandText = fallback ? "DELETE FROM acknowledgements WHERE 0" : insert;
+            attempts++;
             if (offset == 1)
                 source.Cancel();
         }, (command, row) =>
         {
+            attempts++;
             command.CommandText = insert;
             if (row == second)
                 source.Cancel();
-        }, SqliteDialect.Matched, propagateCancellation);
+        }, SqliteDialect.Matched);
 
-        var write = writer.WriteAsync(connection, [first, second], source.Token);
-        if (propagateCancellation)
-        {
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => write);
-        }
-        else
-        {
-            var results = await write;
-            Assert.Equal(ReminderAckStorageStatus.Success, results[0].Status);
-            Assert.Equal(ReminderAckStorageStatus.Error, results[1].Status);
-        }
+        var results = await writer.WriteAsync(connection, [first, second, third], source.Token);
+        Assert.Equal(fallback ? 3 : 2, attempts);
+        Assert.Equal([first.Key, second.Key, third.Key], results.Select(r => r.Key).ToArray());
+        Assert.Equal(ReminderAckStorageStatus.Success, results[0].Status);
+        Assert.All(results.Skip(1), result => Assert.Equal(ReminderAckStorageStatus.Error, result.Status));
 
         check.CommandText = "SELECT COUNT(*) FROM acknowledgements";
         Assert.Equal(1L, await check.ExecuteScalarAsync(ct));
+    }
+
+    [Fact(DisplayName = "Should_NotReplay_When_FallbackWriteLandsButReplyIsLost")]
+    public async Task Should_NotReplay_When_FallbackWriteLandsButReplyIsLost()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var source = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync(ct);
+        await using var check = connection.CreateCommand();
+        check.CommandText = "CREATE TABLE replies (id INTEGER PRIMARY KEY)";
+        await check.ExecuteNonQueryAsync(ct);
+        var rows = Enumerable.Range(0, 3).Select(i => new ReminderAcknowledgement(
+            new ReminderEntity("region", "id"), new ReminderKey($"key{i}"), DateTimeOffset.UnixEpoch,
+            DateTimeOffset.UnixEpoch)).ToArray();
+        var calls = 0;
+        var writer = new AcknowledgementWriter(3, 30,
+            (command, _, _, _) => command.CommandText = "DELETE FROM replies WHERE 0",
+            (command, _) => command.CommandText = "INSERT INTO replies DEFAULT VALUES",
+            SqliteDialect.Matched, executeUpdate: async (command, token) =>
+            {
+                var count = await command.ExecuteNonQueryAsync(token);
+                if (++calls == 3)
+                {
+                    source.Cancel();
+                    throw new InvalidOperationException("Driver lost the reply after writing");
+                }
+
+                return count;
+            });
+
+        var results = await writer.WriteAsync(connection, rows, source.Token);
+        Assert.Equal(3, calls);
+        Assert.True(results[0].Success);
+        Assert.All(results.Skip(1), result => Assert.Equal(ReminderAckStorageStatus.Error, result.Status));
+        check.CommandText = "SELECT COUNT(*) FROM replies";
+        Assert.Equal(2L, await check.ExecuteScalarAsync(ct));
     }
 }

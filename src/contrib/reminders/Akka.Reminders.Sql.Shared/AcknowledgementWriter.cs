@@ -12,7 +12,6 @@ internal sealed class AcknowledgementWriter(
     Action<DbCommand, IReadOnlyList<ReminderAcknowledgement>, int, int> bindBatch,
     Action<DbCommand, ReminderAcknowledgement> bindSingle,
     Func<int, int, bool> matched,
-    bool propagateCancellation = false,
     Func<DbCommand, CancellationToken, Task<int>>? executeUpdate = null)
 {
     private readonly Func<DbCommand, CancellationToken, Task<int>> _executeUpdate =
@@ -27,6 +26,7 @@ internal sealed class AcknowledgementWriter(
             var count = Math.Min(batchSize, rows.Count - offset);
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
                 await using var command = connection.CreateCommand();
                 command.Transaction = transaction;
@@ -41,10 +41,13 @@ internal sealed class AcknowledgementWriter(
                     continue;
                 }
 
-                await transaction.RollbackAsync(cancellationToken);
+                await transaction.RollbackAsync(CancellationToken.None);
             }
-            catch (Exception ex) when (!propagateCancellation || ex is not OperationCanceledException)
+            catch (Exception ex)
             {
+                if (ex is OperationCanceledException || cancellationToken.IsCancellationRequested)
+                    return Cancelled(offset, ex);
+
                 for (var i = offset; i < offset + count; i++)
                     results[i] = Error(rows[i], ex);
                 continue;
@@ -56,6 +59,7 @@ internal sealed class AcknowledgementWriter(
                 var row = rows[i];
                 try
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     await using var command = connection.CreateCommand();
                     command.CommandTimeout = commandTimeout;
                     bindSingle(command, row);
@@ -64,14 +68,30 @@ internal sealed class AcknowledgementWriter(
                         : new AckResult(row.Entity, row.Key, row.DueTimeUtc, ReminderAckStorageStatus.NotFound,
                             "Reminder occurrence was not awaiting acknowledgement or was already stale.");
                 }
-                catch (Exception ex) when (!propagateCancellation || ex is not OperationCanceledException)
+                catch (Exception ex)
                 {
+                    if (ex is OperationCanceledException || cancellationToken.IsCancellationRequested)
+                        return Cancelled(i, ex);
+
                     results[i] = Error(row, ex);
                 }
             }
         }
 
         return results;
+
+        IReadOnlyList<AckResult> Cancelled(int index, Exception cause)
+        {
+            // SqlClient can report an interrupted statement as SqlException. Once a result
+            // exists, throwing would cause the scheduler to report the entire flush as failed.
+            var cancelled = new OperationCanceledException("Reminder acknowledgement cancelled.", cause, cancellationToken);
+            if (index == 0 && results[0] is null)
+                throw cancelled;
+
+            for (var i = index; i < rows.Count; i++)
+                results[i] ??= Error(rows[i], cancelled);
+            return results;
+        }
     }
 
     private static AckResult Success(ReminderAcknowledgement row)

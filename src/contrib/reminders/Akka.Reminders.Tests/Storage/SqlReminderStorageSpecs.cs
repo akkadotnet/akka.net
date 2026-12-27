@@ -19,6 +19,16 @@ public sealed class SqlServerReminderStorageSpecs(MsSqlContainerFixture database
     private readonly ActorSystem _system = ActorSystem.Create("test-system");
     private readonly string _table = $"r_{Guid.NewGuid():N}";
 
+    [Theory(DisplayName = "Should_PropagateCancellation_When_UpdateIsBlocked")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Should_PropagateCancellation_When_UpdateIsBlocked(bool acknowledge)
+    {
+        await using var connection = new Microsoft.Data.SqlClient.SqlConnection(database.ConnectionString);
+        await CheckBlockedWriteAsync(connection, $"UPDATE [reminders].[{_table}] SET AttemptCount = AttemptCount",
+            "SELECT COUNT(*) FROM sys.dm_exec_requests WHERE blocking_session_id = @@SPID", acknowledge);
+    }
+
     [Fact(DisplayName = "Should_RoundTripAndCancel_When_SqlServerPrimaryKeyIs900Bytes")]
     public async Task Should_RoundTripAndCancel_When_SqlServerPrimaryKeyIs900Bytes()
     {
@@ -185,6 +195,16 @@ public sealed class PostgreSqlReminderStorageSpecs(PostgreSqlContainerFixture da
 {
     private readonly ActorSystem _system = ActorSystem.Create("test-system");
     private readonly string _table = $"r_{Guid.NewGuid():N}";
+
+    [Theory(DisplayName = "Should_PropagateCancellation_When_UpdateIsBlocked")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Should_PropagateCancellation_When_UpdateIsBlocked(bool acknowledge)
+    {
+        await using var connection = new Npgsql.NpgsqlConnection(database.ConnectionString);
+        await CheckBlockedWriteAsync(connection, $"UPDATE reminders.{_table} SET attempt_count = attempt_count",
+            "SELECT COUNT(*) FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))", acknowledge);
+    }
 
     [Fact(DisplayName = "Should_RoundTrip_When_PostgreSqlKeyIsAtCombinedByteLimit")]
     public async Task Should_RoundTrip_When_PostgreSqlKeyIsAtCombinedByteLimit()

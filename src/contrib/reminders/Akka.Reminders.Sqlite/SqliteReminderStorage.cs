@@ -86,7 +86,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
 
             if (!await UpsertReminderOccurrencesAsync(connection, transaction, [reminder], cancellationToken))
             {
-                await transaction.RollbackAsync(cancellationToken);
+                await transaction.RollbackAsync(CancellationToken.None);
                 return new ReminderProtocol.ReminderScheduled(
                     reminder.ToScheduleReminder(),
                     ReminderScheduleResponseCode.Error,
@@ -99,8 +99,9 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
                 reminder.ToScheduleReminder(),
                 ReminderScheduleResponseCode.Success);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return new ReminderProtocol.ReminderScheduled(
                 reminder.ToScheduleReminder(),
                 ReminderScheduleResponseCode.Error,
@@ -201,8 +202,9 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
 
             return true;
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return false;
         }
     }
@@ -245,8 +247,9 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
             await connection.OpenAsync(cancellationToken);
             return await MarkRemindersAsCompletedAsync(connection, null, groups, cancellationToken);
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return false;
         }
     }
@@ -318,8 +321,9 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
             await command.ExecuteNonQueryAsync(cancellationToken);
             return true;
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return false;
         }
     }
@@ -349,8 +353,9 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
                 ? new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Success, [key])
                 : new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.NotFound, []);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Error, [], ex.Message);
         }
     }
@@ -399,8 +404,9 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
 
             return new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Success, cancelledKeys.ToList());
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Error, [], ex.Message);
         }
     }
@@ -445,8 +451,9 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
             await connection.OpenAsync(cancellationToken);
             return await MarkRemindersAsAwaitingAckAsync(connection, null, remindersList, cancellationToken);
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return false;
         }
     }
@@ -642,6 +649,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
 
     private async Task EnsureInitializedAsync(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (_initialized)
             return;
 

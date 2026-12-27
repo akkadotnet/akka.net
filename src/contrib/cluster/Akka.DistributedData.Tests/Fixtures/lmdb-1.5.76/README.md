@@ -33,9 +33,10 @@ store and compares the recovered data, version vectors, and pruning metadata to
 | `shard-golden-east-4` | Remembered entity `east-2` (gzip) |
 | `shard-golden-west-4` | Remembered entity `west-1` (gzip) |
 
-The 1.6 tests compile the same expected values and copy the dump into fresh
-LMDB databases. They check recovery with serialization-v2 enabled and disabled,
-including a restart with a new framed record alongside the legacy records.
+The 1.6 tests migrate copies of the original databases and compare every legacy
+value against `records.tsv` using a native LMDB cursor. They write a new framed
+record and reopen the store with a different serializer binding to check that
+both legacy and framed records recover together.
 They also start Sharding over the legacy Sharding records and observe the entities
 starting without sending any entity messages.
 

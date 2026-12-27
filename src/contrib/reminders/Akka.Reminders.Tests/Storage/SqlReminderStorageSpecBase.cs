@@ -1,11 +1,83 @@
 #nullable enable
 
+using System.Data.Common;
 using Akka.Reminders.Storage;
 
 namespace Akka.Reminders.Tests.Storage;
 
 public abstract class SqlReminderStorageSpecBase : ReminderStorageSpecBase
 {
+    [Fact(DisplayName = "Should_CancelBeforeWriting_When_StorageAlreadyInitialized")]
+    public async Task Should_CancelBeforeWriting_When_StorageAlreadyInitialized()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var now = WholeSecondNow();
+        var row = CreateTestReminder(when: now);
+        Assert.True(await Storage!.UpsertReminderOccurrencesAsync([row], ct));
+        var cancelled = new CancellationToken(true);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Storage.ScheduleReminderAsync(row, cancelled));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Storage.CancelReminderAsync(row.Entity, row.Key, cancelled));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Storage.CancelAllRemindersForEntityAsync(row.Entity, cancelled));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Storage.MarkRemindersAsCompletedAsync(
+            [new CompletedReminder(row.Entity, row.Key, now, now)], cancelled));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Storage.MarkRemindersAsAwaitingAckAsync(
+            [new AwaitingAckReminder(row.Entity, row.Key, now, now, now.AddMinutes(1))], cancelled));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Storage.CleanUpCompletedRemindersAsync(now, cancelled));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Storage.ExpireRemindersAsync(now, cancelled));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Storage.AcknowledgeReminderAsync(
+            row.Entity, row.Key, now, now, cancelled));
+        Assert.Equal(ReminderCompletionStatus.Pending,
+            (await Storage.GetReminderOccurrenceStatusAsync(row.Entity, row.Key, now, ct))?.CompletionStatus);
+    }
+
+    // The lock owner observes the blocked command before cancelling it. A timer alone could
+    // cancel before the driver has even started the UPDATE.
+    protected async Task CheckBlockedWriteAsync(DbConnection blocker, string lockRow, string waiting, bool acknowledge)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var now = WholeSecondNow();
+        var row = CreateTestReminder(when: now);
+        var other = CreateTestReminder(key: CreateTestKey("other"), when: now);
+        var awaiting = new AwaitingAckReminder(row.Entity, row.Key, now, now, now.AddMinutes(1));
+        Assert.True(await Storage!.CommitReminderMutationsAsync(new ReminderMutationBatch([row], [], [awaiting]), ct));
+
+        await blocker.OpenAsync(ct);
+        await using var transaction = await blocker.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, ct);
+        await using var command = blocker.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = lockRow;
+        await command.ExecuteNonQueryAsync(ct);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        using var source = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Task write = acknowledge
+            ? Storage.AcknowledgeReminderAsync(row.Entity, row.Key, now, now, source.Token)
+            : Storage.CommitReminderMutationsAsync(new ReminderMutationBatch([other],
+                [new CompletedReminder(row.Entity, row.Key, now, now)], []), source.Token);
+        try
+        {
+            command.CommandText = waiting;
+            while (Convert.ToInt32(await command.ExecuteScalarAsync(timeout.Token)) == 0)
+            {
+                Assert.False(write.IsCompleted, "Write finished before the blocking lock was observed");
+                await Task.Delay(20, timeout.Token);
+            }
+
+            source.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => write.WaitAsync(TimeSpan.FromSeconds(10), ct));
+        }
+        finally
+        {
+            source.Cancel();
+            await transaction.RollbackAsync(CancellationToken.None);
+        }
+
+        Assert.Null(await Storage.GetReminderOccurrenceStatusAsync(other.Entity, other.Key, now, ct));
+        Assert.Equal(ReminderCompletionStatus.AwaitingAck,
+            (await Storage.GetReminderOccurrenceStatusAsync(row.Entity, row.Key, now, ct))?.CompletionStatus);
+        Assert.True((await Storage.AcknowledgeReminderAsync(row.Entity, row.Key, now, now, ct)).Success);
+    }
+
     [Fact(DisplayName = "Should_RollBackOtherWrites_When_CompletedOccurrenceIsMissing")]
     public async Task Should_RollBackOtherWrites_When_CompletedOccurrenceIsMissing()
     {
