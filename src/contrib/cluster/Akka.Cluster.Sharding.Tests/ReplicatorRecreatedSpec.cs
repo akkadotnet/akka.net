@@ -8,6 +8,7 @@
 #nullable enable
 using System;
 using System.Collections.Immutable;
+using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Cluster.Sharding.Internal;
@@ -45,9 +46,11 @@ public class ReplicatorRecreatedSpec : AkkaSpec
 
     private sealed class AllocateToRequester : IShardAllocationStrategy
     {
+        public volatile Func<Task<IActorRef>>? Allocation;
+
         public Task<IActorRef> AllocateShard(IActorRef requester, string shardId,
             IImmutableDictionary<IActorRef, IImmutableList<string>> currentShardAllocations)
-            => Task.FromResult(requester);
+            => Allocation?.Invoke() ?? Task.FromResult(requester);
 
         public Task<IImmutableSet<string>> Rebalance(
             IImmutableDictionary<IActorRef, IImmutableList<string>> currentShardAllocations,
@@ -62,14 +65,65 @@ public class ReplicatorRecreatedSpec : AkkaSpec
     private IActorRef RegionOnDepartedNode(int port)
         => ((ExtendedActorSystem)Sys).Provider.ResolveActorRef($"akka.tcp://{Sys.Name}@departed:{port}/system/sharding/Entity");
 
-    private IActorRef StartCoordinator(TestProbe replicator)
+    private IActorRef StartCoordinator(TestProbe replicator, AllocateToRequester? strategy = null)
         => Sys.ActorOf(DDataShardCoordinator.Props(
             "Entity",
             ClusterShardingSettings.Create(Sys),
-            new AllocateToRequester(),
+            strategy ?? new AllocateToRequester(),
             replicator.Ref,
             majorityMinCap: 0,
             rememberEntitiesStoreProvider: null!));
+
+    [Fact(DisplayName = "Should report allocation, region removal and failures to reallocate the shard")]
+    public async Task Should_ReportRemovalAndFailure_When_ReallocationFails()
+    {
+        var replicator = CreateTestProbe();
+        var strategy = new AllocateToRequester();
+        var coordinator = StartCoordinator(replicator, strategy);
+        var get = await replicator.ExpectMsgAsync<Get>(3.Seconds());
+        replicator.Reply(new NotFound(get.Key, get.Request));
+
+        async Task AcknowledgeUpdateAsync()
+        {
+            var update = await replicator.ExpectMsgAsync<Update>(3.Seconds());
+            replicator.Reply(new UpdateSuccess(update.Key, update.Request));
+        }
+
+        var oldHome = CreateTestProbe();
+        var newHome = CreateTestProbe();
+        foreach (var region in new[] { oldHome, newHome })
+        {
+            coordinator.Tell(new Register(region.Ref), region.Ref);
+            await AcknowledgeUpdateAsync();
+            await region.ExpectMsgAsync<RegisterAck>(3.Seconds());
+        }
+
+        var events = CreateTestProbe();
+        Sys.EventStream.Subscribe(events.Ref, typeof(IClusterDiagnosticEvent));
+        coordinator.Tell(new GetShardHome("1"), oldHome.Ref);
+        await AcknowledgeUpdateAsync();
+        (await events.ExpectMsgAsync<ShardAllocated>(3.Seconds()))
+            .Should().Be(new ShardAllocated("Entity", "1", oldHome.Ref));
+
+        coordinator.Tell(new RegionStopped(oldHome.Ref), oldHome.Ref);
+        await AcknowledgeUpdateAsync();
+        var removed = await events.ExpectMsgAsync<ShardRegionRemoved>(3.Seconds());
+        removed.Region.Should().Be(oldHome.Ref);
+        removed.ShardIds.Should().ContainSingle().Which.Should().Be("1");
+
+        strategy.Allocation = () => Task.FromCanceled<IActorRef>(new CancellationToken(true));
+        coordinator.Tell(new GetShardHome("1"), newHome.Ref);
+        (await events.ExpectMsgAsync<ShardAllocationFailed>(3.Seconds()))
+            .Should().Be(new ShardAllocationFailed("Entity", "1"));
+
+        strategy.Allocation = () => throw new InvalidOperationException("Allocation rejected");
+        await EventFilter.Exception<InvalidOperationException>(message: "Allocation rejected").ExpectOneAsync(async () =>
+        {
+            coordinator.Tell(new GetShardHome("1"), newHome.Ref);
+            (await events.ExpectMsgAsync<ShardAllocationFailed>(3.Seconds()))
+                .Should().Be(new ShardAllocationFailed("Entity", "1"));
+        });
+    }
 
     [Fact(DisplayName = "Should_RequestInitialStateAgain_When_ReplicatorWasRecreated")]
     public async Task Should_RequestInitialStateAgain_When_ReplicatorWasRecreated()

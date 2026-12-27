@@ -42,12 +42,14 @@ namespace Akka.Cluster
         public Akka.Cluster.ClusterEvent.CurrentClusterState State { get; }
         public Akka.Actor.ExtendedActorSystem System { get; }
         public void Down(Akka.Actor.Address address) { }
+        public void Down(Akka.Actor.Address address, [System.Runtime.CompilerServices.NullableAttribute(2)] string reason) { }
         public static Akka.Cluster.Cluster Get(Akka.Actor.ActorSystem system) { }
         public void Join(Akka.Actor.Address address) { }
         public System.Threading.Tasks.Task JoinAsync(Akka.Actor.Address address, System.Threading.CancellationToken token = null) { }
         public void JoinSeedNodes(System.Collections.Generic.IEnumerable<Akka.Actor.Address> seedNodes) { }
         public System.Threading.Tasks.Task JoinSeedNodesAsync(System.Collections.Generic.IEnumerable<Akka.Actor.Address> seedNodes, System.Threading.CancellationToken token = null) { }
         public void Leave(Akka.Actor.Address address) { }
+        public void Leave(Akka.Actor.Address address, [System.Runtime.CompilerServices.NullableAttribute(2)] string reason) { }
         public System.Threading.Tasks.Task LeaveAsync() { }
         public System.Threading.Tasks.Task LeaveAsync(System.Threading.CancellationToken cancellationToken) { }
         public void RegisterOnMemberRemoved(System.Action callback) { }
@@ -233,6 +235,7 @@ namespace Akka.Cluster
     }
     [Akka.Annotations.InternalApiAttribute()]
     public interface IClusterActorRefProvider : Akka.Actor.IActorRefProvider, Akka.Remote.IRemoteActorRefProvider { }
+    public interface IClusterDiagnosticEvent : Akka.Actor.INoSerializationVerificationNeeded, Akka.Event.IDeadLetterSuppression { }
     public interface IClusterMessage { }
     public interface IDowningProvider
     {
@@ -272,11 +275,69 @@ namespace Akka.Cluster
         Removed = 5,
         WeaklyUp = 6,
     }
+    [System.Runtime.CompilerServices.NullableAttribute(0)]
+    public sealed class MembershipChangeRequested : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.IClusterDiagnosticEvent, Akka.Event.IDeadLetterSuppression, System.IEquatable<Akka.Cluster.MembershipChangeRequested>
+    {
+        public MembershipChangeRequested(Akka.Cluster.UniqueAddress RequestedBy, Akka.Actor.Address Target, [System.Runtime.CompilerServices.NullableAttribute(2)] Akka.Cluster.Member Member, System.Nullable<bool> IsReachable, Akka.Cluster.MembershipOperation Operation, Akka.Cluster.MembershipRequestSource Source, [System.Runtime.CompilerServices.NullableAttribute(2)] string Reason) { }
+        public System.Nullable<bool> IsReachable { get; set; }
+        [System.Runtime.CompilerServices.NullableAttribute(2)]
+        public Akka.Cluster.Member Member { get; set; }
+        public Akka.Cluster.MembershipOperation Operation { get; set; }
+        [System.Runtime.CompilerServices.NullableAttribute(2)]
+        public string Reason { get; set; }
+        public Akka.Cluster.UniqueAddress RequestedBy { get; set; }
+        public Akka.Cluster.MembershipRequestSource Source { get; set; }
+        public Akka.Actor.Address Target { get; set; }
+    }
+    public enum MembershipOperation
+    {
+        Down = 0,
+        Leave = 1,
+    }
+    public enum MembershipRequestSource
+    {
+        Api = 0,
+        SplitBrainResolver = 1,
+        AutoDown = 2,
+        CoordinatedShutdown = 3,
+    }
     public sealed class NoDowning : Akka.Cluster.IDowningProvider
     {
         public NoDowning(Akka.Actor.ActorSystem system, Akka.Cluster.Cluster cluster) { }
         public System.TimeSpan DownRemovalMargin { get; }
         public Akka.Actor.Props DowningActorProps { get; }
+    }
+    [System.Runtime.CompilerServices.NullableAttribute(0)]
+    public sealed class SplitBrainDecision : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.IClusterDiagnosticEvent, Akka.Event.IDeadLetterSuppression, System.IEquatable<Akka.Cluster.SplitBrainDecision>
+    {
+        public SplitBrainDecision(Akka.Cluster.UniqueAddress DecidedBy, string Strategy, Akka.Cluster.SplitBrainDecisionType Decision, Akka.Cluster.SplitBrainDecisionCause Cause, System.Collections.Immutable.ImmutableHashSet<Akka.Cluster.UniqueAddress> Downed, System.Collections.Immutable.ImmutableHashSet<Akka.Cluster.UniqueAddress> Kept, System.Collections.Immutable.ImmutableHashSet<Akka.Cluster.UniqueAddress> IndirectlyConnected, int UnreachableCount) { }
+        public Akka.Cluster.SplitBrainDecisionCause Cause { get; set; }
+        public Akka.Cluster.UniqueAddress DecidedBy { get; set; }
+        public Akka.Cluster.SplitBrainDecisionType Decision { get; set; }
+        public bool DownSelf { get; }
+        public System.Collections.Immutable.ImmutableHashSet<Akka.Cluster.UniqueAddress> Downed { get; set; }
+        public System.Collections.Immutable.ImmutableHashSet<Akka.Cluster.UniqueAddress> IndirectlyConnected { get; set; }
+        public System.Collections.Immutable.ImmutableHashSet<Akka.Cluster.UniqueAddress> Kept { get; set; }
+        public string Strategy { get; set; }
+        public int UnreachableCount { get; set; }
+    }
+    public enum SplitBrainDecisionCause
+    {
+        Strategy = 0,
+        LeaseAcquired = 1,
+        LeaseNotAcquired = 2,
+        Unstable = 3,
+        Quarantined = 4,
+        Fallback = 5,
+    }
+    public enum SplitBrainDecisionType
+    {
+        DownUnreachable = 0,
+        DownReachable = 1,
+        DownAll = 2,
+        DownIndirectlyConnected = 3,
+        DownReachableAndIndirectlyConnected = 4,
+        DownSelf = 5,
     }
     public sealed class SplitBrainResolver : Akka.Cluster.IDowningProvider
     {

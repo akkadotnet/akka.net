@@ -129,7 +129,7 @@ namespace Akka.Cluster
         {
             if(!_leader) throw new InvalidOperationException("Must be leader to down node");
             _cluster.LogInfo("Leader is auto-downing unreachable node [{0}]", node);
-            _cluster.Down(node);
+            _cluster.Down(node, MembershipRequestSource.AutoDown);
         }
     }
 

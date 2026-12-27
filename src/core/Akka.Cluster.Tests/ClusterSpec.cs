@@ -592,7 +592,12 @@ namespace Akka.Cluster.Tests
                 Cluster.Get(sys2).Join(Cluster.Get(sys2).SelfAddress);
                 await probe.ExpectMsgAsync<ClusterEvent.MemberUp>();
 
+                var requests = CreateTestProbe(sys2);
+                sys2.EventStream.Subscribe(requests.Ref, typeof(MembershipChangeRequested));
                 var task = CoordinatedShutdown.Get(sys2).Run(CoordinatedShutdown.UnknownReason.Instance);
+                var request = await requests.ExpectMsgAsync<MembershipChangeRequested>();
+                request.Operation.Should().Be(MembershipOperation.Leave);
+                request.Source.Should().Be(MembershipRequestSource.CoordinatedShutdown);
 
                 await probe.ExpectMsgAsync<ClusterEvent.MemberLeft>();
                 // MemberExited might not be published before MemberRemoved

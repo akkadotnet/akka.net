@@ -62,10 +62,15 @@ namespace Akka.Cluster.Tests.MultiNode
             // Increased timeout from 15s to 45s for CI variability
             await WithinAsync(45.Seconds(), async () =>
             {
-                await RunOnAsync(() =>
+                await RunOnAsync(async () =>
                 {
+                    var events = CreateTestProbe();
+                    Sys.EventStream.Subscribe(events.Ref, typeof(MembershipChangeRequested));
                     Cluster.Leave(secondAddress);
-                    return Task.CompletedTask;
+                    var request = await events.ExpectMsgAsync<MembershipChangeRequested>(3.Seconds());
+                    request.Operation.Should().Be(MembershipOperation.Leave);
+                    request.RequestedBy.Should().Be(Cluster.SelfUniqueAddress);
+                    request.Target.Should().Be(secondAddress);
                 }, _config.First);
                 await EnterBarrierAsync("second-left");
 
