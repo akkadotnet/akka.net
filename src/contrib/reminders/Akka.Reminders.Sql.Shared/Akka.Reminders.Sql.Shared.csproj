@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>$(NetStandardLibVersion)</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Description>Shared SQL storage infrastructure for Akka.Reminders providers.</Description>
+    <PackageTags>$(AkkaPackageTags);reminders;sql</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Akka.Reminders\Akka.Reminders.csproj" />
+    <PackageReference Include="Microsoft.Extensions.ObjectPool" Version="$(MsExtVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Akka.Reminders.MySql" />
+    <InternalsVisibleTo Include="Akka.Reminders.PostgreSql" />
+    <InternalsVisibleTo Include="Akka.Reminders.Sqlite" />
+    <InternalsVisibleTo Include="Akka.Reminders.SqlServer" />
+    <InternalsVisibleTo Include="Akka.Reminders.Tests" />
+  </ItemGroup>
+
+</Project>

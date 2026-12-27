@@ -474,7 +474,7 @@ namespace Akka.Remote
             var from = Sender.Path.Address;
 
             if (_failureDetector.IsMonitoring(from))
-                Log.Debug("Received heartbeat rsp from [{0}]", from);
+                Log.Trace("Received heartbeat rsp from [{0}]", from);
             else
                 Log.Debug("Received first heartbeat rsp from [{0}]", from);
 
@@ -653,7 +653,7 @@ namespace Akka.Remote
                 {
                     if (_failureDetector.IsMonitoring(a))
                     {
-                        Log.Debug("Sending Heartbeat to [{0}]", a);
+                        Log.Trace("Sending Heartbeat to [{0}]", a);
                     }
                     else
                     {

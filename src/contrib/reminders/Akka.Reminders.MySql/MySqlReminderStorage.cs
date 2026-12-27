@@ -6,9 +6,12 @@ using System.Text;
 using Akka.Actor;
 using Akka.Reminders.MySql.Configuration;
 using Akka.Reminders.MySql.Internal;
+using Akka.Reminders.Sql.Shared;
 using Akka.Reminders.Storage;
 using MySqlConnector;
-using static Akka.Reminders.MySql.Internal.BatchParameters;
+using static Akka.Reminders.Sql.Shared.ReminderBatches;
+using static Akka.Reminders.Sql.Shared.SqlBatchParameters;
+using static Akka.Reminders.Sql.Shared.SqlBatchParameters.Unprefixed;
 
 namespace Akka.Reminders.MySql;
 
@@ -20,12 +23,13 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
     private readonly MySqlReminderStorageSettings _settings;
     private readonly MySqlDialect _dialect;
     private readonly Lazy<string> _connectionString;
+    private readonly MutationWriter _mutations;
+    private readonly AcknowledgementWriter _acknowledgements;
     private readonly Akka.Serialization.Serialization _serialization;
+    private readonly ReminderReader<MySqlValues> _reader;
     private readonly ILoggingAdapter _log;
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private volatile bool _initialized;
-
-    private const int MaxKeyColumnLength = 255;
 
     /// <summary>Creates reminder storage using the actor system's serializers.</summary>
     public MySqlReminderStorage(MySqlReminderStorageSettings settings, ActorSystem system)
@@ -36,6 +40,16 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         _serialization = system.Serialization;
         _log = Logging.GetLogger(system, GetType());
         _dialect = new MySqlDialect(settings.TableName);
+        _reader = new ReminderReader<MySqlValues>(_serialization, _log,
+            limit => _dialect.GetSelectDueRemindersSql(limit),
+            limit => _dialect.GetTimedOutAckRemindersSql(limit),
+            _dialect.GetOverviewAggregateSql(),
+            _dialect.GetNextReminderTimeSql(),
+            (command, skip) => _dialect.AddParameter(command, "@Skip", skip));
+        _mutations = new MutationWriter(_log, UpsertReminderOccurrencesAsync, ApplyConditionalRetriesAsync,
+            MarkRemindersAsCompletedAsync, MarkRemindersAsAwaitingAckAsync);
+        _acknowledgements = new AcknowledgementWriter(MaxRemindersPerStatusUpdate, (int)Math.Ceiling(settings.CommandTimeout.TotalSeconds),
+            BindAcknowledgements, BindAcknowledgement, MySqlDialect.Matched);
         _connectionString = new Lazy<string>(() =>
         {
             // Completion checks need matched rows, including unchanged rows on replay.
@@ -51,26 +65,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
     string? IReminderKeyLimitStorage.ValidateKey(ReminderEntity entity, ReminderKey key) => ValidateKey(entity, key);
 
     private static string? ValidateKey(ReminderEntity entity, ReminderKey key)
-    {
-        // A Unicode code point occupies at least one UTF-16 code unit.
-        static bool Fits(string? value) => value is null || value.Length <= MaxKeyColumnLength;
-
-        if (Fits(entity.ShardRegionName) && Fits(entity.EntityId) && Fits(key.Name))
-            return null;
-
-        var regionLength = CountCharacters(entity.ShardRegionName);
-        var entityIdLength = CountCharacters(entity.EntityId);
-        var keyLength = CountCharacters(key.Name);
-        if (regionLength > MaxKeyColumnLength || entityIdLength > MaxKeyColumnLength || keyLength > MaxKeyColumnLength)
-            return $"MySQL storage limits the shard region name, entity ID, and reminder key to {MaxKeyColumnLength} characters each. " +
-                   $"Measured lengths were {DescribeLength("shard region name", regionLength)}, " +
-                   $"{DescribeLength("entity ID", entityIdLength)}, and {DescribeLength("reminder key", keyLength)}.";
-
-        return null;
-
-        static string DescribeLength(string field, int length)
-            => length > MaxKeyColumnLength ? $"{field} ({length}, over the limit)" : $"{field} ({length})";
-    }
+        => ReminderKeyLimits.ValidateCharacters("MySQL", entity, key);
 
     // MySQL TEXT holds 65,535 bytes. Keep the retry even if its diagnostic text is larger.
     private string? LimitFailureReason(ScheduledReminder reminder, string? reason)
@@ -102,24 +97,6 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         return reason;
     }
 
-    private static int CountCharacters(string? value)
-    {
-        if (value is null)
-            return 0;
-
-        var count = value.Length;
-        for (var i = 0; i < value.Length - 1; i++)
-        {
-            if (char.IsSurrogatePair(value, i))
-            {
-                count--;
-                i++;
-            }
-        }
-
-        return count;
-    }
-
     /// <inheritdoc/>
     public async Task<ReminderProtocol.ReminderScheduled> ScheduleReminderAsync(
         ScheduledReminder reminder,
@@ -147,7 +124,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
 
             if (!await UpsertReminderOccurrencesAsync(connection, transaction, [reminder], cancellationToken))
             {
-                await transaction.RollbackAsync(cancellationToken);
+                await transaction.RollbackAsync(CancellationToken.None);
                 return new ReminderProtocol.ReminderScheduled(
                     reminder.ToScheduleReminder(),
                     ReminderScheduleResponseCode.Error,
@@ -160,6 +137,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return new ReminderProtocol.ReminderScheduled(reminder.ToScheduleReminder(), ReminderScheduleResponseCode.Error, ex.Message);
         }
     }
@@ -184,56 +162,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
             return true;
         await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-
-        try
-        {
-            if (!await UpsertReminderOccurrencesAsync(connection, transaction,
-                    mutationBatch.PendingInserts, cancellationToken, insertIfAbsent: true))
-            {
-                await transaction.RollbackAsync(cancellationToken);
-                return false;
-            }
-
-            if (!await UpsertReminderOccurrencesAsync(connection, transaction,
-                    mutationBatch.PendingUpserts, cancellationToken))
-            {
-                await transaction.RollbackAsync(cancellationToken);
-                return false;
-            }
-
-            await ApplyConditionalRetriesAsync(connection, transaction, mutationBatch.ConditionalRetries, cancellationToken);
-
-            if (!await MarkRemindersAsCompletedAsync(connection, transaction,
-                    GroupCompletions(mutationBatch.CompletedReminders), cancellationToken))
-            {
-                await transaction.RollbackAsync(cancellationToken);
-                return false;
-            }
-
-            if (!await MarkRemindersAsCompletedAsync(connection, transaction,
-                    GroupCompletions(mutationBatch.ActiveCompletions), cancellationToken, activeOnly: true))
-            {
-                await transaction.RollbackAsync(cancellationToken);
-                return false;
-            }
-
-            if (!await MarkRemindersAsAwaitingAckAsync(connection, transaction,
-                    mutationBatch.AwaitingAckReminders, cancellationToken))
-            {
-                await transaction.RollbackAsync(cancellationToken);
-                return false;
-            }
-
-            await transaction.CommitAsync(cancellationToken);
-            return true;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _log.Error(ex, "Failed to commit MySQL reminder mutations");
-            await transaction.RollbackAsync(cancellationToken);
-            return false;
-        }
+        return await _mutations.CommitAsync(connection, mutationBatch, cancellationToken);
     }
 
     private async Task ApplyConditionalRetriesAsync(
@@ -271,10 +200,6 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         }
     }
 
-    // Enumerate deferred inputs once before writing. Scheduler batches are already indexed.
-    private static IReadOnlyList<T> AsReadOnlyList<T>(IEnumerable<T> items)
-        => items as IReadOnlyList<T> ?? items.ToArray();
-
     private async Task<bool> UpsertReminderOccurrencesAsync(
         DbConnection connection,
         DbTransaction? transaction,
@@ -302,6 +227,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             _log.Error(ex, "MySQL reminder operation failed");
             return false;
         }
@@ -312,118 +238,17 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
     {
         await EnsureInitializedAsync(cancellationToken);
 
-        var reminders = new List<ScheduledReminder>();
         await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
+        await using var command = CreateCommand(connection, null);
+        _dialect.AddParameter(command, "@UntilDeadline", untilDeadline);
+        _dialect.AddParameter(command, "@Now", now);
+        var page = await _reader.ReadBatchAsync(command, ReminderScan.Due, maxCount.Value, now,
+            includeRetryPolicy: true, cancellationToken);
+        if (page.Failed is not null)
+            await MarkRemindersAsCompletedAsync(connection, null, GroupCompletions(page.Failed), cancellationToken);
 
-        var unreadable = new List<CompletedReminder>();
-        var skipped = 0;
-        var reachedRetryBackoff = false;
-        UnreadablePayloadException? firstSkipped = null;
-        var seen = new HashSet<ReminderIdentity>();
-
-        // A live row whose payload cannot be read is skipped and stays Pending, so the page is
-        // widened past such rows until it holds maxCount readable rows or no more rows are due.
-        // The limit doubles each pass, and rows already seen are skipped before their payload is read.
-        for (var limit = maxCount.Value; ; limit = (int)Math.Min(int.MaxValue, Math.Max(limit * 2L, (long)maxCount.Value + skipped + unreadable.Count)))
-        {
-            var unusable = skipped + unreadable.Count;
-            var rows = 0;
-            await using var command = CreateCommand(connection, null);
-            command.CommandText = _dialect.GetSelectDueRemindersSql(limit);
-            _dialect.AddParameter(command, "@UntilDeadline", untilDeadline);
-            _dialect.AddParameter(command, "@Now", now);
-
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            if (!await reader.ReadAsync(cancellationToken))
-                break;
-
-            var columns = new ReminderColumns(reader);
-            do
-            {
-                rows++;
-                var identity = ReadIdentity(reader, columns);
-                if (!seen.Add(identity))
-                    continue;
-
-                try
-                {
-                    var reminder = ReadReminderFromReader(reader, columns, identity);
-                    if (reminder.RetryPolicy == ReminderRetryPolicy.UntilAcknowledged && reminder.AttemptCount > 0 && reminder.When > now)
-                    {
-                        // Stop at this prefix boundary so the next-overview offset still points at
-                        // the first remaining row. Read-ahead must never consume this retry's backoff.
-                        reachedRetryBackoff = true;
-                        break;
-                    }
-                    reminders.Add(reminder);
-                    if (reminders.Count >= maxCount.Value)
-                        break;
-                }
-                catch (UnreadablePayloadException ex)
-                {
-                    if (ex.DeliveryDeadlineUtc <= now)
-                    {
-                        // Past its deadline, where storage expired it before 1.5.73: end it as Failed.
-                        var row = new CompletedReminder(ex.Entity, ex.Key, ex.DueTimeUtc, now, ReminderCompletionStatus.Failed);
-                        _log.Error(ex, "Marking reminder occurrence {0} as Failed", row);
-                        unreadable.Add(row);
-                    }
-                    else
-                    {
-                        // Still live: it stays Pending, so fixing the type mapping recovers it.
-                        skipped++;
-                        firstSkipped ??= ex;
-                    }
-                }
-            } while (await reader.ReadAsync(cancellationToken));
-
-            if (reachedRetryBackoff || reminders.Count >= maxCount.Value || skipped + unreadable.Count == unusable || rows < limit)
-                break;
-        }
-
-        if (firstSkipped is not null)
-            _log.Error(firstSkipped, "Skipped [{0}] pending reminder occurrence(s) whose payload could not be deserialized; they stay Pending. First: [{1}] / [{2}] due at [{3}]",
-                skipped, firstSkipped.Entity, firstSkipped.Key, firstSkipped.DueTimeUtc);
-
-        if (unreadable.Count > 0)
-            await MarkRemindersAsCompletedAsync(connection, null, GroupCompletions(unreadable), cancellationToken);
-
-        long totalPending = 0;
-        await using (var cmd2 = CreateCommand(connection, null))
-        {
-            cmd2.CommandText = _dialect.GetOverviewAggregateSql();
-            _dialect.AddParameter(cmd2, "@Now", now);
-            await using var reader2 = await cmd2.ExecuteReaderAsync(cancellationToken);
-            if (await reader2.ReadAsync(cancellationToken))
-                totalPending = reader2.GetInt64(reader2.GetOrdinal("total_count"));
-        }
-
-        // Skipped rows stay Pending ahead of the rest. Leave them out of the count and the next due
-        // time, or an overdue skipped row would arm an immediate tick after every fetch.
-        var consumed = reminders.Count + skipped;
-        var remainingCount = totalPending - consumed;
-        var timeUntilNext = TimeSpan.MaxValue;
-
-        if (remainingCount > 0)
-        {
-            await using var cmd3 = CreateCommand(connection, null);
-            cmd3.CommandText = _dialect.GetNextReminderTimeSql();
-            _dialect.AddParameter(cmd3, "@Skip", consumed);
-            _dialect.AddParameter(cmd3, "@Now", now);
-
-            var result = await cmd3.ExecuteScalarAsync(cancellationToken);
-            if (result is long nextWhenUtc)
-            {
-                timeUntilNext = new DateTimeOffset(nextWhenUtc, TimeSpan.Zero) - now;
-            }
-        }
-
-        return new PendingRemindersWithSummary(reminders, new ReminderOverview
-        {
-            TimeUntilNext = timeUntilNext,
-            TotalPendingReminders = remainingCount
-        });
+        return await _reader.ReadRemainingAsync(command, page, now, cancellationToken);
     }
 
     /// <inheritdoc/>
@@ -443,6 +268,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             _log.Error(ex, "MySQL reminder operation failed");
             return false;
         }
@@ -505,6 +331,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             _log.Error(ex, "MySQL reminder operation failed");
             return false;
         }
@@ -531,6 +358,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Error, [], ex.Message);
         }
     }
@@ -557,9 +385,10 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
                 _dialect.AddParameter(selectCommand, "@ShardRegionName", entity.ShardRegionName);
                 _dialect.AddParameter(selectCommand, "@EntityId", entity.EntityId);
                 await using var reader = await selectCommand.ExecuteReaderAsync(cancellationToken);
+                var keyOrdinal = reader.GetOrdinal("reminder_key");
                 while (await reader.ReadAsync(cancellationToken))
                 {
-                    cancelledKeys.Add(new ReminderKey(reader.GetString(reader.GetOrdinal("reminder_key"))));
+                    cancelledKeys.Add(new ReminderKey(reader.GetString(keyOrdinal)));
                 }
             }
 
@@ -578,6 +407,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Error, [], ex.Message);
         }
     }
@@ -589,7 +419,6 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         if (take <= 0)
             return [];
 
-        var reminders = new List<ScheduledReminder>();
         await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
         await using var command = CreateCommand(connection, null);
@@ -598,32 +427,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         _dialect.AddParameter(command, "@EntityId", entity.EntityId);
         _dialect.AddParameter(command, "@Now", DateTimeOffset.UtcNow);
 
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        var columns = new ReminderColumns(reader);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            try
-            {
-                var identity = ReadIdentity(reader, columns);
-                var reminder = ReadReminderFromReader(reader, columns, identity);
-                // Only readable rows count toward the page offset.
-                if (skip > 0)
-                {
-                    skip--;
-                    continue;
-                }
-
-                reminders.Add(reminder);
-                if (reminders.Count == take)
-                    break;
-            }
-            catch (UnreadablePayloadException ex)
-            {
-                _log.Error(ex, "Skipping reminder [{0}] / [{1}] due at [{2}] in listing: payload could not be deserialized", ex.Entity, ex.Key, ex.DueTimeUtc);
-            }
-        }
-
-        return reminders;
+        return await _reader.ReadListingAsync(command, take, skip, includeRetryPolicy: true, cancellationToken);
     }
 
     /// <inheritdoc/>
@@ -643,6 +447,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             _log.Error(ex, "MySQL reminder operation failed");
             return false;
         }
@@ -653,58 +458,13 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
     {
         await EnsureInitializedAsync(cancellationToken);
 
-        var reminders = new List<ScheduledReminder>();
         await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
-
-        var skipped = 0;
-        UnreadablePayloadException? firstSkipped = null;
-        var seen = new HashSet<ReminderIdentity>();
-
-        // Skip rows whose payload can't be read and leave them AwaitingAck; widen the page past them,
-        // as GetNextRemindersAsync does, so they can't block the other timed-out deliveries.
-        for (var limit = maxCount.Value; ; limit = (int)Math.Min(int.MaxValue, Math.Max(limit * 2L, (long)maxCount.Value + skipped)))
-        {
-            var skippedBefore = skipped;
-            var rows = 0;
-            await using var command = CreateCommand(connection, null);
-            command.CommandText = _dialect.GetTimedOutAckRemindersSql(limit);
-            _dialect.AddParameter(command, "@Now", now);
-
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            if (!await reader.ReadAsync(cancellationToken))
-                break;
-
-            var columns = new ReminderColumns(reader, includeAckDeadline: true);
-            do
-            {
-                rows++;
-                var identity = ReadIdentity(reader, columns);
-                if (!seen.Add(identity))
-                    continue;
-
-                try
-                {
-                    reminders.Add(ReadReminderFromReader(reader, columns, identity));
-                    if (reminders.Count >= maxCount.Value)
-                        break;
-                }
-                catch (UnreadablePayloadException ex)
-                {
-                    skipped++;
-                    firstSkipped ??= ex;
-                }
-            } while (await reader.ReadAsync(cancellationToken));
-
-            if (reminders.Count >= maxCount.Value || skipped == skippedBefore || rows < limit)
-                break;
-        }
-
-        if (firstSkipped is not null)
-            _log.Error(firstSkipped, "Skipped [{0}] timed-out reminder occurrence(s) whose payload could not be deserialized; they stay AwaitingAck. First: [{1}] / [{2}] due at [{3}]",
-                skipped, firstSkipped.Entity, firstSkipped.Key, firstSkipped.DueTimeUtc);
-
-        return reminders;
+        await using var command = CreateCommand(connection, null);
+        _dialect.AddParameter(command, "@Now", now);
+        var page = await _reader.ReadBatchAsync(command, ReminderScan.TimedOut, maxCount.Value, now,
+            includeRetryPolicy: true, cancellationToken);
+        return page.Reminders;
     }
 
     /// <inheritdoc/>
@@ -738,8 +498,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         if (!await reader.ReadAsync(cancellationToken))
             return null;
 
-        var columns = new ReminderColumns(reader, includeAckDeadline: true);
-        return ReadReminderFromReader(reader, columns, ReadIdentity(reader, columns));
+        return _reader.ReadAwaitingAck(reader, includeRetryPolicy: true);
     }
 
     /// <inheritdoc/>
@@ -767,22 +526,14 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         CancellationToken cancellationToken = default)
     {
         await EnsureInitializedAsync(cancellationToken);
-        var ackList = AsReadOnlyList(acknowledgements);
-        var results = new AckResult[ackList.Count];
-
-        if (ackList.Count == 0)
-            return results;
+        var rows = AsReadOnlyList(acknowledgements);
+        if (rows.Count == 0)
+            return [];
 
         await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
 
-        for (var offset = 0; offset < ackList.Count; offset += MaxRemindersPerStatusUpdate)
-        {
-            var count = Math.Min(MaxRemindersPerStatusUpdate, ackList.Count - offset);
-            await AcknowledgeReminderChunkAsync(connection, ackList, offset, count, results, cancellationToken);
-        }
-
-        return results;
+        return await _acknowledgements.WriteAsync(connection, rows, cancellationToken);
     }
 
     /// <inheritdoc/>
@@ -840,17 +591,11 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
     }
 
     private static DateTimeOffset? ReadUtc(IDataReader reader, string name)
-        => ReadUtc(reader, reader.GetOrdinal(name));
-
-    private static DateTimeOffset? ReadUtc(IDataReader reader, int ordinal)
-    {
-        return reader.IsDBNull(ordinal)
-            ? null
-            : new DateTimeOffset(reader.GetInt64(ordinal), TimeSpan.Zero);
-    }
+        => ReminderReader<MySqlValues>.ReadNullableTimestamp(reader, reader.GetOrdinal(name));
 
     private async Task EnsureInitializedAsync(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (!_settings.AutoInitialize || _initialized)
             return;
 
@@ -873,99 +618,37 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         }
     }
 
-    private async Task AcknowledgeReminderChunkAsync(
-        DbConnection connection,
-        IReadOnlyList<ReminderAcknowledgement> acknowledgements,
-        int offset,
-        int count,
-        AckResult[] results,
-        CancellationToken cancellationToken)
+    private void BindAcknowledgements(DbCommand command, IReadOnlyList<ReminderAcknowledgement> acknowledgements,
+        int offset, int count)
     {
-        try
+        command.CommandText = _dialect.GetBatchAcknowledgeRemindersSql(count);
+
+        BindAcknowledgementParameters(command, acknowledgements, offset, count);
+    }
+
+    internal void BindAcknowledgementParameters(DbCommand command, IReadOnlyList<ReminderAcknowledgement> acknowledgements,
+        int offset, int count)
+    {
+        for (var i = 0; i < count; i++)
         {
-            await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-            await using var command = CreateCommand(connection, transaction);
-            command.CommandText = _dialect.GetBatchAcknowledgeRemindersSql(count);
-
-            for (var i = 0; i < count; i++)
-            {
-                var acknowledgement = acknowledgements[offset + i];
-                _dialect.AddParameter(command, Occurrence.Region[i], acknowledgement.Entity.ShardRegionName);
-                _dialect.AddParameter(command, Occurrence.EntityId[i], acknowledgement.Entity.EntityId);
-                _dialect.AddParameter(command, Occurrence.Key[i], acknowledgement.Key.Name);
-                _dialect.AddParameter(command, Occurrence.Due[i], acknowledgement.DueTimeUtc);
-                _dialect.AddParameter(command, Occurrence.Acked[i], acknowledgement.AckedAt);
-            }
-
-            var updated = await command.ExecuteNonQueryAsync(cancellationToken);
-            if (updated == count)
-            {
-                await transaction.CommitAsync(cancellationToken);
-                for (var i = offset; i < offset + count; i++)
-                    results[i] = ToSuccessfulAckResult(acknowledgements[i]);
-                return;
-            }
-
-            await transaction.RollbackAsync(cancellationToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            for (var i = offset; i < offset + count; i++)
-            {
-                var ack = acknowledgements[i];
-                results[i] = new AckResult(ack.Entity, ack.Key, ack.DueTimeUtc, ReminderAckStorageStatus.Error, ex.Message);
-            }
-            return;
-        }
-
-        // A stale or duplicate acknowledgement rolled back this chunk. Resolve only its rows.
-        for (var i = offset; i < offset + count; i++)
-        {
-            var acknowledgement = acknowledgements[i];
-            try
-            {
-                await using var command = CreateCommand(connection, null);
-                command.CommandText = _dialect.GetAcknowledgeReminderSql();
-                _dialect.AddParameter(command, "@ShardRegionName", acknowledgement.Entity.ShardRegionName);
-                _dialect.AddParameter(command, "@EntityId", acknowledgement.Entity.EntityId);
-                _dialect.AddParameter(command, "@ReminderKey", acknowledgement.Key.Name);
-                _dialect.AddParameter(command, "@DueTimeUtc", acknowledgement.DueTimeUtc);
-                _dialect.AddParameter(command, "@AckedAtUtc", acknowledgement.AckedAt);
-                var affected = await command.ExecuteNonQueryAsync(cancellationToken);
-                results[i] = affected > 0
-                    ? ToSuccessfulAckResult(acknowledgement)
-                    : ToMissingAckResult(acknowledgement);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                results[i] = new AckResult(
-                    acknowledgement.Entity,
-                    acknowledgement.Key,
-                    acknowledgement.DueTimeUtc,
-                    ReminderAckStorageStatus.Error,
-                    ex.Message);
-            }
+            var acknowledgement = acknowledgements[offset + i];
+            _dialect.AddParameter(command, Occurrence.Region[i], acknowledgement.Entity.ShardRegionName);
+            _dialect.AddParameter(command, Occurrence.EntityId[i], acknowledgement.Entity.EntityId);
+            _dialect.AddParameter(command, Occurrence.Key[i], acknowledgement.Key.Name);
+            _dialect.AddParameter(command, Occurrence.Due[i], acknowledgement.DueTimeUtc);
+            _dialect.AddParameter(command, Occurrence.Acked[i], acknowledgement.AckedAt);
         }
     }
 
-    private static AckResult ToSuccessfulAckResult(ReminderAcknowledgement acknowledgement)
-        => new(
-            acknowledgement.Entity,
-            acknowledgement.Key,
-            acknowledgement.DueTimeUtc,
-            ReminderAckStorageStatus.Success);
-
-    private static AckResult ToMissingAckResult(ReminderAcknowledgement acknowledgement)
-        => new(
-            acknowledgement.Entity,
-            acknowledgement.Key,
-            acknowledgement.DueTimeUtc,
-            ReminderAckStorageStatus.NotFound,
-            "Reminder occurrence was not awaiting acknowledgement or was already stale.");
-
-    private static ILookup<(ReminderCompletionStatus Status, DateTimeOffset CompletedAt), CompletedReminder>
-        GroupCompletions(IEnumerable<CompletedReminder> reminders)
-        => reminders.ToLookup(r => (r.Status, r.CompletedAt));
+    private void BindAcknowledgement(DbCommand command, ReminderAcknowledgement acknowledgement)
+    {
+        command.CommandText = _dialect.GetAcknowledgeReminderSql();
+        _dialect.AddParameter(command, "@ShardRegionName", acknowledgement.Entity.ShardRegionName);
+        _dialect.AddParameter(command, "@EntityId", acknowledgement.Entity.EntityId);
+        _dialect.AddParameter(command, "@ReminderKey", acknowledgement.Key.Name);
+        _dialect.AddParameter(command, "@DueTimeUtc", acknowledgement.DueTimeUtc);
+        _dialect.AddParameter(command, "@AckedAtUtc", acknowledgement.AckedAt);
+    }
 
     private async Task<bool> MarkRemindersAsCompletedAsync(
         DbConnection connection,
@@ -992,7 +675,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
                 }
 
                 var updated = await command.ExecuteNonQueryAsync(cancellationToken);
-                if (!activeOnly && updated != chunk.Length)
+                if (!activeOnly && !MySqlDialect.Matched(updated, chunk.Length))
                     return false;
             }
         }
@@ -1024,7 +707,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
             }
 
             var updated = await command.ExecuteNonQueryAsync(cancellationToken);
-            if (updated != count)
+            if (!MySqlDialect.Matched(updated, count))
                 return false;
         }
 
@@ -1045,7 +728,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
 
     private void BindReminderParameters(DbCommand command, int index, ScheduledReminder reminder)
     {
-        var (serializerId, manifest, payload) = SerializeMessage(reminder.Message);
+        var (serializerId, manifest, payload) = ReminderPayload.Serialize(_serialization, reminder.Message);
 
         _dialect.AddParameter(command, Occurrence.Region[index], reminder.Entity.ShardRegionName);
         _dialect.AddParameter(command, Occurrence.EntityId[index], reminder.Entity.EntityId);
@@ -1063,94 +746,9 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         _dialect.AddParameter(command, Upsert.DeliveryDeadlineUtc[index], reminder.DeliveryDeadlineUtc.HasValue ? reminder.DeliveryDeadlineUtc.Value : (object)DBNull.Value);
     }
 
-    private (int serializerId, string? manifest, byte[] payload) SerializeMessage(object message)
+    private readonly struct MySqlValues : IReminderValues
     {
-        var serializer = _serialization.FindSerializerFor(message);
-        var manifest = Akka.Serialization.Serialization.ManifestFor(serializer, message);
-        var payload = serializer.ToBinary(message);
-        return (serializer.Identifier, manifest, payload);
-    }
-
-    private object DeserializeMessage(int serializerId, string? manifest, byte[] payload)
-    {
-        return _serialization.Deserialize(payload, serializerId, manifest ?? string.Empty);
-    }
-
-    // Resolve names once per result set. Only acknowledgement queries select ack_deadline_utc.
-    private readonly struct ReminderColumns(IDataReader reader, bool includeAckDeadline = false)
-    {
-        public readonly int Region = reader.GetOrdinal("shard_region_name");
-        public readonly int EntityId = reader.GetOrdinal("entity_id");
-        public readonly int Key = reader.GetOrdinal("reminder_key");
-        public readonly int When = reader.GetOrdinal("when_utc");
-        public readonly int Due = reader.GetOrdinal("due_time_utc");
-        public readonly int RepeatInterval = reader.GetOrdinal("repeat_interval_ticks");
-        public readonly int SerializerId = reader.GetOrdinal("serializer_id");
-        public readonly int Manifest = reader.GetOrdinal("manifest");
-        public readonly int Payload = reader.GetOrdinal("payload");
-        public readonly int AttemptCount = reader.GetOrdinal("attempt_count");
-        public readonly int RetryPolicy = reader.GetOrdinal("retry_policy");
-        public readonly int LastFailureReason = reader.GetOrdinal("last_failure_reason");
-        public readonly int MaxWindow = reader.GetOrdinal("max_delivery_window_ticks");
-        public readonly int DeliveryDeadline = reader.GetOrdinal("delivery_deadline_utc");
-        public readonly int AckDeadline = includeAckDeadline ? reader.GetOrdinal("ack_deadline_utc") : -1;
-    }
-
-    private readonly record struct ReminderIdentity(
-        ReminderEntity Entity,
-        ReminderKey Key,
-        DateTimeOffset DueTimeUtc);
-
-    private static ReminderIdentity ReadIdentity(
-        IDataReader reader, in ReminderColumns columns)
-        => new(new ReminderEntity(reader.GetString(columns.Region), reader.GetString(columns.EntityId)),
-            new ReminderKey(reader.GetString(columns.Key)),
-            new DateTimeOffset(reader.GetInt64(columns.Due), TimeSpan.Zero));
-
-    private ScheduledReminder ReadReminderFromReader(IDataReader reader, in ReminderColumns columns,
-        in ReminderIdentity identity)
-    {
-        var serializerId = reader.GetInt32(columns.SerializerId);
-        var manifest = reader.IsDBNull(columns.Manifest) ? null : reader.GetString(columns.Manifest);
-
-        var payload = (byte[])reader.GetValue(columns.Payload);
-        var deliveryDeadlineUtc = ReadUtc(reader, columns.DeliveryDeadline);
-
-        object message;
-        try
-        {
-            message = DeserializeMessage(serializerId, manifest, payload);
-        }
-        catch (Exception ex)
-        {
-            throw new UnreadablePayloadException(identity.Entity, identity.Key, identity.DueTimeUtc,
-                deliveryDeadlineUtc, serializerId, manifest, ex);
-        }
-
-        return new ScheduledReminder(
-            identity.Entity,
-            identity.Key,
-            new DateTimeOffset(reader.GetInt64(columns.When), TimeSpan.Zero),
-            message,
-            reader.IsDBNull(columns.RepeatInterval) ? null : TimeSpan.FromTicks(reader.GetInt64(columns.RepeatInterval)),
-            reader.GetInt32(columns.AttemptCount),
-            reader.IsDBNull(columns.LastFailureReason) ? null : reader.GetString(columns.LastFailureReason),
-            reader.IsDBNull(columns.MaxWindow) ? null : TimeSpan.FromTicks(reader.GetInt64(columns.MaxWindow)),
-            deliveryDeadlineUtc,
-            identity.DueTimeUtc)
-        {
-            RetryPolicy = (ReminderRetryPolicy)reader.GetInt32(columns.RetryPolicy),
-            AckDeadlineUtc = columns.AckDeadline >= 0 ? ReadUtc(reader, columns.AckDeadline) : null
-        };
-    }
-
-    private sealed class UnreadablePayloadException(ReminderEntity entity, ReminderKey key, DateTimeOffset dueTimeUtc,
-        DateTimeOffset? deliveryDeadlineUtc, int serializerId, string? manifest, Exception inner)
-        : Exception($"Reminder payload could not be deserialized (serializer [{serializerId}], manifest [{manifest}]): {inner.Message}", inner)
-    {
-        public ReminderEntity Entity { get; } = entity;
-        public ReminderKey Key { get; } = key;
-        public DateTimeOffset DueTimeUtc { get; } = dueTimeUtc;
-        public DateTimeOffset? DeliveryDeadlineUtc { get; } = deliveryDeadlineUtc;
+        public static DateTimeOffset ReadTimestamp(IDataRecord reader, int ordinal)
+            => new(reader.GetInt64(ordinal), TimeSpan.Zero);
     }
 }

@@ -1,3 +1,5 @@
+#nullable enable
+
 using Akka.Actor;
 using Akka.Hosting;
 using Akka.Reminders.Sharding;
@@ -25,6 +27,38 @@ public sealed class ReminderSchedulerStopSpecs : Akka.Hosting.TestKit.TestKit
 
     protected override void ConfigureAkka(AkkaConfigurationBuilder builder, IServiceProvider provider)
     {
+    }
+
+    [Fact(DisplayName = "Should_ReplyPerSender_When_HandoverFlushIsPartiallyCancelled")]
+    public async Task Should_ReplyPerSender_When_HandoverFlushIsPartiallyCancelled()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var storage = new FailableReminderStorage(new InMemoryReminderStorage())
+        {
+            ListReadGate = gate.Task,
+            WriteAcks = (acks, _) => Task.FromResult<IReadOnlyList<AckResult>>(acks.Select((a, i) =>
+                new AckResult(a.Entity, a.Key, a.DueTimeUtc,
+                    i == 0 ? ReminderAckStorageStatus.Success : ReminderAckStorageStatus.Error)).ToList())
+        };
+        var scheduler = Sys.ActorOf(Props.Create(() => new ReminderScheduler(Settings, new TestShardRegionResolver(), storage, Sys.Scheduler)));
+        Watch(scheduler);
+        var entity = new ReminderEntity("region", "entity");
+        scheduler.Tell(new ReminderProtocol.GetReminders(entity), CreateTestProbe());
+        await storage.ListReadStarted.WaitAsync(Timeout, ct);
+        var first = CreateTestProbe();
+        var second = CreateTestProbe();
+        var now = DateTimeOffset.UtcNow;
+        scheduler.Tell(new ReminderProtocol.ReminderAck(entity, new ReminderKey("a"), now), first);
+        scheduler.Tell(new ReminderProtocol.ReminderAck(entity, new ReminderKey("b"), now), second);
+        scheduler.Tell(ReminderScheduler.StopScheduler.Instance);
+        gate.SetResult();
+
+        await ExpectTerminatedAsync(scheduler, Timeout, cancellationToken: ct);
+        var success = await first.ExpectMsgAsync<ReminderProtocol.ReminderAckResponse>(Timeout, cancellationToken: ct);
+        var failure = await second.ExpectMsgAsync<ReminderProtocol.ReminderAckResponse>(Timeout, cancellationToken: ct);
+        Assert.Equal(ReminderAckResponseCode.Success, success.ResponseCode);
+        Assert.Equal(ReminderAckResponseCode.Error, failure.ResponseCode);
     }
 
     [Fact(DisplayName = "A scheduler told to stop should first write the acks it has buffered")]

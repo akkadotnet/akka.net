@@ -32,8 +32,7 @@ namespace Akka.Streams.Tests.IO
     public class TcpSpec : TcpHelper
     {
         public TcpSpec(ITestOutputHelper helper) : base("""
-                                                        akka.io.tcp.trace-logging = on
-                                                        akka.loglevel = DEBUG
+                                                        akka.loglevel = TRACE
                                                         akka.stream.materializer.subscription-timeout.timeout = 2s
                                                         """, helper)
         {

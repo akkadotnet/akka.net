@@ -25,7 +25,6 @@ namespace Akka.Tests.IO
             var settings = TcpSettings.Create(tcpConfig);
 
             // Assert: all values match akka.conf reference
-            settings.TraceLogging.Should().BeFalse();
             settings.BatchAcceptLimit.Should().Be(Environment.ProcessorCount * 2);
             settings.RegisterTimeout.Should().Be(TimeSpan.FromSeconds(5));
             settings.ManagementDispatcher.Should().Be("akka.actor.internal-dispatcher");

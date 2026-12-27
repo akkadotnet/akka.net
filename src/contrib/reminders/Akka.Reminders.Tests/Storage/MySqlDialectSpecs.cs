@@ -2,6 +2,7 @@
 
 using System.Text.RegularExpressions;
 using Akka.Reminders.MySql.Internal;
+using Akka.Reminders.Sql.Shared;
 using MySqlConnector;
 
 namespace Akka.Reminders.Tests.Storage;
@@ -12,8 +13,8 @@ public sealed class MySqlDialectSpecs
     public void Should_KeepNumberedParametersDistinct_When_BuildingMaximumBatches()
     {
         var dialect = new MySqlDialect("reminders");
-        const int writes = BatchParameters.MaxUpsertedRemindersPerStatement;
-        const int updates = BatchParameters.MaxRemindersPerStatusUpdate;
+        const int writes = SqlBatchParameters.MaxUpsertedRemindersPerStatement;
+        const int updates = SqlBatchParameters.MaxRemindersPerStatusUpdate;
 
         Check(dialect.GetBatchUpsertRemindersSql(writes), writes * 14);
         Check(dialect.GetBatchConditionalRetriesSql(writes), writes * 12);
@@ -32,13 +33,13 @@ public sealed class MySqlDialectSpecs
     public void Should_ReuseNamesWithSeparateValues_When_BindingDifferentCommands()
     {
         var dialect = new MySqlDialect("reminders");
-        const int index = BatchParameters.MaxRemindersPerStatusUpdate - 1;
+        const int index = SqlBatchParameters.MaxRemindersPerStatusUpdate - 1;
         using var first = new MySqlCommand(dialect.GetBatchAcknowledgeRemindersSql(index + 1));
         using var second = new MySqlCommand(dialect.GetBatchMarkAsAwaitingAckSql(index + 1));
-        dialect.AddParameter(first, BatchParameters.Occurrence.EntityId[index], "first");
-        dialect.AddParameter(second, BatchParameters.Occurrence.EntityId[index], "second");
+        dialect.AddParameter(first, SqlBatchParameters.Unprefixed.Occurrence.EntityId[index], "first");
+        dialect.AddParameter(second, SqlBatchParameters.Unprefixed.Occurrence.EntityId[index], "second");
 
-        var placeholder = $"@ei{index}";
+        var placeholder = $"@b{index}";
         Assert.Contains(placeholder, first.CommandText);
         Assert.Contains(placeholder, second.CommandText);
         Assert.Same(first.Parameters[placeholder].ParameterName, second.Parameters[placeholder].ParameterName);
@@ -79,8 +80,8 @@ public sealed class MySqlDialectSpecs
             var sql = first.GetBatchAcknowledgeRemindersSql(count);
             Assert.Contains("UPDATE `first`", sql);
             Assert.Contains("UPDATE `second`", second.GetBatchAcknowledgeRemindersSql(count));
-            Assert.Contains($"@ak{count - 1} AS", sql);
-            Assert.DoesNotContain($"@ak{count} AS", sql);
+            Assert.Contains($"@e{count - 1} AS", sql);
+            Assert.DoesNotContain($"@e{count} AS", sql);
             Assert.Equal(sql, first.GetBatchAcknowledgeRemindersSql(count));
         }
     }

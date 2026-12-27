@@ -1,5 +1,8 @@
+#nullable enable
+
 using CsCheck;
 using Testcontainers.MsSql;
+using Testcontainers.MySql;
 using Testcontainers.PostgreSql;
 
 namespace Akka.Reminders.Tests.Model;
@@ -121,18 +124,47 @@ public sealed class ReminderFaultSpecs(ITestOutputHelper output)
         }
     }
 
+    private async Task SampleSqlAsync(IModelStorageFactory storage, int iterations)
+    {
+        // Persist the delivery transition but lose the reply, then recover from durable state.
+        var history = await RunAsync(new ModelSettings(1000, 10000, 1000, 1000, 5, 2, 3, 256), storage,
+        [
+            new InjectFault(StorageCall.Commit, FaultKind.AppliedThenFail, 1, 0, false),
+            new ScheduleOnce(0, 0, 0, null),
+            new Tick(1000),
+            new Restart(),
+            new Tick(20000),
+            new HealAndWait()
+        ]);
+        Assert.Contains(history.Troubles, trouble => trouble is
+            { Call: StorageCall.Commit, Kind: FaultKind.AppliedThenFail, SendTargets.Count: 1 });
+        Assert.Contains(history.Acks, ack => ack.Reply == ReminderAckResponseCode.Success);
+
+        await SampleAsync(storage, iterations);
+    }
+
     [Fact(DisplayName = "Should_MatchTheModelAndKeepEveryRule_When_RunningGeneratedSequences_Sqlite")]
     public async Task Sqlite()
     {
         var factory = new SqliteModelStorageFactory();
         try
         {
-            await SampleAsync(factory, 30);
+            await SampleSqlAsync(factory, 30);
         }
         finally
         {
             factory.Cleanup();
         }
+    }
+
+    [Fact(DisplayName = "Should_MatchTheModelAndKeepEveryRule_When_RunningGeneratedSequences_MySql")]
+    [Trait("Category", "ModelSql")]
+    public async Task MySql()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("REMINDERS_CSCHECK_SQL") == "1", "Set REMINDERS_CSCHECK_SQL=1 to run the model against MySQL.");
+        await using var container = new MySqlBuilder("mysql:8.4").Build();
+        await container.StartAsync(TestContext.Current.CancellationToken);
+        await SampleSqlAsync(new MySqlModelStorageFactory(container.GetConnectionString()), 10);
     }
 
     [Fact(DisplayName = "Should_MatchTheModelAndKeepEveryRule_When_RunningGeneratedSequences_PostgreSql")]
@@ -142,7 +174,7 @@ public sealed class ReminderFaultSpecs(ITestOutputHelper output)
         Assert.SkipUnless(Environment.GetEnvironmentVariable("REMINDERS_CSCHECK_SQL") == "1", "Set REMINDERS_CSCHECK_SQL=1 to run the model against PostgreSQL.");
         await using var container = new PostgreSqlBuilder("postgres:16-alpine").Build();
         await container.StartAsync(TestContext.Current.CancellationToken);
-        await SampleAsync(new PostgreSqlModelStorageFactory(container.GetConnectionString()), 10);
+        await SampleSqlAsync(new PostgreSqlModelStorageFactory(container.GetConnectionString()), 10);
     }
 
     [Fact(DisplayName = "Should_MatchTheModelAndKeepEveryRule_When_RunningGeneratedSequences_SqlServer")]
@@ -152,7 +184,7 @@ public sealed class ReminderFaultSpecs(ITestOutputHelper output)
         Assert.SkipUnless(Environment.GetEnvironmentVariable("REMINDERS_CSCHECK_SQL") == "1", "Set REMINDERS_CSCHECK_SQL=1 to run the model against SQL Server.");
         await using var container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest").WithPassword("yourStrong(!)Password").Build();
         await container.StartAsync(TestContext.Current.CancellationToken);
-        await SampleAsync(new SqlServerModelStorageFactory(container.GetConnectionString()), 10);
+        await SampleSqlAsync(new SqlServerModelStorageFactory(container.GetConnectionString()), 10);
     }
 
     // Argument domains are unchanged: near-boundary values plus broad times, settings and faults.

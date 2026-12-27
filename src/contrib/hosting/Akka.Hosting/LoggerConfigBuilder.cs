@@ -170,6 +170,7 @@ namespace Akka.Hosting
         private static string ParseLogLevel(LogLevel? logLevel)
             => logLevel switch
             {
+                Akka.Event.LogLevel.TraceLevel => "Trace",
                 Akka.Event.LogLevel.DebugLevel => "Debug",
                 Akka.Event.LogLevel.InfoLevel => "Info",
                 Akka.Event.LogLevel.WarningLevel => "Warning",

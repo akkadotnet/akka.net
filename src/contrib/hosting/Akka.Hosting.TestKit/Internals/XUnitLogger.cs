@@ -38,7 +38,7 @@ namespace Akka.Hosting.TestKit.Internals
                 LogLevel.Error => "ERR",
                 LogLevel.Information => "INF",
                 LogLevel.Warning => "WRN",
-                LogLevel.Trace => "DBG",
+                LogLevel.Trace => "TRC",
                 _ => "???"
             };
             

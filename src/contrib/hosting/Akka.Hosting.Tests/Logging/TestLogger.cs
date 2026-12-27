@@ -11,6 +11,7 @@ public class TestLogger : ILogger
     public bool Recording { get; private set; }
     private string? _stopsWhen;
 
+    public readonly List<string> Traces = new();
     public readonly List<string> Debugs = new();
     public readonly List<string> Infos = new();
     public readonly List<string> Warnings = new();
@@ -21,7 +22,7 @@ public class TestLogger : ILogger
         _helper = helper;
     }
 
-    public int TotalLogs => Debugs.Count + Infos.Count + Warnings.Count + Errors.Count;
+    public int TotalLogs => Traces.Count + Debugs.Count + Infos.Count + Warnings.Count + Errors.Count;
 
     public int ReceivedLogs { get; private set; }
 
@@ -54,6 +55,9 @@ public class TestLogger : ILogger
 
         switch (logLevel)
         {
+            case LogLevel.Trace:
+                Traces.Add(message);
+                break;
             case LogLevel.Debug:
                 Debugs.Add(message);
                 break;

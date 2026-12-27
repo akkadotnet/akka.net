@@ -121,6 +121,7 @@ namespace Akka.Hosting.Logging
         {
             return level switch
             {
+                Event.LogLevel.TraceLevel => LogLevel.Trace,
                 Event.LogLevel.DebugLevel => LogLevel.Debug,
                 Event.LogLevel.InfoLevel => LogLevel.Information,
                 Event.LogLevel.WarningLevel => LogLevel.Warning,

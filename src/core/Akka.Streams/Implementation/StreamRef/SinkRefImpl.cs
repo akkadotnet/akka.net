@@ -193,7 +193,7 @@ namespace Akka.Streams.Implementation.StreamRef
                         if (_remoteCumulativeDemandReceived < demand.SeqNr)
                         {
                             _remoteCumulativeDemandReceived = demand.SeqNr;
-                            Log.Debug("Received cumulative demand [{0}], consumable demand: [{1}]", demand.SeqNr, _remoteCumulativeDemandReceived - _remoteCumulativeDemandConsumed);
+                            Log.Trace("Received cumulative demand [{0}], consumable demand: [{1}]", demand.SeqNr, _remoteCumulativeDemandReceived - _remoteCumulativeDemandConsumed);
                         }
                         TryPull();
                         break;
@@ -204,7 +204,7 @@ namespace Akka.Streams.Implementation.StreamRef
             {
                 var element = GrabSequenced(_stage.Inlet);
                 PartnerRef.Tell(element, Self);
-                Log.Debug("Sending sequenced: {0} to {1}", element, PartnerRef);
+                Log.Trace("Sending sequenced: {0} to {1}", element, PartnerRef);
                 TryPull();
             }
 

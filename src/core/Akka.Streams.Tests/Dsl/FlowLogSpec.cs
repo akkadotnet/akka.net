@@ -60,6 +60,15 @@ namespace Akka.Streams.Tests.Dsl
 
         private static readonly Type LogType = typeof (IMaterializer);
 
+        [Fact(DisplayName = "A flow skips the trace message extractor at Debug")]
+        public async Task Should_SkipExtraction_When_TraceIsDisabled()
+        {
+            var flow = Flow.Create<int>().Log("trace", _ => throw new InvalidOperationException(),
+                logLevel: LogLevel.TraceLevel);
+            var result = await Source.Single(42).Via(flow).RunWith(Sink.First<int>(), Materializer);
+            Assert.Equal(42, result);
+        }
+
         [Fact]
         public async Task A_Log_on_Flow_must_debug_each_element()
         {

@@ -30,8 +30,7 @@ namespace Akka.Tests.IO
 
                                        akka.io.udp-connected.nr-of-selectors = 1
                                        akka.io.udp.nr-of-selectors = 1
-                                       akka.io.udp.trace-logging = true
-                                       akka.loglevel = DEBUG
+                                       akka.loglevel = TRACE
                    """, output)
         {
         }
@@ -81,7 +80,11 @@ namespace Akka.Tests.IO
             var data2 = Encoding.ASCII.GetBytes("All your datagram belong to us").AsMemory();
 
             var (client, clientLocalEndpoint) =await ConnectUdpAsync(null, serverLocalEndpoint, TestActor);
-            client.Tell(UdpConnected.Send.Create(data1));
+            await EventFilter.Trace(message: $"Wrote [{data1.Length}] bytes to socket").ExpectOneAsync(() =>
+            {
+                client.Tell(UdpConnected.Send.Create(data1));
+                return Task.CompletedTask;
+            });
 
             var clientAddress = await ExpectMsgOfAsync(TimeSpan.FromSeconds(3), "", msg =>
             {
@@ -91,7 +94,11 @@ namespace Akka.Tests.IO
                 return received.Sender;
             });
 
-            server.Tell(Udp.Send.Create(data2, clientAddress));
+            await EventFilter.Trace(message: $"Wrote [{data2.Length}] bytes to socket").ExpectOneAsync(() =>
+            {
+                server.Tell(Udp.Send.Create(data2, clientAddress));
+                return Task.CompletedTask;
+            });
 
             await ExpectMsgAsync<UdpConnected.Received>(x => x.Data.Span.SequenceEqual(data2.Span).Should().BeTrue());
         }
