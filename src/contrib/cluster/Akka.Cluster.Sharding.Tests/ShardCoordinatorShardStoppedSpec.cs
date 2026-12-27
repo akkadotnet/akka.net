@@ -134,7 +134,11 @@ public sealed class ShardCoordinatorShardStoppedSpec : AkkaSpec
     public async Task Should_NotNameTheOldHome_When_TheShardStoppedDuringAnotherStateUpdate()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
+        var events = CreateTestProbe();
+        Sys.EventStream.Subscribe(events.Ref, typeof(ShardAllocated));
         var coordinator = await StartDDataCoordinatorAsync(cancellationToken);
+        (await events.ExpectMsgAsync<ShardAllocated>(Timeout, cancellationToken: cancellationToken))
+            .Should().Be(new ShardAllocated("Entity", ShardId, _oldHome.Ref, false));
         coordinator.Tell(new ShardStarted(ShardId), _oldHome.Ref);
 
         // the coordinator writes the home of another shard, and can't handle ShardStopped before that is done

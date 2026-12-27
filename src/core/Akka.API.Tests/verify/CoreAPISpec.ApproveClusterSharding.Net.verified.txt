@@ -250,9 +250,39 @@ namespace Akka.Cluster.Sharding
         Eventsourced = 1,
         Custom = 2,
     }
+    public sealed class ShardAllocated : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.IClusterDiagnosticEvent, Akka.Event.IDeadLetterSuppression, System.IEquatable<Akka.Cluster.Sharding.ShardAllocated>
+    {
+        public ShardAllocated(string TypeName, string ShardId, Akka.Actor.IActorRef Region, bool FollowsRegionRemoval) { }
+        public bool FollowsRegionRemoval { get; init; }
+        public Akka.Actor.IActorRef Region { get; init; }
+        public string ShardId { get; init; }
+        public string TypeName { get; init; }
+    }
+    public sealed class ShardAllocationFailed : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.IClusterDiagnosticEvent, Akka.Event.IDeadLetterSuppression, System.IEquatable<Akka.Cluster.Sharding.ShardAllocationFailed>
+    {
+        public ShardAllocationFailed(string TypeName, string ShardId) { }
+        public string ShardId { get; init; }
+        public string TypeName { get; init; }
+    }
     public static class ShardAllocationStrategy
     {
         public static Akka.Cluster.Sharding.IShardAllocationStrategy LeastShardAllocationStrategy(int absoluteLimit, double relativeLimit) { }
+    }
+    public sealed class ShardHandOff : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.IClusterDiagnosticEvent, Akka.Event.IDeadLetterSuppression, System.IEquatable<Akka.Cluster.Sharding.ShardHandOff>
+    {
+        public ShardHandOff(string TypeName, string ShardId, Akka.Actor.IActorRef FromRegion, bool IsRebalance, string RoundId, Akka.Cluster.Sharding.ShardHandOffPhase Phase) { }
+        public Akka.Actor.IActorRef FromRegion { get; init; }
+        public bool IsRebalance { get; init; }
+        public Akka.Cluster.Sharding.ShardHandOffPhase Phase { get; init; }
+        public string RoundId { get; init; }
+        public string ShardId { get; init; }
+        public string TypeName { get; init; }
+    }
+    public enum ShardHandOffPhase
+    {
+        Started = 0,
+        Completed = 1,
+        TimedOut = 2,
     }
     [Akka.Annotations.InternalStableApi]
     public sealed class ShardRegion : Akka.Actor.ActorBase, Akka.Actor.IWithTimers

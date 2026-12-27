@@ -2040,6 +2040,8 @@ namespace Akka.Cluster.Tests.SBR
         [Fact]
         public async Task Split_Brain_Resolver_must_down_all_when_unstable_scenario_1()
         {
+            var events = CreateTestProbe();
+            Sys.EventStream.Subscribe(events.Ref, typeof(SplitBrainDecision));
             var setup = new SetupKeepMajority(this, TimeSpan.FromSeconds(2), MemberA.UniqueAddress, null, downAllWhenUnstable: TimeSpan.FromSeconds(1));
             setup.A.Tell(new AdvanceTime(TimeSpan.Zero));
             setup.MemberUp(MemberA, MemberB, MemberC, MemberD, MemberE);
@@ -2068,6 +2070,11 @@ namespace Akka.Cluster.Tests.SBR
             // The instability deadline must be strictly past, and the stable-after deadline is still pending.
             setup.A.Tell(new AdvanceTime(TimeSpan.FromMilliseconds(1)));
             await setup.ExpectDownsOnTick(MemberA, MemberB, MemberC, MemberD, MemberE);
+            var decision = await events.ExpectMsgAsync<SplitBrainDecision>(TimeSpan.FromSeconds(3));
+            decision.Cause.Should().Be(SplitBrainDecisionCause.Unstable);
+            decision.DownSelf.Should().BeTrue();
+            decision.Downed.Should().HaveCount(5);
+            decision.Kept.Should().BeEmpty();
         }
 
         [Fact]
@@ -2269,8 +2276,10 @@ namespace Akka.Cluster.Tests.SBR
         }
 
         [Fact]
-        public void Split_Brain_Resolver_must_down_own_side_when_lease_cannot_be_acquired()
+        public async Task Split_Brain_Resolver_must_down_own_side_when_lease_cannot_be_acquired()
         {
+            var events = CreateTestProbe();
+            Sys.EventStream.Subscribe(events.Ref, typeof(SplitBrainDecision));
             var setup = new SetupLeaseMajority(this, TimeSpan.Zero, MemberA.UniqueAddress, null, new TestLease(testLeaseSettings, ExtSystem));
             setup.MemberUp(MemberA, MemberB, MemberC);
             setup.Leader(MemberA);
@@ -2278,6 +2287,9 @@ namespace Akka.Cluster.Tests.SBR
             setup.TestLease.SetNextAcquireResult(Task.FromResult(false));
             setup.Tick();
             setup.ExpectDownCalled(MemberA, MemberC);
+            var decision = await events.ExpectMsgAsync<SplitBrainDecision>(TimeSpan.FromSeconds(3));
+            decision.Cause.Should().Be(SplitBrainDecisionCause.LeaseNotAcquired);
+            decision.Kept.Should().ContainSingle().Which.Should().Be(MemberB.UniqueAddress);
             setup.Stop();
         }
 

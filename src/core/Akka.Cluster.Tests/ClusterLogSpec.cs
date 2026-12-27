@@ -95,7 +95,14 @@ namespace Akka.Cluster.Tests
                 .Info(contains: expected)
                 .ExpectOneAsync(Timeout, async () =>
                 {
-                    _cluster.Down(_selfAddress);
+                    var events = CreateTestProbe();
+                    Sys.EventStream.Subscribe(events.Ref, typeof(IClusterDiagnosticEvent));
+                    _cluster.Down(_selfAddress, "maintenance");
+                    var request = await events.ExpectMsgAsync<MembershipChangeRequested>(Timeout);
+                    Assert.Equal(MembershipOperation.Down, request.Operation);
+                    Assert.Equal(MembershipRequestSource.Api, request.Source);
+                    Assert.Equal("maintenance", request.Reason);
+                    Assert.Equal(_selfAddress, request.Target);
                     // IsTerminated is set at the start of Shutdown(), which is
                     // called by ShutdownSelfWhenDown() on the next LeaderActionsTick
                     // after the expected log message is emitted.

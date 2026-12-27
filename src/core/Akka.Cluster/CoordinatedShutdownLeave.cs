@@ -15,7 +15,7 @@ namespace Akka.Cluster
     /// INTERNAL API
     ///
     /// Used for executing <see cref="CoordinatedShutdown"/> phases for graceful
-    /// <see cref="Cluster.Leave"/> behaviors.
+    /// <see cref="Cluster.Leave(Akka.Actor.Address)"/> behaviors.
     /// </summary>
     internal sealed class CoordinatedShutdownLeave : ReceiveActor
     {
