@@ -777,8 +777,10 @@ namespace Akka.Streams.Tests.Dsl
             }, Materializer);
         }
 
-        [Fact]
-        public async Task A_UnfoldResourceAsyncSource_must_log_a_failed_close_when_the_resource_is_created_after_the_stream_is_cancelled()
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task A_UnfoldResourceAsyncSource_must_log_a_failed_close_when_the_resource_is_created_after_the_stream_is_cancelled(bool closeThrows)
         {
             await this.AssertAllStagesStoppedAsync(async () =>
             {
@@ -786,7 +788,9 @@ namespace Akka.Streams.Tests.Dsl
                 var (done, probe) = Source.UnfoldResourceAsync(
                         () => create.Task,
                         ReadNext,
-                        _ => Task.FromException<Done>(new TestException("close-error")))
+                        _ => closeThrows
+                            ? throw new TestException("close-error")
+                            : Task.FromException<Done>(new TestException("close-error")))
                     .WatchTermination(Keep.Right)
                     .ToMaterialized(this.SinkProbe<int>(), Keep.Both)
                     .Run(Materializer);

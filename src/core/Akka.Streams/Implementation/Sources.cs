@@ -756,16 +756,21 @@ namespace Akka.Streams.Implementation
             public override void PostStop()
             {
                 if (_state.HasValue)
-                    CloseAfterStop(_state.Value, Log);
+                    _ = CloseAfterStop(_state.Value, Log);
             }
 
             // Stopping does not wait for the resource to close, and nobody else is left to see it fail
-            private void CloseAfterStop(TSource resource, ILoggingAdapter log)
-                => _stage._close(resource).OnComplete(done =>
+            private async Task CloseAfterStop(TSource resource, ILoggingAdapter log)
+            {
+                try
                 {
-                    if (!done.IsSuccess)
-                        log.Error(done.Failure.Value, "Failed to close the resource of a stopped UnfoldResourceAsync");
-                });
+                    await _stage._close(resource).ConfigureAwait(false);
+                }
+                catch (Exception ex) // including cancellation, and a close function that throws instead of returning a task
+                {
+                    log.Error(ex, "Failed to close the resource of a stopped UnfoldResourceAsync");
+                }
+            }
 
             private void RestartResource()
             {
@@ -800,7 +805,7 @@ namespace Akka.Streams.Implementation
                             // to close the resource if it is was opened, to not leak it
                             if (resource.IsSuccess)
                             {
-                                CloseAfterStop(resource.Success.Value, log);
+                                await CloseAfterStop(resource.Success.Value, log);
                             }
                             else
                             {
