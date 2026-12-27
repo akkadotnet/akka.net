@@ -376,7 +376,13 @@ namespace Akka.Cluster.Tools.Tests.MultiNode.Singleton
             // all the proxies failed to reacquire the new singleton actor ref
             RunOn(() =>
             {
-                ExpectMsg(new ClusterSingletonManagerLeaseSpecConfig.ImportantSingleton.Response("Ping", GetAddress(_config.Second)), TimeSpan.FromSeconds(20));
+                // The proxy is best effort: the ping above is lost if it was sent before this node's proxy
+                // saw the old singleton stop, so keep pinging until the new one answers.
+                AwaitAssert(() =>
+                {
+                    _proxy.Tell("Ping");
+                    ExpectMsg(new ClusterSingletonManagerLeaseSpecConfig.ImportantSingleton.Response("Ping", GetAddress(_config.Second)), TimeSpan.FromSeconds(3));
+                }, TimeSpan.FromSeconds(20));
             }, _config.Second, _config.Third, _config.Fourth);
             
             EnterBarrier("singleton-proxy-reacquire-singleton-actor");
