@@ -302,7 +302,7 @@ namespace Akka.TestKit
                     fail(message, new object[] { max });
                     return false;
                 }
-                var sleepDuration = (stop - now).Min(interval);
+                var sleepDuration = (stop - now).Min(interval).RoundUpToMilliseconds();
                 await Task.Delay(sleepDuration, cancellationToken);
             }
             ConditionalLog(logger, "Condition fulfilled after {0}", Now-start);
