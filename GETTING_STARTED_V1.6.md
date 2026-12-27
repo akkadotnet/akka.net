@@ -83,7 +83,7 @@ for supported layouts, recovery after interruption and safe cleanup.
 ## Getting Started with Akka.Hosting
 
 ```xml
-<PackageReference Include="Akka.Hosting" Version="1.6.0-beta*" />
+<PackageReference Include="Akka.Hosting" Version="1.6.0-*" />
 <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
 ```
 
@@ -222,7 +222,7 @@ Full details, including everything not yet supported:
 ## Source-Generated Serializer (Akka.Serialization.V2)
 
 ```xml
-<PackageReference Include="Akka.Serialization.V2" Version="1.6.0-beta*" />
+<PackageReference Include="Akka.Serialization.V2" Version="1.6.0-*" />
 ```
 
 No separate generator package - the generator ships inside `Akka.Serialization.V2` itself and
