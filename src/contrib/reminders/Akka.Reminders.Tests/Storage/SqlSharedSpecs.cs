@@ -2,6 +2,7 @@
 
 using System.Data;
 using System.Text.RegularExpressions;
+using Akka.Reminders.MySql.Internal;
 using Akka.Reminders.PostgreSql.Internal;
 using Akka.Reminders.Sql.Shared;
 using Akka.Reminders.Sqlite.Internal;
@@ -13,6 +14,26 @@ namespace Akka.Reminders.Tests.Storage;
 
 public sealed class SqlSharedSpecs
 {
+    [Fact(DisplayName = "Should_BoundEntityQueries_When_ListingAPage")]
+    public void Should_BoundEntityQueries_When_ListingAPage()
+    {
+        var sqlServer = SqlServerDialect.Instance.GetFetchRemindersSql("s", "t");
+        Assert.Contains("TOP (@Limit)", sqlServer);
+        Assert.Contains("ORDER BY WhenUtc, ReminderKey, DueTimeUtc", sqlServer);
+
+        string[] statements =
+        [
+            new MySqlDialect("t").GetFetchRemindersSql(),
+            PostgreSqlDialect.Instance.GetFetchRemindersSql("s", "t"),
+            SqliteDialect.Instance.GetFetchRemindersSql("t")
+        ];
+        foreach (var sql in statements)
+        {
+            Assert.Contains("LIMIT @Limit", sql);
+            Assert.Contains("ORDER BY when_utc, reminder_key, due_time_utc", sql);
+        }
+    }
+
     [Theory(DisplayName = "Should_ResolveOnlyProjectedColumns_When_ColumnOrderAndSchemaVary")]
     [InlineData(false, false, false)]
     [InlineData(false, true, false)]
