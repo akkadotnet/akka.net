@@ -5,9 +5,9 @@ title: When should you use Akka.NET?
 
 # When Should You Use Akka.NET?
 
-Akka.NET is a toolkit, not a platform you have to move into. The same actors run inside a desktop app, a single web service, or a 50-node cluster, so the size of your application isn't a good test for whether Akka.NET fits. The kind of problem you have is. Teams in banking, retail, gaming, health care, and traffic systems already run it in production: see [Akka.NET Users and Use Cases](akka-users.md).
+Akka.NET is a toolkit, not a platform you have to move into. The same actors run inside a desktop app, a single web service, or a 50-node cluster, so the size of your application isn't a good test for whether Akka.NET fits. The kind of problem you have is.
 
-Actors are good at four kinds of problems, and most systems that end up on Akka.NET have at least two of them. Ask yourself:
+Actors are good at four kinds of problems, and many systems have more than one of them. Ask yourself:
 
 1. [Would one writer per entity simplify your system?](#one-writer-per-entity)
 2. [Do you need to react to state changes in real time?](#reacting-to-state-changes-in-real-time)
@@ -49,15 +49,15 @@ public sealed class OrderActor : ReceiveActor
 }
 ```
 
-An order that's already being fulfilled has no handler for `AddItem`, so there's no `if` statement to forget. The whole state machine is one class you can read from top to bottom and test without a database.
+An order that's already being fulfilled has no handler for `AddItem`, so there's no `if` statement to forget: the message goes unhandled, and you add a handler that replies with a rejection if the caller needs one. The whole state machine is one class you can read from top to bottom and test without a database.
 
-When the state has to survive a restart, [Akka.Persistence](../persistence/event-sourcing.md) journals the events that changed it and replays them on startup. When there are more entities than one machine can hold, [Cluster Sharding](../clustering/cluster-sharding.md) spreads them across a cluster and routes each message to the node that owns its entity.
+When the state has to survive a restart, [Akka.Persistence](../persistence/event-sourcing.md) journals the events that changed it and replays them on startup. When there are more entities than one machine can hold, [Cluster Sharding](../clustering/cluster-sharding.md) spreads them across a cluster and routes each message to the node that owns its entity, and a [split brain resolver](../clustering/split-brain-resolver.md) keeps it at one actor per entity when nodes fail.
 
 ## Reacting to State Changes in Real Time
 
 In a database-driven system, finding out that something changed means polling, or adding change data capture. That's fine for a nightly report and hopeless for safety monitoring, dynamic pricing, telephony, or games. Nobody would build a multiplayer game where the server takes two seconds to notice you moved.
 
-In an actor system, the actor's in-memory state is the source of truth, and it can only change while the actor processes a message. So the actor knows the moment something changes and can act on it right away: push the update to browsers over SignalR, WebSockets, or Server-Sent Events, raise an alarm, or tell other actors. [Akka.NET and ASP.NET Core](../deployment/aspnet-core.md) shows how to wire actors into a web application. Reading that state costs the same as reading a field, so there's no round trip between the change and the reaction.
+In an actor system, the actor's in-memory state is the source of truth, and it can only change while the actor processes a message. So the actor knows the moment something changes and can act on it right away: push the update to browsers over SignalR, WebSockets, or Server-Sent Events, raise an alarm, or tell other actors. [Akka.NET and ASP.NET Core](../deployment/aspnet-core.md) shows how to wire actors into a web application. The actor reads that state like any other field, so it doesn't need a database query to decide how to react.
 
 That's different from the "event-driven" systems built on a message bus, where each handler still has to ask the database what an event means. An actor reacts with the state already in hand.
 
@@ -65,11 +65,11 @@ That's different from the "event-driven" systems built on a message bus, where e
 
 Sensor readings, telemetry, clicks, market data, and Kafka topics usually arrive as one big mixed stream, but each event in it is about one specific thing: this sensor, this ticker, this customer.
 
-So split the stream by entity and hand each event to the actor that owns it. [Akka.Streams](../streams/introduction.md) does the plumbing, with connectors for Kafka, RabbitMQ, Azure Service Bus, and more through [Alpakka](https://github.com/akkadotnet/Alpakka) and [Akka.Streams.Kafka](https://github.com/akkadotnet/Akka.Streams.Kafka). When your actors get busy, backpressure slows down how fast the stream reads, instead of letting an in-memory queue grow until the process falls over.
+So split the stream by entity and hand each event to the actor that owns it. [Akka.Streams](../streams/introduction.md) does the plumbing, with connectors for Kafka, RabbitMQ, Azure Service Bus, and more through [Alpakka](https://github.com/akkadotnet/Alpakka) and [Akka.Streams.Kafka](https://github.com/akkadotnet/Akka.Streams.Kafka). Hand events to your actors with `SelectAsync` and `Ask`, or with `Sink.ActorRefWithAck` (see [Integrating with Actors](../streams/integration.md#integrating-with-actors)), and when your actors get busy, backpressure slows down how fast the stream reads instead of letting an in-memory queue grow until the process falls over. A plain `Tell` gives you no backpressure.
 
 ## Coordinating Parallel Work
 
-A web crawler is the classic example. Fetch a page, find its links, skip the ones you've already seen, send the new ones out to be fetched, and know when there's nothing left to do. With `Parallel.ForEach` or `Task.WhenAll`, the bookkeeping gets messy fast.
+A web crawler is the classic example. Fetch a page, find its links, skip the ones you've already seen, send the new ones out to be fetched, and know when there's nothing left to do. With `Parallel.ForEach` or `Task.WhenAll`, the bookkeeping gets messy fast, and when one fetch throws, you have to decide what restarts, with what state, and who decides.
 
 With actors, one coordinator keeps track of every page it has seen and hands new pages to a pool of crawler actors, often behind a [router](../actors/routers.md). Only the coordinator touches that bookkeeping, so it needs no locks, and it can tell exactly when the crawl is done.
 
@@ -104,10 +104,8 @@ You probably don't need actors if:
 
 ## Start Local, Grow Your Way There
 
-You don't have to adopt all of Akka.NET at once. Start with plain actors inside the process you already run: local actors can solve every problem on this page. When you need more, add modules. Cluster Sharding spreads entities across machines, Akka.Persistence makes them durable, and Akka.Streams feeds them from Kafka. The actors and messages stay the same, and [supervision](../concepts/supervision.md) keeps a failure as small as the actor it happened in, at any size.
+You don't have to adopt all of Akka.NET at once. Start with plain actors and Akka.Streams inside the process you already run: together they solve every problem on this page. When you need more, add modules. Cluster Sharding spreads entities across machines, and Akka.Persistence makes them durable. Your domain logic and message types carry over, though each step asks something of you: persistence means recording events from a persistent actor, and clustering means serializable messages and an entity ID to route by. At every size, [supervision](../concepts/supervision.md) keeps a failure as small as the actor it happened in.
 
 The first step can be small. Pick one of these problems in a system you already have, solve it with a handful of actors, and see whether the code gets simpler.
 
-* Build your first actors in the [getting started tutorial](getting-started/tutorial-overview.md).
-* Take [Akka.NET Bootcamp](https://petabridge.com/bootcamp/), a free, self-paced course that builds one application across 13 lessons.
-* Read [When and When Not to Use Akka.NET](https://petabridge.com/blog/when-to-use-akkadotnet/) on the Petabridge blog for a longer walkthrough, with a sample desktop system monitor built on Akka.NET and a comparison with Microsoft Orleans.
+**Next step:** take [Akka.NET Bootcamp](https://petabridge.com/bootcamp/), a free, self-paced course that builds one application across 13 lessons. For a longer evaluation, with a sample desktop system monitor built on Akka.NET and a comparison with Microsoft Orleans, read [When and When Not to Use Akka.NET](https://petabridge.com/blog/when-to-use-akkadotnet/) on the Petabridge blog. Akka.NET is open source under the Apache 2.0 license, and you can see who runs it in production in [Akka.NET Users and Use Cases](akka-users.md).
