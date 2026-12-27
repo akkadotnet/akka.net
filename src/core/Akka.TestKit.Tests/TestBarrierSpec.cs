@@ -11,15 +11,12 @@ using Xunit;
 
 namespace Akka.TestKit.Tests
 {
-    public class TestBarrierSpec : AkkaSpec
+    public sealed class TestBarrierSpec : AkkaSpec
     {
         private static readonly TimeSpan ShortTimeout = TimeSpan.FromMilliseconds(100);
 
-        [Fact]
-        public void Await_should_throw_when_not_all_participants_arrive()
+        public TestBarrierSpec(ITestOutputHelper output) : base(output)
         {
-            var barrier = CreateTestBarrier(2);
-            Assert.Throws<TimeoutException>(() => barrier.Await(ShortTimeout));
         }
 
         [Fact]
@@ -30,20 +27,12 @@ namespace Akka.TestKit.Tests
         }
 
         [Fact]
-        public async Task Await_should_return_when_all_participants_arrive()
-        {
-            var barrier = CreateTestBarrier(2);
-            var other = Task.Run(() => barrier.Await());
-            barrier.Await();
-            await other;
-        }
-
-        [Fact]
-        public async Task Barrier_should_be_usable_again_after_a_timeout()
+        public async Task Await_should_throw_on_timeout_and_leave_the_barrier_usable()
         {
             var barrier = CreateTestBarrier(2);
             Assert.Throws<TimeoutException>(() => barrier.Await(ShortTimeout));
 
+            // The timed-out participant must not count towards the next attempt.
             var other = Task.Run(() => barrier.Await());
             barrier.Await();
             await other;
