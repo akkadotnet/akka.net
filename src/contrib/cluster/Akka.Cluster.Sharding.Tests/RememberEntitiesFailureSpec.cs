@@ -513,10 +513,12 @@ namespace Akka.Cluster.Sharding.Tests
         [Fact]
         public Task Shard_should_not_lose_messages_when_the_lease_is_lost_while_loading_remembered_entities()
         {
-            return WhileShardIsLoadingAsync("load-lease-lost", async (_, lease, probe) =>
+            return WhileShardIsLoadingAsync("load-lease-lost", async (region, lease, probe) =>
             {
                 _failShardGetEntities = ImmutableDictionary<string, IFail>.Empty;
                 lease.GetCurrentCallback()(new InvalidOperationException("lease lost"));
+                // The store answers now. If the shard still handled the answer, it would take the message and then stop.
+                Sys.ActorSelection(region.Path / "1").Tell(new RememberEntitiesShardStore.RememberedEntities(ImmutableHashSet<string>.Empty));
 
                 // the region still has the message, and delivers it to the shard that it starts after the backoff
                 await probe.ExpectMsgAsync("hello-1", TimeSpan.FromSeconds(10));
@@ -541,7 +543,7 @@ namespace Akka.Cluster.Sharding.Tests
                 await EventFilter.Debug("Sending no response for GetEntities").ExpectOneAsync(async () =>
                 {
                     region.Tell(new EntityEnvelope(1, "hello-1"), probe.Ref);
-                    await AwaitAssertAsync(() => lease = TestLeaseExt.Get(Sys).GetTestLease($"{Sys.Name}-shard-{typeName}-1"));
+                    await AwaitAssertAsync(() => lease = TestLeaseExt.Get(Sys).GetTestLease($"{Sys.Name}-shard-{typeName}-1"), TimeSpan.FromSeconds(10));
                     lease.InitialPromise.SetResult(true);
                 });
 

@@ -8,6 +8,7 @@
 using System;
 using System.Linq;
 using System.Runtime.Serialization;
+using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Cluster.Tools.Singleton;
@@ -31,9 +32,24 @@ namespace Akka.Cluster.Sharding.Tests
             protected override bool Receive(object message)
             {
                 _log.Info("Msg {0}", message);
+                if (message is Block block)
+                {
+                    block.Released.Wait(TimeSpan.FromSeconds(10));
+                    return true;
+                }
+
                 Sender.Tell($"ack {message}");
                 return true;
             }
+        }
+
+        /// <summary>
+        /// Keeps the entity busy until it is released, so that it can't stop.
+        /// </summary>
+        internal sealed class Block
+        {
+            public readonly ManualResetEventSlim Released = new();
+            public override string ToString() => "block";
         }
 
         private sealed class EntityEnvelope
@@ -284,6 +300,39 @@ namespace Akka.Cluster.Sharding.Tests
             });
 
             await probe.ExpectTerminatedAsync(probe.LastSender, TimeSpan.FromSeconds(3));
+            await handOffProbe.ExpectMsgAsync<ShardCoordinator.ShardStopped>(TimeSpan.FromSeconds(3));
+        }
+
+        /// <summary>
+        /// The coordinator can give the shard to another node as soon as it gets ShardStopped, so the entity must have stopped by then.
+        /// </summary>
+        [Fact]
+        public async Task Lease_handling_in_sharding_should_not_answer_HandOff_before_a_busy_entity_has_stopped()
+        {
+            var setup = new Setup(this, handOffStopMessage: "stop");
+            var probe = CreateTestProbe();
+            setup.Sharding.Tell(new EntityEnvelope(1, "hello"), probe.Ref);
+            var lease = setup.LeaseFor("1");
+            lease.InitialPromise.SetResult(true);
+            await probe.ExpectMsgAsync("ack hello");
+            var entity = probe.LastSender;
+
+            var handOffProbe = CreateTestProbe();
+            await EventFilter.Info("Msg stop").ExpectOneAsync(() =>
+            {
+                setup.Sharding.Tell(new ShardCoordinator.HandOff("1"), handOffProbe.Ref);
+                return Task.CompletedTask;
+            });
+            var block = new Block();
+            await EventFilter.Info("Msg block").ExpectOneAsync(() =>
+            {
+                entity.Tell(block);
+                return Task.CompletedTask;
+            });
+            lease.GetCurrentCallback()(new BadLease("bye bye lease"));
+
+            await handOffProbe.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(500));
+            block.Released.Set();
             await handOffProbe.ExpectMsgAsync<ShardCoordinator.ShardStopped>(TimeSpan.FromSeconds(3));
         }
 
