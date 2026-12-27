@@ -434,8 +434,15 @@ internal sealed class SqlServerDialect
     {
         var rows = new SqlParameter("@ReminderRows", SqlDbType.Int) { Direction = ParameterDirection.Output };
         command.Parameters.Add(rows);
-        await command.ExecuteNonQueryAsync(cancellationToken);
-        return (int)rows.Value;
+        try
+        {
+            await command.ExecuteNonQueryAsync(cancellationToken);
+            return (int)rows.Value;
+        }
+        catch (SqlException ex) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("SQL Server reminder update cancelled.", ex, cancellationToken);
+        }
     }
 
     internal static bool Matched(int affected, int expected) => affected == expected;
