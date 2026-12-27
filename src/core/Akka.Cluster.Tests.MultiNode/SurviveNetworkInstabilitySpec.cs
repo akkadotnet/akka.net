@@ -146,7 +146,19 @@ public class SurviveNetworkInstabilitySpec : MultiNodeClusterSpec
     {
         await RunOnAsync(async () =>
         {
-            await AwaitAssertAsync(() => ClusterView.UnreachableMembers.Should().BeEmpty(), WaitBound);
+            // UnreachableMembers leaves out this node, and a node can still merge an older observation after its
+            // own view is clean. Wait until every live node has seen the healed gossip, or the next partition
+            // can freeze a stale record.
+            var expectedSeenBy = alive.Select(GetAddress).ToImmutableHashSet();
+            await AwaitAssertAsync(() =>
+            {
+                ClusterView.UnreachableMembers.Should().BeEmpty();
+                // Check Reachability before SeenBy: the read view gets SeenBy first, so a clean table means
+                // SeenBy is at least as new.
+                ClusterView.Reachability.AllUnreachableOrTerminated.Should().BeEmpty(
+                    $"{Myself} should have no stale observations, but has {ClusterView.Reachability}");
+                expectedSeenBy.Except(ClusterView.SeenBy).Should().BeEmpty($"{Myself} should have converged");
+            }, WaitBound);
         }, alive);
         await EnterBarrierAsync("reachable-ok");
 
