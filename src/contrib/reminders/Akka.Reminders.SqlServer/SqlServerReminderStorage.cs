@@ -376,7 +376,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
             var cancelledKeys = new HashSet<ReminderKey>();
             await using (var selectCommand = connection.CreateCommand())
             {
-                selectCommand.CommandText = _dialect.GetFetchRemindersSql(_settings.SchemaName, _settings.TableName, _hasRetryPolicyColumn);
+                selectCommand.CommandText = _dialect.GetFetchRemindersSql(_settings.SchemaName, _settings.TableName, _hasRetryPolicyColumn, paged: false);
                 selectCommand.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
                 _dialect.AddParameter(selectCommand, "@ShardRegionName", entity.ShardRegionName);
                 _dialect.AddParameter(selectCommand, "@EntityId", entity.EntityId);
@@ -423,8 +423,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         _dialect.AddParameter(command, "@EntityId", entity.EntityId);
         _dialect.AddParameter(command, "@Now", DateTimeOffset.UtcNow.UtcDateTime);
 
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await _reader.ReadListingAsync(reader, take, skip, _hasRetryPolicyColumn, cancellationToken);
+        return await _reader.ReadListingAsync(command, take, skip, _hasRetryPolicyColumn, cancellationToken);
     }
 
     public async Task<bool> MarkRemindersAsAwaitingAckAsync(IEnumerable<AwaitingAckReminder> reminders, CancellationToken cancellationToken = default)

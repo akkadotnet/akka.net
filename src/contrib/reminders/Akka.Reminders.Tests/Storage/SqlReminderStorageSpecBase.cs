@@ -124,4 +124,48 @@ public abstract class SqlReminderStorageSpecBase : ReminderStorageSpecBase
             Assert.Equal(1, status.AttemptCount);
         }
     }
+
+    [Fact(DisplayName = "Should_PageInOccurrenceOrder_When_TimesTieAndRowsAreUnreadable")]
+    public async Task Should_PageInOccurrenceOrder_When_TimesTieAndRowsAreUnreadable()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var entity = CreateTestEntity();
+        var now = WholeSecondNow();
+        var rows = Enumerable.Range(0, 12)
+            .Select(i => CreateTestReminder(entity, CreateTestKey($"k{i:D2}"), now))
+            .ToList();
+        rows.Add(rows[^1] with { OccurrenceDueTimeUtc = now.AddSeconds(1) });
+        Assert.True(await Storage!.UpsertReminderOccurrencesAsync(rows.AsEnumerable().Reverse(), ct));
+
+        // The first two-row page needs multiple wider reads. Later pages must skip
+        // readable occurrences only, including two of the same key with different due times.
+        int[] bad = [0, 1, 2, 3, 4, 6, 9];
+        foreach (var i in bad)
+            Assert.True(await CorruptPayloadAsync(rows[i]));
+        var expected = rows.Where((_, i) => !bad.Contains(i)).ToArray();
+        for (var skip = 0; skip <= expected.Length; skip += 2)
+        {
+            var page = await Storage.GetRemindersForEntityAsync(entity, take: 2, skip: skip, ct: ct);
+            Assert.Equal(expected.Skip(skip).Take(2).Select(r => (r.Key, r.DueTimeUtc)),
+                page.Select(r => (r.Key, r.DueTimeUtc)));
+        }
+
+        Assert.Empty(await Storage.GetRemindersForEntityAsync(entity, take: 0, ct: ct));
+        Assert.Empty(await Storage.GetRemindersForEntityAsync(entity, take: 2, skip: int.MaxValue, ct: ct));
+        Assert.Equal(expected.Length, (await Storage.GetRemindersForEntityAsync(entity, int.MaxValue, -1, ct)).Count);
+    }
+
+    [Fact(DisplayName = "Should_CancelEveryKey_When_EntityExceedsOnePage")]
+    public async Task Should_CancelEveryKey_When_EntityExceedsOnePage()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var entity = CreateTestEntity();
+        var rows = Enumerable.Range(0, 11).Select(i => CreateTestReminder(entity, CreateTestKey($"k{i}"))).ToArray();
+        Assert.True(await Storage!.UpsertReminderOccurrencesAsync(rows, ct));
+        Assert.Equal(10, (await Storage.GetRemindersForEntityAsync(entity, ct: ct)).Count);
+
+        var cancelled = await Storage.CancelAllRemindersForEntityAsync(entity, ct);
+        Assert.True(rows.Select(r => r.Key).ToHashSet().SetEquals(cancelled.Keys));
+        Assert.Empty(await Storage.GetRemindersForEntityAsync(entity, ct: ct));
+    }
 }

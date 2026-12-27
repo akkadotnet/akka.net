@@ -308,13 +308,13 @@ internal sealed class SqlServerDialect
             """;
     }
 
-    public string GetFetchRemindersSql(string schemaName, string tableName, bool includeRetryPolicy = true)
+    public string GetFetchRemindersSql(string schemaName, string tableName, bool includeRetryPolicy = true, bool paged = true)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
         var retryPolicyColumn = includeRetryPolicy ? "RetryPolicy, " : "";
 
         return $"""
-            SELECT ShardRegionName, EntityId, ReminderKey, WhenUtc, DueTimeUtc, RepeatIntervalTicks,
+            SELECT {(paged ? "TOP (@Limit) " : "")}ShardRegionName, EntityId, ReminderKey, WhenUtc, DueTimeUtc, RepeatIntervalTicks,
                    SerializerId, Manifest, Payload, AttemptCount, {retryPolicyColumn}LastFailureReason,
                    MaxDeliveryWindowTicks, DeliveryDeadlineUtc
             FROM {fullTableName}
@@ -324,7 +324,7 @@ internal sealed class SqlServerDialect
               AND (DeliveryDeadlineUtc IS NULL
                    OR DeliveryDeadlineUtc > @Now
                    OR (RepeatIntervalTicks IS NOT NULL AND CompletionStatus = 'Pending'))
-            ORDER BY WhenUtc ASC;
+            ORDER BY WhenUtc, ReminderKey, DueTimeUtc;
             """;
     }
 
