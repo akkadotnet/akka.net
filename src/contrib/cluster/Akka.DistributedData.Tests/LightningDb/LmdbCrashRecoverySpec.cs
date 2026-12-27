@@ -85,18 +85,34 @@ public sealed class LmdbCrashRecoverySpec(ITestOutputHelper output)
             Assert.Equal(original, File.ReadAllBytes(backup));
             var active = File.ReadAllBytes(data);
             Assert.Equal(beforeReplacement, active.AsSpan().SequenceEqual(original));
+            using var lease = LmdbFiles.Acquire(path);
             if (beforeReplacement)
             {
-                var stage = Assert.Single(directory.GetDirectories(".akka-ddata-*"));
-                Assert.True(File.Exists(Path.Combine(stage.FullName, "data.mdb")));
+                var abandoned = Assert.Single(directory.GetDirectories(".akka-ddata-*"));
+                var abandonedData = Path.Combine(abandoned.FullName, "data.mdb");
+                Assert.True(File.Exists(abandonedData));
+
+                // The abandoned stage already has every row. A byte comparison alone
+                // cannot tell whether restart incorrectly promoted that file.
+                var recovered = 0;
+                LmdbStartup.Load(path, MapSize, true, (_, _) =>
+                {
+                    if (++recovered == 1)
+                    {
+                        var fresh = Assert.Single(directory.GetDirectories(".akka-ddata-*"),
+                            stage => stage.FullName != abandoned.FullName);
+                        Assert.True(File.Exists(Path.Combine(fresh.FullName, "data.mdb")));
+                    }
+                });
+                Assert.Equal(Rows, recovered);
+                Assert.True(File.Exists(abandonedData));
             }
 
             var expected = new Queue<(byte[] Key, byte[] Value)>();
             LegacyLmdbReader.Scan(backup, MapSize, (key, value) => expected.Enqueue((key.ToArray(), value.ToArray())));
             Assert.Equal(Rows, expected.Count);
-            using var lease = LmdbFiles.Acquire(path);
-            // A published database must load even if conversion is disabled.
-            LmdbStartup.Load(path, MapSize, beforeReplacement, (key, value) =>
+            // Read the published database in both cases, independently of the migration visitor.
+            LmdbStartup.Load(path, MapSize, false, (key, value) =>
             {
                 var row = expected.Dequeue();
                 Assert.True(key.SequenceEqual(row.Key));
@@ -106,7 +122,6 @@ public sealed class LmdbCrashRecoverySpec(ITestOutputHelper output)
             Assert.Equal(original, File.ReadAllBytes(backup));
             if (!beforeReplacement)
                 Assert.Equal(active, File.ReadAllBytes(data));
-            LmdbStartup.CheckCurrent(path, MapSize);
             verified = true;
         }
         finally

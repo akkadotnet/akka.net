@@ -95,9 +95,11 @@ its cleanup, and waits for process exit. Neither lock acquisition nor recovery
 is retried. Only removal of the test directory retries Windows sharing violations.
 
 After the first interruption the test requires the original active file and an
-abandoned stage. After the second it requires a current store that loads with
-migration disabled and stays byte-identical. Both restarts compare every ordered
-key and value with a fresh scan of the preserved backup. These tests exercise
+abandoned stage. Restart must verify a fresh stage and leave the abandoned
+database in place. After the second interruption the current store must remain
+byte-identical. In both cases the test opens the published database with migration
+disabled and compares every ordered key and value with a fresh scan of the
+preserved backup. These tests exercise
 process death with the OS still running. They do not simulate a power failure.
 
 Run this command from the repository root on the target host. The platform
