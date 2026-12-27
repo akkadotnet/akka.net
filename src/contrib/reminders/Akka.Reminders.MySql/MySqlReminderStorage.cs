@@ -47,9 +47,9 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
             _dialect.GetNextReminderTimeSql(),
             (command, skip) => _dialect.AddParameter(command, "@Skip", skip));
         _mutations = new MutationWriter(_log, UpsertReminderOccurrencesAsync, ApplyConditionalRetriesAsync,
-            MarkRemindersAsCompletedAsync, MarkRemindersAsAwaitingAckAsync, propagateCancellation: true);
+            MarkRemindersAsCompletedAsync, MarkRemindersAsAwaitingAckAsync);
         _acknowledgements = new AcknowledgementWriter(MaxRemindersPerStatusUpdate, (int)Math.Ceiling(settings.CommandTimeout.TotalSeconds),
-            BindAcknowledgements, BindAcknowledgement, MySqlDialect.Matched, propagateCancellation: true);
+            BindAcknowledgements, BindAcknowledgement, MySqlDialect.Matched);
         _connectionString = new Lazy<string>(() =>
         {
             // Completion checks need matched rows, including unchanged rows on replay.
@@ -126,7 +126,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
 
             if (!await UpsertReminderOccurrencesAsync(connection, transaction, [reminder], cancellationToken))
             {
-                await transaction.RollbackAsync(cancellationToken);
+                await transaction.RollbackAsync(CancellationToken.None);
                 return new ReminderProtocol.ReminderScheduled(
                     reminder.ToScheduleReminder(),
                     ReminderScheduleResponseCode.Error,
@@ -139,6 +139,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return new ReminderProtocol.ReminderScheduled(reminder.ToScheduleReminder(), ReminderScheduleResponseCode.Error, ex.Message);
         }
     }
@@ -228,6 +229,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             _log.Error(ex, "MySQL reminder operation failed");
             return false;
         }
@@ -268,6 +270,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             _log.Error(ex, "MySQL reminder operation failed");
             return false;
         }
@@ -330,6 +333,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             _log.Error(ex, "MySQL reminder operation failed");
             return false;
         }
@@ -356,6 +360,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Error, [], ex.Message);
         }
     }
@@ -404,6 +409,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Error, [], ex.Message);
         }
     }
@@ -444,6 +450,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             _log.Error(ex, "MySQL reminder operation failed");
             return false;
         }
@@ -591,6 +598,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
 
     private async Task EnsureInitializedAsync(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (!_settings.AutoInitialize || _initialized)
             return;
 

@@ -22,29 +22,25 @@ internal sealed class MutationWriter(
     Func<DbConnection, DbTransaction, IReadOnlyList<ConditionalReminderRetry>, CancellationToken, Task> retry,
     WriteCompletions complete,
     Func<DbConnection, DbTransaction, IReadOnlyList<AwaitingAckReminder>, CancellationToken, Task<bool>> awaitAck,
-    Func<CompletedReminder, CompletedReminder>? normalizeCompletion = null,
-    bool propagateCancellation = false)
+    Func<CompletedReminder, CompletedReminder>? normalizeCompletion = null)
 {
     internal async Task<bool> CommitAsync(DbConnection connection, ReminderMutationBatch batch,
         CancellationToken cancellationToken)
     {
+        // Disposal rolls back an unfinished transaction even when the caller cancelled.
         using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         try
         {
             if (!await ApplyAsync(connection, transaction, batch, cancellationToken))
-            {
-                await transaction.RollbackAsync(cancellationToken);
                 return false;
-            }
 
             await transaction.CommitAsync(cancellationToken);
             return true;
         }
-        catch (Exception ex) when (!propagateCancellation || ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            if (ex is not OperationCanceledException)
-                log.Error(ex, "Failed to commit reminder mutations using [{0}]", connection.GetType().Name);
-            await transaction.RollbackAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            log.Error(ex, "Failed to commit reminder mutations using [{0}]", connection.GetType().Name);
             return false;
         }
     }

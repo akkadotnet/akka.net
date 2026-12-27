@@ -679,6 +679,14 @@ Custom providers must implement the new `IReminderStorage` query operations.
 `MaxDeliveryAttempts` applies to one occurrence. A recurring reminder creates a
 new occurrence with a new retry budget. A failed occurrence does not disable the recurring reminder.
 
+### SQL write cancellation
+
+The SQL providers throw `OperationCanceledException` when cancellation interrupts a write.
+A batch of acknowledgements can commit in separate transactions. If cancellation occurs after
+the first result, `AcknowledgeRemindersAsync` returns one result per input in order. It keeps
+confirmed results and reports `Error` for the remaining rows. A cancelled commit can still
+have reached the database. Check the occurrence status before retrying an uncertain write.
+
 ### Acknowledgement Protocol
 
 Reminders are wrapped in `ReminderEnvelope<T>` before delivery. The envelope carries the original payload alongside the `ReminderEntity`, `ReminderKey`, occurrence `DueTimeUtc`, and a non-null `Deadline` value object.
