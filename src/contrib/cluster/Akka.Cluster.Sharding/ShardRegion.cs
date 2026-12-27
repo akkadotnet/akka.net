@@ -425,7 +425,10 @@ namespace Akka.Cluster.Sharding
         private readonly Dictionary<ShardId, IActorRef> _shards = new();
         private IImmutableDictionary<IActorRef, ShardId> _shardsByRef = ImmutableDictionary<IActorRef, ShardId>.Empty;
         private IImmutableSet<ShardId> _startingShards = ImmutableHashSet<ShardId>.Empty;
-        private IImmutableSet<IActorRef> _handingOff = ImmutableHashSet<IActorRef>.Empty;
+
+        // the shards that are handing off, and everyone who waits for the answer
+        private ImmutableDictionary<IActorRef, ImmutableHashSet<IActorRef>> _handingOff =
+            ImmutableDictionary<IActorRef, ImmutableHashSet<IActorRef>>.Empty;
 
         // shards that were handed off, and until when a ShardHome that names this region is treated as outdated
         private readonly Dictionary<ShardId, TimeSpan> _handedOff = new();
@@ -605,6 +608,9 @@ namespace Akka.Cluster.Sharding
                 case ShardInitialized si:
                     InitializeShard(si.ShardId, Sender);
                     return true;
+                case ShardCoordinator.ShardStopped _:
+                    // the answer of a shard that is handing off, passed on when the shard has terminated
+                    return true;
                 case ClusterEvent.IClusterDomainEvent cde:
                     HandleClusterEvent(cde);
                     return true;
@@ -643,7 +649,7 @@ namespace Akka.Cluster.Sharding
         private void InitializeShard(ShardId id, IActorRef shardRef)
         {
             // may be late, from a shard that is handing off or that was already replaced
-            if (!_shards.TryGetValue(id, out var current) || !current.Equals(shardRef) || _handingOff.Contains(shardRef))
+            if (!_shards.TryGetValue(id, out var current) || !current.Equals(shardRef) || _handingOff.ContainsKey(shardRef))
             {
                 _log.Debug("{0}: Ignoring late initialization of shard [{1}]", _typeName, id);
                 return;
@@ -1230,8 +1236,12 @@ namespace Akka.Cluster.Sharding
 
                     if (_shards.TryGetValue(shard, out var actorRef))
                     {
-                        _handingOff = _handingOff.Add(actorRef);
-                        actorRef.Forward(message);
+                        // Not forwarded: a shard that is already stopping, for example because it lost its lease, doesn't
+                        // answer, and the RebalanceWorker would wait until the hand-off timeout. So this region answers
+                        // when the shard has terminated.
+                        var requesters = _handingOff.GetValueOrDefault(actorRef, ImmutableHashSet<IActorRef>.Empty);
+                        _handingOff = _handingOff.SetItem(actorRef, requesters.Add(Sender));
+                        actorRef.Tell(message, Self);
                     }
                     else
                         Sender.Tell(new ShardCoordinator.ShardStopped(shard));
@@ -1346,7 +1356,7 @@ namespace Akka.Cluster.Sharding
             if (_shards.TryGetValue(id, out var shard))
             {
                 // a shard that is handing off doesn't process messages anymore, they are buffered until it has terminated
-                if (_handingOff.Count > 0 && _handingOff.Contains(shard))
+                if (_handingOff.Count > 0 && _handingOff.ContainsKey(shard))
                     return ActorRefs.Nobody;
                 return shard ?? ActorRefs.Nobody;
             }
@@ -1462,13 +1472,15 @@ namespace Akka.Cluster.Sharding
                 _shardsByRef = _shardsByRef.Remove(terminated.ActorRef);
                 _shards.Remove(shard);
                 _startingShards = _startingShards.Remove(shard);
-                if (_handingOff.Contains(terminated.ActorRef))
+                if (_handingOff.TryGetValue(terminated.ActorRef, out var requesters))
                 {
                     _handingOff = _handingOff.Remove(terminated.ActorRef);
                     _log.Debug("{0}: Shard [{1}] handoff complete", _typeName, shard);
+                    foreach (var requester in requesters)
+                        requester.Tell(new ShardCoordinator.ShardStopped(shard));
 
                     // Send backup ShardStopped to coordinator in case the RebalanceWorker
-                    // has already timed out and missed the ShardStopped from HandOffStopper.
+                    // has already timed out and missed the answer.
                     // The coordinator's Active handler will only deallocate if no rebalance
                     // is currently in progress for this shard.
                     _coordinator?.Tell(new ShardCoordinator.ShardStopped(shard));

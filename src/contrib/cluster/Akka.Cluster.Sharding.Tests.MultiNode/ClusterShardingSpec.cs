@@ -1007,11 +1007,9 @@ public abstract class ClusterShardingSpec : MultiNodeClusterShardingSpec<Cluster
             await ExpectMsgAsync(new ShardStopped("1"), TimeSpan.FromSeconds(10), "ShardStopped not received");
 
             //Get the path to where the shard now resides
-            // HandOffStopper answers ShardStopped as soon as the last entity terminates,
-            // which is strictly before the Shard actor stops and before the ShardRegion
-            // observes Terminated and drops the shard from its routing table. A Get sent
-            // in that window is forwarded to the dying Shard and dead-lettered - sharding
-            // is at-most-once, so the request has to be re-sent, not merely re-awaited.
+            // The ShardRegion answers ShardStopped when the Shard has terminated, but the
+            // coordinator may not have given the shard a new home yet. Sharding is
+            // at-most-once, so the request has to be re-sent, not merely re-awaited.
             // Each attempt gets a fresh probe (a late reply from a previous attempt must
             // not be mistaken for this attempt's) and a 1s bound: that covers one region
             // retry-interval (1s) plus the shard restart, so the 5s budget admits four
@@ -1132,12 +1130,9 @@ public abstract class ClusterShardingSpec : MultiNodeClusterShardingSpec<Cluster
         await RunOnAsync(async () =>
         {
             // force shard backup
-            // ShardStopped - which released the barrier above - is answered by the
-            // HandOffStopper the moment the last entity terminates, before the Shard
-            // actor stops and before its ShardRegion drops it from the routing table.
-            // Shard "1" may be hosted by this node, so this Get can be forwarded to the
-            // dying Shard and dead-lettered. Sharding is at-most-once: re-send until the
-            // shard has been re-allocated. 1s per attempt covers one region
+            // ShardStopped - which released the barrier above - is answered when the Shard
+            // has terminated, but the coordinator may not have re-allocated the shard yet.
+            // Sharding is at-most-once: re-send until it has. 1s per attempt covers one region
             // retry-interval (1s) plus the restart, so the 5s budget admits four sends.
             IActorRef entity25 = null;
             await AwaitAssertAsync(async () =>

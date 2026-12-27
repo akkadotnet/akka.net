@@ -57,6 +57,13 @@ namespace Akka.Cluster.Sharding.Tests
                 });
                 Receive<string>(m => m == "stop-now", _ => Context.Stop(Self));
                 Receive<string>(m => Sender.Tell("ack-" + m));
+
+                // keeps the entity busy until the test releases it, so that it can't stop
+                Receive<ManualResetEventSlim>(released =>
+                {
+                    stopProbe.Tell("busy");
+                    released.Wait(TimeSpan.FromSeconds(10));
+                });
             }
         }
 
@@ -107,10 +114,9 @@ namespace Akka.Cluster.Sharding.Tests
         }
 
         /// <summary>
-        /// Starts a region that hosts the shard with one running entity, then hands the shard off. On return the old
-        /// shard waits for its entity, which the test stops through the returned reference.
+        /// Starts a region that hosts the shard with one running entity.
         /// </summary>
-        private async Task<(IActorRef Region, IActorRef Entity)> StartRegionAndHandOffAsync(
+        private async Task<(IActorRef Region, IActorRef Entity)> StartRegionAsync(
             CancellationToken cancellationToken,
             ClusterShardingSettings? settings = null,
             bool failOnStop = false)
@@ -137,8 +143,19 @@ namespace Akka.Cluster.Sharding.Tests
                 cancellationToken: cancellationToken);
             region.Tell(new Envelope("e", "first"), _client.Ref);
             await _client.ExpectMsgAsync("ack-first", TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
-            var entity = _client.LastSender;
+            return (region, _client.LastSender);
+        }
 
+        /// <summary>
+        /// Starts a region that hosts the shard with one running entity, then hands the shard off. On return the old
+        /// shard waits for its entity, which the test stops through the returned reference.
+        /// </summary>
+        private async Task<(IActorRef Region, IActorRef Entity)> StartRegionAndHandOffAsync(
+            CancellationToken cancellationToken,
+            ClusterShardingSettings? settings = null,
+            bool failOnStop = false)
+        {
+            var (region, entity) = await StartRegionAsync(cancellationToken, settings, failOnStop);
             region.Tell(new ShardCoordinator.BeginHandOff(ShardId), _worker.Ref);
             await _worker.ExpectMsgAsync<ShardCoordinator.BeginHandOffAck>(cancellationToken: cancellationToken);
             region.Tell(new ShardCoordinator.HandOff(ShardId), _worker.Ref);
@@ -318,6 +335,26 @@ namespace Akka.Cluster.Sharding.Tests
             entity.Tell("stop-now");
             await _worker.ExpectMsgAsync<ShardCoordinator.ShardStopped>(TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
             await nextWorker.ExpectMsgAsync<ShardCoordinator.ShardStopped>(TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
+        }
+
+        [Fact(DisplayName = "Should_AnswerHandOff_When_TheShardWasAlreadyStopping")]
+        public async Task Should_AnswerHandOff_When_TheShardWasAlreadyStopping()
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            var (region, entity) = await StartRegionAsync(cancellationToken);
+            var shard = await Sys.ActorSelection(region.Path / ShardId).ResolveOne(TimeSpan.FromSeconds(5), cancellationToken);
+            var released = new ManualResetEventSlim();
+            entity.Tell(released);
+            await _stopProbe.ExpectMsgAsync("busy", TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
+
+            // the shard waits for its entity to stop, and doesn't handle any messages meanwhile
+            shard.Tell(new Shard.LeaseLost(new InvalidOperationException("Lost by the test")));
+            region.Tell(new ShardCoordinator.HandOff(ShardId), _worker.Ref);
+            await AwaitRegionAsync(region, cancellationToken);
+            await _worker.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300), cancellationToken);
+
+            released.Set();
+            await _worker.ExpectMsgAsync<ShardCoordinator.ShardStopped>(TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
         }
 
         [Fact(DisplayName = "Should_CompleteTheHandOff_When_TheShardRestartsWhileItIsStopping")]
