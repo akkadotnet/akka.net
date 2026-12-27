@@ -143,10 +143,15 @@ namespace Akka.Cluster.Tests.MultiNode
                 await EnterBarrierAsync(cancellation, "watch-pending");
             }
 
-            await RunOnAsync(() =>
+            await RunOnAsync(async () =>
             {
+                var events = CreateTestProbe();
+                Sys.EventStream.Subscribe(events.Ref, typeof(MembershipChangeRequested));
                 Cluster.Leave(leaverAddress);
-                return Task.CompletedTask;
+                var request = await events.ExpectMsgAsync<MembershipChangeRequested>(3.Seconds(), cancellationToken: cancellation);
+                request.Operation.Should().Be(MembershipOperation.Leave);
+                request.RequestedBy.Should().Be(Cluster.SelfUniqueAddress);
+                request.Target.Should().Be(leaverAddress);
             }, leader);
             await EnterBarrierAsync(cancellation, "leaver-left");
 
