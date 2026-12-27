@@ -8,7 +8,6 @@
 using System;
 using System.Linq;
 using System.Runtime.Serialization;
-using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Cluster.Tools.Singleton;
@@ -34,7 +33,7 @@ namespace Akka.Cluster.Sharding.Tests
                 _log.Info("Msg {0}", message);
                 if (message is Block block)
                 {
-                    block.Released.Wait(TimeSpan.FromSeconds(10));
+                    block.Released.Ready(TimeSpan.FromSeconds(10));
                     return true;
                 }
 
@@ -44,11 +43,12 @@ namespace Akka.Cluster.Sharding.Tests
         }
 
         /// <summary>
-        /// Keeps the entity busy until it is released, so that it can't stop.
+        /// Keeps the entity busy until it is released. The entity has to block its thread for that,
+        /// because an entity that awaits stops at once.
         /// </summary>
         internal sealed class Block
         {
-            public readonly ManualResetEventSlim Released = new();
+            public readonly TestLatch Released = new();
             public override string ToString() => "block";
         }
 
@@ -119,8 +119,9 @@ namespace Akka.Cluster.Sharding.Tests
                 TypeName = $"type{spec.NextTypeIdx()}";
 
                 Sharding = ClusterSharding.Get(spec.Sys)
-                    .Start(TypeName, Props.Create(() => new EntityActor()), settings, new MessageExtractor(),
-                        ClusterSharding.Get(spec.Sys).DefaultShardAllocationStrategy(settings), handOffStopMessage ?? PoisonPill.Instance);
+                    .Start(TypeName, Props.Create(() => new EntityActor()).WithDispatcher("akka.io.pinned-dispatcher"), settings,
+                        new MessageExtractor(), ClusterSharding.Get(spec.Sys).DefaultShardAllocationStrategy(settings),
+                        handOffStopMessage ?? PoisonPill.Instance);
                 this.spec = spec;
             }
 
@@ -332,7 +333,7 @@ namespace Akka.Cluster.Sharding.Tests
             lease.GetCurrentCallback()(new BadLease("bye bye lease"));
 
             await handOffProbe.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(500));
-            block.Released.Set();
+            block.Released.Open();
             await handOffProbe.ExpectMsgAsync<ShardCoordinator.ShardStopped>(TimeSpan.FromSeconds(3));
         }
 
