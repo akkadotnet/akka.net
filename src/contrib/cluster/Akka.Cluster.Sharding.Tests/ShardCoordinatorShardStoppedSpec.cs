@@ -73,11 +73,11 @@ public sealed class ShardCoordinatorShardStoppedSpec : AkkaSpec
     private sealed class AllocateToTarget : IShardAllocationStrategy
     {
         public volatile IActorRef Target = ActorRefs.Nobody;
-        public volatile bool FailAllocation;
+        public volatile Func<Task<IActorRef>>? Allocation;
 
         public Task<IActorRef> AllocateShard(IActorRef requester, string shardId,
             IImmutableDictionary<IActorRef, IImmutableList<string>> currentShardAllocations)
-            => FailAllocation ? throw new InvalidOperationException("Allocation rejected") : Task.FromResult(Target);
+            => Allocation?.Invoke() ?? Task.FromResult(Target);
 
         public Task<IImmutableSet<string>> Rebalance(
             IImmutableDictionary<IActorRef, IImmutableList<string>> currentShardAllocations,
@@ -131,8 +131,8 @@ public sealed class ShardCoordinatorShardStoppedSpec : AkkaSpec
         return coordinator;
     }
 
-    [Fact(DisplayName = "Should report region removal and a synchronous failure to reallocate its shard")]
-    public async Task Should_ReportRemovalAndFailure_When_ReallocationThrows()
+    [Fact(DisplayName = "Should report region removal and each failure to reallocate its shard")]
+    public async Task Should_ReportRemovalAndFailure_When_ReallocationFails()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var coordinator = await StartDDataCoordinatorAsync(cancellationToken);
@@ -144,7 +144,12 @@ public sealed class ShardCoordinatorShardStoppedSpec : AkkaSpec
         removed.Region.Should().Be(_oldHome.Ref);
         removed.ShardIds.Should().ContainSingle().Which.Should().Be(ShardId);
 
-        _strategy.FailAllocation = true;
+        _strategy.Allocation = () => Task.FromCanceled<IActorRef>(new CancellationToken(true));
+        coordinator.Tell(new GetShardHome(ShardId), _newHome.Ref);
+        (await events.ExpectMsgAsync<ShardAllocationFailed>(Timeout, cancellationToken: cancellationToken))
+            .Should().Be(new ShardAllocationFailed("Entity", ShardId));
+
+        _strategy.Allocation = () => throw new InvalidOperationException("Allocation rejected");
         await EventFilter.Exception<InvalidOperationException>(message: "Allocation rejected").ExpectOneAsync(async () =>
         {
             coordinator.Tell(new GetShardHome(ShardId), _newHome.Ref);

@@ -33,7 +33,9 @@ public enum MembershipRequestSource
     /// <summary>Split brain resolver.</summary>
     SplitBrainResolver,
     /// <summary>Automatic downing after a timeout.</summary>
-    AutoDown
+    AutoDown,
+    /// <summary>This node leaving as part of <see cref="Akka.Actor.CoordinatedShutdown"/>.</summary>
+    CoordinatedShutdown
 }
 
 /// <summary>

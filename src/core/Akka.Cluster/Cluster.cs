@@ -405,7 +405,7 @@ namespace Akka.Cluster
             var target = FillLocal(address);
             if (target == SelfAddress)
             {
-                LeaveSelf(reason);
+                LeaveSelf(MembershipRequestSource.Api, reason);
             }
             else
             {
@@ -423,7 +423,7 @@ namespace Akka.Cluster
         /// <returns>A <see cref="Task"/> that will return upon the current node being removed from the cluster.</returns>
         public Task LeaveAsync()
         {
-            return LeaveSelf();
+            return LeaveSelf(MembershipRequestSource.Api);
         }
 
         /// <summary>
@@ -439,12 +439,12 @@ namespace Akka.Cluster
         /// </remarks>
         public Task LeaveAsync(CancellationToken cancellationToken)
         {
-            return LeaveSelf().WithCancellation(cancellationToken);
+            return LeaveSelf(MembershipRequestSource.Api).WithCancellation(cancellationToken);
         }
 
         private Task _leaveTask;
 
-        private Task LeaveSelf(string? reason = null)
+        internal Task LeaveSelf(MembershipRequestSource source, string? reason = null)
         {
             var tcs = new TaskCompletionSource<object>();
             var leaveTask = Interlocked.CompareExchange(ref _leaveTask, tcs.Task, null);
@@ -468,7 +468,7 @@ namespace Akka.Cluster
             // lifetime of the process, since the task was already memoized above. Re-sending is safe:
             // ClusterCoreDaemon.Leaving(address) is idempotent for a member that isn't
             // Joining/WeaklyUp/Up, so a Leave that arrives after the member already left is a no-op.
-            PublishRequest(SelfAddress, MembershipOperation.Leave, MembershipRequestSource.Api, reason);
+            PublishRequest(SelfAddress, MembershipOperation.Leave, source, reason);
             ClusterCore.Tell(new ClusterUserAction.Leave(SelfAddress));
 
             return leaveTask ?? tcs.Task;

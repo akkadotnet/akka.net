@@ -287,6 +287,7 @@ namespace Akka.Cluster
         Api = 0,
         SplitBrainResolver = 1,
         AutoDown = 2,
+        CoordinatedShutdown = 3,
     }
     public sealed class NoDowning : Akka.Cluster.IDowningProvider
     {

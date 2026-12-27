@@ -530,17 +530,17 @@ namespace Akka.Cluster.SBR
 
             ObserveDecision(decision, nodesToDown);
 
-            if (cause == SplitBrainDecisionCause.Strategy && decision is IAcquireLeaseDecision)
-                cause = SplitBrainDecisionCause.LeaseAcquired;
-
-            var kept = Strategy.GetMembers(includingPossiblyUp: true, excludingPossiblyExiting: false)
-                .Select(m => m.UniqueAddress).Except(nodesToDown).ToImmutableHashSet();
-            Context.System.EventStream.Publish(new SplitBrainDecision(SelfUniqueAddress, Strategy.Name,
-                cause == SplitBrainDecisionCause.Fallback ? DownAll.Instance.Type : decision.Type,
-                cause, nodesToDown, kept, Strategy.IndirectlyConnected, Strategy.Unreachable.Count));
-
             if (!nodesToDown.IsEmpty)
             {
+                if (cause == SplitBrainDecisionCause.Strategy && decision is IAcquireLeaseDecision)
+                    cause = SplitBrainDecisionCause.LeaseAcquired;
+
+                var kept = Strategy.GetMembers(includingPossiblyUp: true, excludingPossiblyExiting: false)
+                    .Select(m => m.UniqueAddress).Except(nodesToDown).ToImmutableHashSet();
+                Context.System.EventStream.Publish(new SplitBrainDecision(SelfUniqueAddress, Strategy.Name,
+                    cause == SplitBrainDecisionCause.Fallback ? DownAll.Instance.Type : decision.Type,
+                    cause, nodesToDown, kept, Strategy.IndirectlyConnected, Strategy.Unreachable.Count));
+
                 var downMyself = nodesToDown.Contains(SelfUniqueAddress);
                 // downing is idempotent, and we also avoid calling down on nodes with status Down
                 // down selfAddress last, since it may shutdown itself if down alone

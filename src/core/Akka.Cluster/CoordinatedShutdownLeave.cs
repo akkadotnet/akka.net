@@ -44,7 +44,7 @@ namespace Akka.Cluster
             Receive<LeaveReq>(_ =>
             {
                 // MemberRemoved is needed in case it was downed instead
-                _cluster.Leave(_cluster.SelfAddress);
+                _cluster.LeaveSelf(MembershipRequestSource.CoordinatedShutdown);
                 _cluster.Subscribe(Self, typeof(ClusterEvent.MemberLeft), typeof(ClusterEvent.MemberRemoved), typeof(ClusterEvent.MemberDowned));
                 var s = Sender;
                 Become(() => WaitingLeaveCompleted(s));

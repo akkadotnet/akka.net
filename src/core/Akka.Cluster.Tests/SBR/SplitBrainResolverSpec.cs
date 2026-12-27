@@ -1744,6 +1744,11 @@ namespace Akka.Cluster.Tests.SBR
             decision.Decision.Should().Be(SplitBrainDecisionType.DownUnreachable);
             decision.Kept.Should().BeEquivalentTo(MemberA.UniqueAddress, MemberBWeaklyUp.UniqueAddress,
                 MemberD.UniqueAddress, MemberE.UniqueAddress);
+
+            // still unreachable but already downed, so there is nothing left to decide or report
+            setup.A.Tell(new ClusterEvent.MemberDowned(MemberC.Copy(MemberStatus.Down)));
+            await setup.ExpectDownsOnTick();
+            await events.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(100));
             setup.Stop();
         }
 

@@ -1862,8 +1862,8 @@ namespace Akka.Cluster.Sharding
                                 throw;
                             }
 
-                            // if task completed immediately, just continue
-                            if (regionTask.IsCompleted && !regionTask.IsFaulted)
+                            // if task completed successfully right away, just continue
+                            if (regionTask.Status == TaskStatus.RanToCompletion)
                                 ContinueGetShardHome(m.Shard, regionTask.Result, getShardHomeSender);
                             else
                             {
