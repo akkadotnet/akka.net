@@ -58,11 +58,12 @@ namespace Akka.Cluster.Sharding.Tests
                 Receive<string>(m => m == "stop-now", _ => Context.Stop(Self));
                 Receive<string>(m => Sender.Tell("ack-" + m));
 
-                // keeps the entity busy until the test releases it, so that it can't stop
-                Receive<ManualResetEventSlim>(released =>
+                // Keeps the entity busy until the test releases it. It has to block its thread for that,
+                // because an entity that awaits stops at once.
+                Receive<TestLatch>(released =>
                 {
                     stopProbe.Tell("busy");
-                    released.Wait(TimeSpan.FromSeconds(10));
+                    released.Ready(TimeSpan.FromSeconds(10));
                 });
             }
         }
@@ -127,7 +128,8 @@ namespace Akka.Cluster.Sharding.Tests
             var stopProbe = _stopProbe.Ref;
             var region = Sys.ActorOf(ShardRegion.Props(
                 "hand-off",
-                _ => Props.Create(() => new SlowStoppingEntity(stopProbe, failOnStop)),
+                _ => Props.Create(() => new SlowStoppingEntity(stopProbe, failOnStop))
+                    .WithDispatcher("akka.io.pinned-dispatcher"),
                 settings ?? ClusterShardingSettings.Create(Sys),
                 _coordinator.Ref.Path.ToStringWithoutAddress(),
                 new MessageExtractor(),
@@ -343,7 +345,7 @@ namespace Akka.Cluster.Sharding.Tests
             var cancellationToken = TestContext.Current.CancellationToken;
             var (region, entity) = await StartRegionAsync(cancellationToken);
             var shard = await Sys.ActorSelection(region.Path / ShardId).ResolveOne(TimeSpan.FromSeconds(5), cancellationToken);
-            var released = new ManualResetEventSlim();
+            var released = new TestLatch();
             entity.Tell(released);
             await _stopProbe.ExpectMsgAsync("busy", TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
 
@@ -353,7 +355,7 @@ namespace Akka.Cluster.Sharding.Tests
             await AwaitRegionAsync(region, cancellationToken);
             await _worker.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300), cancellationToken);
 
-            released.Set();
+            released.Open();
             await _worker.ExpectMsgAsync<ShardCoordinator.ShardStopped>(TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
         }
 
