@@ -41,8 +41,7 @@ namespace Akka.Tests.IO
         }
 
         public TcpConnectionPreRegisterWriteRetentionSpec(ITestOutputHelper output)
-            : base(@"akka.loglevel = DEBUG
-                     akka.io.tcp.trace-logging = true", output: output)
+            : base("akka.loglevel = TRACE", output: output)
         {
         }
 

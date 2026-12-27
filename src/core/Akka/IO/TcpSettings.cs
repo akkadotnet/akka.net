@@ -45,7 +45,6 @@ namespace Akka.IO
                 throw ConfigurationException.NullOrEmptyConfig<TcpSettings>();
 
             return new TcpSettings(
-                traceLogging: config.GetBoolean("trace-logging", false),
                 batchAcceptLimit: config.GetString("batch-accept-limit") == "scale-to-cpus"
                     ? DefaultAcceptLimit
                     : config.GetInt("batch-accept-limit", DefaultAcceptLimit),
@@ -62,7 +61,6 @@ namespace Akka.IO
         
         // private so we can change the constructor in the future
         private TcpSettings(
-            bool traceLogging,
             int batchAcceptLimit,
             TimeSpan? registerTimeout,
             int maxFrameSizeBytes,
@@ -73,7 +71,6 @@ namespace Akka.IO
             bool outgoingSocketForceIpv4,
             int writeCommandsQueueMaxSize)
         {
-            TraceLogging = traceLogging;
             BatchAcceptLimit = batchAcceptLimit;
             RegisterTimeout = registerTimeout;
             MaxFrameSizeBytes = maxFrameSizeBytes;
@@ -152,10 +149,9 @@ namespace Akka.IO
         public int InitialSocketAsyncEventArgs { get; }
 
         /// <summary>
-        /// Enable fine grained logging of what goes on inside the implementation. 
-        /// Be aware that this may log more than once per message sent to the 
-        /// actors of the tcp implementation.
+        /// Retained for compatibility. Socket diagnostics now use <c>akka.loglevel = TRACE</c>.
         /// </summary>
+        [Obsolete("Obsolete since v1.6.0. Use akka.loglevel = TRACE for socket diagnostics.")]
         public bool TraceLogging { get; init; }
 
         /// <summary>

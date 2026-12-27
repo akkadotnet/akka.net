@@ -248,7 +248,6 @@ namespace Akka.IO
         protected readonly Socket Socket;
         protected ILoggingAdapter Log { get; } = Context.GetLogger();
 
-        private readonly bool _traceLogging;
         private readonly bool _pullMode;
         private readonly int _maxQueuedBytes;
 
@@ -336,7 +335,6 @@ namespace Akka.IO
             Settings = settings;
             _maxQueuedBytes = settings.WriteCommandsQueueMaxSize;
             _pullMode = pullMode;
-            _traceLogging = Settings.TraceLogging;
             Socket = socket ?? throw new ArgumentNullException(nameof(socket));
         }
 
@@ -370,8 +368,7 @@ namespace Akka.IO
 
                         // read the exception so it is observed
                         var ex = t.Exception;
-                        if (_traceLogging)
-                            Log.Debug(ex, "Best-effort graceful CloseAsync after ConfirmedClosed observed a fault");
+                        Log.Trace(ex, "Best-effort graceful CloseAsync after ConfirmedClosed observed a fault");
 
                         // CloseAsync failed partway; abort so the socket isn't leaked
                         try { transport.Abort(); }
@@ -414,8 +411,8 @@ namespace Akka.IO
 
             if (_closeInformation != null)
             {
-                if (Settings.TraceLogging)
-                    Log.Debug("sending close event [{0}] to {1}", _closeInformation.ClosedEvent,
+                if (Log.IsTraceEnabled())
+                    Log.Trace("sending close event [{0}] to {1}", _closeInformation.ClosedEvent,
                         string.Join(",", _closeInformation.NotificationsTo));
 
                 foreach (var sub in _closeInformation.NotificationsTo)
@@ -638,7 +635,7 @@ namespace Akka.IO
             Receive<Register>(reg =>
             {
                 _handler = reg.Handler;
-                if (_traceLogging) Log.Debug("[{0}] registered as connection handler", reg.Handler);
+                Log.Trace("[{0}] registered as connection handler", reg.Handler);
                 Context.Unwatch(_commander);
                 Context.WatchWith(_handler, HandlerDied.Instance);
                 _keepOpenOnPeerClosed = reg.KeepOpenOnPeerClosed;
@@ -708,7 +705,7 @@ namespace Akka.IO
             Receive<StreamEof>(_ =>
             {
                 // Already in PeerSentEof state — this is a duplicate notification, ignore
-                if (_traceLogging) Log.Debug("StreamEof in PeerSentEofBehaviour (no-op)");
+                Log.Trace("StreamEof in PeerSentEofBehaviour (no-op)");
             });
             SuspendResumeHandlers();
             Receive<IoTaskFailed>(msg => HandleIoError(msg.Cause));
@@ -739,8 +736,7 @@ namespace Akka.IO
                 if (closeEvent is not ConfirmedClosed || _fullCloseCommander is not null)
                     return;
 
-                if (_traceLogging)
-                    Log.Debug("Got Close while ConfirmedClose was draining - upgrading to a full close instead of waiting for the peer's FIN.");
+                Log.Trace("Got Close while ConfirmedClose was draining - upgrading to a full close instead of waiting for the peer's FIN.");
 
                 _fullCloseCommander = Sender;
                 TryFinishClose(closeSender, closeEvent);
@@ -774,12 +770,9 @@ namespace Akka.IO
             {
                 _peerClosed = true;
 
-                if (_traceLogging)
-                {
-                    Log.Debug(closeEvent is ConfirmedClosed
-                        ? "Peer FIN received during ConfirmedClose - checking whether our own output has drained"
-                        : "EOF received during close - waiting for transport to finish");
-                }
+                Log.Trace(closeEvent is ConfirmedClosed
+                    ? "Peer FIN received during ConfirmedClose - checking whether our own output has drained"
+                    : "EOF received during close - waiting for transport to finish");
 
                 // Don't close here directly - TryFinishClose is the single place that decides
                 // whether every condition for this closeEvent has been met. For ConfirmedClose
@@ -792,8 +785,7 @@ namespace Akka.IO
             Receive<PipeReadCanceled>(_ => HandlePipeReadCanceled());
             Receive<TransportOperationCompleted>(_ =>
             {
-                if (_traceLogging)
-                    Log.Debug("Transport operation completed during close");
+                Log.Trace("Transport operation completed during close");
 
                 // For ConfirmedClose (half-close), transport has flushed writes and sent FIN.
                 // For a regular Close, transport is fully closed. Either way, set the flag and
@@ -804,15 +796,14 @@ namespace Akka.IO
                 // finishes the close.
                 _outputShutdown = true;
 
-                if (_traceLogging && closeEvent is ConfirmedClosed)
-                    Log.Debug("ConfirmedClose: FIN sent, waiting for peer FIN (if not already received)");
+                if (closeEvent is ConfirmedClosed)
+                    Log.Trace("ConfirmedClose: FIN sent, waiting for peer FIN (if not already received)");
 
                 TryFinishClose(closeSender, closeEvent);
             });
             Receive<TransportOperationFailed>(msg =>
             {
-                if (_traceLogging)
-                    Log.Debug("Transport operation failed during close: {0}", msg.Cause.Message);
+                Log.Trace("Transport operation failed during close: {0}", msg.Cause.Message);
                 // The drain (flush pending writes / send FIN) failed, so whatever the caller
                 // requested (Closed / ConfirmedClosed) did NOT actually happen - reporting that
                 // event here would tell the caller writes were delivered when they may not have
@@ -821,14 +812,12 @@ namespace Akka.IO
             });
             Receive<IoTaskFailed>(msg =>
             {
-                if (_traceLogging)
-                    Log.Debug("I/O task failed during close: {0}", msg.Cause.Message);
+                Log.Trace("I/O task failed during close: {0}", msg.Cause.Message);
                 DoCloseConnection(closeSender, new ErrorClosed(msg.Cause.Message));
             });
             Receive<WritePumpFailed>(msg =>
             {
-                if (_traceLogging)
-                    Log.Debug("Write pump failed during close: {0}", msg.Cause.Message);
+                Log.Trace("Write pump failed during close: {0}", msg.Cause.Message);
                 DoCloseConnection(closeSender, new ErrorClosed(msg.Cause.Message));
             });
             Receive<FlushCompleted>(_ =>
@@ -920,16 +909,14 @@ namespace Akka.IO
             _readPumpCompleted = true;
             _readPumpHasError = true;
             _readPumpError = msg.Cause;
-            if (_traceLogging)
-                Log.Debug("Read pump failed: {0}", msg.Cause.Message);
+            Log.Trace("Read pump failed: {0}", msg.Cause.Message);
         }
 
         private void HandleReadPumpCompleted()
         {
             _readPumpCompleted = true;
 
-            if (_traceLogging)
-                Log.Debug("Read pump completed");
+            Log.Trace("Read pump completed");
         }
 
         /* ================================================================= */
@@ -958,7 +945,7 @@ namespace Akka.IO
             if (_readPending || _pipeReader == null) return;
             _readPending = true;
 
-            if (_traceLogging) Log.Debug("RequestPipeRead: kicking off pipe read");
+            Log.Trace("RequestPipeRead: kicking off pipe read");
 
             _pipeReader.Start();
         }
@@ -976,8 +963,7 @@ namespace Akka.IO
             {
                 _handler!.Tell(new Received(data));
 
-                if (_traceLogging)
-                    Log.Debug("Delivered {0} bytes to handler", data.Length);
+                Log.Trace("Delivered {0} bytes to handler", data.Length);
             }
 
             if (msg.IsCompleted || msg.IsCanceled)
@@ -992,8 +978,7 @@ namespace Akka.IO
                 // common case and ensures no bytes are silently dropped.
                 if (data.Length > 0)
                 {
-                    if (_traceLogging)
-                        Log.Debug("Pipe completed with data — requesting drain read");
+                    Log.Trace("Pipe completed with data — requesting drain read");
                     RequestPipeRead();
                     return;
                 }
@@ -1008,16 +993,14 @@ namespace Akka.IO
                     // The read pump failed with an I/O error (connection reset, etc.).
                     // Propagate as an I/O error, not as normal EOF.
                     var error = _readPumpError ?? _transport!.ReadError ?? new IOException("Connection reset by peer");
-                    if (_traceLogging)
-                        Log.Debug("Pipe completed with error — signaling I/O error: {0}",
-                            error.Message);
+                    Log.Trace("Pipe completed with error — signaling I/O error: {0}",
+                        error.Message);
                     HandleIoError(error);
                     return;
                 }
 
                 // Normal EOF — peer closed their write side cleanly.
-                if (_traceLogging)
-                    Log.Debug("Pipe completed — signaling EOF");
+                Log.Trace("Pipe completed — signaling EOF");
                 Self.Tell(StreamEof.Instance);
                 return;
             }
@@ -1034,8 +1017,7 @@ namespace Akka.IO
         {
             _readPending = false;
 
-            if (_traceLogging)
-                Log.Debug("Pipe read cancelled");
+            Log.Trace("Pipe read cancelled");
         }
 
         /// <summary>
@@ -1438,8 +1420,7 @@ namespace Akka.IO
             switch (closeEvent)
             {
                 case Aborted:
-                    if (_traceLogging)
-                        Log.Debug("Got Abort command. RESETing connection.");
+                    Log.Trace("Got Abort command. RESETing connection.");
                     HandleAbort(closeSender);
                     break;
 
@@ -1456,8 +1437,7 @@ namespace Akka.IO
                 default:
                     // Close, ConfirmedClose and PeerClosed. ClosingBehaviour starts the transport's
                     // CloseAsync/ShutdownAsync once queued writes drain (see TryStartTransportClose).
-                    if (_traceLogging)
-                        Log.Debug("Got close command with event [{0}], closing connection.", closeEvent);
+                    Log.Trace("Got close command with event [{0}], closing connection.", closeEvent);
                     _closingGracefully = true;
                     Become(() => ClosingBehaviour(closeSender, closeEvent));
                     break;
@@ -1508,15 +1488,13 @@ namespace Akka.IO
             if (_peerClosed)
             {
                 // Duplicate EOF — already handled, ignore
-                if (_traceLogging)
-                    Log.Debug("HandleStreamEof: duplicate EOF, ignoring");
+                Log.Trace("HandleStreamEof: duplicate EOF, ignoring");
                 return;
             }
 
             _peerClosed = true;
 
-            if (_traceLogging)
-                Log.Debug("HandleStreamEof: peer closed");
+            Log.Trace("HandleStreamEof: peer closed");
 
             // Only Open/PeerSentEof get here; ClosingBehaviour handles its own StreamEof.
             HandleClose(_handler ?? _commander!, PeerClosed.Instance);

@@ -42,10 +42,9 @@ namespace Akka.Tests.IO
 
 
         public TcpIntegrationSpec(ITestOutputHelper output)
-            : base($@"akka.loglevel = DEBUG
+            : base($@"akka.loglevel = TRACE
                      akka.actor.serialize-creators = on
                      akka.actor.serialize-messages = on
-                     akka.io.tcp.trace-logging = true
                      akka.io.tcp.write-commands-queue-max-size = {InternalConnectionActorMaxQueueSize}", output: output)
         { }
 
