@@ -29,6 +29,32 @@ public sealed class SqlServerReminderStorageSpecs(MsSqlContainerFixture database
             "SELECT COUNT(*) FROM sys.dm_exec_requests WHERE blocking_session_id = @@SPID", acknowledge);
     }
 
+    [Fact(DisplayName = "Should_BindSchemaSizedKeys_When_AcknowledgingWithoutTruncation")]
+    public async Task Should_BindSchemaSizedKeys_When_AcknowledgingWithoutTruncation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var now = WholeSecondNow();
+        var entity = CreateTestEntity();
+        var key = CreateTestKey(new string('k', 253) + "\U0001F642");
+        var ack = new ReminderAcknowledgement(entity, key, now, now);
+        var storage = Assert.IsType<SqlServerReminderStorage>(Storage);
+        using var command = new Microsoft.Data.SqlClient.SqlCommand();
+        storage.BindAcknowledgementParameters(command, [ack], 0, 1);
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(System.Data.SqlDbType.NVarChar, command.Parameters[i].SqlDbType);
+            Assert.Equal(255, command.Parameters[i].Size);
+        }
+
+        // Direct storage callers can supply an oversized key that shares a valid prefix.
+        var row = CreateTestReminder(entity, key, now);
+        Assert.True(await storage.CommitReminderMutationsAsync(new ReminderMutationBatch([row], [],
+            [new AwaitingAckReminder(entity, key, now, now, now.AddMinutes(1))]), ct));
+        var miss = await storage.AcknowledgeReminderAsync(entity, CreateTestKey(key.Name + "x"), now, now, ct);
+        Assert.Equal(ReminderAckStorageStatus.NotFound, miss.Status);
+        Assert.True((await storage.AcknowledgeReminderAsync(entity, key, now, now, ct)).Success);
+    }
+
     [Fact(DisplayName = "Should_RoundTripAndCancel_When_SqlServerPrimaryKeyIs900Bytes")]
     public async Task Should_RoundTripAndCancel_When_SqlServerPrimaryKeyIs900Bytes()
     {
@@ -260,6 +286,35 @@ public class SqliteReminderStorageSpecs : SqlReminderStorageSpecBase
         command.CommandText = $"UPDATE scheduled_reminders SET serializer_id = 987654 WHERE reminder_key = '{reminder.Key.Name}'";
         Assert.Equal(1, await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken));
         return true;
+    }
+
+    [Theory(DisplayName = "Should_UseEachOccurrenceTimestamp_When_AcknowledgingTheSameKey")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Should_UseEachOccurrenceTimestamp_When_AcknowledgingTheSameKey(bool atDeadline)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var now = WholeSecondNow();
+        var first = CreateTestReminder(when: now.AddMinutes(-2)) with { DeliveryDeadlineUtc = now.AddSeconds(5) };
+        var second = CreateTestReminder(first.Entity, first.Key, now.AddMinutes(-1));
+        var rows = new[] { first, second };
+        Assert.True(await Storage!.UpsertReminderOccurrencesAsync(rows, ct));
+        Assert.True(await Storage.MarkRemindersAsAwaitingAckAsync(rows.Select(r =>
+            new AwaitingAckReminder(r.Entity, r.Key, r.DueTimeUtc, now, now.AddMinutes(1))), ct));
+
+        var results = await Storage.AcknowledgeRemindersAsync([
+            new ReminderAcknowledgement(second.Entity, second.Key, second.DueTimeUtc, now.AddSeconds(9)),
+            new ReminderAcknowledgement(first.Entity, first.Key, first.DueTimeUtc, now.AddSeconds(atDeadline ? 5 : 4))
+        ], ct);
+
+        Assert.Equal(ReminderAckStorageStatus.Success, results[0].Status);
+        Assert.Equal(atDeadline ? ReminderAckStorageStatus.NotFound : ReminderAckStorageStatus.Success, results[1].Status);
+        var a = await Storage.GetReminderOccurrenceStatusAsync(first.Entity, first.Key, first.DueTimeUtc, ct);
+        var b = await Storage.GetReminderOccurrenceStatusAsync(second.Entity, second.Key, second.DueTimeUtc, ct);
+        Assert.NotNull(a);
+        Assert.NotNull(b);
+        Assert.Equal(atDeadline ? (DateTimeOffset?)null : now.AddSeconds(4), a.CompletedAtUtc);
+        Assert.Equal(now.AddSeconds(9), b.CompletedAtUtc);
     }
 
     [Fact(DisplayName = "Should_StopReadingAtPageEnd_When_LaterRowHasInvalidTimestamp")]

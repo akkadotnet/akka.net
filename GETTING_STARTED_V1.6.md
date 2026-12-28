@@ -4,9 +4,9 @@ The [Akka.NET website](https://getakka.net) is frozen on v1.5 until v1.6 stabili
 is the guide for the v1.6 beta until the website catches up. It's current against the `dev`
 branch.
 
-**The v1.6 betas are on NuGet.** `1.6.0-beta1` through `1.6.0-beta10` are published, so the
-`Version="1.6.0-beta*"` references below restore. Pin an exact beta rather than the wildcard if
-you need a reproducible build.
+**The v1.6 release candidate is on NuGet.** `1.6.0-beta1` through `1.6.0-beta10` and
+`1.6.0-rc.1` are published, so the `Version="1.6.0-*"` references below restore. Pin an exact
+version rather than the wildcard if you need a reproducible build.
 
 ## What's in v1.6
 
@@ -83,7 +83,7 @@ for supported layouts, recovery after interruption and safe cleanup.
 ## Getting Started with Akka.Hosting
 
 ```xml
-<PackageReference Include="Akka.Hosting" Version="1.6.0-beta*" />
+<PackageReference Include="Akka.Hosting" Version="1.6.0-*" />
 <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
 ```
 
@@ -222,7 +222,7 @@ Full details, including everything not yet supported:
 ## Source-Generated Serializer (Akka.Serialization.V2)
 
 ```xml
-<PackageReference Include="Akka.Serialization.V2" Version="1.6.0-beta*" />
+<PackageReference Include="Akka.Serialization.V2" Version="1.6.0-*" />
 ```
 
 No separate generator package - the generator ships inside `Akka.Serialization.V2` itself and
