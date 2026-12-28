@@ -63,7 +63,9 @@ namespace DocsExamples.Actors.Patterns.Sagas
         private readonly Dictionary<string, SupplierStatus> _statuses = new();
         private readonly List<SupplierQuote> _quotes = new();
         private string _quoteId;
-        private IActorRef _replyTo = ActorRefs.Nobody;
+
+        // the client, plus anyone who retried the same request while we were still working
+        private readonly List<IActorRef> _replyTo = new();
 
         // both are assigned by Akka.NET when the actor is created
         public IStash Stash { get; set; }
@@ -81,7 +83,7 @@ namespace DocsExamples.Actors.Patterns.Sagas
             Receive<RequestQuote>(request =>
             {
                 _quoteId = request.QuoteId;
-                _replyTo = Sender;
+                _replyTo.Add(Sender);
 
                 foreach (var supplier in _suppliers)
                 {
@@ -113,6 +115,13 @@ namespace DocsExamples.Actors.Patterns.Sagas
             {
                 _statuses[declined.SupplierId] = SupplierStatus.Declined;
                 CompleteIfDone();
+            });
+
+            // a retry, often from a new Ask: don't start over, just include it in the reply
+            Receive<RequestQuote>(_ =>
+            {
+                if (!_replyTo.Contains(Sender))
+                    _replyTo.Add(Sender);
             });
 
             Receive<GetQuoteProgress>(_ =>
@@ -147,7 +156,9 @@ namespace DocsExamples.Actors.Patterns.Sagas
         private void Complete()
         {
             var best = _quotes.OrderBy(q => q.Price).FirstOrDefault();
-            _replyTo.Tell(new QuoteResult(_quoteId, best, new Dictionary<string, SupplierStatus>(_statuses)));
+            var result = new QuoteResult(_quoteId, best, new Dictionary<string, SupplierStatus>(_statuses));
+            foreach (var client in _replyTo)
+                client.Tell(result);
 
             // the job is over; stopping also cancels the deadline timer if it's still pending
             Context.Stop(Self);
@@ -166,7 +177,7 @@ namespace DocsExamples.Actors.Patterns.Sagas
                 var name = "quote-" + Uri.EscapeDataString(request.QuoteId);
                 var saga = Context.Child(name);
 
-                // a retried request that's still running goes to the existing saga, which ignores it
+                // a retried request that's still running goes to the existing saga, which answers it too
                 if (saga.IsNobody())
                     saga = Context.ActorOf(Props.Create(() => new PriceQuoteSaga(suppliers, deadline)), name);
 
@@ -177,8 +188,7 @@ namespace DocsExamples.Actors.Patterns.Sagas
 
         // a restarted saga has lost its progress and would wait for a request that never comes again,
         // so stop it instead and let the client's own timeout handle the missing reply
-        protected override SupervisorStrategy SupervisorStrategy() =>
-            new OneForOneStrategy(_ => Directive.Stop);
+        protected override SupervisorStrategy SupervisorStrategy() => Akka.Actor.SupervisorStrategy.StoppingStrategy;
     }
     #endregion
 
@@ -214,7 +224,9 @@ namespace DocsExamples.Actors.Patterns.Sagas
         public async Task Saga_should_complete_with_partial_results_at_the_deadline_and_stop()
         {
             var (acme, globex, initech, suppliers) = CreateSuppliers();
-            var saga = Sys.ActorOf(Props.Create(() => new PriceQuoteSaga(suppliers, TimeSpan.FromMilliseconds(500))));
+
+            // long enough for acme and globex to answer, even on a slow machine
+            var saga = Sys.ActorOf(Props.Create(() => new PriceQuoteSaga(suppliers, TimeSpan.FromSeconds(2))));
             var client = CreateTestProbe();
             client.Watch(saga);
 
@@ -239,6 +251,31 @@ namespace DocsExamples.Actors.Patterns.Sagas
             await client.ExpectTerminatedAsync(saga, WaitLimit);
         }
         #endregion
+
+        [Fact]
+        public async Task Saga_should_answer_every_asker_when_a_request_is_retried()
+        {
+            var (acme, globex, initech, suppliers) = CreateSuppliers();
+            var saga = Sys.ActorOf(Props.Create(() => new PriceQuoteSaga(suppliers, TimeSpan.FromMinutes(5))));
+            var request = new RequestQuote("q-4", "sku-1", 1);
+
+            // each Ask has its own temporary sender, so the retry is a different client to the saga
+            var first = saga.Ask<QuoteResult>(request, WaitLimit);
+            var retry = saga.Ask<QuoteResult>(request, WaitLimit);
+
+            await acme.ExpectMsgAsync<GetSupplierQuote>(WaitLimit);
+            acme.Reply(new SupplierQuote("q-4", "acme", 10m));
+            await globex.ExpectMsgAsync<GetSupplierQuote>(WaitLimit);
+            globex.Reply(new SupplierDeclined("q-4", "globex"));
+            await initech.ExpectMsgAsync<GetSupplierQuote>(WaitLimit);
+            initech.Reply(new SupplierDeclined("q-4", "initech"));
+
+            Assert.Equal("acme", (await first).BestQuote.SupplierId);
+            Assert.Equal("acme", (await retry).BestQuote.SupplierId);
+
+            // the retry didn't send a second round of requests to the suppliers
+            await acme.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(100));
+        }
 
         [Fact]
         public async Task Saga_should_complete_early_when_every_supplier_answers()

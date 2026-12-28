@@ -110,7 +110,7 @@ namespace DocsExamples.Actors.Patterns.Async
 
     public sealed record StartExport(int Pages);
 
-    public sealed record ExportStarted(int RunId);
+    public sealed record ExportStarted(Guid RunId);
 
     public sealed record ExportRejected(string Reason);
 
@@ -133,15 +133,15 @@ namespace DocsExamples.Actors.Patterns.Async
     public sealed class ReportExportActor : ReceiveActor
     {
         // progress and completion are messages from the background task back to the actor
-        private sealed record ExportProgress(int RunId, int PagesDone);
+        private sealed record ExportProgress(Guid RunId, int PagesDone);
 
-        private sealed record ExportFinished(int RunId, string Outcome);
+        private sealed record ExportFinished(Guid RunId, string Outcome);
 
         private readonly IReportPageWriter _writer;
 
         // owned by the actor: any handler can cancel it, and PostStop always does
         private CancellationTokenSource _exportCts;
-        private int _runId;
+        private Guid _runId;
         private bool _running;
         private int _pagesDone;
         private int _totalPages;
@@ -178,20 +178,28 @@ namespace DocsExamples.Actors.Patterns.Async
                 return;
             }
 
-            _runId++;
+            // a new ID per run, so news from an older run can't be mistaken for this one - even after a restart
+            _runId = Guid.NewGuid();
             _running = true;
             _pagesDone = 0;
             _totalPages = start.Pages;
             _exportCts = new CancellationTokenSource();
 
             // the task gets copies of everything it needs and never touches the actor's fields
-            RunExportAsync(_writer, _runId, start.Pages, Self, _exportCts.Token).PipeTo(Self);
+            var writer = _writer;
+            var runId = _runId;
+            var pages = start.Pages;
+            var self = Self;
+            var token = _exportCts.Token;
+
+            // Task.Run moves the whole job off the actor's thread, including the part before its first await
+            Task.Run(() => RunExportAsync(writer, runId, pages, self, token)).PipeTo(Self);
 
             Sender.Tell(new ExportStarted(_runId));
         }
 
         private static async Task<ExportFinished> RunExportAsync(
-            IReportPageWriter writer, int runId, int pages, IActorRef self, CancellationToken token)
+            IReportPageWriter writer, Guid runId, int pages, IActorRef self, CancellationToken token)
         {
             try
             {
@@ -391,7 +399,7 @@ namespace DocsExamples.Actors.Patterns.Async
             // pages 1 and 2 are done and the task is now waiting on page 3
             Assert.Equal(3, await WithTimeout(_writer.Blocked));
 
-            // progress for pages 1 and 2 was sent before page 3 started, so it's ahead of this query
+            // the task reported pages 1 and 2 before it blocked on page 3, so that progress is ahead of this query
             actor.Tell(GetExportStatus.Instance, probe);
             var status = await probe.ExpectMsgAsync<ExportStatus>(WaitLimit);
             Assert.True(status.Running);

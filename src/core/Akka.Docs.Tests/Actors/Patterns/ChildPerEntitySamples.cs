@@ -84,6 +84,9 @@ namespace DocsExamples.Actors.Patterns.Hierarchies
         {
             _idleTimeout = idleTimeout;
 
+            // a health check shouldn't bring a passivated device back, so answer it here
+            Receive<PingDevice>(ping => !IsRunning(ping.DeviceId), _ => Sender.Tell(Done.Instance));
+
             Receive<IWithDeviceId>(msg =>
             {
                 if (_buffers.TryGetValue(msg.DeviceId, out var buffer))
@@ -124,6 +127,9 @@ namespace DocsExamples.Actors.Patterns.Hierarchies
                 }
             });
         }
+
+        private bool IsRunning(string deviceId) =>
+            !_buffers.ContainsKey(deviceId) && !Context.Child(ChildName(deviceId)).IsNobody();
 
         private IActorRef GetOrCreateDevice(string deviceId)
         {
@@ -167,7 +173,8 @@ namespace DocsExamples.Actors.Patterns.Hierarchies
 
         protected override void ConfigureAkka(AkkaConfigurationBuilder builder, IServiceProvider provider)
         {
-            builder.AddDevices(TimeSpan.FromMilliseconds(500));
+            // long enough that no device passivates in the middle of a test that isn't about passivation
+            builder.AddDevices(TimeSpan.FromMinutes(1));
         }
 
         [Fact]
@@ -203,7 +210,9 @@ namespace DocsExamples.Actors.Patterns.Hierarchies
         [Fact]
         public async Task Idle_child_should_passivate_and_be_recreated_on_demand()
         {
-            var devices = await ActorRegistry.GetAsync<DeviceManagerActor>();
+            // a parent of our own, with a short idle timeout
+            var devices = Sys.ActorOf(
+                Props.Create(() => new DeviceManagerActor(TimeSpan.FromMilliseconds(500))), "devices-passivation");
             var probe = CreateTestProbe();
 
             devices.Tell(new RecordReading("sensor/3", 1.0), probe);
@@ -214,6 +223,11 @@ namespace DocsExamples.Actors.Patterns.Hierarchies
             // no more traffic: the receive timeout fires and the parent stops the device
             probe.Watch(device);
             await probe.ExpectTerminatedAsync(device, TimeSpan.FromSeconds(5));
+
+            // a health check for the stopped device is answered by the parent and doesn't recreate it
+            devices.Tell(new PingDevice("sensor/3"), probe);
+            await probe.ExpectMsgAsync<Done>();
+            Assert.Equal(devices, probe.LastSender);
 
             // the next message starts a fresh incarnation with empty state
             devices.Tell(new GetDeviceState("sensor/3"), probe);
