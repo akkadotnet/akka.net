@@ -168,8 +168,9 @@ Calling `.Result` or `.Wait()` on an `Ask` ties up a thread pool thread for as l
 6. [Cluster Sharding with Akka.Hosting](../hosting/cluster-sharding.md)
 7. [Coordinated Shutdown](xref:coordinated-shutdown)
 8. [Headless Services](xref:headless-service), for running Akka.NET without a web front end
-9. ["SQL Sharding" sample](https://github.com/petabridge/akkadotnet-code-samples/tree/master/src/clustering/sharding-sqlserver): a Razor Pages app that injects a sharding proxy and cluster singleton proxies with `IRequiredActor<T>`
-10. ["Akka.Cluster.WebApi" template](https://github.com/akkadotnet/akkadotnet-templates/blob/dev/docs/WebApiTemplate.md): the `akka.cluster.webapi` starter project
-11. ["Akka.NET, ASP.NET Core, Hosted Services, and Dependency Injection"](https://petabridge.com/blog/akkadotnet-hosting-aspnet/)
-12. ["Why IActorRef.Tell Doesn't Return a Task"](https://petabridge.com/blog/actorref-tell-ask/)
-13. ["Using Akka.NET and ASP.NET Core Together"](https://www.youtube.com/watch?v=PM0tF1UTgPM) (video)
+9. [Akka.AspNetCore.MinimalApi example](https://github.com/akkadotnet/akka.net/tree/v1.5/src/examples/AspNetCore/Akka.AspNetCore.MinimalApi): a complete, runnable app that uses these patterns - a cart service with a child actor per cart, `IRequiredActor<T>` endpoints, `Ask` timeouts mapped to 504 responses and health checks
+10. ["SQL Sharding" sample](https://github.com/petabridge/akkadotnet-code-samples/tree/master/src/clustering/sharding-sqlserver): a Razor Pages app that injects a sharding proxy and cluster singleton proxies with `IRequiredActor<T>`
+11. ["Akka.Cluster.WebApi" template](https://github.com/akkadotnet/akkadotnet-templates/blob/dev/docs/WebApiTemplate.md): the `akka.cluster.webapi` starter project
+12. ["Akka.NET, ASP.NET Core, Hosted Services, and Dependency Injection"](https://petabridge.com/blog/akkadotnet-hosting-aspnet/)
+13. ["Why IActorRef.Tell Doesn't Return a Task"](https://petabridge.com/blog/actorref-tell-ask/)
+14. ["Using Akka.NET and ASP.NET Core Together"](https://www.youtube.com/watch?v=PM0tF1UTgPM) (video)
