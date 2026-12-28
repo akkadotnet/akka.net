@@ -5,7 +5,7 @@ title: Common Beginner Mistakes
 
 # Common Beginner Mistakes
 
-Most people who are new to Akka.NET run into the same handful of problems. Each section below describes one: what you'll see, why it happens, and how to fix it.
+Most people who are new to Akka.NET run into the same handful of mistakes. Each section below starts with the symptom you'll see, then covers why it happens and how to fix it.
 
 Several of these mistakes have an analyzer rule. [Akka.Analyzers](xref:akka-analyzers) ships with the `Akka` package and reports them when you compile, so check your build warnings first. For problems specific to starting an Akka.Hosting application, see [What Goes Wrong at Startup](xref:hosting-lifecycle#what-goes-wrong-at-startup).
 
@@ -81,7 +81,7 @@ public class OrderPlaced
 }
 ```
 
-Use records and immutable collections, and copy any mutable collection the caller hands you:
+If you catch yourself adding a `lock` inside an actor, a message like this is usually the reason. Use records and immutable collections, and copy any mutable collection the caller hands you:
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Debugging/CommonMistakesSamples.cs?name=immutable-message)]
 
@@ -103,7 +103,7 @@ Between actors, `Tell` the request and handle the reply as a message. If you hav
 
 Everything slows down at once. Actors that have nothing to do with each other stop responding, `Ask` calls time out across the application, and the thread pool keeps adding threads.
 
-The default dispatcher runs actors on the .NET thread pool, the same one ASP.NET Core and your `Task`s use. A handler that calls `.Result`, `.Wait()`, `Thread.Sleep` or synchronous I/O holds a pool thread for the whole time it waits, and the pool adds threads slowly. Block enough of them and actors stall along with the rest of the application. The blocked actor can't process its own mailbox either.
+The default dispatcher runs actors on the .NET thread pool, the same one ASP.NET Core and your `Task`s use. A handler that calls `.Result`, `.Wait()`, `Thread.Sleep` or synchronous I/O holds a pool thread for the whole time it waits, and the pool adds threads slowly. Block enough pool threads and actors stall along with the rest of the application. The blocked actor can't process anything else either, system messages included.
 
 Start the work as a `Task` and use `PipeTo` to turn the result into a message:
 
@@ -147,7 +147,9 @@ Implement `IWithTimers` and use its `Timers` property. Akka.NET cancels those ti
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Debugging/CommonMistakesSamples.cs?name=with-timers)]
 
-Analyzer rules: [AK1004](xref:AK1004) for the raw scheduler calls, and [AK1007](xref:AK1007) for starting timers in `PreRestart`. Akka.NET cancels the actor's timers just before `PreRestart` runs, so timers started there are never canceled: the new instance discards their messages, and a periodic one keeps firing in the background. Start them in `PreStart` or `PostRestart` instead. [Scheduling Future and Recurring Messages](xref:schedulers) covers timers in full.
+Don't start timers in `PreRestart`. Akka.NET cancels the actor's timers just before `PreRestart` runs, so a timer started there is never canceled: the new instance discards its messages, and a periodic one keeps firing in the background. Start timers in `PreStart` or `PostRestart` instead.
+
+Analyzer rules: [AK1004](xref:AK1004) for the raw scheduler calls, and [AK1007](xref:AK1007) for timers started in `PreRestart`. [Scheduling Future and Recurring Messages](xref:schedulers) covers timers in full.
 
 ## Expecting a Restart to Keep State
 
@@ -189,9 +191,9 @@ With Akka.Hosting, call `ConfigureLoggers(logging => logging.AddLoggerFactory())
 
 Code is full of `ActorSelection` strings like `"/user/orders/validator"`, and it breaks whenever the hierarchy changes.
 
-An actor path is an address, and hard-coding it couples every caller to where the target lives. Each send through an `ActorSelection` also has to resolve the path again.
+It's a habit carried over from HTTP APIs, where a URI is the only handle you get. An actor path is an address, and hard-coding it couples every caller to where the target lives. Each send through an `ActorSelection` also has to resolve the path again. Actors give you a better handle: the `IActorRef`.
 
-Pass `IActorRef`s instead: in the constructor through `Props`, inside messages, or through the `ActorRegistry` in an Akka.Hosting application. Keep `ActorSelection` for the rare case where you only know the path, such as the first contact with an actor on another node. [Finding Actors by Path](xref:receive-actor-api#finding-actors-by-path) shows how to turn a path into an `IActorRef` once.
+Pass `IActorRef`s around instead: in the constructor through `Props`, inside messages, or through the `ActorRegistry` in an Akka.Hosting application. Keep `ActorSelection` for the rare case where you only know the path, such as the first contact with an actor on another node. [Finding Actors by Path](xref:receive-actor-api#finding-actors-by-path) shows how to turn a path into an `IActorRef` once.
 
 ## Further Reading
 

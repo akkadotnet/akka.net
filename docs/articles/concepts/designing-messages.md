@@ -7,7 +7,7 @@ title: Designing Messages
 
 Messages are the public API of your actors. Other actors and the rest of your application can't call an actor's methods or read its fields. All they can do is send it messages and handle what it sends back. A clear set of message types makes an actor easy to use and test. A muddled one leaks into every actor that talks to it.
 
-It pays to design the messages before you write the actor. Decide what the actor can be asked to do, what it reports back, and what it can be asked about, and the actor's handlers mostly follow from that.
+Design the protocol before you write the actor: decide what it can be asked to do, what it reports back, and what it can be asked about. The handlers mostly fall out of that.
 
 ## Commands, Events and Queries
 
@@ -27,15 +27,15 @@ Put the messages for each actor or entity together, so the set of messages an ac
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Concepts/DesigningMessagesSamples.cs?name=cart-protocol)]
 
-The class names say who each message is for and what it does: `CartCommands.AddItem` is a command for a cart. In the actor, `using static` keeps the handlers short.
+Nesting each message in a static class named after its entity and its kind makes it obvious who the message is for and what kind of effect it has: `CartCommands.AddItem` is a command for a cart. In the actor, `using static` keeps the handlers short.
 
-Every cart message also implements `IWithCartId`. Code that routes messages to the right actor, such as a parent that keeps a child per cart, or a [Cluster Sharding](xref:cluster-sharding) message extractor, can read the ID from any cart message without a case for every type.
+Every cart message also implements `IWithCartId`. Code that routes messages to the right actor, such as a parent that keeps a child per cart, or a [Cluster Sharding](xref:cluster-sharding) message extractor, can handle `IWithCartId` instead of every type that implements it. Add a new cart message later, mark it with `IWithCartId`, and the routing code doesn't change.
 
 ## Make Messages Immutable
 
 A local `Tell` doesn't copy the message. The receiver gets a reference to the same object the sender created. If the sender keeps a reference, forwards it, or sends it to several actors, more than one actor can be looking at that object at the same time, on different threads.
 
-That's fine as long as nobody can change it. A message with a public setter or a `List<T>` property is shared mutable state, which is exactly what actors are meant to avoid:
+That's fine as long as nobody can change it. Give the message a public setter or a `List<T>` property, and a change one actor makes is a side effect that every other actor holding the message can see. Making that safe takes a `lock`, and needing a `lock` inside an actor defeats the point of using actors:
 
 ```csharp
 // DON'T: any actor holding this message can change it while another one reads it
@@ -88,7 +88,7 @@ You can make that move much easier by keeping messages plain data from the start
 
 * Use strings, numbers, IDs, immutable collections of those, and other message records;
 * Leave out anything that can't be serialized or doesn't mean anything in another process, such as delegates, `Task`s, streams, `HttpClient` or an EF Core `DbContext`; and
-* Keep messages small. Send an ID and let the receiver look up the data, instead of sending a large object graph.
+* Keep messages small - kilobytes, not megabytes. Send an ID and let the receiver look up the data, instead of shipping a large object graph.
 
 Akka.NET's serializers know how to send an `IActorRef` to another node, so a request can carry a reply address across the network (see [Serializing ActorRefs](xref:serialization#serializing-actorrefs)). Keep `IActorRef`s out of persisted events, though. An `IActorRef` points to one incarnation of an actor, and when the events are replayed after a restart, that incarnation is gone. Store the entity's ID and look the actor up again.
 
@@ -99,7 +99,7 @@ Persisted events also stay in the journal for as long as you keep it, so a persi
 
 ## Further Reading
 
-1. Bootcamp: ["Effective Actor Messaging"](https://petabridge.com/bootcamp/lessons/unit-0/effective-actor-messaging/)
+1. For the guided version, see Bootcamp: ["Effective Actor Messaging"](https://petabridge.com/bootcamp/lessons/unit-0/effective-actor-messaging/)
 2. ["How to Design Akka.NET Domain Messages"](https://petabridge.com/blog/how-to-design-akkadotnet-domain-messages/)
 3. [Tell vs Ask](xref:tell-vs-ask)
 4. [Common Beginner Mistakes](xref:common-mistakes)
