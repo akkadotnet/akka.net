@@ -37,6 +37,7 @@
         "Hipsterize",
         "HOCON",
         "hostnames",
+        "InnoDB",
         "journaled",
         "Kubernetes",
         "lifecycles",
