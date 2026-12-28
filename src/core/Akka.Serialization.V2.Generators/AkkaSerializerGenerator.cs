@@ -189,7 +189,8 @@ public sealed partial class AkkaSerializerGenerator : IIncrementalGenerator
         var ignoredFieldMembers = context.SyntaxProvider
             .ForAttributeWithMetadataName(
                 FieldAttributeFullName,
-                static (_, _) => true,
+                // An enum member is a field symbol too, but its type can never be [AkkaSerializable].
+                static (node, _) => node is not EnumMemberDeclarationSyntax,
                 static (ctx, cancellationToken) => ExtractIgnoredFieldDeclaration(ctx.SemanticModel, ctx.TargetNode, cancellationToken))
             .Where(static declaration => declaration.HasValue)
             .Select(static (declaration, _) => declaration!.Value)

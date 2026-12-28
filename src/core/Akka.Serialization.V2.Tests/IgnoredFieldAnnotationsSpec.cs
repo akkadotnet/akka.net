@@ -39,11 +39,12 @@ public sealed class IgnoredFieldAnnotationsSpec
         result.CompileDiagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
     }
 
-    [Theory(DisplayName = "Should not warn about annotations that a marked type declares or inherits")]
+    [Theory(DisplayName = "Should not warn about annotations that a marked type declares or inherits, or on enum members")]
     [InlineData("public abstract class Base { [AkkaField(0)] public int Value { get; set; } }")]
     [InlineData("public class Base { [AkkaField(0)] public int Value { get; set; } } [AkkaSerializable] public sealed class Sub : Base { [AkkaField(1)] public int Other { get; set; } }")]
+    [InlineData("public enum Payload { [AkkaField(0)] First, Second }")]
     [InlineData("[AkkaSerializable] public sealed partial record Payload; public sealed partial record Payload([property: AkkaField(0)] int Value);")]
-    public void Should_NotWarn_When_AnnotationsReachAMarkedType(string declaration)
+    public void Should_NotWarn_When_AnnotationsAreNotIgnoredFields(string declaration)
     {
         var result = GeneratorTestHarness.Run("using Akka.Serialization.V2;\n" + declaration);
 
