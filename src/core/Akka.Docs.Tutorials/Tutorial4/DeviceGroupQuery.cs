@@ -6,130 +6,113 @@
 //-----------------------------------------------------------------------
 
 using System;
-using System.Collections.Generic;
+using System.Collections.Immutable;
 using Akka.Actor;
-using Akka.Event;
 
 namespace Tutorials.Tutorial4
 {
-    public static partial class MainDeviceGroup
+    #region query-full
+    public sealed class DeviceGroupQuery : ReceiveActor, IWithTimers
     {
-        #region query-full
-        public sealed class CollectionTimeout
+        private sealed class CollectionTimeout
         {
-            public static CollectionTimeout Instance { get; } = new();
-            private CollectionTimeout() { }
+            public static readonly CollectionTimeout Instance = new();
+
+            private CollectionTimeout()
+            {
+            }
         }
 
-        public class DeviceGroupQuery : UntypedActor
+        private readonly IImmutableDictionary<IActorRef, string> _actorToDeviceId;
+        private readonly long _requestId;
+        private readonly IActorRef _requester;
+
+        public DeviceGroupQuery(
+            IImmutableDictionary<IActorRef, string> actorToDeviceId,
+            long requestId,
+            IActorRef requester,
+            TimeSpan timeout)
         {
-            private ICancelable queryTimeoutTimer;
+            _actorToDeviceId = actorToDeviceId;
+            _requestId = requestId;
+            _requester = requester;
 
-            #region query-state
-            public DeviceGroupQuery(Dictionary<IActorRef, string> actorToDeviceId, long requestId, IActorRef requester, TimeSpan timeout)
+            // the deadline for the whole query - canceled automatically when this actor stops
+            Timers.StartSingleTimer("collection-timeout", CollectionTimeout.Instance, timeout);
+
+            WaitingForReplies(
+                ImmutableDictionary<string, ITemperatureReading>.Empty,
+                actorToDeviceId.Keys.ToImmutableHashSet());
+        }
+
+        // set by Akka.NET before the constructor body runs
+        public ITimerScheduler Timers { get; set; }
+
+        protected override void PreStart()
+        {
+            foreach (var deviceActor in _actorToDeviceId.Keys)
             {
-                ActorToDeviceId = actorToDeviceId;
-                RequestId = requestId;
-                Requester = requester;
-                Timeout = timeout;
-
-                queryTimeoutTimer = Context.System.Scheduler.ScheduleTellOnceCancelable(timeout, Self, CollectionTimeout.Instance, Self);
-                
-                Become(WaitingForReplies(new Dictionary<string, ITemperatureReading>(), new HashSet<IActorRef>(ActorToDeviceId.Keys)));
+                Context.Watch(deviceActor);
+                deviceActor.Tell(new ReadTemperature(_requestId));
             }
+        }
 
-            protected override void PreStart()
+        #region query-state
+        private void WaitingForReplies(
+            IImmutableDictionary<string, ITemperatureReading> repliesSoFar,
+            IImmutableSet<IActorRef> stillWaiting)
+        {
+            Receive<RespondTemperature>(response => response.RequestId == _requestId, response =>
             {
-                foreach (var deviceActor in ActorToDeviceId.Keys)
+                ITemperatureReading reading = response.Value.HasValue
+                    ? new Temperature(response.Value.Value)
+                    : TemperatureNotAvailable.Instance;
+
+                ReceivedResponse(Sender, reading, stillWaiting, repliesSoFar);
+            });
+
+            Receive<Terminated>(t =>
+                ReceivedResponse(t.ActorRef, DeviceNotAvailable.Instance, stillWaiting, repliesSoFar));
+
+            Receive<CollectionTimeout>(_ =>
+            {
+                var replies = repliesSoFar;
+                foreach (var deviceActor in stillWaiting)
                 {
-                    Context.Watch(deviceActor);
-                    deviceActor.Tell(new ReadTemperature(0));
+                    replies = replies.SetItem(_actorToDeviceId[deviceActor], DeviceTimedOut.Instance);
                 }
-            }
 
-            protected override void PostStop()
+                _requester.Tell(new RespondAllTemperatures(_requestId, replies));
+                Context.Stop(Self);
+            });
+        }
+        #endregion
+
+        #region query-collect-reply
+        private void ReceivedResponse(
+            IActorRef deviceActor,
+            ITemperatureReading reading,
+            IImmutableSet<IActorRef> stillWaiting,
+            IImmutableDictionary<string, ITemperatureReading> repliesSoFar)
+        {
+            // a device that answered and then stopped must not be counted twice
+            Context.Unwatch(deviceActor);
+
+            var deviceId = _actorToDeviceId[deviceActor];
+            var newStillWaiting = stillWaiting.Remove(deviceActor);
+            var newRepliesSoFar = repliesSoFar.SetItem(deviceId, reading);
+
+            if (newStillWaiting.Count == 0)
             {
-                queryTimeoutTimer.Cancel();
+                _requester.Tell(new RespondAllTemperatures(_requestId, newRepliesSoFar));
+                Context.Stop(Self);
             }
-
-            protected ILoggingAdapter Log { get; } = Context.GetLogger();
-            public Dictionary<IActorRef, string> ActorToDeviceId { get; }
-            public long RequestId { get; }
-            public IActorRef Requester { get; }
-            public TimeSpan Timeout { get; }
-
-            public UntypedReceive WaitingForReplies(
-                Dictionary<string, ITemperatureReading> repliesSoFar,
-                HashSet<IActorRef> stillWaiting)
+            else
             {
-                return message =>
-                {
-                    switch (message)
-                    {
-                        case RespondTemperature response when response.RequestId == 0:
-                            var deviceActor = Sender;
-                            ITemperatureReading reading = null;
-                            if (response.Value.HasValue)
-                            {
-                                reading = new Temperature(response.Value.Value);
-                            }
-                            else
-                            {
-                                reading = TemperatureNotAvailable.Instance;
-                            }
-                            ReceivedResponse(deviceActor, reading, stillWaiting, repliesSoFar);
-                            break;
-                        case Terminated t:
-                            ReceivedResponse(t.ActorRef, DeviceNotAvailable.Instance, stillWaiting, repliesSoFar);
-                            break;
-                        case CollectionTimeout _:
-                            var replies = new Dictionary<string, ITemperatureReading>(repliesSoFar);
-                            foreach (var actor in stillWaiting)
-                            {
-                                var deviceId = ActorToDeviceId[actor];
-                                replies.Add(deviceId, DeviceTimedOut.Instance);
-                            }
-                            Requester.Tell(new RespondAllTemperatures(RequestId, replies));
-                            Context.Stop(Self);
-                            break;
-                    }
-                };
+                Become(() => WaitingForReplies(newRepliesSoFar, newStillWaiting));
             }
-            #endregion
-
-            #region query-collect-reply
-            public void ReceivedResponse(
-                IActorRef deviceActor,
-                ITemperatureReading reading,
-                HashSet<IActorRef> stillWaiting,
-                Dictionary<string, ITemperatureReading> repliesSoFar)
-            {
-                Context.Unwatch(deviceActor);
-                var deviceId = ActorToDeviceId[deviceActor];
-                stillWaiting.Remove(deviceActor);
-
-                repliesSoFar.Add(deviceId, reading);
-
-                if (stillWaiting.Count == 0)
-                {
-                    Requester.Tell(new RespondAllTemperatures(RequestId, repliesSoFar));
-                    Context.Stop(Self);
-                }
-                else
-                {
-                    Context.Become(WaitingForReplies(repliesSoFar, stillWaiting));
-                }
-            }
-            #endregion   
-
-            protected override void OnReceive(object message)
-            {
-
-            }
-
-            public static Props Props(Dictionary<IActorRef, string> actorToDeviceId, long requestId, IActorRef requester, TimeSpan timeout) =>
-                Akka.Actor.Props.Create(() => new DeviceGroupQuery(actorToDeviceId, requestId, requester, timeout));
         }
         #endregion
     }
+    #endregion
 }

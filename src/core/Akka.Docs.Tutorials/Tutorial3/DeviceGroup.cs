@@ -6,88 +6,61 @@
 //-----------------------------------------------------------------------
 
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using Akka.Actor;
 using Akka.Event;
 
 namespace Tutorials.Tutorial3
 {
-    public static partial class MainDeviceGroup
+    #region device-group-full
+    public sealed record RequestDeviceList(long RequestId);
+
+    public sealed record ReplyDeviceList(long RequestId, IImmutableSet<string> Ids);
+
+    public sealed class DeviceGroup : ReceiveActor
     {
-        #region device-group-full
-        public sealed class RequestDeviceList
+        private sealed record DeviceTerminated(string DeviceId);
+
+        private readonly ILoggingAdapter _log = Context.GetLogger();
+        private readonly Dictionary<string, IActorRef> _deviceIdToActor = new();
+        private readonly string _groupId;
+
+        public DeviceGroup(string groupId)
         {
-            public RequestDeviceList(long requestId)
+            _groupId = groupId;
+
+            Receive<RequestTrackDevice>(msg => msg.GroupId == _groupId, msg =>
             {
-                RequestId = requestId;
-            }
-
-            public long RequestId { get; }
-        }
-
-        public sealed class ReplyDeviceList
-        {
-            public ReplyDeviceList(long requestId, ISet<string> ids)
-            {
-                RequestId = requestId;
-                Ids = ids;
-            }
-
-            public long RequestId { get; }
-            public ISet<string> Ids { get; }
-        }
-
-        public class DeviceGroup : UntypedActor
-        {
-            private Dictionary<string, IActorRef> deviceIdToActor = new();
-            private Dictionary<IActorRef, string> actorToDeviceId = new();
-
-            public DeviceGroup(string groupId)
-            {
-                GroupId = groupId;
-            }
-
-            protected override void PreStart() => Log.Info($"Device group {GroupId} started");
-            protected override void PostStop() => Log.Info($"Device group {GroupId} stopped");
-
-            protected ILoggingAdapter Log { get; } = Context.GetLogger();
-            protected string GroupId { get; }
-
-            protected override void OnReceive(object message)
-            {
-                switch (message)
+                if (!_deviceIdToActor.TryGetValue(msg.DeviceId, out var deviceActor))
                 {
-                    case RequestTrackDevice trackMsg when trackMsg.GroupId.Equals(GroupId):
-                        if (deviceIdToActor.TryGetValue(trackMsg.DeviceId, out var actorRef))
-                        {
-                            actorRef.Forward(trackMsg);
-                        }
-                        else
-                        {
-                            Log.Info($"Creating device actor for {trackMsg.DeviceId}");
-                            var deviceActor = Context.ActorOf(Device.Props(trackMsg.GroupId, trackMsg.DeviceId), $"device-{trackMsg.DeviceId}");
-                            Context.Watch(deviceActor);
-                            actorToDeviceId.Add(deviceActor, trackMsg.DeviceId);
-                            deviceIdToActor.Add(trackMsg.DeviceId, deviceActor);
-                            deviceActor.Forward(trackMsg);
-                        }
-                        break;
-                    case RequestTrackDevice trackMsg:
-                        Log.Warning($"Ignoring TrackDevice request for {trackMsg.GroupId}. This actor is responsible for {GroupId}.");
-                        break;
-                    case RequestDeviceList deviceList:
-                        Sender.Tell(new ReplyDeviceList(deviceList.RequestId, new HashSet<string>(deviceIdToActor.Keys)));
-                        break;
-                    case Terminated t:
-                        var deviceId = actorToDeviceId[t.ActorRef];
-                        Log.Info($"Device actor for {deviceId} has been terminated");
-                        actorToDeviceId.Remove(t.ActorRef);
-                        deviceIdToActor.Remove(deviceId);
-                        break;
+                    _log.Info("Creating device actor for {DeviceId}", msg.DeviceId);
+                    deviceActor = Context.ActorOf(
+                        Props.Create(() => new Device(msg.GroupId, msg.DeviceId)), $"device-{msg.DeviceId}");
+                    Context.WatchWith(deviceActor, new DeviceTerminated(msg.DeviceId));
+                    _deviceIdToActor.Add(msg.DeviceId, deviceActor);
                 }
-            }
 
-            public static Props Props(string groupId) => Akka.Actor.Props.Create(() => new DeviceGroup(groupId));
+                deviceActor.Forward(msg);
+            });
+
+            Receive<RequestTrackDevice>(msg =>
+                _log.Warning("Ignoring TrackDevice request for {RequestedGroupId}. This actor is responsible for {GroupId}.",
+                    msg.GroupId, _groupId));
+
+            Receive<RequestDeviceList>(msg =>
+                // an immutable copy: the reply must not change after it leaves this actor
+                Sender.Tell(new ReplyDeviceList(msg.RequestId, _deviceIdToActor.Keys.ToImmutableHashSet())));
+
+            Receive<DeviceTerminated>(msg =>
+            {
+                _log.Info("Device actor for {DeviceId} has been terminated", msg.DeviceId);
+                _deviceIdToActor.Remove(msg.DeviceId);
+            });
         }
-        #endregion
+
+        protected override void PreStart() => _log.Info("Device group {GroupId} started", _groupId);
+
+        protected override void PostStop() => _log.Info("Device group {GroupId} stopped", _groupId);
     }
+    #endregion
 }

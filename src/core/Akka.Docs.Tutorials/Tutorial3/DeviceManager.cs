@@ -11,69 +11,53 @@ using Akka.Event;
 
 namespace Tutorials.Tutorial3
 {
-    #region device-manager-full
-    public static partial class MainDeviceGroup
+    #region device-manager-msgs
+    public sealed record RequestTrackDevice(string GroupId, string DeviceId);
+
+    public sealed class DeviceRegistered
     {
-        #region device-manager-msgs
-        public sealed class RequestTrackDevice
-        {
-            public RequestTrackDevice(string groupId, string deviceId)
-            {
-                GroupId = groupId;
-                DeviceId = deviceId;
-            }
+        public static readonly DeviceRegistered Instance = new();
 
-            public string GroupId { get; }
-            public string DeviceId { get; }
+        private DeviceRegistered()
+        {
         }
+    }
+    #endregion
 
-        public sealed class DeviceRegistered
+    #region device-manager-full
+    public sealed class DeviceManager : ReceiveActor
+    {
+        // delivered by WatchWith when a group actor stops
+        private sealed record DeviceGroupTerminated(string GroupId);
+
+        private readonly ILoggingAdapter _log = Context.GetLogger();
+        private readonly Dictionary<string, IActorRef> _groupIdToActor = new();
+
+        public DeviceManager()
         {
-            public static DeviceRegistered Instance { get; } = new();
-            private DeviceRegistered() { }
-        }
-        #endregion
-
-        public class DeviceManager : UntypedActor
-        {
-            private Dictionary<string, IActorRef> groupIdToActor = new();
-            private Dictionary<IActorRef, string> actorToGroupId = new();
-
-            protected override void PreStart() => Log.Info("DeviceManager started");
-            protected override void PostStop() => Log.Info("DeviceManager stopped");
-
-            protected ILoggingAdapter Log { get; } = Context.GetLogger();
-
-            protected override void OnReceive(object message)
+            Receive<RequestTrackDevice>(msg =>
             {
-                switch (message)
+                if (!_groupIdToActor.TryGetValue(msg.GroupId, out var groupActor))
                 {
-                    case RequestTrackDevice trackMsg:
-                        if (groupIdToActor.TryGetValue(trackMsg.GroupId, out var actorRef))
-                        {
-                            actorRef.Forward(trackMsg);
-                        }
-                        else
-                        {
-                            Log.Info($"Creating device group actor for {trackMsg.GroupId}");
-                            var groupActor = Context.ActorOf(DeviceGroup.Props(trackMsg.GroupId), $"group-{trackMsg.GroupId}");
-                            Context.Watch(groupActor);
-                            groupActor.Forward(trackMsg);
-                            groupIdToActor.Add(trackMsg.GroupId, groupActor);
-                            actorToGroupId.Add(groupActor, trackMsg.GroupId);
-                        }
-                        break;
-                    case Terminated t:
-                        var groupId = actorToGroupId[t.ActorRef];
-                        Log.Info($"Device group actor for {groupId} has been terminated");
-                        actorToGroupId.Remove(t.ActorRef);
-                        groupIdToActor.Remove(groupId);
-                        break;
+                    _log.Info("Creating device group actor for {GroupId}", msg.GroupId);
+                    groupActor = Context.ActorOf(Props.Create(() => new DeviceGroup(msg.GroupId)), $"group-{msg.GroupId}");
+                    Context.WatchWith(groupActor, new DeviceGroupTerminated(msg.GroupId));
+                    _groupIdToActor.Add(msg.GroupId, groupActor);
                 }
-            }
 
-            public static Props Props() => Akka.Actor.Props.Create<DeviceManager>();
+                groupActor.Forward(msg);
+            });
+
+            Receive<DeviceGroupTerminated>(msg =>
+            {
+                _log.Info("Device group actor for {GroupId} has been terminated", msg.GroupId);
+                _groupIdToActor.Remove(msg.GroupId);
+            });
         }
+
+        protected override void PreStart() => _log.Info("DeviceManager started");
+
+        protected override void PostStop() => _log.Info("DeviceManager stopped");
     }
     #endregion
 }

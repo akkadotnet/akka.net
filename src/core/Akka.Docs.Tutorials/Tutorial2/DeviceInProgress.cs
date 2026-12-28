@@ -5,11 +5,6 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Event;
 
@@ -20,78 +15,47 @@ namespace Tutorials.Tutorial2
         #region read-protocol-1
         public sealed class ReadTemperature
         {
-            public static ReadTemperature Instance { get; } = new();
-            private ReadTemperature() { }
-        }
+            public static readonly ReadTemperature Instance = new();
 
-        public sealed class RespondTemperature
-        {
-            public RespondTemperature(double? value)
+            private ReadTemperature()
             {
-                Value = value;
             }
-
-            public double? Value { get; }
         }
+
+        public sealed record RespondTemperature(double? Value);
         #endregion
     }
 
     public static class DeviceInProgress2
     {
         #region read-protocol-2
-        public sealed class ReadTemperature
-        {
-            public ReadTemperature(long requestId)
-            {
-                RequestId = requestId;
-            }
+        public sealed record ReadTemperature(long RequestId);
 
-            public long RequestId { get; }
-        }
-
-        public sealed class RespondTemperature
-        {
-            public RespondTemperature(long requestId, double? value)
-            {
-                RequestId = requestId;
-                Value = value;
-            }
-
-            public long RequestId { get; }
-            public double? Value { get; }
-        }
+        public sealed record RespondTemperature(long RequestId, double? Value);
         #endregion
 
         #region device-with-read
-        public class Device : UntypedActor
+        public sealed class Device : ReceiveActor
         {
-            private  double? _lastTemperatureReading = null;
+            private readonly ILoggingAdapter _log = Context.GetLogger();
+            private readonly string _groupId;
+            private readonly string _deviceId;
+            private double? _lastTemperatureReading = null; // no reading yet
 
             public Device(string groupId, string deviceId)
             {
-                GroupId = groupId;
-                DeviceId = deviceId;
+                _groupId = groupId;
+                _deviceId = deviceId;
+
+                Receive<ReadTemperature>(read =>
+                    Sender.Tell(new RespondTemperature(read.RequestId, _lastTemperatureReading)));
             }
 
-            protected override void PreStart() => Log.Info($"Device actor {GroupId}-{DeviceId} started");
-            protected override void PostStop() => Log.Info($"Device actor {GroupId}-{DeviceId} stopped");
+            protected override void PreStart() =>
+                _log.Info("Device actor {GroupId}-{DeviceId} started", _groupId, _deviceId);
 
-            protected ILoggingAdapter Log { get; } = Context.GetLogger();
-            protected string GroupId { get; }
-            protected string DeviceId { get; }
-
-            protected override void OnReceive(object message)
-            {
-                switch (message)
-                {
-                    case MainDevice.ReadTemperature read:
-                        Sender.Tell(new RespondTemperature(read.RequestId, _lastTemperatureReading));
-                        break;
-                }
-            }
-
-            public static Props Props(string groupId, string deviceId) =>
-                Akka.Actor.Props.Create(() => new Device(groupId, deviceId));
+            protected override void PostStop() =>
+                _log.Info("Device actor {GroupId}-{DeviceId} stopped", _groupId, _deviceId);
         }
         #endregion
     }
@@ -99,15 +63,7 @@ namespace Tutorials.Tutorial2
     public static class DeviceInProgress3
     {
         #region write-protocol-1
-        public sealed class RecordTemperature
-        {
-            public RecordTemperature(double value)
-            {
-                Value = value;
-            }
-
-            public double Value { get; }
-        }
+        public sealed record RecordTemperature(double Value);
         #endregion
     }
 }

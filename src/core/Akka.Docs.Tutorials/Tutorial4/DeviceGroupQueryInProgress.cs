@@ -6,99 +6,54 @@
 //-----------------------------------------------------------------------
 
 using System;
-using System.Collections.Generic;
+using System.Collections.Immutable;
 using Akka.Actor;
-using Akka.Event;
-using static Tutorials.Tutorial4.MainDeviceGroup;
 
 namespace Tutorials.Tutorial4
 {
     public static class DeviceGroupQueryInProgress
     {
-        
-        
-
         #region query-outline
-        public sealed class CollectionTimeout
+        public sealed class DeviceGroupQuery : ReceiveActor, IWithTimers
         {
-            public static CollectionTimeout Instance { get; } = new();
-            private CollectionTimeout() { }
-        }    
-            
-        public class DeviceGroupQuery : UntypedActor
-        {
-            private ICancelable queryTimeoutTimer;
-
-            public DeviceGroupQuery(Dictionary<IActorRef, string> actorToDeviceId, long requestId, IActorRef requester, TimeSpan timeout)
+            private sealed class CollectionTimeout
             {
-                ActorToDeviceId = actorToDeviceId;
-                RequestId = requestId;
-                Requester = requester;
-                Timeout = timeout;
+                public static readonly CollectionTimeout Instance = new();
 
-                queryTimeoutTimer = Context.System.Scheduler.ScheduleTellOnceCancelable(timeout, Self, CollectionTimeout.Instance, Self);
+                private CollectionTimeout()
+                {
+                }
             }
+
+            private readonly IImmutableDictionary<IActorRef, string> _actorToDeviceId;
+            private readonly long _requestId;
+            private readonly IActorRef _requester;
+
+            public DeviceGroupQuery(
+                IImmutableDictionary<IActorRef, string> actorToDeviceId,
+                long requestId,
+                IActorRef requester,
+                TimeSpan timeout)
+            {
+                _actorToDeviceId = actorToDeviceId;
+                _requestId = requestId;
+                _requester = requester;
+
+                // the deadline for the whole query - canceled automatically when this actor stops
+                Timers.StartSingleTimer("collection-timeout", CollectionTimeout.Instance, timeout);
+            }
+
+            // set by Akka.NET before the constructor body runs
+            public ITimerScheduler Timers { get; set; }
 
             protected override void PreStart()
             {
-                foreach (var deviceActor in ActorToDeviceId.Keys)
+                foreach (var deviceActor in _actorToDeviceId.Keys)
                 {
                     Context.Watch(deviceActor);
-                    deviceActor.Tell(new ReadTemperature(0));
+                    deviceActor.Tell(new ReadTemperature(_requestId));
                 }
             }
-
-            protected override void PostStop()
-            {
-                queryTimeoutTimer.Cancel();
-            }
-
-            protected ILoggingAdapter Log { get; } = Context.GetLogger();
-            public Dictionary<IActorRef, string> ActorToDeviceId { get; }
-            public long RequestId { get; }
-            public IActorRef Requester { get; }
-            public TimeSpan Timeout { get; }
-
-            protected override void OnReceive(object message)
-            {
-
-            }
-
-            public static Props Props(Dictionary<IActorRef, string> actorToDeviceId, long requestId, IActorRef requester, TimeSpan timeout) =>
-                Akka.Actor.Props.Create(() => new DeviceGroupQuery(actorToDeviceId, requestId, requester, timeout));
-        }
-        #endregion
-    }
-
-    public static class DeviceGroupInProgress2
-    {
-        #region query-added
-        public class DeviceGroup : UntypedActor
-        {
-            private Dictionary<IActorRef, string> actorToDeviceId = new();
-
-            public DeviceGroup(string groupId)
-            {
-                GroupId = groupId;
-            }
-
-            protected override void PreStart() => Log.Info($"Device group {GroupId} started");
-            protected override void PostStop() => Log.Info($"Device group {GroupId} stopped");
-
-            protected ILoggingAdapter Log { get; } = Context.GetLogger();
-            protected string GroupId { get; }
-
-            protected override void OnReceive(object message)
-            {
-                switch (message)
-                {
-                    case RequestAllTemperatures r:
-                        Context.ActorOf(DeviceGroupQuery.Props(actorToDeviceId, r.RequestId, Sender, TimeSpan.FromSeconds(3)));
-                        break;
-                }
-            }
-
-            public static Props Props(string groupId) => Akka.Actor.Props.Create(() => new DeviceGroup(groupId));
         }
         #endregion
     }

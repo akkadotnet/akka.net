@@ -5,203 +5,177 @@ title: Part 4. Querying a Group of Devices
 
 # Part 4: Querying a Group of Devices
 
-The conversational patterns we have seen so far were simple in the sense that they required no or little state to be kept in the
-actor that is only relevant to the conversation. Our device actors either simply returned a reading, which required no
-state change, recorded a temperature, which was required an update of a single field, or in the most complex case,
-managing groups and devices, we had to add or remove simple entries from a map.
+The conversations so far needed little or no state beyond the actors' own data. A device returned a reading or updated one field. The group and manager added and removed dictionary entries.
 
-In this chapter, we will see a more complex example. Our goal is to add a new service to the group device actor, one which
-allows querying the temperature from all running devices. Let us start by investigating how we want our query API to
-behave.
+In this part you'll build something more involved: a query that collects the temperature from every running device in a group. Start by deciding how the query should behave.
 
-The very first issue we face is that the set of devices is dynamic, and each device is represented by an actor that
-can stop at any time. At the beginning of the query, we need to ask all of the device actors for the current temperature
-that we know about. However, during the lifecycle of the query:
+The set of devices is dynamic, and any device actor can stop at any moment. The query has to ask every device actor for its current temperature, but while it's running:
 
-* A device actor may stop and not respond back with a temperature reading.
-* A new device actor might start up, but we missed asking it for the current temperature.
+* A device actor might stop without replying.
+* A new device actor might start, and the query never asked it.
 
-There are many approaches that can be taken to address these issues, but the important point is to settle on what is
-the desired behavior. We will pick the following two guarantees:
+There are several reasonable ways to handle this. What matters is deciding on a behavior. This tutorial picks two guarantees:
 
-* When a query arrives at the group, the group actor takes a _snapshot_ of the existing device actors and will only
-   ask those for the temperature. Actors that are started _after_ the arrival of the query are simply ignored.
-* When an actor stops during the query without answering (i.e. before all the actors we asked for the temperature
-   responded) we simply report back that fact to the sender of the query message.
+* When a query arrives, the group takes a snapshot of its current device actors and asks only those. Device actors that start after the query arrived are ignored.
+* If a device actor stops before replying, the query reports that the device isn't available.
 
-Apart from device actors coming and going dynamically, some actors might take a long time to answer, for example, because
-they are stuck in an accidental infinite loop, or because they failed due to a bug and dropped our request. Ideally,
-we would like to give a deadline to our query:
+Some devices might also take a long time to answer: they could be stuck in an accidental infinite loop, or they could have failed and dropped the request. So the query gets a deadline:
 
-* The query is considered completed if either all actors have responded (or confirmed being stopped), or we reach
-   the deadline.
+* The query is complete when every device has replied or stopped, or when the deadline passes, whichever comes first.
 
-Given these decisions, and the fact that a device might not have a temperature to record, we can define four states
-that each device can be in, according to the query:
+That gives four states a device can be in, as far as the query is concerned:
 
-* It has a temperature available: `Temperature`.
-* It has responded, but has no temperature available yet: `TemperatureNotAvailable`.
-* It has stopped before answering: `DeviceNotAvailable`.
-* It did not respond before the deadline: `DeviceTimedOut`.
+* It replied with a temperature: `Temperature`.
+* It replied, but has no reading yet: `TemperatureNotAvailable`.
+* It stopped before replying: `DeviceNotAvailable`.
+* It didn't reply before the deadline: `DeviceTimedOut`.
 
-Summarizing these in message types we can add the following to `DeviceGroup`:
+Here's the query protocol:
 
-[!code-csharp[DeviceGroup.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroup.cs?name=query-protocol)]
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroup.cs?name=query-protocol)]
+
+`RequestAllTemperatures` carries a `GroupId` so `DeviceManager` can route it to the right group, as you'll see at the end of this part. The reply uses an immutable dictionary, for the reasons covered in part 2.
 
 ## Implementing the Query
 
-One of the approaches for implementing the query could be to add more code to the group device actor. While this is
-possible, in practice this can be very cumbersome and error prone. When we start a query, we need to take a snapshot
-of the devices present at the start of the query and start a timer so that we can enforce the deadline. Unfortunately,
-during the time we execute a query _another query_ might just arrive. For this other query, of course, we need to keep
-track of the exact same information but isolated from the previous query. This complicates the code and also poses
-some problems. For example, we would need a data structure that maps the `IActorRef`s of the devices to the queries
-that use that device, so that they can be notified when such a device terminates, i.e. a `Terminated` message is
-received.
+You could add the query logic to the group actor itself, but it gets messy fast. Each query needs a snapshot of the devices and a timer for its deadline, and a second query can arrive while the first is still running. The group would have to keep all of that state separately for each query, and work out which queries to update whenever a device stops.
 
-There is a much simpler approach that is superior in every way, and it is the one we will implement. We will create
-an actor that represents a _single query_ and which performs the tasks needed to complete the query on behalf of the
-group actor. So far we have created actors that belonged to classical domain objects, but now, we will create an
-actor that represents a process or task rather than an entity. This move keeps our group device actor simple and gives
-us better ways to test the query capability in isolation.
+There's a simpler approach. Create a new actor for each query. It does all the work for that one query and then stops. So far your actors have represented things in the domain, like devices and groups. This one represents a process: a task with a beginning and an end. The group stays simple, and you can test the query on its own. Bootcamp's ["Writing Sagas with Actors, Message Stashing, and IWithTimers"](https://petabridge.com/bootcamp/lessons/unit-1/akkadotnet-sagas/) builds a larger actor in the same style.
 
-First, we need to design the lifecycle of our query actor. This consists of identifying its initial state, then
-the first action to be taken by the actor, then, the cleanup if necessary. There are a few things the query should
-need to be able to work:
+The query actor needs four things from the group:
 
-* The snapshot of active device actors to query, and their IDs.
-* The requestID of the request that started the query (so we can include it in the reply).
-* The `IActorRef` of the actor who sent the group actor the query. We will send the reply to this actor directly.
-* A timeout parameter, how long the query should wait for replies. Keeping this as a parameter will simplify testing.
+* The snapshot of device actors to ask, with their device IDs.
+* The request ID of the query, to put in the final reply.
+* The `IActorRef` of the actor that sent the query, which gets the final reply.
+* A timeout. Taking it as a parameter keeps the tests fast.
 
-Since we need to have a timeout for how long we are willing to wait for responses, it is time to introduce a new feature that we have
-not used yet: timers. Akka has a built-in scheduler facility for this exact purpose. Using it is simple, the
-`ScheduleTellOnceCancelable(time, actorRef, message, sender)` method will schedule the message `message` into the future by the
-specified `time` and send it to the actor `actorRef`. To implement our query timeout we need to create a message
-that represents the query timeout. We create a simple message `CollectionTimeout` without any parameters for
-this purpose. The return value from `ScheduleTellOnceCancelable` is a `ICancellable` which can be used to cancel the timer
-if the query finishes successfully in time. Getting the scheduler is possible from the `ActorSystem`, which, in turn,
-is accessible from the actor's context: `Context.System.Scheduler`.
+### Enforcing the Deadline With Timers
 
-At the start of the query, we need to ask each of the device actors for the current temperature. To be able to quickly
-detect devices that stopped before they got the `ReadTemperature` message we will also watch each of the actors. This
-way, we get `Terminated` messages for those that stop during the lifetime of the query, so we don't need to wait
-until the timeout to mark these as not available.
+To enforce the deadline, the query sends itself a message in the future. An actor that implements `IWithTimers` gets a `Timers` property, and `Timers.StartSingleTimer(key, message, delay)` delivers `message` to the actor once `delay` has passed. The query uses a private `CollectionTimeout` message for this. Starting another timer with the same key replaces the first one.
 
-Putting together all these, the outline of our actor looks like this:
+Timers belong to the actor. When the actor stops or restarts, its timers are canceled automatically, so a query that finishes early leaves nothing behind. Compare `Context.System.Scheduler.ScheduleTellOnceCancelable()`, which isn't tied to the actor: you'd have to keep the `ICancelable` it returns and cancel it yourself in `PostStop()`, and the analyzers flag code that doesn't as [AK1004](xref:AK1004).
 
-[!code-csharp[DeviceGroupQueryInProgress.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQueryInProgress.cs?name=query-outline)]
+This is an absolute deadline. It fires a fixed time after the query starts, no matter how many replies arrive in the meantime. `Context.SetReceiveTimeout()`, which part 3 suggested for idle devices, works the other way: it fires after a period with no messages, and every message restarts the clock, so a query whose devices reply slowly but steadily would never time out.
 
-The query actor, apart from the pending timer, has one stateful aspect about it: the actors that did not answer so far or,
-from the other way around, the set of actors that have replied or stopped. One way to track this state is
-to create a mutable field in the actor. There is another approach. It is also possible to change how
-the actor responds to messages. By default, the `OnReceive` block defines the behavior of the actor, but it is possible
-to change it, several times, during the life of the actor. This is possible by calling `Context.Become(newBehavior)`
-where `newBehavior` is anything with type `UntypedReceive`. A `UntypedReceive` is just a function (or an object, if you like) that
-can be returned from another function. We will leverage this feature to track the state of our actor.
+When the query starts, it sends `ReadTemperature` to each device actor and watches each one. If a device stops before replying, the query gets a `Terminated` message right away instead of waiting for the deadline.
 
-As the first step, instead of defining `OnReceive` directly, we delegate to another function to create the `UntypedReceive`, which
-we will call `WaitingForReplies`. This will keep track of two changing values, a `Dictionary` of already received replies
-and a `HashSet` of actors that we still wait on. We have three events that we should act on. We can receive a
-`RespondTemperature` message from one of the devices. Second, we can receive a `Terminated` message for a device actor
-that has been stopped in the meantime. Finally, we can reach the deadline and receive a `CollectionTimeout`. In the
-first two cases, we need to keep track of the replies, which we now simply delegate to a method `ReceivedResponse` which
-we will discuss later. In the case of timeout, we need to simply take all the actors that have not yet replied yet
-(the members of the set `stillWaiting`) and put a `DeviceTimedOut` as the status in the final reply. Then we
-reply to the submitter of the query with the collected results and stop the query actor:
+Here's the outline of the query actor:
 
-[!code-csharp[DeviceGroupQuery.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQuery.cs?name=query-state)]
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQueryInProgress.cs?name=query-outline)]
 
-What is not yet clear is how we will "mutate" the `answersSoFar` and `stillWaiting` data structures. One important
-thing to note is that the function `WaitingForReplies` **does not handle the messages directly. It returns an `UntypedReceive`
-function that will handle the messages**. This means that if we call `WaitingForReplies` again, with different parameters,
-then it returns a brand new `UntypedReceive` that will use those new parameters. We have seen how we
-can install the initial `UntypedReceive` by simply returning it from `OnReceive`. In order to install a new one, to record a
-new reply, for example, we need some mechanism. This mechanism is the method `Context.Become(newReceive)` which will
-_change_ the actor's message handling function to the provided `newReceive` function. You can imagine that before
-starting, your actor automatically calls `Context.Become(receive)`, i.e. installing the `UntypedReceive` function that
-is returned from `OnReceive`. This is another important observation: **it is not `OnReceive` that handles the messages,
-it just returns a `UntypedReceive` function that will actually handle the messages**.
+The query sends each device the query's own request ID. A query actor exists for exactly one request, so its request ID already identifies the conversation, and the device echoes it back. If a device reply ever shows up in a log or in dead letters, you can tell which query it belonged to.
 
-We now have to figure out what to do in `ReceivedResponse`. First, we need to record the new result in the map
-`repliesSoFar` and remove the actor from `stillWaiting`. The next step is to check if there are any remaining actors
-we are waiting for. If there is none, we send the result of the query to the original requester and stop
-the query actor. Otherwise, we need to update the `repliesSoFar` and `stillWaiting` structures and wait for more
-messages.
+### Tracking Replies With Become
 
-In the code before, we treated `Terminated` as the implicit response `DeviceNotAvailable`, so `ReceivedResponse` does
-not need to do anything special. However, there is one small task we still need to do. It is possible that we receive a proper
-response from a device actor, but then it stops during the lifetime of the query. We don't want this second event
-to overwrite the already received reply. In other words, we don't want to receive `Terminated` after we recorded the
-response. This is simple to achieve by calling `Context.Unwatch(ref)`. This method also ensures that we don't
-receive `Terminated` events that are already in the mailbox of the actor. It is also safe to call this multiple times,
-only the first call will have any effect, the rest is simply ignored.
+Apart from the timer, the query has one piece of changing state: which devices have answered and what they said. You could keep that in mutable fields. Akka.NET offers another option: change the actor's behavior.
 
-With all this knowledge, we can create the `ReceivedResponse` method:
+A `ReceiveActor` registers its handlers with `Receive<T>()`. Calling `Become(method)` throws away the current handlers and runs `method` to register new ones. If that method takes parameters, the handlers it registers can use them, so each call to `Become` can install the same handlers with new state.
 
-[!code-csharp[DeviceGroupQuery.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQuery.cs?name=query-collect-reply)]
+The query's behavior is a method called `WaitingForReplies`. It takes the replies collected so far and the set of device actors it's still waiting on, and handles three messages:
 
-It is quite natural to ask at this point, what have we gained by using the `Context.Become()` trick instead of
-just making the `repliesSoFar` and `stillWaiting` structures mutable fields of the actor? In this
-simple example, not that much. The value of this style of state keeping becomes more evident when you suddenly have
-_more kinds_ of states. Since each state
-might have temporary data that is relevant itself, keeping these as fields would pollute the global state
-of the actor, i.e. it is unclear what fields are used in what state. Using parameterized `OnReceive` "factory"
-methods we can keep data private that is only relevant to the state. It is still a good exercise to
-rewrite the query using mutable fields instead of `Context.Become()`. However, it is recommended to get comfortable
-with the solution we have used here as it helps structuring more complex actor code in a cleaner and more maintainable way.
+* A `RespondTemperature` from a device.
+* A `Terminated` for a device actor that stopped. The query treats it as a reply of `DeviceNotAvailable`.
+* The `CollectionTimeout`. Every device that hasn't replied yet is marked `DeviceTimedOut`, the query sends the results to the requester, and it stops.
 
-Our query actor is now done:
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQuery.cs?name=query-state)]
 
-[!code-csharp[DeviceGroupQuery.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQuery.cs?name=query-full)]
+The first two cases share a method, `ReceivedResponse`. It records the reply and removes the device from the set it's waiting on. If that was the last device, it sends the results to the requester and stops. Otherwise it calls `Become` with the updated collections and waits for more.
 
-## Testing
+A device could reply and then stop before the query finishes. Its `Terminated` must not overwrite the reply that already arrived. `Context.Unwatch(deviceActor)` prevents that: once you unwatch an actor, you won't get its `Terminated`, even one that's already in the mailbox. Calling it more than once is harmless.
 
-Now let's verify the correctness of the query actor implementation. There are various scenarios we need to test individually to make
-sure everything works as expected. To be able to do this, we need to simulate the device actors somehow to exercise
-various normal or failure scenarios. Thankfully we took the list of collaborators (actually a `Dictionary`) as a parameter
-to the query actor, so we can easily pass in `TestProbe` references. In our first test, we try out the case when
-there are two devices and both report a temperature:
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQuery.cs?name=query-collect-reply)]
 
-[!code-csharp[DeviceGroupQuerySpec.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQuerySpec.cs?name=query-test-normal)]
+What does `Become` buy you over two mutable fields? In an actor this small, not much. The approach pays off when an actor has several states, each with its own data. Fields are visible in every state, so it's hard to tell which fields matter when. With `Become`, each state's data lives in that state's parameters. Because the collections are immutable, each call to `Become` hands the new behavior its own values, and no earlier state can change them. Rewriting the query with mutable fields is still a good exercise. ["Akka.NET Actors' Hidden Super Power: Behavior Switching"](https://petabridge.com/blog/akka-actor-behavior-switching/) goes further.
 
-That was the happy case, but we know that sometimes devices cannot provide a temperature measurement. This
-scenario is just slightly different from the previous:
+Here's the finished query actor:
 
-[!code-csharp[DeviceGroupQuerySpec.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQuerySpec.cs?name=query-test-no-reading)]
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQuery.cs?name=query-full)]
 
-We also know, that sometimes device actors stop before answering:
+## Testing the Query
 
-[!code-csharp[DeviceGroupQuerySpec.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQuerySpec.cs?name=query-test-stopped)]
+The query takes its device actors as a parameter, so the tests can pass in `TestProbe`s and make them behave like working, empty, stopped or silent devices. These are isolated actor tests, so they use the plain TestKit.
 
-If you remember, there is another case related to device actors stopping. It is possible that we get a normal reply
-from a device actor, but then receive a `Terminated` for the same actor later. In this case, we would like to keep
-the first reply and not mark the device as `DeviceNotAvailable`. We should test this, too:
+The first test covers two devices that both report a temperature:
 
-[!code-csharp[DeviceGroupQuerySpec.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQuerySpec.cs?name=query-test-stopped-later)]
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQuerySpec.cs?name=query-test-normal)]
 
-The final case is when not all devices respond in time. To keep our test relatively fast, we will construct the
-`DeviceGroupQuery` actor with a smaller timeout:
+Sometimes a device has no reading yet:
 
-[!code-csharp[DeviceGroupQuerySpec.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQuerySpec.cs?name=query-test-timeout)]
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQuerySpec.cs?name=query-test-no-reading)]
 
-Our query works as expected now, it is time to include this new functionality in the `DeviceGroup` actor now.
+Sometimes a device stops before it answers. Stopping a `TestProbe` with a `PoisonPill` stands in for a device actor that stops:
+
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQuerySpec.cs?name=query-test-stopped)]
+
+A device that answers and then stops should keep its reading, not turn into `DeviceNotAvailable`:
+
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQuerySpec.cs?name=query-test-stopped-later)]
+
+The last case is a device that never answers. A one-second timeout keeps the test fast:
+
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQuerySpec.cs?name=query-test-timeout)]
 
 ## Adding the Query Capability to the Group
 
-Including the query feature in the group actor is fairly simple now. We did all the heavy lifting in the query actor
-itself, the group actor only needs to create it with the right initial parameters and nothing else.
+The query actor does the hard work, so adding the query to the group is short. The group creates a query actor with the right parameters and moves on:
 
-[!code-csharp[DeviceGroupQueryInProgress.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQueryInProgress.cs?name=query-added)]
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroup.cs?name=query-added)]
 
-It is probably worth reiterating what we said at the beginning of the chapter: By keeping the temporary state
-that is only relevant to the query itself in a separate actor we keep the group actor implementation very simple. It delegates
-everything to child actors and therefore does not have to keep state that is not relevant to its core business. Also, multiple queries can
-now run parallel to each other, in fact, as many as needed. In our case querying an individual device actor is a fast operation, but
-if this were not the case, for example, because the remote sensors need to be contacted over the network, this design
-would significantly improve throughput.  
+When the group has no devices, it answers right away, since there's nothing to query. Otherwise, two parts of the handler need explaining. The first is the snapshot:
 
-We close this chapter by testing that everything works together. This test is just a variant of the previous ones,
-now exercising the group query feature:
+> [!WARNING]
+> Never hand an actor's mutable state to another actor. The group builds the query's `Props` while it processes the request, but the query reads the device list later, on its own thread, while the group keeps adding and removing devices. Passing the group's own dictionary would be a data race, and it would break the snapshot guarantee too, because the query would see devices added after it started and could lose track of devices it's still waiting on. `ToImmutableDictionary()` gives the query its own copy that nothing else can change.
 
-[!code-csharp[DeviceGroupSpec.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupSpec.cs?name=group-query-integration-test)]
+The second is the requester:
+
+> [!NOTE]
+> `Sender` is only valid while an actor processes the current message. The query actor runs later, and inside it `Sender` refers to whoever sent the query its current message, usually a device. So the group reads `Sender` now and passes it to the query's constructor as the requester. Reading `Sender` too late is a common mistake, and the analyzers catch a related form of it: reading `Sender` inside an async callback ([AK1005](xref:AK1005)).
+
+Keeping the query's temporary state in its own actor keeps the group simple. The group delegates the work to a child and doesn't have to track anything that isn't part of its own job. Any number of queries can run at the same time, each in its own actor. Reading a device actor is fast here, but if each read had to reach a remote sensor over the network, running queries in parallel would make a big difference to throughput.
+
+`DeviceManager` routes queries to the right group, using the request's `GroupId`. A group that doesn't exist has no devices, so the manager answers for it with an empty result:
+
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceManager.cs?name=device-manager-query)]
+
+Because the manager forwards the request, the group sees the original asker as `Sender`, and the query actor replies straight to it.
+
+A final test checks that the pieces work together, this time through a real group:
+
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupSpec.cs?name=group-query-integration-test)]
+
+## Calling the Actors From .NET Code
+
+The last step is the one every real application needs: reaching the actors from ordinary .NET code. This `BackgroundService` asks the `DeviceManager` for a group's temperatures every ten seconds and logs the result:
+
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/IotApp.cs?name=temperature-report-service)]
+
+The service gets the `DeviceManager` through `IRequiredActor<DeviceManager>`, the key you registered in `AddIotActors()`. `IRequiredActor<T>` gives you the `IActorRef` in two ways:
+
+* `ActorRef` reads the registry immediately, and throws if the actor isn't registered yet. Use it in code that runs after startup, such as an HTTP request handler.
+* `GetAsync()` waits until the actor is registered. A `BackgroundService` can start while the host is still starting, so it uses `GetAsync()`, with the stopping token so it doesn't wait forever.
+
+The service uses `Ask`, because it isn't an actor and needs the reply. The `Ask` timeout is longer than the group's 3-second query deadline. The query always replies once its deadline passes, so an `AskTimeoutException` means something bigger went wrong, and the service logs it and tries again on the next round. Each request also gets its own request ID.
+
+Register the service with the host:
+
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/IotApp.cs?name=iot-app)]
+
+Run the application, and the service logs a report every ten seconds:
+
+```text
+info: Tutorials.Tutorial4.TemperatureReportService[0]
+      Temperatures for group home: []
+```
+
+The list is empty because nothing registers devices yet. That's the job of the networking layer this tutorial leaves out. The hosted test below plays that role: it registers two devices through the `DeviceManager` it gets from the `ActorRegistry`, records a reading, and makes the same `Ask` call the service makes:
+
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceManagerSpec.cs?name=hosted-query-test)]
+
+## What Is Next?
+
+You've built a complete, tested component on Akka.Hosting: an actor hierarchy that registers devices, tracks their readings and answers queries across a whole group, plus a .NET service that calls into it. From here:
+
+* [Akka.Hosting](xref:akka-hosting) covers configuration, dependency injection, logging and the rest of the hosting integration, including how to add remoting, clustering and persistence.
+* [Testing with Akka.Hosting.TestKit](xref:akka-hosting-testkit) and [Testing Actor Systems](xref:testing-actor-systems) go deeper on testing.
+* [When Should You Use Akka.NET?](xref:when-to-use-akka) helps you decide where actors fit in your own systems.
+* [Akka.NET Bootcamp](https://petabridge.com/bootcamp/) is a free, guided course that builds a larger application with the same tools.

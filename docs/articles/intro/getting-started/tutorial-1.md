@@ -5,134 +5,76 @@ title: Part 1. Top-level Architecture
 
 # Part 1: Top Level Architecture
 
-When writing prose, the hardest part is usually to write the first couple of
-sentences. There is a similar feeling when trying to build an Akka.NET system:
-What should be the first actor? Where should it live? What should it do?
-Fortunately, unlike with prose, there are established best practices that can
-guide us through these initial steps.
+The hardest part of starting an Akka.NET system is the first actor. What should it be? Where does it live? What does it do? Fortunately there are established answers.
 
-When one creates an actor in Akka.NET it always belongs to a certain parent.
-This means that actors are always organized into a tree. In general, creating an
-actor can only happen from inside another actor. This 'creator' actor becomes
-the _parent_ of the newly created _child_ actor. You might ask then, who is the
-parent of the _first_ actor you create? To create a top-level actor one must
-first initialize an _actor system_, let's refer to this as the object `System`.
-This is followed by a call to `System.ActorOf()` which returns a reference to
-the newly created actor. This does not create a "freestanding" actor though,
-instead, it injects the corresponding actor as a child into an already existing
-tree:
+In this part you'll look at how Akka.NET organizes actors into a tree, and what that tree gives you: names, lifecycle management and failure handling. Then you'll map the IoT system onto a tree and start the application on Akka.Hosting.
+
+## The Actor Hierarchy
+
+Every actor has a parent. When an actor creates another actor, it becomes the parent of that new child actor, so actors always form a tree.
+
+Akka.NET creates three actors at the top of the tree when the `ActorSystem` starts:
+
+* `/` is the root guardian. It's the parent of every actor in the system, and the last one to stop when the system shuts down.
+* `/user` is the user guardian, the parent of every top-level actor you create. "User" here means user space: the actors written by people who use Akka.NET. It has nothing to do with the users of your application.
+* `/system` is the system guardian. Akka.NET's own internal actors, such as its loggers, live under it.
+
+They're called guardians because they supervise everything below them. An actor that fails passes the failure up to its parent, and a failure nobody else handles ends up with a guardian. The [supervision](#supervision) section below shows how that works.
 
 ![box diagram of the architecture](/images/actor_top_tree.png)
 
-As you see, creating actors from the "top" injects those actors under the path
-`/user/`, so for example creating an actor named `myActor` will end up having
-the path `/user/myActor`. In fact, there are three already existing actors in
-the system:
+An actor you create directly on the `ActorSystem`, with `system.ActorOf()`, becomes a child of `/user`. These are called top-level actors: they're at the top of the part of the tree you own, not the whole tree. An actor creates its own children with `Context.ActorOf()`. In the diagram, `system.ActorOf()` creates `/user/someActor`, and `someActor` calls `Context.ActorOf()` to create `/user/someActor/someChild`.
 
-* `/` the so-called _root guardian_. This is the parent of all actors in the
-   system, and the last one to stop when the system itself is terminated.
-* `/user` the _user guardian_. **This is the parent actor for all user created
-   actors**. The name `user` should not confuse you, it has nothing to do with
-   the logged in user, nor user handling in general. This name really means
-   _userspace_ as this is the place where actors that do not access Akka.NET
-   internals live, i.e. all the actors created by users of the Akka.NET library.
-   Every actor you will create will have the constant path `/user/` prepended to
-   it.
-* `/system` the _system guardian_.
+> [!WARNING]
+> Inside an actor, `Context.System.ActorOf()` doesn't create a child. It creates another top-level actor under `/user`, which isn't supervised by the actor that created it and isn't stopped along with it. Use `Context.ActorOf()` to create children. The Akka.NET analyzers flag this mistake as [AK1008](xref:AK1008).
 
-The names of these built-in actors contain _guardian_ because these are
-_supervising_ every actor living as a child of them, i.e. under their path. We
-will explain supervision in more detail, all you need to know now is that every
-unhandled failure from actors bubbles up to their parent that, in turn, can
-decide how to handle this failure. These predefined actors are guardians in the
-sense that they are the final lines of defense, where all unhandled failures
-from user, or system, actors end up.
+## Actor References and Paths
 
-> Does the root guardian (the root path `/`) have a parent? As it turns out, it
-> has. This special entity is called the "Bubble-Walker". This special entity is
-> invisible for the user and only has uses internally.
+The quickest way to see the tree is to print some `IActorRef`s.
 
-## Structure of an IActorRef and Paths of Actors
+The experiments on this page are small scratch programs that create their own `ActorSystem` with `ActorSystem.Create`. That's fine for experiments and for learning the actor API. The real application uses Akka.Hosting, which you'll set up at the end of this page.
 
-The easiest way to see this in action is to simply print `IActorRef` instances.
-In this small experiment, we print the reference of the first actor we create
-and then we create a child of this actor, and print its reference. We have
-already created actors with `System.ActorOf()`, which creates an actor under
-`/user` directly. We call this kind of actors _top level_, even though in
-practice they are not on the top of the hierarchy, only on the top of the _user
-defined_ hierarchy. Since in practice we usually concern ourselves about actors
-under `/user` this is still a convenient terminology, and we will stick to it.
-
-Creating a non-top-level actor is possible from any actor, by invoking
-`Context.ActorOf()` which has the exact same signature as its top-level
-counterpart. This is how it looks like in practice:
+Here's an actor that creates a child when it receives `"printit"`, and prints the child's reference:
 
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial1/ActorHierarchyExperiments.cs?name=print-refs)]
+
+And a program that creates it as a top-level actor:
+
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial1/ActorHierarchyExperiments.cs?name=print-refs2)]
 
-We see that the following two lines are printed
+It prints:
 
 ```text
-First : Actor[akka://testSystem/user/first-actor#1053618476]
-Second: Actor[akka://testSystem/user/first-actor/second-actor#1544706041]
+First: [akka://testSystem/user/first-actor#2130035163]
+Second: [akka://testSystem/user/first-actor/second-actor#1751355476]
 ```
 
-First, we notice that all of the paths start with `akka://testSystem/`. Since
-all actor references are valid URLs, there is a protocol field needed, which is
-`akka://` in the case of actors. Then, just like on the World Wide Web, the
-system is identified. In our case, this is `testSystem`, but could be any other
-name (if remote communication between multiple systems is enabled this name is
-the hostname of the system so other systems can find it on the network). Our two
-actors, as we have discussed before, live under user, and form a hierarchy:
+An actor reference reads like a URL:
 
-* `akka://testSystem/user/first-actor` is the first actor we created, which
-   lives directly under the user guardian, `/user`
-* `akka://testSystem/user/first-actor/second-actor` is the second actor we
-   created, using `Context.ActorOf`. As we see it lives directly under the first
-   actor.
+* `akka://` is the protocol.
+* `testSystem` is the name of the `ActorSystem`. Once you turn on remoting, the address also includes a host name and port, so actors in other processes can reach this one.
+* `/user/first-actor` is the top-level actor, a child of the user guardian.
+* `/user/first-actor/second-actor` is its child, created with `Context.ActorOf()`.
+* `#2130035163` is a unique ID for this incarnation of the actor. If an actor stops and you create a new one at the same path, the new one gets a different ID, so references to the old one don't reach it.
 
-The last part of the actor reference, like `#1053618476` is a unique identifier
-of the actor living under the path. This is usually not something the user needs
-to be concerned with, and we leave the discussion of this field for later.
+## Actor Lifecycle
 
-## Hierarchy and Lifecycle of Actors
+Actors start when they're created and run until they're stopped. When an actor stops, it stops all of its children first, and they stop their children, all the way down. That makes cleanup simple: stop a parent and everything below it goes away, along with any resources those actors hold, such as sockets and file handles.
 
-We have so far seen that actors are organized into a **strict hierarchy**. This
-hierarchy consists of a predefined upper layer of three actors (the root
-guardian, the user guardian, and the system guardian), thereafter the user
-created top-level actors (those directly living under `/user`) and the children
-of those. We now understand what the hierarchy looks like, but there are some
-nagging unanswered questions: _Why do we need this hierarchy? What is it used
-for?_
+An actor usually stops itself with `Context.Stop(Self)`, either because it has finished its job or because it received a message asking it to stop. A parent can stop one of its children with `Context.Stop(child)`. Don't stop actors you don't own this way. Send them a message instead.
 
-The first use of the hierarchy is to manage the lifecycle of actors. Actors pop
-into existence when created, then later, at user requests, they are stopped.
-Whenever an actor is stopped, all of its children are _recursively stopped_ too.
-This is a very useful property and greatly simplifies cleaning up resources and
-avoiding resource leaks (like open sockets files, etc.). In fact, one of the
-overlooked difficulties when dealing with low-level multi-threaded code is the
-lifecycle management of various concurrent resources.
+These are the two lifecycle hooks you'll override most often:
 
-Stopping an actor can be done by calling `Context.Stop(actorRef)`. **It is
-considered a bad practice to stop arbitrary actors this way**. The recommended
-pattern is to call `Context.Stop(self)` inside an actor to stop itself, usually
-as a response to some user defined stop message or when the actor is done with
-its job.
+* `PreStart()` runs after the actor is created and before it processes its first message.
+* `PostStop()` runs after the actor has stopped. It won't process any more messages.
 
-The actor API exposes many lifecycle hooks that the actor implementation can
-override. The most commonly used are `PreStart()` and `PostStop()`.
-
-* `PreStart()` is invoked after the actor has started but before it processes
-   its first message.
-* `PostStop()` is invoked just before the actor stops. No messages are
-   processed after this point.
-
-Again, we can try out all this with a simple experiment:
+Here's an experiment that uses both:
 
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial1/ActorHierarchyExperiments.cs?name=start-stop)]
+
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial1/ActorHierarchyExperiments.cs?name=start-stop2)]
 
-After running it, we get the output
+The output:
 
 ```text
 first started
@@ -141,103 +83,108 @@ second stopped
 first stopped
 ```
 
-We see that when we stopped actor `first` it recursively stopped actor `second`
-and thereafter it stopped itself. This ordering is strict, _all_ `PostStop()`
-hooks of the children are called before the `PostStop()` hook of the parent is
-called.
+When `first` stops, it stops `second` and waits for it before running its own `PostStop()`. Children always finish stopping before their parent does.
 
-The family of these lifecycle hooks is rich, and we recommend reading [the actor
-lifecycle](xref:receive-actor-api#actor-lifecycle) section of the reference for
-all details.
+[The actor lifecycle](xref:receive-actor-api#actor-lifecycle) section of the actor API reference lists every hook.
 
-## Hierarchy and Failure Handling (Supervision)
+### Stop or PoisonPill?
 
-Parents and children are not only connected by their lifecycles. Whenever an
-actor fails (throws an exception or an unhandled exception bubbles out from
-`receive`) it is temporarily suspended. The failure information is propagated to
-the parent, which decides how to handle the exception caused by the child actor.
-The default _supervisor strategy_ is to stop and restart the child. If you don't
-change the default strategy all failures result in a restart. We won't change
-the default strategy in this simple experiment:
+Both experiments use `GracefulStop`, which sends a stop message to an actor and returns a `Task` that completes once the actor has stopped. The second experiment passes its own `"stop"` message, and the actor calls `Context.Stop(Self)` when it gets it. The first experiment uses the default, `PoisonPill`.
+
+The difference between the two built-in ways to stop is what happens to messages that are already waiting:
+
+* `Context.Stop()` stops the actor right after its current message. Anything still in its mailbox goes to dead letters.
+* `PoisonPill` is an ordinary message, so it waits in the mailbox behind everything sent before it. The actor processes those messages first, then stops. That's why `"printit"` is still handled in the first experiment.
+
+[Stopping Actors](xref:receive-actor-api#stopping-actors) covers both, plus `Kill`.
+
+## Supervision
+
+Parents and children are linked by failures too. When an actor throws an exception while processing a message, Akka.NET suspends the actor and asks its parent what to do. The parent's supervisor strategy decides whether to resume the child, restart it, stop it, or escalate the failure to its own parent. The default strategy restarts the child for most exceptions.
+
+Here's an experiment that makes a child fail:
 
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial1/ActorHierarchyExperiments.cs?name=supervise)]
+
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial1/ActorHierarchyExperiments.cs?name=supervise2)]
 
-After running the snippet, we see the following output on the console:
+The output, with the stack trace shortened:
 
 ```text
+supervised actor created
 supervised actor started
 supervised actor fails now
 supervised actor stopped
+supervised actor created
 supervised actor started
-[ERROR][05.06.2017 13:34:50][Thread 0003][akka://testSystem/user/supervising-actor/supervised-actor] I failed!
+supervised actor got ping
+[ERROR][12/28/2026 20:59:47.843Z][Thread 0006][akka://testSystem/user/supervising-actor/supervised-actor] I failed!
 Cause: System.Exception: I failed!
-   at Tutorials.Tutorial1.SupervisedActor.OnReceive(Object message)
-   at Akka.Actor.UntypedActor.Receive(Object message)
-   at Akka.Actor.ActorBase.AroundReceive(Receive receive, Object message)
-   at Akka.Actor.ActorCell.ReceiveMessage(Object message)
-   at Akka.Actor.ActorCell.Invoke(Envelope envelope)
+   at Tutorials.Tutorial1.SupervisedActor...
 ```
 
-We see that after failure the actor is stopped and immediately started. We also
-see a log entry reporting the exception that was handled, in this case, our test
-exception. In this example we use `PreStart()` and `PostStop()` hooks which are
-the default to be called after and before restarts, so we cannot distinguish
-from inside the actor if it was started for the first time or restarted. This is
-usually the right thing to do, the purpose of the restart is to set the actor in
-a known-good state, which usually means a clean starting stage. **What actually
-happens though is that the `PreRestart()` and `PostRestart()` methods are called
-which, if not overridden, by default delegate to `PostStop()` and `PreStart()`
-respectively**. You can experiment with overriding these additional methods and
-see how the output changes.
+The `[ERROR]` line is Akka.NET logging the exception that the supervisor handled. Logging is asynchronous, so that line can show up anywhere in the output.
 
-For the impatient, we also recommend looking into the [supervision reference
-page](xref:supervision) for more in-depth details.
+Here's what happened during the restart:
+
+1. `PreRestart()` ran on the failed instance. By default it stops all of the actor's children and then calls `PostStop()`, which printed "stopped".
+2. Akka.NET created a new instance from the same `Props`. The constructor ran again, so every field went back to its initial value.
+3. `PostRestart()` ran on the new instance. By default it calls `PreStart()`, which printed "started".
+4. The actor carried on with the next message in its mailbox, the `"ping"`.
+
+In practice, this means:
+
+* The `IActorRef` survives a restart. `SupervisingActor` kept using the same `_child` reference, and the `"ping"` it sent after the failure reached the new instance.
+* The message that caused the failure is dropped, not retried. "fails now" appears only once.
+* A restart stops the actor's children, because that's what the default `PreRestart()` does. Restarting a parent replaces its whole subtree. Part 3 comes back to this.
+
+From inside the actor, you can't tell whether `PreStart()` is running for the first time or after a restart, and that's usually what you want. The point of a restart is to put the actor back in a known-good starting state.
+
+[Supervision](xref:supervision) explains the strategies in depth, and ["What Happens When Akka.NET Actors Restart"](https://petabridge.com/blog/akkadotnet-actors-restart/) walks through the restart sequence.
 
 ## The First Actor
 
-Actors are organized into a strict tree, where the lifecycle of every child is
-tied to the parent and where parents are responsible for deciding the fate of
-failed children. At first, it might not be evident how to map our problem to
-such a tree, but in practice, this is easier than it looks. All we need to do is
-to rewrite our architecture diagram that contained nested boxes into a tree:
+To map the IoT system onto actors, redraw the architecture diagram as a tree:
 
 ![actor tree diagram of the architecture](/images/arch_tree_diagram.png)
 
-In simple terms, every component manages the lifecycle of the sub-components. No
-sub-component can outlive the parent component. This is exactly how the actor
-hierarchy works. Furthermore, it is desirable that a component handles the
-failure of its sub-components. Together, these two desirable properties lead to
-the conclusion that the "contained-in" relationship of components should be
-mapped to the "children-of" relationship of actors.
+Each component manages the lifecycle of its sub-components, and no sub-component outlives the component that contains it. That's how the actor hierarchy behaves. You also want each component to handle failures in its sub-components, which is what supervision does. So "contained in" in the architecture becomes "child of" in the actor tree.
 
-The remaining question is how to map the top-level components to actors. It
-might be tempting to create the actors representing the main components as
-top-level actors. We instead, recommend creating an explicit component that
-represents the whole application. In other words, we will have a single
-top-level actor in our actor system and have the main components as children of
-this actor.
+The diagram puts an `IoTSupervisor` above everything else, so the application has a single top-level actor. With Akka.Hosting you don't need that extra layer. The user guardian already supervises every top-level actor, so `DeviceManager` and `DashboardManager` can each be top-level actors in their own right. You register your top-level actors in the `ActorRegistry` through `WithActors`, and the rest of the application looks them up there.
 
-The first actor happens to be rather simple now, as we have not implemented any
-of the components yet. What is new is that we have dropped using
-`Console.WriteLine()` and instead use `ILoggingAdapter` which allows us to use
-the logging facility built into Akka.NET directly. Furthermore, we are using a
-recommended pattern for creating actors; define a static `Props()` method in
-the the actor:
+This tutorial builds the device side of the system, so the only top-level actor is `DeviceManager`. For now it just logs when it starts and stops. Part 3 fills it in:
 
-[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial1/IotSupervisor.cs?name=iot-supervisor)]
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial1/DeviceManager.cs?name=device-manager-stub)]
 
-All we need now is to tie this up with a class with the `main` entry point:
+> [!NOTE]
+> Inside actors, log through the `ILoggingAdapter` you get from `Context.GetLogger()`, not `Console.WriteLine()` or an injected `ILogger<T>`. Every log event then carries the actor's path, and Akka.Hosting can route the events to the host's `ILoggerFactory`. See [Logging with Microsoft.Extensions.Logging](xref:hosting-logging).
+
+## Starting the Application With Akka.Hosting
+
+Top-level actors are created in a `WithActors` callback. Put it in an extension method on `AkkaConfigurationBuilder`, the Akka.Hosting counterpart to the `AddXyz` methods you write for `IServiceCollection`:
+
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial1/IotApp.cs?name=iot-actors)]
+
+`WithActors` runs once, after the `ActorSystem` has started and before the host finishes starting. `registry.Register<DeviceManager>(deviceManager)` stores the reference under the key `DeviceManager`. Any service, controller or actor that needs it can then take an `IRequiredActor<DeviceManager>` through dependency injection.
+
+Now build the host:
 
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial1/IotApp.cs?name=iot-app)]
 
-This application does very little for now, but we have the first actor in place
-and we are ready to extend it further.
+And run it from `Program.cs`:
 
-# What Is Next?
+```csharp
+await IotApp.BuildHost(args).RunAsync();
+```
 
-In the following chapters we will grow the application step-by-step:
+`ConfigureLoggers(logging => logging.AddLoggerFactory())` sends Akka.NET's log events to the host's logging, so `DeviceManager started` shows up next to the host's own startup messages. `Host.CreateApplicationBuilder` registers the console logger along with the other defaults. A bare `new HostBuilder()` registers no logging providers at all, and your log output disappears.
 
- 1. We will create the representation for a device
- 2. We create the device management component
- 3. We add query capabilities to device groups
+Press Ctrl+C to stop the application. The host stops, Akka.Hosting runs `CoordinatedShutdown`, `DeviceManager` logs that it stopped, and the process exits. [Akka.Hosting](xref:akka-hosting) explains what `AddAkka` registers, and [Lifecycle and Shutdown](xref:hosting-lifecycle) covers startup order and shutdown in detail.
+
+## What Is Next?
+
+In the next parts you'll grow the application step by step:
+
+1. Build the actor that represents a device.
+2. Build the device groups, and turn `DeviceManager` into the component that creates and tracks them.
+3. Query every device in a group, and call the actors from a hosted service.

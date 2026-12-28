@@ -5,51 +5,51 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-using Akka.TestKit.Xunit2;
-using FluentAssertions;
+using System.Threading.Tasks;
+using Akka.Actor;
 using Xunit;
-using static Tutorials.Tutorial2.MainDevice;
 
 namespace Tutorials.Tutorial2
 {
-    public class DeviceSpec : TestKit
+    #region device-read-test
+    public class DeviceSpec : Akka.TestKit.Xunit.TestKit
     {
-        #region device-read-test
+        public DeviceSpec(ITestOutputHelper output) : base(output: output)
+        {
+        }
+
         [Fact]
-        public void Device_actor_must_reply_with_empty_reading_if_no_temperature_is_known()
+        public async Task Device_should_reply_with_empty_reading_if_no_temperature_is_known()
         {
             var probe = CreateTestProbe();
-            var deviceActor = Sys.ActorOf(Device.Props("group", "device"));
+            var deviceActor = Sys.ActorOf(Props.Create(() => new Device("group", "device")));
 
-            deviceActor.Tell(new ReadTemperature(requestId: 42), probe.Ref);
-            var response = probe.ExpectMsg<RespondTemperature>();
-            response.RequestId.Should().Be(42);
-            response.Value.Should().Be(null);
+            deviceActor.Tell(new ReadTemperature(RequestId: 42), probe.Ref);
+
+            var response = await probe.ExpectMsgAsync<RespondTemperature>();
+            Assert.Equal(42, response.RequestId);
+            Assert.Null(response.Value);
         }
         #endregion
 
         #region device-write-read-test
         [Fact]
-        public void Device_actor_must_reply_with_latest_temperature_reading()
+        public async Task Device_should_reply_with_latest_temperature_reading()
         {
             var probe = CreateTestProbe();
-            var deviceActor = Sys.ActorOf(Device.Props("group", "device"));
+            var deviceActor = Sys.ActorOf(Props.Create(() => new Device("group", "device")));
 
-            deviceActor.Tell(new RecordTemperature(requestId: 1, value: 24.0), probe.Ref);
-            probe.ExpectMsg<TemperatureRecorded>(s => s.RequestId == 1);
+            deviceActor.Tell(new RecordTemperature(RequestId: 1, Value: 24.0), probe.Ref);
+            Assert.Equal(new TemperatureRecorded(1), await probe.ExpectMsgAsync<TemperatureRecorded>());
 
-            deviceActor.Tell(new ReadTemperature(requestId: 2), probe.Ref);
-            var response1 = probe.ExpectMsg<RespondTemperature>();
-            response1.RequestId.Should().Be(2);
-            response1.Value.Should().Be(24.0);
+            deviceActor.Tell(new ReadTemperature(RequestId: 2), probe.Ref);
+            Assert.Equal(new RespondTemperature(2, 24.0), await probe.ExpectMsgAsync<RespondTemperature>());
 
-            deviceActor.Tell(new RecordTemperature(requestId: 3, value: 55.0), probe.Ref);
-            probe.ExpectMsg<TemperatureRecorded>(s => s.RequestId == 3);
+            deviceActor.Tell(new RecordTemperature(RequestId: 3, Value: 55.0), probe.Ref);
+            Assert.Equal(new TemperatureRecorded(3), await probe.ExpectMsgAsync<TemperatureRecorded>());
 
-            deviceActor.Tell(new ReadTemperature(requestId: 4), probe.Ref);
-            var response2 = probe.ExpectMsg<RespondTemperature>();
-            response2.RequestId.Should().Be(4);
-            response2.Value.Should().Be(55.0);
+            deviceActor.Tell(new ReadTemperature(RequestId: 4), probe.Ref);
+            Assert.Equal(new RespondTemperature(4, 55.0), await probe.ExpectMsgAsync<RespondTemperature>());
         }
         #endregion
     }
