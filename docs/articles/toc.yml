@@ -1,13 +1,13 @@
 - name: Introduction
   href: intro/toc.yml
+- name: Akka.Hosting (Recommended Setup)
+  href: hosting/toc.yml
 - name: Deployment
   href: deployment/toc.yml
 - name: Concepts
   href: concepts/toc.yml
 - name: Actors
   href: actors/toc.yml
-- name: Hosting
-  href: hosting/toc.yml
 - name: Persistence
   href: persistence/toc.yml
 - name: Streams
