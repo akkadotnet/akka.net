@@ -182,7 +182,7 @@ namespace Akka.Cluster.Hosting
         public bool? LogSingletonIdentificationFailure { get; set; }
         
         /// <summary>
-        /// The period the proxy will wait until it logs a missing singleton warning, defaults to 1 minute
+        /// The period the proxy will wait until it logs a missing singleton warning, defaults to 30 seconds
         /// </summary>
         public TimeSpan? SingletonIdentificationFailurePeriod { get; set; }
         
