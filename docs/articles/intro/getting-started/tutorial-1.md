@@ -147,7 +147,7 @@ hooks of the children are called before the `PostStop()` hook of the parent is
 called.
 
 The family of these lifecycle hooks is rich, and we recommend reading [the actor
-lifecycle](xref:untyped-actor-api#actor-lifecycle) section of the reference for
+lifecycle](xref:receive-actor-api#actor-lifecycle) section of the reference for
 all details.
 
 ## Hierarchy and Failure Handling (Supervision)

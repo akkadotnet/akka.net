@@ -1,9 +1,9 @@
-- name: ReceiveActor API
+- name: Actor API
   href: receive-actor-api.md
-- name: UntypedActor API
-  href: untyped-actor-api.md
 - name: Routers
   href: routers.md
+- name: Routing Strategies
+  href: routing-strategies.md
 - name: Dispatchers
   href: dispatchers.md
 - name: Mailboxes

@@ -4,312 +4,227 @@ title: Event Sourcing with Akka.Persistence Actors
 ---
 # Event Sourcing
 
-The basic idea behind Event Sourcing is quite simple. A persistent actor receives a (non-persistent) command which is first validated if it can be applied to the current state. Here validation can mean anything from simple inspection of a command message's fields up to a conversation with several external services, for example. If validation succeeds, events are generated from the command, representing the effect of the command. These events are then persisted and, after successful persistence, used to change the actor's state. When the persistent actor needs to be recovered, only the persisted events are replayed of which we know that they can be successfully applied. In other words, events cannot fail when being replayed to a persistent actor, in contrast to commands. Event sourced actors may of course also process commands that do not change application state such as query commands for example.
+A persistent actor has to survive restarts without losing state, and it can't afford to save state that turns out to be invalid. Event sourcing handles both by separating the decision from the record:
 
-Akka persistence supports event sourcing with the `UntypedPersistentActor` abstract class. An actor that extends this class uses the persist method to persist and handle events. The behavior of an `UntypedPersistentActor` is defined by implementing `OnRecover` and `OnCommand` methods. This is demonstrated in the following example.
+1. The actor receives a *command* and checks it against its current state. The check can be as small as a field comparison or as large as a call to another service;
+2. If the command is valid, the actor describes the outcome as one or more *events* and asks the journal to store them; and
+3. Only once the journal confirms the write does the actor apply the events to its state.
 
-[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/PersistentActor/PersistentActor.cs?name=PersistActor)]
-The example defines two data types, `Cmd` and `Evt` to represent commands and events, respectively. The state of the `PersistentActor` is a list of persisted event data contained in `ExampleState`.
+On restart the actor replays its stored events through the same state-change code. Events record things that already passed validation, so replaying them can't fail the way a command can. Queries never change state, so they never produce events.
 
-The persistent actor's `OnRecover` method defines how state is updated during recovery by handling `Evt` and `SnapshotOffer` messages. The persistent actor's `OnCommand` method is a command handler. In this example, a command is handled by generating two events which are then persisted and handled. Events are persisted by calling `Persist` with an event (or a sequence of events) as first argument and an event handler as second argument.
+This page covers writing the actor. For the journal, snapshot store and Akka.Hosting setup, see [Akka.Persistence Overview](xref:persistence-architecture).
 
-The `Persist` method persists events asynchronously and the event handler is executed for successfully persisted events. Successfully persisted events are internally sent back to the persistent actor as individual messages that trigger event handler executions. An event handler may close over persistent actor state and mutate it. The sender of a persisted event is the sender of the corresponding command. This allows event handlers to reply to the sender of a command (not shown).
+## Writing a Persistent Actor
 
-The main responsibility of an event handler is changing persistent actor state using event data and notifying others about successful state changes by publishing events.
+Use `ReceivePersistentActor`. It gives you `Command<T>` handlers for normal processing and `Recover<T>` handlers for replay, in the same style as `ReceiveActor`. (`UntypedPersistentActor` is the switch-statement version, with `OnCommand` and `OnRecover` overrides.)
 
-When persisting events with `Persist` it is guaranteed that the persistent actor will not receive further commands between the `Persist` call and the execution(s) of the associated event handler. This also holds for multiple persist calls in context of a single command. Incoming messages are stashed until the `Persist` is completed.
+Start with the messages. Commands, events, and state are separate types:
 
-If persistence of an event fails, `OnPersistFailure` will be invoked (logging the error by default), and the actor will unconditionally be stopped. If persistence of an event is rejected before it is stored, e.g. due to serialization error, `OnPersistRejected` will be invoked (logging a warning by default), and the actor continues with the next message.
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/EventSourcing/EventSourcingCart.cs?name=es-cart-protocol)]
+
+`CartState.Apply` is the only code that changes state, and both the command side and the recovery side call it. That's what guarantees a recovered actor ends up in the same state as the one that wrote the events.
+
+Here's the actor:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/EventSourcing/EventSourcingCart.cs?name=es-cart-actor)]
+
+A few things worth pointing out here:
+
+1. `PersistenceId` identifies this actor's event stream in the journal. The next section covers how to choose one;
+2. The `Recover<T>` handlers run only during recovery. `SnapshotOffer` arrives first if a snapshot exists, then every event after it, then `RecoveryCompleted`;
+3. The `Command<T>` handlers validate first and reply with `CommandRejected` without persisting anything when the command is invalid;
+4. `Persist(evt, Handle)` sends the event to the journal and returns immediately. `Handle` runs later, after the write is confirmed, and inside it `Sender` is still the sender of the original command, so replying from the callback is safe; and
+5. `LastSequenceNr` is the sequence number of the most recent event. Saving a snapshot every 100 events caps how many events a recovery has to replay. See [Snapshots](xref:snapshots).
+
+You can't persist during recovery: `Persist` throws an `InvalidOperationException` while `IsRecovering` is `true`. You can persist from the `RecoveryCompleted` handler onward.
 
 > [!NOTE]
-> It's also possible to switch between different command handlers during normal processing and recovery with `Context.Become` and `Context.Unbecome`. To get the actor into the same state after recovery you need to take special care to perform the same state transitions with become and unbecome in the `OnRecover` method as you would have done in the command handler. Note that when using become from `OnRecover` it will still only use the `OnRecover` behavior when replaying the events. When replay is completed it will use the new behavior.
+> If your command handlers switch behavior with `Become`, recovery doesn't replay those switches for you. Rebuild the right behavior from the recovered state, for example by calling `Become` from the `RecoveryCompleted` handler. Recovery always uses the `Recover<T>` handlers, and the new behavior takes effect once replay finishes.
 
-## Identifiers
+## Choosing a PersistenceId
 
-A persistent actor must have an identifier that doesn't change across different actor incarnations. The identifier must be defined with the `PersistenceId` method.
+The `PersistenceId` must be the same every time this entity starts and different from every other entity in the same journal. Replay loads events by `PersistenceId`, so:
 
-```csharp
-public override string PersistenceId { get; } = "my-stable-persistence-id";
-```
+1. If it changes between incarnations, the actor starts empty and its old history is orphaned in the journal;
+2. If two entities share one, each replays the other's events; and
+3. If two live copies of the same entity run at once, both write the same sequence numbers and corrupt the stream.
 
-> [!NOTE]
-> `PersistenceId` must be unique to a given entity in the journal (database table/keyspace). When replaying messages persisted to the journal, you query messages with a `PersistenceId`. So, if two different entities share the same `PersistenceId`, message-replaying behavior is corrupted.
+Build it from the entity type and the entity's own ID, as `"cart-" + cartId` does above. In a cluster, run entities under [Cluster.Sharding](xref:cluster-sharding) so that only one copy of each entity is alive at a time.
 
 ## Recovery
 
-By default, a persistent actor is automatically recovered on start and on restart by replaying journaled messages. New messages sent to a persistent actor during recovery do not interfere with replayed messages. They are stashed and received by a persistent actor after recovery phase completes.
+A persistent actor recovers automatically when it starts and every time it restarts. Commands that arrive during recovery are stashed and processed after `RecoveryCompleted`, so they never interleave with replayed events.
 
-The number of concurrent recoveries of recoveries that can be in progress at the same time is limited to not overload the system and the backend data store. When exceeding the limit the actors will wait until other recoveries have been completed. This is configured by:
+Three behaviors to know about:
 
-    akka.persistence.max-concurrent-recoveries = 50
+1. The actor always receives `RecoveryCompleted`, even when the journal and snapshot store have nothing for its `PersistenceId`;
+2. `Sender` is `DeadLetters` for replayed events. The original sender is long gone. If you need to notify an actor after recovery, store its `ActorPath` in the event; and
+3. `IsRecovering` and `IsRecoveryFinished` tell you which phase the actor is in.
 
-> [!NOTE]
-> Accessing the `Sender` for replayed messages will always result in a `DeadLetters` reference, as the original sender is presumed to be long gone. If you indeed have to notify an actor during recovery in the future, store its `ActorPath` explicitly in your persisted events.
+Recovery fails if the snapshot, or the next replayed event, doesn't arrive within `recovery-event-timeout` (30 seconds by default, set per journal plugin). The actor gets a `RecoveryTimedOutException` in `OnRecoveryFailure` and stops. A slow or overloaded journal is the usual cause.
 
 ### Recovery Customization
 
-Applications may also customize how recovery is performed by returning a customized `Recovery` object in the recovery method of a `UntypedPersistentActor`.
+Override the `Recovery` property to change what gets replayed. The default, `Recovery.Default`, starts from the newest snapshot and replays every event after it.
 
-To skip loading snapshots and replay all events you can use `SnapshotSelectionCriteria.None`. This can be useful if snapshot serialization format has changed in an incompatible way. It should typically not be used when events have been deleted.
+To ignore snapshots and rebuild from the full event history, for example after a breaking change to the snapshot format:
 
-```csharp
-public override Recovery Recovery => new Recovery(fromSnapshot: SnapshotSelectionCriteria.None)
-```
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/EventSourcing/EventSourcingDocSpecs.cs?name=es-recovery-skip-snapshots)]
 
-Another example, which can be fun for experiments but probably not in a real application, is setting an upper bound to the replay which allows the actor to be replayed to a certain point "in the past" instead to its most up to date state. Note that after that it is a bad idea to persist new events because a later recovery will probably be confused by the new events that follow the events that were previously skipped.
+Don't do this for an actor whose old events were deleted after a snapshot. Without the snapshot, it rebuilds from only the events that are left.
 
-```csharp
-public override Recovery Recovery => new Recovery(new SnapshotSelectionCriteria(457));
-```
+To rebuild state as it was at a specific point in history, bound the replay with `toSequenceNr`:
 
-Recovery can be disabled by returning `Recovery.None` in the recovery property of a `UntypedPersistentActor`:
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/EventSourcing/EventSourcingDocSpecs.cs?name=es-recovery-point-in-time)]
 
-```csharp
-public override Recovery Recovery => Recovery.None;
-```
+The bound applies to both the snapshot and the events. Passing a `SnapshotSelectionCriteria` with a maximum sequence number on its own only limits which snapshot gets loaded; every event after that snapshot still replays. Use point-in-time recovery for read-only inspection. Persisting new events from that state writes them after events the actor never saw.
 
-### Recovery Status
+To skip recovery entirely:
 
-A persistent actor can query its own recovery status via the methods
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/EventSourcing/EventSourcingDocSpecs.cs?name=es-recovery-none)]
 
-```csharp
-public bool IsRecovering { get; }
-public bool IsRecoveryFinished { get; }
-```
+`Recovery.None` still reads the highest stored sequence number, so new events never reuse an old number.
 
-Sometimes there is a need for performing additional initialization when the recovery has completed before processing any other message sent to the persistent actor. The persistent actor will receive a special `RecoveryCompleted` message right after recovery and before any other received messages.
+## Persist or PersistAsync?
 
-```csharp
-protected override void OnRecover(object message)
-{
-    switch(message)
-    {
-        case RecoveryCompleted _:
-            // perform init after recovery, before any other messages
-            break;
-        // ...
-    }
-}
+Use `Persist` unless you've measured a throughput problem. The difference is what happens to the next command while the journal write is in flight.
 
-protected override void OnCommand(object message)
-{
-    // ..
-}
-```
+`Persist` stashes incoming commands from the moment it's called until every handler for the current command has run. The next command always sees state that includes the previous command's events. That's the consistency most actors need, and it costs one journal round trip per command.
 
-The actor will always receive a `RecoveryCompleted` message, even if there are no events in the journal and the snapshot store is empty, or if it's a new persistent actor with a previously unused `PersistenceId`.
+`PersistAsync` doesn't stash. The actor keeps processing commands while earlier events are still being written, and their handlers run later:
 
-If there is a problem with recovering the state of the actor from the journal, `OnRecoveryFailure` is called (logging the error by default) and the actor will be stopped.
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/EventSourcing/EventSourcingDocSpecs.cs?name=es-persist-async)]
 
-## Internal Stash
+Send this actor `"a"` and then `"b"`, and the handlers always run in the order the events were persisted: `evt-a-1`, `evt-a-2`, `evt-b-1`, `evt-b-2`. What isn't guaranteed is where command `"b"` lands relative to the `"a"` handlers. Use `PersistAsync` when a command doesn't depend on the outcome of the previous one, such as appending readings or log entries at a high rate.
 
-The persistent actor has a private stash for internally caching incoming messages during `Recovery` or the `Persist` \ `PersistAll` method persisting events. However You can use inherited stash or create one or more stashes if needed. The internal stash doesn't interfere with these stashes apart from user inherited `UnstashAll` method, which prepends all messages in the inherited stash to the internal stash instead of mailbox. Hence, If the message in the inherited stash need to be handled after the messages in the internal stash, you should call inherited un-stash method.
+Both methods lose their handlers if the actor stops or restarts before the journal confirms the write. The event may or may not have been stored, and the handler won't run in this incarnation. If it was stored, recovery replays it.
 
-You should be careful to not send more messages to a persistent actor than it can keep up with, otherwise the number of stashed messages will grow. It can be wise to protect against `OutOfMemoryException` by defining a maximum stash capacity in the mailbox configuration:
+## Persisting Several Events at Once
 
-```hocon
-akka.actor.default-mailbox.stash-capacity = 10000
-```
+`PersistAll` and `PersistAllAsync` take a collection of events and write them as one atomic batch: all of them are stored or none are. A recovery never sees half of a `PersistAll` call. A journal that can't write several events atomically rejects the batch, which calls `OnPersistRejected`.
 
-Note that the stash capacity is per actor. If you have many persistent actors, e.g. when using cluster sharding, you may need to define a small stash capacity to ensure that the total number of stashed messages in the system doesn't consume too much memory. Additionally, the persistent actor defines three strategies to handle failure when the internal stash capacity is exceeded. The default overflow strategy is the `ThrowOverflowExceptionStrategy`, which discards the current received message and throws a `StashOverflowException`, causing actor restart if the default supervision strategy is used. You can override the `InternalStashOverflowStrategy` property to return `DiscardToDeadLetterStrategy` or `ReplyToStrategy` for any "individual" persistent actor, or define the "default" for all persistent actors by providing a fully-qualified class name, which must be a subclass of `StashOverflowStrategyConfigurator`, in the persistence configuration:
+Both have overloads with an `onComplete` callback (or an async `onCompleteAsync`) that runs once, after every event's handler has run. Use it for work that should happen once per command rather than once per event, such as a single reply. It doesn't run if the journal rejects the batch. If you pass an empty collection, nothing is written and the callback still runs.
 
-```hocon
-akka.persistence.internal-stash-overflow-strategy = "akka.persistence.ThrowExceptionConfigurator"
-```
+## Async Persist Handlers
 
-The `DiscardToDeadLetterStrategy` strategy also has a pre-packaged companion configurator `DiscardConfigurator`.
+`Persist`, `PersistAll`, and their `Async` variants accept handlers that return a `Task`. The typical use is updating a read model immediately after the actor's state changes:
 
-You can also query the default strategy via the Akka persistence extension singleton:
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/EventSourcing/EventSourcingDocSpecs.cs?name=es-async-handlers)]
 
-```csharp
-Context.System.DefaultInternalStashOverflowStrategy
-```
+While an async handler runs, the actor processes no other messages, the same as a `ReceiveActor` running an async handler. Every await inside it adds that latency to every command, so keep the work small. The sample copies `Sender` into a local before the `await`, the same habit you'd use in any async actor handler.
 
-> [!NOTE]
-> The bounded mailbox should be avoid in the persistent actor, because it may be discarding the messages come from Storage backends. You can use bounded stash instead of bounded mailbox.
+## Deferring Work Until Handlers Have Run
 
-## Relaxed Local Consistency Requirements and High Throughput Use-Cases
+`DeferAsync` queues an action behind the handlers that are already pending, without writing anything to the journal. Use it for replies and side effects that have to happen after the events of the current command, but that aren't events themselves:
 
-If faced with relaxed local consistency requirements and high throughput demands sometimes `UntypedPersistentActor` and its persist may not be enough in terms of consuming incoming Commands at a high rate, because it has to wait until all Events related to a given Command are processed in order to start processing the next Command. While this abstraction is very useful for most cases, sometimes you may be faced with relaxed requirements about consistency – for example you may want to process commands as fast as you can, assuming that the Event will eventually be persisted and handled properly in the background, retroactively reacting to persistence failures if needed.
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/EventSourcing/EventSourcingDocSpecs.cs?name=es-defer)]
 
-The `PersistAsync` method provides a tool for implementing high-throughput persistent actors. It will not stash incoming Commands while the Journal is still working on persisting and/or user code is executing event callbacks.
+Send `"a"` and then `"b"` to this actor and `evt-a-3` always arrives after `evt-a-1` and `evt-a-2` and before any of `b`'s events. `DeferAsync` doesn't stash commands, though: once the last `Persist` handler for `a` has run, the actor can process `"b"` before `evt-a-3` is delivered. If the next command must wait for the deferred action, persist an event instead. Inside the `DeferAsync` callback, `Sender` is the sender of the command that queued it.
 
-In the below example, the event callbacks may be called "at any time", even after the next Command has been processed. The ordering between events is still guaranteed ("evt-b-1" will be sent after "evt-a-2", which will be sent after "evt-a-1" etc.).
-
-> [!NOTE]
-> In order to implement the pattern known as "command sourcing" simply `PersistAsync` all incoming messages right away and handle them in the callback.
-
-[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/PersistentActor/PersistAsync.cs?name=PersistAsync)]
-
-> [!WARNING]
-> The callback will not be invoked if the actor is restarted (or stopped) in between the call to `PersistAsync` and the journal has confirmed the write.
-
-## Deferring Actions Until Preceding Persist Handlers Have Executed
-
-Sometimes when working with `PersistAsync` or `Persist` you may find that it would be nice to define some actions in terms of happens-after the previous `PersistAsync`/`Persist` handlers have been invoked. `PersistentActor` provides an utility method called `DeferAsync`, which works similarly to `PersistAsync` yet does not persist the passed in event. It is recommended to use it for read operations, and actions which do not have corresponding events in your domain model.
-
-Using this method is very similar to the persist family of methods, yet it does **not** persist the passed in event. It will be kept in memory and used when invoking the handler.
-
-[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/PersistentActor/Defer.cs?name=Defer)]
-
-Notice that the `Sender` is safe to access in the handler callback, and will be pointing to the original sender of the command for which this `DeferAsync` handler was called.
-
-The calling side will get the responses in this (guaranteed) order:
-
-```csharp
-persistentActor.tell("a");
-persistentActor.tell("b");
- 
-// order of received messages:
-// a
-// b
-// evt-a-1
-// evt-a-2
-// evt-a-3
-// evt-b-1
-// evt-b-2
-// evt-b-3
-```
-
-You can also call `DeferAsync` with `Persist`.
-[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/PersistentActor/DeferWithPersist.cs?name=DeferWithPersist)]
-
-> [!WARNING]
-> The callback will not be invoked if the actor is restarted (or stopped) in between the call to `DeferAsync` and the journal has processed and confirmed all preceding writes..
+When nothing is pending, the synchronous `DeferAsync` overload runs the action immediately. If an earlier write fails, the actor stops and the deferred action never runs.
 
 ## Nested Persist Calls
 
-It is possible to call `Persist` and `PersistAsync` inside their respective callback blocks and they will properly retain both the thread safety (including the right value of `Sender`) as well as stashing guarantees.
+You can call `Persist` from inside a persist callback. The stashing guarantee extends to the nested calls, so the next command waits until the inner handlers have run too:
 
-In general it is encouraged to create command handlers which do not need to resort to nested event persisting, however there are situations where it may be useful. It is important to understand the ordering of callback execution in those situations, as well as their implication on the stashing behavior (that persist enforces). In the following example two persist calls are issued, and each of them issues another persist inside its callback:
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/EventSourcing/EventSourcingDocSpecs.cs?name=es-nested-persist)]
 
-[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/PersistentActor/NestedPersists.cs?name=NestedPersists1)]
+For commands `"a"` and `"b"`, the order is `a`, `a-outer-1`, `a-outer-2`, `a-inner-1`, `a-inner-2`, and only then `b` and its events. Both outer events are written before either inner event, because the inner `Persist` calls only happen when the outer handlers run. Nesting `PersistAsync` works the same way, without the stashing.
 
-When sending two commands to this `UntypedPersistentActor`, the persist handlers will be executed in the following order:
-
-[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/PersistentActor/NestedPersists.cs?name=NestedPersists2)]
-
-First the "outer layer" of persist calls is issued and their callbacks are applied. After these have successfully completed, the inner callbacks will be invoked (once the events they are persisting have been confirmed to be persisted by the journal). Only after all these handlers have been successfully invoked will the next command be delivered to the persistent Actor. In other words, the stashing of incoming commands that is guaranteed by initially calling `Persist` on the outer layer is extended until all nested persist callbacks have been handled.
-
-It is also possible to nest `PersistAsync` calls, using the same pattern:
-
-[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/PersistentActor/NestedPersistsAsync.cs?name=NestedPersistsAsync1)]
-
-In this case no stashing is happening, yet events are still persisted and callbacks are executed in the expected order:
-
-[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/PersistentActor/NestedPersistsAsync.cs?name=NestedPersistsAsync2)]
-
-While it is possible to nest mixed `Persist` and `PersistAsync` with keeping their respective semantics it is not a recommended practice, as it may lead to overly complex nesting.
+Nesting is legal, but it makes the order hard to read. A command handler that persists a flat list of events is easier to reason about.
 
 > [!WARNING]
-> While it is possible to nest `Persist` calls within one another, it is not legal call persist from any other `Thread` than the Actors message processing `Thread`. For example, it is not legal to call `Persist` from tasks! Doing so will break the guarantees that the persist methods aim to provide. Always call `Persist` and `PersistAsync` from within the Actor's receive block (or methods synchronously invoked from there).
+> Call `Persist` and its variants only from the actor's own context: a command handler, a persist callback, or an async handler the actor is awaiting. Calling them from `Task.Run`, a `ContinueWith`, or any other thread breaks the ordering and stashing guarantees.
+
+## Batched Writes
+
+While one write is in flight, the actor collects new events instead of sending them one at a time. When the journal confirms the write, the next request carries every event collected so far. There's no timer involved, so a lightly loaded actor writes immediately and a busy one writes in larger batches. With `PersistAsync` this means many commands can share one journal round trip. The old `max-message-batch-size` setting has no effect.
+
+## The Internal Stash
+
+A persistent actor stashes commands in an internal stash during recovery and while `Persist` handlers are pending. That stash is unbounded: `stash-capacity` doesn't limit it, so the `InternalStashOverflowStrategy` property and the `akka.persistence.internal-stash-overflow-strategy` setting (default `Akka.Persistence.ThrowExceptionConfigurator, Akka.Persistence`) never come into play.
+
+If senders produce commands faster than the journal can write events, the stash grows until the process runs out of memory. Limit the inflow instead: have callers wait for a reply before they send the next command, or put [Akka.Delivery](xref:reliable-delivery) flow control in front of the actor.
+
+The actor's own `Stash` is separate from the internal stash. One interaction to know about: `Stash.UnstashAll()` puts your stashed messages in front of the internal stash, so they're processed before commands that are already waiting on a `Persist`.
 
 ## Failures
 
-If persistence of an event fails, `OnPersistFailure` will be invoked (logging the error by default), and the actor will unconditionally be stopped.
+The journal can fail in two ways, and the actor handles them differently.
 
-The reason that it cannot resume when persist fails is that it is unknown if the event was actually persisted or not, and therefore it is in an inconsistent state. Restarting on persistent failures will most likely fail anyway since the journal is probably unavailable. It is better to stop the actor and after a back-off timeout start it again. The `BackoffSupervisor` actor is provided to support such restarts.
+A write failure means the journal couldn't confirm the write, typically because the database is unreachable or timed out. `OnPersistFailure` is called (it logs an error by default) and the actor stops unconditionally. It can't continue because it doesn't know whether the event was stored, and restarting right away would probably fail again against the same unavailable journal. Restart it after a delay with a `BackoffSupervisor`:
 
-```csharp
-protected override void PreStart()
-{
-    var childProps = Props.Create<PersistentActor>();
-    var props = BackoffSupervisor.Props(
-        Backoff.OnStop(
-            childProps,
-            "myActor",
-            TimeSpan.FromSeconds(3),
-            TimeSpan.FromSeconds(30),
-            0.2));
-    Context.ActorOf(props, name: "mySupervisor");
-    base.PreStart();
-}
-```
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/EventSourcing/EventSourcingDocSpecs.cs?name=es-backoff-supervisor)]
 
-If persistence of an event is rejected before it is stored, e.g. due to serialization error, `OnPersistRejected` will be invoked (logging a warning by default), and the actor continues with next message.
+The random factor matters when the journal fails for thousands of actors at once: it keeps them from all retrying at the same moment. Entities under Cluster.Sharding are started again by their shard when the next message for them arrives. See [Supervision](xref:supervision#delayed-restarts-with-the-backoffsupervisor-pattern) for the other back-off options.
 
-If there is a problem with recovering the state of the actor from the journal when the actor is started, `OnRecoveryFailure` is called (logging the error by default), and the actor will be stopped. Note that failure to load snapshot is also treated like this, but you can disable loading of snapshots if you for example know that serialization format has changed in an incompatible way, see [Recovery customization](#recovery-customization).
+A rejection means the journal refused the event before storing it, usually because it couldn't be serialized. `OnPersistRejected` is called (it also logs an error by default), the handler for that event doesn't run, and the actor continues with the next message.
 
-## Atomic Writes
+Recovery failures stop the actor too. If replaying an event throws, or the journal or snapshot store fails during recovery, `OnRecoveryFailure` is called and the actor stops. A snapshot that can't be loaded fails recovery the same way, unless the snapshot store sets `snapshot-is-optional = true`, in which case the actor falls back to replaying every event.
 
-Each event is of course stored atomically, but it is also possible to store several events atomically by using the `PersistAll` or `PersistAllAsync` method. That means that all events passed to that method are stored or none of them are stored if there is an error.
-
-The recovery of a persistent actor will therefore never be done partially with only a subset of events persisted by `PersistAll`.
-
-Some journals may not support atomic writes of several events and they will then reject the `PersistAll` command, i.e. `OnPersistRejected` is called with an exception (typically `NotSupportedException`).
-
-## Batch Writes
-
-In order to optimize throughput when using `PersistAsync`, a persistent actor internally batches events to be stored under high load before writing them to the journal (as a single batch). The batch size is dynamically determined by how many events are emitted during the time of a journal round-trip: after sending a batch to the journal no further batch can be sent before confirmation has been received that the previous batch has been written. Batch writes are never timer-based which keeps latencies at a minimum.
-
-## Message Deletion
-
-It is possible to delete all messages (journaled by a single persistent actor) up to a specified sequence number; Persistent actors may call the `DeleteMessages` method to this end.
-
-Deleting messages in event sourcing based applications is typically either not used at all, or used in conjunction with snap-shotting, i.e. after a snapshot has been successfully stored, a `DeleteMessages` (`ToSequenceNr`) up until the sequence number of the data held by that snapshot can be issued to safely delete the previous events while still having access to the accumulated state during replays - by loading the snapshot.
-
-> [!WARNING]
-> If you are using [Persistence Query](xref:persistence-query), query results may be missing deleted messages in a journal, depending on how deletions are implemented in the journal plugin. Unless you use a plugin which still shows deleted messages in persistence query results, you have to design your application so that it is not affected by missing messages.
-
-The result of the `DeleteMessages` request is signaled to the persistent actor with a `DeleteMessagesSuccess` message if the delete was successful or a `DeleteMessagesFailure` message if it failed.
-
-Message deletion doesn't affect the highest sequence number of the journal, even if all messages were deleted from it after `DeleteMessages` invocation.
-
-## Persistence Status Handling
-
-| Method                    | Success                  |  Failure / Rejection     | After failure handler invoked
-|------                  |------                    |------                    |------
-| Persist / PersistAsync | persist handler invoked    | OnPersistFailure      | Actor is stopped.
-|                        |                          | OnPersistRejected     | No automatic actions.
-| Recovery                  | RecoverySuccess           | OnRecoveryFailure     | Actor is stopped.
-| DeleteMessages          | DeleteMessagesSuccess     | DeleteMessagesFailure | No automatic actions.
-
-The most important operations (Persist and Recovery) have failure handlers modelled as explicit callbacks which the user can override in the `UntypedPersistentActor`. The default implementations of these handlers emit a log message (error for persist/recovery failures, and warning for others), logging the failure cause and information about which message caused the failure.
-
-For critical failures such as recovery or persisting events failing the persistent actor will be stopped after the failure handler is invoked. This is because if the underlying journal implementation is signalling persistence failures it is most likely either failing completely or overloaded and restarting right-away and trying to persist the event again will most likely not help the journal recover – as it would likely cause a Thundering herd problem, as many persistent actors would restart and try to persist their events again. Instead, using a `BackoffSupervisor` (as described in Failures) which implements an exponential-backoff strategy which allows for more breathing room for the journal to recover between restarts of the persistent actor.
+| Operation | On success | On failure | Afterwards |
+| --- | --- | --- | --- |
+| `Persist`, `PersistAsync`, `PersistAll` | Handler runs | `OnPersistFailure` | Actor stops |
+| | | `OnPersistRejected` | Actor continues |
+| Recovery | `RecoveryCompleted` received | `OnRecoveryFailure` | Actor stops |
+| `DeleteMessages` | `DeleteMessagesSuccess` received | `DeleteMessagesFailure` received | Nothing automatic |
+| `SaveSnapshot` | `SaveSnapshotSuccess` received | `SaveSnapshotFailure` received | Nothing automatic |
 
 > [!NOTE]
-> Journal implementations may choose to implement a retry mechanism, e.g. such that only after a write fails N number of times a persistence failure is signalled back to the user. In other words, once a journal returns a failure, it is considered fatal by Akka Persistence, and the persistent actor which caused the failure will be stopped. Check the documentation of the journal implementation you are using for details if/how it is using this technique.
+> Some journal plugins retry failed writes before they report a failure. Once a failure reaches the actor, Akka.Persistence treats it as final. Check your plugin's documentation for its retry behavior.
 
-## Safely Shutting Down Persistent Actors
+## Deleting Events
 
-Special care should be given when shutting down persistent actors from the outside. With normal Actors it is often acceptable to use the special `PoisonPill` message to signal to an Actor that it should stop itself once it receives this message – in fact this message is handled automatically by Akka, leaving the target actor no way to refuse stopping itself when given a poison pill.
+`DeleteMessages(toSequenceNr)` permanently deletes this actor's events up to and including `toSequenceNr`. The actor receives `DeleteMessagesSuccess` or `DeleteMessagesFailure` when the journal finishes. Passing `long.MaxValue` deletes everything. Passing a number higher than `LastSequenceNr` fails with `DeleteMessagesFailure` and deletes nothing.
 
-This can be dangerous when used with `UntypedPersistentActor` due to the fact that incoming commands are stashed while the persistent actor is awaiting confirmation from the Journal that events have been written when `Persist` was used. Since the incoming commands will be drained from the Actor's mailbox and put into its internal stash while awaiting the confirmation (thus, before calling the persist handlers) the Actor may receive and (auto)handle the `PoisonPill` before it processes the other messages which have been put into its stash, causing a pre-mature shutdown of the Actor.
+Most event-sourced applications never delete events. The ones that do pair it with snapshots: after `SaveSnapshotSuccess`, delete the events the snapshot already covers. Leave a margin of events behind the snapshot rather than deleting right up to it. The snapshot store and the journal aren't updated atomically, and a recovery that loads an older snapshot needs the events after it.
+
+Deleting events doesn't reset the sequence number. The journal keeps reporting the highest number it ever stored, so new events never reuse an old one.
 
 > [!WARNING]
-> Consider using explicit shut-down messages instead of `PoisonPill` when working with persistent actors.
+> [Persistence Query](xref:persistence-query) may not return deleted events, depending on how your journal plugin implements deletion. Don't build projections that need events you plan to delete.
 
-The example below highlights how messages arrive in the Actor's mailbox and how they interact with its internal stashing mechanism when `Persist()` is used. Notice the early stop behavior that occurs when `PoisonPill` is used:
+## Stopping a Persistent Actor Safely
 
-[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/PersistentActor/AvoidPoisonPill.cs?name=AvoidPoisonPill1)]
+Don't stop a persistent actor with `PoisonPill`. Akka.NET handles `PoisonPill` itself as soon as it reaches the front of the mailbox, even while the actor is stashing commands behind a pending `Persist`. The actor stops with those commands unprocessed and its pending handlers never run.
 
-[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/PersistentActor/AvoidPoisonPill.cs?name=AvoidPoisonPill2)]
+Send it an ordinary message instead, and stop from the handler:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/EventSourcing/EventSourcingDocSpecs.cs?name=es-safe-shutdown)]
+
+When this actor receives `"a"`, `"b"`, and then `Shutdown`, the last two wait in the internal stash while `"a"` is persisted. It replies `handled-a` and `handled-b` before it processes `Shutdown` and stops. Under Cluster.Sharding, set the same message as the hand-off stop message (`ShardOptions.HandOffStopMessage` in Akka.Hosting, which defaults to `PoisonPill`) and use it when you passivate entities.
 
 ## Replay Filter
 
-There could be cases where event streams are corrupted and multiple writers (i.e. multiple persistent actor instances) journaled different messages with the same sequence number. In such a case, you can configure how you filter replayed messages from multiple writers, upon recovery.
-
-In your configuration, under the `akka.persistence.journal.xxx.replay-filter` section (where xxx is your journal plugin id), you can select the replay filter mode from one of the following values:
-
-* repair-by-discard-old
-* fail
-* warn
-* off
-
-For example, if you configure the replay filter for `sqlite` plugin, it looks like this:
+A replay filter guards recovery against a corrupted event stream, such as two copies of the same actor having written different events with the same sequence numbers. It inspects the sequence number and writer ID of each replayed event and acts on the conflicts it finds. Configure it per journal plugin under `akka.persistence.journal.<plugin-id>.replay-filter`. For Akka.Persistence.Sql, whose plugin ID is `sql`:
 
 ```hocon
-# The replay filter can detect a corrupt event stream by inspecting
-# sequence numbers and writerUuid when replaying events.
-akka.persistence.journal.sqlite.replay-filter {
-  # What the filter should do when detecting invalid events.
-  # Supported values:
-  # `repair-by-discard-old` : discard events from old writers,
-  #                           warning is logged
-  # `fail` : fail the replay, error is logged
-  # `warn` : log warning but emit events untouched
-  # `off` : disable this feature completely
+akka.persistence.journal.sql.replay-filter {
+  # repair-by-discard-old: drop events from the older writer and log a warning (default)
+  # fail: fail the recovery and log an error
+  # warn: log a warning and replay the events unchanged
+  # off: disable the filter
   mode = repair-by-discard-old
+
+  # number of events the filter looks ahead to detect conflicts
+  window-size = 100
+
+  # number of old writer IDs to remember
+  max-old-writers = 10
+
+  # log every replayed event at debug level
+  debug = off
 }
 ```
+
+These are the defaults every journal inherits. The filter depends on the journal storing each event's writer ID, so check that your plugin does. It repairs some damage after the fact; it doesn't stop two writers from sharing a `PersistenceId` in the first place.
+
+## Further Reading
+
+1. [Akka.Persistence Overview](xref:persistence-architecture), for journals, snapshot stores, defaults, and Akka.Hosting setup.
+2. [Snapshots](xref:snapshots) and [Event Adapters](xref:event-adapters).
+3. [Persistence Testing](xref:persistence-testing), for testing persistent actors and injecting journal failures.
+4. [Cluster.Sharding](xref:cluster-sharding), for running one persistent actor per entity across a cluster.
+5. Sample: ["Akka.NET Event-Sourcing and CQRS with Akka.Persistence"](https://github.com/petabridge/akkadotnet-code-samples/tree/master/src/cqrs/cqrs-sqlserver), a `ReceivePersistentActor` entity with separate command, event and query types, plus Persistence Query projections.
+6. Petabridge: ["Best Practices for Designing Akka.NET Domain Events and Commands"](https://petabridge.com/blog/how-to-design-akkadotnet-domain-messages/).
+7. Petabridge: ["Migrating from CRUD to CQRS and Event-Sourcing with Akka.Persistence"](https://petabridge.com/blog/crud-to-cqrs-akka-persistence/), which covers async persist handlers and `PersistAll` completion callbacks.

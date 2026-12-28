@@ -5,243 +5,179 @@ title: Akka.Cluster Overview
 
 # Akka.Cluster Overview
 
-> [!IMPORTANT]
-> See "[Reliable Akka.NET Message Delivery with Akka.Delivery](xref:reliable-delivery)" for tips on how to achieve reliable messaging over Akka.Remote and Akka.Cluster.
+Sooner or later one .NET process isn't enough. You need a second machine for capacity, a third so a crash doesn't take the application down, and some way for all of them to agree on who is alive. Akka.Remote lets one process message actors in another, but it doesn't tell you which processes exist, which ones just died, or where a given piece of work should live.
 
-## What Is a "Cluster"?
+Akka.Cluster is the module that answers those questions. A cluster is a group of Akka.NET processes (nodes) that share one membership list and remove dead nodes from it on their own. Everything else in the clustering section - sharding, singletons, distributed pub-sub, distributed data, cluster-aware routers - is built on that membership list.
 
-A cluster represents a fault-tolerant, elastic, decentralized peer-to-peer network of Akka.NET applications with no single point of failure or bottleneck. Akka.Cluster is the module that gives you the ability to create these applications.
+## Do I Need Akka.Cluster?
 
-## What Does Akka.Cluster Do?
+Use Akka.Cluster when any of these are true:
 
-The best way to begin introducing Akka.Cluster is with brief overview of what it does. Akka.Cluster is the [package](https://www.nuget.org/packages/Akka.Cluster/) that brings clustering support to Akka.NET, and it accomplishes this by adding the following capabilities to Akka.NET:
+1. You need more than one process to handle the load, and the work involves state that has to live in exactly one place at a time (a user session, a device, an order);
+2. You need the application to keep running when a node crashes or is redeployed;
+3. You need work spread across machines and moved automatically when machines come and go; or
+4. You need one cluster-wide coordinator, such as a scheduler or the single consumer of an external queue.
 
-* Makes it easy to create peer-to-peer networks of Akka.NET applications
-* Allows peers to automatically discover new nodes and removed dead ones automatically with no configuration changes
-* Allows user-defined classes to subscribe to notifications about changes in the availability of nodes in the cluster
-* Introduces the concept of "roles" to distinguish different Akka.NET applications within a cluster
-* Allows you to create clustered routers, which are an extension of the built-in Akka.NET routers, except that clustered routers automatically adjust their routees list based on node availability.
+You don't need it for a stateless HTTP API that scales fine behind a load balancer, or for an application that runs comfortably in one process. If an outside application only needs to send messages into a cluster without joining it, look at [Cluster Client](xref:cluster-client).
 
-## Benefits of Akka.Cluster
-
-In short, these are the benefits of a properly designed cluster:
-
-* **Fault tolerant**: clusters recover from failures (especially network partitions) elegantly.
-* **Elastic**: clusters are inherently elastic, and can scale up/down as needed.
-* **Decentralized**: it's possible to have multiple **equal** replicas of a given microservice or piece of application state running simultaneously throughout a cluster
-* **Peer-to-peer**: New nodes can contact existing peers, be notified about other peers, and fully integrate themselves into the network without any configuration changes.
-* **No single point of failure/bottleneck**: multiple nodes are able to service requests, increasing throughput and fault tolerance.
-
-## How Is Clustering Different From Remoting?
-
-Akka.Cluster is a layer of abstraction on top of Akka.Remote, that puts Remoting to use for a specific structure: clusters of applications. Under the hood, Akka.Remote powers Akka.Cluster, so anything you could do with Akka.Remote is also supported by Akka.Cluster.
-
-Generally, Akka.Remote serves as plumbing for Akka.Cluster and other "high availability" modules within Akka.NET. You would generally only use Akka.Remote by itself in scenarios that don't require the elasticity and fault-tolerance needs that Akka.Cluster provides.
-
-Essentially, Akka.Cluster extends Akka.Remote to provide the basis of scalable applications.
-
-## Use Cases
-
-Akka.Cluster lends itself naturally to [high availability](https://en.wikipedia.org/wiki/High_availability) scenarios.
-
-To put it bluntly, you should use clustering in any scenario where you have some or all of the following conditions:
-
-* A sizable traffic load
-* A non-trivial task to perform
-* An expectation of fast response times
-* The need for elastic scaling (e.g. bursty workloads)
-* A microservices architecture
-
-Some of the use cases where Akka.Cluster emerges as a natural fit are in:
-
-1. Analytics
-2. Marketing Automation
-3. Multiplayer Games
-4. Devices Tracking / Internet of Things
-5. Alerting & Monitoring Systems
-6. Recommendation Engines
-7. Dynamic Pricing
-8. ...and many more!
+Because Akka.Cluster runs on top of Akka.Remote, anything Akka.Remote can do still works inside a cluster. Actors message each other the same way whether the recipient is local or on another node, which is [location transparency](xref:location-transparency) in practice.
 
 ## Key Terms
 
-Akka.Cluster is concept-heavy, so let's clarify a few terms:
+Akka.Cluster has a small vocabulary that shows up in every log line and every other clustering page:
 
-* **Node**: a logical member of a cluster.
-* **Cluster**: a set of nodes joined through the membership service. Multiple Akka.NET applications can be a part of a single cluster.
-* **Gossip**: underlying messages powering the cluster itself.
-* **Leader**: single node within the cluster who adds/removes nodes from the cluster.
-* **Role**: a named responsibility or application within the cluster. A cluster can have multiple Akka.NET applications in it, each with its own role. A node may exist in 0+ roles simultaneously.
-* **Convergence**: when a quorum (simple majority) of gossip messages agree on a change in state of a cluster member.
+* Node: one `ActorSystem` that is a member of the cluster, identified by its address (`akka.tcp://MyCluster@host:port`) plus a unique id that changes every time the process restarts. Several nodes can run on one machine on different ports.
+* Seed node: a node at a well-known address that new nodes contact to join. Only used when you form the cluster with static seed nodes.
+* Gossip: the messages nodes exchange (once per second by default) to share the membership list and who can reach whom.
+* Convergence: the state where every reachable `Up` or `Leaving` member has seen the latest gossip. The cluster can't move members between states without it.
+* Leader: the member that moves nodes between states, such as `Joining` to `Up`. It isn't elected. Every node computes it the same way: the reachable `Up` or `Leaving` member with the lowest address.
+* Role: a string tag such as `"backend"` or `"web"` that a node declares at startup. Sharding, singletons and routers use roles to decide where things run. Each role also has its own role leader, computed the same way as the leader. See [Member Roles](xref:member-roles).
+* Reachability: whether the failure detector on one node currently hears heartbeats from another. A node can be a member and unreachable at the same time.
+* Downing: the decision to remove an unreachable node from the cluster for good. In Akka.NET the [Split Brain Resolver](xref:split-brain-resolver) makes that decision by default.
 
-## Enabling Akka.Cluster
+## Setting Up a Cluster With Akka.Hosting
 
-Now that we've gone over some of the concepts and distributed programming concerns behind Akka.Cluster's design, let's focus on how to actually use it inside our own Akka.NET applications.
+Install the Akka.Hosting packages for Akka.Cluster. They bring in Akka.Cluster, Akka.Remote and Akka.Hosting:
 
-![Steps to enable Akka.Cluster](/images/how-to-enable-akka-cluster.png)
-
-The first step towards using Akka.Cluster is to install the [Akka.Cluster NuGet package](http://www.nuget.org/packages/Akka.Cluster/ "Akka.Cluster NuGet Package"), which you can do inside the Package Manager Console in Visual Studio:
-
-```console
-PM> Install-Package Akka.Cluster
+```shell
+dotnet add package Akka.Cluster.Hosting
 ```
 
-Once you've installed Akka.Cluster, we need to update our HOCON configuration to turn on the `akka.actor.provider = cluster`, configure an Akka.Remote transport, and enable at least 1 seed node.
+Every node needs two things: an Akka.Remote address that other nodes can reach, and the clustering configuration. Here's a node that joins through two static seed nodes:
 
-> [!NOTE]
-> Akka.Cluster depends on Akka.Remote.
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Clustering/ClusterOverviewSample.cs?name=cluster-seed-nodes)]
 
-### Seed Node Configuration
+A few things worth pointing out here:
 
-```xml
-akka {
-    actor.provider = cluster
-    remote {
-        dot-netty.tcp {
-            port = 8081
-            hostname = localhost
-        }
-    }
-    cluster {
-        seed-nodes = ["akka.tcp://ClusterSystem@localhost:8081"]
-    }
-}
-```
+* `WithRemoting` binds to `0.0.0.0:4053` but tells other nodes to reach it at `node1.internal:4053`. In containers the bind address and the public address are almost never the same, so set both.
+* `WithClustering` switches the `ActorRefProvider` to the cluster provider. You don't set `akka.actor.provider` yourself.
+* `"MyCluster"`, the name passed to `AddAkka`, is the `ActorSystem` name. Every node in a cluster must use the same name, and it's part of every seed node address. A node with a different name can't join.
+* `SplitBrainResolver = SplitBrainResolverOption.Default` is what you get when you leave it out: the keep-majority strategy.
 
-In this instance, we're configuring this node to act as a seed node to the cluster, so it uses *its own Akka.NET `Address`* inside the `cluster.seed-nodes` property.
+For the full set of `ClusterOptions` and how they map to HOCON, see [Akka.Cluster with Akka.Hosting](../hosting/clustering.md). For the settings with no typed option yet, see [Akka.Cluster Configuration](xref:cluster-configuration).
 
-You can, and should, specify multiple seed nodes inside this field - and seed nodes should refer to themselves.
+## How Nodes Find Each Other
 
-> [!NOTE]
-> If you're using dedicated seed nodes (such as [Lighthouse](https://github.com/petabridge/lighthouse)), you should run at least 2 or 3. If you only have one seed node and that machine crashes, the cluster will continue operating but no new members can join the cluster!
+A new node has to contact at least one existing member to join. You have two ways to tell it where to look.
 
-#### Non-Seed Node Configuration
+### Akka.Management and Akka.Discovery
 
-```xml
-akka {
-    actor.provider = cluster
-    remote {
-        dot-netty.tcp {
-            port = 0 #let os pick random port
-            hostname = localhost
-        }
-    }
-    cluster {
-        seed-nodes = ["akka.tcp://ClusterSystem@localhost:8081"]
-    }
-}
-```
+Use Akka.Management with an Akka.Discovery plugin when your nodes don't have fixed addresses: Kubernetes, containers, cloud auto-scaling groups, or anything where IPs change on every deploy. Each node asks a discovery source (the Kubernetes API, Azure Table Storage, AWS, or static configuration) for its peers, they probe each other over HTTP, and they agree on who forms the cluster. There are no seed nodes to run and no seed list to keep in sync.
 
-In this case, we've created a non-seed node - it binds its Akka.Remote transport to a random port assigned by the operating system, but it connects to the seed node we assigned in the previous section.
-
-> [!NOTE]
-> All nodes in an Akka.NET cluster must have the same `ActorSystem` name.
-
-This is important! Even if you're running multiple separate Akka.NET applications inside a single Akka.NET cluster, they must all share the same `ActorSystem` name - otherwise they will not be permitted to join the cluster.
-
-## Cluster Gossip
-
-**This is the most important concept within `Akka.Cluster`.** This is how nodes are able to join and leave clusters without any configuration changes.
-
-[Gossip](https://en.wikipedia.org/wiki/Gossip_protocol) is the ongoing flow of messages that are passed between nodes in a cluster, updating cluster members of the state of each member of the cluster.
-
-When a node wants to join a cluster, it must first contact one of its configured seed nodes. Once the node has been able to connect to one seed node, it will begin receiving gossip messages containing information about other members of the cluster.
-
-![Akka.Cluster gossip propagation](/images/akka-cluster-gossip.png)
-
-So in the example above:
-
-1. **B** contacts its configured seed node **A** and requests to join the cluster.
-2. **A** marks **B** as up and begins to share gossip information with **B** about other nodes in the cluster, but there aren't any other nodes connected at the moment.
-3. **C** contacts **A** and requests to join the cluster.
-4. **A** welcomes **C** to the cluster and begins sharing gossip information with node **C**.
-5. **B** and **C** are both notified about each other by node **A**.
-6. **B** and **C** connect to each other and establish communication.
-
-Gossip messages will occur regularly over time whenever there is any change in the status of a member of the cluster, such as when a node joins the cluster, leaves the cluster, becomes unreachable by other nodes, etc.
-
-Generally, you will not interact with gossip messages at the application level. But you do need to be aware of them and know that they power the cluster. To learn more about gossip and event types, see [Working With Cluster Gossip](xref:cluster-extension#working-with-cluster-gossip).
-
-## Nodes
-
-A node is a logical member of a cluster. A node is defined by the address at which it is reachable (hostname:port tuple). Because of this, more than one node can exist simultaneously on a given machine.
+This is the recommended way to form clusters in production. See [Automatic Cluster Formation with Akka.Management](xref:akka-management) for the setup and [Akka.Discovery](xref:akka-discovery) for the plugins. The `cluster-bootstrap` sample in "[Akka.NET Code Samples](https://github.com/petabridge/akkadotnet-code-samples/tree/master/src/clustering/cluster-bootstrap)" runs a three-node cluster this way.
 
 ### Seed Nodes
 
-A seed node is a well-known contact point that a new node must contact in order to join the cluster. Seed nodes function as the service-discovery mechanism of Akka.Cluster.
+Seed nodes are the static alternative: a fixed list of addresses, set through `ClusterOptions.SeedNodes` as in the sample above. They work well when your nodes have stable hostnames or IPs, such as virtual machines or on-premises servers.
 
-> [!NOTE]
-> [Lighthouse](https://github.com/petabridge/lighthouse) is a pre-built, dedicated seed node tool that you can use. It's extremely lightweight and only needs to be upgraded when Akka.Cluster itself is upgraded. If you're hosted on a platform like Azure or AWS, you can also tap into the platform-specific APIs to accomplish the same effect.
+Follow these 4 rules. Each one prevents a real failure:
 
-## How a Cluster Forms
+1. Use the identical list, in the identical order, on every node, including the seed nodes themselves. The first entry has a special job (see the next rule), and nodes that disagree about who's first can form two clusters;
+2. The first seed node in the list must be running the first time the cluster forms. It waits `seed-node-timeout` (5 seconds by default) for the other seeds, then joins itself to start the cluster. The other seed nodes only join a cluster that already exists, which is what stops two separate clusters from forming at startup;
+3. Run two or three seed nodes. Once the cluster is up, any running seed node is enough for new nodes to join, but if every seed node is down, no new node can join; and
+4. Don't use port `0` on a node that is also a seed node. Its address has to match the list.
 
-This is what the process of a node joining the cluster looks like:
+Seed node joins retry indefinitely by default. Set `akka.cluster.shutdown-after-unsuccessful-join-seed-nodes` if you want a node to give up and shut down instead, so your orchestrator can restart it.
 
-Clusters initially consist of two distinct parts:
+## Cluster Gossip
 
-1. **Seed nodes** - nodes that reside at well-known locations on the network and
-2. **Non-seed nodes** - nodes whose initial locations are unknown, and these nodes contact seed nodes in order to form the cluster.
+Gossip is how a cluster agrees on its membership without a central server. Every second, each node sends its view of the membership list to another node, and the receiver merges it with its own. Changes - a node joining, leaving, or becoming unreachable - spread to the whole cluster within a few gossip rounds.
 
-We can picture the initial state of a 5-node Akka.NET cluster to look like this:
+Here's how that works when two nodes join through seed node A:
 
-![Initial state of a 5-node Akka.NET cluster](/images/akka-cluster-concept.png)
+![Akka.Cluster gossip propagation](/images/akka-cluster-gossip.png)
 
-**A** and **B** are both seed nodes, and listen on IP address / port combinations that are baked into the configurations of **C, D,** and **E**.
+1. B contacts seed node A and asks to join;
+2. A adds B to the membership list and gossips it back to B;
+3. C contacts A and asks to join;
+4. A adds C and gossips to C;
+5. Through gossip, B learns about C and C learns about B; and
+6. B and C connect to each other directly.
 
-**A** and **B** also know *each other's locations*, so they can communicate with each other initially also.
+Once every member has seen the new membership list, the cluster has converged, and the leader moves B and C from `Joining` to `Up`. Every node can now host cluster work.
 
-> [!NOTE]
-> A special rule applies the first time a cluster forms: the first seed node declared in a `akka.cluster.seed-nodes` list *must be up*. Otherwise the cluster will not form. This is designed to prevent a split brain from forming the first time a cluster launches. And in general, as a best practice: **always use an identical seed node list on every node, including the seed nodes**. This will give you the most consistent behavior and results.
+You won't handle gossip messages in application code. To react to membership changes, subscribe to cluster events through the [Cluster extension](xref:cluster-extension).
 
-![Akka.Cluster nodes begin attempting to join each other, beginning with seed nodes](/images/akka-cluster-joining.png)
+## Member Lifecycle
 
-All nodes initially attempt to connect to a seed node - in this instance the nodes are configured in the following way:
+Every node moves through the same states, and the leader drives most of the transitions:
 
-* **E** knows how to contact **B**;
-* **C** and **D** know how to contact **A**; and
-* **A** and **B** know how to contact each other.
+1. `Joining`: the node asked to join. Nothing runs on it yet;
+2. `WeaklyUp`: the node has been `Joining` for 7 seconds (`allow-weakly-up-members`) while the cluster couldn't converge, usually because another member is unreachable. Its actors can send and receive messages, but cluster singletons and sharding won't place anything on it;
+3. `Up`: the leader saw convergence and promoted the node. This is the normal running state;
+4. `Leaving` and `Exiting`: the node is shutting down gracefully, and its shards and singletons are handing over to other nodes;
+5. `Down`: the node was removed by a downing decision and can't come back. A downed `ActorSystem` shuts down; and
+6. `Removed`: the node is gone from the membership list.
 
-![Akka.Cluster elects a leader, who begins making decisions about which nodes are up](/images/akka-cluster-leader.png)
+Graceful shutdown is automatic with Akka.Hosting. When the host stops, Akka.Hosting runs [CoordinatedShutdown](xref:coordinated-shutdown), which makes the node leave the cluster, hand off its work, and exit before the process ends.
 
-During the process of initial contact within the cluster, a leader will be elected. In this case node **A** is elected to be the leader of the cluster.
+## What Happens When a Node Fails?
 
-**A** will begin marking nodes as up, beginning with the nodes it knows about: **A,B,C,** and **D**. **A** does not know about node **E** yet, so it's not marked as up.
+A node that crashes, freezes, or loses its network doesn't leave gracefully. Here's what happens next, with the default settings:
 
-Gossip information about the membership of the cluster will begin to spread to all nodes, and the nodes will all begin to connect to each other to form a mesh network.
+1. Every node sends heartbeats once per second to up to 9 of its peers. When the heartbeats from a node stop for longer than the failure detector tolerates (3 seconds of acceptable pause, about 5 seconds in practice), its peers mark it unreachable;
+2. While any member is unreachable, the cluster can't converge. The leader can't promote new nodes to `Up` (they become `WeaklyUp` instead) and can't remove anyone;
+3. The [Split Brain Resolver](xref:split-brain-resolver) waits until membership has been stable for `stable-after` (20 seconds), then downs the unreachable side using the keep-majority strategy; and
+4. The downed node is removed, convergence returns, and singletons and shards that lived on it start on other nodes.
 
-![Akka.Cluster forms a ring / mesh network with all nodes connected to all nodes](/images/akka-cluster-ring.png)
+In total, expect roughly 25 seconds between a node crashing and the cluster acting on it. Cluster singletons and shards wait an extra margin (20 seconds by default) before restarting elsewhere, to make sure the old copies have stopped.
 
-After the gossip has had a chance to propagate across all nodes and the leader has marked everyone as up, every node will be connected to every other node and the cluster will have formed. Every node can now participate in any user-defined cluster operations.
+Three failure modes come up in production:
 
-### Leader Election
+* A downed node doesn't recover in place. Its `ActorSystem` terminates, and with Akka.Hosting the host stops with exit code `-1`. Run your nodes under something that restarts them: Kubernetes, a Windows Service with recovery options, or systemd;
+* A node that restarts on the same host and port gets a new unique id. When it tries to join, the cluster downs the old incarnation and then lets the new one in. A node that restarts on a different port (for example, `port = 0`) leaves the old incarnation unreachable until the Split Brain Resolver downs it; and
+* If you turn the downing provider off, nothing removes a crashed node. It stays unreachable forever, the cluster can't converge, and new nodes never get past `WeaklyUp`. Don't turn it off.
 
-The cluster leader is chosen by a leader election algorithm that randomly picks a leader from the available set of nodes when the cluster forms. Usually, the leader is one of the seed nodes.
+The old `auto-down-unreachable-after` setting is obsolete and ignored whenever a downing provider is configured, which it is by default. Use the [Split Brain Resolver](xref:split-brain-resolver) instead.
 
-#### Cluster vs. Role Leader
+## What to Build on Akka.Cluster
 
-Each role within the cluster also has a leader, just for that role. Its primary responsibility is enforcing a minimum number of "up" members within the role (if specified in the [cluster config](xref:cluster-configuration)).
+The membership list is the foundation. Most applications use one or more of these modules on top of it:
 
-### Reachability
+* [Cluster Sharding](xref:cluster-sharding): spreads many stateful entities (users, devices, orders) across the cluster and moves them when nodes join or leave. This is the module most clustered applications are built around;
+* [Cluster Singleton](xref:cluster-singleton): runs exactly one instance of an actor somewhere in the cluster;
+* [Sharded Daemon Process](xref:sharded-daemon-process): keeps a fixed number of worker actors running, spread across the cluster;
+* [Distributed Publish-Subscribe](xref:distributed-publish-subscribe): topic-based messaging between actors on any node;
+* [Distributed Data](xref:distributed-data): replicated, eventually consistent data structures (CRDTs);
+* [Cluster-aware routers](xref:cluster-routing): routers whose routees follow cluster membership; and
+* [Cluster Client](xref:cluster-client): lets processes outside the cluster send messages in.
 
-Nodes send each other [heartbeats](<https://en.wikipedia.org/wiki/Heartbeat_(computing)>) on an ongoing basis. If a node misses enough heartbeats, this will trigger `unreachable` gossip messages from its peers. The leader will wait for the node to either become reachable again, restart or get downed. Until that happens, the cluster is not in a consistent state and the leader indicates that it is unable to perform its duties. If the gossip from a quorum of cluster nodes agree that the node is unreachable ("convergence"), the leader will mark it as down and begin removing the node from the cluster. You can control how long the cluster waits for unreachable nodes through the auto-down-unreachable-after setting.
+Messages between nodes are delivered at most once. If losing a message during a node failure isn't acceptable, see [Reliable Delivery](xref:reliable-delivery).
 
-When marked as unreachable, the node can restart and join the cluster again, however the association will only be formed if that node is identified as the same node that became unreachable. If you use dynamic addressing (port 0), starting a node again might result in a different port being assigned upon restart. The result of that is that the cluster remains in an inconsistent state, waiting to the unreachable node to either become reachable or get downed.
+## HOCON Reference
 
-A node might also exit the cluster gracefully, preventing it from being marked as unreachable in the first place. Akka.net uses IDowningProvider to take the nodes through all the stages of exiting the cluster. Starting in Akka.NET 1.2 [CoordinatedShutdown](https://github.com/akkadotnet/akka.net/releases/tag/v1.2) was introduced allowing the user to easily invoke that mechanism.
+Akka.Hosting generates this configuration for you. If you configure Akka.NET with HOCON instead, the equivalent of the sample above is:
 
-## Location Transparency
+```hocon
+akka {
+  actor.provider = cluster
+  remote.dot-netty.tcp {
+    hostname = "0.0.0.0"
+    port = 4053
+    public-hostname = "node1.internal"
+  }
+  cluster {
+    seed-nodes = [
+      "akka.tcp://MyCluster@node1.internal:4053",
+      "akka.tcp://MyCluster@node2.internal:4053"
+    ]
+    roles = ["backend"]
+  }
+}
+```
 
-[Location transparency](xref:location-transparency) is the underlying principle powering all of Akka.Remote and Akka.Cluster. The key point is that in a cluster, it's entirely possible that the actors you interface with to do work can be living on any node in the cluster... and you don't have to worry about which one.
+The defaults for every Akka.Cluster setting live in the module's `Cluster.conf` reference file. [Akka.Cluster Configuration](xref:cluster-configuration) covers the ones you're most likely to change.
 
-## Additional Resources
+## Further Reading
 
-<!-- markdownlint-disable MD033 -->
-<iframe width="560" height="315" src="https://www.youtube.com/embed/mUTKvGyxbOA" frameborder="0" allowfullscreen></iframe>
-<!-- markdownlint-enable MD033 -->
-
-* [Cluster Member Roles](xref:member-roles)
-* [How to Create Scalable Clustered Akka.NET Apps Using Akka.Cluster](https://petabridge.com/blog/intro-to-akka-cluster/)
-* [Video: Introduction to Akka.Cluster](https://www.youtube.com/watch?v=mUTKvGyxbOA)
-* [Gossip Protocol](https://en.wikipedia.org/wiki/Gossip_protocol)
-* [High-availability scenarios](https://en.wikipedia.org/wiki/High_availability)
-* [Microservices](http://martinfowler.com/articles/microservices.html)
+1. For the guided version of configuring Akka.NET applications with Akka.Hosting, see Bootcamp: "[Akka.Hosting, Routers, and Dependency Injection](https://petabridge.com/bootcamp/lessons/unit-1/akka-hosting/)".
+2. [Akka.Cluster with Akka.Hosting](../hosting/clustering.md)
+3. [Automatic Cluster Formation with Akka.Management](xref:akka-management)
+4. [Split Brain Resolver](xref:split-brain-resolver)
+5. [Akka.Cluster Configuration](xref:cluster-configuration)
+6. [Member Roles](xref:member-roles)
+7. [Accessing the Cluster ActorSystem Extension](xref:cluster-extension)
+8. "[Form Akka.NET Clusters Dynamically with Akka.Management and Akka.Discovery](https://petabridge.com/blog/akka-management/)"
+9. "[Self-Healing Akka.NET Clusters](https://petabridge.com/blog/akkadotnet-cluster-split-brain-resolver/)"
+10. "[The Proper Care and Feeding of Akka.NET Clusters: Understanding Reachability vs. Membership](https://petabridge.com/blog/proper-care-of-akkadotnet-clusters/)"
+11. "[Akka.NET + Kubernetes: Everything You Need to Know](https://petabridge.com/blog/akkadotnet-guide-to-kubernetes/)"

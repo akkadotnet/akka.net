@@ -3,389 +3,291 @@ uid: testing-actor-systems
 title: Testing Actor Systems
 ---
 
-
 # Testing Actor Systems
 
-As with any piece of software, automated tests are a very important part of the development cycle. The actor model presents a different view on how units of code are delimited and how they interact, which has an influence on how to perform tests.
+Actors don't give a test much to grab onto. Their state is private, every interaction is a message, and the reply shows up on another thread some time later. You can't call a method and check what it returned.
 
-Akka.Net comes with a dedicated module `Akka.TestKit` for supporting tests at different levels.
+Akka.TestKit fills that gap. Every test gets its own `ActorSystem`, a `TestActor` that records every message sent to it, and assertions that wait for a message to arrive within a timeout instead of expecting it to be there already.
 
-## Asynchronous Testing: TestKit
+## Which TestKit Package Do I Need?
 
-Testkit allows you to test your actors in a controlled but realistic environment. The definition of the environment depends of course very much on the problem at hand and the level at which you intend to test, ranging from simple checks to full system tests.
+Pick the package by how your application starts Akka.NET:
 
-The minimal setup consists of the test procedure, which provides the desired stimuli, the actor under test, and an actor receiving replies. Bigger systems replace the actor under test with a network of actors, apply stimuli at varying injection points and arrange results to be sent from different emission points, but the basic principle stays the same in that a single procedure drives the test.
+| Your code | Package | Base class |
+|---|---|---|
+| Starts Akka.NET with Akka.Hosting (`AddAkka`) | `Akka.Hosting.TestKit` (xUnit v3) or `Akka.Hosting.TestKit.Xunit2` (xUnit v2) | `Akka.Hosting.TestKit.TestKit` |
+| Creates an `ActorSystem` directly, or tests one actor in isolation | `Akka.TestKit.Xunit` (xUnit v3) or `Akka.TestKit.Xunit2` (xUnit v2) | `Akka.TestKit.Xunit.TestKit` or `Akka.TestKit.Xunit2.TestKit` |
 
-The `TestKit` class contains a collection of tools which makes this common task easy.
+Don't reference the `Akka.TestKit` package on its own: it's the framework-neutral base that the packages above build on. NUnit and MSTest integrations live in their own repositories, [Akka.TestKit.NUnit](https://github.com/akkadotnet/Akka.TestKit.NUnit) and [Akka.TestKit.MSTest](https://github.com/akkadotnet/Akka.TestKit.MSTest).
 
-[!code-csharp[IntroSample](../../../src/core/Akka.Docs.Tests/Testkit/TestKitSampleTest.cs?name=IntroSample_0)]
+Persistent actors, streams and multi-node cluster tests have their own testing tools: see [Persistence Testing](xref:persistence-testing), [Testing Streams](xref:streams-testing) and [Multi-Node Testing](xref:multi-node-testing).
 
-The `TestKit` contains an actor named `TestActor` which is the entry point for messages to be examined with the various `ExpectMsg..` assertions detailed below. The `TestActor` may also be passed to other actors as usual, usually subscribing it as notification listener. There is a while set of examination methods, e.g. receiving all consecutive messages matching certain criteria, receiving a while sequence of fixed messages or classes, receiving nothing for some time, etc.
+## Testing Apps That Use Akka.Hosting
 
-You can provide your own ActorSystem instance, or Config by overriding the TestKit constructor. The ActorSystem used by the TestKit is accessible via the `Sys` member.
+If your application configures Akka.NET with `AddAkka`, use Akka.Hosting.TestKit. Each test builds a real `IHost` and runs the same `AkkaConfigurationBuilder` extension methods your application runs in production, so the test covers your production configuration instead of a hand-built copy of it.
 
-## Built-In Assertions
+You override `ConfigureAkka` to call those extension methods, override `ConfigureServices` for anything else your actors need from dependency injection, and fetch actors from `ActorRegistry`. The Hosting TestKit derives from the same `TestKitBase` as Akka.TestKit, so the `TestActor`, `TestProbe`, `ExpectMsgAsync`, `EventFilter` and everything else on this page work the same way there.
 
-The above mentioned `ExpectMsg` is not the only method for formulating assertions concerning received messages. Here is the full list:
+Setup and samples are on the [Akka.Hosting.TestKit](../testing/akka-hosting-testkit.md) page. The rest of this page uses `Akka.TestKit.Xunit`, because most of what it covers is about testing individual actors and their conversations.
 
-* `T ExpectMsg<T>(TimeSpan? duration = null, string hint)`
-The given message object must be received within the specified time; the object will be returned.
+## Writing Your First Test
 
-* `T ExpectMsgAnyOf<T>(params T[] messages)`
-An object must be received, and it must be equal to at least one of the passed reference objects; the received object will be returned.
+Add the package to your xUnit test project:
 
-* `IReadOnlyCollection<T> ExpectMsgAllOf<T>(TimeSpan max, params T[] messages)`
-A number of objects matching the size of the supplied object array must be received within the given time, and for each of the given objects there must exist at least one among the received ones which equals it. The full sequence of received objects is returned.
-
-* `void ExpectNoMsg(TimeSpan duration)`
-No message must be received within the given time. This also fails if a message has been received before calling this method which has not been removed from the queue using one of the other methods.
-* `T ExpectMsgFrom<T>(IActorRef sender, TimeSpan? duration = null, string hint = null)`
-Receive one message of the specified type from the test actor and assert that it equals the message and was sent by the specified sender
-
-* `IReadOnlyCollection<object> ReceiveN(int numberOfMessages, TimeSpan max)`
-`n` messages must be received within the given time; the received messages are returned.
-
-* `object FishForMessage(Predicate<object> isMessage, TimeSpan? max, string)`
-Keep receiving messages as long as the time is not used up and the partial function matches and returns `false`. Returns the message received for which it returned `true` or throws an exception, which will include the provided hint for easier debugging.
-
-In addition to message reception assertions there are also methods which help with messages flows:
-
-* `object ReceiveOne(TimeSpan? max = null)`
-
-Receive one message from the internal queue of the TestActor. This method blocks the specified duration or until a message is received. If no message was received, null is returned.
-
-* `IReadOnlyList<T> ReceiveWhile<T>(TimeSpan? max, TimeSpan? idle, Func<object, T> filter, int msgs = int.MaxValue)` Collect messages as long as
-  * They are matching the provided filter
-  * The given time interval is not used up
-  * The next message is received within the idle timeout
-  * The number of messages has not yet reached the maximum All collected messages are returned. The maximum duration defaults to the time remaining in the innermost enclosing `Within` block and the idle duration defaults to infinity (thereby disabling the idle timeout feature). The number of expected messages defaults to `Int.MaxValue`, which effectively disables this limit.
-
-* `void AwaitCondition(Func<bool> conditionIsFulfilled, TimeSpan? max, TimeSpan? interval, string message = null)` Poll the given condition every `interval` until it returns `true` or the `max` duration is used up. The interval defaults to 100ms and the maximum defaults to the time remaining in the innermost enclosing `within` block.
-
-* `void AwaitAssert(Action assertion, TimeSpan? duration = default(TimeSpan?), TimeSpan? interval = default(TimeSpan?))`Poll the given assert function every `interval` until it does not throw an exception or the `max` duration is used up. If the timeout expires the last exception is thrown. The interval defaults to 100ms and the maximum defaults to the time remaining in the innermost enclosing `within` block. The interval defaults to 100ms and the maximum defaults to the time remaining in the innermost enclosing `within` block.
-
-* `void IgnoreMessages(Func<object, bool> shouldIgnoreMessage)` The internal `testActor` contains a partial function for ignoring messages: it will only enqueue messages which do not match the function or for which the function returns `false`. This feature is useful e.g. when testing a logging system, where you want to ignore regular messages and are only interesting in your specific ones.
-
-## Expecting Log Messages
-
-Since an integration test does not allow to the internal processing of the participating actors, verifying expected exceptions cannot be done directly. Instead, use the logging system for this purpose: replacing the normal event handler with the `TestEventListener` and using an `EventFilter` allows assertions on log messages, including those which are generated by exceptions:
-
-`//TODO EVENTFILTER SAMPLE`
-
-If a number of occurrences is specific --as demonstrated above-- then `intercept` will block until that number of matching messages have been received or the timeout configured in `akka.test.filter-leeway` is used up (time starts counting after the passed-in block of code returns). In case of a timeout the test fails.
-
-> [!NOTE]
-> By default the TestKit already loads the TestEventListener as a logger. Be aware that if you want to specify your own config. Use the `DefaultConfig` property to apply overrides.
-
-## Timing Assertions
-
-Another important part of functional testing concerns timing: certain events must not happen immediately (like a timer), others need to happen before a deadline. Therefore, all examination methods accept an upper time limit within the positive or negative result must be obtained. Lower time limits need to be checked external to the examination, which is facilitated by a new construct for managing time constraints:
-
-[!code-csharp[WithinSample](../../../src/core/Akka.Docs.Tests/Testkit/WithinSampleTest.cs?name=WithinSample_0)]
-
-The block in `within` must complete after a `Duration` which is between `min` and `max`, where the former defaults to zero. The deadline calculated by adding the `max` parameter to the block's start time is implicitly available within the block to all examination methods, if you do not specify it, it is inherited from the innermost enclosing `within` block.
-
-It should be noted that if the last message-receiving assertion of the block is `ExpectNoMsg` or `ReceiveWhile`, the final check of the within is skipped in order to avoid false positives due to wake-up latencies. This means that while individual contained assertions still use the maximum time bound, the overall block may take arbitrarily longer in this case.
-
-```csharp
-var worker = ActorOf<Worker>();
-Within(200.Milliseconds(), () =>
-{
-    worker.Tell("some work");
-    ExpectMsg("Some Result");
-    ExpectNoMsg(); //will block for the rest of the 200ms
-    Thead.Sleep(300); //will NOT make this block fail
-});
+```shell
+dotnet add package Akka.TestKit.Xunit
 ```
 
-## Accounting for Slow Test System
+Here's an actor that replies to a `Greet` message, and a test for it:
 
-The tight timeouts you use during testing on your lightning-fast notebook will invariably lead to spurious test failures on your heavily loaded build server. To account for this situation, all maximum durations are internally scaled by a factor taken from the **Configuration**, `akka.test.timefactor`, which defaults to 1.
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestingActorSystemsSpecs.cs?name=first-test)]
 
-You can scale other durations with the same factor by using the `Dilated` method in `TestKit`.
+A few things worth pointing out here:
 
-//TODO DILATED EXAMPLE
+1. Deriving from `TestKit` gives every test its own `ActorSystem`, exposed as `Sys`. xUnit creates a new instance of the test class for each test method, and the TestKit shuts the `ActorSystem` down when that instance is disposed, so actors from one test never see another test's messages;
+2. Passing the `ITestOutputHelper` to the base constructor sends Akka.NET's log output to xUnit, so log lines show up next to the test that produced them;
+3. The `TestActor` is the implicit sender of any `Tell` made from the test method, so the greeter's reply goes to the `TestActor`'s queue; and
+4. `ExpectMsgAsync<Greeting>()` waits up to 3 seconds for the next message in that queue, fails if nothing arrives or the message isn't a `Greeting`, and returns the message so you can check it with plain xUnit assertions.
 
-## Using Multiple Probe Actors
+Every assertion on this page has an async and a synchronous form, such as `ExpectMsgAsync` and `ExpectMsg`. Use the async ones: the synchronous versions block a thread while they wait on the async implementation.
 
-When the actors under test are supposed to send various messages to different destinations, it may be difficult distinguishing the message streams arriving at the `TestActor` when using the `TestKit` as shown until now. Another approach is to use it for creation of simple probe actors to be inserted in the message flows. The functionality is best explained using a small example:
+## Configuring the Test ActorSystem
 
-[!code-csharp[ProbeSample](../../../src/core/Akka.Docs.Tests/Testkit/ProbeSampleTest.cs?name=ProbeSample_0)]
+Pass a `Config` to the base constructor to change settings for one test class:
 
-This simple test verifies an equally simple Forwarder actor by injecting a probe as the forwarder’s target. Another example would be two actors A and B which collaborate by A sending messages to B. In order to verify this message flow, a `TestProbe` could be inserted as target of A, using the forwarding capabilities or auto-pilot described below to include a real B in the test setup.
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestingActorSystemsSpecs.cs?name=custom-config)]
 
-If you have many test probes, you can name them to get meaningful actor names in test logs and assertions:
+The TestKit layers your config over its own reference config, so you only set the keys you're changing. These are the defaults you'll touch most:
 
-[!code-csharp[MultipleProbeSample](../../../src/core/Akka.Docs.Tests/Testkit/ProbeSampleTest.cs?name=MultipleProbeSample_0)]
+| Setting | Default | What it controls |
+|---|---|---|
+| `akka.test.single-expect-default` | `3s` | How long `ExpectMsgAsync`, `FishForMessageAsync`, `AwaitAssertAsync` and the other assertions wait when you don't pass a timeout and aren't inside `WithinAsync` |
+| `akka.test.expect-no-message-default` | `3s` | How long `ExpectNoMsgAsync()` waits when you don't pass a duration |
+| `akka.test.timefactor` | `1.0` | Multiplier applied to TestKit timeouts, for slow build servers |
+| `akka.test.default-timeout` | `5s` | Timeout for `TestLatch`, `TestBarrier` and `TestActorRef`'s internal lookups |
+| `akka.loggers` | `["Akka.TestKit.TestEventListener, Akka.TestKit"]` | The logger that feeds `EventFilter` |
 
-Probes may also be equipped with custom assertions to make your test code even more concise and clear:
-
-//TODO CUSTOM PROBE IMPL SAMPLE
-
-You have complete flexibility here in mixing and matching the `TestKit` facilities with your own checks and choosing an intuitive name for it. In real life your code will probably be a bit more complicated than the example given above; just use the power!
+The full list is in the [Akka.TestKit configuration reference](../configuration/modules/akka.testkit.md). With Akka.Hosting.TestKit, override the `Config` property for HOCON-only settings like these.
 
 > [!WARNING]
-> Any message send from a `TestProbe` to another actor which runs on the `CallingThreadDispatcher` runs the risk of dead-lock, if that other actor might also send to this probe. The implementation of `TestProbe.Watch` and `TestProbe.Unwatch` will also send a message to the watchee, which means that it is dangerous to try watching e.g. `TestActorRef` from a `TestProbe`.
+> If a test config sets `akka.loggers`, keep `Akka.TestKit.TestEventListener, Akka.TestKit` in the list. Without it nothing feeds log events to `EventFilter`, and every `EventFilter` assertion times out.
 
-### Watching Other Actors From Probes
-
-A `TestProbe` can register itself for DeathWatch of any other actor:
-
-```csharp
-  var probe = CreateTestProbe();
-  probe.Watch(target);
-
-  target.Tell(PoisonPill.Instance);
-
-  var msg = probe.ExpectMsg<Terminated>();
-  Assert.Equal(msg.ActorRef, target);
-```
-
-### Replying to Messages Received by Probes
-
-The probes stores the sender of the last dequeued message (i.e. after its `ExpectMsg*` reception), which may be retrieved using the `GetLastSender()` method. This information can also implicitly be used for having the probe reply to the last received message:
-
-[!code-csharp[ReplyingToProbeMessages](../../../src/core/Akka.Docs.Tests/Testkit/ProbeSampleTest.cs?name=ReplyingToProbeMessages_0)]
-
-### Forwarding Messages Received by Probes
-
-The probe can also forward a received message (i.e. after its `ExpectMsg*` reception), retaining the original sender:
-
-[!code-csharp[ForwardingProbeMessages](../../../src/core/Akka.Docs.Tests/Testkit/ProbeSampleTest.cs?name=ForwardingProbeMessages_0)]
-
-### Auto-Pilot
-
-Receiving messages in a queue for later inspection is nice, but in order to keep a test running and verify traces later you can also install an `AutoPilot` in the participating test probes (actually in any `TestKit`) which is invoked before enqueueing to the inspection queue. This code can be used to forward messages, e.g. in a chain `A --> Probe --> B`, as long as a certain protocol is obeyed.
-
-[!code-csharp[ProbeAutopilot](../../../src/core/Akka.Docs.Tests/Testkit/ProbeSampleTest.cs?name=ProbeAutopilot_0)]
-
-The `run` method must return the auto-pilot for the next message. There are multiple options here:
-You can return the `AutoPilot.NoAutoPilot` to stop the autopilot, or `AutoPilot.KeepRunning` to keep using the current `AutoPilot`. Obviously you can also chain a new `AutoPilot` instance to switch behaviors.
-
-### Caution About Timing Assertions
-
-The behavior of `Within` blocks when using test probes might be perceived as counter-intuitive: you need to remember that the nicely scoped deadline as described **above** is local to each probe. Hence, probes do not react to each other's deadlines or to the deadline set in an enclosing `TestKit` instance.
-
-## Testing Parent-Child Relationships
-
-The parent of an actor is always the actor that created it. At times this leads to a coupling between the two that may not be straightforward to test. There are several approaches to improve testability of a child actor that needs to refer to its parent:
-
-1. When creating a child, pass an explicit reference to its parent
-2. Create the child with a `TestProbe` as parent
-3. Create a fabricated parent when testing
-
-Conversely, a parent's binding to its child can be lessened as follows:
-
-1. When creating a parent, tell the parent how to create its child.
-
-For example, the structure of the code you want to test may follow this pattern:
-
-[!code-csharp[ParentStructure](../../../src/core/Akka.Docs.Tests/Testkit/ParentSampleTest.cs?name=ParentStructure_0)]
-
-### Introduce Child to Its Parent
-
-The first option is to avoid use of the `context.parent` function and create a child with a custom parent by passing an explicit reference to its parent instead.
-
-[!code-csharp[DependentChild](../../../src/core/Akka.Docs.Tests/Testkit/ParentSampleTest.cs?name=DependentChild_0)]
-
-### Create the Child Using the TestProbe
-
-The `TestProbe` class can directly create child actors using the `ChildActorOf` methods.  
-
-[!code-csharp[TestProbeChild](../../../src/core/Akka.Docs.Tests/Testkit/ParentSampleTest.cs?name=TestProbeChild_0)]
-
-### Using a Fabricated Parent
-
-If you prefer to avoid modifying the parent or child constructor you can create a fabricated parent in your test. This, however, does not enable you to test the parent actor in isolation.
-
-[!code-csharp[FabrikatedParent](../../../src/core/Akka.Docs.Tests/Testkit/ParentSampleTest.cs?name=FabrikatedParent_0)]
-
-### Externalize Child Making From the Parent
-
-Alternatively, you can tell the parent how to create its child. There are two ways to do this: by giving it a `Props` object or by giving it a function which takes care of creating the child actor:
-
-[!code-csharp[FabrikatedParent](../../../src/core/Akka.Docs.Tests/Testkit/ParentSampleTest.cs?name=FabrikatedParent_1)]
-
-Creating the Props is straightforward and the function may look like this in your test code:
-
-```csharp
-    Func<IUntypedActorContext, IActorRef> maker = (ctx) => probe.Ref;
-    var parent = Sys.ActorOf(Props.Create<GenericDependentParent>(maker));
-```
-
-And like this in your application code:
-
-```csharp
-    Func<IUntypedActorContext, IActorRef> maker = (ctx) => ctx.ActorOf(Props.Create<Child>())
-    var parent = Sys.ActorOf(Props.Create<GenericDependentParent>(maker));
-```
-
-Which of these methods is the best depends on what is most important to test. The most generic option is to create the parent actor by passing it a function that is responsible for the Actor creation, but using TestProbe or having a fabricated parent is often sufficient.
-
-## CallingThreadDispatcher
-
-The `CallingThreadDispatcher` serves good purposes in unit testing, as described above, but originally it was conceived in order to allow contiguous stack traces to be generated in case of an error. As this special dispatcher runs everything which would normally be queued directly on the current thread, the full history of a message's processing chain is recorded on the call stack, so long as all intervening actors run on this dispatcher.
-
-### How to Use It
-
-Just set the dispatcher as you normally would
-
-```csharp
-Sys.ActorOf(Props.Create<MyActor>().WithDispatcher(CallingThreadDispatcher.Id));
-```
-
-### How It Works
-
-When receiving an invocation, the `CallingThreadDispatcher` checks whether the receiving actor is already active on the current thread. The simplest example for this situation is an actor which sends a message to itself. In this case, processing cannot continue immediately as that would violate the actor model, so the invocation is queued and will be processed when the active invocation on that actor finishes its processing; thus, it will be processed on the calling thread, but simply after the actor finishes its previous work. In the other case, the invocation is simply processed immediately on the current thread. Tasks scheduled via this dispatcher are also executed immediately.
-
-This scheme makes the `CallingThreadDispatcher` work like a general purpose dispatcher for any actors which never block on external events.
-
-In the presence of multiple threads it may happen that two invocations of an actor running on this dispatcher happen on two different threads at the same time. In this case, both will be processed directly on their respective threads, where both compete for the actor's lock and the loser has to wait. Thus, the actor model is left intact, but the price is loss of concurrency due to limited scheduling. In a sense this is equivalent to traditional mutex style concurrency.
-
-The other remaining difficulty is correct handling of suspend and resume: when an actor is suspended, subsequent invocations will be queued in thread-local queues (the same ones used for queuing in the normal case). The call to resume, however, is done by one specific thread, and all other threads in the system will probably not be executing this specific actor, which leads to the problem that the thread-local queues cannot be emptied by their native threads. Hence, the thread calling resume will collect all currently queued invocations from all threads into its own queue and process them.
-
-### Benefits
-
-To summarize, these are the features with the `CallingThreadDispatcher` has to offer:
-
-* Deterministic execution of single-threaded tests while retaining nearly full actor semantics
-* Full message processing history leading up to the point of failure in exception stack traces
-* Exclusion of certain classes of dead-lock scenarios
-
-## Tracing Actor Invocations
-
-The testing facilities described up to this point were aiming at formulating assertions about a system’s behavior. If a test fails, it is usually your job to find the cause, fix it and verify the test again. This process is supported by debuggers as well as logging, where the Akka.NET offers the following options:
-
-* Logging of exceptions thrown within Actor instances. This is always on; in contrast to the other logging mechanisms, this logs at *ERROR* level.
-* Logging of special messages. Actors handle certain special messages automatically, e.g. `Kill`, `PoisonPill`, etc. Tracing of these message invocations is enabled by the setting `akka.actor.debug.autoreceive`, which enables this on all actors.
-* Logging of the actor lifecycle. Actor creation, start, restart, monitor start, monitor stop and stop may be traced by enabling the setting *akka.actor.debug.lifecycle*; this, too, is enabled uniformly on all actors.
-
-All these messages are logged at `DEBUG` level. To summarize, you can enable full logging of actor activities using this configuration fragment:
+When a test fails and you need to see everything the actors did, pass `TestKit.FullDebugConfig` to the base constructor. It sets `akka.loglevel = DEBUG`, turns on dead letter logging and turns on the `akka.actor.debug` flags for received messages, lifecycle events, FSM transitions and unhandled messages. To turn on only some of them:
 
 ```hocon
 akka {
-  loglevel = "DEBUG"
-  actor {
-    debug {
-      autoreceive = on
-      lifecycle = on
-    }
+  loglevel = DEBUG
+  actor.debug {
+    lifecycle = on    # actor start, restart and stop
+    autoreceive = on  # PoisonPill, Kill and other automatically handled messages
+    unhandled = on    # messages no handler matched
   }
 }
 ```
 
-## Configuration
+## Asserting on Messages
 
-There are several configuration properties for the TestKit module, please refer to the [reference configuration](https://github.com/akkadotnet/akka.net/blob/master/src/core/Akka.TestKit/Configs/TestScheduler.conf)
+The samples in the rest of this page test an inventory actor. It replies to reservations, takes restocks without replying, logs a warning for bad input and throws on a corrupt record:
 
-### How To Pass Custom Configuration To Akka.TestKit
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestingActorSystemsSpecs.cs?name=inventory-actor)]
 
-[!code-csharp[Main](../../../src/contrib/cluster/Akka.Cluster.Tools.Tests/Singleton/ClusterSingletonConfigSpec.cs?name=ClusterSingletonConfigSpec)]
+This test checks the reply to each reservation, then checks that nothing else arrives:
 
-From the above sample, custom configuration, `GetConfig()`, is passed to `Akka.TestKit` via the base class constructor!
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestingActorSystemsSpecs.cs?name=message-assertions)]
 
-## Synchronous Testing: TestActorRef
+`ExpectMsgAsync<Reserved>(r => r.Remaining == 2)` fails on a `Reserved` with the wrong content, not just on the wrong type. The last line passes a 200 millisecond window to `ExpectNoMsgAsync`. Without an argument it waits the full 3 second default, every time it's called.
 
-Testing the business logic inside `Actor` classes can be divided into two parts: first, each atomic operation must work in isolation, then sequences of incoming events must be processed correctly, even in the presence of some possible variability in the ordering of events. The former is the primary use case for single-threaded unit testing, while the latter can only be verified in integration tests.
+Every assertion takes messages off the front of the queue it's watching. These are the ones you'll use:
 
-Normally, the `IActorRef` shields the underlying `Actor` instance from the outside, the only communications channel is the actor's mailbox. This restriction is an impediment to unit testing, which led to the inception of the `TestActorRef`. This special type of reference is designed specifically for test purposes and allows access to the actor in two ways: either by obtaining a reference to the underlying actor instance, or by invoking or querying the actor's behavior (receive). Each one warrants its own section below.
+| Method | Passes when |
+|---|---|
+| `ExpectMsgAsync<T>()` | The next message is a `T`. Returns it |
+| `ExpectMsgAsync(message)` | The next message equals `message` |
+| `ExpectMsgAsync<T>(predicate)` | The next message is a `T` and the predicate returns `true` |
+| `ExpectMsgAsync<T>(assert)` | The next message is a `T` and the `Action<T>` doesn't throw |
+| `ExpectMsgFromAsync<T>(sender)` | The next message is a `T` sent by `sender` |
+| `ExpectMsgAnyOfAsync(messages)` | The next message equals one of `messages` |
+| `ExpectMsgAllOfAsync(messages)` | The next `messages.Count` messages equal `messages`, in any order. Returns an `IAsyncEnumerable<T>`: enumerate it with `await foreach`, or nothing gets checked |
+| `ExpectNoMsgAsync(duration)` | Nothing arrives for `duration` |
+| `ExpectTerminatedAsync(actor)` | A `Terminated` message for a watched actor arrives |
+| `FishForMessageAsync<T>(predicate)` | A matching message arrives before the timeout. Discards everything before it |
+| `ReceiveNAsync(n)` | `n` messages of any type arrive. Returns them |
+| `ReceiveWhileAsync(filter)` | Never fails. Collects messages until the filter returns `null`, the time runs out or a message limit is hit |
+| `ReceiveOneAsync(max)` | Never fails. Returns the next message, or `null` on timeout |
 
-> [!NOTE]
-> It is highly recommended to stick to traditional behavioral testing (using messaging to ask the `Actor` to reply with the state you want to run assertions against), instead of using `TestActorRef` whenever possible.
+A message you don't assert on stays in the queue, and the next `ExpectMsgAsync` sees it first. When an actor sends progress or status messages you don't care about, skip them with `FishForMessageAsync`:
 
-## Obtaining a Reference to an Actor
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestingActorSystemsSpecs.cs?name=fish-for-message)]
 
-Having access to the actual `Actor` object allows application of all traditional unit testing techniques on the contained methods. Obtaining a reference is done like this:
+To drop a kind of message for the rest of the test, call `IgnoreMessages<T>()` or `IgnoreMessages(predicate)` before it arrives. `IgnoreNoMessages()` turns that off again.
 
-```csharp
-    var props = Props.Create<MyActor>();
-    var myTestActor = new TestActorRef<MyActor>(Sys, props, null, "testA");
-    MyActor myActor = myTestActor.UnderlyingActor;
+## Testing Actors That Talk to Other Actors
+
+Once an actor sends messages to more than one destination, one `TestActor` queue mixes all of them together and you lose track of who got what. Use a `TestProbe` for each collaborator instead. A probe is a lightweight `TestActor` with its own queue and the full set of assertions, and you pass `probe.Ref` wherever the actor under test expects an `IActorRef`.
+
+This checkout actor talks to an inventory actor and a payments actor, then confirms the order to whoever started it:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestingActorSystemsSpecs.cs?name=checkout-actor)]
+
+The test plays both collaborators with probes and steps through the conversation one message at a time:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestingActorSystemsSpecs.cs?name=probes)]
+
+`Reply` sends a message back to the sender of the last message the probe took off its queue, with the probe as the sender. A probe can also send on its own behalf with `Send(actor, message)`, or pass the last message along to another actor with `Forward(actor)`, which keeps the original sender. Naming probes (`CreateTestProbe("inventory")`) puts the name in their actor paths, which makes failure messages and logs much easier to read.
+
+### Stubbing Collaborators With AutoPilot
+
+Stepping through every message is the right test for the conversation itself. Other tests only care about the outcome, and for those you can give a probe an `AutoPilot` that answers every request automatically:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestingActorSystemsSpecs.cs?name=autopilot)]
+
+The `AutoPilot` runs for each message before the probe queues it, so you can still assert on what the probe received afterward. Return `AutoPilot.KeepRunning` to keep the same pilot for the next message, `AutoPilot.NoAutoPilot` to switch it off, or a different `AutoPilot` to change behavior.
+
+### Watching an Actor Stop
+
+Any probe can watch an actor and assert on its `Terminated` message:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestingActorSystemsSpecs.cs?name=probe-watch)]
+
+## Timing Assertions
+
+Every assertion above already has an upper time limit. The tools in this section are for timing that spans several assertions, state you can't observe through a reply, and timers too long to wait for in a test.
+
+### Putting a Deadline on a Block of Assertions
+
+`WithinAsync` gives a group of assertions one shared deadline:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestingActorSystemsSpecs.cs?name=within)]
+
+Inside the block, any assertion you don't give an explicit timeout uses whatever is left of the block's deadline. The block fails if it takes longer than its limit plus a margin of 15% (at least 50 milliseconds), and a block still running 200 milliseconds past its limit fails right away, even though its code keeps running in the background. The `WithinAsync(min, max, ...)` overload also fails if the block finishes faster than `min`, which is how you test that something doesn't happen too early. Blocks can nest, and an inner block can't run past the outer block's deadline.
+
+The deadline belongs to the TestKit or probe you call `WithinAsync` on. A probe's assertions don't see a deadline set on the test class, and the test class doesn't see one set on a probe.
+
+### Waiting for State Changes With AwaitAssert
+
+Some state changes don't produce a reply: a fire-and-forget command, or a change that happens after several hops through other actors. Don't `Thread.Sleep` or `Task.Delay` to give the actor time. Retry the assertion until it passes:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestingActorSystemsSpecs.cs?name=await-assert)]
+
+`AwaitAssertAsync` runs the assertion every 100 milliseconds until it stops throwing. If it's still failing when time runs out, the last exception fails the test. The time limit is the `duration` argument, or the remaining `WithinAsync` time, or `akka.test.single-expect-default`. `AwaitConditionAsync` does the same with a `Func<bool>`, and `AwaitConditionNoThrowAsync` returns `false` instead of failing.
+
+### Slow Build Servers and the Time Factor
+
+Timeouts that pass on your workstation fail on a loaded build agent. Set `akka.test.timefactor` in your CI configuration instead of loosening individual tests:
+
+```hocon
+akka.test.timefactor = 3.0
 ```
 
-Since `TestActorRef` is generic in the actor type it returns the underlying actor with its proper static type. From this point on you may bring any unit testing tool to bear on your actor as usual.
+The TestKit multiplies its own timeouts by that factor: the timeouts on `ExpectMsgAsync`, `ExpectNoMsgAsync(TimeSpan)`, `WithinAsync`, `AwaitAssertAsync`, `AwaitConditionAsync` and `EventFilter`, plus the defaults in the configuration table above. It doesn't touch `Ask` timeouts, `Task.Delay`, the `max` argument of `ReceiveOneAsync`, or `ExpectNoMsgAsync(int milliseconds)`. Wrap those in `Dilated(...)` yourself, as the `Ask` call in the `AwaitAssertAsync` sample does.
 
-## Testing Finite State Machines
+### Controlling Time With TestScheduler
 
-If your actor under test is a `FSM`, you may use the special `TestFSMRef` which offers all features of a normal `TestActorRef` and in addition allows access to the internal state:
+An actor that releases a reservation after 15 minutes needs a test that doesn't take 15 minutes. Use `TestScheduler`: it replaces the `ActorSystem`'s scheduler with a virtual clock that only moves when you call `Advance`:
 
-```csharp
-var fsm = new TestFSMRef<TestFsmActor, int, string>();
-            
-Assert.True(fsm.StateName == 1);
-Assert.True(fsm.StateData == "");
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestingActorSystemsSpecs.cs?name=test-scheduler)]
 
-fsm.Tell("go"); //being a TestActorRef, this runs on the CallingThreadDispatcher
+Three things to know about it:
 
-Assert.True(fsm.StateName == 2);
-Assert.True(fsm.StateData == "go");
+1. It affects everything that schedules through `Sys.Scheduler`, which includes `IWithTimers` timers. The TestKit's own assertion timeouts keep using the real clock;
+2. Wait for proof that the actor scheduled its timer before you call `Advance`. The sample waits for the `ReservationHeld` acknowledgement. Without it, `Advance` can run before the actor schedules anything, and the timer then starts counting from the already-advanced clock; and
+3. `TestConfigs.TestSchedulerConfig` is the HOCON that swaps it in, and you can layer your own settings over it. The [configuration reference](../configuration/modules/akka.testkit.md) shows its contents.
 
-fsm.SetState(1);
-Assert.True(fsm.StateName == 1);
+## Asserting on Log Output With EventFilter
 
-Assert.False(fsm.IsTimerActive("test"));
-fsm.SetTimer("test",12, 10.Milliseconds(), true);
-Assert.True(fsm.IsTimerActive("test"));
-fsm.CancelTimer("test");
-Assert.False(fsm.IsTimerActive("test"));
-```
+A failure inside an actor never reaches your test, because the actor's supervisor handles it. The supervisor does log it, though, and so do your own actors when something's wrong. `EventFilter` asserts on those log events:
 
-All methods shown above directly access the FSM state without any synchronization; this is perfectly alright if the `CallingThreadDispatcher` is used and no other threads are involved, but it may lead to surprises if you were to actually exercise timer events, because those are executed on the `Scheduler` thread.
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestingActorSystemsSpecs.cs?name=event-filter)]
 
-## Testing the Actor's Behavior
+Here's how it works:
 
-When the dispatcher invokes the processing behavior of an actor on a message, it actually calls apply on the current behavior registered for the actor. This starts out with the return value of the declared receive method, but it may also be changed using become and unbecome in response to external messages. All of this contributes to the overall actor behavior and it does not lend itself to easy testing on the `Actor` itself. Therefore the TestActorRef offers a different mode of operation to complement the `Actor` testing: it supports all operations also valid on normal `IActorRef`. Messages sent to the actor are processed synchronously on the current thread and answers may be sent back as usual. This trick is made possible by the `CallingThreadDispatcher` described below; this dispatcher is set implicitly for any actor instantiated into a `TestActorRef`.
+1. You build a filter with `Debug`, `Info`, `Warning`, `Error`, `Exception<T>`, `DeadLetter<T>` or `Custom(predicate)`. The text filters match on `message`, `start`, `contains` or a `Regex`, and can be narrowed to one log `source`;
+2. `ExpectOneAsync(action)` or `ExpectAsync(count, action)` runs your action, then waits until the matching events have been logged. The wait uses the explicit `timeout` argument if you pass one, otherwise the remaining `WithinAsync` time, otherwise `akka.test.single-expect-default`. It returns as soon as the expected count arrives, and fails if more matching events than expected have arrived by then;
+3. `ExpectAsync(0, action)` asserts that nothing matches, so it always waits out the full timeout; and
+4. Matched events are swallowed while the filter is active, so expected errors don't clutter the test output. To silence expected noise without asserting on it, use `MuteAsync`.
 
-```csharp
-var props = Props.Create<MyActor>();
-var myTestActor = new TestActorRef<MyActor>(Sys, props, null, "testB");
-Task<int> future = myTestActor.Ask<int>("say42", TimeSpan.FromMilliseconds(3000));
-Assert.True(future.IsCompleted);
-Assert.Equal(42, await future);
-```
+`EventFilter` depends on the `TestEventListener` logger that the TestKit configures by default, as described in [Configuring the Test ActorSystem](#configuring-the-test-actorsystem).
 
-As the `TestActorRef` is a subclass of `LocalActorRef` with a few special extras, also aspects like supervision and restarting work properly, but beware that execution is only strictly synchronous as long as all actors involved use the `CallingThreadDispatcher`. As soon as you add elements which include more sophisticated scheduling you leave the realm of unit testing as you then need to think about asynchronicity again (in most cases the problem will be to wait until the desired effect had a chance to happen).
+## Testing Parent-Child Relationships
 
-One more special aspect which is overridden for single-threaded tests is the `ReceiveTimeout`, as including that would entail asynchronous queuing of `ReceiveTimeout` messages, violating the synchronous contract.
+A child that reports to `Context.Parent` only works under a real parent, and a parent that creates its own children can't be tested without them. Both are fixable with small changes to how the actors are wired together. These samples use a worker that reports back when a job is done, in two versions:
 
-### The Way In-Between: Expecting Exceptions
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestingActorSystemsSpecs.cs?name=worker-actors)]
 
-If you want to test the actor behavior, including hot-swapping, but without involving a dispatcher and without having the `TestActorRef` swallow any thrown exceptions, then there is another mode available for you: just use the receive method on `TestActorRef`, which will be forwarded to the underlying actor:
+### Pass the Child the Actor It Reports To
 
-```csharp
-var props = Props.Create<MyActor>();
-var myTestActor = new TestActorRef<MyActor>(Sys, props, null, "testB");
-try
-{
-    myTestActor.Receive(new Exception("expected"));
-}
-catch (Exception e)
-{
-    Assert.Equal("expected", e.Message);
-}
-```
+The cheapest fix is to stop reaching for `Context.Parent` and take the actor to report to as a constructor argument. In production the parent passes `Self`; in a test you pass a probe:
 
-## EventFilters
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestingActorSystemsSpecs.cs?name=inject-parent)]
 
-EventFilters are a tool use can use to scan and expect for LogEvents generated by your actors. Typically these are generated by custom calls on the `Context.GetLogger()` object, when you log something.
-However DeadLetter messages and Exceptions ultimately also result in a `LogEvent` message being generated.
+### Make a Probe the Real Parent
 
-These are all things that can be intercepted, and asserted upon using the `EventFilter`.
-An example of how you can get a reference to the `EventFilter`
+When you can't change the child, have a probe spawn it with `ChildActorOfAsync`. The probe becomes the child's actual parent, so `Context.Parent` points at the probe:
 
-```csharp
-    var filter = CreateEventFilter(Sys);
-            
-    filter.DeadLetter<string>().ExpectOne(() =>
-    {
-        //cause a message to be deadlettered here
-        
-    });
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestingActorSystemsSpecs.cs?name=probe-as-parent)]
 
-    filter.Custom(logEvent => logEvent is Error && (string)logEvent.Message == "whatever").ExpectOne(() =>
-    {
-        Log.Error("whatever");
-    });
+`ChildActorOfAsync` reads the new child's `IActorRef` off the probe's own queue, so call it before anything else sends that probe a message.
 
-    filter.Exception<MyException>().ExpectOne(() => Log.Error(new MyException(), "the message"));
-```
+### Give the Parent a Child Factory
+
+To test a parent without its real children, pass it a factory that creates them. Production code passes a factory that spawns the real child:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestingActorSystemsSpecs.cs?name=child-factory)]
+
+The test passes a factory that returns a probe instead:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestingActorSystemsSpecs.cs?name=child-factory-test)]
+
+Use the injected reference for new code, because it costs one constructor argument. Use `ChildActorOfAsync` for children you can't change, and the factory when the parent's own logic is what you're testing.
+
+## Synchronous Testing With TestActorRef
+
+Prefer the message-based tests above. `TestActorRef` and `TestFSMRef` reach inside an actor and run it on the calling thread, which ties your tests to the actor's implementation instead of its behavior. Better still, keep business rules in plain methods on your state types and test those with no TestKit at all, so the actor tests only have to cover the messaging.
+
+When you do need to look inside, `ActorOfAsTestActorRef<T>` creates the actor on the `CallingThreadDispatcher` and gives you the actor instance:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestingActorSystemsSpecs.cs?name=test-actor-ref)]
+
+Two things to note:
+
+1. A message sent with `Tell` is processed before `Tell` returns, as long as the actor is idle, so `UnderlyingActor.Count` is already updated on the next line. Supervision and restarts still work for messages sent this way; and
+2. `Receive(message)` skips the mailbox and supervision and calls the actor's message handler directly, so an exception lands in your test. `ReceiveAsync` does the same for `ReceiveAsync` handlers. Don't call either while messages sent with `Tell` are still in flight, because the two can run inside the actor at the same time.
+
+The synchronous behavior only holds while every actor involved runs on the `CallingThreadDispatcher`. Timers, `PipeTo`, `await` inside a handler and actors on other dispatchers all complete on other threads, and at that point you're writing an asynchronous test again with the tools above.
+
+### Testing FSM Actors With TestFSMRef
+
+For an actor built on `FSM<TState, TData>`, `ActorOfAsTestFSMRef` adds access to the state machine on top of everything `TestActorRef` does:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestingActorSystemsSpecs.cs?name=test-fsm-ref)]
+
+`StateName` and `StateData` read the current state. `SetState` and `SetStateData` put the actor into a state without replaying the messages that lead there, and `SetTimer`, `CancelTimer` and `IsTimerActive` work on named FSM timers. None of these synchronize with the actor, which is safe on the calling thread but not once a timer fires on the scheduler's thread. See [Finite State Machines](xref:fsm) for the FSM API itself.
+
+### Using the CallingThreadDispatcher Directly
+
+`TestActorRef` picks the `CallingThreadDispatcher` for you. You can put any actor on it with `Props.Create<MyActor>().WithDispatcher(CallingThreadDispatcher.Id)`. It runs the actor's mailbox on whichever thread sent the message. If the actor is already busy, for example because it sent a message to itself, the message goes into its mailbox and the thread that's already running the actor processes it next. The `TestActor` and every `TestProbe` run on this dispatcher too.
+
+## Why Is My Actor Test Flaky?
+
+Most flaky actor tests come down to one of five mistakes:
+
+1. Timeouts sized for a fast workstation. Raise `akka.test.timefactor` on CI and use `Dilated` for timeouts the TestKit doesn't scale, instead of shrinking or hard-coding waits;
+2. Sleeping instead of waiting. `Thread.Sleep(500)` is too long on a fast machine and too short on a slow one. Use `ExpectMsgAsync` when there's a reply and `AwaitAssertAsync` when there isn't;
+3. Leftover messages. A message from an earlier step that nobody asserted on is still at the front of the queue. Give each collaborator its own probe, skip noise with `FishForMessageAsync` or `IgnoreMessages`, or assert on it;
+4. Assuming an order that isn't guaranteed. Messages from one sender to one receiver arrive in the order they were sent. Messages from two different actors don't have any order relative to each other, so assert on them with `ExpectMsgAllOfAsync`; and
+5. State shared between tests. Each test gets a fresh `ActorSystem`, but static fields, files and databases don't reset themselves.
+
+## Further Reading
+
+1. For the guided version, see Bootcamp: ["Testing Actors with Akka.TestKit"](https://petabridge.com/bootcamp/lessons/unit-1/unit-testing-akkadotnet/), then ["Integration Testing with Akka.Hosting.TestKit"](https://petabridge.com/bootcamp/lessons/unit-1/akka-hosting-testkit/).
+2. [Akka.Hosting.TestKit](../testing/akka-hosting-testkit.md)
+3. [Akka.Hosting](../hosting/index.md)
+4. [Persistence Testing](xref:persistence-testing)
+5. [Testing Streams](xref:streams-testing)
+6. [Multi-Node Testing](xref:multi-node-testing)
+7. [Fault Tolerance](xref:fault-tolerance)
+8. [Akka.TestKit Configuration Reference](../configuration/modules/akka.testkit.md)
+9. The [long-running tasks sample](https://github.com/petabridge/akkadotnet-code-samples/tree/master/src/async/long-running-tasks), which tests a batch-import actor with Akka.Hosting.TestKit and `AwaitConditionAsync`.
+10. ["Akka.NET v1.5: No Hocon, No Lighthouse, No Problem"](https://petabridge.com/blog/akkadotnet-1.5-no-hocon-no-lighthouse-no-problem/), on putting your production Akka.Hosting configuration under test.
+11. ["Don't Build Your Own Bespoke Company Frameworks on Top of Akka.NET"](https://petabridge.com/blog/akkadotnet-application-management-best-practices/), on keeping business rules in pure functions so actor tests stay small.
+12. ["Why We Removed FluentAssertions from Akka.NET"](https://petabridge.com/blog/why-akkadotnet-remove-fluentassertions/), including a mapping from FluentAssertions calls to xUnit assertions.
