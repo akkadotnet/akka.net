@@ -63,6 +63,28 @@ Three behaviors to know about:
 
 Recovery fails if the snapshot, or the next replayed event, doesn't arrive within `recovery-event-timeout` (30 seconds by default, set per journal plugin). The actor gets a `RecoveryTimedOutException` in `OnRecoveryFailure` and stops. A slow or overloaded journal is the usual cause.
 
+### Limiting Concurrent Recoveries
+
+Restart a node that hosts 10,000 persistent actors and every one of them wants to replay its events at the same moment. Akka.Persistence prevents that stampede with recovery permits: an actor has to hold a permit before it loads its snapshot and events, and it returns the permit when recovery completes or fails. Actors without a permit wait, and commands sent to them wait in the internal stash.
+
+`akka.persistence.max-concurrent-recoveries` sets the number of permits, 50 by default. Each journal plugin has its own pool of permits, so actors replaying from one database never queue behind actors replaying from another. To give one journal a different limit, set `max-concurrent-recoveries` inside that plugin's configuration block. With Akka.Hosting, add it next to your journal setup:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/EventSourcing/RecoveryLimitDocSpecs.cs?name=es-recovery-limit-hosting)]
+
+`auditJournal.PluginId` is the plugin's configuration path, such as `akka.persistence.journal.audit`. The entity journal doesn't set a value, so it gets the global 50. The same settings in HOCON:
+
+```hocon
+akka.persistence {
+  max-concurrent-recoveries = 50
+  journal.audit.max-concurrent-recoveries = 10
+}
+```
+
+Per-plugin limits are available since v1.5.35. Two things to know when you tune them:
+
+1. Waiting for a permit has no timeout. `recovery-event-timeout` only starts once the actor holds a permit, so an actor at the back of a long queue looks slow rather than failed, and callers using `Ask` see timeouts first. The permitter logs `Exceeded max-concurrent-recoveries` at debug level when actors start queuing; and
+2. A higher limit trades database load for startup time. If each recovery is slow because the actor replays thousands of events, [snapshots](xref:snapshots) shorten the replay itself, which helps more than running more replays in parallel.
+
 ### Recovery Customization
 
 Override the `Recovery` property to change what gets replayed. The default, `Recovery.Default`, starts from the newest snapshot and replays every event after it.
@@ -103,7 +125,71 @@ Both methods lose their handlers if the actor stops or restarts before the journ
 
 `PersistAll` and `PersistAllAsync` take a collection of events and write them as one atomic batch: all of them are stored or none are. A recovery never sees half of a `PersistAll` call. A journal that can't write several events atomically rejects the batch, which calls `OnPersistRejected`.
 
-Both have overloads with an `onComplete` callback (or an async `onCompleteAsync`) that runs once, after every event's handler has run. Use it for work that should happen once per command rather than once per event, such as a single reply. It doesn't run if the journal rejects the batch. If you pass an empty collection, nothing is written and the callback still runs.
+`PersistAll` stashes incoming commands the way `Persist` does, and `PersistAllAsync` doesn't, the same as `PersistAsync`.
+
+## Completion Callbacks
+
+A command that persists several events usually needs one reply, not one per event. Replying from the event handler sends a reply per event, and working out inside the handler which event is the last one is easy to get wrong.
+
+`PersistAll` and `PersistAllAsync` have overloads that take a completion callback, either `onComplete` (an `Action`) or `onCompleteAsync` (a `Func<Task>`). The callback runs once, after every event in the batch has been stored and its handler has run. Use it for work that belongs to the whole command, such as a single reply or one read-model update. Completion callbacks are available since v1.5.57.
+
+Here's a stock-reservation actor that persists one event per order line and replies once per order. The messages:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/EventSourcing/PersistCompletionDocSpecs.cs?name=es-oncomplete-protocol)]
+
+The command handler:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/EventSourcing/PersistCompletionDocSpecs.cs?name=es-persistall-oncomplete)]
+
+A few things worth pointing out here:
+
+1. The handler validates first. An empty `PersistAll` writes nothing but still runs its callback, so without the check an empty order would get a `ReservationConfirmed`;
+2. `Apply` runs once per `StockReserved` event, then `onComplete` runs once. Inside the callback `Sender` is still the sender of the `ReserveStock` command, so the reply goes to the right place; and
+3. `PersistAll` stashes. The next command, including a `GetReserved` query, waits until `onComplete` has run, so it always sees the whole order applied.
+
+### Does the Next Command Wait for the Callback?
+
+With `PersistAll`, yes. With `PersistAllAsync`, no. The callback follows the same stashing rule as the event handlers:
+
+| Call | Callback runs | Next command waits for the callback? |
+| --- | --- | --- |
+| `PersistAll(events, handler, onComplete)` | After every handler in the batch | Yes. It stays stashed until the callback finishes, including the task returned by `onCompleteAsync`. |
+| `PersistAllAsync(events, handler, onComplete)` | After every handler in the batch | No. The actor keeps processing commands while the batch is in flight. |
+
+Use `PersistAllAsync` with a callback when batches don't depend on each other and throughput matters, such as acknowledging batches of sensor readings:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/EventSourcing/PersistCompletionDocSpecs.cs?name=es-persistallasync-oncomplete)]
+
+Send three `RecordReadings` batches and the `BatchStored` replies come back in the order the batches were sent. Each total includes that batch's readings and none from later batches. What isn't fixed is when the second command runs relative to the first batch's handlers.
+
+### Ordering Guarantees
+
+A persistent actor keeps one queue of pending work. `Persist` and `PersistAsync` handlers, [`DeferAsync`](#deferring-work-until-handlers-have-run) actions and completion callbacks all join it in the order you call them, and they run in that order. A completion callback is a deferred action queued right behind its batch's events, which gives you four guarantees:
+
+1. A callback never runs before the handlers of its own batch;
+2. A `Persist`, `PersistAll` or `DeferAsync` call made after `PersistAll` in the same command runs after that callback;
+3. A batch's callback runs before the handlers of any later batch, even with `PersistAllAsync`, where commands interleave; and
+4. An empty batch writes nothing, but its callback still takes its place in the queue and runs after the work queued before it. With `PersistAll`, the next command still waits for it.
+
+Stashing is the only difference between the two methods' callbacks. `PersistAllAsync` queues its callback with `DeferAsync`, which doesn't stash. `PersistAll` queues it as a deferred action that keeps commands stashed, which you can't do with the public `DeferAsync`. If you need a deferred action that holds back the next command, put it in the `onComplete` of the `PersistAll` call that persists the command's events.
+
+### What Happens When the Batch Is Rejected or Fails?
+
+The callback only runs for a batch the journal stored. There are four ways it doesn't:
+
+1. The journal rejects the batch, usually because an event can't be serialized. The whole batch is rejected: `OnPersistRejected` is called once per event, no handler runs, the callback doesn't run, and the actor continues with the next command;
+2. The write fails. `OnPersistFailure` is called and the actor stops before the callback can run;
+3. A handler or the callback throws. The events are already stored, and the actor fails as it would for any exception in a handler. Under the default supervision it restarts, anything still pending is dropped, and recovery replays the stored events; and
+4. The actor stops or restarts before the journal confirms the write. Pending handlers and callbacks are dropped, the same as for `Persist`.
+
+The first case is the one that catches people out. If the callback sends the only reply, a rejected batch leaves the caller waiting until its `Ask` times out. Override `OnPersistRejected` to send a failure instead. Inside it, `Sender` is the sender of the original command:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/EventSourcing/PersistCompletionDocSpecs.cs?name=es-oncomplete-rejected)]
+
+The flag makes sure the caller gets one failure per command rather than one per event, and the command handler resets it before each `PersistAll`. That's only safe because `PersistAll` stashes, so every rejection for a batch arrives before the next command runs. With `PersistAllAsync`, batches overlap, so identify the command from the rejected event itself, for example by an ID it carries.
+
+> [!NOTE]
+> Run v1.5.75 or later if you depend on completion callbacks or async handlers. Earlier versions ran the callback even when the journal rejected the batch, and could run stashed commands out of order when an async handler or `onCompleteAsync` didn't complete synchronously.
 
 ## Async Persist Handlers
 
@@ -113,13 +199,22 @@ Both have overloads with an `onComplete` callback (or an async `onCompleteAsync`
 
 While an async handler runs, the actor processes no other messages, the same as a `ReceiveActor` running an async handler. Every await inside it adds that latency to every command, so keep the work small. The sample copies `Sender` into a local before the `await`, the same habit you'd use in any async actor handler.
 
+Async handlers keep the ordering of their synchronous versions. Each handler finishes, including its last `await`, before the next queued handler or callback starts, and `Persist` holds back the next command until its handler's task completes. `PersistAsync` with an async handler doesn't stash, but the actor still can't take a command while that handler's task is running.
+
+Use an async handler when the async work belongs to each event. When it belongs to the whole command, use `onCompleteAsync`, as the `AddItems` handler above does: one `await` per command instead of one per event.
+
+Two failure modes to plan for:
+
+1. The journal write and the async work aren't atomic. If the handler throws after the event is stored, the actor fails and the read model misses that update. Make read-model writes idempotent, and rebuild a read model that falls behind from [Persistence Query](xref:persistence-query) rather than from the actor; and
+2. A slow dependency stalls the actor. A handler that awaits a 5-second call holds every command behind it for 5 seconds, and under steady load those commands pile up in the mailbox. Put a timeout on the call, or move slow side effects out of the handler by sending a message to another actor.
+
 ## Deferring Work Until Handlers Have Run
 
 `DeferAsync` queues an action behind the handlers that are already pending, without writing anything to the journal. Use it for replies and side effects that have to happen after the events of the current command, but that aren't events themselves:
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/EventSourcing/EventSourcingDocSpecs.cs?name=es-defer)]
 
-Send `"a"` and then `"b"` to this actor and `evt-a-3` always arrives after `evt-a-1` and `evt-a-2` and before any of `b`'s events. `DeferAsync` doesn't stash commands, though: once the last `Persist` handler for `a` has run, the actor can process `"b"` before `evt-a-3` is delivered. If the next command must wait for the deferred action, persist an event instead. Inside the `DeferAsync` callback, `Sender` is the sender of the command that queued it.
+Send `"a"` and then `"b"` to this actor and `evt-a-3` always arrives after `evt-a-1` and `evt-a-2` and before any of `b`'s events. `DeferAsync` doesn't stash commands, though: once the last `Persist` handler for `a` has run, the actor can process `"b"` before `evt-a-3` is delivered. If the next command must wait for the deferred action, persist an event instead, or move the action into the `onComplete` callback of a `PersistAll` call (see [Ordering Guarantees](#ordering-guarantees)). Inside the `DeferAsync` callback, `Sender` is the sender of the command that queued it.
 
 When nothing is pending, the synchronous `DeferAsync` overload runs the action immediately. If an earlier write fails, the actor stops and the deferred action never runs.
 
@@ -158,14 +253,14 @@ A write failure means the journal couldn't confirm the write, typically because 
 
 The random factor matters when the journal fails for thousands of actors at once: it keeps them from all retrying at the same moment. Entities under Cluster.Sharding are started again by their shard when the next message for them arrives. See [Supervision](xref:supervision#delayed-restarts-with-the-backoffsupervisor-pattern) for the other back-off options.
 
-A rejection means the journal refused the event before storing it, usually because it couldn't be serialized. `OnPersistRejected` is called (it also logs an error by default), the handler for that event doesn't run, and the actor continues with the next message.
+A rejection means the journal refused the event before storing it, usually because it couldn't be serialized. `OnPersistRejected` is called (it also logs an error by default), neither the handler for that event nor the completion callback of its batch runs, and the actor continues with the next message.
 
 Recovery failures stop the actor too. If replaying an event throws, or the journal or snapshot store fails during recovery, `OnRecoveryFailure` is called and the actor stops. A snapshot that can't be loaded fails recovery the same way, unless the snapshot store sets `snapshot-is-optional = true`, in which case the actor falls back to replaying every event.
 
 | Operation | On success | On failure | Afterwards |
 | --- | --- | --- | --- |
-| `Persist`, `PersistAsync`, `PersistAll` | Handler runs | `OnPersistFailure` | Actor stops |
-| | | `OnPersistRejected` | Actor continues |
+| `Persist`, `PersistAll` and their `Async` variants | Handlers run, then the completion callback | `OnPersistFailure` | Actor stops |
+| | | `OnPersistRejected` | Actor continues; no handler or completion callback runs |
 | Recovery | `RecoveryCompleted` received | `OnRecoveryFailure` | Actor stops |
 | `DeleteMessages` | `DeleteMessagesSuccess` received | `DeleteMessagesFailure` received | Nothing automatic |
 | `SaveSnapshot` | `SaveSnapshotSuccess` received | `SaveSnapshotFailure` received | Nothing automatic |

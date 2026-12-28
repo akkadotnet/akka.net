@@ -4,350 +4,197 @@ title: Persistence Query
 ---
 # Persistence Query
 
-Akka persistence query complements Persistence by providing a universal asynchronous stream based query interface that various journal plugins can implement in order to expose their query capabilities.
+A persistent actor writes every event to its journal, but it only reads those events back during its own recovery. The moment you need events from outside that one actor, to build a read model, feed a report, or publish to another system, you need another way in.
 
-The most typical use case of persistence query is implementing the so-called query side (also known as "read side") in the popular CQRS architecture pattern - in which the writing side of the application (e.g. implemented using akka persistence) is completely separated from the "query side". Akka Persistence Query itself is not directly the query side of an application, however it can help to migrate data from the write side to the query side database. In very simple scenarios Persistence Query may be powerful enough to fulfill the query needs of your app, however we highly recommend (in the spirit of CQRS) of splitting up the write/read sides into separate datastores as the need arises.
+Akka.Persistence.Query is that way in. It defines a set of query interfaces that journal plugins implement, and every query returns its events as an Akka.Streams `Source`, so you can filter, batch and throttle them with ordinary stream stages.
 
-## Design Overview
+The most common use is the read side of CQRS: persistent actors write events, and projections read those events and write them into tables shaped for the queries your application runs. Persistence Query moves the data. It isn't the read-side database, and user-facing reads should go to the read model, not to the journal.
 
-Akka Persistence Query is purposely designed to be a very loosely specified API. This is in order to keep the provided APIs general enough for each journal implementation to be able to expose its best features, e.g. a SQL journal can use complex SQL queries or if a journal is able to subscribe to a live event stream this should also be possible to expose the same API - a typed stream of events.
+## Do I Need Persistence Query?
 
-**Each read journal must explicitly document which types of queries it supports**. Refer to your journal's plugins documentation for details on which queries and semantics it supports.
+Use it when you need to:
 
-While Akka Persistence Query does not provide actual implementations of ReadJournals, it defines a number of pre-defined query types for the most common query scenarios, that most journals are likely to implement (however they are not required to).
+1. Build projections or read models from the events of many persistent actors;
+2. Publish events to another system, such as a message broker, and resume where you left off after a restart; or
+3. Replay events by tag or across the whole journal for reporting or a backfill.
+
+You don't need it to read one actor's current state while handling a request. Ask the actor. Its state is already in memory, and a query would replay events to rebuild something the actor already has.
 
 ## Read Journals
 
-In order to issue queries one has to first obtain an instance of a ReadJournal. Read journals are implemented as Community plugins, each targeting a specific datastore (for example Cassandra or ADO.NET databases). For example, given a library that provides a akka.persistence.query.my-read-journal obtaining the related journal is as simple as:
+A read journal is the query side of a journal plugin. You get one from the `PersistenceQuery` extension with the read journal's type and its plugin identifier, for example `system.ReadJournalFor<InMemoryReadJournal>(InMemoryReadJournal.Identifier)`. Each plugin ships its read journal in its own package and exposes its identifier as a constant, usually named `Identifier`. `ReadJournalFor` returns the same instance every time you call it with the same identifier.
 
-```csharp
-var actorSystem = ActorSystem.Create("query");
+A plugin doesn't have to implement every query. Each read journal implements the interfaces its database can support efficiently, so check your plugin's documentation, or the interfaces its read journal class implements, before you design around a query.
 
-// obtain read journal by plugin id
-var readJournal = PersistenceQuery.Get(actorSystem)
-    .ReadJournalFor<SqlReadJournal>("akka.persistence.query.my-read-journal");
+Write your projections against the query interfaces, such as `ICurrentEventsByTagQuery`, rather than against a plugin's read journal class. That way a test can hand them the in-memory read journal and production can hand them the real one.
 
-// issue query to journal
-Source<EventEnvelope, NotUsed> source = readJournal
-    .EventsByPersistenceId("user-1337", 0, long.MaxValue);
+## Predefined Queries
 
-// materialize stream, consuming events
-var mat = ActorMaterializer.Create(actorSystem);
-source.RunForeach(envelope =>
-{
-    Console.WriteLine($"event {envelope}");
-}, mat);
+Every query comes in two forms. The live form keeps the stream open and emits new events as they're written. The current form emits what's stored when the query starts and then completes.
+
+| Live query | Current query | Returns |
+| --- | --- | --- |
+| `IPersistenceIdsQuery.PersistenceIds()` | `ICurrentPersistenceIdsQuery.CurrentPersistenceIds()` | Every persistence id in the journal |
+| `IEventsByPersistenceIdQuery.EventsByPersistenceId(id, from, to)` | `ICurrentEventsByPersistenceIdQuery.CurrentEventsByPersistenceId(id, from, to)` | One persistent actor's events |
+| `IEventsByTagQuery.EventsByTag(tag, offset)` | `ICurrentEventsByTagQuery.CurrentEventsByTag(tag, offset)` | Events with a tag, from any persistent actor |
+| `IAllEventsQuery.AllEvents(offset)` | `ICurrentAllEventsQuery.CurrentAllEvents(offset)` | Every event in the journal |
+
+All of them fail the stream if the query against the database fails.
+
+### PersistenceIds
+
+`PersistenceIds` emits each persistence id in the journal, then keeps emitting ids as new persistent actors write their first event. The order isn't defined and can change from one run to the next.
+
+### EventsByPersistenceId
+
+`EventsByPersistenceId` returns one persistent actor's events in the order it persisted them. `from` and `to` are sequence numbers, and both are inclusive. Pass `0` and `long.MaxValue` to read everything. Each `EventEnvelope` carries the event's `SequenceNr`, so a consumer that stores the last sequence number it handled can resume from that number plus one. Deleted events don't come back.
+
+### EventsByTag
+
+`EventsByTag` returns every event with a given tag, whichever persistent actor wrote it. A tag is a string the journal stores next to an event so it can find that event later, usually one tag per aggregate type, such as `order` or `customer`.
+
+Most journals learn about tags from a write event adapter that wraps the event in `Tagged`:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/Query/PersistenceQuerySamples.cs?name=order-tagger)]
+
+`AddOrderTagging` registers the adapter on an Akka.Hosting journal builder and binds it to `OrderPlaced`. Keeping the registration in one extension method means the production journal and the in-memory journal in your tests tag events the same way. Events written before you added the adapter have no tag, and the query won't find them.
+
+The order of events from different persistent actors depends on the plugin. SQL plugins order them by a global ordering column, and other databases may only offer a weaker order. Your plugin's documentation should say which.
+
+### AllEvents
+
+`AllEvents` returns every event in the journal, tagged or not. It's the query to use when a projection needs everything, or when you're copying a journal into another system. Ordering works the same way as for `EventsByTag`.
+
+### How Live Queries See New Events
+
+Most plugins, including the in-memory read journal, poll the database for new events every `refresh-interval`. A live query can therefore lag behind the write side by up to that interval, 3 seconds by default in the in-memory read journal. Lower it if you need fresher results and can afford the extra database load.
+
+## Offsets
+
+A projection that starts from the beginning every time it restarts reprocesses every event the journal holds. Offsets prevent that. An offset is a position in a query's stream of events. Every `EventEnvelope` carries the `Offset` of its event, and `EventsByTag`, `AllEvents` and their current forms take an `Offset` that says where to start.
+
+`Offset` has four types, and each has a factory method:
+
+| Type | Factory | Meaning |
+| --- | --- | --- |
+| `NoOffset` | `Offset.NoOffset()` | Start from the beginning. Every plugin supports it. |
+| `Sequence` | `Offset.Sequence(long)` | A position in an ordered sequence, such as a SQL ordering column. Used by SQL plugins and the in-memory read journal. |
+| `TimeBasedUuid` | `Offset.TimeBasedUuid(Guid)` | A position expressed as a version-1, time-based UUID, for journals that order events by time. |
+| `FromEnd` | `Offset.FromEnd(int)` | Start `count` events before the end of the stream. A query input only. Available since v1.5.70. |
+
+Here's how to create each one:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/Query/PersistenceQuerySamples.cs?name=offset-factories)]
+
+You don't normally construct a `Sequence` or `TimeBasedUuid` yourself. You copy the one from the last `EventEnvelope` you handled, store it, and pass it back later. The type a plugin uses is part of that plugin's contract, so the offset you store from one plugin means nothing to another.
+
+### Resuming a Projection
+
+Offsets are exclusive: a query that starts from an envelope's offset returns the events *after* that envelope, never the envelope itself. The persistence query TCK checks this, so plugins that pass it behave the same way.
+
+This projection keeps a running revenue total and remembers the offset of the last event it handled:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/Query/PersistenceQuerySamples.cs?name=resumable-projection)]
+
+Each call to `CatchUpAsync` reads the events written since the previous call and nothing else. In production, store `LastOffset` in the read-side database in the same transaction as the totals it produced. If the two are written separately and the process crashes in between, the projection either skips events or applies them twice when it restarts.
+
+### Reading the Last N Events With FromEnd
+
+Some consumers only care about recent history: a dashboard that shows the latest orders, or a tool that tails the end of a journal. Reading the entire tag to throw most of it away is wasteful. `Offset.FromEnd(count)` starts the query `count` events before the end instead:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/Query/PersistenceQuerySamples.cs?name=recent-orders)]
+
+A few things to know about `FromEnd`:
+
+1. The plugin resolves it once, when the stream is materialized. It counts the events that match the query and starts at `max(0, matching - count)`. For `EventsByTag` it counts that tag's events, and for `AllEvents` it counts every event;
+2. A live query emits the last `count` events and then keeps streaming new ones like any other live query. A current query emits the last `count` and completes;
+3. If fewer than `count` events match, you get all of them. On an empty journal a current query completes without emitting anything;
+4. `count` must be greater than zero, or the constructor throws an `ArgumentException`; and
+5. It's an input only. Envelopes never carry a `FromEnd` offset, so store the `Sequence` from the last envelope you handled, not the `FromEnd` you started with. `FromEnd` can't be compared with other offsets either, and `CompareTo` throws an `InvalidOperationException` if you try.
+
+`EventsByPersistenceId` doesn't take an `Offset`. To read the end of one actor's history, pass a `from` sequence number instead.
+
+The in-memory read journal supports `FromEnd`. Other plugins support it once they implement it, and one that doesn't will reject the query: the in-memory read journal, for example, throws an `ArgumentException` for any offset type it doesn't recognize. Check your plugin's release notes before you rely on it.
+
+### Supporting FromEnd in a Read Journal Plugin
+
+If you maintain a read journal plugin, resolve `FromEnd` into a concrete start position when the query is materialized: count the events that match the query, per tag for `EventsByTag` and in total for `AllEvents`, then start your normal forward read at `max(0, matching - count)`. Reject `FromEnd` with an `ArgumentException` if your database has no global ordering to count against.
+
+Akka.Persistence.TCK includes `FromEndOffsetSpec`, an opt-in spec that checks `EventsByTag`, `CurrentEventsByTag`, `AllEvents` and `CurrentAllEvents` with `FromEnd`, using events from several persistent actors where some events have no tag. That fixture catches a plugin that counts the whole journal for a by-tag query. Inherit from it only if your plugin supports `FromEnd`. Its tests are virtual, so you can override the ones for queries your plugin doesn't implement, but each live query you support also needs its current form. Bind the TCK's `ColorFruitTagger` to `System.String` and set `ReadJournal` in your constructor. The in-memory read journal's spec is a complete example:
+
+[!code-csharp[Main](../../../src/contrib/persistence/Akka.Persistence.Query.InMemory.Tests/InMemoryFromEndOffsetSpec.cs)]
+
+## Building Projections
+
+A projection reads events from a query, transforms them, and writes the result somewhere else. Because the query is an Akka.Streams `Source`, the usual stream stages do the work:
+
+1. `Select` converts each event into the read side's types;
+2. `Grouped` or `GroupedWithin` batches writes, so the read-side database sees one insert per batch instead of one per event; and
+3. `SelectAsync` calls an asynchronous API, such as a database driver, with a parallelism you choose. Use a parallelism of 1 when the order of writes matters.
+
+Three things go wrong with long-running projections in production:
+
+1. The database behind a live query fails, and the stream fails with it. Run the query inside `RestartSource.OnFailuresWithBackoff` and restart it from the stored offset, so a database restart doesn't leave the projection stopped;
+2. The projection crashes after writing a batch but before storing its offset, then replays that batch when it restarts. Store the offset atomically with the data, or make the writes idempotent so a replay is harmless; and
+3. Thousands of live `EventsByPersistenceId` queries, one per entity, each poll the database every refresh interval. Use one `EventsByTag` or `AllEvents` query per projection instead.
+
+## In-Memory Read Journal for Tests
+
+A projection's logic needs tests, but you don't want those tests to depend on a database. The Akka.Persistence.Query.InMemory package provides `InMemoryReadJournal`, which reads from the in-memory journal and implements all eight predefined queries. Its identifier is `akka.persistence.query.journal.inmem`. It's available since v1.5.1.
+
+```shell
+dotnet add package Akka.Persistence.Query.InMemory
 ```
 
-Journal implementers are encouraged to put this identifier in a variable known to the user, such that one can access it via `ReadJournalFor<SqlReadJournal>(SqlReadJournal.Identifier)`, however this is not enforced.
+Set up the in-memory journal with Akka.Hosting, as described in [Testing With the In-Memory Journal](xref:hosting-persistence#testing-with-the-in-memory-journal), then get the read journal from the test's `ActorSystem`:
 
-Read journal implementations are available as Community plugins.
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/Query/PersistenceQuerySamples.cs?name=in-memory-read-journal-setup)]
 
-### Predefined Queries
+There's no read journal configuration to add. `ReadJournalFor` loads the read journal's defaults, and by default it reads from whichever journal is the default, which `WithInMemoryJournal` sets up. The read journal also works with the Persistence TestKit's `TestJournal`, which is an in-memory journal underneath.
 
-Akka persistence query comes with a number of query interfaces built in and suggests Journal implementors to implement them according to the semantics described below. It is important to notice that while these query types are very common a journal is not required to implement all of them - for example because in a given journal such query would be significantly inefficient.
+This test writes orders through a persistent actor and checks that the projection from [Resuming a Projection](#resuming-a-projection) picks up only the new events on its second run:
 
-> [!NOTE]
-> Refer to the documentation of the ReadJournal plugin you are using for a specific list of supported query types. For example, Journal plugins should document their stream completion strategies.
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/Query/PersistenceQuerySamples.cs?name=projection-test)]
 
-#### `AllPersistenceIdsQuery (PersistentIds)` and `CurrentPersistenceIdsQuery`.
+And this one checks the `FromEnd` query from earlier:
 
-`AllPersistenceIds` or `PersistenceIds`, and `CurrentPersistenceIds` in `IPersistenceIdsQuery` is used for retrieving all persistenceIds of all persistent actors.
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/Query/PersistenceQuerySamples.cs?name=from-end-test)]
 
-```csharp
-var queries = PersistenceQuery.Get(actorSystem)
-    .ReadJournalFor<SqlReadJournal>("akka.persistence.query.my-read-journal");
+`RecentOrders.Stream` is a live query, so the test takes the two events it expects and lets `Take` cancel the stream.
 
-var mat = ActorMaterializer.Create(actorSystem);
-Source<string, NotUsed> src = queries.AllPersistenceIds();
-```
+The in-memory read journal has limits you should know about:
 
-The returned event stream is unordered and you can expect different order for multiple executions of the query.
+1. Live queries poll every `refresh-interval`, 3 seconds by default. A test that writes an event and then waits for a live query to see it can take that long, so lower the interval in tests that depend on it, or use the current queries, which see every acknowledged write;
+2. Events never leave memory and are never serialized, so these tests can't catch a serialization problem or a plugin's ordering rules. Keep at least one integration test against your real plugin; and
+3. Offsets are `Sequence` positions in the journal's memory. They're only meaningful within one `ActorSystem`, so don't store them anywhere that outlives the test.
 
-The stream is not completed when it reaches the end of the currently used `PersistenceIds`, but it continues to push new `PersistenceIds` when new persistent actors are created. Corresponding query that is completed when it reaches the end of the currently used `PersistenceIds` is provided by `CurrentPersistenceIds`.
+## Configuration Reference
 
-Periodic polling of new `PersistenceIds` are done on the query side by retrieving the events in batches that sometimes can be delayed up to the configured `refresh-interval` or given `RefreshInterval` hint.
+Each read journal reads its settings from the HOCON path that matches its identifier. These are the in-memory read journal's settings and their defaults:
 
-The stream is completed with failure if there is a failure in executing the query in the backend journal.
+```hocon
+akka.persistence.query.journal.inmem {
+  class = "Akka.Persistence.Query.InMemory.InMemoryReadJournalProvider, Akka.Persistence.Query.InMemory"
 
-#### `EventsByPersistenceIdQuery` and `CurrentEventsByPersistenceIdQuery`
+  # the write journal to read from; empty means akka.persistence.journal.plugin
+  write-plugin = ""
 
-`EventsByPersistenceId` is used for retrieving events for a specific `PersistentActor` identified by `PersistenceId`.
+  # how often live queries poll for new events
+  refresh-interval = 3s
 
-```csharp
-var queries = PersistenceQuery.Get(actorSystem)
-    .ReadJournalFor<SqlReadJournal>("akka.persistence.query.my-read-journal");
-
-var mat = ActorMaterializer.Create(actorSystem);
-var src = queries.EventsByPersistenceId("some-persistence-id", 0L, long.MaxValue);
-Source<object, NotUsed> events = src.Select(c => c.Event);
-```
-
-You can retrieve a subset of all events by specifying `FromSequenceNr` and `ToSequenceNr` or use `0L` and `long.MaxValue` respectively to retrieve all events. Note that the corresponding sequence number of each event is provided in the `EventEnvelope`, which makes it possible to resume the stream at a later point from a given sequence number.
-
-The returned event stream is ordered by sequence number, i.e. the same order as the `PersistentActor` persisted the events. The same prefix of stream elements (in same order) are returned for multiple executions of the query, except for when events have been deleted.
-
-The stream is not completed when it reaches the end of the currently stored events, but it continues to push new events when new events are persisted. Corresponding query that is completed when it reaches the end of the currently stored events is provided by `CurrentEventsByPersistenceId`.
-
-The write journal is notifying the query side as soon as events are persisted, but for efficiency reasons the query side retrieves the events in batches that sometimes can be delayed up to the configured `refresh-interval` or given `RefreshInterval` hint.
-
-The stream is completed with failure if there is a failure in executing the query in the backend journal.
-
-#### `EventsByTag` and `CurrentEventsByTag`
-
-`EventsByTag` allows querying events regardless of which `PersistenceId` they are associated with. This query is hard to implement in some journals or may need some additional preparation of the used data store to be executed efficiently. The goal of this query is to allow querying for all events which are "tagged" with a specific tag. That includes the use case to query all domain events of an Aggregate Root type. Please refer to your read journal plugin's documentation to find out if and how it is supported.
-
-Some journals may support tagging of events via an Event Adapters that wraps the events in a `Akka.Persistence.Journal.Tagged` with the given tags. The journal may support other ways of doing tagging - again, how exactly this is implemented depends on the used journal. Here is an example of such a tagging event adapter:
-
-```csharp
-public class MyTaggingEventAdapter : IWriteEventAdapter
-{
-    private ImmutableHashSet<string> colors = ImmutableHashSet.Create("green", "black", "blue");
-
-    public string Manifest(object evt)
-    {
-        return string.Empty;
-    }
-
-    public object ToJournal(object evt)
-    {
-        var str = evt as string;
-        if (str != null)
-        {
-            var tags = colors.Aggregate(
-                ImmutableHashSet<string>.Empty,
-                (acc, c) => str.Equals(c) ? acc.Add(c): acc);
-            if (tags.IsEmpty)
-                return evt;
-            else
-                return new Tagged(evt, tags);
-        }
-        else
-        {
-            return evt;
-        }
-    }
+  # how many events to fetch per replay and buffer until downstream asks for them
+  max-buffer-size = 100
 }
 ```
 
-> [!NOTE]
-> A very important thing to keep in mind when using queries spanning multiple `PersistenceIds`, such as `EventsByTag` is that the order of events at which the events appear in the stream rarely is guaranteed (or stable between materializations).
+To shorten the polling interval in tests, add the setting with `AddHocon`, for example `builder.AddHocon("akka.persistence.query.journal.inmem.refresh-interval = 200ms", HoconAddMode.Prepend)`. Other plugins use their own paths and settings, so check their documentation.
 
-Journals may choose to opt for strict ordering of the events, and should then document explicitly what kind of ordering guarantee they provide - for example "ordered by timestamp ascending, independently of `PersistenceId`" is easy to achieve on relational databases, yet may be hard to implement efficiently on plain key-value datastores.
+## Further Reading
 
-In the example below we query all events which have been tagged (we assume this was performed by the write-side using an EventAdapter, or that the journal is smart enough that it can figure out what we mean by this tag - for example if the journal stored the events as json it may try to find those with the field tag set to this value etc.).
-
-```csharp
-// assuming journal is able to work with numeric offsets we can:
-Source<EventEnvelope, NotUsed> blueThings = readJournal.EventsByTag("blue", 0L);
-
-// find top 10 blue things:
-Task<ImmutableHashSet<object>> top10BlueThings = blueThings
-    .Select(c => c.Event)
-    .Take(10) // cancels the query stream after pulling 10 elements
-    .RunAggregate(
-        ImmutableHashSet<object>.Empty,
-        (acc, c) => acc.Add(c),
-        mat);
-
-// start another query, from the known offset
-var furtherBlueThings = readJournal.EventsByTag("blue", offset: 10);
-```
-
-As you can see, we can use all the usual stream combinators available from Akka Streams on the resulting query stream, including for example taking the first 10 and cancelling the stream. It is worth pointing out that the built-in `EventsByTag` query has an optionally supported offset parameter (of type Long) which the journals can use to implement resumable-streams. For example a journal may be able to use a WHERE clause to begin the read starting from a specific row, or in a datastore that is able to order events by insertion time it could treat the Long as a timestamp and select only older events.
-
-If your usage does not require a live stream, you can use the `CurrentEventsByTag` query.
-
-#### `AllEvents` and `CurrentAllEvents`
-
-`AllEvents` allows replaying and monitoring all events regardless of which `PersistenceId` they are associated with. The goal of this query is to allow replaying and monitoring for all events that are stored inside a journal, regardless of its source.Please refer to your read journal plugin's documentation to find out if and how it is supported.
-
-The stream is not completed when it reaches the last event recorded, but it continues to push new events when new event are persisted. Corresponding query that is completed when it reaches the end of the last event persisted when the query id called is provided by `CurrentAllEvents`.
-
-The write journal is notifying the query side as soon as new events are created and there is no periodic polling or batching involved in this query.
-
-> [!NOTE]
-> A very important thing to keep in mind when using queries spanning multiple `PersistenceIds`, such as `AllEvents` is that the order of events at which the events appear in the stream rarely is guaranteed (or stable between materializations).
-
-Journals may choose to opt for strict ordering of the events, and should then document explicitly what kind of ordering guarantee they provide - for example "ordered by timestamp ascending, independently of `PersistenceId`" is easy to achieve on relational databases, yet may be hard to implement efficiently on plain key-value datastores.
-
-In the example below we query all events which have been stored inside the journal.
-
-```csharp
-// assuming journal is able to work with numeric offsets we can:
-Source<EventEnvelope, NotUsed> allEvents = readJournal.AllEvents(offset: 0L);
-
-// replay the first 10 things stored:
-Task<ImmutableHashSet<object>> first10Things = allEvents
-    .Select(c => c.Event)
-    .Take(10) // cancels the query stream after pulling 10 elements
-    .RunAggregate(
-        ImmutableHashSet<object>.Empty,
-        (acc, c) => acc.Add(c),
-        mat);
-
-// start another query, from the known offset
-var next10Things = readJournal.AllEvents(offset: 10);
-```
-
-As you can see, we can use all the usual stream combinators available from Akka Streams on the resulting query stream, including for example taking the first 10 and cancelling the stream. It is worth pointing out that the built-in `AllEvents` query has an optionally supported offset parameter (of type Long) which the journals can use to implement resumable-streams. For example a journal may be able to use a WHERE clause to begin the read starting from a specific row, or in a datastore that is able to order events by insertion time it could treat the Long as a timestamp and select only older events.
-
-If your usage does not require a live stream, you can use the `CurrentEventsByTag` query.
-
-### Materialized Values of Queries
-
-Journals are able to provide additional information related to a query by exposing materialized values, which are a feature of Akka Streams that allows to expose additional values at stream materialization time.
-
-More advanced query journals may use this technique to expose information about the character of the materialized stream, for example if it's finite or infinite, strictly ordered or not ordered at all. The materialized value type is defined as the second type parameter of the returned `Source`, which allows journals to provide users with their specialized query object, as demonstrated in the sample below:
-
-```csharp
-public class RichEvent
-{
-    public RichEvent(ISet<string> tags, object payload)
-    {
-        Tags = tags;
-        Payload = payload;
-    }
-
-    public ISet<string> Tags { get; }
-    public object Payload { get; }
-}
-
-public class QueryMetadata
-{
-    public QueryMetadata(bool deterministicOrder, bool infinite)
-    {
-        DeterministicOrder = deterministicOrder;
-        Infinite = infinite;
-    }
-
-    public bool DeterministicOrder { get; }
-    public bool Infinite { get; }
-}
-```
-
-```csharp
-public Source<RichEvent, QueryMetadata> ByTagsWithMeta(ISet<string> tags) { }
-```
-
-```csharp
-var query = readJournal.ByTagsWithMeta(ImmutableHashSet.Create("red", "blue"));
-query
-    .MapMaterializedValue(meta =>
-    {
-        Console.WriteLine(
-            $"The query is: ordered deterministically: {meta.DeterministicOrder}, infinite: {meta.Infinite}");
-        return meta;
-    })
-    .Select(evt =>
-    {
-        Console.WriteLine($"Event payload: {evt.Payload}");
-        return evt;
-    })
-    .RunWith(Sink.Ignore<RichEvent>(), mat);
-```
-
-## Performance and Denormalization
-
-When building systems using Event sourcing and CQRS ([Command & Query Responsibility Segregation](https://msdn.microsoft.com/en-us/library/jj554200.aspx)) techniques it is tremendously important to realize that the write-side has completely different needs from the read-side, and separating those concerns into datastores that are optimized for either side makes it possible to offer the best experience for the write and read sides independently.
-
-For example, in a bidding system it is important to "take the write" and respond to the bidder that we have accepted the bid as soon as possible, which means that write-throughput is of highest importance for the write-side – often this means that data stores which are able to scale to accommodate these requirements have a less expressive query side.
-
-On the other hand the same application may have some complex statistics view or we may have analysts working with the data to figure out best bidding strategies and trends – this often requires some kind of expressive query capabilities like for example SQL or writing Spark jobs to analyze the data. Therefore the data stored in the write-side needs to be projected into the other read-optimized datastore.
-
-> [!NOTE]
-> When referring to Materialized Views in Akka Persistence think of it as "some persistent storage of the result of a Query". In other words, it means that the view is created once, in order to be afterwards queried multiple times, as in this format it may be more efficient or interesting to query it (instead of the source events directly).
-
-### Materialize View to Reactive Streams Compatible Datastore
-
-If the read datastore exposes a Reactive Streams interface then implementing a simple projection is as simple as, using the read-journal and feeding it into the databases driver interface, for example like so:
-
-```csharp
-var system = ActorSystem.Create("MySystem");
-var mat = ActorMaterializer.Create(system);
- 
-var readJournal =
-  PersistenceQuery.Get(system).ReadJournalFor<MyReadJournal>(JournalId)
-ISubscriber<IImmutableList<object>> dbBatchWriter =
-  new ReactiveStreamsCompatibleDBDriver.BatchWriter();
- 
-// Using an example (Reactive Streams) Database driver
-readJournal
-  .EventsByPersistenceId("user-1337")
-  .Select(envelope => envelope.Event)
-  .Select(ConvertToReadSideTypes) // convert to datatype
-  .Grouped(20) // batch inserts into groups of 20
-  .RunWith(Sink.FromSubscriber(dbBatchWriter), mat); // write batches to read-side database
-```
-
-### Materialize View Using SelectAsync
-
-If the target database does not provide a reactive streams Subscriber that can perform writes, you may have to implement the write logic using plain functions or Actors instead.
-
-In case your write logic is state-less and you just need to convert the events from one data type to another before writing into the alternative datastore, then the projection is as simple as:
-
-```csharp
-public class ExampleStore
-{
-    public Task<object> Save(object evt)
-    {
-        return Task.FromResult(evt);
-    }
-}
-```
-
-```csharp
-var store = new ExampleStore();
-
-readJournal
-    .EventsByTag("bid", 0L)
-    .SelectAsync(1, e => store.Save(e))
-    .RunWith(Sink.Ignore<object>(), mat);
-```
-
-### Resumable Projections
-
-Sometimes you may need to implement "resumable" projections, that will not start from the beginning of time each time when run. In this case you will need to store the sequence number (or offset) of the processed event and use it the next time this projection is started. This pattern is not built-in, however is rather simple to implement yourself.
-
-The example below additionally highlights how you would use Actors to implement the write side, in case you need to do some complex logic that would be best handled inside an Actor before persisting the event into the other datastore:
-
-```csharp
-var timeout = new Timeout(TimeSpan.FromSeconds(3));
- 
-var bidProjection = new MyResumableProjection("bid");
- 
-var writerProps = Props.Create(typeof(TheOneWhoWritesToQueryJournal), "bid");
-var writer = system.ActorOf(writerProps, "bid-projection-writer");
- 
-readJournal
-  .EventsByTag("bid", bidProjection.LatestOffset ?? 0L)
-  .SelectAsync(8, envelope => writer.Ask(envelope.Event, timeout).ContinueWith(t => envelope.Offset, TaskContinuationOptions.OnlyOnRanToCompletion))
-  .SelectAsync(1, offset => bidProjection.saveProgress(offset))
-  .RunWith(Sink.Ignore<object>(), mat);
-
-public class TheOneWhoWritesToQueryJournal(id: String) : ActorBase
-{
-  public TheOneWhoWritesToQueryJournal(string id) {}
-
-  private DummyStore _store = new DummyStore();
- 
-  private ComplexState _state = ComplexState();
- 
-  protected override bool Receive(object message) {
-    _state = UpdateState(_state, message);
-    if (_state.IsReadyToSave())
-      _store.Save(new Record(_state));
-    return true;
-  }
- 
-  private ComplexState UpdateState(ComplexState state, object msg)
-  {
-    // some complicated aggregation logic here ...
-    return state;
-  }
-}
-```
-
-## Configuration
-
-Configuration settings can be defined in the configuration section with the absolute path corresponding to the identifier.
+1. [Event Sourcing](xref:persistent-actors)
+2. [Event Adapters](xref:event-adapters), for tagging and for separating your domain model from your storage model.
+3. [Configuring Akka.Persistence With Akka.Hosting](xref:hosting-persistence)
+4. [Persistence Testing](xref:persistence-testing)
+5. [Akka.Streams Basics](xref:streams-basics)
+6. Sample: ["Akka.NET Event-Sourcing and CQRS with Akka.Persistence"](https://github.com/petabridge/akkadotnet-code-samples/tree/master/src/cqrs/cqrs-sqlserver), which builds projections with Persistence Query.
+7. Petabridge: ["Scaling Akka.Persistence.Query to 100k+ Concurrent Queries for Large-Scale CQRS"](https://petabridge.com/blog/largescale-cqrs-akkadotnet-v1.5/)

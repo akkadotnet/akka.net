@@ -4,282 +4,177 @@ title: Persistence Testing
 ---
 # Persistence TestKit
 
-It is hard to make persistence work properly. You can rely on Akka. Persistence does, but its own code can be made reliable only by writing
-tests. For this sake, Akka.Net includes a specialized journal and snapshot store to aid in testing persistent actors.
+The in-memory journal never fails, and production journals do. A write times out, a database restarts in the middle of recovery, a snapshot store becomes unreachable. Your persistent actors need to handle all of those, and a test against the in-memory journal can't show you whether they do.
 
-## How to Get Started
+The Persistence TestKit replaces the journal and snapshot store with `TestJournal` and `TestSnapshotStore`. Both behave like their in-memory counterparts until a test tells them to fail, reject, or slow down, so you can write a test for each failure your actor has to survive.
 
-Go and install an additional NuGet package `Akka.Persistence.TestKit.Xunit2`. That package includes a specialized persistent
-journal named `TestJournal` and a snapshot store named `TestSnpashotStore` which will allow controlling behavior of all persistence
-operations to simulate network failures, serialization problems, and other issues. For convenience, the package includes `PersistenceTestKit`
-class to aid in writing unit tests for Akka.Net actor system. This class has a set of methods to alter different aspects of the journal and snapshot store.
+## Do I Need the Persistence TestKit?
 
-## Persistence Testing in Action
+Use the in-memory journal from [Configuring Akka.Persistence With Akka.Hosting](xref:hosting-persistence#testing-with-the-in-memory-journal) when you're testing what your actor does when everything works, including recovery after a restart.
 
-We need a persistent actor that we will test. Our actor will do simple counting, upon request it will increase, decrease or
-return currently stored value.
+Use the Persistence TestKit when you need to test what happens when:
 
-``` csharp
-public class CounterActor : UntypedPersistentActor
-{
-    public CounterActor(string id)
-    {
-        PersistenceId = id;
-    }
+1. A write fails, and the persistent actor stops;
+2. A write is rejected, and the actor carries on without that event;
+3. Recovery fails, because an event can't be replayed or the snapshot store can't be reached; or
+4. The database is unreachable or hung, and you want to see how supervision, request timeouts and retries behave.
 
-    private int value = 0;
+## Install
 
-    public override string PersistenceId { get; }
+`Akka.Hosting.TestKit` includes the Persistence TestKit:
 
-    protected override void OnCommand(object message)
-    {
-        switch (message as string)
-        {
-            case "inc":
-                value++;
-                break;
-
-            case "dec":
-                value++;
-                break;
-
-            case "read":
-                Sender.Tell(value);
-            
-            default:
-                return;
-        }
-    }
-
-    protected override void OnRecover(object message)
-    {
-    }
-}
+```shell
+dotnet add package Akka.Hosting.TestKit
 ```
 
-Although the actor is inherited from `UntypedPersistentActor`, it is not persisting anything and will lose its value after
-a restart. To fix that `inc` and `dec` must persist changes after an operation is done.
+If your tests don't use Akka.Hosting, install `Akka.Persistence.TestKit.Xunit` for xUnit v3 or `Akka.Persistence.TestKit.Xunit2` for xUnit v2 instead. Each has a `PersistenceTestKit` base class in the `Akka.Persistence.TestKit` namespace with the same methods as the Akka.Hosting version described on this page.
 
-``` csharp
-protected override void OnCommand(object message)
-{
-    switch (message as string)
-    {
-        case "inc":
-            value++;
-            Persist(message, _ => { });
-            break;
+## Writing a Test
 
-        case "dec":
-            value++;
-            Persist(message, _ => { });
-            break;
+Derive your test class from `Akka.Hosting.TestKit.PersistenceTestKit`. Its `ConfigureAkka` installs `TestJournal` and `TestSnapshotStore` as the default journal and snapshot store, and sets up the `Journal` and `Snapshots` properties that control them.
 
-        case "read":
-            Sender.Tell(value, Self);
-            break;
-        
-        default:
-            return;
-    }
-}
-```
+The tests on this page use this persistent actor, which tracks the stock level of one SKU and replies with the new level after each change is persisted:
 
-And we need `OnRecover` to be implemented so that the internal state is replayed when the actor is restarted.
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/Testing/PersistenceTestKitSamples.cs?name=stock-actor)]
 
-``` csharp
-protected override void OnRecover(object message)
-{
-    switch (message as string)
-    {
-        case "inc":
-            value++;
-            break;
+### Write Failures
 
-        case "dec":
-            value++;
-            break;
-        
-        default:
-            return;
-    }
-}
-```
+A write failure means the journal couldn't confirm the write. This test makes every write fail and checks that the actor stops:
 
-So now we are ready to write some tests.
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/Testing/PersistenceTestKitSamples.cs?name=write-failure-test)]
 
-### Writing Tests
+`WithJournalWrite` applies a behavior to the journal, runs the delegate, and then resets the journal to `Pass`, even if the delegate throws. A failed write calls `OnPersistFailure`, and the persistent actor always stops afterwards, because it can't know whether the event was stored. Restart it with a `BackoffSupervisor`, as shown in [Simulating Connection Failures](#simulating-connection-failures).
 
-The current implementation has one fundamental flaw - actor persist changes in fire-n-forget style, that is no reliable as
-underlying persistence can fail due to hundreds of reasons. We can verify that by writing a test which simulates network
-failure of the underlying persistence store.
+### Write Rejections
 
-``` csharp
-public class CounterActorTests : PersistenceTestKit
-{
-    [Fact]
-    public async Task CounterActor_internal_state_will_be_lost_if_underlying_persistence_store_is_not_available()
-    {
-        await WithJournalWrite(write => write.Fail(), () =>
-        {
-            var actor = ActorOf(() => new CounterActor("test"), "counter");
-            actor.Tell("inc", TestActor);
-            actor.Tell("read", TestActor);
+A rejection means the journal refused the event before storing it, usually because it couldn't be serialized. The actor keeps running:
 
-            var value = ExpectMsg<int>(TimeSpan.FromSeconds(3));
-            value.ShouldBe(0);
-        });
-    }
-}
-```
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/Testing/PersistenceTestKitSamples.cs?name=write-rejection-test)]
 
-When we will launch this test it will fail, because the persistence journal failed when we tried to tell `inc` command to the actor. The actor failed with the journal and `read` was never delivered and we had not received any answer.
+The rejected event's persist handler never runs, so the actor doesn't update its state and doesn't reply. `OnPersistRejected` is called instead, and it logs an error unless you override it. The `GetStock` sent right after `AddStock` is answered only after the rejection, because a persistent actor stashes new commands until the pending `Persist` completes or fails.
 
-### How to Make Things Better
+### Recovery Failures
 
-## Reference
+This test stores an event, then fails the replay when a new incarnation of the actor starts:
 
-`TestJournal`  is based on `MemoryJournal` and initially works like it. To change its behavior an interceptor must be set. Interceptor must implement the following interface:
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/Testing/PersistenceTestKitSamples.cs?name=recovery-failure-test)]
 
-``` csharp
-public interface IJournalInterceptor
-{
-    Task InterceptAsync(IPersistentRepresentation message);
-}
-```
+A recovery failure calls `OnRecoveryFailure`, and the actor stops. Note that the recovery behavior runs once per replayed event. An actor with no stored events replays nothing, so `WithJournalRecovery(recovery => recovery.Fail(), ...)` doesn't fail its recovery at all. To fail recovery whether or not there are events, use a connection failure.
 
-Similarly `TestSnapshotStore` is based on `MemorySnapshotStore` and allows the use of interceptors on its persistence lifecycle methods. Interceptor must implement the following interface:
+## Journal and Snapshot Store Behaviors
 
-``` csharp
-public interface ISnapshotStoreInterceptor
-{
-    Task InterceptAsync(string persistenceId, SnapshotSelectionCriteria criteria);
-}
-```
+There are two ways to set a behavior:
 
-### PersistenceTestKit
+1. The `With*` methods (`WithJournalWrite`, `WithJournalRecovery`, `WithSnapshotSave`, `WithSnapshotLoad` and `WithSnapshotDelete`) apply a behavior only while their delegate runs; and
+2. The `Journal` and `Snapshots` properties set a behavior that stays in place until you change it, for example `await Journal.OnWrite.Fail()`. Call `Pass()` on the same property to turn it off.
 
-This is a specialized test kit with a pre-configured persistence plugin that uses `TestJournal` and `TestSnapshotStore` by default. This class provides the following methods to control journal behavior: `WithJournalRecovery` and `WithJournalWrite`; to control snapshot store it provides `WithSnapshotSave`, `WithSnapshotLoad` and `WithSnapshotDelete` methods;
-Usage example:
+Every behavior method returns a `Task` that completes once the journal or snapshot store has switched behavior. Always await it, or your test races the change. Each test class instance gets its own `ActorSystem`, so a behavior never carries over into the next test.
 
-``` csharp
-public class PersistentActorSpec : PersistenceTestKit
-{
-    [Fact]
-    public async Task actor_must_fail_when_journal_will_fail_saving_message()
-    {
-        await WithJournalWrite(write => write.Fail(), () =>
-        {
-            var actor = ActorOf(() => new PersistActor());
-            Watch(actor);
+Each property controls one kind of operation:
 
-            actor.Tell("write", TestActor);
-            ExpectTerminated(actor);
-        });
-    }
-}
-```
+| Property | Runs | Failure |
+| --- | --- | --- |
+| `Journal.OnWrite` | Once per event written | `Fail*` calls `OnPersistFailure` and stops the actor. `Reject*` calls `OnPersistRejected` and the actor continues. |
+| `Journal.OnRecovery` | Once per event replayed | Recovery fails and the actor stops. |
+| `Journal.OnConnect` | Once per journal operation, before any event is handled | The whole operation fails: a write batch, a replay, or a read of the highest sequence number. |
+| `Snapshots.OnSave` | Once per snapshot save | The actor receives `SaveSnapshotFailure`. |
+| `Snapshots.OnLoad` | Once per snapshot load | Recovery fails and the actor stops, unless the snapshot store sets `snapshot-is-optional = true`. |
+| `Snapshots.OnDelete` | Once per snapshot delete | The actor receives `DeleteSnapshotFailure` or `DeleteSnapshotsFailure`. |
+| `Snapshots.OnConnect` | Before every snapshot store operation | The operation fails as if the matching `OnSave`, `OnLoad` or `OnDelete` behavior had failed. |
 
-Each method accepts 2 arguments:
+These are the built-in behaviors:
 
-1. Behavior selector for operation under test;
-2. Actual code which must be tested when selected behavior is applied.
+1. `Pass` and `PassWithDelay`, which let operations through, immediately or after a delay. `Pass` is the default;
+2. `Fail`, `FailIf` and `FailUnless`, which fail every operation, or only those that match a predicate. The predicate receives the persistent representation for `OnWrite` and `OnRecovery`, the persistence id and `SnapshotSelectionCriteria` for snapshot behaviors, and nothing for `OnConnect`;
+3. `FailOnType`, on `OnWrite` and `OnRecovery` only, which fails events of one type; and
+4. `Reject`, `RejectIf`, `RejectUnless` and `RejectOnType`, on `OnWrite` only, which reject events instead of failing them.
 
-After the test code block is executed, journal and snapshot store will be switched back to normal mode, when all operations are passed to default in-memory implementation.
+Every `Fail*` and `Reject*` behavior also has a `*WithDelay` form, such as `FailWithDelay`, that waits before it fails. The delay applies to each operation separately, and it must be greater than zero. One exception to watch for: the generic `RejectOnTypeWithDelay<T>(delay)` fails writes instead of rejecting them, so call `RejectOnTypeWithDelay(delay, typeof(T))` when you need a delayed rejection.
 
-**Important!** All methods are `async`, this means that they **must** be awaited for proper execution.
+## Simulating Connection Failures
 
-### Built-in Journal Behaviors
+A real outage doesn't fail one write. When the database is unreachable, every write, every replay and every snapshot load fails, including the reads a persistent actor makes during recovery before it has replayed a single event. The write and recovery behaviors can't simulate that, because they only run when there's an event to write or replay.
 
-Out of the box, the package has the following behaviors:
+Connection behaviors can. `Journal.OnConnect` and `Snapshots.OnConnect` run before every operation, whatever it is and however many events it carries, so they behave like a database that's down or hung. They're available since v1.5.28.
 
-* `Pass` - standard in-memory journal behavior, the message will be saved or restored without any errors or delays;
-* `Fail` - the journal will always fail. All `Fail*` behaviors will crash the journal and actor by default will crash too. Use this and other `Fail*` methods to test journal store communication problems.
-* `FailOnType` - journal will fail when it tries to write or recover the message of a given type;
-* `FailIf` - the journal will fail if given predicate will return `true`;
-* `FailUnless` - the journal will fail if given predicate will return `false`;
-* `Reject` - reject all messages. All `Reject*` behaviors will signal that there are problems with a message and selected messages will not be persisted. Instead, the actor will receive a message from the persistence plugin about rejection and the actor must handle that.
-* `RejectOnType` - reject messages only of specified type;
-* `RejectIf` - reject messages if predicate will return `true`;
-* `RejectUnless` - reject messages if predicate will return `false`.
+### A Journal Outage That Ends
 
-All methods have additional overload to add artificial delay - `*WithDelay`, i.e. `FailWithDelay`. This could be helpful to simulate network delay or retry of physical persistence operation within the journal.
+This test keeps the journal down while the actor starts, checks that a `BackoffSupervisor` keeps restarting it, and then brings the journal back:
 
-When all mentioned above behaviors are not enough, it is always possible to implement a custom one by implementing the `IJournalInterceptor` interface. An instance of a custom interceptor can be set using the `SetInterceptorAsync` method.
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/Testing/PersistenceTestKitSamples.cs?name=connection-outage-test)]
 
-``` csharp
-[Fact]
-    public async Task Custom_interceptor_example()
-    {
-        WithJournalWrite(write => write.SetInterceptorAsync(new myCustomInterceptor()), () =>
-        {
-            //test code here
-            
-        });
-    }
-```
+`FailIf` takes a predicate that the journal evaluates before every operation, so flipping `_databaseDown` ends the outage without touching the journal again. The first journal operation during recovery reads the highest sequence number, so each incarnation of the actor fails recovery on its first journal call and stops. The supervisor starts a new one after the backoff, and once the predicate returns `false` that incarnation recovers and answers. The predicate counts its calls too, which gives the test a way to wait for at least one restart before it ends the outage.
 
-### Built-in Snapshot Store Behaviors
+### A Journal That Hangs
 
-Snapshot store behaviors are following the same naming pattern as journal behaviors:
+A database that hangs is worse than one that fails, because nothing reports an error. Use a delay with no failure behind it:
 
-* `Pass` - standard in-memory snapshot store behavior, all operations will happen without any errors or delays;
-* `Fail` - the snapshot store will always fail. All `Fail*` behaviors will crash the snapshot store. Use this and other `Fail*` methods to test snapshot store communication problems.
-* `FailIf` - the snapshot store will fail if given predicate will return `true`;
-* `FailUnless` - the snapshot store will fail if given predicate will return `false`;
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/Testing/PersistenceTestKitSamples.cs?name=hung-journal-test)]
 
-All methods have additional overload to add artificial delay - `*WithDelay`, i.e. `FailWithDelay`. This could be helpful to simulate network delay or retry of physical persistence operation within the snapshot store.
+While recovery waits on the journal, the actor stashes every command it receives, and anyone asking it a question waits with it. That's why callers should always `Ask` a persistent actor with a timeout. Once the delay ends, recovery completes and the actor answers the stashed request. A real hang that lasts longer than `recovery-event-timeout`, 30 seconds by default, fails recovery and stops the actor.
 
-When all mentioned above behaviors are not enough, it is always possible to implement custom one by implementing the `ISnapshotStoreInterceptor` interface. An instance of a custom interceptor can be set using the `SetInterceptorAsync` method.# Persistence TestKit
+### A Snapshot Store That's Unreachable
 
-Akka.Net includes a specialized journal and snapshot store to aid in testing persistent actors. Additional functionality can be acquired by installing `Akka.Persistence.TestKit.Xunit2` Nuget package.
+Recovery loads a snapshot before it replays any events, even for an actor that has never saved one:
 
-Package includes a specialized persistent journal named `TestJournal` and a snapshot store named `TestSnpashotStore` which will allow controlling behavior of all persistence operations to simulate network failures, serialization problems, and other issues.
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/Testing/PersistenceTestKitSamples.cs?name=snapshot-connection-test)]
 
-For convenience, the package includes `PersistenceTestKit` class to aid in writing unit tests. This class has a set of methods to alter different aspects of the journal and snapshot store.
+With the default `snapshot-is-optional = false`, a failed snapshot load fails recovery and stops the actor, so an outage of the snapshot store alone takes your persistent actors down. If your actors never delete events, you can set `snapshot-is-optional = true` and they'll replay every event instead.
 
-`TestJournal`  is based on `MemoryJournal` and initially works like it. To change its behavior an interceptor must be set. Interceptor must implement the following interface:
+### Connection Interceptors
 
-``` csharp
-public interface IJournalInterceptor
-{
-    Task InterceptAsync(IPersistentRepresentation message);
-}
-```
+Each `OnConnect` method installs an `IConnectionInterceptor` built from the classes in `ConnectionInterceptors`:
 
-Similarly `TestSnapshotStore` is based on `MemorySnapshotStore` and allows the use of interceptors on its persistence lifecycle methods. Interceptor must implement the following interface:
+| Interceptor | What it does | Used by |
+| --- | --- | --- |
+| `Noop` | Lets the operation through. | `Pass` |
+| `Failure` | Throws a `TestConnectionException`. | `Fail` |
+| `Delay(delay, next)` | Waits for `delay`, then runs `next`. | `PassWithDelay`, `FailWithDelay` |
+| `CancelableDelay(delay, next, token)` | Waits for `delay` or until `token` is canceled, then runs `next`. | Nothing built in. Use it to end a hang from the test. |
+| `OnCondition(predicate, next, negate)` | Runs `next` only when `predicate` returns `true`, or `false` if `negate` is set. | `FailIf`, `FailUnless` |
 
-``` csharp
-public interface ISnapshotStoreInterceptor
-{
-    Task InterceptAsync(string persistenceId, SnapshotSelectionCriteria criteria);
-}
-```
+Combine them and pass the result to `SetInterceptorAsync`, as the hung journal test does with `CancelableDelay` and `Noop`. Failures injected through `OnConnect` count against the journal's or snapshot store's circuit breaker the same way real database errors do.
 
-### More Examples and Common Testing Scenario's
+## Custom Interceptors
 
-Sometimes you might want to verify more complex scenario's for your persistent actor. For example, your actor might persist events only under certain conditions and you want to test that.
-An easy way to do that is by implementing a custom interceptor, either a Journal or a Snapshot interceptor depending on your needs.
-You could have that interceptor then collect the events or snapshots being persisted and assert on the data in that interceptor.
-Depending on your needs you can make this as complicated or simple as you want.
+When the built-in behaviors aren't enough, implement the interceptor interface for the operation you want to control and install it with `SetInterceptorAsync`:
 
-``` csharp
-    [Fact]
-    public async Task Custom_interceptor_example_direct_usage()
-    {
-        var interceptor = new MyCollectingInterceptor();
-        //Journal also has OnRecovery and OnConnect options.
-        Journal.OnWrite.SetInterceptorAsync(interceptor);
+1. `IJournalInterceptor` for `Journal.OnWrite` and `Journal.OnRecovery`, called with each `IPersistentRepresentation`;
+2. `ISnapshotStoreInterceptor` for `Snapshots.OnSave`, `OnLoad` and `OnDelete`, called with the persistence id and `SnapshotSelectionCriteria`; and
+3. `IConnectionInterceptor` for `Journal.OnConnect` and `Snapshots.OnConnect`, called with no arguments.
 
-        //perform test code here
+Return normally to let the operation through, and throw to fail it. To reject a write instead of failing it, throw `TestJournalRejectionException`.
 
-        //assert at the end
-        Assert.IsTrue(interceptor.HasEventsThatIExpect());
-    }
-```
+An interceptor that lets every write through is also a way to see exactly what your actor persists. This one records each event:
 
-Should you run into race conditions, between executing your test code and performing the assertions. Wrapping your assertion code in a `AwaitAssert` call would be a good way to manage that.
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/Testing/PersistenceTestKitSamples.cs?name=recording-interceptor)]
 
-### Integration Testing
+This test uses it to check that the actor skips the write when a command doesn't change anything:
 
-Lets say you need more then just the InMemory persistence model. There is a bootcamp and corresponding video on those subjects that are well worth checking out. [Integration testing with Akka.Hosting](https://petabridge.com/bootcamp/lessons/unit-1/akka-hosting-testkit/)
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/Testing/PersistenceTestKitSamples.cs?name=custom-interceptor-test)]
+
+Installing an interceptor replaces the one that was there before, so the recorder takes the place of `Pass` until the test sets something else. Interceptors run inside the journal, not on the test's thread, so keep anything they record in a thread-safe collection.
+
+## What Goes Wrong
+
+### Behaviors Have No Effect
+
+Your actors are writing to a different journal. Either the test also calls `WithInMemoryJournal`, `WithInMemorySnapshotStore` or a production plugin's `With*` method, all of which take priority over the TestKit's configuration, or it overrides `ConfigureAkka` without calling `base.ConfigureAkka(builder, provider)` first. Remove the extra storage setup and call the base method.
+
+### A Recovery Failure Test Passes Without Failing Anything
+
+The actor had no events to replay, so `OnRecovery` never ran. Write events before you restart the actor, or use `Journal.OnConnect` instead.
+
+### The Next Step in a Test Sees the Failure Too
+
+A behavior set through `Journal` or `Snapshots` stays in place until you change it. Call `Pass()` when that part of the test is over, or use the `With*` methods, which reset the behavior for you.
+
+## Further Reading
+
+1. For the guided version, see Bootcamp: ["Integration Testing with Akka.Hosting.TestKit"](https://petabridge.com/bootcamp/lessons/unit-1/akka-hosting-testkit/)
+2. [Testing with Akka.Hosting.TestKit](xref:akka-hosting-testkit)
+3. [Event Sourcing](xref:persistent-actors), which explains what each persistence failure does to a persistent actor.
+4. [Configuring Akka.Persistence With Akka.Hosting](xref:hosting-persistence)
+5. [Supervision](xref:supervision), for `BackoffSupervisor` and other delayed restarts.
+6. [Health Checks](xref:hosting-health-checks), for reporting journal and snapshot store health.
+7. [Persistence Query](xref:persistence-query), including the in-memory read journal for testing projections.

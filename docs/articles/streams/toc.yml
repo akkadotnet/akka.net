@@ -20,6 +20,10 @@
   href: custom-stream-processing.md
 - name: Integration
   href: integration.md
+- name: Channels and IAsyncEnumerable
+  href: channels-and-async-enumerable.md
+- name: Context Propagation
+  href: context-propagation.md
 - name: Error Handling in Streams
   href: error-handling.md
 - name: Working with streaming IO

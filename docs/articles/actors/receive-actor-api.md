@@ -170,11 +170,12 @@ Use `ReceiveAsync<T>` in a `ReceiveActor`, or `RunTask` in an `UntypedActor`, to
 
 ---
 
-While the `Task` runs, the actor's mailbox is suspended. No other message is processed until the handler finishes, so the actor's state can't change underneath the `await` and replies go out in order. The cost is throughput: the actor handles one message at a time end to end, and a slow `await` holds up everything queued behind it. If the work for different messages can overlap, use [PipeTo](#pipeto) instead.
+While the `Task` runs, the actor's mailbox is suspended. No other user message is processed until the handler finishes (system messages such as a stop request still are), so the actor's state can't change underneath the `await` and replies go out in order. The cost is throughput: the actor handles one message at a time end to end, and a slow `await` holds up everything queued behind it. If the work for different messages can overlap, use [PipeTo](#pipeto) instead.
 
-Two failure modes to watch for:
+Three failure modes to watch for:
 
-* If the `Task` throws, the actor fails exactly as if a synchronous handler had thrown, and its supervisor decides what happens next; and
+* If the `Task` throws, the actor fails exactly as if a synchronous handler had thrown, and its supervisor decides what happens next;
+* Don't use `ConfigureAwait(false)` in the handler body. The code after it runs outside the actor, where `Sender`, `Context` and the actor's state aren't safe to touch. Libraries you call can use it freely; and
 * Never pass an `async` lambda to a plain `Receive<T>`. It compiles to `async void`: the handler returns at the first `await`, the actor moves on to the next message, and exceptions escape supervision (analyzer rule [AK2003](xref:AK2003)).
 
 For work that runs for minutes, don't hold the mailbox at all. "Managing Long-Running Tasks Inside Akka.NET Actors" in Further Reading shows how.

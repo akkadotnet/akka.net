@@ -13,9 +13,9 @@ title: Akka.Cluster Routing
 How the gossip is used depends on the type of the router. Clustered `Pool` routers will automatically [remote-deploy](xref:remote-deployment) routees onto nodes they discover as a result of changes in cluster membership. `Group` routers will add new `ActorSelectionRoutee`s to their routees list instead.
 
 > [!NOTE]
-> this section refers to gossip events, such as `ClusterEvent.MemberUp`, which are [covered here](xref:cluster-extension#cluster-gossip-event-types).
+> this section refers to gossip events, such as `ClusterEvent.MemberUp`, which are [covered here](xref:cluster-extension#cluster-event-types).
 
-Clustered routers subscribe to gossip messages from the `Cluster` object (which [you can also do in a user-defined actor](xref:cluster-extension#subscribing-and-unsubscribing-from-cluster-gossip)), and they use the information they dynamically receive from the cluster to ad or remove routees on the fly.
+Clustered routers subscribe to gossip messages from the `Cluster` object (which [you can also do in a user-defined actor](xref:cluster-extension#subscribing-to-cluster-events)), and they use the information they dynamically receive from the cluster to ad or remove routees on the fly.
 
 A `ClusterEvent.MemberUp` message will cause the cluster to add a new routee (although this depends on some of the router configuration options) and a `ClusterEvent.MemberRemoved` will cause the clustered router to remove any routees who were on the affected node.
 
