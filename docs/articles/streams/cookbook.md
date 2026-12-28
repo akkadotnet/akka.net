@@ -211,7 +211,7 @@ var counts = words
     // add counting logic to the streams
     .Sum((l, r) => Tuple.Create(l.Item1, l.Item2 + r.Item2))
     // get a stream of word counts
-    .MergeSubstreams();
+    .MergeToSource();
 ```
 
 By extracting the parts specific to `wordcount` into
@@ -228,12 +228,11 @@ public Flow<TIn, Tuple<TKey, TOut>, NotUsed> ReduceByKey<TIn, TKey, TOut>(int ma
     Func<TIn, TOut> map,
     Func<TOut, TOut, TOut> reduce)
 {
-    return (Flow<TIn, Tuple<TKey, TOut>, NotUsed>)
-        Flow.Create<TIn>()
-            .GroupBy(maximumGroupSize, groupKey)
-            .Select(e => Tuple.Create(groupKey(e), map(e)))
-            .Sum((l, r) => Tuple.Create(l.Item1, reduce(l.Item2, r.Item2)))
-            .MergeSubstreams();
+    return Flow.Create<TIn>()
+        .GroupBy(maximumGroupSize, groupKey)
+        .Select(e => Tuple.Create(groupKey(e), map(e)))
+        .Sum((l, r) => Tuple.Create(l.Item1, reduce(l.Item2, r.Item2)))
+        .MergeToFlow();
 }
 
 var counts = words.Via(ReduceByKey(MaximumDistinctWords,
