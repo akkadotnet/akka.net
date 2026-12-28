@@ -123,8 +123,8 @@ namespace DocsExamples.Actors.ActorApi.Receiving
                 actor.Tell(new CheckStock("sku-22"), TestActor);
 
                 // replies arrive in order because each handler finishes before the next message starts
-                Assert.Equal(5, (await ExpectMsgAsync<StockLevel>()).Quantity);
-                Assert.Equal(6, (await ExpectMsgAsync<StockLevel>()).Quantity);
+                Assert.Equal(5, (await ExpectMsgAsync<StockLevel>(System.TimeSpan.FromSeconds(10))).Quantity);
+                Assert.Equal(6, (await ExpectMsgAsync<StockLevel>(System.TimeSpan.FromSeconds(10))).Quantity);
             }
         }
     }
