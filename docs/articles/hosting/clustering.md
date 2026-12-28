@@ -119,7 +119,7 @@ Pass the same options object to `LeaseImplementation` and to the lease package's
 
 A downed node leaves the cluster, runs `CoordinatedShutdown`, and terminates its `ActorSystem`. Akka.Hosting then stops the .NET host and sets the process exit code to 3 (-1 before v1.5.77), so the process exits on its own instead of running on with no actors. See [When the ActorSystem Terminates First](lifecycle.md#when-the-actorsystem-terminates-first).
 
-That only helps if something restarts the process. Run every cluster node under a process supervisor (Kubernetes, a Windows service with recovery actions, systemd, or a container restart policy). With Akka.Management, a restarted node can't join until its side of the partition has healed.
+That only helps if something restarts the process. Run every cluster node under a process supervisor (Kubernetes, systemd, or a container restart policy). With Akka.Management, a restarted node can't join until its side of the partition has healed.
 
 For the full list of SBR settings, including `stable-after`, `down-all-when-unstable` and `down-self-when-quarantined-by-member`, see [Split Brain Resolver](../clustering/split-brain-resolver.md).
 

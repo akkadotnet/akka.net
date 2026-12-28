@@ -119,7 +119,7 @@ If `Main` returns an `int`, that value replaces `Environment.ExitCode`. Return t
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/CoordinatedShutdownExitCodeSamples.cs?name=shutdown-exit-code)]
 
-`WaitForShutdownAsync` returns after the host has stopped, which includes the whole `CoordinatedShutdown` run, whether a signal or the `ActorSystem` started it. A `SIGTERM` still exits with 0. A downed node exits with 3, a node that gave up joining exits with 4, and the inventory service above exits with 10 when its database is unreachable. A node that left the cluster exits with 0, where Akka.Hosting before v1.5.77 exited with 255. That matters for systemd's `Restart=on-failure`, covered [below](#linux-services).
+`WaitForShutdownAsync` returns after the host has stopped, which includes the whole `CoordinatedShutdown` run, whether a signal or the `ActorSystem` started it. A `SIGTERM` still exits with 0. A downed node exits with 3, a node that gave up joining exits with 4, and the inventory service above exits with 10 when its database is unreachable. A node that left the cluster exits with 0. Without this sample, Akka.Hosting before v1.5.77 exited with 255 there, which matters for systemd's `Restart=on-failure`, covered [below](#linux-services).
 
 Leave `akka.coordinated-shutdown.exit-clr` off with Akka.Hosting. The host already ends the process, and an `Environment.Exit` call from inside `CoordinatedShutdown` cuts the host's own shutdown short.
 

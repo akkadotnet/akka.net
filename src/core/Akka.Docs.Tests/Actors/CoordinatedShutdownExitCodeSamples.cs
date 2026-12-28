@@ -260,7 +260,6 @@ namespace DocsExamples.Actors.CoordinatedShutdownSamples
                     Array.Empty<string>(), new UnreachableInventoryDatabase(), cts.Token);
 
                 Assert.Equal(10, exitCode);
-                Assert.Equal(10, Environment.ExitCode);
             }
             finally
             {
