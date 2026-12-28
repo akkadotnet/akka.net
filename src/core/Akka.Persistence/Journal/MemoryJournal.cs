@@ -1,4 +1,4 @@
-//-----------------------------------------------------------------------
+﻿//-----------------------------------------------------------------------
 // <copyright file="MemoryJournal.cs" company="Akka.NET Project">
 //     Copyright (C) 2009-2022 Lightbend Inc. <http://www.lightbend.com>
 //     Copyright (C) 2013-2025 .NET Foundation <https://github.com/akkadotnet/akka.net>
@@ -133,7 +133,9 @@ namespace Akka.Persistence.Journal
 
                 foreach (var message in messages)
                 {
-                    recoveryCallback(message);
+                    // Tags are kept in storage for tag queries; recovery gets the event itself,
+                    // like journals that strip Tagged on write.
+                    recoveryCallback(message.Payload is Tagged tagged ? message.WithPayload(tagged.Payload) : message);
                 }
             }
 
