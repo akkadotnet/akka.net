@@ -231,7 +231,7 @@ namespace Akka.Cluster.Sharding
         void Start();
     }
     [System.Obsolete("Use ShardAllocationStrategy.LeastShardAllocationStrategy instead. This will be re" +
-        "moved in v1.6.")]
+        "moved in v1.7.")]
     [System.Serializable]
     public class LeastShardAllocationStrategy : Akka.Cluster.Sharding.Internal.AbstractLeastShardAllocationStrategy
     {
