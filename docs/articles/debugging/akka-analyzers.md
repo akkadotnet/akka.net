@@ -9,6 +9,8 @@ As of Akka.NET v1.5.15 we now include [Akka.Analyzers](https://github.com/akkado
 
 Akka.Analyzer is a [Roslyn Analysis and Code Fix](https://learn.microsoft.com/en-us/visualstudio/extensibility/getting-started-with-roslyn-analyzers) package, which means that it leverages the .NET compiler platform ("Roslyn") to detect Akka.NET-specific anti-patterns and problems during _compilation_, rather than at run-time.
 
+For the mistakes these rules catch, and some they can't, see [Common Beginner Mistakes](xref:common-mistakes).
+
 ## Supported Rules
 
 | Id                    | Title                                                                                                                   | Severity | Category     |

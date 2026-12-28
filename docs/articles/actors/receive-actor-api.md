@@ -132,6 +132,8 @@ An actor that throws while handling the request doesn't fail the `Ask`. The call
 
 The caller's `await` then throws the `DivideByZeroException` itself.
 
+For when to use `Ask` and what to use inside actors instead, see [Tell vs Ask](xref:tell-vs-ask).
+
 ### PipeTo
 
 `PipeTo` turns the result of a `Task` into a message. The handler starts the `Task` and returns right away, and when the `Task` completes, its result (or a `Status.Failure`) is sent to the recipient:

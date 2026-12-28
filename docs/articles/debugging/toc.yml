@@ -1,3 +1,5 @@
+- name: Common Beginner Mistakes
+  href: common-mistakes.md
 - name: Akka.NET Roslyn Analyzers
   href: akka-analyzers.md
 - name: Analysis Rules
