@@ -277,9 +277,10 @@ namespace Akka.Hosting
         /// </summary>
         /// <param name="factory">Creates the serializer and its message type bindings for the actor system.</param>
         /// <remarks>
-        /// When two registrations bind the same type, or share an alias or serializer id, the last one wins. All
-        /// <c>WithCustomSerializer</c> registrations win over a <see cref="SerializationSetup"/> added with
-        /// <c>AddSetup</c>, whichever was called first. Everything else in that setup still applies.
+        /// When two registrations bind the same type, the last one wins. Every <c>WithCustomSerializer</c> registration
+        /// wins over a <see cref="SerializationSetup"/> added with <c>AddSetup</c>, whichever was called first. The
+        /// setup's other types keep their serializers. Serializer ids must be unique: if two serializers share an id,
+        /// only the last one reads messages with that id.
         /// </remarks>
         /// <returns>This builder for further configuration.</returns>
         /// <exception cref="ArgumentNullException">The factory is null.</exception>
@@ -503,9 +504,9 @@ namespace Akka.Hosting
                     var userSetup = actorSystemSetup.Get<SerializationSetup>();
                     var serializationSetup = SerializationSetup.Create(system =>
                     {
-                        var userDetails = userSetup.HasValue
-                            ? userSetup.Value.CreateSerializers(system)
-                            : Enumerable.Empty<SerializerDetails>();
+                        // core accepts a setup that returns null, so this has to as well
+                        var userDetails = (userSetup.HasValue ? userSetup.Value.CreateSerializers(system) : null)
+                            ?? ImmutableHashSet<SerializerDetails>.Empty;
                         return InRegistrationOrder(userDetails.Concat(config.Serializers.Select(factory => factory(system))));
                     });
 

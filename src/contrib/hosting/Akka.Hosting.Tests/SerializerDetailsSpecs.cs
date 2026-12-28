@@ -143,23 +143,23 @@ namespace Akka.Hosting.Tests
             setupCalls.Should().Be(1);
         }
 
+        // many contested types per test: without an order, every one of them would have to come out right by luck
+        private static readonly Type[] ContestedTypes = new[]
+        {
+            typeof(bool), typeof(byte), typeof(sbyte), typeof(char), typeof(short), typeof(ushort), typeof(int),
+            typeof(uint), typeof(long), typeof(ulong), typeof(float), typeof(double), typeof(decimal),
+            typeof(Guid), typeof(DateTime), typeof(TimeSpan)
+        }.Select(t => typeof(Contested<>).MakeGenericType(t)).ToArray();
+
         [Fact(DisplayName = "Should_UseLastRegistration_When_CustomSerializersBindTheSameType")]
         public void Should_UseLastRegistration_When_CustomSerializersBindTheSameType()
         {
-            // one contested type per closed generic: unordered registrations would have to guess all 16 right
-            var contested = new[]
-            {
-                typeof(bool), typeof(byte), typeof(sbyte), typeof(char), typeof(short), typeof(ushort), typeof(int),
-                typeof(uint), typeof(long), typeof(ulong), typeof(float), typeof(double), typeof(decimal),
-                typeof(Guid), typeof(DateTime), typeof(TimeSpan)
-            }.Select(t => typeof(Contested<>).MakeGenericType(t)).ToArray();
-
             var services = new ServiceCollection();
             services.AddAkka("LastWinsSerializerSys", builder =>
             {
-                for (var i = 0; i < contested.Length; i++)
+                for (var i = 0; i < ContestedTypes.Length; i++)
                 {
-                    var type = contested[i];
+                    var type = ContestedTypes[i];
                     var id = 9100 + i * 2;
                     builder.WithCustomSerializer(system => Details(system, $"first-{id}", id, type));
                     builder.WithCustomSerializer(system => Details(system, $"last-{id}", id + 1, type));
@@ -169,25 +169,25 @@ namespace Akka.Hosting.Tests
             using var provider = services.BuildServiceProvider();
             using var system = provider.GetRequiredService<ActorSystem>();
 
-            contested.Select(t => system.Serialization.FindSerializerForType(t).Identifier)
-                .Should().Equal(Enumerable.Range(0, contested.Length).Select(i => 9101 + i * 2));
+            ContestedTypes.Select(t => system.Serialization.FindSerializerForType(t).Identifier)
+                .Should().Equal(Enumerable.Range(0, ContestedTypes.Length).Select(i => 9101 + i * 2));
         }
 
         [Fact(DisplayName = "Should_UseLastRegistration_When_AliasAndIdAreRegisteredAgain")]
         public void Should_UseLastRegistration_When_AliasAndIdAreRegisteredAgain()
         {
             var services = new ServiceCollection();
-            var created = new Serializer[16];
+            var last = new Serializer[ContestedTypes.Length];
             services.AddAkka("ReplacedSerializerSys", builder =>
             {
-                for (var i = 0; i < 16; i++)
+                for (var i = 0; i < ContestedTypes.Length; i++)
                 {
-                    // capturing the loop copy makes each factory a distinct delegate
-                    var registration = i;
+                    var index = i;
+                    builder.WithCustomSerializer(system => Details(system, $"replaced-{index}", 9200 + index, ContestedTypes[index]));
                     builder.WithCustomSerializer(system =>
                     {
-                        var details = Details(system, "replaced", 9200, typeof(SharedMessage));
-                        created[registration] = details.Serializer;
+                        var details = Details(system, $"replaced-{index}", 9200 + index, ContestedTypes[index]);
+                        last[index] = details.Serializer;
                         return details;
                     });
                 }
@@ -196,35 +196,56 @@ namespace Akka.Hosting.Tests
             using var provider = services.BuildServiceProvider();
             using var system = provider.GetRequiredService<ActorSystem>();
 
-            var bound = system.Serialization.FindSerializerFor(new SharedMessage());
-            bound.Should().BeSameAs(created[^1]);
-            // the id lookup used to deserialize has to agree with the binding used to serialize
-            system.Serialization.Deserialize(Array.Empty<byte>(), 9200, "").Should().BeSameAs(created[^1]);
+            for (var i = 0; i < ContestedTypes.Length; i++)
+            {
+                system.Serialization.FindSerializerForType(ContestedTypes[i]).Should().BeSameAs(last[i]);
+                // the id lookup used to deserialize has to agree with the binding used to serialize
+                system.Serialization.Deserialize(Array.Empty<byte>(), 9200 + i, "").Should().BeSameAs(last[i]);
+            }
         }
 
         [Fact(DisplayName = "Should_UseRepeatedFactory_When_RegisteredAgainAfterAnother")]
         public void Should_UseRepeatedFactory_When_RegisteredAgainAfterAnother()
         {
             var calls = 0;
-            Func<ExtendedActorSystem, SerializerDetails> repeated = system =>
-            {
-                calls++;
-                return Details(system, "repeated", 9300, typeof(SharedMessage));
-            };
-
             var services = new ServiceCollection();
             services.AddAkka("RepeatedSerializerSys", builder =>
             {
-                builder.WithCustomSerializer(repeated);
-                builder.WithCustomSerializer(system => Details(system, "other", 9301, typeof(SharedMessage)));
-                builder.WithCustomSerializer(repeated);
+                for (var i = 0; i < ContestedTypes.Length; i++)
+                {
+                    var type = ContestedTypes[i];
+                    var id = 9300 + i * 2;
+                    Func<ExtendedActorSystem, SerializerDetails> repeated = system =>
+                    {
+                        calls++;
+                        return Details(system, $"repeated-{id}", id, type);
+                    };
+                    builder.WithCustomSerializer(repeated);
+                    builder.WithCustomSerializer(system => Details(system, $"other-{id}", id + 1, type));
+                    builder.WithCustomSerializer(repeated);
+                }
             });
 
             using var provider = services.BuildServiceProvider();
             using var system = provider.GetRequiredService<ActorSystem>();
 
-            system.Serialization.FindSerializerFor(new SharedMessage()).Identifier.Should().Be(9300);
-            calls.Should().Be(1);
+            ContestedTypes.Select(t => system.Serialization.FindSerializerForType(t).Identifier)
+                .Should().Equal(Enumerable.Range(0, ContestedTypes.Length).Select(i => 9300 + i * 2));
+            calls.Should().Be(ContestedTypes.Length);
+        }
+
+        [Fact(DisplayName = "Should_StartActorSystem_When_UserSerializationSetupReturnsNull")]
+        public void Should_StartActorSystem_When_UserSerializationSetupReturnsNull()
+        {
+            var services = new ServiceCollection();
+            services.AddAkka("NullSetupSys", builder => builder
+                .AddSetup(SerializationSetup.Create(_ => null!))
+                .WithCustomSerializer(system => Details(system, "from-builder", 9002, typeof(BuilderOnlyMessage))));
+
+            using var provider = services.BuildServiceProvider();
+            using var system = provider.GetRequiredService<ActorSystem>();
+
+            system.Serialization.FindSerializerFor(new BuilderOnlyMessage()).Identifier.Should().Be(9002);
         }
 
         private static SerializerDetails Details(ExtendedActorSystem system, string alias, int id,
