@@ -146,7 +146,7 @@ By default a journal's breaker opens after 10 consecutive failures, with a 10 se
 
 | `WithHealthCheck` parameter | Default |
 |---|---|
-| `unHealthyStatus` | `HealthStatus.Degraded`. This is what's reported when the check itself throws or times out, for example because the plugin actor never answers. |
+| `unHealthyStatus` | `HealthStatus.Degraded`. Reported when the plugin says it's unhealthy, and when the check itself throws or times out, for example because the plugin actor never answers. |
 | `name` | The plugin id, such as `akka.persistence.journal.sql` |
 | `tags` | `persistence` plus `journal` or `snapshot-store`. Akka.Hosting adds `akka` to every Akka.NET health check. |
 
