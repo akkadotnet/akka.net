@@ -27,7 +27,7 @@ If you do use it, roll it out in this order:
 2. Add the column. With `AutoInitialize = true`, the storage provider adds it when it starts. With `AutoInitialize = false`, back up the database, stop every scheduler host, run the migration script for SQL Server, PostgreSQL or SQLite, then start the hosts again. A provider caches what it found in the schema, so a host that started before the script ran keeps logging a missing-column warning and rejecting `UntilAcknowledged` until it restarts; and
 3. Once every scheduler host sees the column, pass `ReminderRetryPolicy.UntilAcknowledged` on the reminders that need it.
 
-Don't roll back to an older scheduler while opted-in reminders are pending; resolve or cancel them first. The [retry-policy migration guide](https://github.com/akkadotnet/akka.net/tree/v1.5/src/contrib/reminders/docs/migrations/retry-policy) has the scripts for each database and the full rollout procedure.
+Don't roll back to an older scheduler while opted-in reminders are pending; resolve or cancel them first. [Upgrading a Table for Retry Policies](xref:reminders-storage#upgrading-a-table-for-retry-policies) covers the schema change, and the [retry-policy migration guide](https://github.com/akkadotnet/akka.net/tree/v1.5/src/contrib/reminders/docs/migrations/retry-policy) has the scripts for each database and the full rollout procedure.
 
 ### The Split Brain Resolver Downs a Node That a Member Has Quarantined
 
@@ -79,7 +79,7 @@ dotnet add package Akka.Reminders
 dotnet add package Akka.Reminders.SqlServer
 ```
 
-The namespaces didn't change, and there's no data to migrate: the new packages read data written by `Aaron.Akka.Reminders` 1.5.73. Reference the storage package for your database (`Akka.Reminders.SqlServer`, `Akka.Reminders.PostgreSql` or `Akka.Reminders.Sqlite`) rather than `Akka.Reminders.Sql`, a compatibility package that shipped with v1.5.75 and v1.5.76 and is no longer published. See the [Akka.Reminders README](https://github.com/akkadotnet/akka.net/blob/v1.5/src/contrib/reminders/Akka.Reminders/README.md).
+The namespaces didn't change, and there's no data to migrate: the new packages read data written by `Aaron.Akka.Reminders` 1.5.73. Reference the storage package for your database (`Akka.Reminders.SqlServer`, `Akka.Reminders.PostgreSql` or `Akka.Reminders.Sqlite`) rather than `Akka.Reminders.Sql`, a compatibility package that shipped with v1.5.75 and v1.5.76 and is no longer published. See [Choosing and Configuring Reminder Storage](xref:reminders-storage).
 
 ## Upgrading to Akka.NET v1.5.72
 
@@ -455,7 +455,7 @@ The generic logging overloads go up to 6 arguments. To log more, pass an explici
 3. <xref:testing-actor-systems> - the xUnit 3 and xUnit 2 TestKit packages, async setup and teardown, and assertions without FluentAssertions.
 4. <xref:semantic-logging> - named templates and structured log properties.
 5. <xref:network-security> and <xref:tls-certificate-rotation> - TLS validation, mutual TLS and certificate rotation.
-6. The [Akka.Reminders README](https://github.com/akkadotnet/akka.net/blob/v1.5/src/contrib/reminders/Akka.Reminders/README.md) - setting up and configuring Akka.Reminders.
+6. [Akka.Reminders](xref:reminders-overview) - setting up, storing and operating durable reminders.
 7. <xref:split-brain-resolver> - how Akka.Cluster decides which nodes to down.
 8. ["Why We Removed FluentAssertions from Akka.NET"](https://petabridge.com/blog/why-akkadotnet-remove-fluentassertions/) on the Petabridge blog.
 9. ["The Worst Security Vulnerability in Akka.NET - And How to Fix It"](https://petabridge.com/blog/akka-net-tls-vulnerability/) on the Petabridge blog, about the mutual TLS fix in v1.5.52.
