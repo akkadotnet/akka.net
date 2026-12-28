@@ -162,8 +162,8 @@ namespace Akka.DistributedData.Tests
         [Fact]
         public async Task DistributedData_Replicator_Defaults_to_NoSupervisor()
         {
-            const string replicatorActorPath = "/user/ddataReplicator";
-            const string durableStoreActorPath = "/user/ddataReplicator/durableStore";
+            const string replicatorActorPath = "/system/ddataReplicator";
+            const string durableStoreActorPath = "/system/ddataReplicator/durableStore";
 
             await InitCluster();
             var replicator = DistributedData.Get(_sys1).Replicator;

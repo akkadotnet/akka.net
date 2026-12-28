@@ -58,6 +58,42 @@ namespace Akka.DistributedData.Tests.LightningDb
             }
         }
 
+        // The default directory name is where existing nodes keep their durable data. If it changes,
+        // an upgraded node starts empty.
+        [Theory(DisplayName = "Should_KeepTheDefaultDirectoryName_When_TheReplicatorRunsUnderTheSystemGuardian")]
+        [InlineData("off", "/system/ddataReplicator")]
+        [InlineData("on", "/system/ddataReplicatorSupervisor")]
+        public async Task Should_KeepTheDefaultDirectoryName_When_TheReplicatorRunsUnderTheSystemGuardian(
+            string recreateOnFailure, string expectedPath)
+        {
+            var directory = Directory.CreateTempSubdirectory("akka-lmdb-default-name-");
+            try
+            {
+                var prefix = Path.Combine(directory.FullName, "ddata");
+                var config = ConfigurationFactory.ParseString($$"""
+                    akka.cluster.distributed-data {
+                        recreate-on-failure = {{recreateOnFailure}}
+                        durable.keys = ["*"]
+                        durable.lmdb.dir = "{{prefix.Replace('\\', '/')}}"
+                    }
+                    """).WithFallback(BaseConfig);
+                await using var kit = new TestKit.Xunit.TestKit(config, output: _output);
+
+                var replicator = DistributedData.Get(kit.Sys).Replicator;
+                Assert.Equal(expectedPath, replicator.Path.ToStringWithoutAddress());
+
+                var port = Cluster.Cluster.Get(kit.Sys).SelfAddress.Port;
+                var expectedDirectory = $"{prefix}-{kit.Sys.Name}-ddataReplicator-{port}";
+                await kit.AwaitAssertAsync(
+                    () => Assert.Equal(expectedDirectory, Assert.Single(directory.GetDirectories()).FullName),
+                    ReplyTimeout);
+            }
+            finally
+            {
+                directory.Delete(recursive: true);
+            }
+        }
+
         [Theory(DisplayName = "Should_WriteFramedRecords_When_TheSerializerWritesDirectlyToTheBuffer")]
         [InlineData(false, true, false)]
         [InlineData(true, false, false)]

@@ -46,6 +46,14 @@ Before a rolling upgrade of a live cluster, read every `Wire` row in
 [`BREAKING_CHANGES_V1.6.md`](BREAKING_CHANGES_V1.6.md) - those are the changes that can break
 compatibility between a 1.5 node and a 1.6 node while both are up.
 
+### Upgrading clusters that use DistributedData directly
+
+**Restart the whole cluster instead of rolling it.** The default replicator moved from
+`/user/ddataReplicator` to `/system/ddataReplicator`, and replicators find each other by
+path, so 1.5 and 1.6 nodes don't replicate to each other. This affects apps that use the
+`DistributedData` extension, `WithDistributedData`, or `ExternalShardAllocationStrategy`.
+Sharding's own replicators haven't moved. Durable data keeps the same directory.
+
 ### Upgrading durable DistributedData
 
 **Plan a maintenance window for each LMDB directory.** The default packages for 1.5 and

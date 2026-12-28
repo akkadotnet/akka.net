@@ -87,8 +87,8 @@ namespace Akka.DistributedData
             {
                 var name = config.GetString("name", null);
                 Replicator = _settings.RestartReplicatorOnFailure 
-                    ? system.ActorOf(GetSupervisedReplicator(_settings, name), name+"Supervisor")
-                    : system.ActorOf(Akka.DistributedData.Replicator.Props(_settings), name);
+                    ? system.SystemActorOf(GetSupervisedReplicator(_settings, name), name+"Supervisor")
+                    : system.SystemActorOf(Akka.DistributedData.Replicator.Props(_settings), name);
             }
         }
 
