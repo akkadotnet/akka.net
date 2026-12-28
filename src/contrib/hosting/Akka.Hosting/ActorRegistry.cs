@@ -23,6 +23,8 @@ namespace Akka.Hosting
         /// <summary>
         /// The underlying actor resolved via <see cref="ActorRegistry"/> using the given <typeparamref name="TActor"/> key.
         /// </summary>
+        /// <exception cref="MissingActorRegistryEntryException">Thrown when no actor has been registered for
+        /// <typeparamref name="TActor"/> yet. Use <see cref="GetAsync"/> to wait for the registration instead.</exception>
         IActorRef ActorRef { get; }
 
         /// <summary>
@@ -187,7 +189,8 @@ namespace Akka.Hosting
         /// </summary>
         /// <param name="actor">The <see cref="IActorRef"/> to register.</param>
         /// <param name="overwrite">If <c>true</c>, allows overwriting of a previous actor with the same key. Defaults to <c>false</c>.</param>
-        /// <returns><c>true</c> if the actor was set to this key in the registry, <c>false</c> otherwise.</returns>
+        /// <returns><c>true</c> if the actor was set to this key in the registry, <c>false</c> otherwise
+        /// (including when <paramref name="actor"/> is <c>null</c>).</returns>
         public bool TryRegister<TKey>(IActorRef actor, bool overwrite = false)
         {
             return TryRegister(typeof(TKey), actor, overwrite);
@@ -199,7 +202,8 @@ namespace Akka.Hosting
         /// <param name="key">The key for a particular actor.</param>
         /// <param name="actor">The <see cref="IActorRef"/> to register.</param>
         /// <param name="overwrite">If <c>true</c>, allows overwriting of a previous actor with the same key. Defaults to <c>false</c>.</param>
-        /// <returns><c>true</c> if the actor was set to this key in the registry, <c>false</c> otherwise.</returns>
+        /// <returns><c>true</c> if the actor was set to this key in the registry, <c>false</c> otherwise
+        /// (including when <paramref name="actor"/> is <c>null</c>).</returns>
         public bool TryRegister(Type key, IActorRef actor, bool overwrite = false)
         {
             if (actor == null)
@@ -305,9 +309,13 @@ namespace Akka.Hosting
         /// <summary>
         /// Fetches the <see cref="IActorRef"/> by key.
         /// </summary>
+        /// <remarks>
+        /// Use <see cref="IReadOnlyActorRegistry.TryGet{TKey}"/> to check for a registration without throwing, or
+        /// <see cref="IReadOnlyActorRegistry.GetAsync{TKey}"/> to wait for an actor that has not been registered yet.
+        /// </remarks>
         /// <typeparam name="TKey">The key type to retrieve this actor.</typeparam>
-        /// <returns>If found, the underlying <see cref="IActorRef"/>.
-        /// If not found, returns <see cref="ActorRefs.Nobody"/>.</returns>
+        /// <returns>The <see cref="IActorRef"/> registered for <typeparamref name="TKey"/>.</returns>
+        /// <exception cref="MissingActorRegistryEntryException">Thrown when no actor has been registered for <typeparamref name="TKey"/>.</exception>
         public IActorRef Get<TKey>()
         {
             if (TryGet<TKey>(out var actor))
@@ -318,7 +326,7 @@ namespace Akka.Hosting
         /// <summary>
         /// Allows enumerated access to the collection of all registered actors.
         /// </summary>
-        /// <returns></returns>
+        /// <returns>An enumerator over the registered actors and their keys.</returns>
         public IEnumerator<KeyValuePair<Type, IActorRef>> GetEnumerator()
         {
             return _actorRegistrations.GetEnumerator();
@@ -327,7 +335,7 @@ namespace Akka.Hosting
         /// <summary>
         /// Allows enumerated access to the collection of all registered actors.
         /// </summary>
-        /// <returns></returns>
+        /// <returns>An enumerator over the registered actors and their keys.</returns>
         IEnumerator IEnumerable.GetEnumerator()
         {
             return GetEnumerator();
@@ -340,7 +348,7 @@ namespace Akka.Hosting
     }
 
     /// <summary>
-    /// Represents a read-only collection of <see cref="IActorRef"/> instances keyed by the actor name.
+    /// Represents a read-only collection of <see cref="IActorRef"/> instances keyed by <see cref="Type"/>.
     /// </summary>
     public interface IReadOnlyActorRegistry : IEnumerable<KeyValuePair<Type, IActorRef>>
     {
@@ -362,9 +370,13 @@ namespace Akka.Hosting
         /// <summary>
         /// Fetches the <see cref="IActorRef"/> by key.
         /// </summary>
+        /// <remarks>
+        /// Use <see cref="IReadOnlyActorRegistry.TryGet{TKey}"/> to check for a registration without throwing, or
+        /// <see cref="IReadOnlyActorRegistry.GetAsync{TKey}"/> to wait for an actor that has not been registered yet.
+        /// </remarks>
         /// <typeparam name="TKey">The key type to retrieve this actor.</typeparam>
-        /// <returns>If found, the underlying <see cref="IActorRef"/>.
-        /// If not found, returns <see cref="ActorRefs.Nobody"/>.</returns>
+        /// <returns>The <see cref="IActorRef"/> registered for <typeparamref name="TKey"/>.</returns>
+        /// <exception cref="MissingActorRegistryEntryException">Thrown when no actor has been registered for <typeparamref name="TKey"/>.</exception>
         IActorRef Get<TKey>();
 
         /// <summary>
@@ -373,7 +385,7 @@ namespace Akka.Hosting
         /// <param name="ct">The CancellationToken that can be used to cancel the GetAsync operation.</param>
         /// <typeparam name="TKey">The key type to retrieve this actor.</typeparam>
         /// <returns>A <see cref="Task{IActorRef}"/> that will complete when the actor is registered or will throw
-        /// a <see cref="TaskCanceledException"/> in the event that the <see cref="CancellationToken"/> is invoked.</returns>
+        /// an <see cref="OperationCanceledException"/> in the event that the <see cref="CancellationToken"/> is invoked.</returns>
         public Task<IActorRef> GetAsync<TKey>(CancellationToken ct = default);
 
         /// <summary>
@@ -382,7 +394,7 @@ namespace Akka.Hosting
         /// <param name="ct">The CancellationToken that can be used to cancel the GetAsync operation.</param>
         /// <param name="key">The key type to retrieve this actor.</param>
         /// <returns>A <see cref="Task{IActorRef}"/> that will complete when the actor is registered or will throw
-        /// a <see cref="TaskCanceledException"/> in the event that the <see cref="CancellationToken"/> is invoked.</returns>
+        /// an <see cref="OperationCanceledException"/> in the event that the <see cref="CancellationToken"/> is invoked.</returns>
         public Task<IActorRef> GetAsync(Type key, CancellationToken ct = default);
     }
 
@@ -399,25 +411,29 @@ namespace Akka.Hosting
         /// <summary>
         /// Registers an actor into the registry. Throws an exception upon failure.
         /// </summary>
-        /// <param name="actor">The bound <see cref="IActorRef"/>, if any. Is set to <see cref="ActorRefs.Nobody"/> if key is not found.</param>
+        /// <param name="actor">The <see cref="IActorRef"/> to register.</param>
         /// <param name="overwrite">If <c>true</c>, allows overwriting of a previous actor with the same key. Defaults to <c>false</c>.</param>
+        /// <exception cref="DuplicateActorRegistryException">Thrown when an actor is already registered for <typeparamref name="TKey"/> and <paramref name="overwrite"/> is <c>false</c>.</exception>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="actor"/> is <c>null</c>.</exception>
         void Register<TKey>(IActorRef actor, bool overwrite = false);
 
         /// <summary>
         /// Attempts to register an actor with the registry.
         /// </summary>
-        /// <param name="actor">The bound <see cref="IActorRef"/>, if any. Is set to <see cref="ActorRefs.Nobody"/> if key is not found.</param>
+        /// <param name="actor">The <see cref="IActorRef"/> to register.</param>
         /// <param name="overwrite">If <c>true</c>, allows overwriting of a previous actor with the same key. Defaults to <c>false</c>.</param>
-        /// <returns><c>true</c> if the actor was set to this key in the registry, <c>false</c> otherwise.</returns>
+        /// <returns><c>true</c> if the actor was set to this key in the registry, <c>false</c> otherwise
+        /// (including when <paramref name="actor"/> is <c>null</c>).</returns>
         bool TryRegister<TKey>(IActorRef actor, bool overwrite = false);
 
         /// <summary>
         /// Attempts to register an actor with the registry.
         /// </summary>
         /// <param name="key">The key for a particular actor.</param>
-        /// <param name="actor">The bound <see cref="IActorRef"/>, if any. Is set to <see cref="ActorRefs.Nobody"/> if key is not found.</param>
+        /// <param name="actor">The <see cref="IActorRef"/> to register.</param>
         /// <param name="overwrite">If <c>true</c>, allows overwriting of a previous actor with the same key. Defaults to <c>false</c>.</param>
-        /// <returns><c>true</c> if the actor was set to this key in the registry, <c>false</c> otherwise.</returns>
+        /// <returns><c>true</c> if the actor was set to this key in the registry, <c>false</c> otherwise
+        /// (including when <paramref name="actor"/> is <c>null</c>).</returns>
         bool TryRegister(Type key, IActorRef actor, bool overwrite = false);
     }
 }
