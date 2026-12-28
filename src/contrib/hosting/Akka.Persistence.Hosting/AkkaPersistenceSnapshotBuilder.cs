@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Linq;
 using Akka.Hosting;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -44,8 +44,8 @@ public sealed class AkkaPersistenceSnapshotBuilder
     /// <summary>
     /// Uses the built-in snapshot store health check on the Akka.Persistence.SnapshotStore.
     /// </summary>
-    /// <param name="unHealthyStatus">Default status to return when the plugin reports <see cref="PersistenceHealthStatus.Unhealthy"/>
-    /// or <see cref="PersistenceHealthStatus.Degraded"/>. Defaults to degraded.</param>
+    /// <param name="unHealthyStatus">Status to report when the plugin reports <see cref="PersistenceHealthStatus.Unhealthy"/>. Defaults to degraded.
+    /// A plugin that reports <see cref="PersistenceHealthStatus.Degraded"/> is reported as degraded, or as this status if it is less severe.</param>
     /// <param name="name">Optional name to add to the health check.</param>
     /// <param name="tags">Custom tags for the health check. If null, defaults to ["akka", "persistence", "snapshot-store"].</param>
     /// <returns>The current builder instance for method chaining.</returns>

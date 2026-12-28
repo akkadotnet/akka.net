@@ -1,4 +1,5 @@
-﻿using System.Threading;
+﻿using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Akka.Hosting;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -8,8 +9,26 @@ namespace Akka.Persistence.Hosting;
 internal static class HealthCheckExt
 {
     public static HealthCheckResult ToHealthCheckResult(this PersistenceHealthCheckResult persistenceHealthStatus)
-        => new(persistenceHealthStatus.Status.ToHealthStatus(), persistenceHealthStatus.Description,
+        => persistenceHealthStatus.ToHealthCheckResult(null);
+
+    /// <summary>
+    /// Converts a plugin health result, reporting <paramref name="failureStatus"/> (the registration's
+    /// configured unhealthy status) when the plugin is unhealthy. A degraded plugin reports
+    /// <see cref="HealthStatus.Degraded"/>, or <paramref name="failureStatus"/> if that is less severe.
+    /// </summary>
+    public static HealthCheckResult ToHealthCheckResult(this PersistenceHealthCheckResult persistenceHealthStatus, HealthStatus? failureStatus)
+        => new(persistenceHealthStatus.Status.ToHealthStatus(failureStatus), persistenceHealthStatus.Description,
             persistenceHealthStatus.Exception, persistenceHealthStatus.Data);
+
+    public static HealthStatus ToHealthStatus(this PersistenceHealthStatus persistenceHealthStatus, HealthStatus? failureStatus)
+    {
+        var status = persistenceHealthStatus.ToHealthStatus();
+        if (failureStatus is not { } configured || status == HealthStatus.Healthy)
+            return status;
+
+        // HealthStatus orders Unhealthy < Degraded < Healthy: never report worse than the configured status
+        return status == HealthStatus.Unhealthy ? configured : (HealthStatus)Math.Max((int)status, (int)configured);
+    }
         
     public static HealthStatus ToHealthStatus(this PersistenceHealthStatus persistenceHealthStatus) => persistenceHealthStatus switch
     {
@@ -37,7 +56,7 @@ internal sealed class JournalHealthCheck : IAkkaHealthCheck
     {
         var persistence = Persistence.Instance.Apply(context.ActorSystem);
         var journalResult = await persistence.CheckJournalHealthAsync(_journalPluginId, cancellationToken);
-        return journalResult.ToHealthCheckResult();
+        return journalResult.ToHealthCheckResult(context.Registration?.FailureStatus);
     }
 }
 
@@ -59,6 +78,6 @@ internal sealed class SnapshotStoreHealthCheck : IAkkaHealthCheck
     {
         var persistence = Persistence.Instance.Apply(context.ActorSystem);
         var ssResult = await persistence.CheckSnapshotStoreHealthAsync(_snapshotStorePluginId, cancellationToken);
-        return ssResult.ToHealthCheckResult();
+        return ssResult.ToHealthCheckResult(context.Registration?.FailureStatus);
     }
 }
