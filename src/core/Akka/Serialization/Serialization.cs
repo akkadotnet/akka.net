@@ -1027,8 +1027,8 @@ namespace Akka.Serialization
         /// and the result is copied, so its bytes do not change.
         /// </para>
         /// <para>
-        /// Transport information is set for the call, as in <see cref="WithTransport{TState, T}"/>, so actor references
-        /// inside the payload serialize with this system's address.
+        /// Transport information is set for the call unless the caller already set it, so actor references inside the
+        /// payload serialize with this system's address.
         /// </para>
         /// <para>
         /// If this method throws, <paramref name="writer"/> may hold part of the payload. Nothing is rolled back, because
@@ -1045,13 +1045,20 @@ namespace Akka.Serialization
             if (writer is null)
                 throw new ArgumentNullException(nameof(writer));
 
-            return WithTransport(System, (Serialization: this, Payload: o, Writer: writer, DefaultSerializerName: defaultSerializerName), static s =>
+            // no WithTransport: its delegate would allocate a closure per call
+            var oldInfo = CurrentTransportInformation;
+            try
             {
-                var serializer = s.Serialization.FindSerializerV2For(s.Payload, s.DefaultSerializerName);
-                var manifest = ManifestFor(serializer, s.Payload);
-                var bytesWritten = serializer.Serialize(s.Payload!, s.Writer);
+                CurrentTransportInformation ??= SerializationInfo;
+                var serializer = FindSerializerV2For(o, defaultSerializerName);
+                var manifest = ManifestFor(serializer, o);
+                var bytesWritten = serializer.Serialize(o!, writer);
                 return new SerializedPayloadMetadata(serializer.Identifier, manifest, bytesWritten);
-            });
+            }
+            finally
+            {
+                CurrentTransportInformation = oldInfo;
+            }
         }
 #nullable restore
 

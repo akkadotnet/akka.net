@@ -668,6 +668,21 @@ namespace Akka.Tests.Serialization
             ((RefMessage)Sys.Serialization.Deserialize(new ReadOnlySequence<byte>(writer.WrittenMemory), metadata.SerializerId, metadata.Manifest))
                 .Ref.Should().BeSameAs(TestActor);
             Akka.Serialization.Serialization.CurrentTransportInformation.Should().BeNull();
+
+            // information the caller already set is kept, as in Serialize(object)
+            var outer = new Information(new Address("akka.tcp", "other", "host", 1), Sys);
+            Akka.Serialization.Serialization.CurrentTransportInformation = outer;
+            try
+            {
+                var nested = new ArrayBufferWriter<byte>();
+                Sys.Serialization.Serialize(payload, nested);
+                nested.WrittenSpan.ToArray().Should().Equal(Sys.Serialization.Serialize(payload)).And.NotEqual(expected);
+                Akka.Serialization.Serialization.CurrentTransportInformation.Should().BeSameAs(outer);
+            }
+            finally
+            {
+                Akka.Serialization.Serialization.CurrentTransportInformation = null;
+            }
         }
 
         [Fact(DisplayName = "Should_leave_partial_output_and_restore_transport_information_When_serializing_into_a_writer_fails")]

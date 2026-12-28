@@ -26,7 +26,8 @@ namespace Akka.Persistence.Embedded.Internal
     /// <para>
     /// The BLOBs of a batch share arrays instead of renting one each: a replay batch has up to 1000 rows, more than the
     /// pool keeps per size on a machine with few cores. An instance that is dropped without being disposed only costs the
-    /// pool its arrays.
+    /// pool its arrays. A BLOB over <see cref="MaxPooledBlobSize"/> gets an array of its own: a rented one can be twice
+    /// its size, and the pool would hold on to it.
     /// </para>
     /// <para>
     /// Only reads are pooled. Writes keep an exact-size <c>byte[]</c>, because that is the only type Microsoft.Data.Sqlite
@@ -37,6 +38,7 @@ namespace Akka.Persistence.Embedded.Internal
     {
         private const int FirstArraySize = 4 * 1024;
         private const int MaxSharedArraySize = 64 * 1024;
+        private const int MaxPooledBlobSize = 1024 * 1024;
 
         private readonly List<byte[]> _arrays = new();
         private int _used;
@@ -55,6 +57,9 @@ namespace Akka.Persistence.Embedded.Internal
             var blob = raw.sqlite3_column_blob(reader.Handle, ordinal);
             if (blob.IsEmpty)
                 return ReadOnlyMemory<byte>.Empty;
+
+            if (blob.Length > MaxPooledBlobSize)
+                return blob.ToArray();
 
             if (_arrays.Count == 0 || _arrays[^1].Length - _used < blob.Length)
             {

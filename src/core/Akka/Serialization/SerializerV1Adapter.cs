@@ -17,7 +17,8 @@ namespace Akka.Serialization
     /// </summary>
     /// <remarks>
     /// <see cref="Manifest(object)"/> returns what the wrapped serializer would have stored, so a wrapped
-    /// serializer with <see cref="Serializer.IncludeManifest"/> set to <c>false</c> still yields an empty manifest.
+    /// serializer with <see cref="Serializer.IncludeManifest"/> set to <c>false</c> still yields an empty manifest,
+    /// unless it overrides <see cref="Serializer.Manifest"/>.
     /// <see cref="SerializerWithStringManifest.FromBinary(byte[], Type)"/> maps the type to its type-qualified name
     /// and forwards to <see cref="FromBinary(byte[], string)"/>; callers that hold a <see cref="Type"/> and want the
     /// wrapped serializer's own <c>FromBinary(byte[], Type)</c> should call it on <see cref="Inner"/>, as

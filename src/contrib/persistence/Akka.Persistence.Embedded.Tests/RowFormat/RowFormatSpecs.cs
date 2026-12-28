@@ -10,6 +10,8 @@ using System;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using Akka.Persistence.Embedded.Internal;
+using Akka.Persistence.Embedded.Journal;
 using Akka.Persistence.Embedded.Query;
 using Akka.Persistence.Journal;
 using Akka.Persistence.Query;
@@ -119,9 +121,9 @@ namespace Akka.Persistence.Embedded.Tests.RowFormat
         [Fact(DisplayName = "Should_keep_every_payload_intact_When_read_buffers_are_reused")]
         public async Task Should_keep_every_payload_intact_When_read_buffers_are_reused()
         {
-            // rows that share a pooled array, rows that need a new one and rows larger than a shared one. byte[] goes
+            // rows that share a pooled array, rows that need a new one, rows larger than a shared one and a row too large to pool. byte[] goes
             // through a V2 serializer and TestEvent through a V1 serializer.
-            int[] sizes = [0, 1, 4095, 4096, 1, 9000, 30_000, 40_000, 65_536, 200_000, 10, 0];
+            int[] sizes = [0, 1, 4095, 4096, 1, 9000, 30_000, 40_000, 65_536, 200_000, 10, 0, 1_500_000];
             byte[] Pattern(int size, int seed) => Enumerable.Range(0, size).Select(i => (byte)(seed + i * 31)).ToArray();
             object[] Payloads(int seed) => sizes.Select((size, i) => i % 2 == 0
                 ? Pattern(size, seed + i)
@@ -158,6 +160,24 @@ namespace Akka.Persistence.Embedded.Tests.RowFormat
             replayed.Should().BeEquivalentTo(first, o => o.WithStrictOrdering());
             queried.Should().BeEquivalentTo(first, o => o.WithStrictOrdering());
             snapshot.Should().BeEquivalentTo(first[8]);
+
+            // a batch keeps its arrays until it is disposed, so another read can't overwrite rows that are not deserialized yet
+            Db.Read(connection =>
+            {
+                RawJournalBatch ReadBatch(string pid)
+                {
+                    using var command = connection.CreateCommand();
+                    command.CommandText = "SELECT ordering, created, deleted, persistence_id, sequence_number, message, manifest, identifier, writer_uuid " +
+                                          $"FROM journal WHERE persistence_id = '{pid}' ORDER BY sequence_number";
+                    return JournalSql.ReadRows(command, hasTagList: false);
+                }
+
+                using var firstBatch = ReadBatch("first");
+                using var secondBatch = ReadBatch("second");
+                for (var i = 0; i < sizes.Length; i += 2)
+                    firstBatch.Rows[i].Message.ToArray().Should().Equal((byte[])first[i], "row {0} is still in use", i);
+                return true;
+            });
         }
 
         [Fact(DisplayName = "Should_fail_replay_When_the_message_column_is_not_a_blob")]
