@@ -215,7 +215,12 @@ namespace Akka.Remote.Transport.DotNetty
                     $"Unknown byte-order option [{byteOrderString}]. Supported options are: big-endian, little-endian.")
             };
 
-            var batchWriterSettings = new BatchWriterSettings(config.GetConfig("batching"));
+            // The default config has a "batching" section only for the built-in dot-netty transports, so a
+            // transport configured under another name can be missing it.
+            var batchingConfig = config.GetConfig("batching");
+            var batchWriterSettings = batchingConfig.IsNullOrEmpty()
+                ? new BatchWriterSettings()
+                : new BatchWriterSettings(batchingConfig);
 
             var enableSsl = config.GetBoolean("enable-ssl");
 
