@@ -89,7 +89,7 @@ An actor creates children with `Context.ActorOf`:
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/DefiningActors.cs?name=create-child)]
 
-The parent supervises the child, and stopping the parent stops the child first. Arrange children so that a failure stays contained to the part of the hierarchy that can recover from it. [Actor Systems](xref:actor-systems) explains how to design the hierarchy.
+The parent supervises the child, and stopping the parent stops the child first. Arrange children so that a failure stays contained to the part of the hierarchy that can recover from it. [Actor Systems](xref:actor-systems) explains how to design the hierarchy, and [Modeling Actor Hierarchies and Child-per-Entity](xref:modeling-hierarchies) shows the most common pattern for it.
 
 `ActorOf` returns immediately and the actor starts asynchronously. You can send to the `IActorRef` right away: messages queue until the actor is ready.
 
@@ -178,7 +178,7 @@ Three failure modes to watch for:
 * Don't use `ConfigureAwait(false)` in the handler body. The code after it runs outside the actor, where `Sender`, `Context` and the actor's state aren't safe to touch. Libraries you call can use it freely; and
 * Never pass an `async` lambda to a plain `Receive<T>`. It compiles to `async void`: the handler returns at the first `await`, the actor moves on to the next message, and exceptions escape supervision (analyzer rule [AK2003](xref:AK2003)).
 
-For work that runs for minutes, don't hold the mailbox at all. "Managing Long-Running Tasks Inside Akka.NET Actors" in Further Reading shows how.
+For work that runs for minutes, don't hold the mailbox at all. [Async/Await, PipeTo and Long-Running Work](xref:async-and-long-running-work) shows how, and compares `await` with `PipeTo`.
 
 ### Unhandled Messages
 
