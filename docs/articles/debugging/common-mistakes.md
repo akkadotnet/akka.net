@@ -115,7 +115,7 @@ If the actor has to finish one message before it starts the next, use `ReceiveAs
 
 Messages get processed out of order or at the same time, replies go missing, and you may see `NotSupportedException: There is no active ActorContext`.
 
-`Receive<T>` takes an `Action<T>`, so an `async` lambda becomes an `async void` method. The handler returns at its first `await`, and the actor moves on to the next message while the rest of the handler is still running. When the rest does run, it's outside the actor, so `Sender`, `Self` and `Context` aren't available, and an exception thrown there never reaches the actor's supervisor.
+`Receive<T>` takes an `Action<T>`, so an `async` lambda becomes an `async void` method. The handler returns at its first `await`, and the actor moves on to the next message while the rest of the handler is still running. When the rest does run, it's outside the actor, so `Sender`, `Self` and `Context` aren't available. An exception thrown there never reaches the actor's supervisor: it's an unhandled exception on a thread pool thread, and on .NET that crashes the whole process.
 
 Use `ReceiveAsync<T>` for handlers that `await`:
 
