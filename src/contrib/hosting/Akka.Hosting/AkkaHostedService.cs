@@ -50,16 +50,12 @@ namespace Akka.Hosting
                     await ActorSystem.WhenTerminated.ConfigureAwait(false);
                     
                     /*
-                     * Set a non-zero exit code in the event that we get a known, confirmed unclean shutdown
-                     * from the ActorSystem / CoordinatedShutdown
+                     * Set a non-zero exit code when CoordinatedShutdown ran for a reason that carries one,
+                     * using the same exit code CoordinatedShutdown itself uses for exit-clr: the reason's
+                     * own ExitCode (e.g. 3 for ClusterDowningReason, 4 for ClusterJoinUnsuccessfulReason).
                      */
-                    switch (CoordinatedShutdown.ShutdownReason)
-                    {
-                        case CoordinatedShutdown.ClusterDowningReason _:
-                        case CoordinatedShutdown.ClusterLeavingReason _:
-                            Environment.ExitCode = -1;
-                            break;
-                    }
+                    if (GetExitCode(CoordinatedShutdown.ShutdownReason) is { } exitCode)
+                        SetExitCode(exitCode);
 
                     HostApplicationLifetime?.StopApplication();
                 }
@@ -84,6 +80,25 @@ namespace Akka.Hosting
                 capturedException.Throw();
             }
         }
+
+        /// <summary>
+        /// INTERNAL API
+        ///
+        /// Sets the process exit code. Defaults to setting <see cref="Environment.ExitCode"/>; replaced only in tests.
+        /// </summary>
+        internal Action<int> SetExitCode { get; set; } = code => Environment.ExitCode = code;
+
+        /// <summary>
+        /// INTERNAL API
+        ///
+        /// The exit code to set for the host after the <see cref="Actor.ActorSystem"/> terminated: the
+        /// <see cref="Actor.CoordinatedShutdown.Reason.ExitCode"/> of the shutdown reason, matching the exit code
+        /// CoordinatedShutdown uses when <c>akka.coordinated-shutdown.exit-clr = on</c>. Returns
+        /// <see langword="null"/> when there's no reason or its exit code is 0, so a clean shutdown never
+        /// overwrites an exit code the application set itself.
+        /// </summary>
+        internal static int? GetExitCode(CoordinatedShutdown.Reason? reason)
+            => reason is { ExitCode: not 0 } ? reason.ExitCode : null;
 
         public virtual async Task StopAsync(CancellationToken cancellationToken)
         {
