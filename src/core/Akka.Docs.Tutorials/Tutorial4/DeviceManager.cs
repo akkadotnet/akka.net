@@ -14,14 +14,7 @@ namespace Tutorials.Tutorial4
 {
     public sealed record RequestTrackDevice(string GroupId, string DeviceId);
 
-    public sealed class DeviceRegistered
-    {
-        public static readonly DeviceRegistered Instance = new();
-
-        private DeviceRegistered()
-        {
-        }
-    }
+    public sealed record DeviceRegistered(IActorRef Device);
 
     #region device-manager-query
     public sealed class DeviceManager : ReceiveActor

@@ -14,14 +14,7 @@ namespace Tutorials.Tutorial3
     #region device-manager-msgs
     public sealed record RequestTrackDevice(string GroupId, string DeviceId);
 
-    public sealed class DeviceRegistered
-    {
-        public static readonly DeviceRegistered Instance = new();
-
-        private DeviceRegistered()
-        {
-        }
-    }
+    public sealed record DeviceRegistered(IActorRef Device);
     #endregion
 
     #region device-manager-full

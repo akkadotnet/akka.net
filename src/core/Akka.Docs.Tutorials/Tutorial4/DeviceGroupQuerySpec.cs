@@ -121,9 +121,13 @@ namespace Tutorials.Tutorial4
             await device1.ExpectMsgAsync<ReadTemperature>();
             await device2.ExpectMsgAsync<ReadTemperature>();
 
+            // device1 answers, then stops while the query is still waiting on device2
             queryActor.Tell(new RespondTemperature(1, 1.0), device1.Ref);
+            Watch(device1.Ref);
+            device1.Tell(PoisonPill.Instance);
+            await ExpectTerminatedAsync(device1.Ref);
+
             queryActor.Tell(new RespondTemperature(1, 2.0), device2.Ref);
-            device2.Tell(PoisonPill.Instance);
 
             var response = await requester.ExpectMsgAsync<RespondAllTemperatures>();
             Assert.Equal(new Temperature(1.0), response.Temperatures["device1"]);

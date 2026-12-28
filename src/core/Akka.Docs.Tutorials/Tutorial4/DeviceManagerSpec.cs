@@ -31,8 +31,7 @@ namespace Tutorials.Tutorial4
             var probe = CreateTestProbe();
 
             deviceManager.Tell(new RequestTrackDevice("home", "thermostat"), probe.Ref);
-            await probe.ExpectMsgAsync<DeviceRegistered>();
-            var thermostat = probe.LastSender;
+            var thermostat = (await probe.ExpectMsgAsync<DeviceRegistered>()).Device;
 
             deviceManager.Tell(new RequestTrackDevice("home", "window-sensor"), probe.Ref);
             await probe.ExpectMsgAsync<DeviceRegistered>();

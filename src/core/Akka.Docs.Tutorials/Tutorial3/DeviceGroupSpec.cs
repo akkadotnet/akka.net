@@ -26,12 +26,10 @@ namespace Tutorials.Tutorial3
             var groupActor = Sys.ActorOf(Props.Create(() => new DeviceGroup("group")));
 
             groupActor.Tell(new RequestTrackDevice("group", "device1"), probe.Ref);
-            await probe.ExpectMsgAsync<DeviceRegistered>();
-            var deviceActor1 = probe.LastSender;
+            var deviceActor1 = (await probe.ExpectMsgAsync<DeviceRegistered>()).Device;
 
             groupActor.Tell(new RequestTrackDevice("group", "device2"), probe.Ref);
-            await probe.ExpectMsgAsync<DeviceRegistered>();
-            var deviceActor2 = probe.LastSender;
+            var deviceActor2 = (await probe.ExpectMsgAsync<DeviceRegistered>()).Device;
             Assert.NotEqual(deviceActor1, deviceActor2);
 
             // check that the device actors are working
@@ -60,12 +58,10 @@ namespace Tutorials.Tutorial3
             var groupActor = Sys.ActorOf(Props.Create(() => new DeviceGroup("group")));
 
             groupActor.Tell(new RequestTrackDevice("group", "device1"), probe.Ref);
-            await probe.ExpectMsgAsync<DeviceRegistered>();
-            var deviceActor1 = probe.LastSender;
+            var deviceActor1 = (await probe.ExpectMsgAsync<DeviceRegistered>()).Device;
 
             groupActor.Tell(new RequestTrackDevice("group", "device1"), probe.Ref);
-            await probe.ExpectMsgAsync<DeviceRegistered>();
-            var deviceActor2 = probe.LastSender;
+            var deviceActor2 = (await probe.ExpectMsgAsync<DeviceRegistered>()).Device;
 
             Assert.Equal(deviceActor1, deviceActor2);
         }
@@ -97,8 +93,7 @@ namespace Tutorials.Tutorial3
             var groupActor = Sys.ActorOf(Props.Create(() => new DeviceGroup("group")));
 
             groupActor.Tell(new RequestTrackDevice("group", "device1"), probe.Ref);
-            await probe.ExpectMsgAsync<DeviceRegistered>();
-            var toShutDown = probe.LastSender;
+            var toShutDown = (await probe.ExpectMsgAsync<DeviceRegistered>()).Device;
 
             groupActor.Tell(new RequestTrackDevice("group", "device2"), probe.Ref);
             await probe.ExpectMsgAsync<DeviceRegistered>();

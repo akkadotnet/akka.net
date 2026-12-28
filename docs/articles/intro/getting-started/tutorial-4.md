@@ -14,12 +14,12 @@ The set of devices is dynamic, and any device actor can stop at any moment. The 
 * A device actor might stop without replying.
 * A new device actor might start, and the query never asked it.
 
-There are several reasonable ways to handle this. What matters is deciding on a behavior. This tutorial picks two guarantees:
+There are several reasonable ways to handle this. What matters is that you pick one. This tutorial picks two guarantees:
 
 * When a query arrives, the group takes a snapshot of its current device actors and asks only those. Device actors that start after the query arrived are ignored.
 * If a device actor stops before replying, the query reports that the device isn't available.
 
-Some devices might also take a long time to answer: they could be stuck in an accidental infinite loop, or they could have failed and dropped the request. So the query gets a deadline:
+Some devices might also take a long time to answer. They could be stuck in an accidental infinite loop, or they could have failed and dropped the request. So the query gets a deadline:
 
 * The query is complete when every device has replied or stopped, or when the deadline passes, whichever comes first.
 
@@ -38,9 +38,9 @@ Here's the query protocol:
 
 ## Implementing the Query
 
-You could add the query logic to the group actor itself, but it gets messy fast. Each query needs a snapshot of the devices and a timer for its deadline, and a second query can arrive while the first is still running. The group would have to keep all of that state separately for each query, and work out which queries to update whenever a device stops.
+You could put the query logic in the group actor itself, but it gets messy fast. Each query needs a snapshot of the devices and a timer for its deadline, and a second query can arrive while the first is still running. The group would have to keep all of that state separately for each query, and work out which queries to update whenever a device stops.
 
-There's a simpler approach. Create a new actor for each query. It does all the work for that one query and then stops. So far your actors have represented things in the domain, like devices and groups. This one represents a process: a task with a beginning and an end. The group stays simple, and you can test the query on its own. Bootcamp's ["Writing Sagas with Actors, Message Stashing, and IWithTimers"](https://petabridge.com/bootcamp/lessons/unit-1/akkadotnet-sagas/) builds a larger actor in the same style.
+There's a simpler approach: create a new actor for each query. It does all the work for that one query and then stops. So far your actors have represented things in the domain, like devices and groups. This one represents a process, a piece of work with a well-defined beginning and end. The group stays simple, and you can test the query on its own. Bootcamp's ["Writing Sagas with Actors, Message Stashing, and IWithTimers"](https://petabridge.com/bootcamp/lessons/unit-1/akkadotnet-sagas/) builds a larger actor in the same style.
 
 The query actor needs four things from the group:
 
@@ -53,7 +53,7 @@ The query actor needs four things from the group:
 
 To enforce the deadline, the query sends itself a message in the future. An actor that implements `IWithTimers` gets a `Timers` property, and `Timers.StartSingleTimer(key, message, delay)` delivers `message` to the actor once `delay` has passed. The query uses a private `CollectionTimeout` message for this. Starting another timer with the same key replaces the first one.
 
-Timers belong to the actor. When the actor stops or restarts, its timers are canceled automatically, so a query that finishes early leaves nothing behind. Compare `Context.System.Scheduler.ScheduleTellOnceCancelable()`, which isn't tied to the actor: you'd have to keep the `ICancelable` it returns and cancel it yourself in `PostStop()`, and the analyzers flag code that doesn't as [AK1004](xref:AK1004).
+Timers belong to the actor. When the actor stops or restarts, its timers are canceled automatically, so a query that finishes early leaves nothing behind. Calling `ScheduleTellOnce` or `ScheduleTellRepeatedly` inside an actor triggers [AK1004](xref:AK1004), which recommends `IWithTimers` instead.
 
 This is an absolute deadline. It fires a fixed time after the query starts, no matter how many replies arrive in the meantime. `Context.SetReceiveTimeout()`, which part 3 suggested for idle devices, works the other way: it fires after a period with no messages, and every message restarts the clock, so a query whose devices reply slowly but steadily would never time out.
 
@@ -67,7 +67,7 @@ The query sends each device the query's own request ID. A query actor exists for
 
 ### Tracking Replies With Become
 
-Apart from the timer, the query has one piece of changing state: which devices have answered and what they said. You could keep that in mutable fields. Akka.NET offers another option: change the actor's behavior.
+Apart from the timer, the query has one piece of changing state: which devices have answered and what they said. You could keep that in mutable fields. Akka.NET gives you another option: change the actor's behavior.
 
 A `ReceiveActor` registers its handlers with `Receive<T>()`. Calling `Become(method)` throws away the current handlers and runs `method` to register new ones. If that method takes parameters, the handlers it registers can use them, so each call to `Become` can install the same handlers with new state.
 
@@ -85,7 +85,7 @@ A device could reply and then stop before the query finishes. Its `Terminated` m
 
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQuery.cs?name=query-collect-reply)]
 
-What does `Become` buy you over two mutable fields? In an actor this small, not much. The approach pays off when an actor has several states, each with its own data. Fields are visible in every state, so it's hard to tell which fields matter when. With `Become`, each state's data lives in that state's parameters. Because the collections are immutable, each call to `Become` hands the new behavior its own values, and no earlier state can change them. Rewriting the query with mutable fields is still a good exercise. ["Akka.NET Actors' Hidden Super Power: Behavior Switching"](https://petabridge.com/blog/akka-actor-behavior-switching/) goes further.
+What does `Become` buy you over two mutable fields? In an actor this small, not much. It pays off when an actor has several states, each with its own data. Fields are visible in every state, so it's hard to tell which ones matter when. With `Become`, each state's data lives in that state's parameters, and all of that complexity stays inside the actor - whoever sent the query never sees it. Because the collections are immutable, each call to `Become` hands the new behavior its own values, and no earlier state can change them. Rewriting the query with mutable fields is still a good exercise. ["Akka.NET Actors' Hidden Super Power: Behavior Switching"](https://petabridge.com/blog/akka-actor-behavior-switching/) goes further.
 
 Here's the finished query actor:
 
@@ -107,7 +107,7 @@ Sometimes a device stops before it answers. Stopping a `TestProbe` with a `Poiso
 
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQuerySpec.cs?name=query-test-stopped)]
 
-A device that answers and then stops should keep its reading, not turn into `DeviceNotAvailable`:
+A device that answers and then stops should keep its reading, not turn into `DeviceNotAvailable`. In this test `device1` answers and stops while the query is still waiting on `device2`, so the query receives `device1`'s `Terminated` before it finishes. Without the `Unwatch` call, this test fails:
 
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQuerySpec.cs?name=query-test-stopped-later)]
 
@@ -152,7 +152,7 @@ The last step is the one every real application needs: reaching the actors from 
 The service gets the `DeviceManager` through `IRequiredActor<DeviceManager>`, the key you registered in `AddIotActors()`. `IRequiredActor<T>` gives you the `IActorRef` in two ways:
 
 * `ActorRef` reads the registry immediately, and throws if the actor isn't registered yet. Use it in code that runs after startup, such as an HTTP request handler.
-* `GetAsync()` waits until the actor is registered. A `BackgroundService` can start while the host is still starting, so it uses `GetAsync()`, with the stopping token so it doesn't wait forever.
+* `GetAsync()` waits for the registration. It returns at once if the actor is already registered, and it keeps working if someone reorders the registrations or turns on `ServicesStartConcurrently`. The service passes its stopping token so it can't wait forever.
 
 The service uses `Ask`, because it isn't an actor and needs the reply. The `Ask` timeout is longer than the group's 3-second query deadline. The query always replies once its deadline passes, so an `AskTimeoutException` means something bigger went wrong, and the service logs it and tries again on the next round. Each request also gets its own request ID.
 

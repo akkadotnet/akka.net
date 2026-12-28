@@ -26,10 +26,8 @@ namespace Tutorials.Tutorial3
             var deviceActor = Sys.ActorOf(Props.Create(() => new Device("group", "device")));
 
             deviceActor.Tell(new RequestTrackDevice("group", "device"), probe.Ref);
-            await probe.ExpectMsgAsync<DeviceRegistered>();
-
-            // the device itself sent the acknowledgment
-            Assert.Equal(deviceActor, probe.LastSender);
+            var registered = await probe.ExpectMsgAsync<DeviceRegistered>();
+            Assert.Equal(deviceActor, registered.Device);
         }
 
         [Fact]

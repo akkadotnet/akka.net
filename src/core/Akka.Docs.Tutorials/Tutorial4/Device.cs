@@ -32,7 +32,7 @@ namespace Tutorials.Tutorial4
 
             Receive<RequestTrackDevice>(
                 req => req.GroupId == _groupId && req.DeviceId == _deviceId,
-                _ => Sender.Tell(DeviceRegistered.Instance));
+                _ => Sender.Tell(new DeviceRegistered(Self)));
 
             Receive<RequestTrackDevice>(req =>
                 _log.Warning(

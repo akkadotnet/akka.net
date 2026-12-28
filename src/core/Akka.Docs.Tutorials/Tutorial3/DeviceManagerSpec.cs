@@ -32,12 +32,10 @@ namespace Tutorials.Tutorial3
             var probe = CreateTestProbe();
 
             deviceManager.Tell(new RequestTrackDevice("home", "thermostat"), probe.Ref);
-            await probe.ExpectMsgAsync<DeviceRegistered>();
-            var homeThermostat = probe.LastSender;
+            var homeThermostat = (await probe.ExpectMsgAsync<DeviceRegistered>()).Device;
 
             deviceManager.Tell(new RequestTrackDevice("office", "thermostat"), probe.Ref);
-            await probe.ExpectMsgAsync<DeviceRegistered>();
-            var officeThermostat = probe.LastSender;
+            var officeThermostat = (await probe.ExpectMsgAsync<DeviceRegistered>()).Device;
 
             // same device ID in two groups: two different device actors
             Assert.NotEqual(homeThermostat, officeThermostat);

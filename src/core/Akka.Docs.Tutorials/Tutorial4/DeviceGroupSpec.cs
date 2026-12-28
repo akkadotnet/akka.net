@@ -25,12 +25,10 @@ namespace Tutorials.Tutorial4
             var groupActor = Sys.ActorOf(Props.Create(() => new DeviceGroup("group")));
 
             groupActor.Tell(new RequestTrackDevice("group", "device1"), probe.Ref);
-            await probe.ExpectMsgAsync<DeviceRegistered>();
-            var deviceActor1 = probe.LastSender;
+            var deviceActor1 = (await probe.ExpectMsgAsync<DeviceRegistered>()).Device;
 
             groupActor.Tell(new RequestTrackDevice("group", "device2"), probe.Ref);
-            await probe.ExpectMsgAsync<DeviceRegistered>();
-            var deviceActor2 = probe.LastSender;
+            var deviceActor2 = (await probe.ExpectMsgAsync<DeviceRegistered>()).Device;
 
             groupActor.Tell(new RequestTrackDevice("group", "device3"), probe.Ref);
             await probe.ExpectMsgAsync<DeviceRegistered>();
