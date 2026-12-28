@@ -623,6 +623,38 @@ namespace Akka.Streams.Tests.Dsl
             (await c.ExpectErrorAsync()).Message.Should().StartWith(ReactiveStreamsCompliance.ElementMustNotBeNullMsg);
         }
 
+        /// <summary>
+        /// A task that returns null, either right away or after the stage has started waiting for it.
+        /// </summary>
+        private static async Task<string> Null(bool alreadyCompleted)
+        {
+            if (!alreadyCompleted)
+                await Task.Delay(20);
+
+            return null;
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task A_Flow_with_SelectAsync_must_fail_on_a_null_result_without_waiting_for_earlier_tasks(bool alreadyCompleted)
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var first = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var probe = Source.From(["a", "b"])
+                    .SelectAsync(2, s => s == "a" ? first.Task : Null(alreadyCompleted))
+                    .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.StoppingDecider))
+                    .RunWith(this.SinkProbe<string>(), Materializer);
+
+                await probe.RequestAsync(2);
+
+                // the first task is still pending here, so the error cannot have waited for it
+                (await probe.ExpectErrorAsync()).Message.Should().StartWith(ReactiveStreamsCompliance.ElementMustNotBeNullMsg);
+                first.SetResult("a");
+            }, Materializer);
+        }
+
         [Fact]
         public async Task A_Flow_with_SelectAsync_must_resume_when_task_is_completed_with_null()
         {
