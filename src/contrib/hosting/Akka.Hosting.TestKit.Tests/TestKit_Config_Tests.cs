@@ -26,7 +26,9 @@ public class TestKit_Config_Tests : TestKit
     {
         TestKitSettings.DefaultTimeout.Should().Be(TimeSpan.FromSeconds(5));
         TestKitSettings.SingleExpectDefault.Should().Be(TimeSpan.FromSeconds(3));
+#pragma warning disable CS0618 // still read for backwards compatibility, but has no effect
         TestKitSettings.TestEventFilterLeeway.Should().Be(TimeSpan.FromSeconds(3));
+#pragma warning restore CS0618
         TestKitSettings.TestTimeFactor.Should().Be(1);
         var callingThreadDispatcherTypeName = typeof(CallingThreadDispatcherConfigurator).FullName + ", " + typeof(CallingThreadDispatcher).GetTypeInfo().Assembly.GetName().Name;
         Assert.False(Sys.Settings.Config.IsEmpty);
