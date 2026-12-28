@@ -118,6 +118,8 @@ Can be used to implement many stateful sources without having to touch the more 
 Just like ``UnfoldAsync``, but the fold function returns a ``ValueTask``, with internal pooling to minimize allocation and improve latency.
 The result is an ``Option`` holding a tuple of the next state and the element to emit. Return ``None`` to end the source.
 
+When the ``ValueTask`` fails, the stream fails with the original exception. ``UnfoldAsync`` fails with an ``AggregateException`` that contains it, so check error handling such as ``Recover`` when switching from it.
+
 **emits** when there is demand and the ``ValueTask`` returned by the unfold function completes with ``Some`` value
 
 **completes** when the ``ValueTask`` returned by the unfold function completes with ``None``
@@ -208,6 +210,8 @@ Functions return ``Task`` to achieve asynchronous processing
 ### UnfoldResourceValueTaskAsync
 
 Like ``UnfoldResourceAsync`` but takes ``ValueTask`` Functions instead, with amortization of allocations for the main read stage.
+
+Unlike ``UnfoldResourceAsync``, it does not run on the blocking I/O dispatcher by default, so the functions must not block. If they do, select that dispatcher with ``.WithAttributes(ActorAttributes.CreateDispatcher("akka.actor.default-blocking-io-dispatcher"))``.
 
 **emits** when there is demand and ``ValueTask`` from read function returns value
 
@@ -877,6 +881,8 @@ If a Task fails, the stream also fails (unless a different supervision strategy 
 ### SelectValueTaskAsync
 
 Version of ``SelectAsync`` that takes a function returning a ``ValueTask``. Prefer it over ``SelectAsync`` when the work often completes synchronously or is backed by a pooled ``ValueTask``. Failed and cancelled tasks are handled by the supervision strategy, as in ``SelectAsync``.
+
+The supervision strategy and the stream always see the original exception. ``SelectAsync`` passes an ``AggregateException`` that contains it when the ``Task`` had already failed by the time the function returned it, so check deciders that match on the exception type when switching from it.
 
 **emits** when the ``ValueTask`` returned by the provided function finishes for the next element in sequence
 
