@@ -412,6 +412,121 @@ namespace Akka.Tests.Actor
             CoordinatedShutdown.Get(Sys).ShutdownReason.Should().BeEquivalentTo(customReason);
         }
 
+        public static TheoryData<string, int> ExitCodeReasons => new()
+        {
+            { nameof(UnknownReason), 1 },
+            { nameof(ActorSystemTerminateReason), 0 },
+            { nameof(ClrExitReason), 0 },
+            { nameof(ClusterDowningReason), 3 },
+            { nameof(ClusterLeavingReason), 0 },
+            { nameof(ClusterJoinUnsuccessfulReason), 4 },
+            { nameof(CustomReason), 999 },
+        };
+
+        private static CoordinatedShutdown.Reason ReasonByName(string name) => name switch
+        {
+            nameof(UnknownReason) => UnknownReason.Instance,
+            nameof(ActorSystemTerminateReason) => ActorSystemTerminateReason.Instance,
+            nameof(ClrExitReason) => ClrExitReason.Instance,
+            nameof(ClusterDowningReason) => ClusterDowningReason.Instance,
+            nameof(ClusterLeavingReason) => ClusterLeavingReason.Instance,
+            nameof(ClusterJoinUnsuccessfulReason) => ClusterJoinUnsuccessfulReason.Instance,
+            nameof(CustomReason) => customReason,
+            _ => throw new ArgumentOutOfRangeException(nameof(name), name, null)
+        };
+
+        /// <summary>
+        /// Creates an <see cref="ActorSystem"/> with <c>exit-clr = on</c> whose CLR exit is captured
+        /// instead of actually exiting the test process.
+        /// </summary>
+        private (ActorSystem system, CoordinatedShutdown coord, TaskCompletionSource<int> exitCode) CreateExitClrSystem(string extraConfig = "")
+        {
+            var system = ActorSystem.Create(
+                "exit-clr",
+                ConfigurationFactory
+                    .ParseString("akka.coordinated-shutdown.exit-clr = on\n" + extraConfig)
+                    .WithFallback(Sys.Settings.Config));
+            var coord = CoordinatedShutdown.Get(system);
+            var exitCode = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            coord.ExitClr = code => exitCode.TrySetResult(code);
+            return (system, coord, exitCode);
+        }
+
+        [Theory]
+        [MemberData(nameof(ExitCodeReasons))]
+        public async Task CoordinatedShutdown_must_exit_CLR_with_reason_exit_code_when_terminate_actor_system_is_on(string reasonName, int expectedExitCode)
+        {
+            var reason = ReasonByName(reasonName);
+            reason.ExitCode.Should().Be(expectedExitCode);
+
+            // default terminate-actor-system = on
+            var (system, coord, exitCode) = CreateExitClrSystem();
+            try
+            {
+                await coord.Run(reason).WaitAsync(TimeSpan.FromSeconds(10));
+                system.WhenTerminated.IsCompleted.Should().BeTrue();
+
+                (await exitCode.Task.WaitAsync(TimeSpan.FromSeconds(10))).Should().Be(expectedExitCode);
+            }
+            finally
+            {
+                Shutdown(system);
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(ExitCodeReasons))]
+        public async Task CoordinatedShutdown_must_exit_CLR_with_reason_exit_code_when_terminate_actor_system_is_off(string reasonName, int expectedExitCode)
+        {
+            var reason = ReasonByName(reasonName);
+
+            var (system, coord, exitCode) = CreateExitClrSystem(@"
+                akka.coordinated-shutdown.terminate-actor-system = off
+                akka.coordinated-shutdown.run-by-actor-system-terminate = off");
+            try
+            {
+                await coord.Run(reason).WaitAsync(TimeSpan.FromSeconds(10));
+
+                (await exitCode.Task.WaitAsync(TimeSpan.FromSeconds(10))).Should().Be(expectedExitCode);
+            }
+            finally
+            {
+                Shutdown(system);
+            }
+        }
+
+        [Fact]
+        public async Task CoordinatedShutdown_must_exit_CLR_with_code_0_when_run_by_ActorSystem_Terminate()
+        {
+            var (system, coord, exitCode) = CreateExitClrSystem();
+            try
+            {
+                await system.Terminate().WaitAsync(TimeSpan.FromSeconds(10));
+                coord.ShutdownReason.Should().Be(ActorSystemTerminateReason.Instance);
+
+                (await exitCode.Task.WaitAsync(TimeSpan.FromSeconds(10))).Should().Be(0);
+            }
+            finally
+            {
+                Shutdown(system);
+            }
+        }
+
+        [Fact]
+        public void CoordinatedShutdown_must_use_exit_code_0_for_CLR_exit_when_not_run()
+        {
+            var (system, coord, _) = CreateExitClrSystem();
+            try
+            {
+                coord.ShutdownReason.Should().BeNull();
+                coord.ClrExitCode.Should().Be(0);
+            }
+            finally
+            {
+                Shutdown(system);
+            }
+        }
+
         [Fact]
         public async Task CoordinatedShutdown_must_be_run_by_ActorSystem_Terminate()
         {
