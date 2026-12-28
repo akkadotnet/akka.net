@@ -11,6 +11,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Akka.Serialization.V2.Generators;
 
@@ -18,18 +19,48 @@ public sealed partial class AkkaSerializerGenerator
 {
     internal readonly record struct IgnoredFieldDeclaration(TypeKey Key, LocationBag Locations);
 
+    /// <summary>
+    /// Whether <paramref name="node"/> is a record parameter with a <c>[property: ...]</c> attribute on
+    /// a record that isn't visibly <c>[AkkaSerializable]</c>. The transform behind this predicate binds
+    /// every match again on each edit, so ordinary message records are filtered out by name here. A
+    /// record marked some other way (an alias, another partial declaration) still reaches the
+    /// transform, which checks the real symbols.
+    /// </summary>
+    private static bool MayBeIgnoredFieldRecordParameter(SyntaxNode node)
+    {
+        if (node is not ParameterSyntax { AttributeLists.Count: > 0, Parent.Parent: RecordDeclarationSyntax record } parameter)
+            return false;
+
+        var hasPropertyAttribute = false;
+        foreach (var list in parameter.AttributeLists)
+            hasPropertyAttribute |= list.Target?.Identifier.ValueText == "property";
+        if (!hasPropertyAttribute)
+            return false;
+
+        foreach (var list in record.AttributeLists)
+        {
+            foreach (var attribute in list.Attributes)
+            {
+                if (attribute.Name is IdentifierNameSyntax { Identifier.ValueText: "AkkaSerializable" or "AkkaSerializableAttribute" })
+                    return false;
+            }
+        }
+
+        return true;
+    }
+
     private static IgnoredFieldDeclaration? ExtractIgnoredFieldDeclaration(
-        GeneratorSyntaxContext context, CancellationToken cancellationToken)
+        SemanticModel semanticModel, SyntaxNode node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var symbol = context.SemanticModel.GetDeclaredSymbol(context.Node, cancellationToken);
+        var symbol = semanticModel.GetDeclaredSymbol(node, cancellationToken);
         var property = symbol is IPropertySymbol or IFieldSymbol ? symbol : null;
         if (symbol is IParameterSymbol parameter && parameter.ContainingType is { IsRecord: true } recordType)
             property = recordType.GetMembers(parameter.Name).OfType<IPropertySymbol>().FirstOrDefault();
         if (property == null)
             return null;
 
-        var knownTypes = GetKnownTypes(context.SemanticModel.Compilation);
+        var knownTypes = GetKnownTypes(semanticModel.Compilation);
         if (!property.GetAttributes().Any(attribute => SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, knownTypes.FieldAttribute)))
             return null;
 

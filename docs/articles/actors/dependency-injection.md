@@ -6,6 +6,11 @@ title: Dependency Injection Support in Akka.NET
 
 As of Akka.NET v1.4.15 we recommend to Akka.NET users adopt the Akka.DependencyInjection library, which integrates directly with Microsoft.Extensions.DependencyInjection and deprecates the previous Akka.DI.Core and Akka.DI.* libraries.
 
+> [!TIP]
+> Akka.Hosting is the recommended way to set up Akka.NET in new applications. It configures Akka.DependencyInjection for you, using the same `IServiceProvider` as the rest of your application, and adds the `ActorRegistry` and `IRequiredActor<T>` so non-actor code can get your actors. See [Dependency Injection with Akka.Hosting](../hosting/dependency-injection.md).
+>
+> This page shows how Akka.DependencyInjection works on its own, which is useful if you can't use Akka.Hosting or want to know what it does for you.
+
 <!-- markdownlint-disable MD033 -->
 <iframe width="560" height="315" src="https://www.youtube.com/embed/XNIVS5hBTUk?si=_B3MtEj-vBfmSNLi" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
  <!-- markdownlint-enable MD033 -->
@@ -20,62 +25,49 @@ Akka.DependencyInjection allows users to pass in an [`IServiceProvider`](https:/
 
 ## Integrating with Microsoft.Extensions.DependencyInjection
 
-Many .NET applications begin with a `Startup` class that uses the Microsoft.Extensions.DependencyInjection to build an `IServiceCollection` that contains 1 or more service bindings:
+Start by registering your services in an `IServiceCollection` and building an `IServiceProvider` from it, the same way any other .NET application does:
 
-[!code-csharp[Startup](../../../src/examples/AspNetCore/Samples.Akka.AspNetCore/Startup.cs?name=DiSetup)]
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/DependencyInjectionSamples.cs?name=di-services)]
 
-In this instance, we're going to run Akka.NET behind the scenes as a [`Microsoft.Extensions.Hosting.IHostedService`](https://docs.microsoft.com/en-us/dotnet/api/microsoft.extensions.hosting.ihostedservice) and in the process, we will pass the `IServiceProvider` that contains our DI bindings to it:
+To incorporate the `IServiceProvider` into our `ActorSystem`, we use a `DependencyResolverSetup` and combine it with the `BootstrapSetup` that carries our HOCON configuration:
 
-[!code-csharp[AkkaServiceSetup](../../../src/examples/AspNetCore/Samples.Akka.AspNetCore/Actors/AkkaService.cs?name=AkkaServiceSetup)]
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/DependencyInjectionSamples.cs?name=di-actor-system)]
 
-To incorporate our `IServiceProvider` into our `ActorSystem`, we will use a `Akka.DependencyInjection.ServiceProviderSetup` class to combine the `IServiceProvider` with the HOCON configuration we're going to use.
+Once the `ActorSystem` is created, we can access the resolver by calling `DependencyResolver.For(ActorSystem)`. Its `Props<T>()` method creates a set of `Props` for our actor, whose constructor arguments are populated from the services registered with the `IServiceProvider`:
 
-Once the `ActorSystem` is created, we can easily access the `IServiceProvider` by calling `ServiceProvider.For(ActorSystem)`:
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/DependencyInjectionSamples.cs?name=di-resolver-props)]
 
-[!code-csharp[ServiceProviderFor](../../../src/examples/AspNetCore/Samples.Akka.AspNetCore/Actors/AkkaService.cs?name=ServiceProviderFor)]
+Inside an actor, use `DependencyResolver.For(Context.System)` the same way to create child actors whose dependencies come from the container.
 
-From there, we want to call `ServiceProvider.Props` to create a set of `Props` for our actor, whose arguments can be populated via the services registered with the `IServiceProvider`:
+Here's the actor itself. Nothing in it knows about Akka.DependencyInjection - it takes its dependencies through its constructor like any other .NET class:
 
-[!code-csharp[HasherActor](../../../src/examples/AspNetCore/Samples.Akka.AspNetCore/Actors/HasherActor.cs?name=HasherActor)]
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/DependencyInjectionSamples.cs?name=di-hasher-actor)]
 
 > [!NOTE]
 > Akka.DependencyInjection is not going to manage the lifecycle of your dependencies for you. Keep reading.
 
 ### Managing Lifecycle Dependencies with Akka.DependencyInjection
 
-Akka.DependencyInjection allows Akka.NET developers to mix and match injected dependencies along with non-injected dependencies - for instance:
+Akka.DependencyInjection allows Akka.NET developers to mix and match injected dependencies along with non-injected dependencies. The `HasherActor` above accepts:
 
-[!code-csharp[NonDiActor](../../../src/contrib/dependencyinjection/Akka.DependencyInjection.Tests/ActorServiceProviderPropsWithScopesSpecs.cs?name=NonDiArgsActor)]
+1. A `string` argument, `hasherName`, that _is not_ provided via dependency injection;
+2. A singleton `IHashService`, injected directly via the constructor; and
+3. An `IServiceScopeFactory`, which is also populated directly via the DI system.
 
-In this case, the actor accepts:
+The `DependencyResolver.Props` method accepts additional arguments that are used to instantiate the actor alongside the arguments provided by your dependency injection container. Akka.DependencyInjection matches the arguments you pass to constructor parameters by type, which is how `"hasher-1"` ends up in `hasherName` in the example above.
 
-1. A singleton scoped service, injected directly via the constructor;
-2. A `IServiceProvider` instance, which is also populated directly via the DI system; and
-3. Two `string` arguments that _are not_ provided via dependency injection.
-
-Here's how Akka.DependencyInjection is used to instantiate this actor via `Props`:
-
-[!code-csharp[NonDiActor](../../../src/contrib/dependencyinjection/Akka.DependencyInjection.Tests/ActorServiceProviderPropsWithScopesSpecs.cs?name=CreateNonDiActor)]
-
-The `ServiceProvider.Props` method will accept additional arguments that can be used to instantiate the actor in addition to the arguments that will be provided via your dependency injection container.
-
-Akka.DependencyInjection does not manage the lifecycle of your dependencies automatically - in fact, Akka.NET recommends that you follow [Microsoft's own dependency injection guidelines](https://docs.microsoft.com/en-us/dotnet/core/extensions/dependency-injection-guidelines):
-
-> Use the factory pattern to create an instance outside of the parent scope. In this situation, the app would generally have a Create method that calls the final type's constructor directly. If the final type has other dependencies, the factory can:
->
-> * Receive an `IServiceProvider` in its constructor.
-> * Use `ActivatorUtilities.CreateInstance` to instantiate the instance outside of the container, while using the container for its dependencies.
+Akka.DependencyInjection does not manage the lifecycle of your dependencies automatically - in fact, Akka.NET recommends that you follow [Microsoft's own dependency injection guidelines](https://docs.microsoft.com/en-us/dotnet/core/extensions/dependency-injection-guidelines). An actor can live for the whole life of the process, so there is no natural point at which Akka.NET could dispose a scope for you. Holding a scoped service, such as a `DbContext`, for an actor's whole lifetime is the same mistake as injecting a scoped service into a singleton.
 
 A best practice for working with Akka.NET actors and Microsoft.Extensions.DependencyInjection:
 
-1. Always provide an `IServiceProvider` into the constructor of your actors, to use Microsoft's so-called "factory" pattern;
-2. Always use the `IServiceProvider` to create an `IServiceScope`;
-3. Use the `IServiceScope` to create your dependencies; and
-4. Dispose your `IServiceScope` inside the `PostStop` method of your actor to ensure orderly disposal of any transient or scoped dependencies your actor may have used.
+1. Inject singletons, stateless services and factories directly into your actor's constructor;
+2. For scoped or disposable services, inject an `IServiceScopeFactory` (or an `IServiceProvider`) instead;
+3. Create an `IServiceScope` for each unit of work, such as a single message, and resolve your scoped dependencies from it; and
+4. Dispose the `IServiceScope` as soon as that unit of work is done, never at the end of the actor's lifetime.
 
-You can see an example of an actor that follows this pattern below:
+The `HasherActor` follows this pattern: it creates a new scope for every `HashRequest` and disposes it before replying. Here's a test that verifies it:
 
-[!code-csharp[MixedActor](../../../src/contrib/dependencyinjection/Akka.DependencyInjection.Tests/ActorServiceProviderPropsWithScopesSpecs.cs?name=MixedActor)]
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/DependencyInjectionSamples.cs?name=di-test)]
 
 ## Akka.DI - Deprecated Akka.NET DI Support
 

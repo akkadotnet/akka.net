@@ -239,9 +239,11 @@ namespace Akka.Persistence.Embedded.Journal
             {
                 var take = (int)Math.Min(_settings.ReplayBatchSize, remaining);
                 var from = next;
-                var rows = await _readPool
+                using var batch = await _readPool
                     .Run(connection => _sql.ReadReplayBatch(connection, persistenceId, from, toSequenceNr, take), CancellationToken.None)
                     .ConfigureAwait(false);
+
+                var rows = batch.Rows;
 
                 // deserialize here, on the awaiting side, never on a reader thread
                 foreach (var row in rows)

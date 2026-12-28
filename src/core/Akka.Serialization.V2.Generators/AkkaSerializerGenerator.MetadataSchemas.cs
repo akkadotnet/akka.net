@@ -119,7 +119,7 @@ public sealed partial class AkkaSerializerGenerator
             // is too low is invisible to symbol.GetMembers() entirely and produces neither shape here;
             // that field is absent from the consuming schema. When no generated serializer in the
             // declaring assembly covers the type, AKKASG058 warns there, where Roslyn can see it.
-            if (!message.InvalidFields.IsDefaultOrEmpty || !message.ConstructionPlan.Errors.IsDefaultOrEmpty)
+            if (!message.InvalidFields.IsEmpty || !message.ConstructionPlan.Errors.IsEmpty)
             {
                 failures[key] = DescribeSchemaShapeFailure(symbol, message);
                 continue;
@@ -146,7 +146,7 @@ public sealed partial class AkkaSerializerGenerator
             Dictionary<TypeKey, FormatterInfo> serializerFormatters)
     {
         var schemas = allSchemas.ToBuilder();
-        var failures = metadataSchemas.AccessibilityFailuresByType.ToBuilder();
+        var failures = metadataSchemas.AccessibilityFailuresByType.AsImmutableDictionary().ToBuilder();
         var nestedKeys = new HashSet<TypeKey>();
         bool changed;
         do
@@ -214,7 +214,7 @@ public sealed partial class AkkaSerializerGenerator
 
         foreach (var serializer in serializers)
         {
-            if (serializer == null || serializer.ClosedGenericSchemas.IsDefaultOrEmpty)
+            if (serializer == null || serializer.ClosedGenericSchemas.IsEmpty)
                 continue;
 
             foreach (var schema in serializer.ClosedGenericSchemas)
@@ -352,7 +352,7 @@ public sealed partial class AkkaSerializerGenerator
     {
         var typeName = ToDisplayName(GetFullyQualifiedTypeName(symbol));
 
-        if (!message.InvalidFields.IsDefaultOrEmpty)
+        if (!message.InvalidFields.IsEmpty)
         {
             var invalidField = message.InvalidFields[0];
             return new AccessibilityFailure($"member '{invalidField.PropertyName}' on type '{typeName}' {invalidField.Reason}");

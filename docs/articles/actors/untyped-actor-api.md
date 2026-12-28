@@ -391,7 +391,7 @@ This example demonstrates `Ask` together with the `Pipe` Pattern on tasks, becau
 Using `Ask` will send a message to the receiving Actor as with `Tell`, and the receiving actor must reply with `Sender.Tell(reply, Self)` in order to complete the returned `Task` with a value. The `Ask` operation involves creating an internal actor for handling this reply, which needs to have a timeout after which it is destroyed in order not to leak resources; see more below.
 
 > [!WARNING]
-> To complete the `Task` with an exception you need send a `Failure` message to the sender. This is not done automatically when an actor throws an exception while processing a message.
+> To complete the `Task` with an exception you need to send a `Status.Failure` message to the sender. This is not done automatically when an actor throws an exception while processing a message.
 
 ```csharp
 try
@@ -401,7 +401,7 @@ try
 }
 catch (Exception e)
 {
-    Sender.Tell(new Failure { Exception = e }, Self);
+    Sender.Tell(new Status.Failure(e), Self);
 }
 ```
 

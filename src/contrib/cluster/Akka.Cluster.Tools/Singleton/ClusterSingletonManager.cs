@@ -537,17 +537,6 @@ namespace Akka.Cluster.Tools.Singleton
     public sealed class ClusterSingletonManager : FSM<ClusterSingletonState, IClusterSingletonData>
     {
         /// <summary>
-        /// Returns default HOCON configuration for the cluster singleton.
-        /// </summary>
-        /// <returns>Default HOCON configuration loaded from the cluster singleton reference resource.</returns>
-        [Obsolete("Deprecated and will be removed in v1.6, please use ClusterSingleton.DefaultConfig() instead. Since 1.5.32.")]
-        public static Config DefaultConfig()
-        {
-            return ConfigurationFactory.FromResource<ClusterSingletonManager>(
-                "Akka.Cluster.Tools.Singleton.reference.conf");
-        }
-
-        /// <summary>
         /// Creates props for the current cluster singleton manager using <see cref="PoisonPill"/>
         /// as the default termination message.
         /// </summary>

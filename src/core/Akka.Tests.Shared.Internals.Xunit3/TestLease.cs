@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Concurrent;
+using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Configuration;
@@ -129,7 +130,19 @@ public class TestLease : Lease
         : base(settings)
     {
         _log = Logging.GetLogger(system, "TestLease");
-        Probe = new TestProbe(system, new XunitAssertions());
+        // TestLease is usually created by LeaseProvider.GetLease inside an actor, on a dispatcher thread.
+        // Creating a TestProbe installs an ActorCellKeepingSynchronizationContext on the current thread.
+        // .NET Framework doesn't clear it between thread pool work items, so async handlers of actors that
+        // later run on that thread would resume on it with this actor's context. Put the old one back.
+        var previousContext = SynchronizationContext.Current;
+        try
+        {
+            Probe = new TestProbe(system, new XunitAssertions());
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previousContext);
+        }
         _log.Info("Creating lease {0}", settings);
 
         nextAcquireResult = new AtomicReference<Task<bool>>(InitialPromise.Task);

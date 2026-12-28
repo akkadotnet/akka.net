@@ -31,8 +31,12 @@ namespace Akka.TestKit
             DefaultTimeout = config.GetTimeSpan("akka.test.default-timeout", null, allowInfinite:false);
             SingleExpectDefault = config.GetTimeSpan("akka.test.single-expect-default", null, allowInfinite: false);
             ExpectNoMessageDefault = config.GetTimeSpan("akka.test.expect-no-message-default", null, allowInfinite: false);
+            // "akka.test.startup-timeout" and "akka.test.filter-leeway" have no effect. They are still read
+            // so existing configurations keep parsing and validating the same way.
+#pragma warning disable CS0618 // Type or member is obsolete
             TestKitStartupTimeout = config.GetTimeSpan("akka.test.startup-timeout", null, allowInfinite: false);
             TestEventFilterLeeway = config.GetTimeSpan("akka.test.filter-leeway", null, allowInfinite: false);
+#pragma warning restore CS0618 // Type or member is obsolete
             TestTimeFactor = config.GetDouble("akka.test.timefactor", 0);
             LogTestKitCalls = config.GetBoolean("akka.test.testkit.debug", false);
 
@@ -53,9 +57,23 @@ namespace Akka.TestKit
         /// <summary>Gets the config value "akka.test.expect-no-message-default". It is always finite.</summary>
         public TimeSpan ExpectNoMessageDefault { get; }
 
-        /// <summary>Gets the config value "akka.test.filter-leeway".  It is always finite.</summary>
+        /// <summary>
+        /// Gets the config value "akka.test.filter-leeway". It is always finite.
+        /// <para>
+        /// This setting has no effect: no part of the TestKit uses it. <c>EventFilter</c> waits use the
+        /// remaining time of the enclosing <c>Within</c> block, or "akka.test.single-expect-default".
+        /// </para>
+        /// </summary>
+        [Obsolete("akka.test.filter-leeway has no effect and will be removed in a future version")]
         public TimeSpan TestEventFilterLeeway { get; }
 
+        /// <summary>
+        /// Gets the config value "akka.test.startup-timeout". It is always finite.
+        /// <para>
+        /// This setting has no effect: no part of the TestKit uses it.
+        /// </para>
+        /// </summary>
+        [Obsolete("akka.test.startup-timeout has no effect and will be removed in a future version")]
         public TimeSpan TestKitStartupTimeout { get; }
 
         /// <summary>

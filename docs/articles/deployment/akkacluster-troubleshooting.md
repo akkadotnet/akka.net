@@ -125,7 +125,7 @@ To fix this issue, either use [Akka.Hosting](xref:akka-hosting) or manually regi
 ```csharp
 Config myHocon = ConfigurationFactory.ParseString("{hocon}");
 Config fullHocon = myHocon.WithFallback(ClusterSharding.DefaultConfig()
-                .WithFallback(ClusterSingletonManager.DefaultConfig())
+                .WithFallback(ClusterSingleton.DefaultConfig())
                 .WithFallback(DistributedPubSub.DefaultConfig())
                 .WithFallback(ClusterClientReceptionist.DefaultConfig()));
 ```

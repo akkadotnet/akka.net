@@ -417,7 +417,7 @@ public sealed partial class AkkaSerializerGenerator
     /// bucket's implementor list is sorted by <see cref="TypeKey.MetadataName"/> (ordinal) for a
     /// deterministic diagnostic order across runs.
     /// </summary>
-    private static (ImmutableDictionary<TypeKey, ImmutableArray<TypeKey>> UnmarkedByProtocol, UnionHierarchyFacts UnionHierarchies) ComputeLocalImplementorFacts(
+    private static (ImmutableDictionary<TypeKey, EquatableArray<TypeKey>> UnmarkedByProtocol, UnionHierarchyFacts UnionHierarchies) ComputeLocalImplementorFacts(
         Compilation compilation,
         ImmutableArray<TypeKey> protocolKeys,
         ImmutableArray<TypeKey> unionKeys,
@@ -426,7 +426,7 @@ public sealed partial class AkkaSerializerGenerator
         CancellationToken cancellationToken)
     {
         if ((protocolKeys.IsEmpty && unionKeys.IsEmpty && nestedValueKeys.IsEmpty) || knownTypes.SerializableAttribute == null)
-            return (ImmutableDictionary<TypeKey, ImmutableArray<TypeKey>>.Empty, UnionHierarchyFacts.Empty);
+            return (ImmutableDictionary<TypeKey, EquatableArray<TypeKey>>.Empty, UnionHierarchyFacts.Empty);
 
         var buckets = new Dictionary<TypeKey, List<TypeKey>>();
         foreach (var protocolKey in protocolKeys)
@@ -514,12 +514,12 @@ public sealed partial class AkkaSerializerGenerator
     /// changes nothing here even though the compilation as a whole recomputed. Sorted by
     /// <see cref="TypeKey.MetadataName"/> (ordinal) for a deterministic expansion/dispatch order.
     /// </summary>
-    private static ImmutableDictionary<TypeKey, ImmutableArray<TypeKey>> ComputeLocalMarkedImplementorsFromMessages(
+    private static ImmutableDictionary<TypeKey, EquatableArray<TypeKey>> ComputeLocalMarkedImplementorsFromMessages(
         ImmutableArray<MessageInfo?> messages,
         ImmutableArray<TypeKey> closedSetKeys)
     {
         if (closedSetKeys.IsEmpty)
-            return ImmutableDictionary<TypeKey, ImmutableArray<TypeKey>>.Empty;
+            return ImmutableDictionary<TypeKey, EquatableArray<TypeKey>>.Empty;
 
         var buckets = new Dictionary<TypeKey, List<TypeKey>>();
         foreach (var key in closedSetKeys)
@@ -556,9 +556,9 @@ public sealed partial class AkkaSerializerGenerator
     /// an empty bucket -- the right convention for the OTHER three closed-set dictionaries, whose
     /// consumers need no such distinction.
     /// </summary>
-    private static ImmutableDictionary<TypeKey, ImmutableArray<TypeKey>> BuildWithEveryEntry(Dictionary<TypeKey, List<TypeKey>> buckets)
+    private static ImmutableDictionary<TypeKey, EquatableArray<TypeKey>> BuildWithEveryEntry(Dictionary<TypeKey, List<TypeKey>> buckets)
     {
-        var result = ImmutableDictionary.CreateBuilder<TypeKey, ImmutableArray<TypeKey>>();
+        var result = ImmutableDictionary.CreateBuilder<TypeKey, EquatableArray<TypeKey>>();
         foreach (var pair in buckets)
         {
             pair.Value.Sort(static (a, b) => string.CompareOrdinal(a.MetadataName, b.MetadataName));
@@ -895,7 +895,7 @@ public sealed partial class AkkaSerializerGenerator
     /// design.md record. No attribute is needed to opt an assembly in: any assembly that references
     /// <c>Akka.Serialization.V2</c> qualifies.
     /// </summary>
-    private static (ImmutableDictionary<TypeKey, ImmutableArray<TypeKey>> Marked, ImmutableDictionary<TypeKey, ImmutableArray<TypeKey>> Unmarked) ComputeReferencedAssemblyImplementors(
+    private static (ImmutableDictionary<TypeKey, EquatableArray<TypeKey>> Marked, ImmutableDictionary<TypeKey, EquatableArray<TypeKey>> Unmarked) ComputeReferencedAssemblyImplementors(
         Compilation compilation,
         ImmutableArray<string> referencedAssembliesUsingV2,
         ImmutableArray<TypeKey> closedSetKeys,
@@ -904,7 +904,7 @@ public sealed partial class AkkaSerializerGenerator
         CancellationToken cancellationToken)
     {
         if (closedSetKeys.IsEmpty || referencedAssembliesUsingV2.IsEmpty)
-            return (ImmutableDictionary<TypeKey, ImmutableArray<TypeKey>>.Empty, ImmutableDictionary<TypeKey, ImmutableArray<TypeKey>>.Empty);
+            return (ImmutableDictionary<TypeKey, EquatableArray<TypeKey>>.Empty, ImmutableDictionary<TypeKey, EquatableArray<TypeKey>>.Empty);
 
         var qualifyingAssemblies = new HashSet<string>(referencedAssembliesUsingV2, StringComparer.Ordinal);
 
@@ -956,14 +956,14 @@ public sealed partial class AkkaSerializerGenerator
     /// class declared there (read from that assembly's cached <see cref="ReferencedAssemblyFacts"/>,
     /// not re-walked here), keyed by its protocol.
     /// </summary>
-    private static ImmutableDictionary<TypeKey, ImmutableArray<UpstreamSerializerBinding>> ComputeUpstreamSerializerBindings(
+    private static ImmutableDictionary<TypeKey, EquatableArray<UpstreamSerializerBinding>> ComputeUpstreamSerializerBindings(
         Compilation compilation,
         ImmutableArray<string> referencedAssembliesUsingV2,
         KnownTypes knownTypes,
         CancellationToken cancellationToken)
     {
         if (referencedAssembliesUsingV2.IsEmpty || knownTypes.SerializerAttribute == null)
-            return ImmutableDictionary<TypeKey, ImmutableArray<UpstreamSerializerBinding>>.Empty;
+            return ImmutableDictionary<TypeKey, EquatableArray<UpstreamSerializerBinding>>.Empty;
 
         var qualifyingAssemblies = new HashSet<string>(referencedAssembliesUsingV2, StringComparer.Ordinal);
         var buckets = new Dictionary<TypeKey, List<UpstreamSerializerBinding>>();
@@ -989,7 +989,7 @@ public sealed partial class AkkaSerializerGenerator
             }
         }
 
-        var result = ImmutableDictionary.CreateBuilder<TypeKey, ImmutableArray<UpstreamSerializerBinding>>();
+        var result = ImmutableDictionary.CreateBuilder<TypeKey, EquatableArray<UpstreamSerializerBinding>>();
         foreach (var pair in buckets)
         {
             pair.Value.Sort((a, b) => string.CompareOrdinal(a.SerializerFullName, b.SerializerFullName));
@@ -1009,9 +1009,9 @@ public sealed partial class AkkaSerializerGenerator
     /// the overwhelming common case -- reporting a genuinely empty dictionary, not one padded with
     /// as many empty arrays as there are requested keys).
     /// </summary>
-    private static ImmutableDictionary<TypeKey, ImmutableArray<TypeKey>> SortAndBuild(Dictionary<TypeKey, List<TypeKey>> buckets)
+    private static ImmutableDictionary<TypeKey, EquatableArray<TypeKey>> SortAndBuild(Dictionary<TypeKey, List<TypeKey>> buckets)
     {
-        var result = ImmutableDictionary.CreateBuilder<TypeKey, ImmutableArray<TypeKey>>();
+        var result = ImmutableDictionary.CreateBuilder<TypeKey, EquatableArray<TypeKey>>();
         foreach (var pair in buckets)
         {
             if (pair.Value.Count == 0)

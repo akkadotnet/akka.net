@@ -59,8 +59,10 @@ namespace Akka.Hosting
             }
         }
 
+        // Only the core MAUI assembly (it holds MauiApp and MauiAppBuilder) counts. The trailing comma
+        // excludes libraries such as Microsoft.Maui.Graphics that are also used outside MAUI apps.
         internal static bool IsMauiAssemblyName(string? assemblyFullName)
-            => assemblyFullName?.StartsWith("Microsoft.Maui", StringComparison.Ordinal) ?? false;
+            => assemblyFullName?.StartsWith("Microsoft.Maui,", StringComparison.Ordinal) ?? false;
 
         public static Config MoveTo(this Config config, string path)
         {

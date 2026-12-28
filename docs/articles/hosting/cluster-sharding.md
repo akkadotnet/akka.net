@@ -168,7 +168,7 @@ Nodes without the role reach the singleton through a proxy of their own:
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Hosting/ClusteringSamples.cs?name=singleton-proxy)]
 
-`ClusterSingleton.Get(system).Init(...)` is deprecated since v1.5.32 and will be removed in v1.6. `WithSingleton` and `WithSingletonProxy` replace it.
+`ClusterSingleton.Get(system).Init(...)` was removed in v1.6. `WithSingleton` and `WithSingletonProxy` replace it.
 
 `ClusterSingletonOptions` configures both the manager and the proxy:
 

@@ -80,7 +80,7 @@ public sealed class GeneratorCompilationFactsSpec
             ImmutableArray.Create<AkkaSerializerGenerator.MessageInfo?>(marked),
             CancellationToken.None);
 
-        facts.LocalUnmarkedImplementorsByProtocol.Should().ContainKey(protocolKey);
+        facts.LocalUnmarkedImplementorsByProtocol.AsImmutableDictionary().Should().ContainKey(protocolKey);
         var implementors = facts.LocalUnmarkedImplementorsByProtocol[protocolKey];
 
         // Marked (has [AkkaSerializable]) and AbstractUnmarked (abstract) are excluded; only the
@@ -91,11 +91,11 @@ public sealed class GeneratorCompilationFactsSpec
 
         // A protocol nothing implements (unmarked) still gets its own entry, but empty -- a lookup
         // MISS means "no serializer asked about this protocol", not "no implementors".
-        facts.LocalUnmarkedImplementorsByProtocol.Should().NotContainKey(ProtocolKey(compilation, "FactsSample.IUnrelatedProtocol"));
+        facts.LocalUnmarkedImplementorsByProtocol.AsImmutableDictionary().Should().NotContainKey(ProtocolKey(compilation, "FactsSample.IUnrelatedProtocol"));
 
         // Decision 19's local closed-set walk finds the SAME marked implementor (Marked), since
         // IProtocol is both the serializer's own protocol key and a requested closed-set key.
-        facts.LocalMarkedImplementorsByClosedSetKey.Should().ContainKey(protocolKey);
+        facts.LocalMarkedImplementorsByClosedSetKey.AsImmutableDictionary().Should().ContainKey(protocolKey);
         facts.LocalMarkedImplementorsByClosedSetKey[protocolKey].Select(key => key.MetadataName).Should().Equal("FactsSample.Marked");
 
         // No referenced assembly implements this compilation's own protocol, so Decision 19's
@@ -104,7 +104,7 @@ public sealed class GeneratorCompilationFactsSpec
         // LocalUnmarkedImplementorsByProtocol's). The harness references every assembly loaded in
         // the test process, and union fields declared in those assemblies request their own keys,
         // so the dictionary as a whole is not necessarily empty.
-        facts.ReferencedAssemblyImplementorsByProtocol.Should().NotContainKey(protocolKey);
+        facts.ReferencedAssemblyImplementorsByProtocol.AsImmutableDictionary().Should().NotContainKey(protocolKey);
     }
 
     [Fact(DisplayName = "ComputeCompilationFacts should produce equal facts across two independent builds of the same compilation")]
