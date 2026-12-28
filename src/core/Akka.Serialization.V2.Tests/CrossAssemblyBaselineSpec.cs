@@ -504,7 +504,7 @@ public sealed class CrossAssemblyBaselineSpec
 
         owner.After.GeneratorDiagnostics.Should().NotContain(d => d.Id == "AKKASG058");
         owner.After.CompileDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
-        owner.After.GeneratedSources["ShopSerializer.AkkaSerialization.g.cs"].Should().Contain("message.Secret");
+        owner.After.GeneratedSources["CrossAssemblyBaseline.Case7.AssemblyA.ShopSerializer.AkkaSerialization.g.cs"].Should().Contain("message.Secret");
     }
 
     [Theory(DisplayName = "Cross-assembly baseline: a protected internal [AkkaField] member on a base class in a referenced assembly is serialized only with InternalsVisibleTo, else AKKASG028")]

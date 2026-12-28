@@ -301,7 +301,7 @@ public sealed class GeneratorIncrementalScenariosSpec
         // single RegisterSourceOutput re-executed for BOTH serializers on any message edit and
         // merely happened to re-emit byte-identical text for Beta. Only AlphaSerializer's generated
         // file changes here.
-        ChangedHintNames(result).Should().BeEquivalentTo(new[] { "AlphaSerializer.AkkaSerialization.g.cs" });
+        ChangedHintNames(result).Should().BeEquivalentTo(new[] { "ScenarioSample.AlphaSerializer.AkkaSerialization.g.cs" });
     }
 
     [Fact(DisplayName = "Scenario (c): a comment added inside one message's declaration reuses every tracked stage and re-emits no file")]
@@ -634,7 +634,7 @@ public sealed class GeneratorIncrementalScenariosSpec
         AssertReasons(result, AkkaSerializerGenerator.TrackingNames.MetadataSchemas, IncrementalStepRunReason.Unchanged);
 
         // Only AlphaSerializer owns AlphaOne; BetaSerializer's resolved model is untouched.
-        ChangedHintNames(result).Should().BeEquivalentTo(new[] { "AlphaSerializer.AkkaSerialization.g.cs" });
+        ChangedHintNames(result).Should().BeEquivalentTo(new[] { "MetadataScenarioSample.AlphaSerializer.AkkaSerialization.g.cs" });
     }
 
     [Fact(DisplayName = "Scenario (h): adding a new local marked implementor of a protocol marks CompilationFacts Modified and re-emits only the serializer whose closed set changed")]
@@ -658,9 +658,9 @@ public sealed class GeneratorIncrementalScenariosSpec
 
         // Only AlphaSerializer's generated file actually changes text (it gains AlphaFour's dispatch
         // arm and helpers); BetaSerializer's is skipped entirely.
-        ChangedHintNames(result).Should().BeEquivalentTo(new[] { "AlphaSerializer.AkkaSerialization.g.cs" });
+        ChangedHintNames(result).Should().BeEquivalentTo(new[] { "ScenarioSample.AlphaSerializer.AkkaSerialization.g.cs" });
 
-        var alphaSource = result.After.GeneratedSources["AlphaSerializer.AkkaSerialization.g.cs"];
+        var alphaSource = result.After.GeneratedSources["ScenarioSample.AlphaSerializer.AkkaSerialization.g.cs"];
         alphaSource.Should().Contain("AlphaFour").And.Contain("alpha-four-v1");
     }
 
@@ -811,9 +811,9 @@ public sealed class GeneratorIncrementalScenariosSpec
 
         // Only GammaSerializer's generated file actually changes text (it gains
         // Envelope<GammaThree>'s dispatch arm and helpers); DeltaSerializer's is skipped entirely.
-        ChangedHintNames(result).Should().BeEquivalentTo(new[] { "GammaSerializer.AkkaSerialization.g.cs" });
+        ChangedHintNames(result).Should().BeEquivalentTo(new[] { "PrefixScenarioSample.GammaSerializer.AkkaSerialization.g.cs" });
 
-        var gammaSource = result.After.GeneratedSources["GammaSerializer.AkkaSerialization.g.cs"];
+        var gammaSource = result.After.GeneratedSources["PrefixScenarioSample.GammaSerializer.AkkaSerialization.g.cs"];
         gammaSource.Should().Contain("GammaThree").And.Contain("gamma/gamma-three-v1");
     }
 
@@ -828,7 +828,7 @@ public sealed class GeneratorIncrementalScenariosSpec
 
         var result = GeneratorTestHarness.RunIncremental(before, after);
 
-        ChangedHintNames(result).Should().BeEquivalentTo(new[] { "AlphaSerializer.AkkaSerialization.g.cs" });
+        ChangedHintNames(result).Should().BeEquivalentTo(new[] { "ScenarioSample.AlphaSerializer.AkkaSerialization.g.cs" });
     }
 
     private const string InheritedDerivedSource = """
@@ -879,7 +879,7 @@ public sealed class GeneratorIncrementalScenariosSpec
                 new[] { new SourceFile("Derived.cs", InheritedDerivedSource), new SourceFile("Base.cs", InheritedBaseSource(before)) },
                 new[] { new SourceFile("Derived.cs", InheritedDerivedSource), new SourceFile("Base.cs", InheritedBaseSource(after)) });
 
-            ChangedHintNames(inSource).Should().BeEquivalentTo(new[] { "InheritedSerializer.AkkaSerialization.g.cs" });
+            ChangedHintNames(inSource).Should().BeEquivalentTo(new[] { "ScenarioInherited.InheritedSerializer.AkkaSerialization.g.cs" });
 
             // The same edit when the base arrives as a compiled reference that is rebuilt.
             var referencedBefore = GeneratorTestHarness.CompileToReference(InheritedBaseSource(before), "ScenarioInheritedBase");
@@ -890,7 +890,7 @@ public sealed class GeneratorIncrementalScenariosSpec
                 beforeExtraReferences: new[] { referencedBefore },
                 afterExtraReferences: new[] { referencedAfter });
 
-            ChangedHintNames(inMetadata).Should().BeEquivalentTo(new[] { "InheritedSerializer.AkkaSerialization.g.cs" });
+            ChangedHintNames(inMetadata).Should().BeEquivalentTo(new[] { "ScenarioInherited.InheritedSerializer.AkkaSerialization.g.cs" });
         }
     }
 

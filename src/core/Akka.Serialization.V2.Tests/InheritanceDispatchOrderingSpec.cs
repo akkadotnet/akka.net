@@ -113,7 +113,7 @@ public sealed class InheritanceDispatchOrderingSpec
         result.CompileDiagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
             .Select(diagnostic => diagnostic.ToString()).Should().BeEmpty();
         AssertSubtypeArmPrecedesBaseArm(
-            result.GeneratedSources["InheritanceFormatterSerializer.AkkaSerialization.g.cs"],
+            result.GeneratedSources["InheritanceOrdering.InheritanceFormatterSerializer.AkkaSerialization.g.cs"],
             "global::InheritanceOrdering.FormatterSub",
             "global::InheritanceOrdering.FormatterBase");
     }
@@ -126,7 +126,7 @@ public sealed class InheritanceDispatchOrderingSpec
         result.CompileDiagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
             .Select(diagnostic => diagnostic.ToString()).Should().BeEmpty();
         AssertSubtypeArmPrecedesBaseArm(
-            result.GeneratedSources["InheritanceSerializableSerializer.AkkaSerialization.g.cs"],
+            result.GeneratedSources["InheritanceOrdering.InheritanceSerializableSerializer.AkkaSerialization.g.cs"],
             "global::InheritanceOrdering.SerializableSub",
             "global::InheritanceOrdering.SerializableBase");
     }

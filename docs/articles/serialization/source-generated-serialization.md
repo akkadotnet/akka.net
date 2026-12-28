@@ -130,7 +130,7 @@ the generator at compile time. So it cannot safely default either value. Ids `1`
 reserved for Akka.NET's own built-in serializers. See the
 [serializer id table](xref:serializer-codes). Pick something outside that range.
 
-The generator emits the rest of the partial class in a `<ClassName>.AkkaSerialization.g.cs` file.
+The generator emits the rest of the partial class in a `<Namespace>.<ClassName>.AkkaSerialization.g.cs` file.
 That file holds the constructor, `Identifier`, and the `Manifest`/`Serialize`/`Deserialize`/`SizeHint`
 dispatch. To add a message that doesn't implement `TProtocol`, see
 [Including Messages Outside the Protocol](#including-messages-outside-the-protocol).

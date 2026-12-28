@@ -146,58 +146,53 @@ public sealed partial class AkkaSerializerGenerator
         // explicit [AkkaSerializerIncludes<T>] adoption (a literal registration or a ManifestPrefix
         // expansion member). Reported at EVERY owning serializer's own attribute -- "a build error
         // at both registration sites" -- since no single one of them is the "correct" owner.
-        var multiOwnedMessages = ComputeMultiOwnedMessages(serializers, declaredMessages);
-        if (!multiOwnedMessages.IsEmpty)
+        foreach (var (message, owners) in ComputeMultiOwnedMessages(serializers, declaredMessages))
         {
-            var serializersByName = serializers
-                .Where(s => s != null)
-                .Cast<SerializerInfo>()
-                .ToDictionary(s => s.ClassName, StringComparer.Ordinal);
-
-            foreach (var pair in multiOwnedMessages)
+            var ownerNames = JoinSerializerNames(owners);
+            foreach (var owner in owners)
             {
-                foreach (var ownerName in pair.Value.Split(OwnerListSeparator, StringSplitOptions.None))
-                {
-                    if (!serializersByName.TryGetValue(ownerName, out var owner))
-                        continue;
-
-                    var at = new LocationKey(owner.Key, string.Empty);
-                    var spec = new DiagnosticSpec(DiagnosticKey.AdoptedMessageOwnedByMultipleSerializers, at,
-                        ToDisplayName(pair.Key.DisplayName ?? string.Empty), pair.Value);
-                    context.ReportDiagnostic(DiagnosticRegistry.ToDiagnostic(spec, locations));
-                }
+                var spec = new DiagnosticSpec(DiagnosticKey.AdoptedMessageOwnedByMultipleSerializers, new LocationKey(owner.Key, string.Empty),
+                    ToDisplayName(message.DisplayName ?? string.Empty), ownerNames);
+                context.ReportDiagnostic(DiagnosticRegistry.ToDiagnostic(spec, locations));
             }
         }
     }
 
-    private static readonly string[] OwnerListSeparator = { ", " };
+    /// <summary>
+    /// The serializers' class names for a diagnostic message, or their full names when two of them
+    /// share a class name.
+    /// </summary>
+    private static string JoinSerializerNames(IReadOnlyCollection<SerializerInfo> serializers)
+    {
+        var classNamesAreUnique = serializers.Select(s => s.ClassName).Distinct(StringComparer.Ordinal).Count() == serializers.Count;
+        return string.Join(", ", serializers.Select(s => classNamesAreUnique ? s.ClassName : ToDisplayName(s.Key.DisplayName)));
+    }
 
     /// <summary>
     /// Decision 18's one-owner rule: for every message type, every serializer that owns it -- by
     /// implementing that serializer's protocol, or by an explicit <c>[AkkaSerializerIncludes&lt;T&gt;]</c>
     /// adoption (<see cref="SerializerInfo.ClosedGenericSchemas"/>, which already holds only VALID,
     /// registered targets: a literal registration, or a <c>ManifestPrefix</c> expansion member) --
-    /// returns only the types with MORE than one owner, each mapped to its owners' class names
-    /// (sorted ordinal, joined with <see cref="OwnerListSeparator"/>) for the AKKASG041 message text.
-    /// This compilation only: the cross-assembly half of the one-owner check (two serializers in
-    /// assemblies that cannot see each other) is a startup check, Decision 19, not part of this
-    /// change.
+    /// returns only the types with MORE than one owner, each with its owners sorted by class name for
+    /// the AKKASG041 message text. This compilation only: the cross-assembly half of the one-owner
+    /// check (two serializers in assemblies that cannot see each other) is a startup check, Decision
+    /// 19, not part of this change.
     /// </summary>
-    private static ImmutableDictionary<TypeKey, string> ComputeMultiOwnedMessages(
+    private static IEnumerable<(TypeKey Message, List<SerializerInfo> Owners)> ComputeMultiOwnedMessages(
         ImmutableArray<SerializerInfo?> serializers, ImmutableArray<MessageInfo> declaredMessages)
     {
-        var ownersByType = new Dictionary<TypeKey, List<string>>();
+        var ownersByType = new Dictionary<TypeKey, List<SerializerInfo>>();
 
-        void AddOwner(TypeKey key, string ownerName)
+        void AddOwner(TypeKey key, SerializerInfo owner)
         {
             if (!ownersByType.TryGetValue(key, out var owners))
             {
-                owners = new List<string>();
+                owners = new List<SerializerInfo>();
                 ownersByType[key] = owners;
             }
 
-            if (!owners.Contains(ownerName, StringComparer.Ordinal))
-                owners.Add(ownerName);
+            if (!owners.Any(existing => existing.Key.Equals(owner.Key)))
+                owners.Add(owner);
         }
 
         foreach (var serializer in serializers)
@@ -208,24 +203,19 @@ public sealed partial class AkkaSerializerGenerator
             if (serializer.ProtocolTypeFullName.Length > 0)
             {
                 foreach (var message in declaredMessages.Where(message => message.Protocols.Contains(serializer.ProtocolTypeFullName)))
-                    AddOwner(message.Key, serializer.ClassName);
+                    AddOwner(message.Key, serializer);
             }
 
             foreach (var schema in serializer.ClosedGenericSchemas)
-                AddOwner(schema.Key, serializer.ClassName);
+                AddOwner(schema.Key, serializer);
         }
 
-        var result = ImmutableDictionary.CreateBuilder<TypeKey, string>();
-        foreach (var pair in ownersByType)
-        {
-            if (pair.Value.Count <= 1)
-                continue;
-
-            pair.Value.Sort(StringComparer.Ordinal);
-            result[pair.Key] = string.Join(", ", pair.Value);
-        }
-
-        return result.ToImmutable();
+        return ownersByType
+            .Where(pair => pair.Value.Count > 1)
+            .Select(pair => (pair.Key, pair.Value
+                .OrderBy(owner => owner.ClassName, StringComparer.Ordinal)
+                .ThenBy(owner => owner.Key.MetadataName, StringComparer.Ordinal)
+                .ToList()));
     }
 
     /// <summary>
@@ -355,7 +345,7 @@ public sealed partial class AkkaSerializerGenerator
     private static void EmitResolvedSerializer(SourceProductionContext context, ResolvedSerializer resolved)
     {
         if (CanEmitSerializer(resolved))
-            context.AddSource(resolved.Serializer.ClassName + ".AkkaSerialization.g.cs", Generate(resolved));
+            context.AddSource(resolved.Serializer.Key.MetadataName + ".AkkaSerialization.g.cs", Generate(resolved));
     }
 
     private static bool CanEmitSerializer(ResolvedSerializer resolved)

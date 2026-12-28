@@ -29,7 +29,7 @@ namespace Akka.Remote.Artery
     /// class is now the <c>[AkkaSerializer]</c> half of a source-generated partial class -- the
     /// generator (<c>Akka.Serialization.V2.Generators.AkkaSerializerGenerator</c>, attached as an
     /// analyzer on <c>Akka.Remote.csproj</c>) emits the other half
-    /// (<c>ArteryControlMessageSerializer.AkkaSerialization.g.cs</c>): the constructor, <c>Identifier</c>,
+    /// (<c>Akka.Remote.Artery.ArteryControlMessageSerializer.AkkaSerialization.g.cs</c>): the constructor, <c>Identifier</c>,
     /// <c>Manifest</c>/<c>Serialize</c>/<c>Deserialize</c>/<c>SizeHint</c> dispatch, and one
     /// Write/Read/SizeOf method per reachable message type (including the nested
     /// <see cref="UniqueAddress"/> value type).

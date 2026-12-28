@@ -88,7 +88,7 @@ public sealed class NativeScalarDiagnosticsSpec
         var result = GeneratorTestHarness.Run(source);
 
         result.GeneratorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
-        var generated = result.GeneratedSources["SampleSerializer.AkkaSerialization.g.cs"];
+        var generated = result.GeneratedSources["DiagnosticSample.SampleSerializer.AkkaSerialization.g.cs"];
         generated.Should().NotContain(".Ticks").And.NotContain("new global::System.TimeSpan(");
         generated.Should().Contain("_akkaFormatter_System_TimeSpan.Write(ref writer, message.Single)");
         generated.Should().Contain("_akkaFormatter_System_TimeSpan.Write(ref writer, __item");

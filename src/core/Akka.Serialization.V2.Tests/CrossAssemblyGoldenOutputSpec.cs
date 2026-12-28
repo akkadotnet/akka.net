@@ -31,7 +31,7 @@ namespace Akka.Serialization.V2.Tests;
 public sealed class CrossAssemblyGoldenOutputSpec
 {
     private const string RegenEnvVar = "AKKA_GOLDEN_REGEN";
-    private const string HintName = "CrossAssemblyGoldenSerializer.AkkaSerialization.g.cs";
+    private const string HintName = "CrossAssemblyGolden.AssemblyB.CrossAssemblyGoldenSerializer.AkkaSerialization.g.cs";
 
     // Assembly A: a nested field type (Money), an interface whose two [AkkaSerializable]
     // implementors (Cancelled, Placed) make up a union, and a generic definition (Wrapper<T>) --
@@ -212,8 +212,8 @@ public sealed class CrossAssemblyGoldenOutputSpec
                 .Select(d => d.ToString()).Should().BeEmpty();
         }
 
-        fieldResult.GeneratedSources["TwinSerializer.AkkaSerialization.g.cs"].Should().Be(
-            propertyResult.GeneratedSources["TwinSerializer.AkkaSerialization.g.cs"]);
+        fieldResult.GeneratedSources["TwinShapes.TwinSerializer.AkkaSerialization.g.cs"].Should().Be(
+            propertyResult.GeneratedSources["TwinShapes.TwinSerializer.AkkaSerialization.g.cs"]);
     }
 
     private static string GetGoldenDirectory([CallerFilePath] string sourceFilePath = "")
