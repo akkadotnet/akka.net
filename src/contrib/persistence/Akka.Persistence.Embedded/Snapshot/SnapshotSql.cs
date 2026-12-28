@@ -12,15 +12,28 @@ using Microsoft.Data.Sqlite;
 
 namespace Akka.Persistence.Embedded.Snapshot
 {
-    /// <summary>A snapshot row as read from SQLite, before deserialization.</summary>
-    internal sealed class RawSnapshotRow
+    /// <summary>A snapshot row as read from SQLite. Dispose it once the payload is deserialized.</summary>
+    internal sealed class RawSnapshotRow : IDisposable
     {
+        private readonly BlobBuffer _buffer;
+
+        public RawSnapshotRow(SqliteDataReader reader, int payloadOrdinal)
+        {
+            _buffer = new BlobBuffer();
+            Payload = _buffer.Read(reader, payloadOrdinal);
+        }
+
         public string PersistenceId { get; init; } = "";
         public long SequenceNr { get; init; }
         public long Created { get; init; }
-        public byte[] Payload { get; init; } = Array.Empty<byte>();
+
+        /// <summary>The serialized snapshot. Only valid until the row is disposed.</summary>
+        public ReadOnlyMemory<byte> Payload { get; }
+
         public string? Manifest { get; init; }
         public long? SerializerId { get; init; }
+
+        public void Dispose() => _buffer.Dispose();
     }
 
     /// <summary>The snapshot store's SQL. Runs on the store's single worker thread.</summary>
@@ -84,12 +97,11 @@ namespace Akka.Persistence.Embedded.Snapshot
             if (!reader.Read())
                 return null;
 
-            return new RawSnapshotRow
+            return new RawSnapshotRow(reader, payloadOrdinal: 3)
             {
                 PersistenceId = reader.GetString(0),
                 SequenceNr = reader.GetInt64(1),
                 Created = reader.GetInt64(2),
-                Payload = reader.IsDBNull(3) ? Array.Empty<byte>() : (byte[])reader.GetValue(3),
                 Manifest = reader.IsDBNull(4) ? null : reader.GetString(4),
                 SerializerId = reader.IsDBNull(5) ? null : reader.GetInt64(5)
             };
