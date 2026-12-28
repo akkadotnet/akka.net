@@ -104,7 +104,7 @@ namespace Akka.Remote.Artery
         /// </summary>
         /// <remarks>
         /// <para>
-        /// This mirrors the internal <c>Serialization.Serialize(object, IBufferWriter&lt;byte&gt;)</c>
+        /// This mirrors <c>Serialization.Serialize(object, IBufferWriter&lt;byte&gt;)</c>
         /// hook in <c>Serialization.cs</c> (~line 528): find the serializer via
         /// <c>FindSerializerV2For</c>, resolve the manifest via <c>Serialization.ManifestFor</c>, then
         /// call <c>serializer.Serialize(obj, writer)</c>. The difference here is that manifest

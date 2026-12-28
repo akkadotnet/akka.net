@@ -9,7 +9,6 @@
 using System;
 using System.Buffers;
 using Akka.Actor;
-using Akka.Util;
 
 namespace Akka.Serialization
 {
@@ -45,12 +44,7 @@ namespace Akka.Serialization
         /// <inheritdoc />
         public override string Manifest(object obj)
         {
-            return Inner switch
-            {
-                SerializerWithStringManifest stringManifest => stringManifest.Manifest(obj),
-                { IncludeManifest: true } => obj.GetType().TypeQualifiedName(),
-                _ => string.Empty
-            };
+            return Inner.Manifest(obj);
         }
 
         /// <inheritdoc />
