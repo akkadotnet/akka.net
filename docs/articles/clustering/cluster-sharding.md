@@ -282,7 +282,7 @@ Always build your strategy on `ShardSupervisionStrategy`, by constructing it or 
 
 ### Setting a Supervisor Strategy With Akka.Hosting
 
-`ShardOptions` doesn't have a supervisor strategy property, so `WithShardRegion` always uses the default. To use your own, start the region from a `WithActors` delegate and register it yourself:
+`WithShardRegion` uses the default strategy, which is what most entities need. In the rare case you need your own, start the region from a `WithActors` delegate and register it yourself:
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Clustering/ShardingSupervisionSamples.cs?name=sharding-supervisor-hosting)]
 
