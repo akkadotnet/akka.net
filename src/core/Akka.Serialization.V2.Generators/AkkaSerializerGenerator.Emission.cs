@@ -330,7 +330,7 @@ public sealed partial class AkkaSerializerGenerator
     /// </summary>
     private static ImmutableDictionary<TypeKey, MessageInfo> ResolveClosedGenericSchemas(SerializerInfo serializer)
     {
-        if (serializer.ClosedGenericSchemas.IsDefaultOrEmpty)
+        if (serializer.ClosedGenericSchemas.IsEmpty)
             return ImmutableDictionary<TypeKey, MessageInfo>.Empty;
 
         var schemasByKey = serializer.ClosedGenericSchemas.ToImmutableDictionary(message => message.Key);
@@ -417,7 +417,7 @@ public sealed partial class AkkaSerializerGenerator
         // case the benchmark corpus exercises): there is nothing a plain declaration could collide
         // with, so the concat below is exactly what it was before Decision 18.
         HashSet<TypeKey>? closedGenericSchemaKeys = null;
-        if (!serializer.ClosedGenericSchemas.IsDefaultOrEmpty)
+        if (!serializer.ClosedGenericSchemas.IsEmpty)
         {
             closedGenericSchemaKeys = new HashSet<TypeKey>();
             foreach (var schema in serializer.ClosedGenericSchemas)
@@ -488,7 +488,7 @@ public sealed partial class AkkaSerializerGenerator
         // is naturally excluded here without any extra check. No HashSet is built when this
         // serializer has no registrations at all.
         HashSet<TypeKey>? adoptedTargets = null;
-        if (!serializer.ClosedGenericRegistrations.IsDefaultOrEmpty)
+        if (!serializer.ClosedGenericRegistrations.IsEmpty)
         {
             adoptedTargets = new HashSet<TypeKey>();
             foreach (var registration in serializer.ClosedGenericRegistrations)
@@ -958,7 +958,7 @@ public sealed partial class AkkaSerializerGenerator
                 && message.Fields.IsEmpty
                 && !message.IsGenericDefinition
                 && !message.IsAbstract
-                && message.ConstructionPlan.Errors.IsDefaultOrEmpty;
+                && message.ConstructionPlan.Errors.IsEmpty;
             builder.Add(new ClosedSetMember(
                 message.Key,
                 message.Manifest,
@@ -1464,7 +1464,7 @@ public sealed partial class AkkaSerializerGenerator
                         {
                             foreach (var candidate in candidates)
                             {
-                                using (arms.CaseNumber(messages.Members.IndexOf(candidate.Message)))
+                                using (arms.CaseNumber(messages.Members.AsImmutableArray().IndexOf(candidate.Message)))
                                     w.Raw("return Read").Identifier(candidate.Message.MethodName).Line("(ref reader, in bytes);");
                             }
                         }
@@ -1516,7 +1516,7 @@ public sealed partial class AkkaSerializerGenerator
                 using (w.Block())
                 {
                     GenerateFieldlessReturn(w, candidates[0].Message);
-                    w.Raw("arm = ").Number(selectorMessages.Members.IndexOf(candidates[0].Message)).Line(";");
+                    w.Raw("arm = ").Number(selectorMessages.Members.AsImmutableArray().IndexOf(candidates[0].Message)).Line(";");
                     w.Line("goto AkkaMatched;");
                 }
             }

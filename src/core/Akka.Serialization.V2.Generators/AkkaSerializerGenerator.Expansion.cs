@@ -80,7 +80,7 @@ public sealed partial class AkkaSerializerGenerator
         var hasAnyExpansion = false;
         foreach (var serializer in serializers)
         {
-            if (serializer != null && !serializer.PrefixExpansions.IsDefaultOrEmpty)
+            if (serializer != null && !serializer.PrefixExpansions.IsEmpty)
             {
                 hasAnyExpansion = true;
                 break;
@@ -96,7 +96,7 @@ public sealed partial class AkkaSerializerGenerator
 
         foreach (var serializer in serializers)
         {
-            if (serializer == null || serializer.PrefixExpansions.IsDefaultOrEmpty)
+            if (serializer == null || serializer.PrefixExpansions.IsEmpty)
                 continue;
 
             cancellationToken.ThrowIfCancellationRequested();
