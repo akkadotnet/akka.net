@@ -18,6 +18,7 @@ using FluentAssertions;
 using FluentAssertions.Extensions;
 using Reactive.Streams;
 using Xunit;
+using static FluentAssertions.FluentActions;
 // ReSharper disable InvokeAsExtensionMethod
 
 namespace Akka.Streams.Tests.Dsl
@@ -178,7 +179,7 @@ namespace Akka.Streams.Tests.Dsl
         [Fact]
         public async Task UnzipWith_must_propagate_last_downstream_cancellation_cause_once_all_downstream_have_cancelled()
         {
-            await this.AssertAllStagesStoppedAsync(() => {
+            await this.AssertAllStagesStoppedAsync(async () => {
                 var probe = CreateTestProbe();
                 RunnableGraph.FromGraph(GraphDsl.Create(b =>
                 {
@@ -217,12 +218,9 @@ namespace Akka.Streams.Tests.Dsl
                 var boom = new TestException("Boom");
                 killSwitch1.Abort(boom);
                 killSwitch2.Abort(boom);
-                termination.ContinueWith(t =>
-                {
-                    t.Exception.Should().NotBeNull();
-                    t.Exception.InnerException.Should().Be(boom);
-                });
-                return Task.CompletedTask;
+                (await Awaiting(() => termination.WaitAsync(3.Seconds()))
+                    .Should().ThrowAsync<TestException>())
+                    .Which.Should().BeSameAs(boom);
             }, Materializer);
         }
         
