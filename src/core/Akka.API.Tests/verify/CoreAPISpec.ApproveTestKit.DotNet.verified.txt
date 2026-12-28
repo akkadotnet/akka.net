@@ -537,7 +537,9 @@ namespace Akka.TestKit
         public System.TimeSpan ExpectNoMessageDefault { get; }
         public bool LogTestKitCalls { get; }
         public System.TimeSpan SingleExpectDefault { get; }
+        [System.ObsoleteAttribute("akka.test.filter-leeway has no effect and will be removed in a future version")]
         public System.TimeSpan TestEventFilterLeeway { get; }
+        [System.ObsoleteAttribute("akka.test.startup-timeout has no effect and will be removed in a future version")]
         public System.TimeSpan TestKitStartupTimeout { get; }
         public double TestTimeFactor { get; }
     }
