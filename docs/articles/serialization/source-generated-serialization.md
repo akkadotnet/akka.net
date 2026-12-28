@@ -65,6 +65,17 @@ There is no separate generator package. There is no manual analyzer wiring. One 
 the runtime types, `AkkaSerializer`, the attributes, and `IAkkaMessagePackFormatter<T>`, plus the
 generator that reacts to them.
 
+If you share message contracts with applications that don't use actors, reference just
+`Akka.Serialization.V2.Abstractions` in the contracts project. It has no package dependencies.
+
+```xml
+<PackageReference Include="Akka.Serialization.V2.Abstractions" Version="..." />
+```
+
+Keep `using Akka.Serialization.V2;` in both projects. Reference the contracts project and
+`Akka.Serialization.V2` from the C# project that declares the serializer. Use matching package
+versions. The generator runs there and reads the public message types from the contracts assembly.
+
 ### The Protocol Interface
 
 Every generated serializer is scoped to one **protocol**. A protocol is a marker interface. It
@@ -80,8 +91,8 @@ public interface IOrderBenchmarkProtocol
 
 Mark a message type with `[AkkaSerializable]`. Give it a `Manifest`: a stable, serializer-owned
 string that identifies the type on the wire. Index every field with `[AkkaField(n)]`. Both
-attributes are defined in the core `Akka` assembly, so a project that only declares message
-contracts needs no reference to `Akka.Serialization.V2`. The serializer-level attributes
+attributes are defined in `Akka.Serialization.V2.Abstractions`. Projects that already reference
+`Akka` get them automatically. The serializer-level attributes
 (`[AkkaSerializer<T>]`, `[AkkaSerializerIncludes<T>]` and `[AkkaSerializerFormatter<T, TFormatter>]`) live in
 `Akka.Serialization.V2`.
 
@@ -562,7 +573,7 @@ each value is written as its own manifest plus its fields. No runtime serializer
 
 | Property type | Members |
 | --- | --- |
-| An interface or abstract class | Every `[AkkaSerializable]` type that implements or derives from it, in this compilation or in a referenced assembly that references `Akka` or `Akka.Serialization.V2` |
+| An interface or abstract class | Every `[AkkaSerializable]` type that implements or derives from it, in this compilation or in a referenced assembly that references `Akka.Serialization.V2.Abstractions`, `Akka` or `Akka.Serialization.V2` |
 | A [closed hierarchy](#closed-hierarchies) | Its `[AkkaSerializable]` cases |
 | A [C# 15 union](#c-15-union-types) | The union's cases |
 | The serializer's own protocol interface | The protocol's messages (see [A Protocol-Interface Field Is an Implicit Union](#a-protocol-interface-field-is-an-implicit-union)) |
@@ -1123,7 +1134,7 @@ definition can all live in a **referenced assembly** instead of the
 serializer's own compilation.
 
 **Top-level protocol implementors.** The generator walks every referenced assembly that itself
-references `Akka` or `Akka.Serialization.V2`, from that assembly's compiled metadata, and adopts every
+references `Akka.Serialization.V2.Abstractions`, `Akka` or `Akka.Serialization.V2` and adopts every
 `[AkkaSerializable]` implementor of the protocol interface it finds. No attribute opts an assembly
 in. No runtime type scanning happens; the walk runs once, at build time, inside the generator.
 

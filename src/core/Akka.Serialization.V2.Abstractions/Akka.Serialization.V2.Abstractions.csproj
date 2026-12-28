@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>$(NetStandardLibVersion)</TargetFramework>
+    <Description>Dependency-free message contract attributes for Akka.NET source-generated serializers.</Description>
+    <PackageTags>$(AkkaPackageTags);serialization;contracts</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+</Project>

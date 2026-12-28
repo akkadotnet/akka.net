@@ -113,10 +113,8 @@ public sealed class GeneratorIncrementalScenariosSpec
         }
         """;
 
-    // Unlike ExtraReferenceSource above, this one USES a type from Akka.Serialization.V2
-    // ([AkkaSerializable] on MarkerMessage), so the compiled assembly's own AssemblyRef table
-    // genuinely names Akka.Serialization.V2 -- the shape CompilationFacts.ReferencedAssembliesUsingV2
-    // is meant to detect. MarkerMessage implements neither IAlphaProtocol nor IBetaProtocol, so
+    // [AkkaSerializable] on MarkerMessage emits an AssemblyRef to Akka.Serialization.V2.Abstractions.
+    // MarkerMessage implements neither IAlphaProtocol nor IBetaProtocol, so
     // adding this reference cannot also perturb either protocol's local-implementor bucket.
     private const string ExtraReferenceSourceUsingV2 = """
         using Akka.Serialization.V2;
@@ -464,7 +462,7 @@ public sealed class GeneratorIncrementalScenariosSpec
         ChangedHintNames(result).Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "Scenario (e2): adding a metadata reference that itself references Akka.Serialization.V2 changes CompilationFacts but re-emits no file")]
+    [Fact(DisplayName = "Scenario (e2): adding a metadata reference that uses message attributes changes CompilationFacts but re-emits no file")]
     public void Scenario_e2_metadata_reference_that_references_v2_added()
     {
         // Unlike ExtraReferenceSource (scenario (e), above), this assembly actually USES a type from
@@ -510,7 +508,7 @@ public sealed class GeneratorIncrementalScenariosSpec
         AssertReasons(result, AkkaSerializerGenerator.TrackingNames.ResolvedSerializers,
             IncrementalStepRunReason.Unchanged, IncrementalStepRunReason.Unchanged);
 
-        // THE SCENARIO FLIP: the newly added reference DOES reference Akka.Serialization.V2, so
+        // The newly added reference uses Akka.Serialization.V2.Abstractions, so
         // CompilationFacts.ReferencedAssembliesUsingV2 gains an entry -- the computed CompilationFacts
         // value genuinely differs from the previous run, so this stage reports Modified, not
         // Unchanged. This is the behavioral proof that ComputeReferencedAssembliesUsingV2 is real

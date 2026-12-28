@@ -892,8 +892,7 @@ public sealed partial class AkkaSerializerGenerator
     /// unmarked implementor of a PROTOCOL key (not a union-base key) into the second returned
     /// dictionary -- AKKASG029's Decision 19 widening; a union-base implementor missing the
     /// attribute is simply invisible to this walk, matching the same rule Decision 19/21's addenda in
-    /// design.md record. No attribute is needed to opt an assembly in: any assembly that references
-    /// <c>Akka.Serialization.V2</c> qualifies.
+    /// design.md record. See <see cref="ReferencesAttributeAssembly"/> for the assembly filter.
     /// </summary>
     private static (ImmutableDictionary<TypeKey, EquatableArray<TypeKey>> Marked, ImmutableDictionary<TypeKey, EquatableArray<TypeKey>> Unmarked) ComputeReferencedAssemblyImplementors(
         Compilation compilation,
@@ -1025,13 +1024,10 @@ public sealed partial class AkkaSerializerGenerator
     }
 
     /// <summary>
-    /// The sorted (ordinal) names of every assembly <paramref name="compilation"/> references that
-    /// itself references <c>Akka.Serialization.V2</c> or <c>Akka</c> -- Decision 19's pre-filter (see
-    /// <see cref="CompilationFacts.ReferencedAssembliesUsingV2"/>; the name predates the attributes
-    /// moving). <c>[AkkaSerializable]</c> and <c>[AkkaField]</c> live in <c>Akka</c> (forwarded from
-    /// <c>Akka.Serialization.V2</c>), while <c>[AkkaSerializer&lt;T&gt;]</c> lives in V2, so an assembly
-    /// that references neither cannot declare any of them. This narrows the candidate set the Decision
-    /// 19/21 walks need to visit. Reads each referenced assembly's OWN metadata AssemblyRef table
+    /// The sorted (ordinal) names of references that can declare messages or serializers.
+    /// Message attributes live in Akka.Serialization.V2.Abstractions. Older binaries reference
+    /// Akka or Akka.Serialization.V2, which both forward them. Serializer attributes live in V2.
+    /// The Decision 19/21 pre-filter reads each referenced assembly's OWN metadata AssemblyRef table
     /// (<see cref="IModuleSymbol.ReferencedAssemblies"/>), never its member types, so the filter itself
     /// stays cheap even for a large reference closure. Referencing <c>Akka</c> is a weak signal, so the
     /// real cost is the per-assembly type walk a qualifying assembly then gets -- paid once per
@@ -1056,13 +1052,16 @@ public sealed partial class AkkaSerializerGenerator
 
     private const string AkkaCoreAssemblyName = "Akka";
 
+    private const string AkkaSerializationV2AbstractionsAssemblyName = "Akka.Serialization.V2.Abstractions";
+
     private static bool ReferencesAttributeAssembly(IAssemblySymbol assembly)
     {
         foreach (var module in assembly.Modules)
         {
             foreach (var identity in module.ReferencedAssemblies)
             {
-                if (string.Equals(identity.Name, AkkaSerializationV2AssemblyName, StringComparison.Ordinal)
+                if (string.Equals(identity.Name, AkkaSerializationV2AbstractionsAssemblyName, StringComparison.Ordinal)
+                    || string.Equals(identity.Name, AkkaSerializationV2AssemblyName, StringComparison.Ordinal)
                     || string.Equals(identity.Name, AkkaCoreAssemblyName, StringComparison.Ordinal))
                     return true;
             }

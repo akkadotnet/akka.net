@@ -11,6 +11,10 @@
     <EmbeddedResource Include="Configuration\akka.conf" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\Akka.Serialization.V2.Abstractions\Akka.Serialization.V2.Abstractions.csproj" />
+  </ItemGroup>
+
   <!-- Common packages for all target frameworks -->
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.ObjectPool" Version="$(MsExtVersion)" />

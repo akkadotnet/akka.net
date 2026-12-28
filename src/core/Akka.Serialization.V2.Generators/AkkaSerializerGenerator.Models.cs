@@ -1929,8 +1929,8 @@ public sealed partial class AkkaSerializerGenerator
 
         /// <summary>
         /// Per closed-set key (see <see cref="LocalMarkedImplementorsByClosedSetKey"/>), the type
-        /// keys of every <c>[AkkaSerializable]</c>-marked implementor of that key DECLARED IN A
-        /// REFERENCED ASSEMBLY that itself references <c>Akka.Serialization.V2</c> -- Decision 19's
+        /// keys of every <c>[AkkaSerializable]</c>-marked implementor declared in an assembly
+        /// listed in <see cref="ReferencedAssembliesUsingV2"/> -- Decision 19's
         /// (and, for any other union base, Decision 21's) walk. Real: walks each qualifying
         /// referenced assembly's public type table from metadata exactly once per compilation
         /// change, testing each candidate against every requested key. Sorted by
@@ -1958,10 +1958,8 @@ public sealed partial class AkkaSerializerGenerator
         public EquatableDictionary<TypeKey, EquatableArray<UpstreamSerializerBinding>> UpstreamSerializerBindingsByProtocol { get; }
 
         /// <summary>
-        /// The sorted (ordinal) names of every referenced assembly that itself references
-        /// Akka.Serialization.V2 -- the set the Decision 19 implementor walk needs to visit. An
-        /// assembly that does not reference V2 cannot declare an <c>[AkkaSerializable]</c> type
-        /// (the attribute lives in V2), so narrowing to this set first is what keeps that walk cheap.
+        /// Sorted names of referenced assemblies that reference a current or former home of the
+        /// serialization attributes. Only those assemblies need the Decision 19 implementor walk.
         /// </summary>
         public EquatableArray<string> ReferencedAssembliesUsingV2 { get; }
 

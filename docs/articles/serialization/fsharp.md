@@ -11,13 +11,13 @@ F# types from the referenced assembly's metadata.
 
 ## 1. Define the F# Protocol
 
-Reference the core Akka package from `Protocol.fsproj`. It contains `AkkaSerializable` and `AkkaField`.
+Reference `Akka.Serialization.V2.Abstractions` from `Protocol.fsproj`. It contains `AkkaSerializable` and `AkkaField`.
 Use matching Akka package versions in both projects.
 
 ```xml
 <ItemGroup>
   <Compile Include="Protocol.fs" />
-  <PackageReference Include="Akka" Version="..." />
+  <PackageReference Include="Akka.Serialization.V2.Abstractions" Version="..." />
 </ItemGroup>
 ```
 

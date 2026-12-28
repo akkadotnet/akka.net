@@ -8,7 +8,7 @@
 
   <ItemGroup>
     <Compile Include="Protocol.fs" />
-    <ProjectReference Include="../Akka/Akka.csproj" />
+    <ProjectReference Include="../Akka.Serialization.V2.Abstractions/Akka.Serialization.V2.Abstractions.csproj" />
     <PackageReference Update="FSharp.Core" Version="$(FsharpVersion)" />
   </ItemGroup>
 </Project>

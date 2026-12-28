@@ -126,6 +126,12 @@ namespace Akka.API.Tests
         }
 
         [Fact]
+        public Task ApproveSerializationV2Abstractions()
+        {
+            return VerifyAssembly<Serialization.V2.AkkaSerializableAttribute>();
+        }
+
+        [Fact]
         public Task ApproveSerializationV2()
         {
             return VerifyAssembly<Serialization.V2.AkkaSerializer>();

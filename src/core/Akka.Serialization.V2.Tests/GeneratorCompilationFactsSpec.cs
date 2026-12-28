@@ -150,7 +150,7 @@ public sealed class GeneratorCompilationFactsSpec
         }
         """;
 
-    [Fact(DisplayName = "ComputeCompilationFacts should list a referenced assembly that itself references Akka.Serialization.V2, and ignore one that does not")]
+    [Fact(DisplayName = "ComputeCompilationFacts should list a referenced assembly using message attributes and ignore one that does not")]
     public void Should_filter_referenced_assemblies_by_whether_they_reference_v2()
     {
         var referenceUsingV2 = GeneratorTestHarness.CompileToReference(ExtraReferenceSourceUsingV2, "FactsReferencedAssemblyUsingV2");
@@ -161,9 +161,7 @@ public sealed class GeneratorCompilationFactsSpec
         var facts = AkkaSerializerGenerator.ComputeCompilationFacts(
             compilation, ImmutableArray<AkkaSerializerGenerator.SerializerInfo?>.Empty, ImmutableArray<AkkaSerializerGenerator.MessageInfo?>.Empty, CancellationToken.None);
 
-        // FactsReferencedAssemblyUsingV2 actually USES a type from Akka.Serialization.V2
-        // ([AkkaSerializable] on ReferencedMarker), so the C# compiler emits a genuine AssemblyRef
-        // to Akka.Serialization.V2 into its own compiled metadata -- picked up here.
+        // [AkkaSerializable] on ReferencedMarker emits an AssemblyRef to Akka.Serialization.V2.Abstractions.
         facts.ReferencedAssembliesUsingV2.Should().Contain("FactsReferencedAssemblyUsingV2");
 
         // FactsReferencedAssemblyWithoutV2 uses nothing from V2 at all: even though BOTH assemblies

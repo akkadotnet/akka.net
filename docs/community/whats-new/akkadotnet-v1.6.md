@@ -23,7 +23,7 @@ Serialization V2 lets you declare a message's wire schema with attributes and ha
 
 ### How It Works
 
-You mark a message with `[AkkaSerializable]` and give each field an index with `[AkkaField(n)]`. Both attributes live in the core `Akka` assembly, so a project that only declares message contracts does not need to reference `Akka.Serialization.V2`. They keep the `Akka.Serialization.V2` namespace, and `Akka.Serialization.V2` forwards them, so code built against earlier betas still resolves them. You declare the serializer as a `sealed partial class` deriving from `AkkaSerializer`. `AkkaSerializer`, `[AkkaSerializer<T>]` and the generator come from the `Akka.Serialization.V2` package.
+You mark a message with `[AkkaSerializable]` and give each field an index with `[AkkaField(n)]`. Both attributes live in the dependency-free `Akka.Serialization.V2.Abstractions` package, so contracts can be shared with applications that don't use Akka.NET. They keep the `Akka.Serialization.V2` namespace. Both `Akka` and `Akka.Serialization.V2` forward them for existing binaries. You declare the serializer as a `sealed partial class` deriving from `AkkaSerializer`. `AkkaSerializer`, `[AkkaSerializer<T>]` and the generator come from the `Akka.Serialization.V2` package.
 
 ```csharp
 using Akka.Serialization.V2;

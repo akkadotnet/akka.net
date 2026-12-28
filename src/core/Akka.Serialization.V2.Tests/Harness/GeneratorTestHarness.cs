@@ -292,6 +292,7 @@ internal static class GeneratorTestHarness
         var explicitAssemblies = new[]
         {
             typeof(ActorSystem).Assembly,
+            typeof(AkkaSerializableAttribute).Assembly,
             typeof(AkkaSerializerAttribute<>).Assembly,
             typeof(SerializerV2).Assembly,
             typeof(global::MessagePack.MessagePackReader).Assembly,

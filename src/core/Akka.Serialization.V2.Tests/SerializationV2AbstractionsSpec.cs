@@ -1,5 +1,5 @@
 //-----------------------------------------------------------------------
-// <copyright file="AttributesInCoreAssemblySpec.cs" company="Akka.NET Project">
+// <copyright file="SerializationV2AbstractionsSpec.cs" company="Akka.NET Project">
 //     Copyright (C) 2009-2022 Lightbend Inc. <http://www.lightbend.com>
 //     Copyright (C) 2013-2026 .NET Foundation <https://github.com/akkadotnet/akka.net>
 // </copyright>
@@ -19,15 +19,13 @@ using Xunit;
 namespace Akka.Serialization.V2.Tests;
 
 /// <summary>
-/// <c>[AkkaSerializable]</c> and <c>[AkkaField]</c> are defined in the core <c>Akka</c> assembly (and
-/// forwarded from <c>Akka.Serialization.V2</c>). A message-contract assembly that uses only those two
-/// references <c>Akka</c> and never <c>Akka.Serialization.V2</c>, so the generator's referenced-assembly
-/// pre-filter has to admit it too.
+/// Contract libraries can declare messages without referencing Akka or the serializer runtime.
+/// The consumer's generator must discover their protocols and union members from metadata.
 /// </summary>
-public sealed class AttributesInCoreAssemblySpec
+public sealed class SerializationV2AbstractionsSpec
 {
-    // Uses only the two core attributes: its compiled metadata has an AssemblyRef to Akka, none to
-    // Akka.Serialization.V2.
+    private const string Abstractions = "Akka.Serialization.V2.Abstractions";
+
     private const string ContractsSource = """
         #nullable enable
         using Akka.Serialization.V2;
@@ -102,25 +100,36 @@ public sealed class AttributesInCoreAssemblySpec
         }
         """;
 
-    [Fact(DisplayName = "Should_ResolveBothMessageAttributesToTheCoreAkkaAssembly_When_TheyAreReferenced")]
-    public void Should_ResolveBothMessageAttributesToTheCoreAkkaAssembly_When_TheyAreReferenced()
+    [Fact]
+    public void Message_attributes_should_only_depend_on_the_framework()
     {
-        typeof(AkkaSerializableAttribute).Assembly.GetName().Name.Should().Be("Akka");
-        typeof(AkkaFieldAttribute).Assembly.GetName().Name.Should().Be("Akka");
+        typeof(AkkaSerializableAttribute).Assembly.GetReferencedAssemblies()
+            .Select(reference => reference.Name).Should().OnlyContain(name => name!.StartsWith("System.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Should_resolve_message_attributes_from_both_previous_assemblies()
+    {
+        foreach (var attribute in new[] { typeof(AkkaSerializableAttribute), typeof(AkkaFieldAttribute) })
+        {
+            attribute.Assembly.GetName().Name.Should().Be(Abstractions);
+            Type.GetType($"{attribute.FullName}, Akka", throwOnError: true).Should().Be(attribute);
+            Type.GetType($"{attribute.FullName}, Akka.Serialization.V2", throwOnError: true).Should().Be(attribute);
+        }
 
         // The serializer-level attributes stay in the generator package's runtime assembly.
         typeof(AkkaSerializerAttribute<>).Assembly.GetName().Name.Should().Be("Akka.Serialization.V2");
         typeof(AkkaSerializerIncludesAttribute<>).Assembly.GetName().Name.Should().Be("Akka.Serialization.V2");
     }
 
-    [Fact(DisplayName = "Should_ListAnAkkaOnlyAssembly_When_ComputingReferencedAssembliesUsingTheAttributes")]
-    public void Should_ListAnAkkaOnlyAssembly_When_ComputingReferencedAssembliesUsingTheAttributes()
+    [Fact]
+    public void Should_list_a_contract_library_referencing_only_abstractions()
     {
         var contracts = GeneratorTestHarness.CompileToReference(ContractsSource, "CoreAttrsContractsFacts");
 
         var references = AssemblyReferenceNames(contracts);
-        references.Should().Contain("Akka");
-        references.Should().NotContain("Akka.Serialization.V2", "the premise of this spec is an assembly that never names the generator package");
+        references.Should().Contain(Abstractions);
+        references.Should().NotContain("Akka").And.NotContain("Akka.Serialization.V2");
 
         var compilation = GeneratorTestHarness.Run(MainBefore, contracts).OutputCompilation;
         var facts = AkkaSerializerGenerator.ComputeCompilationFacts(
@@ -132,30 +141,29 @@ public sealed class AttributesInCoreAssemblySpec
         facts.ReferencedAssembliesUsingV2.Should().Contain("CoreAttrsContractsFacts");
     }
 
-    [Fact(DisplayName = "Should_DiscoverImplementorsAndUnionMembers_When_TheReferencedAssemblyReferencesOnlyAkka")]
-    public void Should_DiscoverImplementorsAndUnionMembers_When_TheReferencedAssemblyReferencesOnlyAkka()
+    [Fact]
+    public void Should_discover_implementors_and_union_members_in_an_abstractions_only_library()
     {
         var contracts = GeneratorTestHarness.CompileToReference(ContractsSource, "CoreAttrsContracts");
-        AssemblyReferenceNames(contracts).Should().NotContain("Akka.Serialization.V2");
 
         var result = GeneratorTestHarness.Run(ConsumerSource, contracts);
 
         result.CompileDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         result.GeneratorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
 
-        // Protocol implementor declared only in the Akka-only assembly gets a dispatch arm.
+        // Both the contract library and the consumer contribute dispatch arms.
         var orders = result.GeneratedSources["OrdersSerializer.AkkaSerialization.g.cs"];
         orders.Should().Contain("OrderPlaced");
         orders.Should().Contain("OrderCancelled");
 
-        // Interface union member declared only in the Akka-only assembly is discovered.
+        // The same applies to interface union members.
         var envelope = result.GeneratedSources["EnvelopeSerializer.AkkaSerialization.g.cs"];
         envelope.Should().Contain("CommsDestination");
         envelope.Should().Contain("TechDestination");
     }
 
-    [Fact(DisplayName = "Should_WalkAnAkkaOnlyReferenceOnce_When_OnlyTheUsersSourceChanges")]
-    public void Should_WalkAnAkkaOnlyReferenceOnce_When_OnlyTheUsersSourceChanges()
+    [Fact]
+    public void Should_walk_the_contract_library_once_when_only_the_consumer_changes()
     {
         const string assemblyName = "CoreAttrsContractsCaching";
         var contracts = GeneratorTestHarness.CompileToReference(ContractsSource, assemblyName);
