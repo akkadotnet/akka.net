@@ -54,6 +54,10 @@ nodes only look for it under `/user`. With the switch off, 1.5 and 1.6 nodes rep
 other. Once every node is on 1.6, you can turn it on or off one node at a time: each node forwards
 messages sent to the path it doesn't use. Durable data keeps the same directory.
 
+**From a 1.6 beta or rc.1, keep the switch off until every node is upgraded, or restart the whole
+cluster.** Those builds don't forward, so upgraded nodes with the switch on can't reach their
+replicators. `WriteAll` and `ReadAll` then fail on the upgraded nodes only, which is easy to miss.
+
 This affects apps that use the `DistributedData` extension, `WithDistributedData`, or
 `ExternalShardAllocationStrategy`. Sharding's own replicators don't move.
 

@@ -170,8 +170,13 @@ using different write bindings can compute different gossip digests for equal st
 The switch also sets where the default replicator runs: `/user/ddataReplicator` when it's off, as in
 v1.5, and `/system/ddataReplicator` when it's on. Replicators find each other by path, so each node
 forwards messages sent to the path it doesn't use. Nodes with the switch on and off keep replicating
-to each other, but v1.5 nodes can't reach a node that has it on. Get the replicator from
-`DistributedData.Get(system).Replicator` rather than by path.
+to each other, but a node with the switch on can't join a cluster that still has v1.5 nodes. Nodes
+on a 1.6 beta or rc.1 don't forward, so keep the switch off until they are all upgraded.
+
+Get the replicator from `DistributedData.Get(system).Replicator` rather than by path. If you use
+`akka.remote.trusted-selection-paths`, trust both paths. Set the replicator's dispatcher with
+`akka.cluster.distributed-data.use-dispatcher`, because an `akka.actor.deployment` entry only
+applies under `/user`.
 
 V2 writes a descriptor for a CRDT's declared element, key, or dictionary value type. Fixed tokens
 cover `bool`, `byte`, `sbyte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `float`,
