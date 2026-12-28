@@ -1,3 +1,5 @@
+#nullable enable
+
 using Akka.Actor;
 using Akka.Reminders.Sharding;
 using Akka.Reminders.Storage;
@@ -35,7 +37,7 @@ public sealed class ReminderConfigurationBuilder
     /// </remarks>
     public ReminderConfigurationBuilder WithInMemoryStorage()
     {
-        return WithStorage(sys => new InMemoryReminderStorage());
+        return WithStorage(system => new InMemoryReminderStorage(system.Scheduler));
     }
 
     /// <summary>

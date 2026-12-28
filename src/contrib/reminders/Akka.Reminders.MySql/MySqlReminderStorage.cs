@@ -25,6 +25,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
     private readonly Lazy<string> _connectionString;
     private readonly MutationWriter _mutations;
     private readonly AcknowledgementWriter _acknowledgements;
+    private readonly ITimeProvider _timeProvider;
     private readonly Akka.Serialization.Serialization _serialization;
     private readonly ReminderReader<MySqlValues> _reader;
     private readonly ILoggingAdapter _log;
@@ -37,6 +38,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _settings.Validate();
 
+        _timeProvider = system.Scheduler;
         _serialization = system.Serialization;
         _log = Logging.GetLogger(system, GetType());
         _dialect = new MySqlDialect(settings.TableName);
@@ -118,7 +120,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
                 _dialect.AddParameter(cancelCommand, "@ShardRegionName", reminder.Entity.ShardRegionName);
                 _dialect.AddParameter(cancelCommand, "@EntityId", reminder.Entity.EntityId);
                 _dialect.AddParameter(cancelCommand, "@ReminderKey", reminder.Key.Name);
-                _dialect.AddParameter(cancelCommand, "@CompletedAtUtc", DateTimeOffset.UtcNow);
+                _dialect.AddParameter(cancelCommand, "@CompletedAtUtc", _timeProvider.Now);
                 await cancelCommand.ExecuteNonQueryAsync(cancellationToken);
             }
 
@@ -350,7 +352,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
             _dialect.AddParameter(command, "@ShardRegionName", entity.ShardRegionName);
             _dialect.AddParameter(command, "@EntityId", entity.EntityId);
             _dialect.AddParameter(command, "@ReminderKey", key.Name);
-            _dialect.AddParameter(command, "@CompletedAtUtc", DateTimeOffset.UtcNow);
+            _dialect.AddParameter(command, "@CompletedAtUtc", _timeProvider.Now);
             var count = await command.ExecuteNonQueryAsync(cancellationToken);
             return count > 0
                 ? new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Success, [key])
@@ -399,7 +401,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
             command.CommandText = _dialect.GetCancelAllRemindersSql();
             _dialect.AddParameter(command, "@ShardRegionName", entity.ShardRegionName);
             _dialect.AddParameter(command, "@EntityId", entity.EntityId);
-            _dialect.AddParameter(command, "@CompletedAtUtc", DateTimeOffset.UtcNow);
+            _dialect.AddParameter(command, "@CompletedAtUtc", _timeProvider.Now);
             await command.ExecuteNonQueryAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
 
@@ -425,7 +427,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         command.CommandText = _dialect.GetFetchRemindersSql();
         _dialect.AddParameter(command, "@ShardRegionName", entity.ShardRegionName);
         _dialect.AddParameter(command, "@EntityId", entity.EntityId);
-        _dialect.AddParameter(command, "@Now", DateTimeOffset.UtcNow);
+        _dialect.AddParameter(command, "@Now", _timeProvider.Now);
 
         return await _reader.ReadListingAsync(command, take, skip, includeRetryPolicy: true, cancellationToken);
     }
