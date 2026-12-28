@@ -1,2 +1,4 @@
+- name: Testing with Akka.Hosting.TestKit
+  href: akka-hosting-testkit.md
 - name: Multi-Node Testing Distributed Akka.NET Applications
   href: multi-node-testing.md
