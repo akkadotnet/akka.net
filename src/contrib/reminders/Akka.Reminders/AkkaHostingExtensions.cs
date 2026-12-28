@@ -129,21 +129,19 @@ public static class AkkaHostingExtensions
     /// providing instant startup with no bootstrap delays. Use it for single-node, non-sharded applications
     /// and for tests. Do not use it on several nodes that share storage, because each would run its own
     /// scheduler. Storage is in-memory, and therefore not durable, unless you configure it.
-    /// You must register shard regions using the configuration builder for reminders to be delivered.
+    /// Reminders are only delivered to shard region names the resolver knows. Start your actors before this call, and
+    /// look them up in <see cref="LocalReminderConfigurationBuilder.WithResolver"/>, as in the example.
     /// </remarks>
     /// <example>
     /// <code>
-    /// // For example, in a test
-    /// var targetActor = testKit.CreateTestProbe("billing-actor");
-    ///
-    /// builder.WithLocalReminders(reminders => reminders
-    ///     .WithInMemoryStorage()
-    ///     .WithShardRegion("billing-shard", targetActor)
-    ///     .WithSettings(new ReminderSettings
-    ///     {
-    ///         MaxSlippage = TimeSpan.FromMilliseconds(100),
-    ///         MaxDeliveryAttempts = 3
-    ///     }));
+    /// builder
+    ///     .WithActors((system, registry) =>
+    ///         registry.Register&lt;BillingActor&gt;(system.ActorOf(Props.Create&lt;BillingActor&gt;(), "billing")))
+    ///     .WithLocalReminders(reminders => reminders
+    ///         .WithResolver(system => new TestShardRegionResolver(new Dictionary&lt;string, IActorRef&gt;
+    ///         {
+    ///             ["billing-shard"] = ActorRegistry.For(system).Get&lt;BillingActor&gt;()
+    ///         })));
     /// </code>
     /// </example>
     public static AkkaConfigurationBuilder WithLocalReminders(

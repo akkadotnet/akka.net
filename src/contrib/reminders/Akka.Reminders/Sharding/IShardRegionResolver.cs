@@ -80,8 +80,11 @@ public sealed class DefaultShardRegionResolver : IShardRegionResolver
 /// <para>
 /// The registered actor receives the <see cref="ReminderEnvelope"/> itself, not wrapped in a
 /// <c>ShardingEnvelope</c>, for every entity of that region name; the target entity is in
-/// <see cref="ReminderEnvelope.Entity"/>. Register shard regions with the constructor or the
-/// <see cref="RegisterShardRegion"/> method.
+/// <see cref="ReminderEnvelope.Entity"/>.
+/// </para>
+/// <para>
+/// Register shard regions with the constructor or <see cref="RegisterShardRegion"/> before the scheduler starts. This
+/// type is not thread-safe, and a reminder that is due before its region is registered uses up a delivery attempt.
 /// </para>
 /// </remarks>
 public sealed class TestShardRegionResolver : IShardRegionResolver

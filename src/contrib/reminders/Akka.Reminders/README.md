@@ -835,13 +835,27 @@ Reminders progress through the following states:
 
 ### Local Reminders for Fast Testing
 
-`WithLocalReminders()` runs the scheduler as a regular actor, without a cluster. It delivers through `TestShardRegionResolver` by default, which, despite its name, is also meant for single-node, non-sharded applications. Configure durable storage with `WithStorage` there, since the default is in-memory.
+`WithLocalReminders()` runs the scheduler as a regular actor, without a cluster. It delivers through `TestShardRegionResolver` by default, which, despite its name, is also meant for single-node, non-sharded applications.
+
+In an application, start your actors first and look them up in the resolver. Configure durable storage with `WithStorage` too, since the default is in-memory:
+
+```csharp
+builder
+    .WithActors((system, registry) =>
+        registry.Register<BillingActor>(system.ActorOf(Props.Create<BillingActor>(), "billing")))
+    .WithLocalReminders(reminders => reminders
+        .WithResolver(system => new TestShardRegionResolver(new Dictionary<string, IActorRef>
+        {
+            ["billing-shard"] = ActorRegistry.For(system).Get<BillingActor>()
+        })));
+```
 
 For unit and integration tests, use `WithLocalReminders()` to avoid the 30+ second ClusterSingleton bootstrap delay:
 
 ```csharp
 using Akka.Hosting;
 using Akka.Reminders;
+using Akka.Reminders.Sharding;
 
 public class ReminderTests : Akka.Hosting.TestKit.TestKit
 {
@@ -852,7 +866,7 @@ public class ReminderTests : Akka.Hosting.TestKit.TestKit
         // Configure local reminders - starts instantly without cluster
         builder.WithLocalReminders(reminders => reminders
             .WithInMemoryStorage()
-            .WithResolver(_resolver)
+            .WithResolver(_ => _resolver)
             .WithSettings(new ReminderSettings
             {
                 MaxSlippage = TimeSpan.FromMilliseconds(100),
