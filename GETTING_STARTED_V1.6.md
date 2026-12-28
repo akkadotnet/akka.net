@@ -48,11 +48,14 @@ compatibility between a 1.5 node and a 1.6 node while both are up.
 
 ### Upgrading clusters that use DistributedData directly
 
-**Restart the whole cluster instead of rolling it.** The default replicator moved from
-`/user/ddataReplicator` to `/system/ddataReplicator`, and replicators find each other by
-path, so 1.5 and 1.6 nodes don't replicate to each other. This affects apps that use the
-`DistributedData` extension, `WithDistributedData`, or `ExternalShardAllocationStrategy`.
-Sharding's own replicators haven't moved. Durable data keeps the same directory.
+**Upgrade every node to 1.6 before you turn on `akka.actor.serialization-v2`.** That switch also
+moves the default replicator from `/user/ddataReplicator` to `/system/ddataReplicator`, and 1.5
+nodes only look for it under `/user`. With the switch off, 1.5 and 1.6 nodes replicate to each
+other. Once every node is on 1.6, you can turn it on or off one node at a time: each node forwards
+messages sent to the path it doesn't use. Durable data keeps the same directory.
+
+This affects apps that use the `DistributedData` extension, `WithDistributedData`, or
+`ExternalShardAllocationStrategy`. Sharding's own replicators don't move.
 
 ### Upgrading durable DistributedData
 

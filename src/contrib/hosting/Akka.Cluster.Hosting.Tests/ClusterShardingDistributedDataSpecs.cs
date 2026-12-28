@@ -47,7 +47,7 @@ public class ClusterShardingDistributedDataSpecs: Akka.Hosting.TestKit.TestKit
         var settings = ReplicatorSettings.Create(Sys);
         var coordinatorName = settings.RestartReplicatorOnFailure ? $"{ReplicatorName}Supervisor" : ReplicatorName;
         
-        var actorSelection = Sys.ActorSelection(new RootActorPath(cluster.SelfAddress) / "system" / coordinatorName);
+        var actorSelection = Sys.ActorSelection(new RootActorPath(cluster.SelfAddress) / "user" / coordinatorName);
 
         // Use a fresh TestProbe rather than TestActor: on Windows, TestActor can be a stale dead
         // reference due to the startup race window between EnsureTestActorAliveAsync and the test body.

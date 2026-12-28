@@ -82,6 +82,8 @@ Akka.Remote actor selections use legacy Protobuf id 6 by default. With the switc
 
 Akka.Remote system messages, DeathWatch included, use Protobuf id 22 by default and MessagePack id 62 with the switch on. To keep writing id 22, bind `"Akka.Dispatch.SysMsg.SystemMessage, Akka"` to `akka-system-msg`.
 
+The switch also moves the default DistributedData replicator from `/user/ddataReplicator` to `/system/ddataReplicator`. See [Distributed Data](xref:distributed-data).
+
 The Akka.Persistence serializers keep writing the same bytes. They now wrap the event or snapshot payload instead of copying it into the envelope.
 
 ### Performance

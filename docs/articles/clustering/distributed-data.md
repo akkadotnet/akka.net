@@ -167,6 +167,12 @@ Replicator messages with ID 52. The switch defaults to off, and both legacy read
 Upgrade every peer before enabling V2 and keep the period with mixed write bindings short. Peers
 using different write bindings can compute different gossip digests for equal state.
 
+The switch also sets where the default replicator runs: `/user/ddataReplicator` when it's off, as in
+v1.5, and `/system/ddataReplicator` when it's on. Replicators find each other by path, so each node
+forwards messages sent to the path it doesn't use. Nodes with the switch on and off keep replicating
+to each other, but v1.5 nodes can't reach a node that has it on. Get the replicator from
+`DistributedData.Get(system).Replicator` rather than by path.
+
 V2 writes a descriptor for a CRDT's declared element, key, or dictionary value type. Fixed tokens
 cover `bool`, `byte`, `sbyte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `float`,
 `double`, `decimal`, `char`, `string`, `Guid`, `DateTime`, `DateTimeOffset`, `TimeSpan`, `byte[]`,
