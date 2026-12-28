@@ -22,6 +22,7 @@ public sealed class IgnoredFieldAnnotationsSpec
     [InlineData("public sealed record Payload([property: AkkaField(0)] int Value);")]
     [InlineData("internal sealed record Payload([property: AkkaField(0)] int Value);")]
     [InlineData("public sealed class Payload { [AkkaField(0)] public int Value; }")]
+    [InlineData("using Field = Akka.Serialization.V2.AkkaFieldAttribute; public readonly record struct Payload([property: Field(0)] int Value);")]
     public void Should_Warn_When_ContainingTypeIsUnmarked(string declaration)
     {
         var source = $$"""
@@ -38,10 +39,11 @@ public sealed class IgnoredFieldAnnotationsSpec
         result.CompileDiagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
     }
 
-    [Theory(DisplayName = "Should not warn about annotations on a base class that a marked type inherits")]
+    [Theory(DisplayName = "Should not warn about annotations that a marked type declares or inherits")]
     [InlineData("public abstract class Base { [AkkaField(0)] public int Value { get; set; } }")]
     [InlineData("public class Base { [AkkaField(0)] public int Value { get; set; } } [AkkaSerializable] public sealed class Sub : Base { [AkkaField(1)] public int Other { get; set; } }")]
-    public void Should_NotWarn_When_AnnotatedBaseIsInherited(string declaration)
+    [InlineData("[AkkaSerializable] public sealed partial record Payload; public sealed partial record Payload([property: AkkaField(0)] int Value);")]
+    public void Should_NotWarn_When_AnnotationsReachAMarkedType(string declaration)
     {
         var result = GeneratorTestHarness.Run("using Akka.Serialization.V2;\n" + declaration);
 
