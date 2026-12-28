@@ -51,14 +51,15 @@ public sealed class MauiDetectionSpecs
         }
     }
 
-    [Fact(DisplayName = "Should_DetectMaui_When_AssemblyNameStartsWithMicrosoftMaui")]
-    public void Should_DetectMaui_When_AssemblyNameStartsWithMicrosoftMaui()
+    [Fact(DisplayName = "Should_DetectMaui_Only_When_AssemblyIsCoreMauiAssembly")]
+    public void Should_DetectMaui_Only_When_AssemblyIsCoreMauiAssembly()
     {
         Assert.False(Util.IsMauiAssembly(null));
         Assert.False(Util.IsMauiAssembly(typeof(Util).Assembly));
 
         Assert.True(Util.IsMauiAssemblyName("Microsoft.Maui, Version=9.0.0.0, Culture=neutral, PublicKeyToken=null"));
-        Assert.True(Util.IsMauiAssemblyName("Microsoft.Maui.Controls, Version=9.0.0.0, Culture=neutral, PublicKeyToken=null"));
+        Assert.False(Util.IsMauiAssemblyName("Microsoft.Maui.Controls, Version=9.0.0.0, Culture=neutral, PublicKeyToken=null"));
+        Assert.False(Util.IsMauiAssemblyName("Microsoft.Maui.Graphics, Version=9.0.0.0, Culture=neutral, PublicKeyToken=null"));
         Assert.False(Util.IsMauiAssemblyName("Akka.Hosting, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"));
         Assert.False(Util.IsMauiAssemblyName(null));
     }
