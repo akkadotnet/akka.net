@@ -731,6 +731,24 @@ namespace Akka.Actor
     }
 
     /// <summary>
+    ///     Represents a single failure.
+    /// </summary>
+    // Published Akka.Management versions, up to at least 1.6.0-rc.1, fail to load without this type
+    [Obsolete("Use Akka.Actor.Status.Failure. Will be removed in v1.7")]
+    public class Failure
+    {
+        /// <summary>
+        /// The exception that caused the failure.
+        /// </summary>
+        public Exception Exception { get; set; }
+
+        /// <summary>
+        /// The timestamp when the failure occurred.
+        /// </summary>
+        public DateTime Timestamp { get; set; }
+    }
+
+    /// <summary>
     /// This enumeration defines the different types of directives used
     /// by the supervisor when dealing with child actors that fail.
     /// </summary>
