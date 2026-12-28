@@ -167,7 +167,7 @@ namespace Akka.Actor
         /// <summary>
         /// Completes the task for a compatible ordinary reply and faults it for system messages, failure replies, or incompatible reply types.
         /// </summary>
-        /// <param name="message">A compatible ordinary value completes the task, and <c>null</c> completes it with the default value. <see cref="Status.Failure"/> faults the task unless <typeparamref name="T"/> derives from <see cref="Status"/>; the legacy <see cref="Failure"/> follows the same rule for <see cref="Failure"/>. An incompatible ordinary value faults the task with an <see cref="ArgumentException"/>.</param>
+        /// <param name="message">A compatible ordinary value completes the task, and <c>null</c> completes it with the default value. <see cref="Status.Failure"/> faults the task unless <typeparamref name="T"/> derives from <see cref="Status"/>. An incompatible ordinary value faults the task with an <see cref="ArgumentException"/>.</param>
         /// <param name="sender">The sender of the message; it does not affect the task result.</param>
         protected override void TellInternal(object message, IActorRef sender)
         {
@@ -181,13 +181,6 @@ namespace Akka.Actor
                 case Status.Failure f when !typeof(Status).IsAssignableFrom(typeof(T)):
                     handled = _result.TrySetException(f.Cause
                         ?? new TaskCanceledException("Task cancelled by actor via Failure message."));
-                    break;
-#pragma warning disable CS0618
-                // for backwards compatibility, remove in v1.6
-                case Failure f when !typeof(Failure).IsAssignableFrom(typeof(T)):
-                    handled = _result.TrySetException(f.Exception
-                                                      ?? new TaskCanceledException("Task cancelled by actor via Failure message."));
-#pragma warning restore CS0618
                     break;
                 case T t:
                     handled = _result.TrySetResult(t);

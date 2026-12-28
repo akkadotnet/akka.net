@@ -731,43 +731,6 @@ namespace Akka.Actor
     }
 
     /// <summary>
-    /// Collection of failures, used to keep track of how many times a given actor has failed.
-    /// </summary>
-    [Obsolete("Use List of Akka.Actor.Status.Failure. Will be removed in v1.6")]
-    public class Failures
-    {
-        /// <summary>
-        /// Initializes a new instance of the <see cref="Failures" /> class.
-        /// </summary>
-        public Failures()
-        {
-            Entries = new List<Failure>();
-        }
-
-        /// <summary>
-        /// A list of failures for a given actor.
-        /// </summary>
-        public List<Failure> Entries { get; private set; }
-    }
-
-    /// <summary>
-    ///     Represents a single failure.
-    /// </summary>
-    [Obsolete("Use Akka.Actor.Status.Failure. Will be removed in v1.6")]
-    public class Failure
-    {
-        /// <summary>
-        /// The exception that caused the failure.
-        /// </summary>
-        public Exception Exception { get; set; }
-
-        /// <summary>
-        /// The timestamp when the failure occurred.
-        /// </summary>
-        public DateTime Timestamp { get; set; }
-    }
-
-    /// <summary>
     /// This enumeration defines the different types of directives used
     /// by the supervisor when dealing with child actors that fail.
     /// </summary>

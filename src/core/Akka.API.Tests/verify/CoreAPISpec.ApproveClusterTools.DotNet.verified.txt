@@ -459,8 +459,6 @@ namespace Akka.Cluster.Tools.Singleton
     public class ClusterSingleton : Akka.Actor.IExtension
     {
         public ClusterSingleton(Akka.Actor.ExtendedActorSystem system) { }
-        [System.Obsolete(@"This convenience method is deprecated and will be removed in v1.6, please use ClusterSingletonManager.Props and ClusterSingletonProxy.Props directly instead. See https://getakka.net/community/whats-new/akkadotnet-v1.5-upgrade-advisories.html#upgrading-to-akkanet-v1532. Since 1.5.32.")]
-        public Akka.Actor.IActorRef Init(Akka.Cluster.Tools.Singleton.SingletonActor singleton) { }
         public static Akka.Configuration.Config DefaultConfig() { }
         public static Akka.Cluster.Tools.Singleton.ClusterSingleton Get(Akka.Actor.ActorSystem system) { }
     }
@@ -469,9 +467,6 @@ namespace Akka.Cluster.Tools.Singleton
         public ClusterSingletonManager(Akka.Actor.Props singletonProps, object terminationMessage, Akka.Cluster.Tools.Singleton.ClusterSingletonManagerSettings settings) { }
         protected override void PostStop() { }
         protected override void PreStart() { }
-        [System.Obsolete("Deprecated and will be removed in v1.6, please use ClusterSingleton.DefaultConfig" +
-            "() instead. Since 1.5.32.")]
-        public static Akka.Configuration.Config DefaultConfig() { }
         public static Akka.Actor.Props Props(Akka.Actor.Props singletonProps, Akka.Cluster.Tools.Singleton.ClusterSingletonManagerSettings settings) { }
         public static Akka.Actor.Props Props(Akka.Actor.Props singletonProps, object terminationMessage, Akka.Cluster.Tools.Singleton.ClusterSingletonManagerSettings settings) { }
     }
@@ -550,31 +545,6 @@ namespace Akka.Cluster.Tools.Singleton
         public static Akka.Cluster.Tools.Singleton.ClusterSingletonProxySettings Create(Akka.Actor.ActorSystem system) { }
         public static Akka.Cluster.Tools.Singleton.ClusterSingletonProxySettings Create(Akka.Configuration.Config config, bool considerAppVersion) { }
     }
-    [System.Obsolete(@"This setting class is deprecated and will be removed in v1.6, please use ClusterSingletonManager.Props and ClusterSingletonProxy.Props directly instead. See https://getakka.net/community/whats-new/akkadotnet-v1.5-upgrade-advisories.html#upgrading-to-akkanet-v1532. Since 1.5.32.")]
-    [System.Serializable]
-    public class ClusterSingletonSettings : Akka.Actor.INoSerializationVerificationNeeded
-    {
-        public int BufferSize { get; }
-        public bool ConsiderAppVersion { get; }
-        public System.TimeSpan HandOverRetryInterval { get; }
-        public Akka.Coordination.LeaseUsageSettings LeaseSettings { get; }
-        public bool LogSingletonIdentificationFailure { get; }
-        public System.TimeSpan RemovalMargin { get; }
-        public string Role { get; }
-        public System.TimeSpan SingletonIdentificationFailurePeriod { get; }
-        public System.TimeSpan SingletonIdentificationInterval { get; }
-        public override string ToString() { }
-        public Akka.Cluster.Tools.Singleton.ClusterSingletonSettings WithBufferSize(int bufferSize) { }
-        public Akka.Cluster.Tools.Singleton.ClusterSingletonSettings WithHandOverRetryInterval(System.TimeSpan handOverRetryInterval) { }
-        public Akka.Cluster.Tools.Singleton.ClusterSingletonSettings WithLeaseSettings(Akka.Coordination.LeaseUsageSettings leaseSettings) { }
-        public Akka.Cluster.Tools.Singleton.ClusterSingletonSettings WithLogSingletonIdentificationFailure(bool logSingletonIdentificationFailure) { }
-        public Akka.Cluster.Tools.Singleton.ClusterSingletonSettings WithRemovalMargin(System.TimeSpan removalMargin) { }
-        public Akka.Cluster.Tools.Singleton.ClusterSingletonSettings WithRole(string role) { }
-        public Akka.Cluster.Tools.Singleton.ClusterSingletonSettings WithSingletonIdentificationFailurePeriod(System.TimeSpan singletonIdentificationFailurePeriod) { }
-        public Akka.Cluster.Tools.Singleton.ClusterSingletonSettings WithSingletonIdentificationInterval(System.TimeSpan singletonIdentificationInterval) { }
-        public static Akka.Cluster.Tools.Singleton.ClusterSingletonSettings Create(Akka.Actor.ActorSystem system) { }
-        public static Akka.Cluster.Tools.Singleton.ClusterSingletonSettings Create(Akka.Configuration.Config config) { }
-    }
     [System.Serializable]
     public enum ClusterSingletonState
     {
@@ -591,18 +561,6 @@ namespace Akka.Cluster.Tools.Singleton
     }
     public interface IClusterSingletonData { }
     public interface IClusterSingletonMessage { }
-    [System.Obsolete(@"This setting class is deprecated and will be removed in v1.6, please use ClusterSingletonManager.Props and ClusterSingletonProxy.Props directly instead. See https://getakka.net/community/whats-new/akkadotnet-v1.5-upgrade-advisories.html#upgrading-to-akkanet-v1532. Since 1.5.32.")]
-    public class SingletonActor
-    {
-        public string Name { get; }
-        public Akka.Actor.Props Props { get; }
-        public Akka.Util.Option<Akka.Cluster.Tools.Singleton.ClusterSingletonSettings> Settings { get; }
-        public Akka.Util.Option<object> StopMessage { get; }
-        public Akka.Cluster.Tools.Singleton.SingletonActor WithProps(Akka.Actor.Props props) { }
-        public Akka.Cluster.Tools.Singleton.SingletonActor WithSettings(Akka.Cluster.Tools.Singleton.ClusterSingletonSettings settings) { }
-        public Akka.Cluster.Tools.Singleton.SingletonActor WithStopMessage(object stopMessage) { }
-        public static Akka.Cluster.Tools.Singleton.SingletonActor Create(Akka.Actor.Props props, string name) { }
-    }
 }
 namespace Akka.Cluster.Tools.Singleton.Serialization
 {

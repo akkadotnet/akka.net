@@ -34,7 +34,7 @@ To assist with the migration, please refer to the following resources:
 
 ### Future Breaking Change in `Akka.Cluster.Tools`
 
-The method `ClusterSingleton.Init()` will be removed in future v1.6, if you're using this method, you need to convert it to use `ClusterSingletonManager.Props` and `ClusterSingletonProxy.Props` instead.
+The method `ClusterSingleton.Init()` is removed in v1.6, if you're using this method, you need to convert it to use `ClusterSingletonManager.Props` and `ClusterSingletonProxy.Props` instead.
 
 In order to preserve backward compatibility within your cluster, if you're using this convention:
 
