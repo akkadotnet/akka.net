@@ -21,8 +21,8 @@ namespace Akka.TestKit
         /// Executes <paramref name="action"/> and
         /// expects one event to be logged during the execution.
         /// This method fails and throws an exception if more than one event is logged,
-        /// or if a timeout occurs. The timeout is taken from the config value
-        /// "akka.test.filter-leeway", see <see cref="TestKitSettings.TestEventFilterLeeway"/>.
+        /// or if a timeout occurs. The timeout is the remaining time of the enclosing <c>Within</c> block,
+        /// or the config value "akka.test.single-expect-default" when there is none.
         /// </summary>
         /// <param name="action">The action.</param>
         /// <param name="cancellationToken"></param>
@@ -32,8 +32,8 @@ namespace Akka.TestKit
         /// Executes <paramref name="actionAsync"/> and
         /// expects one event to be logged during the execution.
         /// This method fails and throws an exception if more than one event is logged,
-        /// or if a timeout occurs. The timeout is taken from the config value
-        /// "akka.test.filter-leeway", see <see cref="TestKitSettings.TestEventFilterLeeway"/>.
+        /// or if a timeout occurs. The timeout is the remaining time of the enclosing <c>Within</c> block,
+        /// or the config value "akka.test.single-expect-default" when there is none.
         /// </summary>
         /// <param name="actionAsync">The action.</param>
         /// <param name="cancellationToken"></param>
@@ -69,8 +69,8 @@ namespace Akka.TestKit
         /// Executes <paramref name="action"/> and expects the specified number
         /// of events to be logged during the execution.
         /// This method fails and throws an exception if more events than expected are logged,
-        /// or if a timeout occurs. The timeout is taken from the config value
-        /// "akka.test.filter-leeway", see <see cref="TestKitSettings.TestEventFilterLeeway"/>.
+        /// or if a timeout occurs. The timeout is the remaining time of the enclosing <c>Within</c> block,
+        /// or the config value "akka.test.single-expect-default" when there is none.
         /// </summary>
         /// <param name="expectedCount">The expected number of events</param>
         /// <param name="action">The action.</param>
@@ -81,8 +81,8 @@ namespace Akka.TestKit
         /// Executes <paramref name="actionAsync"/> task and expects the specified number
         /// of events to be logged during the execution.
         /// This method fails and throws an exception if more events than expected are logged,
-        /// or if a timeout occurs. The timeout is taken from the config value
-        /// "akka.test.filter-leeway", see <see cref="TestKitSettings.TestEventFilterLeeway"/>.
+        /// or if a timeout occurs. The timeout is the remaining time of the enclosing <c>Within</c> block,
+        /// or the config value "akka.test.single-expect-default" when there is none.
         /// </summary>
         /// <param name="expectedCount">The expected number of events</param>
         /// <param name="actionAsync">The async action.</param>
@@ -93,8 +93,8 @@ namespace Akka.TestKit
         /// Executes <paramref name="actionAsync"/> task and expects the specified number
         /// of events to be logged during the execution.
         /// This method fails and throws an exception if more events than expected are logged,
-        /// or if a timeout occurs. The timeout is taken from the config value
-        /// "akka.test.filter-leeway", see <see cref="TestKitSettings.TestEventFilterLeeway"/>.
+        /// or if a timeout occurs. The timeout is the remaining time of the enclosing <c>Within</c> block,
+        /// or the config value "akka.test.single-expect-default" when there is none.
         /// </summary>
         /// <param name="expectedCount">The expected number of events</param>
         /// <param name="actionAsync">The async action.</param>
@@ -106,8 +106,8 @@ namespace Akka.TestKit
         /// Executes <paramref name="action"/> and expects the specified number
         /// of events to be logged during the execution.
         /// This method fails and throws an exception if more events than expected are logged,
-        /// or if a timeout occurs. The timeout is taken from the config value
-        /// "akka.test.filter-leeway", see <see cref="TestKitSettings.TestEventFilterLeeway"/>.
+        /// or if a timeout occurs. The timeout is the remaining time of the enclosing <c>Within</c> block,
+        /// or the config value "akka.test.single-expect-default" when there is none.
         /// </summary>
         /// <param name="timeout">The time to wait for log events after executing <paramref name="action"/></param>
         /// <param name="expectedCount">The expected number of events</param>
@@ -119,8 +119,8 @@ namespace Akka.TestKit
         /// Executes <paramref name="action"/> and expects the specified number
         /// of events to be logged during the execution.
         /// This method fails and throws an exception if more events than expected are logged,
-        /// or if a timeout occurs. The timeout is taken from the config value
-        /// "akka.test.filter-leeway", see <see cref="TestKitSettings.TestEventFilterLeeway"/>.
+        /// or if a timeout occurs. The timeout is the remaining time of the enclosing <c>Within</c> block,
+        /// or the config value "akka.test.single-expect-default" when there is none.
         /// </summary>
         /// <param name="timeout">The time to wait for log events after executing <paramref name="action"/></param>
         /// <param name="expectedCount">The expected number of events</param>
@@ -135,8 +135,8 @@ namespace Akka.TestKit
         /// Executes <paramref name="func"/> and
         /// expects one event to be logged during the execution.
         /// This function fails and throws an exception if more than one event is logged,
-        /// or if a timeout occurs. The timeout is taken from the config value
-        /// "akka.test.filter-leeway", see <see cref="TestKitSettings.TestEventFilterLeeway"/>.
+        /// or if a timeout occurs. The timeout is the remaining time of the enclosing <c>Within</c> block,
+        /// or the config value "akka.test.single-expect-default" when there is none.
         /// </summary>
         /// <typeparam name="T">The return value of the function</typeparam>
         /// <param name="func">The function.</param>
@@ -148,8 +148,8 @@ namespace Akka.TestKit
         /// Executes <paramref name="func"/> and
         /// expects one event to be logged during the execution.
         /// This function fails and throws an exception if more than one event is logged,
-        /// or if a timeout occurs. The timeout is taken from the config value
-        /// "akka.test.filter-leeway", see <see cref="TestKitSettings.TestEventFilterLeeway"/>.
+        /// or if a timeout occurs. The timeout is the remaining time of the enclosing <c>Within</c> block,
+        /// or the config value "akka.test.single-expect-default" when there is none.
         /// </summary>
         /// <typeparam name="T">The return value of the function</typeparam>
         /// <param name="func">The function.</param>
@@ -187,8 +187,8 @@ namespace Akka.TestKit
         /// Executes <paramref name="func"/> and expects the specified number
         /// of events to be logged during the execution.
         /// This function fails and throws an exception if more events than expected are logged,
-        /// or if a timeout occurs. The timeout is taken from the config value
-        /// "akka.test.filter-leeway", see <see cref="TestKitSettings.TestEventFilterLeeway"/>.
+        /// or if a timeout occurs. The timeout is the remaining time of the enclosing <c>Within</c> block,
+        /// or the config value "akka.test.single-expect-default" when there is none.
         /// </summary>
         /// <typeparam name="T">The return value of the function</typeparam>
         /// <param name="expectedCount">The expected number of events</param>
@@ -201,8 +201,8 @@ namespace Akka.TestKit
         /// Executes <paramref name="func"/> and expects the specified number
         /// of events to be logged during the execution.
         /// This function fails and throws an exception if more events than expected are logged,
-        /// or if a timeout occurs. The timeout is taken from the config value
-        /// "akka.test.filter-leeway", see <see cref="TestKitSettings.TestEventFilterLeeway"/>.
+        /// or if a timeout occurs. The timeout is the remaining time of the enclosing <c>Within</c> block,
+        /// or the config value "akka.test.single-expect-default" when there is none.
         /// Note: <paramref name="func"/> might not get awaited.
         /// </summary>
         /// <typeparam name="T">The return value of the function</typeparam>
@@ -216,8 +216,8 @@ namespace Akka.TestKit
         /// Executes <paramref name="func"/> and expects the specified number
         /// of events to be logged during the execution.
         /// This function fails and throws an exception if more events than expected are logged,
-        /// or if a timeout occurs. The timeout is taken from the config value
-        /// "akka.test.filter-leeway", see <see cref="TestKitSettings.TestEventFilterLeeway"/>.
+        /// or if a timeout occurs. The timeout is the remaining time of the enclosing <c>Within</c> block,
+        /// or the config value "akka.test.single-expect-default" when there is none.
         /// </summary>
         /// <typeparam name="T">The return value of the function</typeparam>
         /// <param name="timeout">The time to wait for log events after executing <paramref name="func"/></param>
@@ -231,8 +231,8 @@ namespace Akka.TestKit
         /// Executes <paramref name="func"/> and expects the specified number
         /// of events to be logged during the execution.
         /// This function fails and throws an exception if more events than expected are logged,
-        /// or if a timeout occurs. The timeout is taken from the config value
-        /// "akka.test.filter-leeway", see <see cref="TestKitSettings.TestEventFilterLeeway"/>.
+        /// or if a timeout occurs. The timeout is the remaining time of the enclosing <c>Within</c> block,
+        /// or the config value "akka.test.single-expect-default" when there is none.
         /// </summary>
         /// <typeparam name="T">The return value of the function</typeparam>
         /// <param name="timeout">The time to wait for log events after executing <paramref name="func"/></param>

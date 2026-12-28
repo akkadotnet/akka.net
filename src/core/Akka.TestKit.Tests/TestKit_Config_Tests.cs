@@ -22,9 +22,13 @@ namespace Akka.TestKit.Tests.Xunit2
             TestKitSettings.DefaultTimeout.ShouldBe(TimeSpan.FromSeconds(5));
             TestKitSettings.SingleExpectDefault.ShouldBe(TimeSpan.FromSeconds(3));
             TestKitSettings.ExpectNoMessageDefault.ShouldBe(TimeSpan.FromSeconds(3));
+#pragma warning disable CS0618 // still read for backwards compatibility, but has no effect
             TestKitSettings.TestEventFilterLeeway.ShouldBe(TimeSpan.FromSeconds(3));
+#pragma warning restore CS0618
             TestKitSettings.TestTimeFactor.ShouldBe(1);
+#pragma warning disable CS0618 // still read for backwards compatibility, but has no effect
             TestKitSettings.TestKitStartupTimeout.ShouldBe(TimeSpan.FromSeconds(5));
+#pragma warning restore CS0618
             var callingThreadDispatcherTypeName = typeof(CallingThreadDispatcherConfigurator).FullName + ", " + typeof(CallingThreadDispatcher).Assembly.GetName().Name;
             Assert.False(Sys.Settings.Config.IsEmpty);
             Sys.Settings.Config.GetString("akka.test.calling-thread-dispatcher.type", null).ShouldBe(callingThreadDispatcherTypeName);
@@ -63,11 +67,15 @@ namespace Akka.TestKit.Tests.Xunit2
         public void DefaultValues_should_be_correct()
         {
             TestKitSettings.TestTimeFactor.ShouldBe(2);
+#pragma warning disable CS0618 // still read for backwards compatibility, but has no effect
             TestKitSettings.TestEventFilterLeeway.ShouldBe(TimeSpan.FromSeconds(4));
+#pragma warning restore CS0618
             TestKitSettings.SingleExpectDefault.ShouldBe(TimeSpan.FromSeconds(5));
             TestKitSettings.ExpectNoMessageDefault.ShouldBe(TimeSpan.FromSeconds(6));
             TestKitSettings.DefaultTimeout.ShouldBe(TimeSpan.FromSeconds(7));
+#pragma warning disable CS0618 // still read for backwards compatibility, but has no effect
             TestKitSettings.TestKitStartupTimeout.ShouldBe(TimeSpan.FromSeconds(8));
+#pragma warning restore CS0618
             
             var callingThreadDispatcherTypeName = typeof(DispatcherConfigurator).FullName + ", " + typeof(DispatcherConfigurator).Assembly.GetName().Name;
             Assert.False(Sys.Settings.Config.IsEmpty);

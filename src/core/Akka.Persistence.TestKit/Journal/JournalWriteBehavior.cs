@@ -350,7 +350,7 @@ namespace Akka.Persistence.TestKit
         /// <typeparam name="TMessage"></typeparam>
         /// <param name="delay"></param>
         /// <exception cref="ArgumentException">When <paramref name="delay"/> is less or equal to <see cref="TimeSpan.Zero"/>.</exception>
-        public Task RejectOnTypeWithDelay<TMessage>(TimeSpan delay) => FailOnTypeWithDelay(delay, typeof(TMessage));
+        public Task RejectOnTypeWithDelay<TMessage>(TimeSpan delay) => RejectOnTypeWithDelay(delay, typeof(TMessage));
 
         /// <summary>
         ///     Reject message after specified delay if recovering message of type <paramref name="messageType"/>.
