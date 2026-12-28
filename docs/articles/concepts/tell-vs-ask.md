@@ -11,7 +11,7 @@ Use `Tell` by default, and between actors use it almost exclusively. Use `Ask` a
 
 ## Tell
 
-`Tell` puts the message in the target's mailbox and returns as soon as it's there. It doesn't wait for the actor to process the message, and there's no `Task` to await. That's the whole contract: the message was enqueued.
+`Tell` returns as soon as the message is handed off: into the mailbox for a local actor, or to the remoting transport for a remote one. It doesn't wait for the actor to process the message, and there's no `Task` to await. There's no confirmation that the message arrived or was processed, because delivery is at-most-once (see [Message Delivery Reliability](xref:message-delivery-reliability)).
 
 When you call `Tell` from inside an actor, Akka.NET passes `Self` as the sender. The receiving actor can reply with `Sender.Tell(...)`, and the reply arrives in your mailbox as an ordinary message. From outside an actor there's no sender, so replies go to dead letters unless you pass a sender explicitly.
 
@@ -27,7 +27,7 @@ Always give `Ask` a timeout. The default, `akka.actor.ask-timeout`, is infinite,
 
 ### Why Ask Costs More
 
-Every `Ask` creates and registers a temporary actor, allocates a `Task`, starts a timeout timer, and then waits for a full round trip. `Tell` does none of that. The Petabridge blog post linked above measured roughly 500,000 messages per second with `Ask` against 7 to 8 million with `Tell`. Your numbers will depend on your hardware and your actors, so treat it as a rough order of magnitude rather than a benchmark.
+Every `Ask` creates and registers a temporary actor, allocates a `Task`, starts a timeout timer, and then waits for a full round trip. `Tell` does none of that. The Petabridge blog post linked above puts it at roughly 500,000 messages per second with `Ask` against 7 to 8 million with `Tell`. Your numbers will depend on your hardware and your actors, so treat it as a rough order of magnitude rather than a benchmark.
 
 The bigger cost is often the waiting. A caller that awaits each reply before sending the next request can never go faster than one round trip per message.
 
@@ -39,7 +39,7 @@ That's slow, and it can deadlock. Here are two actors that ask each other for in
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Concepts/TellVsAskSamples.cs?name=ask-deadlock)]
 
-`BlockingOrdersActor` asks `BlockingCreditActor` for a credit check and waits. `BlockingCreditActor` then asks `BlockingOrdersActor` for its open order total and waits too. That request sits in the orders actor's mailbox, which is suspended until the credit check finishes. Neither actor can answer the other. Both `Ask` calls time out, and the customer who placed the order never gets a reply. Without the timeouts, both actors would wait forever.
+`BlockingOrdersActor` asks `BlockingCreditActor` for a credit check and waits. `BlockingCreditActor` then asks `BlockingOrdersActor` for its open order total and waits too. That request sits in the orders actor's mailbox, which is suspended until the credit check finishes. Neither actor can answer the other. Both `Ask` calls time out, each inside a `ReceiveAsync` handler, so both actors crash and are restarted by their supervisors, and the customer who placed the order never gets a reply. Without the timeouts, both actors would wait forever.
 
 The cycle can be longer than two actors, and it's easy to create by accident as a system grows. An actor that asks itself deadlocks every time.
 
@@ -64,7 +64,7 @@ The simplest alternative is to `Tell` the request and handle the reply as anothe
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Concepts/TellVsAskSamples.cs?name=reply-to-sender)]
 
-`OrdersActor` records who placed each order, sends the credit request, and goes back to its mailbox. While the credit check is in flight it can accept more orders, answer queries, or handle a reply to an earlier request. When `CreditReserved` or `CreditDenied` arrives, it looks up the order by ID and tells the original requester.
+`OrdersActor` records who placed each order, sends the credit request, and goes back to its mailbox. While the credit check is in flight it can accept more orders, answer queries, or handle a reply to an earlier request. When `CreditReserved` or `CreditDenied` arrives, it looks up the order by ID and tells the original requester. A timer started with `IWithTimers` rejects the order if no decision arrives in time, so `_pending` can't grow forever, and a late reply finds nothing to complete and is ignored.
 
 The order ID in every message is what ties a reply to its request. [Designing Messages](xref:designing-messages#correlate-requests-and-replies) covers correlation IDs in more detail.
 

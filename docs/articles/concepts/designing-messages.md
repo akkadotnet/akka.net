@@ -76,13 +76,13 @@ Put an ID in the request and have the receiver copy it into the reply:
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Concepts/DesigningMessagesSamples.cs?name=correlation-ids)]
 
-`CheckoutActor` generates a `PaymentId` per charge and remembers who is waiting for it. Each reply carries the same `PaymentId`, so the actor can find the right requester no matter which payment finishes first. A reply with an ID it doesn't recognize is a duplicate, or one that arrived after the actor gave up, and it's ignored.
+`CheckoutActor` generates a `PaymentId` per charge and remembers who is waiting for it. Each reply carries the same `PaymentId`, so the actor can find the right requester no matter which payment finishes first. If no reply arrives in time, a timer started with `IWithTimers` removes the entry and replies with a failure, so `_pending` can't grow forever. A reply with an ID it doesn't recognize is a duplicate, or one that arrived after that timeout, and it's ignored.
 
 If an ID from your domain already identifies the request, such as an order ID when each order has one request in flight, use it. Generate a new ID when the same entity can have several requests in flight at once.
 
 ## Messages That Leave the Process
 
-Messages between local actors are never serialized. Once you add [Akka.Remote](xref:remote-overview), [Akka.Cluster](xref:cluster-overview) or [Akka.Persistence](xref:persistent-actors), every message that crosses the network or goes into a journal is. See [Serialization](xref:serialization) for how Akka.NET chooses a serializer and how to register your own.
+Messages between local actors are never serialized (unless you turn on `serialize-messages`, below). Once you add [Akka.Remote](xref:remote-overview), [Akka.Cluster](xref:cluster-overview) or [Akka.Persistence](xref:persistent-actors), every message that crosses the network or goes into a journal is. See [Serialization](xref:serialization) for how Akka.NET chooses a serializer and how to register your own.
 
 You can make that move much easier by keeping messages plain data from the start:
 

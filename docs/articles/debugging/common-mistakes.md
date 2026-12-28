@@ -103,7 +103,7 @@ Between actors, `Tell` the request and handle the reply as a message. If you hav
 
 Everything slows down at once. Actors that have nothing to do with each other stop responding, `Ask` calls time out across the application, and the thread pool keeps adding threads.
 
-Actors share a small pool of threads. A handler that calls `.Result`, `.Wait()`, `Thread.Sleep` or synchronous I/O keeps its thread for the whole time it waits, and no other actor can run on it. Block enough of them and the whole system stalls. The blocked actor can't process its own mailbox either.
+The default dispatcher runs actors on the .NET thread pool, the same one ASP.NET Core and your `Task`s use. A handler that calls `.Result`, `.Wait()`, `Thread.Sleep` or synchronous I/O holds a pool thread for the whole time it waits, and the pool adds threads slowly. Block enough of them and actors stall along with the rest of the application. The blocked actor can't process its own mailbox either.
 
 Start the work as a `Task` and use `PipeTo` to turn the result into a message:
 
@@ -147,13 +147,13 @@ Implement `IWithTimers` and use its `Timers` property. Akka.NET cancels those ti
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Debugging/CommonMistakesSamples.cs?name=with-timers)]
 
-Analyzer rules: [AK1004](xref:AK1004) for the raw scheduler calls, and [AK1007](xref:AK1007) for starting timers in `PreRestart`, where they're canceled right away. [Scheduling Future and Recurring Messages](xref:schedulers) covers timers in full.
+Analyzer rules: [AK1004](xref:AK1004) for the raw scheduler calls, and [AK1007](xref:AK1007) for starting timers in `PreRestart`. Akka.NET cancels the actor's timers just before `PreRestart` runs, so timers started there are never canceled: the new instance discards their messages, and a periodic one keeps firing in the background. Start them in `PreStart` or `PostRestart` instead. [Scheduling Future and Recurring Messages](xref:schedulers) covers timers in full.
 
 ## Expecting a Restart to Keep State
 
 After an exception, the actor's counters are back to zero, its cache is empty, and the message that caused the failure is gone.
 
-A restart throws away the failed actor instance and builds a new one from the same `Props`. The constructor runs again, so every field starts over. That's on purpose: the failure may have left the old state inconsistent. The message that caused the failure isn't retried.
+A restart throws away the failed actor instance and builds a new one from the same `Props`. The constructor runs again, so every field starts over, and the default `PreRestart` also stops all of the actor's children. That's on purpose: the failure may have left the old state inconsistent. The message that caused the failure isn't retried.
 
 Don't throw for failures you expect. If bad input or a failed call to another service is part of normal operation, handle it in the handler and reply, so the actor keeps its state:
 

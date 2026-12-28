@@ -53,7 +53,7 @@ namespace DocsExamples.Concepts.TellVsAsk
             var total = await sales.Ask<SalesTotal>(
                 new GetSalesTotal("sku-1"), TimeSpan.FromSeconds(3), cancellationToken);
 
-            // 5: both Tells were already in the mailbox, ahead of the Ask
+            // 5: for a local actor, both Tells are already in its mailbox ahead of the Ask
             return total.Quantity;
         }
     }
@@ -153,7 +153,7 @@ namespace DocsExamples.Concepts.TellVsAsk
 
                 // waits on BlockingOrdersActor, which is waiting on us
                 var open = await check.Orders.Ask<OpenOrderTotal>(
-                    new GetOpenOrderTotal(), TimeSpan.FromSeconds(1));
+                    new GetOpenOrderTotal(), TimeSpan.FromMilliseconds(500));
 
                 sender.Tell(new CreditChecked(open.Amount + check.Amount <= CreditLimit));
             });
@@ -190,12 +190,16 @@ namespace DocsExamples.Concepts.TellVsAsk
         }
     }
 
-    public sealed class OrdersActor : ReceiveActor
+    public sealed class OrdersActor : ReceiveActor, IWithTimers
     {
+        private sealed record CreditCheckTimedOut(string OrderId);
+
         // orders waiting on a credit decision, and who to tell about it
         private readonly Dictionary<string, IActorRef> _pending = new();
 
-        public OrdersActor(IActorRef credit)
+        public ITimerScheduler Timers { get; set; }
+
+        public OrdersActor(IActorRef credit, TimeSpan creditTimeout)
         {
             Receive<PlaceOrder>(order =>
             {
@@ -203,6 +207,9 @@ namespace DocsExamples.Concepts.TellVsAsk
 
                 // Tell, then go back to processing the mailbox
                 credit.Tell(new ReserveCredit(order.OrderId, order.Amount));
+
+                // give up if no decision arrives in time, so _pending can't grow forever
+                Timers.StartSingleTimer(order.OrderId, new CreditCheckTimedOut(order.OrderId), creditTimeout);
             });
 
             // the reply is just another message
@@ -211,14 +218,19 @@ namespace DocsExamples.Concepts.TellVsAsk
 
             Receive<CreditDenied>(reply =>
                 Complete(reply.OrderId, new OrderRejected(reply.OrderId, "credit limit")));
+
+            Receive<CreditCheckTimedOut>(timedOut =>
+                Complete(timedOut.OrderId, new OrderRejected(timedOut.OrderId, "credit check timed out")));
         }
 
         private void Complete(string orderId, object result)
         {
+            // a reply for an order we already completed or gave up on: ignore it
             if (!_pending.TryGetValue(orderId, out var requester))
                 return;
 
             _pending.Remove(orderId);
+            Timers.Cancel(orderId);
             requester.Tell(result);
         }
     }
@@ -399,25 +411,45 @@ namespace DocsExamples.Concepts.TellVsAsk
         [Fact]
         public async Task Actors_that_Ask_each_other_should_deadlock_until_timeout()
         {
+            var ct = TestContext.Current.CancellationToken;
             var credit = Sys.ActorOf(Props.Create(() => new BlockingCreditActor()));
             var orders = Sys.ActorOf(Props.Create(() => new BlockingOrdersActor(credit)));
 
-            // neither actor can answer the other, so both inner Asks time out and no reply ever arrives
-            await Assert.ThrowsAsync<AskTimeoutException>(() =>
-                orders.Ask<OrderAccepted>(new PlaceOrder("order-1", 50m), TimeSpan.FromSeconds(2)));
+            // neither actor can answer the other: each inner Ask times out inside its handler,
+            // which crashes both actors, and the customer never gets a reply
+            await EventFilter.Exception<AskTimeoutException>().ExpectAsync(2, async () =>
+            {
+                await Assert.ThrowsAsync<AskTimeoutException>(() =>
+                    orders.Ask<OrderAccepted>(new PlaceOrder("order-1", 50m), TimeSpan.FromSeconds(2), ct));
+            }, ct);
         }
 
         [Fact]
         public async Task Reply_to_sender_should_complete_the_order_without_Ask()
         {
             var credit = Sys.ActorOf(Props.Create(() => new CreditActor()));
-            var orders = Sys.ActorOf(Props.Create(() => new OrdersActor(credit)));
+            var orders = Sys.ActorOf(Props.Create(() => new OrdersActor(credit, TimeSpan.FromSeconds(3))));
 
             orders.Tell(new PlaceOrder("order-1", 600m), TestActor);
             orders.Tell(new PlaceOrder("order-2", 600m), TestActor);
 
             await ExpectMsgAsync(new OrderAccepted("order-1"));
             await ExpectMsgAsync<OrderRejected>(r => r.OrderId == "order-2");
+        }
+
+        [Fact]
+        public async Task Reply_to_sender_should_reject_the_order_when_no_reply_arrives()
+        {
+            var credit = Sys.ActorOf(Props.Create(() => new SilentActor()));
+            var orders = Sys.ActorOf(Props.Create(() => new OrdersActor(credit, TimeSpan.FromMilliseconds(200))));
+
+            orders.Tell(new PlaceOrder("order-1", 50m), TestActor);
+
+            await ExpectMsgAsync(new OrderRejected("order-1", "credit check timed out"), TimeSpan.FromSeconds(3));
+
+            // a reply that arrives after the timeout finds nothing pending and is ignored
+            orders.Tell(new CreditReserved("order-1"), TestActor);
+            await ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300));
         }
 
         [Fact]

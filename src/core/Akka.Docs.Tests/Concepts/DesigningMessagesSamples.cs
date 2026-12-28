@@ -66,8 +66,10 @@ namespace DocsExamples.Concepts.DesigningMessages
 
         public CartActor(string cartId)
         {
-            Receive<AddItem>(cmd => _checkedOut, cmd =>
-                Sender.Tell(new CommandRejected(cmd.CartId, "cart is already checked out")));
+            // a checked-out cart refuses every command
+            Receive<AddItem>(_ => _checkedOut, cmd => RejectCheckedOut(cmd.CartId));
+            Receive<RemoveItem>(_ => _checkedOut, cmd => RejectCheckedOut(cmd.CartId));
+            Receive<CheckOut>(_ => _checkedOut, cmd => RejectCheckedOut(cmd.CartId));
 
             Receive<AddItem>(cmd => cmd.Quantity <= 0, cmd =>
                 Sender.Tell(new CommandRejected(cmd.CartId, "quantity must be positive")));
@@ -94,6 +96,9 @@ namespace DocsExamples.Concepts.DesigningMessages
             Receive<GetCart>(query =>
                 Sender.Tell(new CartContents(cartId, _items.ToImmutableDictionary())));
         }
+
+        private void RejectCheckedOut(string cartId) =>
+            Sender.Tell(new CommandRejected(cartId, "cart is already checked out"));
     }
     #endregion
 
@@ -117,20 +122,27 @@ namespace DocsExamples.Concepts.DesigningMessages
         public sealed record PaymentFailed(string CartId, string Reason);
     }
 
-    public sealed class CheckoutActor : ReceiveActor
+    public sealed class CheckoutActor : ReceiveActor, IWithTimers
     {
         private sealed record PendingPayment(string CartId, IActorRef ReplyTo);
+
+        private sealed record PaymentTimedOut(Guid PaymentId);
 
         // several payments can be in flight at once, and replies can arrive in any order
         private readonly Dictionary<Guid, PendingPayment> _pending = new();
 
-        public CheckoutActor(IActorRef payments)
+        public ITimerScheduler Timers { get; set; }
+
+        public CheckoutActor(IActorRef payments, TimeSpan paymentTimeout)
         {
             Receive<CheckoutProtocol.PayForCart>(pay =>
             {
                 var paymentId = Guid.NewGuid();
                 _pending[paymentId] = new PendingPayment(pay.CartId, Sender);
                 payments.Tell(new PaymentProtocol.ChargeCard(paymentId, pay.CartId, pay.Amount));
+
+                // give up if no reply arrives in time, so _pending can't grow forever
+                Timers.StartSingleTimer(paymentId, new PaymentTimedOut(paymentId), paymentTimeout);
             });
 
             Receive<PaymentProtocol.CardCharged>(charged =>
@@ -144,6 +156,12 @@ namespace DocsExamples.Concepts.DesigningMessages
                 if (TryComplete(declined.PaymentId, out var pending))
                     pending.ReplyTo.Tell(new CheckoutProtocol.PaymentFailed(pending.CartId, declined.Reason));
             });
+
+            Receive<PaymentTimedOut>(timedOut =>
+            {
+                if (TryComplete(timedOut.PaymentId, out var pending))
+                    pending.ReplyTo.Tell(new CheckoutProtocol.PaymentFailed(pending.CartId, "payment timed out"));
+            });
         }
 
         private bool TryComplete(Guid paymentId, out PendingPayment pending)
@@ -153,6 +171,7 @@ namespace DocsExamples.Concepts.DesigningMessages
                 return false;
 
             _pending.Remove(paymentId);
+            Timers.Cancel(paymentId);
             return true;
         }
     }
@@ -215,13 +234,19 @@ namespace DocsExamples.Concepts.DesigningMessages
 
             cart.Tell(new AddItem("cart-1", "sku-1", 1), TestActor);
             await ExpectMsgAsync<CommandRejected>();
+
+            cart.Tell(new RemoveItem("cart-1", "sku-1"), TestActor);
+            await ExpectMsgAsync<CommandRejected>();
+
+            cart.Tell(new CheckOut("cart-1"), TestActor);
+            await ExpectMsgAsync<CommandRejected>();
         }
 
         [Fact]
         public async Task Correlation_ids_should_route_each_reply_to_the_right_requester()
         {
             var payments = Sys.ActorOf(Props.Create(() => new FakePaymentsActor()));
-            var checkout = Sys.ActorOf(Props.Create(() => new CheckoutActor(payments)));
+            var checkout = Sys.ActorOf(Props.Create(() => new CheckoutActor(payments, TimeSpan.FromSeconds(3))));
             var small = CreateTestProbe();
             var large = CreateTestProbe();
 
@@ -230,6 +255,25 @@ namespace DocsExamples.Concepts.DesigningMessages
 
             await small.ExpectMsgAsync(new CheckoutProtocol.PaymentCompleted("cart-small"));
             await large.ExpectMsgAsync<CheckoutProtocol.PaymentFailed>(f => f.CartId == "cart-large");
+        }
+
+        [Fact]
+        public async Task Payment_should_fail_when_no_reply_arrives_and_ignore_late_replies()
+        {
+            var payments = CreateTestProbe();
+            var requester = CreateTestProbe();
+            var checkout = Sys.ActorOf(Props.Create(() =>
+                new CheckoutActor(payments.Ref, TimeSpan.FromMilliseconds(200))));
+
+            checkout.Tell(new CheckoutProtocol.PayForCart("cart-1", 20m), requester.Ref);
+            var charge = await payments.ExpectMsgAsync<PaymentProtocol.ChargeCard>();
+
+            await requester.ExpectMsgAsync(
+                new CheckoutProtocol.PaymentFailed("cart-1", "payment timed out"), TimeSpan.FromSeconds(3));
+
+            // the payment service answers after the actor gave up: nothing is pending, so it's ignored
+            checkout.Tell(new PaymentProtocol.CardCharged(charge.PaymentId), payments.Ref);
+            await requester.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300));
         }
     }
 }

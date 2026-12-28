@@ -72,14 +72,16 @@ namespace DocsExamples.Debugging.CommonMistakes
         {
             Receive<UserMessage>(msg =>
             {
-                if (!_sessions.TryGetValue(msg.UserId, out var session))
+                // escape the user ID: a '/' or a space isn't allowed in an actor name
+                var name = Uri.EscapeDataString(msg.UserId);
+
+                if (!_sessions.TryGetValue(name, out var session))
                 {
-                    // the user ID doubles as the child's name, so it must be a valid actor name
-                    session = Context.ActorOf(Props.Create(() => new SessionActor(idleTimeout)), msg.UserId);
+                    session = Context.ActorOf(Props.Create(() => new SessionActor(idleTimeout)), name);
 
                     // without Watch, a stopped session stays in the dictionary forever
                     Context.Watch(session);
-                    _sessions[msg.UserId] = session;
+                    _sessions[name] = session;
                 }
 
                 session.Forward(msg);
@@ -333,6 +335,19 @@ namespace DocsExamples.Debugging.CommonMistakes
         }
 
         [Fact]
+        public async Task Session_names_should_be_escaped_user_ids()
+        {
+            var manager = Sys.ActorOf(Props.Create(() => new SessionManagerActor(TimeSpan.FromSeconds(30))));
+
+            manager.Tell(new UserMessage("team/alice smith", "hello"), TestActor);
+            manager.Tell(new UserMessage("team/alice smith", "hello again"), TestActor);
+            manager.Tell(new GetActiveSessions(), TestActor);
+
+            // without escaping, ActorOf would throw InvalidActorNameException and restart the manager
+            await ExpectMsgAsync(new ActiveSessions(1));
+        }
+
+        [Fact]
         public async Task Timers_should_stop_when_the_actor_stops()
         {
             var monitor = CreateTestProbe();
@@ -361,7 +376,11 @@ namespace DocsExamples.Debugging.CommonMistakes
             await ExpectMsgAsync(new Balance(50m));
 
             // throws, so the supervisor restarts the actor with a fresh instance
-            account.Tell(new Deposit(-1m), TestActor);
+            await EventFilter.Exception<ArgumentOutOfRangeException>().ExpectOneAsync(() =>
+            {
+                account.Tell(new Deposit(-1m), TestActor);
+                return Task.CompletedTask;
+            });
 
             account.Tell(new GetBalance(), TestActor);
             await ExpectMsgAsync(new Balance(0m));
