@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -51,8 +51,8 @@ public sealed class AkkaPersistenceJournalBuilder
     /// <summary>
     /// Uses the built-in journal health check on the Akka.Persistence.Journal.
     /// </summary>
-    /// <param name="unHealthyStatus">Default status to return when the plugin reports <see cref="PersistenceHealthStatus.Unhealthy"/>
-    /// or <see cref="PersistenceHealthStatus.Degraded"/>. Defaults to degraded.</param>
+    /// <param name="unHealthyStatus">Status to report when the plugin reports <see cref="PersistenceHealthStatus.Unhealthy"/>. Defaults to degraded.
+    /// A plugin that reports <see cref="PersistenceHealthStatus.Degraded"/> is reported as degraded, or as this status if it is less severe.</param>
     /// <param name="name">Optional name to add to the health check.</param>
     /// <param name="tags">Custom tags for the health check. If null, defaults to ["akka", "persistence", "journal"].</param>
     /// <returns>The current builder instance for method chaining.</returns>
