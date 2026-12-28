@@ -6,6 +6,8 @@
 
 // Samples for docs/articles/actors/receive-actor-api.md
 
+using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.TestKit.Xunit;
@@ -84,11 +86,21 @@ namespace DocsExamples.Actors.ActorApi.Receiving
     }
     #endregion
 
-    public sealed class FakeInventoryStore : IInventoryStore
+    // Holds every lookup until Release() so the test controls when the awaits finish.
+    public sealed class GatedInventoryStore : IInventoryStore
     {
+        private readonly TaskCompletionSource<int> _release =
+            new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public void Release() => _release.TrySetResult(0);
+
         public async Task<int> GetStockAsync(string sku)
         {
-            await Task.Delay(10);
+            Interlocked.Increment(ref _calls);
+            await _release.Task;
             return sku.Length;
         }
     }
@@ -110,22 +122,31 @@ namespace DocsExamples.Actors.ActorApi.Receiving
             await ExpectMsgAsync("other: 42");
         }
 
-        [Fact]
-        public async Task ReceiveAsync_and_RunTask_should_reply_to_original_sender()
+        [Theory]
+        [InlineData(typeof(InventoryActor))]
+        [InlineData(typeof(UntypedInventoryActor))]
+        public async Task Async_handler_replies_to_original_sender_one_message_at_a_time(Type actorType)
         {
-            var store = new FakeInventoryStore();
-            var receiveActor = Sys.ActorOf(Props.Create(() => new InventoryActor(store)), "inventory");
-            var untypedActor = Sys.ActorOf(Props.Create(() => new UntypedInventoryActor(store)), "untyped-inventory");
+            var store = new GatedInventoryStore();
+            var actor = Sys.ActorOf(Props.Create(actorType, store));
+            var first = CreateTestProbe();
+            var second = CreateTestProbe();
 
-            foreach (var actor in new[] { receiveActor, untypedActor })
-            {
-                actor.Tell(new CheckStock("sku-1"), TestActor);
-                actor.Tell(new CheckStock("sku-22"), TestActor);
+            actor.Tell(new CheckStock("sku-1"), first.Ref);
+            actor.Tell(new CheckStock("sku-22"), second.Ref);
 
-                // replies arrive in order because each handler finishes before the next message starts
-                Assert.Equal(5, (await ExpectMsgAsync<StockLevel>(System.TimeSpan.FromSeconds(10))).Quantity);
-                Assert.Equal(6, (await ExpectMsgAsync<StockLevel>(System.TimeSpan.FromSeconds(10))).Quantity);
-            }
+            // the first handler is suspended at its await, so the second message hasn't started
+            await AwaitConditionAsync(() => Task.FromResult(store.Calls == 1), TimeSpan.FromSeconds(10));
+            await first.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(100));
+            Assert.Equal(1, store.Calls);
+
+            store.Release();
+
+            // each reply goes to the sender of its own message, in order
+            Assert.Equal(5, (await first.ExpectMsgAsync<StockLevel>(TimeSpan.FromSeconds(10))).Quantity);
+            Assert.Equal(6, (await second.ExpectMsgAsync<StockLevel>(TimeSpan.FromSeconds(10))).Quantity);
+            await first.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(100));
+            Assert.Equal(2, store.Calls);
         }
     }
 }
