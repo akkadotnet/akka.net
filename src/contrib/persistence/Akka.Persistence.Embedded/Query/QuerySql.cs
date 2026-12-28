@@ -14,8 +14,8 @@ using Microsoft.Data.Sqlite;
 
 namespace Akka.Persistence.Embedded.Query
 {
-    /// <summary>The rows of one read plus the highest ordering the same read transaction saw.</summary>
-    internal sealed record QueryBatch(long MaxOrdering, List<RawJournalRow> Rows);
+    /// <summary>The rows of one read, which the caller disposes, plus the highest ordering the same read transaction saw.</summary>
+    internal sealed record QueryBatch(long MaxOrdering, RawJournalBatch Batch);
 
     /// <summary>The read journal's SQL. Runs on query pool threads.</summary>
     internal sealed class QuerySql
@@ -67,15 +67,6 @@ namespace Akka.Persistence.Embedded.Query
             return command;
         }
 
-        private static List<RawJournalRow> ReadRows(SqliteCommand command)
-        {
-            var rows = new List<RawJournalRow>();
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
-                rows.Add(JournalSql.ReadRow(reader, hasTagList: true));
-            return rows;
-        }
-
         // ---- persistence ids -----------------------------------------------------------------------
 
         public List<string> ReadPersistenceIdsPage(SqliteConnection connection, string? after, int take)
@@ -94,14 +85,14 @@ namespace Akka.Persistence.Embedded.Query
 
         // ---- by persistence id ---------------------------------------------------------------------
 
-        public List<RawJournalRow> ReadByPersistenceId(SqliteConnection connection, string persistenceId, long next, long to, int take)
+        public RawJournalBatch ReadByPersistenceId(SqliteConnection connection, string persistenceId, long next, long to, int take)
         {
             using var command = Command(connection, null, _byPersistenceId);
             command.Parameters.Add("@persistence_id", SqliteType.Text).Value = persistenceId;
             command.Parameters.Add("@next", SqliteType.Integer).Value = next;
             command.Parameters.Add("@to", SqliteType.Integer).Value = to;
             command.Parameters.Add("@n", SqliteType.Integer).Value = (long)take;
-            return ReadRows(command);
+            return JournalSql.ReadRows(command, hasTagList: true);
         }
 
         // ---- ordering based (by tag, all events) ---------------------------------------------------
@@ -118,7 +109,7 @@ namespace Akka.Persistence.Embedded.Query
         /// Reads one batch of events after <paramref name="offset"/> up to <paramref name="max"/>.
         /// <paramref name="tag"/> null = all events.
         /// </summary>
-        public List<RawJournalRow> ReadOrdered(SqliteConnection connection, SqliteTransaction? transaction, string? tag, long offset, long max, int take)
+        public RawJournalBatch ReadOrdered(SqliteConnection connection, SqliteTransaction? transaction, string? tag, long offset, long max, int take)
         {
             using var command = Command(connection, transaction, tag is null ? _orderedAll : _orderedByTag);
             if (tag is not null)
@@ -127,7 +118,7 @@ namespace Akka.Persistence.Embedded.Query
             command.Parameters.Add("@offset", SqliteType.Integer).Value = offset;
             command.Parameters.Add("@max", SqliteType.Integer).Value = max;
             command.Parameters.Add("@n", SqliteType.Integer).Value = (long)take;
-            return ReadRows(command);
+            return JournalSql.ReadRows(command, hasTagList: true);
         }
 
         /// <summary>Reads MAX(ordering) and one batch in the same read transaction, so the batch cannot miss a committed row.</summary>
@@ -135,9 +126,9 @@ namespace Akka.Persistence.Embedded.Query
         {
             using var transaction = connection.BeginTransaction(deferred: true);
             var max = ReadMaxOrdering(connection, transaction);
-            var rows = ReadOrdered(connection, transaction, tag, offset, max, take);
+            var batch = ReadOrdered(connection, transaction, tag, offset, max, take);
             transaction.Commit();
-            return new QueryBatch(max, rows);
+            return new QueryBatch(max, batch);
         }
 
         /// <summary>The ordering at the <paramref name="count"/>-th position from the end, or null when there are fewer events.</summary>

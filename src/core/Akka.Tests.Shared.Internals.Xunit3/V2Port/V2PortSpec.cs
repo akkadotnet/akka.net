@@ -325,7 +325,12 @@ public abstract class V2PortSpec : AkkaSpec
         var bytes = v2.ToBinary(c.Message);
         var manifest = c.V2Manifest ?? c.Manifest;
         AssertSame(c, v2.FromBinary(bytes, manifest), "V2 FromBinary");
-        AssertSame(c, v2.Deserialize(new ReadOnlySequence<byte>(bytes), manifest), "V2 Deserialize");
+
+        // the input is borrowed: a caller may reuse a pooled buffer as soon as Deserialize returns
+        var borrowed = bytes.AsSpan().ToArray();
+        var decoded = v2.Deserialize(new ReadOnlySequence<byte>(borrowed), manifest);
+        Array.Fill(borrowed, (byte)0xC1);
+        AssertSame(c, decoded, "V2 Deserialize from a buffer that was reused afterwards");
 
         var writer = new ArrayBufferWriter<byte>();
         v2.Serialize(c.Message, writer).Should().Be(writer.WrittenCount, "{0}: Serialize reports what it wrote", c.Name);

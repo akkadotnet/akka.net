@@ -256,7 +256,8 @@ namespace Akka.Persistence.Embedded.Query
 
             var take = _settings.MaxBufferSize;
             var next = state.Next;
-            var rows = await RunAsync(connection => _sql.ReadByPersistenceId(connection, persistenceId, next, to, take)).ConfigureAwait(false);
+            using var batch = await RunAsync(connection => _sql.ReadByPersistenceId(connection, persistenceId, next, to, take)).ConfigureAwait(false);
+            var rows = batch.Rows;
 
             if (rows.Count == 0)
             {
@@ -327,21 +328,22 @@ namespace Akka.Persistence.Embedded.Query
 
             var take = _settings.MaxBufferSize;
             long max;
-            List<RawJournalRow> rows;
+            RawJournalBatch read;
             var from = next;
             if (!live && state.Started)
             {
                 // a current query stops at the max it saw when it started
                 max = state.Max;
-                rows = await RunAsync(connection => _sql.ReadOrdered(connection, null, tag, from, state.Max, take)).ConfigureAwait(false);
+                read = await RunAsync(connection => _sql.ReadOrdered(connection, null, tag, from, state.Max, take)).ConfigureAwait(false);
             }
             else
             {
                 // MAX(ordering) and the batch come from one read transaction: no committed row can hide below it
-                var batch = await RunAsync(connection => _sql.ReadMaxAndBatch(connection, tag, from, take)).ConfigureAwait(false);
-                max = batch.MaxOrdering;
-                rows = batch.Rows;
+                (max, read) = await RunAsync(connection => _sql.ReadMaxAndBatch(connection, tag, from, take)).ConfigureAwait(false);
             }
+
+            using var batch = read;
+            var rows = batch.Rows;
 
             if (!live)
             {
