@@ -22,6 +22,38 @@ Don't reference the `Akka.TestKit` package on its own: it's the framework-neutra
 
 Persistent actors, streams and multi-node cluster tests have their own testing tools: see [Persistence Testing](xref:persistence-testing), [Testing Streams](xref:streams-testing) and [Multi-Node Testing](xref:multi-node-testing).
 
+### Choosing Between xUnit 3 and xUnit 2
+
+Every Akka.NET TestKit package that depends on xUnit follows one naming rule: a package ending in `.Xunit2` is built on xUnit 2, and the package without that suffix is built on xUnit 3.
+
+| xUnit 3 | xUnit 2 |
+|---|---|
+| `Akka.TestKit.Xunit` | `Akka.TestKit.Xunit2` |
+| `Akka.Hosting.TestKit` | `Akka.Hosting.TestKit.Xunit2` |
+| `Akka.Persistence.TestKit.Xunit` | `Akka.Persistence.TestKit.Xunit2` |
+| `Akka.Persistence.TCK` | `Akka.Persistence.TCK.Xunit2` |
+| `Akka.Remote.TestKit` | `Akka.Remote.TestKit.Xunit2` |
+| `Akka.Cluster.TestKit` | `Akka.Cluster.TestKit.Xunit2` |
+| `Akka.MultiNode.TestAdapter` | `Akka.MultiNode.TestAdapter.Xunit2` |
+
+Use the xUnit 3 packages for new test projects. Akka.NET's own test suites run on xUnit 3, and only the xUnit 3 TestKit shuts its `ActorSystem` down without blocking a thread and gives you `InitializeAsync` and `DisposeAsync` methods to override (see [Async Setup and Teardown](#async-setup-and-teardown)). Stay on `.Xunit2` when an existing suite can't move to xUnit 3 yet.
+
+The packages have these requirements:
+
+1. `Akka.TestKit.Xunit` depends on `xunit.v3.extensibility.core` and `xunit.v3.assert` 3.2.2 or later, so reference `xunit.v3` 3.2.2 or later in your test project. xUnit 3 test projects build as executables (`<OutputType>Exe</OutputType>`) and run on .NET 8 or later, or .NET Framework 4.7.2 or later; and
+2. `Akka.TestKit.Xunit2` depends on `xunit` 2.8.1 or later.
+
+Keep every Akka.NET package in a project, TestKit packages included, on the same Akka.NET version.
+
+> [!WARNING]
+> Akka.NET v1.5.64 moved `Akka.Cluster.TestKit` and `Akka.MultiNode.TestAdapter` from xUnit 2 to xUnit 3 under the same package names. If you upgrade one of them past 1.5.63 and your test project still references xUnit 2, switch to the `.Xunit2` package of the same name, or move the project to xUnit 3.
+
+### What Happened to FluentAssertions?
+
+No Akka.NET TestKit package references FluentAssertions, starting with v1.5.64. Before that, the TestKit pulled FluentAssertions into your test project transitively, so tests could call `.Should()` without referencing it. After the upgrade those calls stop compiling.
+
+Use plain xUnit assertions, the way the samples on this page do. Most calls convert one-for-one: `result.Should().Be(expected)` becomes `Assert.Equal(expected, result)`, and `obj.Should().BeOfType<Foo>()` becomes `Assert.IsType<Foo>(obj)`. Watch the argument order. xUnit puts the expected value first, and a swapped pair still passes but prints a misleading failure message. If you'd rather keep FluentAssertions, add your own package reference to it and check its license terms: versions 8.0 and later need a paid license for commercial use.
+
 ## Testing Apps That Use Akka.Hosting
 
 If your application configures Akka.NET with `AddAkka`, use Akka.Hosting.TestKit. Each test builds a real `IHost` and runs the same `AkkaConfigurationBuilder` extension methods your application runs in production, so the test covers your production configuration instead of a hand-built copy of it.
@@ -49,7 +81,18 @@ A few things worth pointing out here:
 3. The `TestActor` is the implicit sender of any `Tell` made from the test method, so the greeter's reply goes to the `TestActor`'s queue; and
 4. `ExpectMsgAsync<Greeting>()` waits up to 3 seconds for the next message in that queue, fails if nothing arrives or the message isn't a `Greeting`, and returns the message so you can check it with plain xUnit assertions.
 
-Every assertion on this page has an async and a synchronous form, such as `ExpectMsgAsync` and `ExpectMsg`. Use the async ones: the synchronous versions block a thread while they wait on the async implementation.
+### Why Use the Async Assertions?
+
+Every assertion on this page has an async and a synchronous form: `ExpectMsgAsync` and `ExpectMsg`, `ExpectNoMsgAsync` and `ExpectNoMsg`, `AwaitAssertAsync` and `AwaitAssert`, `FishForMessageAsync` and `FishForMessage`, and so on. Use the async ones, and make your test methods `async Task`.
+
+The short reason: the synchronous forms block a thread for as long as they wait. Under the covers each one calls its async twin and then blocks on the result with `GetAwaiter().GetResult()`. A blocked test thread is a thread pool thread your actors can't use, and Akka.NET's default dispatcher runs actors on that same thread pool. Run a few hundred tests in parallel on a busy build agent and the waiting tests starve the actors they're waiting on, so messages show up late and `ExpectMsg` times out on code that works. The async forms give the thread back while they wait.
+
+Two things to watch when you convert a suite:
+
+1. Always `await` the call. An `ExpectMsgAsync` you don't await never fails the test, so a broken actor passes; and
+2. The async assertions take an optional `CancellationToken`, which abandons a wait early. The timeout is still what fails the test.
+
+The rest of the API maps the same way: `WithinAsync`, `ExpectOneAsync` on `EventFilter`, `ChildActorOfAsync` and `WatchAsync` all replace their blocking versions.
 
 ## Configuring the Test ActorSystem
 
@@ -57,17 +100,18 @@ Pass a `Config` to the base constructor to change settings for one test class:
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestingActorSystemsSpecs.cs?name=custom-config)]
 
-The TestKit layers your config over its own reference config, so you only set the keys you're changing. These are the defaults you'll touch most:
+The TestKit layers your config over its own reference config, so you only set the keys you're changing. These are the settings the TestKit reads:
 
 | Setting | Default | What it controls |
 |---|---|---|
 | `akka.test.single-expect-default` | `3s` | How long `ExpectMsgAsync`, `FishForMessageAsync`, `AwaitAssertAsync` and the other assertions wait when you don't pass a timeout and aren't inside `WithinAsync` |
-| `akka.test.expect-no-message-default` | `3s` | How long `ExpectNoMsgAsync()` waits when you don't pass a duration |
+| `akka.test.expect-no-message-default` | `3s` | How long `ExpectNoMsgAsync()` waits when you don't pass a duration and aren't inside `WithinAsync`. Lower it if your suite calls `ExpectNoMsgAsync()` often, because every call waits the full value |
 | `akka.test.timefactor` | `1.0` | Multiplier applied to TestKit timeouts, for slow build servers |
 | `akka.test.default-timeout` | `5s` | Timeout for `TestLatch`, `TestBarrier` and `TestActorRef`'s internal lookups |
+| `akka.test.testkit.debug` | `off` | Logs each `ExpectNoMsgAsync` and `AwaitConditionAsync` wait at Debug level. Only visible with `akka.loglevel = DEBUG` |
 | `akka.loggers` | `["Akka.TestKit.TestEventListener, Akka.TestKit"]` | The logger that feeds `EventFilter` |
 
-The full list is in the [Akka.TestKit configuration reference](../configuration/modules/akka.testkit.md). With Akka.Hosting.TestKit, override the `Config` property for HOCON-only settings like these.
+The [Akka.TestKit configuration reference](../configuration/modules/akka.testkit.md) shows the whole reference config. It also contains `akka.test.filter-leeway` and `akka.test.startup-timeout`, but the TestKit doesn't use either one, so changing them has no effect. With Akka.Hosting.TestKit, override the `Config` property for HOCON-only settings like these.
 
 > [!WARNING]
 > If a test config sets `akka.loggers`, keep `Akka.TestKit.TestEventListener, Akka.TestKit` in the list. Without it nothing feeds log events to `EventFilter`, and every `EventFilter` assertion times out.
@@ -84,6 +128,43 @@ akka {
   }
 }
 ```
+
+## Async Setup and Teardown
+
+Some tests need asynchronous work before they start, such as loading data into an actor and waiting for it to confirm. Others need it afterward, such as asking an actor to save its state while the `ActorSystem` is still running. A constructor can't `await`, and neither can `Dispose`.
+
+`Akka.TestKit.Xunit.TestKit` implements xUnit 3's `IAsyncLifetime`, so you override `InitializeAsync` and `DisposeAsync` and call the base method from each:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestKitLifecycleSpecs.cs?name=async-lifecycle)]
+
+Three things to note:
+
+1. xUnit runs `InitializeAsync` after the constructor and before the test method, then runs `DisposeAsync` after the test method. `Sys` keeps running inside `DisposeAsync` until you call `base.DisposeAsync()`;
+2. `base.DisposeAsync()` runs your `AfterAll` and `Dispose(bool)` overrides, then shuts `Sys` down. The `try` / `finally` makes sure the shutdown happens even when your own teardown throws; and
+3. The class doesn't list `IAsyncLifetime` itself. The base class already implements it, and re-listing it breaks shutdown, as [Fixing CS0114 After Upgrading to v1.5.72](#fixing-cs0114-after-upgrading-to-v1572) explains.
+
+### How the TestKit Shuts Down the ActorSystem
+
+xUnit 3 calls `DisposeAsync` instead of `Dispose` on any class that implements both, so every `Akka.TestKit.Xunit` test ends in `ShutdownAsync`. It calls `Terminate()` on the `ActorSystem` and waits for termination without blocking a thread. `Akka.TestKit.Xunit2` has no async disposal: it shuts the system down from `Dispose` with the blocking `Shutdown`, under the same rules:
+
+1. The wait defaults to 5 seconds multiplied by `akka.test.timefactor`, capped at 10 seconds. When you call `Shutdown` or `ShutdownAsync` yourself, the `duration` argument overrides it;
+2. If the system hasn't terminated by then, the TestKit stops the root guardian and logs a warning that includes the tree of actors still running. The test still passes; and
+3. Pass `verifySystemShutdown: true` to throw a `TimeoutException` with that tree instead. Use it in a test whose job is to prove that your actors stop cleanly.
+
+When a test creates its own extra `ActorSystem`, the TestKit doesn't know about it. Shut it down yourself from `DisposeAsync`, before you call the base method, with `await ShutdownAsync(otherSystem)`. That overload is `protected`, so you call it from inside your test class. Prefer it to `Shutdown(otherSystem)`: the synchronous version holds a thread pool thread for the whole wait, and on a loaded machine that thread can starve the work the shutdown is waiting on, such as `CoordinatedShutdown` phases and cluster heartbeats.
+
+`AfterAll` and `Dispose(bool)` still work as override points for synchronous cleanup. Both run before the shutdown starts, so don't write code in them that assumes `Sys` has already terminated.
+
+### Fixing CS0114 After Upgrading to v1.5.72
+
+Before v1.5.72, `Akka.TestKit.Xunit.TestKit` didn't implement `IAsyncLifetime`, so test classes that needed async setup added `IAsyncLifetime` to their own base list and declared plain `public ValueTask InitializeAsync()` and `public ValueTask DisposeAsync()` methods. Since v1.5.72 the base class implements both methods as `virtual`. The old declarations now hide the base methods, and the compiler reports CS0114 on each one. That's a warning by default and a build break in projects with `TreatWarningsAsErrors`.
+
+Don't silence the warning with the `new` keyword. A hidden method breaks shutdown either way:
+
+1. If the class still lists `IAsyncLifetime`, xUnit calls your `DisposeAsync` instead of the TestKit's. The `ActorSystem` is never shut down, every test leaks one, along with its threads and any ports it bound, and the rest of the suite slows down until unrelated tests start timing out; and
+2. If the class doesn't list it, xUnit calls the TestKit's methods and yours never run.
+
+To fix it, remove `IAsyncLifetime` from the class's base list, add `override` to both methods, call `await base.InitializeAsync()` first thing in yours, and call `await base.DisposeAsync()` last in yours, inside a `finally`. Delete a `DisposeAsync` that only returned a completed `ValueTask`, because the base class does the work now. The sample above shows the finished shape.
 
 ## Asserting on Messages
 
@@ -208,6 +289,25 @@ Here's how it works:
 
 `EventFilter` depends on the `TestEventListener` logger that the TestKit configures by default, as described in [Configuring the Test ActorSystem](#configuring-the-test-actorsystem).
 
+## Testing Restarts With IntentionalRestart
+
+A restart throws away the actor instance and everything it held in memory, then creates a fresh instance whose `PostRestart` calls `PreStart` again by default. If your actor rebuilds its state from a database or another actor at startup, you want a test proving that it does, and you don't want to add a "throw now" message to production code just to get one.
+
+Send the actor `IntentionalRestart.Instance` instead. It's a built-in message, available since v1.5.38, that every actor handles automatically: when the actor processes it, it throws an `IntentionalActorRestartException`, and its supervisor handles that like any other failure. Here's a session actor that loads its cart from a store at startup, and a test that restarts it:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Testkit/TestKitLifecycleSpecs.cs?name=intentional-restart)]
+
+The test adds an item that was never saved, restarts the actor, and checks that the cart matches the store again. That proves the new instance loaded its state from the store instead of keeping the old instance's memory.
+
+Four things to know about `IntentionalRestart`:
+
+1. It goes through the mailbox like any other message, so the actor processes everything sent before it first. Your `Receive` handlers never see it;
+2. The supervisor decides what happens. The default supervisor strategy restarts the actor, which is the difference from `Kill`: `Kill` throws an `ActorKilledException`, which the default strategy turns into a stop. A custom decider that stops on unknown exceptions stops the actor instead;
+3. The supervisor logs the failure at Error level with the message "Intentional actor restart". Wrap the `Tell` in `EventFilter.Exception<IntentionalActorRestartException>().ExpectOneAsync(...)`, as the sample does, to assert on the log and keep it out of the test output; and
+4. Akka.Remote serializes it, so you can restart an actor on another node in a multi-node test.
+
+To check what the actor does during the restart itself, rather than afterward, have its `PreRestart` and `PostRestart` overrides report to a probe and assert on what the probe receives.
+
 ## Testing Parent-Child Relationships
 
 A child that reports to `Context.Parent` only works under a real parent, and a parent that creates its own children can't be tested without them. Both are fixable with small changes to how the actors are wired together. These samples use a worker that reports back when a job is done, in two versions:
@@ -269,13 +369,15 @@ For an actor built on `FSM<TState, TData>`, `ActorOfAsTestFSMRef` adds access to
 
 ## Why Is My Actor Test Flaky?
 
-Most flaky actor tests come down to one of five mistakes:
+Most flaky actor tests come down to one of seven mistakes:
 
 1. Timeouts sized for a fast workstation. Raise `akka.test.timefactor` on CI and use `Dilated` for timeouts the TestKit doesn't scale, instead of shrinking or hard-coding waits;
 2. Sleeping instead of waiting. `Thread.Sleep(500)` is too long on a fast machine and too short on a slow one. Use `ExpectMsgAsync` when there's a reply and `AwaitAssertAsync` when there isn't;
 3. Leftover messages. A message from an earlier step that nobody asserted on is still at the front of the queue. Give each collaborator its own probe, skip noise with `FishForMessageAsync` or `IgnoreMessages`, or assert on it;
-4. Assuming an order that isn't guaranteed. Messages from one sender to one receiver arrive in the order they were sent. Messages from two different actors don't have any order relative to each other, so assert on them with `ExpectMsgAllOfAsync`; and
-5. State shared between tests. Each test gets a fresh `ActorSystem`, but static fields, files and databases don't reset themselves.
+4. Assuming an order that isn't guaranteed. Messages from one sender to one receiver arrive in the order they were sent. Messages from two different actors don't have any order relative to each other, so assert on them with `ExpectMsgAllOfAsync`;
+5. State shared between tests. Each test gets a fresh `ActorSystem`, but static fields, files and databases don't reset themselves;
+6. Blocking assertions. Synchronous `ExpectMsg` and `AwaitAssert` calls hold thread pool threads that the actors under test need, which only hurts when many tests run in parallel. Switch to the async forms, as [Why Use the Async Assertions?](#why-use-the-async-assertions) describes; and
+7. Leaked `ActorSystem`s. A `DisposeAsync` override that never calls `base.DisposeAsync()` leaves every test's `ActorSystem` running, and the suite gets slower with each test until unrelated tests time out. See [Fixing CS0114 After Upgrading to v1.5.72](#fixing-cs0114-after-upgrading-to-v1572).
 
 ## Further Reading
 
@@ -287,7 +389,8 @@ Most flaky actor tests come down to one of five mistakes:
 6. [Multi-Node Testing](xref:multi-node-testing)
 7. [Fault Tolerance](xref:fault-tolerance)
 8. [Akka.TestKit Configuration Reference](../configuration/modules/akka.testkit.md)
-9. The [long-running tasks sample](https://github.com/petabridge/akkadotnet-code-samples/tree/master/src/async/long-running-tasks), which tests a batch-import actor with Akka.Hosting.TestKit and `AwaitConditionAsync`.
-10. ["Akka.NET v1.5: No Hocon, No Lighthouse, No Problem"](https://petabridge.com/blog/akkadotnet-1.5-no-hocon-no-lighthouse-no-problem/), on putting your production Akka.Hosting configuration under test.
-11. ["Don't Build Your Own Bespoke Company Frameworks on Top of Akka.NET"](https://petabridge.com/blog/akkadotnet-application-management-best-practices/), on keeping business rules in pure functions so actor tests stay small.
-12. ["Why We Removed FluentAssertions from Akka.NET"](https://petabridge.com/blog/why-akkadotnet-remove-fluentassertions/), including a mapping from FluentAssertions calls to xUnit assertions.
+9. [Akka.NET v1.5 Upgrade Advisories](xref:akkadotnet-v15-upgrade-advisories)
+10. The [long-running tasks sample](https://github.com/petabridge/akkadotnet-code-samples/tree/master/src/async/long-running-tasks), which tests a batch-import actor with Akka.Hosting.TestKit and `AwaitConditionAsync`.
+11. ["Akka.NET v1.5: No Hocon, No Lighthouse, No Problem"](https://petabridge.com/blog/akkadotnet-1.5-no-hocon-no-lighthouse-no-problem/), on putting your production Akka.Hosting configuration under test.
+12. ["Don't Build Your Own Bespoke Company Frameworks on Top of Akka.NET"](https://petabridge.com/blog/akkadotnet-application-management-best-practices/), on keeping business rules in pure functions so actor tests stay small.
+13. ["Why We Removed FluentAssertions from Akka.NET"](https://petabridge.com/blog/why-akkadotnet-remove-fluentassertions/), including a mapping from FluentAssertions calls to xUnit assertions.

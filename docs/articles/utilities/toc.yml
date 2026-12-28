@@ -2,8 +2,12 @@
   href: event-bus.md
 - name: Logging
   href: logging.md
+- name: Semantic Logging
+  href: semantic-logging.md
 - name: Serilog
   href: serilog.md
+- name: Actor Lifecycle Telemetry
+  href: actor-telemetry.md
 - name: Circuit Breaker
   href: circuit-breaker.md
 - name: Lease

@@ -38,7 +38,7 @@ A `IKillSwitch` can control the completion of one or multiple streams, and there
 
 ### UniqueKillSwitch
 
-``UniqueKillSwitch`` allows to control the completion of **one** materialized ``Graph`` of ``FlowShape``. Refer to the
+``UniqueKillSwitch`` controls the completion of _one_ materialized ``Graph`` of ``FlowShape``. Refer to the
 below for usage examples.
 
 * **Shutdown**
@@ -92,6 +92,25 @@ A `BroadcastHub` can be used to consume elements from a common producer by a dyn
 
 The resulting `Source` can be materialized any number of times, each materialization effectively attaching a new subscriber. If there are no subscribers attached to this hub then it will not drop any elements but instead backpressure the upstream producer until subscribers arrive. This behavior can be tweaked by using the combinators `Buffer` for example with a drop strategy, or just attaching a subscriber that drops all messages. If there are no other subscribers, this will ensure that the producer is kept drained (dropping all elements) and once a new subscriber arrives it will adaptively slow down, ensuring no more messages are dropped.
 
+#### Waiting for Consumers Before Broadcasting
+
+A `BroadcastHub` starts pulling from its producer as soon as it's materialized. A new consumer starts from the oldest element still in the hub's buffer, and the hub frees an element once every attached consumer has read it. So if one consumer attaches a few milliseconds before another, the first one can already be consuming while the second is still starting up, and the second one never sees those first elements. With a finite or replayed source, such as an event history or a file, that means a consumer that's missing data with no error to tell you.
+
+When you know how many consumers must see the stream from its first element, pass that number as `startAfterNrOfConsumers`:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Streams/BroadcastHubConsumerThresholdDocTests.cs?name=broadcast-hub-start-after)]
+
+The hub doesn't pull from its producer until that many consumers have attached, so both projections receive event 1 through event 1,000, no matter which one attaches first. The default, used by `BroadcastHub.Sink<T>(bufferSize)` and `BroadcastHub.Sink<T>()`, is 0: start right away.
+
+A few things worth pointing out here:
+
+1. The threshold only applies at startup. Once the hub has started, consumers that leave don't pause it again, and consumers that join later start from the oldest element still buffered;
+2. If fewer consumers than the threshold ever attach, the hub never pulls and the producer stays backpressured indefinitely. If a stream never starts, check that every consumer was actually materialized;
+3. While the hub waits, a backpressure-aware producer such as `Source.Queue` with `OverflowStrategy.Backpressure` holds its offers, but a producer that can't be backpressured, such as `Source.Tick`, drops elements in the meantime; and
+4. `bufferSize` has the same rules as the other overload: a power of two, less than 4096. `startAfterNrOfConsumers` must be 0 or greater.
+
+`startAfterNrOfConsumers` is available since v1.5.59. `PartitionHub.Sink` has a parameter with the same name and the same meaning.
+
 ### Combining Dynamic Stages to Build a Simple Publish-Subscribe Service
 
 The features provided by the Hub implementations are limited by default. This is by design, as various combinations can be used to express additional features like unsubscribing producers or consumers externally. We show here an example that builds a `Flow` representing a publish-subscribe channel. The input of the `Flow` is published to all subscribers while the output streams all the elements published.
@@ -114,7 +133,8 @@ The resulting `Flow` now has a type of `Flow<string, string, UniqueKillSwitch>` 
 
 ### Using the PartitionHub
 
-**This is a [may change](xref:may-change) feature**
+> [!NOTE]
+> `PartitionHub` is a [may change](xref:may-change) API: its signature can still change in a minor release.
 
 A `PartitionHub` can be used to route elements from a common producer to a dynamic set of consumers.
 The selection of consumer is done with a function. Each element can be routed to only one consumer.
@@ -160,3 +180,10 @@ Note that this is a moving target since the elements are consumed concurrently. 
 a hub that routes to the consumer with least buffered elements:
 
 [!code-csharp[HubsDocTests.cs](../../../src/core/Akka.Docs.Tests/Streams/HubsDocTests.cs?name=partition-hub-fastest)]
+
+## Further Reading
+
+1. [Channels and IAsyncEnumerable](xref:streams-channels-async-enumerable) connects streams to `System.Threading.Channels` and `IAsyncEnumerable<T>`.
+2. [Integration](xref:streams-integration) covers `Source.Queue`, `Source.ActorRef` and sending stream elements to actors.
+3. [Error Handling in Streams](xref:error-handling) covers recovering from failures inside a running graph.
+4. ["Introduction to Akka.Streams"](https://petabridge.com/blog/introduction-akkadotnet-streams/) introduces the stream building blocks, including the hubs.

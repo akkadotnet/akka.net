@@ -15,69 +15,39 @@ Cluster sharding is useful in cases when you want to contact with cluster actors
 
 Cluster sharding can operate in 2 modes, configured via `akka.cluster.sharding.state-store-mode` HOCON configuration:
 
-1. `persistence` (**default**) depends on Akka.Persistence module. In order to use it, you'll need to specify an event journal accessible by all of the participating nodes. An information about the particular shard placement is stored in a persistent cluster singleton actor known as *coordinator*. In order to guarantee consistent state between different incarnations, coordinator stores its own state using Akka.Persistence event journals. **This setting is being deprecated after 1.5 - please move to using `state-store-mode=ddata` for all new and existing applications**.
+1. `persistence` (the default) depends on Akka.Persistence. Shard placement is held by a cluster singleton called the *coordinator*, which stores its state in an Akka.Persistence journal that every participating node can reach. This mode is deprecated: use `state-store-mode = ddata` for all new and existing applications.
 2. `ddata` depends on Akka.DistributedData module. It uses Conflict-free Replicated Data Types (CRDT) to ensure eventually consistent shard placement and global availability via node-to-node replication and automatic conflict resolution. In this mode event journals don't have to be configured.
 
 Cluster sharding may be active only on nodes in `Up` status - so the ones fully recognized and acknowledged by every other node in a cluster.
 
 ## Quick Start
 
-Actors managed by cluster sharding are called **entities** and can be automatically distributed across multiple nodes inside the cluster. One entity instance may live only at one node at the time, and can be communicated with via `ShardRegion` without need to know, what it's exact node location is.
+Actors managed by cluster sharding are called *entities*. Sharding spreads them across the nodes of the cluster, keeps one instance of each entity at a time, and routes messages to it through a `ShardRegion`, so you never need to know which node an entity lives on.
 
-Example:
+With Akka.Hosting, which is the recommended setup, `WithShardRegion<TKey>` starts the region when the `ActorSystem` starts and registers it in the `ActorRegistry`:
 
-```csharp
-// define envelope used to message routing
-public sealed class ShardEnvelope
-{
-    public readonly int ShardId;
-    public readonly int EntityId;
-    public readonly object Message;
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Hosting/ClusteringSamples.cs?name=sharding-region)]
 
-    ...
-}
+[Cluster Sharding and Singletons With Akka.Hosting](xref:hosting-cluster-sharding) walks through the messages, the extractor and the entity behind that sample.
 
-// define, how shard id, entity id and message itself should be resolved
-public sealed class MessageExtractor : IMessageExtractor
-{
-    public string EntityId(object message) => (message as ShardEnvelope)?.EntityId.ToString();
+Without Akka.Hosting, call `ClusterSharding.StartAsync` yourself. You need a message extractor, which tells sharding which entity a message is for and which shard that entity lives in:
 
-    public string ShardId(object message) => (message as ShardEnvelope)?.ShardId.ToString();
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Clustering/ShardingSupervisionSamples.cs?name=sharding-hashcode-extractor)]
 
-    public object EntityMessage(object message) => (message as ShardEnvelope)?.Message;
-}
+Then start the region and send messages through it:
 
-// register actor type as a sharded entity
-var region = await ClusterSharding.Get(system).StartAsync(
-    typeName: "my-actor",
-    entityPropsFactory: s => Props.Create(() => new MyActor(s)),
-    settings: ClusterShardingSettings.Create(system),
-    messageExtractor: new MessageExtractor());
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Clustering/ShardingSupervisionSamples.cs?name=sharding-start-region)]
 
-// send message to entity through shard region
-region.Tell(new ShardEnvelope(shardId: 1, entityId: 1, message: "hello"))
-```
+`StartAsync` returns the `IActorRef` of the `ShardRegion` for this entity type. Every node that hosts this entity type must start the region with the same `typeName` and an extractor that gives the same answers. Wait for the node to join the cluster before you start regions, or the start-up asks can time out.
 
-In this example, we first specify way to resolve our message recipients in context of sharded entities. For this, specialized message type called `ShardEnvelope` and resolution strategy called `MessageExtractor` have been specified. That part can be customized, and shared among many different shard regions, but it needs to be uniform among all nodes.
+> [!NOTE]
+> Sharded entity actors live under the `/system` part of the actor hierarchy, not under `/user`. When an `ActorSystem` terminates, `/user` actors stop first, which gives sharding time to hand this node's entities over to the remaining nodes before its own actors stop.
 
-Second part of an example is registering custom actor type as sharded entity using `ClusterSharding.Start` or `ClusterSharding.StartAsync` methods. Result is the `IActorRef` to shard region used to communicate between current actor system and target entities. Shard region must be specified once per each type on each node, that is expected to participate in sharding entities of that type. Keep in mind, that it's recommended to wait for the current node to first fully join the cluster before initializing a shard regions in order to avoid potential timeouts.
+The `entityPropsFactory` receives the entity id, so the entity can use it, for example as its `PersistenceId`.
 
-> N.B. Sharded entity actors are automatically created by the Akka.Cluster.Sharding guardian actor hierarchy, hence why they live under the `/system` portion of the actor hierarchy. This is done intentionally - in the event of an `ActorSystem` termination the `/user` side of the actor hierarchy is always terminated first before the `/system` actors are.
->
-> Therefore, this design gives the sharding system a chance to hand over all of the sharded entity actors running on the terminating node over to the other remaining nodes in the cluster.
+To message entities from a node that shouldn't host any, start a `ShardRegionProxy` instead:
 
-In some cases, the actor may need to know the `entityId` associated with it. This can be achieved using the `entityPropsFactory` parameter to `ClusterSharding.Start` or `ClusterSharding.StartAsync`. The entity ID will be passed to the factory as a parameter, which can then be used in the creation of the actor.
-
-In case when you want to send message to entities from specific node, but you don't want that node to participate in sharding itself, you can use `ShardRegionProxy` for that.
-
-Example:
-
-```csharp
-var proxy = ClusterSharding.Get(system).StartProxy(
-    typeName: "my-actor",
-    role: null,
-    messageExtractor: new MessageExtractor());
-```
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Clustering/ShardingSupervisionSamples.cs?name=sharding-start-proxy)]
 
 ## Shards
 
@@ -122,7 +92,7 @@ If you are interested in ensuring that all messages are guaranteed to be deliver
 
 ## Passivation
 
-To reduce memory consumption, you may decide to stop entities after some period of inactivity using `Context.SetReceiveTimeout(timeout)`. In order to make cluster sharding aware of stopping entities, **DON'T use `Context.Stop(Self)` on the entities**, as this may result in losing messages. Instead send a `ShardRegion.Passivate` message to current entity `Context.Parent` (which is shard itself in this case). This will inform shard to stop forwarding messages to target entity, and buffer them instead until it's terminated. Once that happens, if there are still some messages buffered, entity will be reincarnated and messages flushed to it automatically.
+To reduce memory consumption, you may decide to stop entities after some period of inactivity using `Context.SetReceiveTimeout(timeout)`. To make cluster sharding aware of stopping entities, don't use `Context.Stop(Self)` on the entities, as this may result in losing messages. Instead send a `ShardRegion.Passivate` message to current entity `Context.Parent` (which is shard itself in this case). This will inform shard to stop forwarding messages to target entity, and buffer them instead until it's terminated. Once that happens, if there are still some messages buffered, entity will be reincarnated and messages flushed to it automatically.
 
 ### Automatic Passivation
 
@@ -130,41 +100,13 @@ The entities can be configured to be automatically passivated if they haven't re
 
 ## Remembering Entities
 
-By default, when a shard is re-balanced to another node, the entities it stored before migration, are NOT started immediately after. Instead they are recreated ad-hoc, when new messages are incoming. This behavior can be modified by `akka.cluster.sharding.remember-entities = true` configuration. It will instruct shards to keep their state between re-balances - it also comes with extra cost due to necessity of persisting information about started/stopped entities. Additionally a message extractor logic must be aware of `ShardRegion.StartEntity` message:
+By default, when a shard moves to another node, its entities aren't started there right away. Each one is recreated when the next message for it arrives. Set `akka.cluster.sharding.remember-entities = on` (`RememberEntities = true` in Akka.Hosting's `ShardOptions`) and the shard records every entity it starts and stops, then restarts all of them wherever the shard lands next. The cost is a write to the remember entities store for every entity start and stop.
 
-```csharp
-public sealed class ShardEnvelope
-{
-    public readonly int EntityId;
-    public readonly object Message;
-
-    ...
-}
-
-public sealed class MessageExtractor : HashCodeMessageExtractor
-{
-    public MessageExtractor() : base(maxNumberOfShards: 100) { }
-
-    public string EntityId(object message) 
-    {
-        switch(message)
-        {
-            case ShardEnvelope e: return e.EntityId;
-            case ShardRegion.StartEntity start: return start.EntityId;
-        }
-    } 
-    public object EntityMessage(object message) => (message as ShardEnvelope)?.Message ?? message;
-}
-```
-
-> ![IMPORTANT]
-> Since [Akka.NET v1.5.15](https://github.com/akkadotnet/akka.net/releases/tag/1.5.15) Akka.Cluster.Sharding will now automatically handle `ShardRegion.StartEntity` messages for you and will raise an analyzer warning [`AK2001`](xref:AK2001) if you attempt to handle them in your message extractors.
-
-Using `ShardRegion.StartEntity` implies, that you're able to infer a shard id given an entity id alone. For this reason, in example above we modified a cluster sharding routing logic to make use of `HashCodeMessageExtractor` - in this variant, shard id doesn't have to be provided explicitly, as it will be computed from the hash of entity id itself. Notice a `maxNumberOfShards`, which is the maximum available number of shards allowed for this type of an actor - this value must never change during a single lifetime of a cluster.
+To restart a remembered entity, the shard sends it a `ShardRegion.StartEntity` message that carries only the entity id. Sharding handles `StartEntity` for you, and analyzer rule [AK2001](xref:AK2001) warns if your extractor tries to. Your extractor does have to compute the shard id from the entity id alone. `HashCodeMessageExtractor`, used in the [Quick Start](#quick-start), does exactly that: the shard id is a hash of the entity id modulo `maxNumberOfShards`. That's also why `maxNumberOfShards` must never change during the lifetime of a cluster: changing it moves existing entity ids to different shards.
 
 ### Remember Entities Store
 
-As of Akka.NET v1.5, there is now a dedicated setting for storing data about remembered entities:
+`remember-entities-store` decides where the shards record their remembered entities:
 
 ```hocon
 akka.cluster.sharding{
@@ -254,7 +196,7 @@ akka.cluster.sharding.snapshot-plugin-id = akka.persistence.snapshot-store.shard
 
 #### Remember Entities Distributed Data Mode
 
-It's recommended to use `state-store-mode=eventsourced` as it's much faster and more scalable than `ddata`, but in case you can't use Akka.Persistence for some reason you can still use DData.
+Use `remember-entities-store = eventsourced` when you can: it's faster and scales better than `ddata`. Use `ddata` when you can't use Akka.Persistence.
 
 You can enable DData mode by setting these configuration:
 
@@ -277,9 +219,9 @@ For supporting remembered entities in an environment without disk storage but wi
 
 ### Terminating Remembered Entities
 
-One complication that  `akka.cluster.sharding.remember-entities = true` introduces is that your sharded entity actors can no longer be terminated through the normal Akka.NET channels, i.e. `Context.Stop(Self)`, `PoisonPill.Instance`, and the like. This is because as part of the `remember-entities` contract - the sharding system is going to insist on keeping all remembered entities alive until explicitly told to stop.
+With `akka.cluster.sharding.remember-entities = on`, stopping an entity through the normal Akka.NET channels (`Context.Stop(Self)`, `PoisonPill.Instance` and the like) doesn't stop it for good. The shard treats an entity that stops without sending `Passivate` first as a crash and starts it again after `akka.cluster.sharding.entity-restart-backoff` (10 seconds by default), or sooner if a message for it arrives. The only exceptions are stops decided by the shard's supervisor strategy - see [Supervising Entity Actors](#supervising-entity-actors).
 
-To terminate a remembered entity, the sharded entity actor needs to send a [`Passivate` command](xref:Akka.Cluster.Sharding.Passivate) *to its parent actor* in order to signal to the sharding system that we no longer need to remember this particular entity.
+To terminate a remembered entity, the sharded entity actor needs to send a [`Passivate` command](xref:Akka.Cluster.Sharding.Passivate) *to its parent actor* to signal to the sharding system that we no longer need to remember this particular entity.
 
 ```csharp
 protected override bool ReceiveCommand(object message)
@@ -312,6 +254,52 @@ protected override bool ReceiveCommand(object message)
 It is common to simply use `Context.Parent.Tell(new Passivate(PoisonPill.Instance));` to passivate and shutdown remembered-entity actors.
 
 To recreate a remembered entity actor after it has been passivated all you have to do is message the `ShardRegion` actor with a message containing the entity's `EntityId` again just like how you instantiated the actor the first time.
+
+## Supervising Entity Actors
+
+Available since v1.5.45.
+
+The `Shard` actor is the parent of every entity in it, so it supervises them like any other parent supervises its children. Most of the time the default is what you want: an entity that throws restarts with fresh state and carries on. It goes wrong when restarting can't help, such as an entity whose stored state is corrupt or one that fails on every message. That entity restarts forever, and if it's a remembered entity, stopping it doesn't help either, because the shard brings it back.
+
+### What Does the Shard Do by Default?
+
+`ClusterShardingSettings.SupervisorStrategy` is `null` by default, which means the shard uses a built-in `ShardSupervisionStrategy` with Akka.NET's default decider:
+
+1. `ActorInitializationException` (thrown from the constructor or `PreStart`), `ActorKilledException` and `DeathPactException` stop the entity; and
+2. Every other exception restarts it, with no limit on the number of restarts.
+
+A stopped entity is removed from its shard, and the next message for its id starts a new instance. Remembered entities follow the rules in [How Remembered Entities Handle Stop Decisions](#how-remembered-entities-handle-stop-decisions).
+
+### Setting a Supervisor Strategy
+
+Pass your own strategy to `ClusterShardingSettings.WithSupervisorStrategy`. This one stops entities whose state is corrupt, restarts them for everything else, and stops any entity that fails 4 times within a minute:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Clustering/ShardingSupervisionSamples.cs?name=sharding-supervisor-strategy)]
+
+The decider falls back to `SupervisorStrategy.DefaultDecider`, so constructor and `PreStart` failures still stop the entity instead of restarting it in a loop. `maxNrOfRetries: 3` allows 3 restarts inside the `withinTimeRange` window, so the 4th failure in a minute stops the entity.
+
+Always build your strategy on `ShardSupervisionStrategy`, by constructing it or by inheriting from it. Unlike a plain `OneForOneStrategy`, it tells the shard when it stops an entity, and that's what lets a remembered entity be forgotten. A plain `OneForOneStrategy` still stops the entity, but the shard can't tell that apart from an entity stopping on its own, so it restarts a remembered entity after `entity-restart-backoff` and the crash loop continues. For the same reason, don't call `WithMaxNrOfRetries` on a `ShardSupervisionStrategy`: it returns a plain `OneForOneStrategy`. Pass the limits to the constructor instead.
+
+### Setting a Supervisor Strategy With Akka.Hosting
+
+`ShardOptions` doesn't have a supervisor strategy property, so `WithShardRegion` always uses the default. To use your own, start the region from a `WithActors` delegate and register it yourself:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Clustering/ShardingSupervisionSamples.cs?name=sharding-supervisor-hosting)]
+
+The region is registered under `OrderRegion`, so the rest of your code finds it with `IRequiredActor<OrderRegion>` exactly as it would a region started with `WithShardRegion`. `ShardOptions` doesn't apply to a region you start yourself: set options such as remember entities and the state store mode on `ClusterShardingSettings`, as the sample does, or in HOCON under `akka.cluster.sharding`, which `ClusterShardingSettings.Create(system)` reads.
+
+### How Remembered Entities Handle Stop Decisions
+
+Remembered entities honor the shard's supervisor strategy. When the strategy stops a remembered entity, either because the decider returned `Directive.Stop` or because the entity went over its restart limit, the shard:
+
+1. Stops the entity and logs an error: `Remembered entity <id> was stopped: <reason>`, where the reason is the restart limit or the `Directive.Stop` decision;
+2. Removes the entity from the remember entities store, the same as if it had passivated;
+3. Buffers any messages for the entity that arrive while it's stopping. If there are any once the removal is written, the shard starts a new instance and delivers them, so a burst of transient failures doesn't drop traffic; and
+4. Otherwise leaves the entity stopped. It isn't restarted after a rebalance or a full cluster restart, only when a new message for its id arrives.
+
+Compare that with a remembered entity that stops itself without sending `Passivate`, which the shard restarts after `entity-restart-backoff` (see [Terminating Remembered Entities](#terminating-remembered-entities)).
+
+The default strategy restarts without limit, so a remembered entity that throws on every message never reaches step 1. In production that shows up as the same entity id logging the same exception over and over. Set a restart limit with `ShardSupervisionStrategy` if your remembered entities can get into a state that a restart won't fix.
 
 ## Retrieving Sharding State
 
@@ -448,10 +436,18 @@ shard id by applying murmur hash algorithm on the entity id so we don't need to 
 
 ### Migrating to Different Sharding State Storage Modes
 
-After you've gone live with Akka.Cluster.Sharding, one day you might decide it'd be better to migrate from `state-store-mode=persistence` to `state-store-mode=ddata` as the latter is more performant and resilient, plus the former (persistence) will be deprecated eventually.
+`state-store-mode=persistence` is deprecated, so a cluster that uses it should move to `state-store-mode=ddata`, which is also faster and more resilient.
 
-Migrating between storage modes requires a **full restart of your Akka.Cluster** as it's a significant, far-reaching change. You can see a demonstration of how to perform this upgrade in our ["Akka NET v1.5 New Features and Upgrade Guide" video beginning at 12:53](https://youtu.be/-UPestlIw4k?t=773).
+Migrating between storage modes requires a full restart of the whole cluster, not a rolling update, because every node has to agree on where shard state lives. You can see a demonstration of how to perform this upgrade in our ["Akka NET v1.5 New Features and Upgrade Guide" video beginning at 12:53](https://youtu.be/-UPestlIw4k?t=773).
 
 <!-- markdownlint-disable MD033 -->
 <iframe width="560" height="315" src="https://www.youtube.com/embed/-UPestlIw4k" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
 <!-- markdownlint-enable MD033 -->
+
+## Further Reading
+
+1. For the guided version of the Akka.Hosting setup that `WithShardRegion` builds on, see Bootcamp: ["Akka.Hosting, Routers, and Dependency Injection"](https://petabridge.com/bootcamp/lessons/unit-1/akka-hosting/).
+2. [Cluster Sharding and Singletons With Akka.Hosting](xref:hosting-cluster-sharding)
+3. [Reliable Delivery over Akka.Cluster.Sharding](xref:cluster-sharding-delivery)
+4. [Supervision](xref:supervision)
+5. ["Akka.Cluster.Sharding: Distribute and Rebalance .NET Entities"](https://petabridge.com/blog/distributing-state-with-cluster-sharding/)

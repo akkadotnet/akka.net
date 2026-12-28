@@ -34,9 +34,8 @@ i.e., the `parallelism` does not change the ordering of the messages. There is a
 advantage of using parallelism > 1 even though the actor will only process one message at a time,
 because then there is already a message in the mailbox when the actor has completed previous message.
 
-The actor must reply to the `Sender` for each message from the stream. That reply will complete
-the `CompletionStage` of the `Ask` and it will be the element that is emitted downstream
-from `SelectAsync`.
+The actor must reply to the `Sender` for each message from the stream. That reply completes
+the `Task` returned by `Ask`, and it's the element that `SelectAsync` emits downstream.
 
 ```csharp
 public class Translator : ReceiveActor
@@ -55,8 +54,8 @@ public class Translator : ReceiveActor
 
 The stream can be completed with failure by sending `Akka.Actor.Status.Failure` as reply from the actor.
 
-If the `Ask` fails due to a timeout, the stream will be completed with `TimeoutException` failure.
-If that is not the desired outcome, you can use `Recover` on the `Ask` `CompletionStage`.
+If the `Ask` times out, the stream fails with an `AskTimeoutException`. If you'd rather keep the
+stream running, catch the exception inside the `SelectAsync` function and return a fallback value.
 
 If you do not care about the replies, you can use `Sink.Ignore` after the `SelectAsync` stage
 and then the actor is effectively a sink of the stream.
@@ -99,8 +98,38 @@ It completes with `QueueOfferResult.Dropped` if the element was dropped. It can 
 `QueueOfferResult.Failure` when the stream failed or `QueueOfferResult.QueueClosed`
 when downstream processing is completed.
 
-When used from an actor, you typically `pipe` the result of the `Task` back to the actor
+When used from an actor, you typically `PipeTo` the result of the `Task` back to the actor
 to continue processing.
+
+In `OverflowStrategy.Backpressure` mode the queue holds at most one pending offer, meaning an offer that's
+waiting for buffer space or downstream demand.
+Wait for each `OfferAsync` to finish before you offer the next element. A second offer made while the first is
+still pending fails with an `IllegalStateException`. If several threads need to write into the same stream,
+use [`Source.Channel`](xref:streams-channels-async-enumerable#letting-several-producers-write-into-a-stream) instead.
+
+#### Giving Up on a Pending Offer
+
+A backpressured offer can wait as long as the stream stays busy. In request-handling code you usually want a
+deadline: if the stream can't take the element within two seconds, reject the request instead of holding the
+caller. `OfferAsync(T, CancellationToken)` does that. This stream holds one element at a time and runs it
+through slow downstream work:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Streams/SourceQueueDocTests.cs?name=source-queue-materialize)]
+
+And this helper gives each offer a deadline:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Streams/SourceQueueDocTests.cs?name=source-queue-offer-cancellation)]
+
+Cancelling the token while the offer is still pending removes it from the queue, and the returned task ends as
+cancelled, so awaiting it throws an `OperationCanceledException` that carries your token. The guarantee that
+matters: a cancelled element is never emitted into the stream, so retrying it or reporting it as rejected can't
+produce a duplicate. After the cancellation the queue accepts a new offer right away.
+
+Cancellation only affects an offer that hasn't been resolved yet. If the element was already enqueued, dropped,
+or rejected because the queue closed, cancelling the token does nothing and the task keeps that result. The same
+is true once `Complete()` has been called: offers pending at that point are still delivered.
+
+The cancellable overload is available since v1.5.69.
 
 ### Source.ActorRef
 
@@ -121,6 +150,25 @@ actor reference.
 
 The actor will be stopped when the stream is completed, failed, or cancelled from downstream;
 i.e., you can watch it to get notified when that happens.
+
+## Integrating with Channels and IAsyncEnumerable
+
+Outside of actors, most .NET code hands data around as a `System.Threading.Channels.Channel<T>` or an
+`IAsyncEnumerable<T>`. Akka.Streams has built-in stages for both directions, and backpressure carries across
+them as long as the channel is bounded:
+
+| Direction | API |
+|---|---|
+| `ChannelReader<T>` into a stream | `ChannelSource.FromReader(reader)` |
+| Concurrent writers into a stream | `Source.Channel<T>(bufferSize)`, which materializes a `ChannelWriter<T>` |
+| Stream into a new `ChannelReader<T>` | `ChannelSink.AsReader<T>(bufferSize)` |
+| Stream into an existing `ChannelWriter<T>` | `ChannelSink.FromWriter(writer, isOwner)`, also available as `Sink.FromWriter` |
+| `IAsyncEnumerable<T>` into a stream | `Source.From(() => asyncEnumerable)` |
+| Stream into `await foreach` | `source.RunAsAsyncEnumerable(materializer)` or `RunAsAsyncEnumerableBuffer` |
+
+The details that bite in production (who completes a channel through `isOwner`, how cancellation reaches an
+async iterator, and why each `await foreach` runs the stream again) are covered on
+[Channels and IAsyncEnumerable](xref:streams-channels-async-enumerable).
 
 ## Integrating with External Services
 
@@ -412,14 +460,14 @@ calls is limited by the buffer size (4) of the `ActorMaterializerSettings`.
 
 ### Integrating with Observables
 
-Starting from version 1.3.2, Akka.Streams offers integration with observables - both as possible sources and sinks for incoming events. In order to expose Akka.Streams runnable graph as an observable, use the `Sink.AsObservable<T>` method. Example:
+Akka.Streams can use an `IObservable<T>` as a source and expose a stream as an observable. To expose a runnable graph as an observable, use `Sink.AsObservable<T>`:
 
 ```csharp
 IObservable<int> observable = Source.From(new []{ 1, 2, 3 })
     .RunWith(Sink.AsObservable<int>(), materializer);
 ```
 
-In order to use an observable as an input source to Akka graph, you may want to use the `Source.FromObservable<T>` method. Example:
+To use an observable as the input of a graph, use `Source.FromObservable<T>`:
 
 ```csharp
 await Source.FromObservable(observable, maxBufferCapacity: 128, overflowStrategy: OverflowStrategy.DropHead)
@@ -462,7 +510,7 @@ Just like in case of `Source.FromObservable`, `Source.FromEvents` can take optio
 
 `Reactive Streams` defines a standard for asynchronous stream processing with non-blocking
 backpressure. It makes it possible to plug together stream libraries that adhere to the standard.
-Akka Streams is one such library.
+Akka.Streams is one such library.
 
 * Reactive Streams: <http://reactive-streams.org/>
 
@@ -485,7 +533,7 @@ and another library knows how to store author handles in a database:
 ISubscriber<Author> Storage
 ```
 
-Using an Akka Streams `Flow`, we can transform the stream and connect those:
+Using an Akka.Streams `Flow`, we can transform the stream and connect those:
 
 ```csharp
 var authors = Flow.Create<Tweet>()
@@ -570,307 +618,26 @@ Please note that a factory is necessary to achieve reusability of the resulting 
 
 ### Implementing Reactive Streams Publisher or Subscriber
 
-As described above any Akka Streams ``Source`` can be exposed as a Reactive Streams ``Publisher``,
-and any ``Sink`` can be exposed as a Reactive Streams ``Subscriber``. Therefore, we recommend that you
-implement Reactive Streams integrations with built-in stages or [custom stages](xref:custom-stream-processing).
+Any Akka.Streams `Source` can be exposed as a Reactive Streams `IPublisher`, and any `Sink` as an `ISubscriber`,
+so you don't need to implement either interface yourself. Build the integration from built-in stages, or write a
+[custom stage](xref:custom-stream-processing) when no built-in stage fits.
 
-For historical reasons, the `ActorPublisher` and `ActorSubscriber`  are
-provided to support implementing the Reactive Streams `Publisher` class and the `Subscriber` class with
-an `Actor` class.
+### Legacy: ActorPublisher and ActorSubscriber
 
-These can be consumed by other Reactive Stream libraries, or used as an Akka Streams `Source` class or `Sink` class.
+`ActorPublisher<T>` and `ActorSubscriber` (in `Akka.Streams.Actors`) are legacy APIs that make you track demand
+by hand, and they deadlock with remote actors if a `Request` signal is lost. Use these replacements instead:
 
-<!-- markdownlint-disable MD028 -->
-> [!WARNING]
-> `ActorPublisher` class and `ActorSubscriber` class will probably be deprecated in
-> future versions of Akka.
+1. To push elements from an actor into a stream, use [`Source.Queue`](#sourcequeue) with
+   `OverflowStrategy.Backpressure`, or [`Source.Channel`](xref:streams-channels-async-enumerable#letting-several-producers-write-into-a-stream)
+   when there are several producers;
+2. To deliver stream elements to an actor with backpressure, use [`SelectAsync` with `Ask`](#selectasync--ask)
+   or [`Sink.ActorRefWithAck`](#sinkactorrefwithack); and
+3. For anything else, write a [custom `GraphStage`](xref:custom-stream-processing).
 
-> [!WARNING]
-> `ActorPublisher` class and `ActorSubscriber` class cannot be used with remote actors,
-> because if signals of the Reactive Streams protocol (e.g., ``Request``) are lost the
-> stream may deadlock.
-<!-- markdownlint-enable MD028 -->
+## Further Reading
 
-### ActorPublisher
-
-Extend `Akka.Streams.Actor.ActorPublisher` to implement a stream publisher that keeps track of the subscription lifecycle and requested elements.
-
-Here is an example of such an actor. It dispatches incoming jobs to the attached subscriber:
-
-```csharp
-public sealed class Job
-{
-    public Job(string payload)
-    {
-        Payload = payload;
-    }
-
-    public string Payload { get; }
-}
-
-public sealed class JobAccepted
-{
-    public static JobAccepted Instance { get; } = new JobAccepted();
-
-    private JobAccepted() { }
-}
-
-public sealed class JobDenied
-{
-    public static JobDenied Instance { get; } = new JobDenied();
-
-    private JobDenied() { }
-}
-
-public class JobManager : Actors.ActorPublisher<Job>
-{
-    public static Props Props { get; } = Props.Create<JobManager>();
-    
-    private List<Job> _buffer;
-    private const int MaxBufferSize = 100;
-
-    public JobManager()
-    {
-        _buffer = new List<Job>();
-    }
-
-    protected override bool Receive(object message)
-    {
-        return message.Match()
-            .With<Job>(job =>
-            {
-                if (_buffer.Count == MaxBufferSize)
-                    Sender.Tell(JobDenied.Instance);
-                else
-                {
-                    Sender.Tell(JobAccepted.Instance);
-                    if (_buffer.Count == 0 && TotalDemand > 0)
-                        OnNext(job);
-                    else
-                    {
-                        _buffer.Add(job);
-                        DeliverBuffer();
-                    }
-                }
-            })
-            .With<Request>(DeliverBuffer)
-            .With<Cancel>(() => Context.Stop(Self))
-            .WasHandled;
-    }
-
-    private void DeliverBuffer()
-    {
-        if (TotalDemand > 0)
-        {
-            // totalDemand is a Long and could be larger than
-            // what _buffer.Take and Skip can accept
-            if (TotalDemand < int.MaxValue)
-            {
-                var use = _buffer.Take((int) TotalDemand).ToList();
-                _buffer = _buffer.Skip((int) TotalDemand).ToList();
-                use.ForEach(OnNext);
-            }
-            else
-            {
-                var use = _buffer.Take(int.MaxValue).ToList();
-                _buffer = _buffer.Skip(int.MaxValue).ToList();
-                use.ForEach(OnNext);
-                DeliverBuffer();
-            }
-        }
-    }
-}
-```
-
-You send elements to the stream by calling ``OnNext``. You are allowed to send as many
-elements as have been requested by the stream subscriber. This amount can be inquired with
-``TotalDemand``. It is only allowed to use ``OnNext`` when ``IsActive`` and ``TotalDemand > 0``;
-otherwise, ``OnNext`` will throw ``IllegalStateException``.
-
-When the stream subscriber requests more elements, the ``ActorPublisherMessage.Request`` message
-is delivered to this actor, and you can act on that event. The ``TotalDemand``
-is updated automatically.
-
-When the stream subscriber cancels the subscription the ``ActorPublisherMessage.Cancel`` message
-is delivered to this actor. After that, subsequent calls to ``OnNext`` will be ignored.
-
-You can complete the stream by calling ``OnComplete``. After that you are not allowed to
-call ``OnNext``, ``OnError``, and ``OnComplete``.
-
-You can terminate the stream with failure by calling ``OnError``. After that you are not allowed to
-call ``OnNext``, ``OnError``, and ``OnComplete``.
-
-If you suspect that this ``ActorPublisher`` may never get subscribed to, you can set the ``SubscriptionTimeout``
-property to provide a timeout after which this Publisher should be considered canceled. The actor will be notified when
-the timeout triggers via an ``ActorPublisherMessage.SubscriptionTimeoutExceeded`` message and MUST then perform
-cleanup and stop itself.
-
-If the actor is stopped the stream will be completed, unless it was not already terminated with
-failure, completed, or canceled.
-
-More detailed information can be found in the API documentation.
-
-This is how it can be used as an input `Source` to a `Flow`:
-
-```csharp
-var jobManagerSource = Source.ActorPublisher<Job>(JobManager.Props);
-var actorRef = Flow.Create<Job>()
-    .Select(job => job.Payload.ToUpper())
-    .Select(elem =>
-    {
-        Console.WriteLine(elem);
-        return elem;
-    })
-    .To(Sink.Ignore<string>())
-    .RunWith(jobManagerSource, materializer);
-
-actorRef.Tell(new Job("a"));
-actorRef.Tell(new Job("b"));
-actorRef.Tell(new Job("c"));
-```
-
-You can only attach one subscriber to this publisher. Use a ``Broadcast``-element or attach a ``Sink.AsPublisher(true)`` to enable multiple subscribers.
-
-### ActorSubscriber
-
-Extend `Akka.Streams.Actor.ActorSubscriber` to make your class a stream subscriber with full control of stream backpressure. It will receive `OnNext`, `OnComplete`, and `OnError` messages from the stream. It can also receive other, non-stream messages, in the same way as any actor.
-
-Here is an example of such an actor. It dispatches incoming jobs to child worker actors:
-
-```csharp
-public class Message
-{
-    public int Id { get; }
-
-    public IActorRef ReplyTo { get; }
-
-    public Message(int id, IActorRef replyTo)
-    {
-        Id = id;
-        ReplyTo = replyTo;
-    }
-}
-
-public class Work
-{
-    public Work(int id)
-    {
-        Id = id;
-    }
-
-    public int Id { get; }
-}
-
-public class Reply
-{
-    public Reply(int id)
-    {
-        Id = id;
-    }
-
-    public int Id { get; }
-}
-
-public class Done
-{
-    public Done(int id)
-    {
-        Id = id;
-    }
-
-    public int Id { get; }
-}
-
-public class WorkerPool : Actors.ActorSubscriber
-{
-    public static Props Props { get; } = Props.Create<WorkerPool>();
-        
-    private class Strategy : MaxInFlightRequestStrategy
-    {
-        private readonly Dictionary<int, IActorRef> _queue;
-
-        public Strategy(int max, Dictionary<int, IActorRef> queue) : base(max)
-        {
-            _queue = queue;
-        }
-
-        public override int InFlight => _queue.Count;
-    }
-
-    private const int MaxQueueSize = 10;
-    private readonly Dictionary<int, IActorRef> _queue;
-    private readonly Router _router;
-
-    public WorkerPool()
-    {
-        _queue = new Dictionary<int, IActorRef>();
-        var routees = new Routee[]
-        {
-            new ActorRefRoutee(Context.ActorOf<Worker>()),
-            new ActorRefRoutee(Context.ActorOf<Worker>()),
-            new ActorRefRoutee(Context.ActorOf<Worker>())
-        };
-        _router = new Router(new RoundRobinRoutingLogic(), routees);
-        RequestStrategy = new Strategy(MaxQueueSize, _queue);
-    }
-
-    public override IRequestStrategy RequestStrategy { get; }
-
-    protected override bool Receive(object message)
-    {
-        return message.Match()
-            .With<OnNext>(next =>
-            {
-                var msg = next.Element as Message;
-                if (msg != null)
-                {
-                    _queue.Add(msg.Id, msg.ReplyTo);
-                    if (_queue.Count > MaxQueueSize)
-                        throw new IllegalStateException($"Queued too many : {_queue.Count}");
-                    _router.Route(new Work(msg.Id), Self);
-                }
-            })
-            .With<Reply>(reply =>
-            {
-                _queue[reply.Id].Tell(new Done(reply.Id));
-                _queue.Remove(reply.Id);
-            })
-            .WasHandled;
-    }
-}
-
-public class Worker : ReceiveActor
-{
-    public Worker()
-    {
-        Receive<Work>(work =>
-        {
-            //...
-            Sender.Tell(new Reply(work.Id));
-        });
-    }
-}
-```
-
-Subclass must define the ``RequestStrategy`` to control stream backpressure.
-After each incoming message, the ``ActorSubscriber`` will automatically invoke
-the ``IRequestStrategy.RequestDemand`` and propagate the returned demand to the stream.
-
-* The provided ``WatermarkRequestStrategy`` is a good strategy if the actor performs work itself.
-* The provided ``MaxInFlightRequestStrategy`` is useful if messages are queued internally or
-  delegated to other actors.
-* You can also implement a custom ``IRequestStrategy``, or call ``Request`` manually together with
-  ``ZeroRequestStrategy`` or some other strategy. In that case,
-  you must also call ``Request`` when the actor is started or when it is ready; otherwise,
-  it will not receive any elements.
-
-More detailed information can be found in the API documentation.
-
-This is how it can be used as an output `Sink` to a `Flow`:
-
-```csharp
-var n = 118;
-Source.From(Enumerable.Range(1, n))
-    .Select(x => new Message(x, replyTo))
-    .RunWith(Sink.ActorSubscriber<Message>(WorkerPool.Props), materializer);
-```
+1. [Channels and IAsyncEnumerable](xref:streams-channels-async-enumerable) covers the `System.Threading.Channels` and `IAsyncEnumerable<T>` stages in depth.
+2. [Dynamic Stream Handling](xref:streams-dynamic-handling) covers kill switches and the hubs for attaching producers and consumers at runtime.
+3. [Custom Stream Processing](xref:custom-stream-processing) shows how to write your own `GraphStage`.
+4. ["Solving Major Database Contention Problems with Throttling and Akka.NET Streams"](https://petabridge.com/blog/db-contention-akka-streams/) uses `Source.Queue` with backpressure in front of a database.
+5. ["Introduction to Akka.Streams"](https://petabridge.com/blog/introduction-akkadotnet-streams/) introduces sources, flows, sinks and backpressure.
