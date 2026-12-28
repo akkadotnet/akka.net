@@ -312,6 +312,22 @@ namespace Akka.Actor
         /// <summary>
         /// INTERNAL API
         ///
+        /// Used to exit the CLR when <c>akka.coordinated-shutdown.exit-clr = on</c>. Defaults to
+        /// <see cref="Environment.Exit"/>; replaced only in tests.
+        /// </summary>
+        internal Action<int> ExitClr { get; set; } = Environment.Exit;
+
+        /// <summary>
+        /// INTERNAL API
+        ///
+        /// The exit code to use when exiting the CLR: the <see cref="Reason.ExitCode"/> of the
+        /// <see cref="ShutdownReason"/> that triggered the run, or 0 if no run has been started.
+        /// </summary>
+        internal int ClrExitCode => ShutdownReason?.ExitCode ?? (int)CommonExitCodes.Ok;
+
+        /// <summary>
+        /// INTERNAL API
+        ///
         /// Signals when CLR shutdown hooks have been completed
         /// </summary>
         internal Task<Done> ClrShutdownTask => _hooksRunPromise.Task;
@@ -681,7 +697,7 @@ namespace Akka.Actor
                         {
                             if (!system.WhenTerminated.Wait(timeout) && !coord._runningClrHook)
                             {
-                                Environment.Exit(coord.ShutdownReason?.ExitCode ?? 0);
+                                coord.ExitClr(coord.ClrExitCode);
                             }
                         });
                     }
@@ -692,7 +708,7 @@ namespace Akka.Actor
                         {
                             if (exitClr && !coord._runningClrHook)
                             {
-                                Environment.Exit(0);
+                                coord.ExitClr(coord.ClrExitCode);
                             }
 
                             return Done.Instance;
@@ -700,7 +716,7 @@ namespace Akka.Actor
                     }
                     else if (exitClr)
                     {
-                        Environment.Exit(coord.ShutdownReason?.ExitCode ?? 0);
+                        coord.ExitClr(coord.ClrExitCode);
                         return TaskEx.Completed;
                     }
                     else

@@ -7,6 +7,7 @@
 
 #nullable enable
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -42,13 +43,26 @@ namespace Akka.Persistence.Embedded.Internal
         public long Deleted { get; init; }
         public string PersistenceId { get; init; } = "";
         public long SequenceNr { get; init; }
-        public byte[] Message { get; init; } = Array.Empty<byte>();
+
+        /// <summary>The serialized event. Only valid until the row's <see cref="RawJournalBatch"/> is disposed.</summary>
+        public ReadOnlyMemory<byte> Message { get; init; }
+
         public string? Manifest { get; init; }
         public long? Identifier { get; init; }
         public string? WriterUuid { get; init; }
 
         /// <summary>The group_concat of the event's tag table rows. Null for replay.</summary>
         public string? TagList { get; init; }
+    }
+
+    /// <summary>The rows of one read. Dispose it once every row is deserialized.</summary>
+    internal sealed class RawJournalBatch : IDisposable
+    {
+        public List<RawJournalRow> Rows { get; } = new();
+
+        public BlobBuffer Messages { get; } = new();
+
+        public void Dispose() => Messages.Dispose();
     }
 
     /// <summary>Turns events into rows and rows back into events. Pure CPU work: never touches the database.</summary>
@@ -128,7 +142,7 @@ namespace Akka.Persistence.Embedded.Internal
                     "Re-write these rows with Akka.Persistence.Sql first.");
             }
 
-            return _serialization.Deserialize(row.Message, (int)row.Identifier.Value, row.Manifest ?? string.Empty);
+            return _serialization.Deserialize(new ReadOnlySequence<byte>(row.Message), (int)row.Identifier.Value, row.Manifest ?? string.Empty);
         }
 
         public IPersistentRepresentation ToPersistent(RawJournalRow row)

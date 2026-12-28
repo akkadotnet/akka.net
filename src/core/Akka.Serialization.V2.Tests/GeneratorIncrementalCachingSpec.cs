@@ -205,6 +205,36 @@ public sealed class GeneratorIncrementalCachingSpec
         compilationFacts.LocalUnmarkedImplementorsByProtocol.Values.SelectMany(implementors => implementors).Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "Pipeline models should only hold members that compare by value")]
+    public void Pipeline_models_should_only_hold_value_equal_members()
+    {
+        // A record compares each member with that member's own equality. These types compare by
+        // reference (or hold a compilation alive), so one of them on a model defeats caching.
+        // TypeKey writes its own equality and compares its array by content.
+        var models = typeof(AkkaSerializerGenerator).GetNestedTypes(BindingFlags.NonPublic)
+            .Where(type => type.IsNestedAssembly && typeof(IEquatable<>).MakeGenericType(type).IsAssignableFrom(type))
+            .Where(type => type != typeof(AkkaSerializerGenerator.TypeKey))
+            .ToList();
+        models.Should().Contain(typeof(AkkaSerializerGenerator.MessageInfo)).And.Contain(typeof(AkkaSerializerGenerator.ExtractedMessage));
+
+        var offenders = models
+            .SelectMany(model => model.GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public))
+            .Where(field => !HasValueEquality(field.FieldType))
+            .Select(field => $"{field.DeclaringType!.Name}.{field.Name}: {field.FieldType.Name}");
+        offenders.Should().BeEmpty();
+
+        static bool HasValueEquality(Type type)
+        {
+            type = Nullable.GetUnderlyingType(type) ?? type;
+            if (type.IsEnum)
+                return true;
+            if (type.IsGenericType && type.Namespace == typeof(ImmutableArray).Namespace)
+                return false;
+            return typeof(IEquatable<>).MakeGenericType(type).IsAssignableFrom(type)
+                && type.GetGenericArguments().All(HasValueEquality);
+        }
+    }
+
     [Fact(DisplayName = "Generator should emit source alongside an AKKASG029 coverage error")]
     public void Generator_should_emit_source_alongside_AKKASG029()
     {

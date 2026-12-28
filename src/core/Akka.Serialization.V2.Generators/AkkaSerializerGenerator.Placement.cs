@@ -123,7 +123,7 @@ public sealed partial class AkkaSerializerGenerator
             if (serializer == null || serializer.ProtocolTypeFullName.Length == 0)
                 continue;
 
-            if (!serializer.ClosedGenericRegistrations.IsDefaultOrEmpty)
+            if (!serializer.ClosedGenericRegistrations.IsEmpty)
                 continue;
 
             var hasLocal = facts.LocalMarkedImplementorsByClosedSetKey.TryGetValue(serializer.ProtocolTypeKey, out var localImplementors) && !localImplementors.IsEmpty;

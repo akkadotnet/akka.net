@@ -131,7 +131,7 @@ namespace Akka.Tests.Actor
                 // any user message, Identify included. A successful ResolveOne here is proof that
                 // DeadLetterListener's DeadLetter subscription has already happened.
                 await sys.ActorSelection("/system/deadLetterListener")
-                    .ResolveOne(testKit.TestKitSettings.TestKitStartupTimeout);
+                    .ResolveOne(testKit.TestKitSettings.DefaultTimeout);
 
                 var probe = testKit.CreateTestProbe();
                 var a = sys.ActorOf(Props.Create<Terminater>());

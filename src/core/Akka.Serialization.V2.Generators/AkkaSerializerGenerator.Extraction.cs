@@ -2240,7 +2240,7 @@ public sealed partial class AkkaSerializerGenerator
         if (type is INamedTypeSymbol named && TryMapBuiltInType(named, knownTypes) is { } builtIn)
             return builtIn;
 
-        if (TryMapCollection(type, knownTypes, out var collectionMapping))
+        if (TryMapCollection(type, knownTypes) is { } collectionMapping)
             return collectionMapping;
 
         if (type is INamedTypeSymbol { IsGenericType: false, TypeKind: TypeKind.Class or TypeKind.Struct } missingNestedType)
@@ -2284,19 +2284,16 @@ public sealed partial class AkkaSerializerGenerator
     /// <see cref="FieldKind.Unsupported"/>.
     /// <c>byte[]</c> is never seen here (it is intercepted earlier as <see cref="FieldKind.ByteArray"/>).
     /// </summary>
-    private static bool TryMapCollection(ITypeSymbol type, KnownTypes knownTypes, out TypeMapping mapping)
+    private static TypeMapping? TryMapCollection(ITypeSymbol type, KnownTypes knownTypes)
     {
-        mapping = default;
-
         if (type is IArrayTypeSymbol { Rank: 1 } arrayType && arrayType.ElementType.SpecialType != SpecialType.System_Byte)
         {
             var element = MapCollectionElement(arrayType.ElementType, knownTypes);
-            mapping = new TypeMapping(FieldKind.Array, typeArguments: ImmutableArray.Create(element));
-            return true;
+            return new TypeMapping(FieldKind.Array, typeArguments: ImmutableArray.Create(element));
         }
 
         if (type is not INamedTypeSymbol { IsGenericType: true } namedType)
-            return false;
+            return null;
 
         var definition = namedType.OriginalDefinition;
 
@@ -2306,30 +2303,25 @@ public sealed partial class AkkaSerializerGenerator
             switch (definition.MetadataName)
             {
                 case "FSharpList`1":
-                    mapping = MapSingleArgumentCollection(FieldKind.FSharpList, namedType, knownTypes);
-                    return true;
+                    return MapSingleArgumentCollection(FieldKind.FSharpList, namedType, knownTypes);
                 case "FSharpSet`1":
-                    mapping = MapSingleArgumentCollection(FieldKind.FSharpSet, namedType, knownTypes);
-                    return true;
+                    return MapSingleArgumentCollection(FieldKind.FSharpSet, namedType, knownTypes);
                 case "FSharpMap`2":
-                    mapping = MapKeyValueCollection(FieldKind.FSharpMap, namedType, knownTypes);
-                    return true;
+                    return MapKeyValueCollection(FieldKind.FSharpMap, namedType, knownTypes);
             }
         }
 
         if (TryMatchSingleArgumentKind(definition, knownTypes, out var singleArgumentKind))
         {
-            mapping = MapSingleArgumentCollection(singleArgumentKind, namedType, knownTypes);
-            return true;
+            return MapSingleArgumentCollection(singleArgumentKind, namedType, knownTypes);
         }
 
         if (TryMatchKeyValueKind(definition, knownTypes, out var keyValueKind))
         {
-            mapping = MapKeyValueCollection(keyValueKind, namedType, knownTypes);
-            return true;
+            return MapKeyValueCollection(keyValueKind, namedType, knownTypes);
         }
 
-        return false;
+        return null;
     }
 
     /// <summary>
@@ -2509,8 +2501,8 @@ public sealed partial class AkkaSerializerGenerator
             return union.AsCollectionElement(plainTypeName, isNullable, BridgeName(declaredTypeName, plainTypeName));
 
         fallback ??= WithFormatterTarget(MapTypeCore(type, knownTypes), type);
-        var isGenericConstruction = fallback.Value.Kind == FieldKind.Object && fallback.Value.IsGenericConstruction;
-        return fallback.Value.AsCollectionElement(
+        var isGenericConstruction = fallback.Kind == FieldKind.Object && fallback.IsGenericConstruction;
+        return fallback.AsCollectionElement(
             isGenericConstruction ? plainTypeName : declaredTypeName, isNullable,
             isGenericConstruction ? BridgeName(declaredTypeName, plainTypeName) : string.Empty);
     }
@@ -2538,8 +2530,8 @@ public sealed partial class AkkaSerializerGenerator
         if (type is INamedTypeSymbol namedType)
         {
             fallback = WithFormatterTarget(MapTypeCore(namedType, knownTypes), namedType);
-            if (IsInferredUnionBase(namedType, fallback.Value, knownTypes))
-                return new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(namedType), formatterTarget: fallback.Value.FormatterTarget);
+            if (IsInferredUnionBase(namedType, fallback, knownTypes))
+                return new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(namedType), formatterTarget: fallback.FormatterTarget);
         }
 
         return null;

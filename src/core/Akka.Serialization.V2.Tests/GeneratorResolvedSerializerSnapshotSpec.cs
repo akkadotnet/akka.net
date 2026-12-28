@@ -108,7 +108,7 @@ public sealed class GeneratorResolvedSerializerSnapshotSpec
         sb.AppendLine($"Protocol: {(serializer.ProtocolTypeFullName.Length == 0 ? "(none)" : serializer.ProtocolTypeFullName)}");
         sb.AppendLine($"IsEmittable: {resolved.IsEmittable}");
 
-        if (!resolved.GateDiagnostics.IsDefaultOrEmpty)
+        if (!resolved.GateDiagnostics.IsEmpty)
         {
             sb.AppendLine("GateDiagnostics:");
             foreach (var diagnostic in resolved.GateDiagnostics)
@@ -119,7 +119,7 @@ public sealed class GeneratorResolvedSerializerSnapshotSpec
             return sb.ToString();
 
         sb.AppendLine("TopLevelMessages (closed set, declaration order):");
-        if (resolved.TopLevelMessages.Members.IsDefaultOrEmpty)
+        if (resolved.TopLevelMessages.Members.IsEmpty)
         {
             sb.AppendLine("  (none)");
         }
@@ -137,7 +137,7 @@ public sealed class GeneratorResolvedSerializerSnapshotSpec
         foreach (var key in resolved.ResolvedMessagesByType.Keys.OrderBy(k => k.DisplayName, StringComparer.Ordinal))
             sb.AppendLine($"  {key.DisplayName}");
 
-        if (!resolved.Serializer.ClosedGenericRegistrations.IsDefaultOrEmpty)
+        if (!resolved.Serializer.ClosedGenericRegistrations.IsEmpty)
         {
             sb.AppendLine("ResolvedClosedGenericRegistrations:");
             foreach (var registration in resolved.Serializer.ClosedGenericRegistrations)
@@ -147,14 +147,14 @@ public sealed class GeneratorResolvedSerializerSnapshotSpec
             }
         }
 
-        if (!resolved.UsedFormatters.IsDefaultOrEmpty)
+        if (!resolved.UsedFormatters.IsEmpty)
         {
             sb.AppendLine("UsedFormatters:");
             foreach (var formatter in resolved.UsedFormatters)
                 sb.AppendLine($"  {formatter.TargetTypeFullName} -> {formatter.FormatterTypeFullName} (ctorKind={formatter.CtorKind})");
         }
 
-        if (!resolved.UnionPlan.Helpers.IsDefaultOrEmpty)
+        if (!resolved.UnionPlan.Helpers.IsEmpty)
         {
             sb.AppendLine("UnionPlan:");
             foreach (var helper in resolved.UnionPlan.Helpers)
@@ -165,7 +165,7 @@ public sealed class GeneratorResolvedSerializerSnapshotSpec
             }
         }
 
-        if (!resolved.ValidationDiagnostics.IsDefaultOrEmpty)
+        if (!resolved.ValidationDiagnostics.IsEmpty)
         {
             sb.AppendLine("ValidationDiagnostics:");
             foreach (var diagnostic in resolved.ValidationDiagnostics)

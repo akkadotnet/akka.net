@@ -78,25 +78,32 @@ namespace Akka.Serialization
         }
     }
 
+#nullable enable
     /// <summary>
-    /// INTERNAL API.
+    /// What <see cref="Serialization.Serialize(object, IBufferWriter{byte}, string)"/> wrote. Store the serializer id and
+    /// manifest next to the bytes: <see cref="Serialization.Deserialize(ReadOnlySequence{byte}, int, string)"/> needs both.
     /// </summary>
-    [InternalApi]
-    internal readonly struct SerializedPayloadMetadata
+    public readonly struct SerializedPayloadMetadata
     {
-        public SerializedPayloadMetadata(int serializerId, string manifest, int bytesWritten)
+        private readonly string? _manifest;
+
+        internal SerializedPayloadMetadata(int serializerId, string? manifest, int bytesWritten)
         {
             SerializerId = serializerId;
-            Manifest = manifest;
+            _manifest = manifest;
             BytesWritten = bytesWritten;
         }
 
+        /// <summary>The <see cref="Serializer.Identifier"/> of the serializer that wrote the payload.</summary>
         public int SerializerId { get; }
 
-        public string Manifest { get; }
+        /// <summary>The serializer's manifest for the payload. Empty when the serializer has none, never null.</summary>
+        public string Manifest => _manifest ?? string.Empty;
 
+        /// <summary>The number of bytes appended to the writer.</summary>
         public int BytesWritten { get; }
     }
+#nullable restore
 
     /// <summary>
     /// The serialization system used by Akka.NET to serialize and deserialize objects
@@ -999,22 +1006,61 @@ namespace Akka.Serialization
             return WithTransport(() => FindSerializerFor(o).ToBinary(o));
         }
 
+#nullable enable
         /// <summary>
-        /// Serializes the given message into <paramref name="writer"/> using the V2 serializer contract.
+        /// Appends the serialized form of <paramref name="o"/> to <paramref name="writer"/>. Journals and snapshot stores
+        /// can use it to serialize a payload into a buffer they own instead of getting a new array from
+        /// <see cref="Serializer.ToBinary"/>.
         /// </summary>
-        internal SerializedPayloadMetadata Serialize(object o, IBufferWriter<byte> writer)
+        /// <param name="o">The object to serialize.</param>
+        /// <param name="writer">The destination. The caller owns it and decides when its memory can be reused.</param>
+        /// <param name="defaultSerializerName">
+        /// The config name of the serializer to use when the type has no binding of its own, with the same rule as
+        /// <see cref="FindSerializerForType"/>. A persistence plugin passes its <c>serializer</c> setting.
+        /// </param>
+        /// <returns>The serializer id and manifest to store with the bytes, and the number of bytes written.</returns>
+        /// <remarks>
+        /// <para>
+        /// The id and manifest are the ones <see cref="FindSerializerForType"/> and
+        /// <see cref="ManifestFor(Serializer, object)"/> give for the same payload. A <see cref="SerializerV2"/> writes
+        /// straight into <paramref name="writer"/>. Any other serializer runs its own <see cref="Serializer.ToBinary"/>
+        /// and the result is copied, so its bytes do not change.
+        /// </para>
+        /// <para>
+        /// Transport information is set for the call unless the caller already set it, so actor references inside the
+        /// payload serialize with this system's address.
+        /// </para>
+        /// <para>
+        /// If this method throws, <paramref name="writer"/> may hold part of the payload. Nothing is rolled back, because
+        /// <see cref="IBufferWriter{T}"/> has no way to do that. Discard the writer, or reset it to the position it had
+        /// before the call, before using it again. With one writer per payload that is
+        /// <see cref="PooledPayloadWriter.Dispose"/> or <see cref="PooledPayloadWriter.Reset"/>.
+        /// </para>
+        /// </remarks>
+        /// <exception cref="SerializationException">
+        /// No serializer was found for the type of <paramref name="o"/>, or a <see cref="SerializerV2"/> returned an empty manifest.
+        /// </exception>
+        public SerializedPayloadMetadata Serialize(object? o, IBufferWriter<byte> writer, string? defaultSerializerName = null)
         {
-            if (writer == null)
+            if (writer is null)
                 throw new ArgumentNullException(nameof(writer));
 
-            return WithTransport(() =>
+            // no WithTransport: its delegate would allocate a closure per call
+            var oldInfo = CurrentTransportInformation;
+            try
             {
-                var serializer = FindSerializerV2For(o);
+                CurrentTransportInformation ??= SerializationInfo;
+                var serializer = FindSerializerV2For(o, defaultSerializerName);
                 var manifest = ManifestFor(serializer, o);
-                var bytesWritten = serializer.Serialize(o, writer);
+                var bytesWritten = serializer.Serialize(o!, writer);
                 return new SerializedPayloadMetadata(serializer.Identifier, manifest, bytesWritten);
-            });
+            }
+            finally
+            {
+                CurrentTransportInformation = oldInfo;
+            }
         }
+#nullable restore
 
         /// <summary>
         /// Deserializes the given array of bytes using the specified serializer id, using the optional type hint to the Serializer.
@@ -1085,6 +1131,10 @@ namespace Akka.Serialization
         /// <summary>
         /// Deserializes the given bytes using the V2 serializer contract.
         /// </summary>
+        /// <remarks>
+        /// <paramref name="bytes"/> is only borrowed for the call, so the caller can reuse or return the memory behind it
+        /// afterwards. A serializer that is not a <see cref="SerializerV2"/> gets its own copy.
+        /// </remarks>
         public object Deserialize(ReadOnlySequence<byte> bytes, int serializerId, string manifest)
         {
             if (!_serializersById.TryGetValue(serializerId, out var serializer))

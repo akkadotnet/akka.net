@@ -288,7 +288,7 @@
   <Folder Name="/Docs/" />
   <Folder Name="/Examples/" />
   <Folder Name="/Examples/AspNetCore/">
-    <Project Path="src/examples/AspNetCore/Samples.Akka.AspNetCore/Samples.Akka.AspNetCore.csproj" />
+    <Project Path="src/examples/AspNetCore/Akka.AspNetCore.MinimalApi/Akka.AspNetCore.MinimalApi.csproj" />
   </Folder>
   <Folder Name="/Examples/Chat/">
     <Project Path="src/examples/Chat/ChatClient/ChatClient.csproj" />

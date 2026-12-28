@@ -7,8 +7,10 @@
 
 using System;
 using System.Linq;
+using System.Threading.Tasks;
 using Akka.Streams;
 using Akka.Streams.Dsl;
+using Akka.TestKit.Extensions;
 using Akka.TestKit.Xunit;
 using FluentAssertions;
 using FluentAssertions.Extensions;
@@ -97,10 +99,10 @@ namespace DocsExamples.Streams
         }
 
         [Fact]
-        public void Shared_kill_switch_must_control_graph_completion_with_abort()
+        public async Task Shared_kill_switch_must_control_graph_completion_with_abort()
         {
             #region shared-abort
-            var countingSrc = Source.From(Enumerable.Range(1, int.MaxValue)).Delay(1.Seconds());
+            var countingSrc = Source.From(Enumerable.Range(1, int.MaxValue)).Delay(1.Seconds(), DelayOverflowStrategy.Backpressure);
             var lastSink = Sink.Last<int>();
             var sharedKillSwitch = KillSwitches.Shared("my-kill-switch");
 
@@ -110,11 +112,9 @@ namespace DocsExamples.Streams
             var error = new Exception("boom");
             sharedKillSwitch.Abort(error);
 
-            AwaitCondition(() => last1.IsFaulted);
-            last1.Exception.GetBaseException().Should().Be(error);
-
-            AwaitCondition(() => last2.IsFaulted);
-            last2.Exception.GetBaseException().Should().Be(error);
+            // both materialized graphs fail with the abort reason
+            (await Assert.ThrowsAsync<Exception>(() => last1.WithTimeout(10.Seconds()))).Should().BeSameAs(error);
+            (await Assert.ThrowsAsync<Exception>(() => last2.WithTimeout(10.Seconds()))).Should().BeSameAs(error);
             #endregion
         }
     }

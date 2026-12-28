@@ -10,7 +10,13 @@ using System;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using Akka.Persistence.Embedded.Internal;
+using Akka.Persistence.Embedded.Journal;
+using Akka.Persistence.Embedded.Query;
 using Akka.Persistence.Journal;
+using Akka.Persistence.Query;
+using Akka.Streams;
+using Akka.Streams.Dsl;
 using Akka.Util;
 using FluentAssertions;
 using Xunit;
@@ -110,6 +116,77 @@ namespace Akka.Persistence.Embedded.Tests.RowFormat
 
             var replay = await ReplayAsync("empty");
             replay.Replayed.Single().Payload.Should().Be(new EmptyPayload());
+        }
+
+        [Fact(DisplayName = "Should_keep_every_payload_intact_When_read_buffers_are_reused")]
+        public async Task Should_keep_every_payload_intact_When_read_buffers_are_reused()
+        {
+            // rows that share a pooled array, rows that need a new one, rows larger than a shared one and a row too large to pool. byte[] goes
+            // through a V2 serializer and TestEvent through a V1 serializer.
+            int[] sizes = [0, 1, 4095, 4096, 1, 9000, 30_000, 40_000, 65_536, 200_000, 10, 0, 1_500_000];
+            byte[] Pattern(int size, int seed) => Enumerable.Range(0, size).Select(i => (byte)(seed + i * 31)).ToArray();
+            object[] Payloads(int seed) => sizes.Select((size, i) => i % 2 == 0
+                ? Pattern(size, seed + i)
+                : (object)new TestEvent(new string((char)('a' + seed + i), size))).ToArray();
+
+            var first = Payloads(1);
+            var second = Payloads(2);
+            foreach (var (pid, payloads) in new[] { ("first", first), ("second", second) })
+                (await WriteAsync(Write(payloads.Select((p, i) => Evt(pid, i + 1, p)).ToArray()))).Succeeded.Should().BeTrue();
+
+            var probe = CreateTestProbe();
+            async Task<object> SaveAndLoadAsync(string pid, object snapshot)
+            {
+                SnapshotStore.Tell(new SaveSnapshot(new SnapshotMetadata(pid, 1, DateTime.UtcNow), snapshot), probe.Ref);
+                await probe.ExpectMsgAsync<SaveSnapshotSuccess>(Timeout);
+                SnapshotStore.Tell(new LoadSnapshot(pid, SnapshotSelectionCriteria.Latest, long.MaxValue), probe.Ref);
+                return (await probe.ExpectMsgAsync<LoadSnapshotResult>(Timeout)).Snapshot!.Snapshot;
+            }
+
+            async Task<object[]> QueryAsync(string pid)
+                => (await Sys.ReadJournalFor<SqliteReadJournal>(SqliteReadJournal.Identifier)
+                    .CurrentEventsByPersistenceId(pid, 0, long.MaxValue)
+                    .RunWith(Sink.Seq<EventEnvelope>(), Sys.Materializer()).WaitAsync(Timeout)).Select(e => e.Event).ToArray();
+
+            // everything read for "first" is checked only after the reads for "second" had the chance to reuse its arrays
+            var replayed = (await ReplayAsync("first")).Replayed.Select(p => p.Payload).ToArray();
+            var queried = await QueryAsync("first");
+            var snapshot = await SaveAndLoadAsync("first", first[8]);
+
+            (await ReplayAsync("second")).Replayed.Select(p => p.Payload).Should().BeEquivalentTo(second, o => o.WithStrictOrdering());
+            (await QueryAsync("second")).Should().BeEquivalentTo(second, o => o.WithStrictOrdering());
+            (await SaveAndLoadAsync("second", second[8])).Should().BeEquivalentTo(second[8]);
+
+            replayed.Should().BeEquivalentTo(first, o => o.WithStrictOrdering());
+            queried.Should().BeEquivalentTo(first, o => o.WithStrictOrdering());
+            snapshot.Should().BeEquivalentTo(first[8]);
+
+            // a batch keeps its arrays until it is disposed, so another read can't overwrite rows that are not deserialized yet
+            Db.Read(connection =>
+            {
+                RawJournalBatch ReadBatch(string pid)
+                {
+                    using var command = connection.CreateCommand();
+                    command.CommandText = "SELECT ordering, created, deleted, persistence_id, sequence_number, message, manifest, identifier, writer_uuid " +
+                                          $"FROM journal WHERE persistence_id = '{pid}' ORDER BY sequence_number";
+                    return JournalSql.ReadRows(command, hasTagList: false);
+                }
+
+                using var firstBatch = ReadBatch("first");
+                using var secondBatch = ReadBatch("second");
+                for (var i = 0; i < sizes.Length; i += 2)
+                    firstBatch.Rows[i].Message.ToArray().Should().Equal((byte[])first[i], "row {0} is still in use", i);
+                return true;
+            });
+        }
+
+        [Fact(DisplayName = "Should_fail_replay_When_the_message_column_is_not_a_blob")]
+        public async Task Should_fail_replay_When_the_message_column_is_not_a_blob()
+        {
+            await WriteAsync(Write(Evt("text", 1, new TestEvent("a"))));
+            Db.Execute("UPDATE journal SET message = 'text' WHERE persistence_id = 'text'");
+
+            (await ReplayAsync("text")).Failure.Should().BeOfType<InvalidCastException>();
         }
 
         [Fact(DisplayName = "Should_compute_manifest_like_Sql_for_each_serializer_kind")]
