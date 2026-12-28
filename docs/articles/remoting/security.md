@@ -874,7 +874,7 @@ sudo update-ca-certificates
 
 ### A Node Shuts Down With Exit Code 79
 
-**Cause:** This node dialed a peer, and the TLS handshake failed. The peer's certificate may be untrusted, expired or rejected by your custom validator, or its name may not match. The node logs `TLS handshake failed on channel` at the error level, then runs `CoordinatedShutdown` with a reason whose exit code is 79, and logs `Exiting with [ExitCode:79]`. The process keeps running unless `akka.coordinated-shutdown.exit-clr = on`, which is off by default. With `exit-clr = on` and the default `terminate-actor-system = on`, the process exits with code 0, or with 79 if the actor system takes longer than the `actor-system-terminate` phase timeout to stop. Look for the 79 in the log.
+**Cause:** This node dialed a peer, and the TLS handshake failed. The peer's certificate may be untrusted, expired or rejected by your custom validator, or its name may not match. The node logs `TLS handshake failed on channel` at the error level, then runs `CoordinatedShutdown` with a reason whose exit code is 79, and logs `Exiting with [ExitCode:79]`. With Akka.Hosting, the host stops and the process exits with code 79. Without it, the process keeps running unless `akka.coordinated-shutdown.exit-clr = on`, which is off by default, and then exits with code 79. Before v1.5.77 the process usually exited with code 0 in both cases, so look for the 79 in the log.
 
 A failed handshake on an incoming connection does not shut the node down. The node logs the `TLS handshake failed on channel` error and a warning, then closes that connection.
 

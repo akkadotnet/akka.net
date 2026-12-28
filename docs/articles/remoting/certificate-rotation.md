@@ -655,7 +655,7 @@ The warning repeats at most every 5 minutes. For a store, it has no sentence abo
 
 ### A Node Shut Down With Exit Code 79
 
-The node dialed a peer, and the TLS handshake failed. The node logs `TLS handshake failed on channel`, then runs `CoordinatedShutdown` with exit code 79, and logs `Exiting with [ExitCode:79]`. The process exits only if `akka.coordinated-shutdown.exit-clr = on`. Then, with the default `terminate-actor-system = on`, it exits with code 0, or with 79 if the actor system takes longer than the `actor-system-terminate` phase timeout to stop. Make this node trust the peer's certificate, then start it again. See [Network Security](xref:network-security#a-node-shuts-down-with-exit-code-79).
+The node dialed a peer, and the TLS handshake failed. The node logs `TLS handshake failed on channel`, then runs `CoordinatedShutdown` with exit code 79, and logs `Exiting with [ExitCode:79]`. With Akka.Hosting, the host stops and the process exits with code 79. Without it, the process exits only if `akka.coordinated-shutdown.exit-clr = on`, also with code 79. Before v1.5.77 the process usually exited with code 0 in both cases. Make this node trust the peer's certificate, then start it again. See [Network Security](xref:network-security#a-node-shuts-down-with-exit-code-79).
 
 ### The Node Logs "PEM Needs .NET 6 or Later"
 

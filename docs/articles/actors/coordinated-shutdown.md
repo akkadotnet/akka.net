@@ -111,13 +111,15 @@ An exit code is a property of the reason. The code your process supervisor sees 
 
 ### With Akka.Hosting
 
-The process exits when the host finishes stopping. If `Main` returns `void` or `Task`, the exit code is `Environment.ExitCode`. Akka.Hosting sets that to -1 (255 on Linux) when the reason is `ClusterDowningReason` or `ClusterLeavingReason`, and leaves it at 0 for every other reason, including join failures, TLS failures and your own reasons.
+The process exits when the host finishes stopping. If `Main` returns `void` or `Task`, the exit code is `Environment.ExitCode`. Since v1.5.77, Akka.Hosting sets `Environment.ExitCode` to the reason's exit code when the `ActorSystem` terminates, so the process exits with the codes in the table: 3 for a downed node, 4 for a failed join, 79 for a TLS failure, and whatever your own reason returns. A reason whose exit code is 0, such as a `SIGTERM` or a node that left the cluster, leaves `Environment.ExitCode` alone, so an exit code your application set itself stays in place.
 
-To make the process exit with the codes in the table, return the reason's exit code from `Main`:
+Before v1.5.77, Akka.Hosting set `Environment.ExitCode` to -1 (255 on Linux) for `ClusterDowningReason` and `ClusterLeavingReason` only, and left it at 0 for every other reason, including join failures, TLS failures and your own reasons.
+
+If `Main` returns an `int`, that value replaces `Environment.ExitCode`. Return the reason's exit code, which also gives you the codes in the table on versions before v1.5.77:
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/CoordinatedShutdownExitCodeSamples.cs?name=shutdown-exit-code)]
 
-`WaitForShutdownAsync` returns after the host has stopped, which includes the whole `CoordinatedShutdown` run, whether a signal or the `ActorSystem` started it. A `SIGTERM` still exits with 0. A downed node exits with 3, a node that gave up joining exits with 4, and the inventory service above exits with 10 when its database is unreachable. A node that left the cluster now exits with 0 instead of 255, which matters for systemd's `Restart=on-failure`, covered [below](#linux-services).
+`WaitForShutdownAsync` returns after the host has stopped, which includes the whole `CoordinatedShutdown` run, whether a signal or the `ActorSystem` started it. A `SIGTERM` still exits with 0. A downed node exits with 3, a node that gave up joining exits with 4, and the inventory service above exits with 10 when its database is unreachable. A node that left the cluster exits with 0, where Akka.Hosting before v1.5.77 exited with 255. That matters for systemd's `Restart=on-failure`, covered [below](#linux-services).
 
 Leave `akka.coordinated-shutdown.exit-clr` off with Akka.Hosting. The host already ends the process, and an `Environment.Exit` call from inside `CoordinatedShutdown` cuts the host's own shutdown short.
 
@@ -125,10 +127,10 @@ Leave `akka.coordinated-shutdown.exit-clr` off with Akka.Hosting. The host alrea
 
 If you create the `ActorSystem` yourself, nothing ends the process when the `ActorSystem` terminates. A downed node keeps running with no `ActorSystem`, and an orchestrator that only restarts exited processes never replaces it. Make `Main` wait on `system.WhenTerminated`, then return `CoordinatedShutdown.Get(system).ShutdownReason?.ExitCode ?? 0`.
 
-`akka.coordinated-shutdown.exit-clr = on` (off by default) is the alternative: it calls `Environment.Exit` in the `actor-system-terminate` phase, so the process ends even if `Main` is blocked elsewhere.
+`akka.coordinated-shutdown.exit-clr = on` (off by default) is the alternative: it calls `Environment.Exit` with the reason's exit code in the `actor-system-terminate` phase, so the process ends even if `Main` is blocked elsewhere.
 
-> [!WARNING]
-> Through at least v1.5.76, `exit-clr = on` combined with the default `terminate-actor-system = on` calls `Environment.Exit(0)` once the `ActorSystem` terminates, whatever the reason. The reason's exit code is only used when termination overruns the `actor-system-terminate` phase timeout (10 seconds) or when `terminate-actor-system = off`. If your restart policy or alerting depends on the exit code, return it from `Main` yourself as described above.
+> [!NOTE]
+> Before v1.5.77, `exit-clr = on` combined with the default `terminate-actor-system = on` called `Environment.Exit(0)` once the `ActorSystem` terminated, whatever the reason. The reason's exit code was only used when termination overran the `actor-system-terminate` phase timeout (10 seconds) or when `terminate-actor-system = off`. On those versions, return the exit code from `Main` yourself as described above.
 
 ## Restart Policies
 
@@ -144,13 +146,13 @@ What to look for:
 2. 4 - the node couldn't reach any seed node in time. Check service discovery and network policies;
 3. 79 - TLS is misconfigured on this node. Restarting won't fix it until the certificate or its settings change;
 4. 137 - the container was killed with `SIGKILL`. Either it ran out of memory (`OOMKilled`), or shutdown took longer than `terminationGracePeriodSeconds`. The second case means the node never finished leaving the cluster, so raise the grace period as described in [How Long Shutdown Takes](xref:hosting-lifecycle#how-long-shutdown-takes); and
-5. 255 or 0 with Akka.Hosting's default exit codes. 255 means the node was downed or left the cluster, and 0 covers everything else, failed joins and TLS errors included. Return the reason's code from `Main` to tell them apart.
+5. 255 or 0 from Akka.Hosting before v1.5.77. 255 means the node was downed or left the cluster, and 0 covers everything else, failed joins and TLS errors included. Upgrade, or return the reason's code from `Main`, to tell them apart.
 
 Kubernetes Jobs are different: they retry only pods that exit with a non-zero code, up to `backoffLimit`. With `restartPolicy: Never`, a `podFailurePolicy` can also match specific exit codes, for example to fail the Job immediately on 79 instead of retrying a TLS error until `backoffLimit` runs out.
 
 ### Linux Services
 
-On Linux, systemd only restarts a service when its `Restart=` setting says to. `Restart=on-failure` restarts on a non-zero exit code, a fatal signal or a timeout, and never after exit code 0. Here's a unit that works with the exit codes from the `Main` sample above:
+On Linux, systemd only restarts a service when its `Restart=` setting says to. `Restart=on-failure` restarts on a non-zero exit code, a fatal signal or a timeout, and never after exit code 0. Here's a unit that works with the exit codes in the table above:
 
 ```ini
 [Service]
