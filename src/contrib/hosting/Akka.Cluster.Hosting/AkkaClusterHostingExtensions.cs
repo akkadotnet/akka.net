@@ -1057,7 +1057,7 @@ namespace Akka.Cluster.Hosting
             builder.AddHocon(
                 ClusterSharding.DefaultConfig()
                     .WithFallback(DistributedData.DistributedData.DefaultConfig())
-                    .WithFallback(ClusterSingletonManager.DefaultConfig()), 
+                    .WithFallback(ClusterSingleton.DefaultConfig()), 
                 HoconAddMode.Append);
 
             return builder.StartActors(Resolver);

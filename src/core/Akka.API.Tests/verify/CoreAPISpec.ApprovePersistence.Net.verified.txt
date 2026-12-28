@@ -650,9 +650,6 @@ namespace Akka.Persistence
     [System.Serializable]
     public sealed class SnapshotMetadata : System.IEquatable<Akka.Persistence.SnapshotMetadata>
     {
-        [System.Obsolete("This constructor is deprecated and will be removed in v1.6. Use the constructor w" +
-            "ith the timestamp parameter instead. Since v1.5.28", true)]
-        public SnapshotMetadata(string persistenceId, long sequenceNr) { }
         [Newtonsoft.Json.JsonConstructor]
         public SnapshotMetadata(string persistenceId, long sequenceNr, System.DateTime timestamp) { }
         public string PersistenceId { get; }

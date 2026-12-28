@@ -187,9 +187,20 @@ namespace Akka.Streams
             private void OnSwitch(Task t)
             {
                 if (_terminationSignal.IsFaulted)
-                    FailStage(t.Exception);
+                    FailStage(AbortReason(t.Exception));
                 else
                     CompleteStage();
+            }
+
+            /// <summary>
+            /// Abort(cause) faults the termination signal with TrySetException(cause), so the task's
+            /// exception is an <see cref="AggregateException"/> wrapping cause. Fail the stage with
+            /// cause itself, as the JVM implementation does.
+            /// </summary>
+            private static Exception AbortReason(AggregateException exception)
+            {
+                var flattened = exception.Flatten();
+                return flattened.InnerExceptions.Count == 1 ? flattened.InnerExceptions[0] : exception;
             }
         }
 

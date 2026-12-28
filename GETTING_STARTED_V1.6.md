@@ -46,6 +46,21 @@ Before a rolling upgrade of a live cluster, read every `Wire` row in
 [`BREAKING_CHANGES_V1.6.md`](BREAKING_CHANGES_V1.6.md) - those are the changes that can break
 compatibility between a 1.5 node and a 1.6 node while both are up.
 
+### Upgrading clusters that use DistributedData directly
+
+**Upgrade every node to 1.6 before you turn on `akka.actor.serialization-v2`.** That switch also
+moves the default replicator from `/user/ddataReplicator` to `/system/ddataReplicator`, and 1.5
+nodes only look for it under `/user`. With the switch off, 1.5 and 1.6 nodes replicate to each
+other. Once every node is on 1.6, you can turn it on or off one node at a time: each node forwards
+messages sent to the path it doesn't use. Durable data keeps the same directory.
+
+**From a 1.6 beta or rc.1, keep the switch off until every node is upgraded, or restart the whole
+cluster.** Those builds don't forward, so upgraded nodes with the switch on can't reach their
+replicators. `WriteAll` and `ReadAll` then fail on the upgraded nodes only, which is easy to miss.
+
+This affects apps that use the `DistributedData` extension, `WithDistributedData`, or
+`ExternalShardAllocationStrategy`. Sharding's own replicators don't move.
+
 ### Upgrading durable DistributedData
 
 **Plan a maintenance window for each LMDB directory.** The default packages for 1.5 and
