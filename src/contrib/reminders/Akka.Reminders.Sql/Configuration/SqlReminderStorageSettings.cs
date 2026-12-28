@@ -1,3 +1,4 @@
+using System.Text;
 using Akka.Reminders.PostgreSql.Configuration;
 using Akka.Reminders.Sqlite.Configuration;
 using Akka.Reminders.SqlServer.Configuration;
@@ -146,5 +147,19 @@ public sealed record SqlReminderStorageSettings
             AutoInitialize = AutoInitialize,
             CommandTimeout = CommandTimeout
         };
+    }
+
+    // Replaces the compiler-generated member list so ToString() never prints the connection string.
+    // New properties must be added here to show up.
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder
+            .Append("ConnectionString = ***")
+            .Append(", ProviderName = ").Append(ProviderName)
+            .Append(", SchemaName = ").Append(SchemaName)
+            .Append(", TableName = ").Append(TableName)
+            .Append(", AutoInitialize = ").Append(AutoInitialize)
+            .Append(", CommandTimeout = ").Append(CommandTimeout);
+        return true;
     }
 }

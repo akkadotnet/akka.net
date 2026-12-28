@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Akka.Reminders.Sqlite.Configuration;
 
 /// <summary>
@@ -57,5 +59,17 @@ public sealed record SqliteReminderStorageSettings
 
         if (CommandTimeout <= TimeSpan.Zero)
             throw new ArgumentException("CommandTimeout must be positive.", nameof(CommandTimeout));
+    }
+
+    // Replaces the compiler-generated member list so ToString() never prints the connection string.
+    // New properties must be added here to show up.
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder
+            .Append("ConnectionString = ***")
+            .Append(", TableName = ").Append(TableName)
+            .Append(", AutoInitialize = ").Append(AutoInitialize)
+            .Append(", CommandTimeout = ").Append(CommandTimeout);
+        return true;
     }
 }

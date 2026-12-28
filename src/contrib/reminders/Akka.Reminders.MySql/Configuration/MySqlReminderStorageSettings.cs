@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.Text;
 using Akka.Configuration;
 
 namespace Akka.Reminders.MySql.Configuration;
@@ -96,5 +97,17 @@ public sealed record MySqlReminderStorageSettings
 
         if (CommandTimeout <= TimeSpan.Zero || CommandTimeout.TotalSeconds > int.MaxValue)
             throw new ArgumentException("CommandTimeout must be positive.", nameof(CommandTimeout));
+    }
+
+    // Replaces the compiler-generated member list so ToString() never prints the connection string.
+    // New properties must be added here to show up.
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder
+            .Append("ConnectionString = ***")
+            .Append(", TableName = ").Append(TableName)
+            .Append(", AutoInitialize = ").Append(AutoInitialize)
+            .Append(", CommandTimeout = ").Append(CommandTimeout);
+        return true;
     }
 }

@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Text;
 
 namespace Akka.Reminders.SqlServer.Configuration;
 
@@ -94,5 +95,19 @@ public sealed record SqlServerReminderStorageSettings
 
         if (CommandTimeout <= TimeSpan.Zero)
             throw new ArgumentException("CommandTimeout must be positive.", nameof(CommandTimeout));
+    }
+
+    // Replaces the compiler-generated member list so ToString() never prints the connection string.
+    // New properties must be added here to show up.
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder
+            .Append("ConnectionString = ***")
+            .Append(", ConnectionFactory = ").Append(ConnectionFactory)
+            .Append(", SchemaName = ").Append(SchemaName)
+            .Append(", TableName = ").Append(TableName)
+            .Append(", AutoInitialize = ").Append(AutoInitialize)
+            .Append(", CommandTimeout = ").Append(CommandTimeout);
+        return true;
     }
 }

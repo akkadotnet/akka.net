@@ -835,6 +835,8 @@ Reminders progress through the following states:
 
 ### Local Reminders for Fast Testing
 
+`WithLocalReminders()` runs the scheduler as a regular actor, without a cluster. It delivers through `TestShardRegionResolver` by default, which, despite its name, is also meant for single-node, non-sharded applications. Configure durable storage with `WithStorage` there, since the default is in-memory.
+
 For unit and integration tests, use `WithLocalReminders()` to avoid the 30+ second ClusterSingleton bootstrap delay:
 
 ```csharp
@@ -874,22 +876,21 @@ public class ReminderTests : Akka.Hosting.TestKit.TestKit
             new PaymentRetry());
 
         // Assert - Reminder delivered wrapped in ReminderEnvelope
-        var shardEnvelope = targetActor.ExpectMsg<ShardingEnvelope>(TimeSpan.FromSeconds(2));
-        Assert.Equal("customer-123", shardEnvelope.EntityId);
-        var reminderEnvelope = Assert.IsType<ReminderEnvelope<PaymentRetry>>(shardEnvelope.Message);
+        var reminderEnvelope = await targetActor.ExpectMsgAsync<ReminderEnvelope<PaymentRetry>>(TimeSpan.FromSeconds(2));
+        Assert.Equal("customer-123", reminderEnvelope.Entity.EntityId);
     }
 }
 ```
 
 **Key Differences:**
 
-| Feature | `WithReminders()` (Production) | `WithLocalReminders()` (Testing) |
+| Feature | `WithReminders()` (Clustered) | `WithLocalReminders()` (Local) |
 |---------|-------------------------------|----------------------------------|
 | **Startup Time** | 30+ seconds (ClusterSingleton bootstrap) | Instant (regular actor) |
 | **Clustering** | Required | Not required |
 | **Shard Resolver** | Uses real ClusterSharding | Manual registration via `TestShardRegionResolver` |
 | **Storage** | Configurable (SQL, in-memory) | Defaults to in-memory |
-| **Use Case** | Production deployments | Unit/integration tests |
+| **Use Case** | Clustered, sharded deployments | Single-node, non-sharded applications and tests |
 
 **Why Use Local Reminders?**
 
