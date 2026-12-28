@@ -7,7 +7,6 @@
 
 using System;
 using System.Threading.Tasks;
-using Akka.Annotations;
 
 #nullable enable
 
@@ -20,8 +19,7 @@ namespace Akka.Streams.Implementation.Fusing;
 /// also represent an operation that has not finished yet (see <see cref="NotYetReady"/>).
 /// </summary>
 /// <typeparam name="T">The type of the successful value.</typeparam>
-[InternalApi]
-public readonly struct SlimResult<T>
+internal readonly struct SlimResult<T>
 {
     /// <summary>
     /// The error, or <c>null</c> when the result is successful.
@@ -128,4 +126,17 @@ public readonly struct SlimResult<T>
     /// </summary>
     /// <returns><c>false</c> only for <see cref="NotYetReady"/>.</returns>
     public bool IsDone() => Error != NotYetThereSentinel.Instance;
+}
+
+/// <summary>
+/// INTERNAL API
+///
+/// Marks a <see cref="SlimResult{T}"/> whose operation has not finished yet. It is never thrown.
+/// </summary>
+internal sealed class NotYetThereSentinel : Exception
+{
+    /// <summary>
+    /// The only instance that is compared against.
+    /// </summary>
+    public static readonly NotYetThereSentinel Instance = new();
 }

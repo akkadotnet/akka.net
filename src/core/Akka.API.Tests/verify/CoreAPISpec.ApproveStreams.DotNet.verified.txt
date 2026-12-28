@@ -4460,12 +4460,6 @@ namespace Akka.Streams.Implementation.Fusing
         public override string ToString() { }
     }
     [Akka.Annotations.InternalApi]
-    public sealed class NotYetThereSentinel : System.Exception
-    {
-        public static readonly Akka.Streams.Implementation.Fusing.NotYetThereSentinel Instance;
-        public NotYetThereSentinel() { }
-    }
-    [Akka.Annotations.InternalApi]
     public sealed class OnCompleted<T> : Akka.Streams.Stage.GraphStage<Akka.Streams.FlowShape<T, Akka.NotUsed>>
     {
         public OnCompleted(System.Action success, System.Action<System.Exception> failure) { }
@@ -4606,19 +4600,6 @@ namespace Akka.Streams.Implementation.Fusing
         public override Akka.Streams.FlowShape<T, System.Collections.Generic.IEnumerable<T>> Shape { get; }
         protected override Akka.Streams.Stage.GraphStageLogic CreateLogic(Akka.Streams.Attributes inheritedAttributes) { }
         public override string ToString() { }
-    }
-    [Akka.Annotations.InternalApi]
-    public readonly struct SlimResult<T>
-    {
-        public readonly System.Exception? Error;
-        public readonly T Result;
-        public static readonly Akka.Streams.Implementation.Fusing.SlimResult<T> NotYetReady;
-        public SlimResult(System.Exception? errorOrSentinel, T result) { }
-        public bool IsDone() { }
-        public bool IsSuccess() { }
-        public static Akka.Streams.Implementation.Fusing.SlimResult<T> ForError(System.Exception errorOrSentinel) { }
-        public static Akka.Streams.Implementation.Fusing.SlimResult<T> ForSuccess(T result) { }
-        public static Akka.Streams.Implementation.Fusing.SlimResult<T> FromValueTask(System.Threading.Tasks.ValueTask<T> task) { }
     }
     [Akka.Annotations.InternalApi]
     public sealed class StatefulSelectMany<TIn, TOut> : Akka.Streams.Stage.GraphStage<Akka.Streams.FlowShape<TIn, TOut>>

@@ -7,27 +7,23 @@
 
 using System.Threading.Tasks;
 
-namespace Akka.Streams.Util;
+namespace Akka.Streams.Tests.TestHelpers;
 
 /// <summary>
-/// Internal API.
-/// Extension Helper Sugar for
-/// <see cref="Task{TResult}"/> -> <see cref="ValueTask{TResult}"/> Conversions.
+/// Turns the tasks of shared specs into the <see cref="ValueTask"/>s that the operators under test expect.
 /// </summary>
 internal static class TaskHelperExts
 {
+    /// <summary>
+    /// A task that has completed successfully becomes a <see cref="ValueTask{TResult}"/> that holds just the value,
+    /// so that both kinds are covered.
+    /// </summary>
     public static ValueTask<T> ToValueTask<T>(this Task<T> task)
-    {
-        return new ValueTask<T>(task);
-    }
+        => task.IsCompletedSuccessfully ? new ValueTask<T>(task.Result) : new ValueTask<T>(task);
 
     /// <summary>
-    /// Converts a <see cref="Task{Done}"/> into a <see cref="ValueTask"/>
-    /// If you want <see cref="ValueTask{Done}"/>,
-    /// Call <see cref="ToValueTask{T}"/> with an explicit Type parameter.
+    /// Converts a <see cref="Task{Done}"/> into a <see cref="ValueTask"/> without a result.
     /// </summary>
     public static ValueTask ToValueTask(this Task<Done> task)
-    {
-        return new ValueTask(task);
-    }
+        => task.IsCompletedSuccessfully ? default : new ValueTask(task);
 }

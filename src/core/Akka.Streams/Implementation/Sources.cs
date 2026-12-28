@@ -14,7 +14,6 @@ using Akka.Annotations;
 using Akka.Event;
 using Akka.Pattern;
 using Akka.Streams.Dsl;
-using Akka.Streams.Implementation.Fusing;
 using Akka.Streams.Implementation.Stages;
 using Akka.Streams.Stage;
 using Akka.Streams.Supervision;
@@ -637,210 +636,46 @@ namespace Akka.Streams.Implementation
     {
         #region Logic
 
-        private sealed class Logic : OutGraphStageLogic
+        private sealed class Logic : UnfoldResourceAsyncLogic<TOut, TSource>
         {
             private readonly UnfoldResourceSourceAsync<TOut, TSource> _stage;
-            private readonly Lazy<Decider> _decider;
-            private readonly Lazy<IAsyncCallback<Try<TSource>>> _createdCallback;
-            private Option<TSource> _state = Option<TSource>.None;
 
             public Logic(UnfoldResourceSourceAsync<TOut, TSource> stage, Attributes inheritedAttributes)
-                : base(stage.Shape)
+                : base(stage.Shape, inheritedAttributes, "UnfoldResourceAsync")
             {
                 _stage = stage;
-                _decider = new Lazy<Decider>(() =>
-                {
-                    var strategy = inheritedAttributes.GetAttribute<ActorAttributes.SupervisionStrategy>(null);
-                    return strategy != null ? strategy.Decider : Deciders.StoppingDecider;
-                });
-
-                _createdCallback = new Lazy<IAsyncCallback<Try<TSource>>>(() =>
-                    GetTypedAsyncCallback<Try<TSource>>(resource =>
-                    {
-                        if (resource.IsSuccess)
-                        {
-                            _state = resource.Success;
-                            if (IsAvailable(_stage.Out)) OnPull();
-                        }
-                        else FailStage(resource.Failure.Value);
-                    }));
-
-                SetHandler(_stage.Out, this);
             }
 
-            private IAsyncCallback<Try<TSource>> CreatedCallback => _createdCallback.Value;
+            protected override ValueTask<TSource> Create() => ToValueTask(_stage._create());
 
-            private void ErrorHandler(Exception ex)
+            protected override ValueTask<Option<TOut>> Read(TSource resource) => ToValueTask(_stage._readData(resource));
+
+            protected override ValueTask Close(TSource resource)
             {
-                switch (_decider.Value(ex))
-                {
-                    case Directive.Stop:
-                        FailStage(ex);
-                        break;
-                    case Directive.Restart:
-                        try
-                        {
-                            RestartResource();
-                        }
-                        catch (Exception ex1)
-                        {
-                            FailStage(ex1);
-                        }
-                        break;
-                    case Directive.Resume:
-                        OnPull();
-                        break;
-                    default:
-                        throw new ArgumentOutOfRangeException();
-                }
+                var task = _stage._close(resource);
+                return task.IsCompletedSuccessfully ? default : KeepAllErrors(task);
             }
 
-            private Action<Try<Option<TOut>>> ReadCallback => GetAsyncCallback<Try<Option<TOut>>>(read =>
-            {
-                if (read.IsSuccess)
-                {
-                    var data = read.Success.Value;
-                    if (data.HasValue)
-                    {
-                        var some = data.Value;
-                        Push(_stage.Out, some);
-                    }
-                    else
-                    {
-                        // end of resource reached, lets close it
-                        if (_state.HasValue)
-                            CloseResource(CompleteStage);
-                        else
-                        {
-                            // cannot happen, but for good measure
-                            throw new InvalidOperationException("Reached end of data but there is no open resource");
-                        }
-                    }
-                }
-                else ErrorHandler(read.Failure.Value);
-            });
+            private static ValueTask<T> ToValueTask<T>(Task<T> task)
+                => task.IsCompletedSuccessfully ? new ValueTask<T>(task) : KeepAllErrors(task);
 
-            public override void PreStart() => CreateResource();
-
-            public override void OnPull()
+            // Awaiting a task that failed with more than one exception only throws the first one
+            private static async ValueTask<T> KeepAllErrors<T>(Task<T> task)
             {
-                if (_state.HasValue)
-                {
-                    try
-                    {
-                        var resource = _state.Value;
-                        _stage._readData(resource).OnComplete(ReadCallback);
-                    }
-                    catch (Exception ex)
-                    {
-                        // Handled asynchronously, like a failed task, so that a resource that keeps throwing with a
-                        // resuming decider does not recurse through ErrorHandler
-                        ReadCallback(new Try<Option<TOut>>(ex));
-                    }
-                }
-                else
-                {
-                    // we got a pull but there is no open resource, we are either
-                    // currently creating/restarting then the read will be triggered when creating the
-                    // resource completes, or shutting down and then the pull does not matter anyway
-                }
+                await KeepAllErrors((Task)task).ConfigureAwait(false);
+                return task.Result;
             }
 
-            public override void PostStop()
-            {
-                if (_state.HasValue)
-                    _ = CloseAfterStop(_state.Value, Log);
-            }
-
-            // Stopping does not wait for the resource to close, and nobody else is left to see it fail
-            private async Task CloseAfterStop(TSource resource, ILoggingAdapter log)
+            private static async ValueTask KeepAllErrors(Task task)
             {
                 try
                 {
-                    await _stage._close(resource).ConfigureAwait(false);
+                    await task.ConfigureAwait(false);
                 }
-                catch (Exception ex) // including cancellation, and a close function that throws instead of returning a task
+                catch when (task.Exception is { InnerExceptions.Count: > 1 })
                 {
-                    LogCloseFailure(ex, log);
+                    throw task.Exception;
                 }
-            }
-
-            private static void LogCloseFailure(Exception ex, ILoggingAdapter log)
-                => log.Error(ex, "Failed to close the resource of a stopped UnfoldResourceAsync");
-
-            private void RestartResource()
-            {
-                if (_state.HasValue)
-                    CloseResource(CreateResource); // wait for the resource to close before restarting
-                else
-                    CreateResource();
-            }
-
-            private void CloseResource(Action onClosed)
-            {
-                var log = Log; // not safe to get from the callback below, which does not run inside the stage
-                var closedCallback = GetTypedAsyncCallback<Try<Done>>(done =>
-                {
-                    if (done.IsSuccess) onClosed();
-                    else FailStage(done.Failure.Value);
-                });
-
-                // cleared first, so that PostStop does not close the resource again if this throws
-                var resource = _state.Value;
-                _state = Option<TSource>.None;
-                _stage._close(resource).OnComplete(done =>
-                {
-                    async Task InvokeCallback()
-                    {
-                        try
-                        {
-                            await closedCallback.InvokeWithFeedback(done);
-                        }
-                        catch (StreamDetachedException)
-                        {
-                            // stream stopped while the resource was closing, so the stage can no longer fail with the error
-                            if (!done.IsSuccess)
-                                LogCloseFailure(done.Failure.Value, log);
-                        }
-                    }
-
-                    _ = InvokeCallback();
-                });
-            }
-
-            private void CreateResource()
-            {
-                var log = Log; // not safe to get from the callback below, which does not run inside the stage
-                _stage._create().OnComplete(resource =>
-                {
-                    // a Try holding null is neither a success nor a failure
-                    if (!resource.IsSuccess && !resource.Failure.HasValue)
-                        resource = new Try<TSource>(new InvalidOperationException("The create function of UnfoldResourceAsync returned null instead of a resource"));
-
-                    async Task InvokeCallback()
-                    {
-                        try
-                        {
-                            await CreatedCallback.InvokeWithFeedback(resource);
-                        }
-                        catch (StreamDetachedException)
-                        {
-                            // stream stopped before created callback could be invoked, we need
-                            // to close the resource if it is was opened, to not leak it
-                            if (resource.IsSuccess)
-                            {
-                                await CloseAfterStop(resource.Success.Value, log);
-                            }
-                            else
-                            {
-                                // failed to open but stream is stopped already
-                                throw resource.Failure.Value;
-                            }
-                        }
-                    }
-
-                    _ = InvokeCallback();
-                });
             }
         }
 
@@ -908,211 +743,21 @@ namespace Akka.Streams.Implementation
     {
         #region Logic
 
-        private sealed class Logic : PooledAwaitOutGraphStageLogic<Option<TOut>>
+        private sealed class Logic : UnfoldResourceAsyncLogic<TOut, TSource>
         {
             private readonly UnfoldResourceSourceValueTaskAsync<TOut, TCreateState, TSource> _stage;
-            private readonly Lazy<Decider> _decider;
-            private readonly IAsyncCallback<Try<TSource>> _createdCallback;
-            private Option<TSource> _state = Option<TSource>.None;
 
             public Logic(UnfoldResourceSourceValueTaskAsync<TOut, TCreateState, TSource> stage, Attributes inheritedAttributes)
-                : base(stage.Shape)
+                : base(stage.Shape, inheritedAttributes, "UnfoldResourceValueTaskAsync")
             {
                 _stage = stage;
-                _decider = new Lazy<Decider>(() =>
-                {
-                    var strategy = inheritedAttributes.GetAttribute<ActorAttributes.SupervisionStrategy>(null);
-                    return strategy != null ? strategy.Decider : Deciders.StoppingDecider;
-                });
-
-                _createdCallback = GetTypedAsyncCallback<Try<TSource>>(resource =>
-                {
-                    if (resource.IsSuccess)
-                    {
-                        _state = resource.Success;
-                        if (IsAvailable(_stage.Out)) OnPull();
-                    }
-                    else FailStage(resource.Failure.Value);
-                });
-
-                SetPooledCompletionCallback(OnRead);
-                SetHandler(_stage.Out, this);
             }
 
-            private void ErrorHandler(Exception ex)
-            {
-                switch (_decider.Value(ex))
-                {
-                    case Directive.Stop:
-                        FailStage(ex);
-                        break;
-                    case Directive.Restart:
-                        try
-                        {
-                            RestartResource();
-                        }
-                        catch (Exception ex1)
-                        {
-                            FailStage(ex1);
-                        }
-                        break;
-                    case Directive.Resume:
-                        OnPull();
-                        break;
-                    default:
-                        throw new ArgumentOutOfRangeException();
-                }
-            }
+            protected override ValueTask<TSource> Create() => _stage._create(_stage._createState);
 
-            private void OnRead(SlimResult<Option<TOut>> read)
-            {
-                if (!read.IsSuccess())
-                    ErrorHandler(read.Error);
-                else if (read.Result.HasValue)
-                    Push(_stage.Out, read.Result.Value);
-                else if (_state.HasValue)
-                    CloseResource(CompleteStage); // end of resource reached, lets close it
-                else
-                    // cannot happen, but for good measure
-                    throw new InvalidOperationException("Reached end of data but there is no open resource");
-            }
+            protected override ValueTask<Option<TOut>> Read(TSource resource) => _stage._readData(resource);
 
-            public override void PreStart()
-            {
-                base.PreStart();
-                CreateResource();
-            }
-
-            public override void OnPull()
-            {
-                if (_state.HasValue)
-                {
-                    ValueTask<Option<TOut>> task;
-                    try
-                    {
-                        task = _stage._readData(_state.Value);
-                    }
-                    catch (Exception ex)
-                    {
-                        task = ValueTask.FromException<Option<TOut>>(ex);
-                    }
-
-                    // Failures always take the asynchronous path, so that a resource that keeps failing with a
-                    // resuming decider does not recurse through ErrorHandler
-                    if (task.IsCompletedSuccessfully)
-                        OnRead(SlimResult<Option<TOut>>.FromValueTask(task));
-                    else
-                        SetContinuation(task);
-                }
-                else
-                {
-                    // we got a pull but there is no open resource, we are either
-                    // currently creating/restarting then the read will be triggered when creating the
-                    // resource completes, or shutting down and then the pull does not matter anyway
-                }
-            }
-
-            public override void PostStop()
-            {
-                if (_state.HasValue)
-                    _ = CloseAfterStop(_state.Value, Log);
-            }
-
-            // Stopping does not wait for the resource to close, but the task still has to be consumed: it may be
-            // pooled, and nobody else is left to see it fail
-            private async Task CloseAfterStop(TSource resource, ILoggingAdapter log)
-            {
-                try
-                {
-                    await _stage._close(resource).ConfigureAwait(false);
-                }
-                catch (Exception ex) // including cancellation
-                {
-                    LogCloseFailure(ex, log);
-                }
-            }
-
-            private static void LogCloseFailure(Exception ex, ILoggingAdapter log)
-                => log.Error(ex, "Failed to close the resource of a stopped UnfoldResourceValueTaskAsync");
-
-            private void RestartResource()
-            {
-                if (_state.HasValue)
-                    CloseResource(CreateResource); // wait for the resource to close before restarting
-                else
-                    CreateResource();
-            }
-
-            private void CloseResource(Action onClosed)
-            {
-                var closedCallback = GetTypedAsyncCallback<Try<Done>>(done =>
-                {
-                    if (done.IsSuccess) onClosed();
-                    else FailStage(done.Failure.Value);
-                });
-
-                // if this throws the stage fails with the resource still open, and PostStop tries to close it again
-                var closing = _stage._close(_state.Value);
-                _state = Option<TSource>.None;
-                _ = NotifyClosed(closing, closedCallback, Log);
-            }
-
-            private static async Task NotifyClosed(ValueTask closing, IAsyncCallback<Try<Done>> closedCallback, ILoggingAdapter log)
-            {
-                Try<Done> result;
-                try
-                {
-                    await closing.ConfigureAwait(false);
-                    result = new Try<Done>(Done.Instance);
-                }
-                catch (Exception ex) // including cancellation
-                {
-                    result = new Try<Done>(ex);
-                }
-
-                try
-                {
-                    await closedCallback.InvokeWithFeedback(result).ConfigureAwait(false);
-                }
-                catch (StreamDetachedException)
-                {
-                    // stream stopped while the resource was closing, so the stage can no longer fail with the error
-                    if (!result.IsSuccess)
-                        LogCloseFailure(result.Failure.Value, log);
-                }
-            }
-
-            // the logger is taken here because NotifyCreated continues outside the stage, where getting it is not safe
-            private void CreateResource() => _ = NotifyCreated(_stage._create(_stage._createState), Log);
-
-            private async Task NotifyCreated(ValueTask<TSource> creating, ILoggingAdapter log)
-            {
-                Try<TSource> resource;
-                try
-                {
-                    var created = await creating.ConfigureAwait(false);
-                    // a Try holding null is neither a success nor a failure
-                    resource = created is null
-                        ? new Try<TSource>(new InvalidOperationException("The create function of UnfoldResourceValueTaskAsync returned null instead of a resource"))
-                        : new Try<TSource>(created);
-                }
-                catch (Exception ex) // including cancellation
-                {
-                    resource = new Try<TSource>(ex);
-                }
-
-                try
-                {
-                    await _createdCallback.InvokeWithFeedback(resource).ConfigureAwait(false);
-                }
-                catch (StreamDetachedException)
-                {
-                    // stream stopped before created callback could be invoked, we need
-                    // to close the resource if it is was opened, to not leak it
-                    if (resource.IsSuccess)
-                        await CloseAfterStop(resource.Success.Value, log).ConfigureAwait(false);
-                }
-            }
+            protected override ValueTask Close(TSource resource) => _stage._close(resource);
         }
 
         #endregion

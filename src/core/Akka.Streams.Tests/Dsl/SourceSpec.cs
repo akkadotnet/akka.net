@@ -12,6 +12,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Akka.Streams.Dsl;
 using Akka.Streams.TestKit;
+using Akka.Streams.Tests.TestHelpers;
 using Akka.Streams.Util;
 using Akka.TestKit.Extensions;
 using Akka.TestKit;
@@ -420,6 +421,28 @@ namespace Akka.Streams.Tests.Dsl
 
             await probe.RequestAsync(1);
             (await probe.ExpectErrorAsync()).Message.Should().Be("thrown");
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task UnfoldValueTaskAsync_Source_must_consume_a_pending_task_once_when_the_stream_is_cancelled(bool fails)
+        {
+            var task = new ManualValueTaskSource<Option<(int, int)>>();
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var probe = Source.UnfoldValueTaskAsync(0, _ => task.Start())
+                    .RunWith(this.SinkProbe<int>(), Materializer);
+
+                await probe.RequestAsync(1);
+                await task.Awaited.WaitAsync(TimeSpan.FromSeconds(3));
+                await probe.CancelAsync();
+            }, Materializer);
+
+            // the stage has stopped by now
+            task.Results.Should().Be(0);
+            task.Complete((1, 1), fails ? new TestException("late") : null);
+            task.Results.Should().Be(1);
         }
 
         [Fact]

@@ -86,6 +86,16 @@ namespace Akka.Streams.Tests.Dsl
 
         public ActorMaterializer Materializer { get; }
 
+        /// <summary>
+        /// Creates the source under test. <see cref="UnfoldResourceValueTaskAsyncSourceSpec"/> runs the same tests with its own.
+        /// </summary>
+        protected virtual Source<T, NotUsed> UnfoldResourceAsync<T, TSource>(Func<Task<TSource>> create, Func<TSource, Task<Option<T>>> read, Func<TSource, Task<Done>> close)
+            => Source.UnfoldResourceAsync(create, read, close);
+
+        protected virtual string ActorName => "unfoldResourceSourceAsync";
+
+        protected virtual string DefaultDispatcher => ActorAttributes.IODispatcher.Name;
+
         [Fact]
         public async Task A_UnfoldResourceAsyncSource_must_unfold_data_from_a_resource()
         {
@@ -98,7 +108,7 @@ namespace Akka.Streams.Tests.Dsl
                 var resource = new ResourceDummy<int>(values, createPromise.Task, closeFuture: closePromise.Task);
 
                 var probe = this.CreateSubscriberProbe<int>();
-                Source.UnfoldResourceAsync(
+                UnfoldResourceAsync(
                         () => resource.Create(),
                         r => r.Read(),
                         close: r => r.Close())
@@ -132,7 +142,7 @@ namespace Akka.Streams.Tests.Dsl
                 var firtRead = new TaskCompletionSource<Done>();
                 var resource = new ResourceDummy<int>(new[] { 1 }, firstReadFuture: firtRead.Task);
 
-                Source.UnfoldResourceAsync(
+                UnfoldResourceAsync(
                         create: () => resource.Create(),
                         read: reader => reader.Read(),
                         close: reader => reader.Close())
@@ -157,7 +167,7 @@ namespace Akka.Streams.Tests.Dsl
                 var probe = this.CreateSubscriberProbe<Task>();
                 var testException = new TestException("create failed");
 
-                Source.UnfoldResourceAsync<Task, Task>(
+                UnfoldResourceAsync<Task, Task>(
                         create: () => throw testException,
                         read: _ => default,
                         close: _ => default)
@@ -176,7 +186,7 @@ namespace Akka.Streams.Tests.Dsl
                 var probe = this.CreateSubscriberProbe<Task>();
                 var testException = new TestException("create failed");
 
-                Source.UnfoldResourceAsync<Task, Task>(
+                UnfoldResourceAsync<Task, Task>(
                         create: () => Task.FromException<Task>(testException),
                         read: _ => default,
                         close: _ => default)
@@ -196,7 +206,7 @@ namespace Akka.Streams.Tests.Dsl
                 var probe = this.CreateSubscriberProbe<Task>();
                 var testException = new TestException("close-error");
 
-                Source.UnfoldResourceAsync(
+                UnfoldResourceAsync(
                         () => Task.FromResult(Task.CompletedTask),
                         _ => Task.FromResult(Option<Task>.None),
                         _ =>
@@ -223,7 +233,7 @@ namespace Akka.Streams.Tests.Dsl
                 var probe = this.CreateSubscriberProbe<Task>();
                 var testException = new TestException("create failed");
 
-                Source.UnfoldResourceAsync(
+                UnfoldResourceAsync(
                         () => Task.FromResult(Task.CompletedTask),
                         _ => Task.FromResult(Option<Task>.None),
                         _ => Task.FromException<Done>(testException))
@@ -240,7 +250,7 @@ namespace Akka.Streams.Tests.Dsl
         {
             await this.AssertAllStagesStoppedAsync(async () =>
             {
-                var result = Source.UnfoldResourceAsync(
+                var result = UnfoldResourceAsync(
                         () => Task.FromResult(new object[] { 1, 2, new TestException("read-error"), 3 }.GetEnumerator()),
                         iterator =>
                         {
@@ -274,7 +284,7 @@ namespace Akka.Streams.Tests.Dsl
         {
             await this.AssertAllStagesStoppedAsync(async () =>
             {
-                var result = Source.UnfoldResourceAsync(
+                var result = UnfoldResourceAsync(
                         () => Task.FromResult(new object[] { 1, 2, new TestException("read-error"), 3 }.GetEnumerator()),
                         iterator =>
                         {
@@ -311,7 +321,7 @@ namespace Akka.Streams.Tests.Dsl
                 var failed = false;
                 var startCount = new AtomicCounter(0);
 
-                var result = Source.UnfoldResourceAsync(
+                var result = UnfoldResourceAsync(
                         () =>
                         {
                             startCount.IncrementAndGet();
@@ -347,7 +357,7 @@ namespace Akka.Streams.Tests.Dsl
                 var failed = false;
                 var startCount = new AtomicCounter(0);
 
-                var result = Source.UnfoldResourceAsync(
+                var result = UnfoldResourceAsync(
                         () =>
                         {
                             startCount.IncrementAndGet();
@@ -383,7 +393,7 @@ namespace Akka.Streams.Tests.Dsl
             {
                 var probe = this.CreateSubscriberProbe<int>();
                 var testException = new TestException("close-error");
-                Source.UnfoldResourceAsync<int, IEnumerator>(
+                UnfoldResourceAsync<int, IEnumerator>(
                         () => Task.FromResult(new[] { 1, 2, 3 }.GetEnumerator()),
                         _ => throw new TestException("read-error"),
                         _ =>
@@ -408,7 +418,7 @@ namespace Akka.Streams.Tests.Dsl
             await this.AssertAllStagesStoppedAsync(async () =>
             {
                 var probe = this.CreateSubscriberProbe<int>();
-                Source.UnfoldResourceAsync<int, IEnumerator>(
+                UnfoldResourceAsync<int, IEnumerator>(
                         () => Task.FromResult(new[] { 1, 2, 3 }.GetEnumerator()),
                         _ => throw new TestException("read-error"),
                         _ => Task.FromException<Done>(new TestException("close-error")))
@@ -428,7 +438,7 @@ namespace Akka.Streams.Tests.Dsl
                 var probe = this.CreateSubscriberProbe<int>();
                 var startCounter = new AtomicCounter(0);
 
-                Source.UnfoldResourceAsync<int, IEnumerator>(
+                UnfoldResourceAsync<int, IEnumerator>(
                         () =>
                         {
                             return startCounter.IncrementAndGet() < 2 ?
@@ -453,7 +463,7 @@ namespace Akka.Streams.Tests.Dsl
                 var probe = this.CreateSubscriberProbe<int>();
                 var startCounter = new AtomicCounter(0);
 
-                Source.UnfoldResourceAsync<int, IEnumerator>(
+                UnfoldResourceAsync<int, IEnumerator>(
                         () =>
                         {
                             return startCounter.IncrementAndGet() < 2 ?
@@ -471,7 +481,7 @@ namespace Akka.Streams.Tests.Dsl
         }
 
         [Fact]
-        public async Task A_UnfoldResourceAsyncSource_must_use_dedicated_blocking_io_dispatcher_by_default()
+        public async Task A_UnfoldResourceAsyncSource_must_use_its_own_default_dispatcher()
         {
             // use a separate materializer to ensure we know what child is our stream
             var materializer = Sys.Materializer();
@@ -480,7 +490,7 @@ namespace Akka.Streams.Tests.Dsl
                 var tcs = new TaskCompletionSource<Task>();
                 try
                 {
-                    var t = Source.UnfoldResourceAsync<string, Task>(
+                    var t = UnfoldResourceAsync<string, Task>(
                             () => tcs.Task, // never complete
                             _ => default,
                             _ => default)
@@ -489,8 +499,8 @@ namespace Akka.Streams.Tests.Dsl
                     ((ActorMaterializerImpl)materializer).Supervisor.Tell(StreamSupervisor.GetChildren.Instance,
                         TestActor);
                     var @ref = ExpectMsg<StreamSupervisor.Children>().Refs
-                        .Single(c => c.Path.ToString().EndsWith("unfoldResourceSourceAsync"));
-                    Utils.AssertDispatcher(@ref, ActorAttributes.IODispatcher.Name);
+                        .Single(c => c.Path.ToString().EndsWith(ActorName));
+                    Utils.AssertDispatcher(@ref, DefaultDispatcher);
                 }
                 finally
                 {
@@ -507,7 +517,7 @@ namespace Akka.Streams.Tests.Dsl
         {
             var closePromise = new TaskCompletionSource<string>();
             var materializer = ActorMaterializer.Create(Sys);
-            var p = Source.UnfoldResourceAsync(
+            var p = UnfoldResourceAsync(
                     () => Task.FromResult(closePromise),
                     // a slow trickle of elements that never ends
                     _ => FutureTimeoutSupport.After(TimeSpan.FromMilliseconds(100), Sys.Scheduler, () => Task.FromResult(Option<string>.Create("element"))),
@@ -535,7 +545,7 @@ namespace Akka.Streams.Tests.Dsl
             await this.AssertAllStagesStoppedAsync(async () =>
             {
                 var closePromise = new TaskCompletionSource<string>();
-                var probe = Source.UnfoldResourceAsync(
+                var probe = UnfoldResourceAsync(
                         () => Task.FromResult(closePromise),
                         _ => Task.FromResult(Option<string>.Create("whatever")),
                         tcs =>
@@ -558,7 +568,7 @@ namespace Akka.Streams.Tests.Dsl
             await this.AssertAllStagesStoppedAsync(async () =>
             {
                 var closePromise = new TaskCompletionSource<string>();
-                Source.UnfoldResourceAsync(
+                UnfoldResourceAsync(
                         () => Task.FromResult(new[] { "a", "b", "c" }.GetEnumerator()),
                         m => Task.FromResult(m.MoveNext() && m.Current != null ? (string)m.Current : Option<string>.None),
                         _ =>
@@ -586,7 +596,7 @@ namespace Akka.Streams.Tests.Dsl
                 var closePromise = new TaskCompletionSource<string>();
                 var probe = this.CreateSubscriberProbe<Task>();
 
-                Source.UnfoldResourceAsync(
+                UnfoldResourceAsync(
                         () => Task.FromResult(closePromise),
                         _ => Task.FromException<Option<Task>>(new TestException("read failed")),
                         tcs =>
@@ -615,7 +625,7 @@ namespace Akka.Streams.Tests.Dsl
 
                 Task<Option<Task>> Fail(TaskCompletionSource<string> _) => throw new TestException("read failed");
 
-                Source.UnfoldResourceAsync(
+                UnfoldResourceAsync(
                         () => Task.FromResult(closePromise),
                         Fail,
                         tcs =>
@@ -656,7 +666,7 @@ namespace Akka.Streams.Tests.Dsl
                 const int failures = 20_000;
                 var reads = 0;
                 var stackRanLow = false;
-                var result = await Source.UnfoldResourceAsync(
+                var result = await UnfoldResourceAsync(
                         () => Task.FromResult(Enumerable.Range(1, 3).GetEnumerator()),
                         iterator =>
                         {
@@ -681,7 +691,7 @@ namespace Akka.Streams.Tests.Dsl
         {
             await this.AssertAllStagesStoppedAsync(async () =>
             {
-                var probe = Source.UnfoldResourceAsync(
+                var probe = UnfoldResourceAsync(
                         () => Cancelled<IEnumerator<int>>(alreadyCompleted),
                         ReadNext,
                         _ => Task.FromResult(Done.Instance))
@@ -701,7 +711,7 @@ namespace Akka.Streams.Tests.Dsl
             await this.AssertAllStagesStoppedAsync(async () =>
             {
                 var closed = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
-                var probe = Source.UnfoldResourceAsync(
+                var probe = UnfoldResourceAsync(
                         () => Task.FromResult(Enumerable.Range(1, 3).GetEnumerator()),
                         _ => Cancelled<Option<int>>(alreadyCompleted),
                         _ =>
@@ -727,7 +737,7 @@ namespace Akka.Streams.Tests.Dsl
             await this.AssertAllStagesStoppedAsync(async () =>
             {
                 var reads = 0;
-                var result = await Source.UnfoldResourceAsync(
+                var result = await UnfoldResourceAsync(
                         () => Task.FromResult(Enumerable.Range(1, 3).GetEnumerator()),
                         iterator => ++reads == 2 ? Cancelled<Option<int>>(alreadyCompleted) : ReadNext(iterator),
                         _ => Task.FromResult(Done.Instance))
@@ -751,7 +761,7 @@ namespace Akka.Streams.Tests.Dsl
         {
             await this.AssertAllStagesStoppedAsync(async () =>
             {
-                var probe = Source.UnfoldResourceAsync(
+                var probe = UnfoldResourceAsync(
                         () => Task.FromResult(Enumerable.Empty<int>().GetEnumerator()),
                         iterator => restarting ? throw new TestException("read-error") : ReadNext(iterator),
                         _ => Cancelled<Done>(alreadyCompleted))
@@ -774,7 +784,7 @@ namespace Akka.Streams.Tests.Dsl
                 if (alreadyCompleted)
                     close.SetException(new TestException("close-error"));
 
-                var (done, probe) = Source.UnfoldResourceAsync(
+                var (done, probe) = UnfoldResourceAsync(
                         // more elements than the buffer behind the source holds, so that it is still open when cancelled
                         () => Task.FromResult(Enumerable.Range(1, 10_000).GetEnumerator()),
                         ReadNext,
@@ -810,7 +820,7 @@ namespace Akka.Streams.Tests.Dsl
                     return null;
                 }
 
-                var result = Source.UnfoldResourceAsync(
+                var result = UnfoldResourceAsync(
                         CreateNull,
                         _ => Task.FromResult(Option<int>.None),
                         _ => Task.FromResult(Done.Instance))
@@ -832,7 +842,7 @@ namespace Akka.Streams.Tests.Dsl
             {
                 var closeCalled = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var close = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
-                var (done, probe) = Source.UnfoldResourceAsync(
+                var (done, probe) = UnfoldResourceAsync(
                         () => Task.FromResult(Enumerable.Empty<int>().GetEnumerator()),
                         iterator => restarting ? throw new TestException("read-error") : ReadNext(iterator),
                         _ =>
@@ -861,32 +871,111 @@ namespace Akka.Streams.Tests.Dsl
             }, Materializer);
         }
 
+        public enum CloseFailure
+        {
+            Throws,
+            Faults,
+            IsCancelled
+        }
+
         [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public async Task A_UnfoldResourceAsyncSource_must_log_a_failed_close_when_the_resource_is_created_after_the_stream_is_cancelled(bool closeThrows)
+        [InlineData(CloseFailure.Throws)]
+        [InlineData(CloseFailure.Faults)]
+        [InlineData(CloseFailure.IsCancelled)]
+        public async Task A_UnfoldResourceAsyncSource_must_log_a_failed_close_when_the_resource_is_created_after_the_stream_is_cancelled(CloseFailure failure)
         {
             await this.AssertAllStagesStoppedAsync(async () =>
             {
                 var create = new TaskCompletionSource<IEnumerator<int>>(TaskCreationOptions.RunContinuationsAsynchronously);
-                var (done, probe) = Source.UnfoldResourceAsync(
+                var (done, probe) = UnfoldResourceAsync(
                         () => create.Task,
                         ReadNext,
-                        _ => closeThrows
-                            ? throw new TestException("close-error")
-                            : Task.FromException<Done>(new TestException("close-error")))
+                        _ => failure switch
+                        {
+                            CloseFailure.Throws => throw new TestException("close-error"),
+                            CloseFailure.Faults => Task.FromException<Done>(new TestException("close-error")),
+                            _ => Cancelled<Done>(true)
+                        })
                     .WatchTermination(Keep.Right)
                     .ToMaterialized(this.SinkProbe<int>(), Keep.Both)
                     .Run(Materializer);
 
-                await EventFilter.Exception<TestException>("close-error").ExpectOneAsync(async () =>
+                await EventFilter.Error(contains: "Failed to close the resource").ExpectOneAsync(async () =>
                 {
                     await probe.RequestAsync(1);
                     await probe.CancelAsync();
                     await done.WaitAsync(3.Seconds());
-                    create.SetResult(Enumerable.Range(1, 3).GetEnumerator());
+                    // enough elements that the source cannot reach the end and close normally before the cancellation reaches it
+                    create.SetResult(Enumerable.Range(1, 10_000).GetEnumerator());
                 });
             }, Materializer);
+        }
+
+        [Fact]
+        public async Task A_UnfoldResourceAsyncSource_must_not_apply_the_supervision_strategy_when_close_throws()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var probe = UnfoldResourceAsync(
+                        () => Task.FromResult(Enumerable.Empty<int>().GetEnumerator()),
+                        ReadNext,
+                        _ => throw new TestException("close-error"))
+                    .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
+                    .RunWith(this.SinkProbe<int>(), Materializer);
+
+                await probe.RequestAsync(1);
+                (await probe.ExpectErrorAsync()).Message.Should().Be("close-error");
+            }, Materializer);
+        }
+
+        [Fact]
+        public async Task A_UnfoldResourceAsyncSource_must_close_a_resource_that_is_created_after_the_stream_stopped()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var created = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var closed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                var (done, probe) = UnfoldResourceAsync(
+                        () => created.Task,
+                        _ => Task.FromResult(Option<int>.None),
+                        resource =>
+                        {
+                            closed.TrySetResult(resource);
+                            return Task.FromResult(Done.Instance);
+                        })
+                    .WatchTermination(Keep.Right)
+                    .ToMaterialized(this.SinkProbe<int>(), Keep.Both)
+                    .Run(Materializer);
+
+                await probe.CancelAsync();
+                await done.WaitAsync(3.Seconds());
+                created.SetResult("late");
+
+                (await closed.Task.WaitAsync(3.Seconds())).Should().Be("late");
+            }, Materializer);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task A_UnfoldResourceAsyncSource_must_report_all_errors_of_a_failed_task(bool alreadyCompleted)
+        {
+            var errors = new Exception[] { new TestException("first"), new TestException("second") };
+            var read = new TaskCompletionSource<Option<int>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (alreadyCompleted)
+                read.SetException(errors);
+
+            var probe = Source.UnfoldResourceAsync(
+                    () => Task.FromResult("resource"),
+                    _ => read.Task,
+                    _ => Task.FromResult(Done.Instance))
+                .RunWith(this.SinkProbe<int>(), Materializer);
+
+            await probe.RequestAsync(1);
+            read.TrySetException(errors);
+            (await probe.ExpectErrorAsync()).Should().BeOfType<AggregateException>()
+                .Which.InnerExceptions.Should().Equal(errors);
         }
     }
 }
