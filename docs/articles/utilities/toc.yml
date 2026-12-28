@@ -4,8 +4,6 @@
   href: logging.md
 - name: Serilog
   href: serilog.md
-- name: Scheduler
-  href: scheduler.md
 - name: Circuit Breaker
   href: circuit-breaker.md
 - name: Lease

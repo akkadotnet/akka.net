@@ -1,981 +1,360 @@
 ---
 uid: receive-actor-api
-title: ReceiveActor API
+title: Actor API
 ---
-# ReceiveActor API
+# Actor API: ReceiveActor and UntypedActor
 
-The Actor Model provides a higher level of abstraction for writing concurrent and distributed systems. It alleviates the developer from having to deal with explicit locking and thread management, making it easier to write correct concurrent and parallel systems. Actors were defined in the 1973 paper by Carl Hewitt but have been popularized by the Erlang language, and used for example at Ericsson with great success to build highly concurrent and reliable telecom systems.
+An actor is a class that owns some state and changes it only in response to messages, processed one at a time. This page covers the API you use to write one: defining the class, creating instances, sending and receiving messages, the lifecycle hooks, stopping actors, and changing behavior at runtime. For the ideas behind the API, read [What is an Actor?](xref:actors) and [Supervision and Monitoring](xref:supervision) first.
+
+## ReceiveActor or UntypedActor?
+
+Akka.NET has two base classes for writing actors. They differ only in how a message reaches your code:
+
+* `UntypedActor` passes every message to a single `OnReceive(object message)` method, and you dispatch on the message type with a C# `switch`; and
+* `ReceiveActor` has you register a typed handler per message type with `Receive<T>` in the constructor.
+
+`ReceiveActor` derives from `UntypedActor`, so everything else on this page (lifecycle hooks, `Sender`, `Context`, stashing, supervision) works the same in both. Pick one style per codebase and stay with it.
+
+`ReceiveActor` exists because early versions of C# had no pattern matching. With a modern `switch`, `UntypedActor` is just as readable, has fewer moving parts, and posts higher throughput in benchmarks on .NET 7 and later, where Dynamic PGO optimizes its dispatch better. `ReceiveActor` is still a good fit if you prefer typed handlers with predicates. Where the code differs between the two, the samples below have a tab for each.
+
+## Defining an Actor
+
+Start with the messages. They're the actor's public API, so define them first as immutable `record` types. Keeping commands, which change state, apart from queries, which only read it, makes the protocol easy to scan:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/DefiningActors.cs?name=message-protocol)]
+
+Messages must be immutable. A local `Tell` hands the receiver the same object reference the sender holds, so a mutable message is shared state between two actors running on different threads. Akka.NET can't enforce this for you: use records with read-only properties, and `IReadOnlyList<T>` or System.Collections.Immutable for collections.
+
+Here's an actor that handles those messages, in each style:
+
+### [ReceiveActor](#tab/receiveactor)
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/DefiningActors.cs?name=receive-actor)]
+
+Each `Receive<T>` call registers a handler. You can only call the `Receive` methods inside the constructor or inside `Become` (see [Become/Unbecome](#becomeunbecome)). Anywhere else, they throw `InvalidOperationException`.
+
+### [UntypedActor](#tab/untypedactor)
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/DefiningActors.cs?name=untyped-actor)]
+
+The `default` branch matters. Always pass messages you don't handle to `Unhandled`: that's how unexpected messages get logged, and how an unhandled `Terminated` stops the actor (see [Unhandled Messages](#unhandled-messages)).
+
+---
+
+Inside any actor you have:
+
+* `Self` - this actor's own `IActorRef`;
+* `Sender` - the `IActorRef` that sent the message currently being processed;
+* `Context` - the `IActorContext`, which creates and stops children, watches other actors, switches behavior, and exposes `Context.System`, `Context.Parent` and `Context.GetChildren()`; and
+* `SupervisorStrategy()` - override it to decide what happens when one of this actor's children fails. See [Fault Tolerance](xref:fault-tolerance).
+
+Only touch an actor's fields from inside its message handlers and lifecycle hooks. Public methods called by other code, `ContinueWith` callbacks, event handlers and `System.Threading.Timer` callbacks all run on other threads, concurrently with the actor, and reintroduce the race conditions actors are supposed to remove. Bring results back into the actor as messages instead, with [PipeTo](#pipeto) or a [timer](xref:schedulers).
 
 ## Creating Actors
 
-> [!NOTE]
-> Since Akka.NET enforces parental supervision every actor is supervised and (potentially) the supervisor of its children, it is advisable that you familiarize yourself with [Actor Systems](xref:actor-systems) and [Supervision and Monitoring](xref:supervision) and it may also help to read [Actor References, Paths and Addresses](xref:addressing).
+You never call an actor's constructor yourself; doing so throws `ActorInitializationException` (the analyzer rule [AK1000](xref:AK1000) catches it at compile time). Akka.NET creates the instance from a `Props` and hands you an `IActorRef`, the only handle you get to the actor.
 
-### Defining an Actor Class
+### Props
 
-In order to use the `Receive()` method inside an actor, the actor must inherit from ReceiveActor. Inside the constructor, add a call to `Receive<T>(Action<T> handler)` for every type of message you want to handle:
+`Props` is the recipe for an actor: which class to create, which constructor arguments to pass, and deployment options such as the dispatcher or mailbox. It's immutable, so you can share and reuse it. Use one of two forms:
 
-Here is an example:
+* `Props.Create<MyActor>()` for a parameterless constructor; and
+* `Props.Create(() => new MyActor(arg1, arg2))` for a constructor with arguments.
 
-```csharp
-public class MyActor: ReceiveActor
-{
-  private readonly ILoggingAdapter log = Context.GetLogger();
+Akka.NET doesn't run that lambda. It reads the constructor and evaluates the arguments once, when you create the `Props`, then reuses those argument values for every instance it builds, including after each restart. Don't pass anything that must be fresh per instance, such as a database connection created inline. The actor's `PostStop` would dispose it, and the restarted instance would get the disposed object back. Create such resources inside the actor, or inject a factory.
 
-  public MyActor()
-  {
-    Receive<string>(message => {
-      log.Info("Received String message: {0}", message);
-      Sender.Tell(message);
-    });
-    Receive<SomeMessage>(message => {...});
+Put a static factory method next to the constructor so callers can't get the arguments wrong:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/DefiningActors.cs?name=props-factory)]
+
+If the actor needs services from your dependency injection container, use `resolver.Props<T>()` from Akka.DependencyInjection instead. See [Dependency Injection with Akka.Hosting](../hosting/dependency-injection.md).
+
+### Top-Level Actors With Akka.Hosting
+
+In an application, the `ActorSystem` comes from Akka.Hosting, and you create your top-level actors in `WithActors`:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/ActorApiHosting.cs?name=hosting-create-actors)]
+
+`system.ActorOf` creates a top-level actor: a child of the `/user` guardian that lives until you stop it or the `ActorSystem` shuts down. Registering it in the `ActorRegistry` lets the rest of your application inject it as `IRequiredActor<T>`:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/ActorApiHosting.cs?name=hosting-required-actor)]
+
+From an `IHostedService` that starts alongside Akka.NET, the actor may not be registered yet when your service starts. Call `await counter.GetAsync(cancellationToken)` there instead of reading `ActorRef`. See [Akka.Hosting](../hosting/index.md) for the full setup.
+
+Outside of a host, such as a small console tool, `ActorSystem.Create("MyActorSystem")` gives you an `ActorSystem` directly and `ActorOf` works the same way. Create one `ActorSystem` per process: each one starts its own dispatchers, scheduler and system actors.
+
+### Child Actors
+
+An actor creates children with `Context.ActorOf`:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/DefiningActors.cs?name=create-child)]
+
+The parent supervises the child, and stopping the parent stops the child first. Arrange children so that a failure stays contained to the part of the hierarchy that can recover from it. [Actor Systems](xref:actor-systems) explains how to design the hierarchy.
+
+`ActorOf` returns immediately and the actor starts asynchronously. You can send to the `IActorRef` right away: messages queue until the actor is ready.
+
+Name your actors, because names show up in actor paths and in every log line:
+
+* Names must be unique among siblings. Reusing the name of a live sibling throws `InvalidActorNameException`;
+* Names can't be empty or start with `$`, and may contain only ASCII letters, digits and the characters `"-_.*$+:@&=,!~';()`; and
+* If you leave the name out, Akka.NET generates one that starts with `$`.
+
+## Sending Messages
+
+### Tell
+
+`Tell` is fire-and-forget. It puts the message in the target's mailbox and returns immediately, without waiting for the message to be processed. Use it for nearly everything: it never blocks and it's the cheapest way to send.
+
+Inside an actor, `target.Tell(message)` passes `Self` as the sender, so the receiver can reply with `Sender.Tell(...)`. Outside an actor there's no sender, so replies go to dead letters. Pass a sender explicitly with `target.Tell(message, replyTo)` when replies should go somewhere else.
+
+`target.Forward(message)` sends a message on but keeps the original `Sender`, so the final recipient replies straight to whoever started the conversation. The child actor sample above uses it.
+
+Messages from one sender to one receiver arrive in the order they were sent. There's no ordering guarantee across different senders, and delivery is at-most-once. See [Message Delivery Reliability](xref:message-delivery-reliability).
+
+### Ask
+
+`Ask` sends a message and returns a `Task` that completes with the first reply. Use it where non-actor code needs an answer from an actor, such as an HTTP endpoint or a test:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/SendingMessages.cs?name=ask-with-timeout)]
+
+Always pass a timeout. The default, `akka.actor.ask-timeout`, is `infinite`, and `TimeSpan.Zero` also means no timeout (analyzer rule [AK2000](xref:AK2000)). An `Ask` without a timeout waits forever when the target has stopped, doesn't handle the message, or its reply is lost on the network, and in a web application that's a request that never completes. When the timeout expires, the task throws `AskTimeoutException`. If you pass a `CancellationToken` and cancel it, the task is canceled instead.
+
+A few more things to know about `Ask`:
+
+* `Ask<T>` casts the reply to `T`. A reply of any other type faults the task with `ArgumentException`;
+* Messages sent with `Ask` get no priority. They wait in the mailbox behind everything already queued;
+* Each `Ask` creates a temporary actor to receive the reply, so it costs more than `Tell`. Between actors, prefer `Tell` and handle the reply as an ordinary message; and
+* If the request message must carry the reply address, use `Ask<T>(replyTo => new MyRequest(replyTo), timeout, cancellationToken)`.
+
+An actor that throws while handling the request doesn't fail the `Ask`. The caller just waits until the timeout. To fail it on purpose, reply with `Status.Failure`:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/SendingMessages.cs?name=reply-with-failure)]
+
+The caller's `await` then throws the `DivideByZeroException` itself.
+
+### PipeTo
+
+`PipeTo` turns the result of a `Task` into a message. The handler starts the `Task` and returns right away, and when the `Task` completes, its result (or a `Status.Failure`) is sent to the recipient:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/SendingMessages.cs?name=pipe-to)]
+
+Because the handler doesn't wait, the actor keeps processing messages while the lookup runs, and several lookups can be in flight at once. `Sender` is safe to pass here because it's evaluated when `PipeTo` is called. Reading `Sender`, `Self` or the actor's fields inside a callback that runs later isn't safe (analyzer rule [AK1005](xref:AK1005)).
+
+## Receiving Messages
+
+### Handler Order and Predicates
+
+In a `ReceiveActor`, handlers are tried in the order you register them, and the first match wins:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/ReceivingMessages.cs?name=handler-order)]
+
+Sending that actor `"123456"` replies `long: 123456`, `"abc"` replies `short: abc`, and `42` replies `other: 42`. The rules:
+
+* A predicate narrows a handler. It can go before or after the handler delegate, and when it returns `false`, matching moves on to the next handler;
+* `ReceiveAny` and `Receive<object>` without a predicate catch every message, so they must come last. Registering a handler after one throws `InvalidOperationException` in the constructor, which means the actor fails to start; and
+* `Receive<T>(Func<T, bool>)` lets the handler itself decide: return `false` and matching continues.
+
+In an `UntypedActor`, the `switch` gives you the same thing: cases match in order, `when` clauses act as predicates, and `default` is the catch-all.
+
+### Async Handlers
+
+Use `ReceiveAsync<T>` in a `ReceiveActor`, or `RunTask` in an `UntypedActor`, to `await` inside a handler:
+
+#### [ReceiveActor](#tab/receiveactor)
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/ReceivingMessages.cs?name=receive-async)]
+
+#### [UntypedActor](#tab/untypedactor)
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/ReceivingMessages.cs?name=untyped-run-task)]
+
+---
+
+While the `Task` runs, the actor's mailbox is suspended. No other message is processed until the handler finishes, so the actor's state can't change underneath the `await` and replies go out in order. The cost is throughput: the actor handles one message at a time end to end, and a slow `await` holds up everything queued behind it. If the work for different messages can overlap, use [PipeTo](#pipeto) instead.
+
+Two failure modes to watch for:
+
+* If the `Task` throws, the actor fails exactly as if a synchronous handler had thrown, and its supervisor decides what happens next; and
+* Never pass an `async` lambda to a plain `Receive<T>`. It compiles to `async void`: the handler returns at the first `await`, the actor moves on to the next message, and exceptions escape supervision (analyzer rule [AK2003](xref:AK2003)).
+
+For work that runs for minutes, don't hold the mailbox at all. "Managing Long-Running Tasks Inside Akka.NET Actors" in Further Reading shows how.
+
+### Unhandled Messages
+
+A message that matches no handler goes to `Unhandled(message)`. A `ReceiveActor` calls it for you; in an `UntypedActor`, call it from your `default` branch. The default implementation does two things:
+
+1. It publishes an `UnhandledMessage` to the event stream, where the dead letter logger writes it to the log at Info level. By default only the first 10 dead letters are logged, then logging pauses for 5 minutes (`akka.log-dead-letters` and `akka.log-dead-letters-suspend-duration`); and
+2. If the message is a `Terminated` for an actor you watch, it throws `DeathPactException`, and the default supervisor strategy stops your actor.
+
+You can override `Unhandled` to add your own handling. Call `base.Unhandled(message)` to keep both behaviors.
+
+## Actor Lifecycle
+
+![Actor lifecycle](/images/actor_lifecycle.png)
+
+An `IActorRef` points to one incarnation of an actor: a path plus a unique ID. A restart replaces the object behind the same `IActorRef`. A stop ends the incarnation for good, and an actor created later at the same path gets a new ID, so old `IActorRef`s don't reach it.
+
+These are the hooks you can override, with what the defaults do:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/Lifecycle.cs?name=lifecycle-hooks)]
+
+### What a Restart Does
+
+When a handler throws, the actor suspends and its parent's supervisor strategy decides whether to resume, restart, stop or escalate. The default strategy restarts the actor for most exceptions and stops it for `ActorInitializationException`, `ActorKilledException` and `DeathPactException`. A restart works like this:
+
+1. `PreRestart` runs on the failed instance. By default it stops all children and calls `PostStop`;
+2. Akka.NET builds a new instance from the same `Props`. The constructor runs again, so fields reset and the actor is back on its initial behavior;
+3. `PostRestart` runs on the new instance. By default it calls `PreStart`; and
+4. The actor resumes with the next message in its mailbox.
+
+The message that caused the failure is dropped, not retried. The rest of the mailbox survives the restart, and so do stashed messages, which go back into the mailbox. If a message needs retries, catch the exception in the handler and retry there, with a limit so a message that always fails doesn't keep the actor busy forever.
+
+### Keeping Children Across Restarts
+
+By default a restart stops all children and `PreStart` creates them again, so every `IActorRef` other actors held for those children stops working. To keep them, override both restart hooks:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/Lifecycle.cs?name=keep-children-on-restart)]
+
+The children still restart along with their parent, but they keep their `IActorRef`s.
+
+If an actor can't get everything it needs through its constructor, start it in a "waiting" behavior that stashes everything except an initialization message, then switch behavior when that message arrives. [Become/Unbecome](#becomeunbecome) and [Stash](#stash) below cover both halves.
+
+## Lifecycle Monitoring (DeathWatch)
+
+To find out when another actor stops, watch it:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/Lifecycle.cs?name=deathwatch)]
+
+After `Context.Watch(target)`, you get a `Terminated` message when the target stops for good. Restarts don't count. Some details:
+
+* You get `Terminated` even if the target was already dead when you called `Watch`;
+* An unhandled `Terminated` throws `DeathPactException` and stops the watcher, which suits actors that can't work without the one they watch;
+* `Context.Unwatch(target)` stops the notification, including a `Terminated` already sitting in the mailbox;
+* `Context.WatchWith(target, message)` delivers your own message in place of `Terminated`; and
+* Watching works across the network, and also fires when the node hosting the target is lost. See [Remote DeathWatch](xref:remote-deathwatch).
+
+## Stopping Actors
+
+There are three ways to stop an actor, depending on when it should stop:
+
+| You want the actor to stop | Use | What happens to queued messages |
+|---|---|---|
+| Right after its current message | `Context.Stop(actorRef)` | Sent to dead letters |
+| After the messages already queued | `actorRef.Tell(PoisonPill.Instance)` | Processed first, since `PoisonPill` queues like any other message |
+| As a failure its supervisor handles | `actorRef.Tell(Kill.Instance)` | The actor throws `ActorKilledException`, and the default supervisor strategy stops it |
+
+An actor stops its children or itself through `Context`:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/Lifecycle.cs?name=stopping)]
+
+Code outside the actor sends a message:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/Lifecycle.cs?name=poison-pill-and-kill)]
+
+Stopping is asynchronous, and `Stop` returns before the actor is gone. The actor finishes its current message, stops all of its children and waits for each one to terminate, then runs `PostStop`, sends its remaining messages to dead letters, and notifies its watchers and parent. A child stuck in a long-running handler holds up its parent's stop until that handler returns.
+
+The stopped actor's name stays reserved until its parent processes the termination. If you create a replacement with the same name right after calling `Stop`, you'll get `InvalidActorNameException`. Watch the old actor and create the replacement when `Terminated` arrives.
+
+To shut down the whole `ActorSystem` cleanly, use [Coordinated Shutdown](xref:coordinated-shutdown). Akka.Hosting runs it for you when the host stops.
+
+### GracefulStop
+
+`GracefulStop` sends a stop message, waits for the actor to terminate, and tells you whether it did. Use it to stop actors in a specific order:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/Lifecycle.cs?name=graceful-stop)]
+
+It sends `PoisonPill` by default, or the message you pass as a third argument if the actor has its own shutdown protocol. The task returns `true` once the actor has terminated, after its `PostStop` has run, and `false` if the timeout expires first. It doesn't throw on timeout.
+
+Call `GracefulStop` from outside the actor, such as shutdown code or tests. An actor that awaits `Self.GracefulStop()` inside `ReceiveAsync` deadlocks, because its stop message is stuck behind the handler that's waiting for it (analyzer rule [AK1002](xref:AK1002)).
+
+## Become/Unbecome
+
+Many actors move through states: a connection is disconnected or connected, an order is open, paid or shipped. Tracking that with flags means every handler starts with the same `if` checks. `Become` swaps the actor's entire set of handlers instead:
+
+### [ReceiveActor](#tab/receiveactor)
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/Behaviors.cs?name=become-receive)]
+
+### [UntypedActor](#tab/untypedactor)
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/Behaviors.cs?name=become-untyped)]
+
+---
+
+`Become` replaces the current behavior, starting with the next message. The actor stays in the new behavior until it calls `Become` again or restarts. A restart always returns it to the initial behavior, because the constructor runs again.
+
+`BecomeStacked` pushes a behavior on top of the current one, and `UnbecomeStacked` pops it to return to whatever was active before:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/Behaviors.cs?name=become-stacked)]
+
+Every `BecomeStacked` needs a matching `UnbecomeStacked`, or the stack grows with each push and leaks memory. Use plain `Become` unless you specifically need "go back to the previous behavior". For state machines with many states, data per state and state timeouts, see [Finite State Machines](xref:fsm).
+
+## Stash
+
+Sometimes a message arrives that the actor can't handle yet: it isn't connected, or it's still waiting for its initialization data. Dropping the message loses it. The stash holds on to it until the actor is ready:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/Behaviors.cs?name=stash)]
+
+* Implement `IWithStash` and its `Stash` property, and Akka.NET assigns the property when it creates the actor. It works the same on an `UntypedActor`, or you can derive from `UntypedActorWithStash`;
+* `Stash.Stash()` saves the current message. `Stash.UnstashAll()` puts every stashed message back at the front of the mailbox, in its original order and with its original `Sender`. `Stash.Unstash()` returns only the oldest one;
+* Stashing the same message twice throws `IllegalActorStateException`;
+* Stashed messages survive a restart, because they go back into the mailbox before the new instance starts. When the actor stops, they go to dead letters; and
+* `IWithStash` asks for a deque-based mailbox automatically. See [Mailboxes](xref:mailboxes) if you configure mailboxes yourself.
+
+The stash is unbounded by default (`stash-capacity = -1`), so an actor that keeps stashing and never calls `UnstashAll` grows until the process runs out of memory. Set a limit with `Props.WithStashCapacity`:
+
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/Behaviors.cs?name=stash-capacity)]
+
+or in the actor's deployment configuration:
+
+```hocon
+akka.actor.deployment {
+  /buffering {
+    stash-capacity = 100
   }
 }
 ```
 
-### Props
+A `Stash()` call beyond the limit throws `StashOverflowException` inside the handler, and the actor's supervisor handles it like any other failure. `Stash.Count`, `Stash.Capacity` and `Stash.IsFull` let you check before you stash. Actors that implement `IWithUnboundedStash` ignore the capacity setting.
 
-`Props` is a configuration class to specify options for the creation of actors, think of it as an immutable and thus freely shareable recipe for creating an actor including associated deployment information (e.g. which dispatcher to use, see more below). Here are some examples of how to create a `Props` instance
+## Finding Actors by Path
 
-```csharp
-Props props1 = Props.Create(typeof(MyActor));
-Props props2 = Props.Create(() => new MyActorWithArgs("arg"));
-Props props3 = Props.Create<MyActor>();
-Props props4 = Props.Create(typeof(MyActorWithArgs), "arg");
-```
+Pass `IActorRef`s around instead of looking actors up: through constructor arguments, inside messages, or with `IRequiredActor<T>`. An `IActorRef` is cheap to send, works across the network, and can be watched.
 
-The second variant shows how to pass constructor arguments to the `Actor` being created, but it should only be used outside of actors as explained below.
+When all you have is a path, such as on first contact with a remote `ActorSystem`, use an `ActorSelection`:
 
-#### Recommended Practices
+* `Context.ActorSelection("/user/orders/order-42")` starts from the root, and `Context.ActorSelection("../sibling")` starts from the current actor;
+* Path elements can contain wildcards, so `Context.ActorSelection("/user/workers/*").Tell(message)` sends to every match; and
+* A remote path includes the address: `akka.tcp://MyActorSystem@10.0.0.5:4053/user/orders`.
 
-It is a good idea to provide static factory methods on the `ReceiveActor` which help keeping the creation of suitable `Props` as close to the actor definition as possible.
+A selection is resolved again for every message you send through it, and a message with no matching actor goes to dead letters. A selection can't be watched, so resolve it to an `IActorRef` first:
 
-```csharp
-public class DemoActor : ReceiveActor
-{
-    private readonly int _magicNumber;
+[!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/FindingActors.cs?name=resolve-one)]
 
-    public DemoActor(int magicNumber)
-    {
-        _magicNumber = magicNumber;
-        Receive<int>(x =>
-        {
-            Sender.Tell(x + _magicNumber);
-        });
-    }
+`ResolveOne` sends an `Identify` message, which every actor answers automatically with an `ActorIdentity`. Inside an actor, you can send `Identify` yourself and handle the `ActorIdentity` reply as an ordinary message. [Actor References, Paths and Addresses](xref:addressing) explains paths in detail.
 
-    public static Props Props(int magicNumber)
-    {
-        return Akka.Actor.Props.Create(() => new DemoActor(magicNumber));
-    }
-}
+## Timers and Receive Timeouts
 
-system.ActorOf(DemoActor.Props(42), "demo");
-```
+To send an actor a message later or on a schedule, implement `IWithTimers` and use its `Timers` property. Timers are canceled automatically when the actor stops. To get a message after a period with no traffic, call `Context.SetReceiveTimeout`. [Scheduling Future and Recurring Messages](xref:schedulers) covers both.
 
-Another good practice is to declare local messages (messages that are sent in process) within the Actor, which makes it easier to know what messages are generally being sent over the wire vs in process.:
+## Testing Actors
 
-```csharp
-public class DemoActor : ReceiveActor
-{
-    public DemoActor()
-    {
-        Receive<DemoActor.DemoActorLocalMessage1>(x =>
-        {
-            // Handle message here...
-        });
+Test your actors with the same Akka.Hosting configuration your application uses. See [Testing with Akka.Hosting.TestKit](../testing/akka-hosting-testkit.md) for that, and [Testing Actor Systems](xref:testing-actor-systems) for `TestProbe`, `ExpectMsgAsync` and the rest of Akka.TestKit.
 
-        Receive<DemoActor.DemoActorLocalMessage2>(x =>
-        {
-            // Handle message here...
-        });
-    }
+## Further Reading
 
-    public class DemoActorLocalMessage1
-    {
-    }
-
-    public class DemoActorLocalMessage2
-    {
-    }
-}
-```
-
-### Creating Actors with Props
-
-Actors are created by passing a `Props` instance into the `ActorOf` factory method which is available on `ActorSystem` and `ActorContext`.
-
-```csharp
-// ActorSystem is a heavy object: create only one per application
-ActorSystem system = ActorSystem.Create("MySystem");
-IActorRef myActor = system.ActorOf<MyActor>("myactor");
-```
-
-Using the `ActorSystem` will create top-level actors, supervised by the actor system's provided guardian actor, while using an actor's context will create a child actor.
-
-```csharp
-public class FirstActor : ReceiveActor
-{
-    IActorRef child = Context.ActorOf<MyActor>("myChild");
-    // plus some behavior ...
-}
-```
-
-It is recommended to create a hierarchy of children, grand-children and so on such that it fits the logical failure-handling structure of the application, see [Actor Systems](xref:actor-systems).
-
-The call to `ActorOf` returns an instance of `IActorRef`. This is a handle to the actor instance and the only way to interact with it. The `IActorRef` is immutable and has a one to one relationship with the `Actor` it represents. The `IActorRef` is also serializable and network-aware. This means that you can serialize it, send it over the wire and use it on a remote host and it will still be representing the same `Actor` on the original node, across the network.
-
-The name parameter is optional, but you should preferably name your actors, since that is used in log messages and for identifying actors. The name must not be empty or start with `$$`, but it may contain URL encoded characters (eg. `%20` for a blank space). If the given name is already in use by another child to the same parent an `InvalidActorNameException` is thrown.
-
-Actors are automatically started asynchronously when created.
-
-## Actor API
-
-If the current actor behavior does not match a received message, it's recommended that you call the unhandled method, which by default publishes a new `Akka.Actor.UnhandledMessage(message, sender, recipient)` on the actor system's event stream (set configuration item `Unhandled` to on to have them converted into actual `Debug` messages).
-
-In addition, it offers:
-
-* `Self` reference to the `IActorRef` of the actor
-
-* `Sender` reference sender Actor of the last received message, typically used as described in [Reply to messages](#reply-to-messages).
-
-* `SupervisorStrategy` user overridable definition the strategy to use for supervising child actors
-
-This strategy is typically declared inside the actor in order to have access to the actor's internal state within the decider function: since failure is communicated as a message sent to the supervisor and processed like other messages (albeit outside of the normal behavior), all values and variables within the actor are available, as is the `Sender` reference (which will be the immediate child reporting the failure; if the original failure occurred within a distant descendant it is still reported one level up at a time).
-
-* `Context` exposes contextual information for the actor and the current message, such as:
-
-  * factory methods to create child actors (`ActorOf`)
-  * system that the actor belongs to
-  * parent supervisor
-  * supervised children
-  * lifecycle monitoring
-  * hot-swap behavior stack as described in [Become/Unbecome](#becomeunbecome)
-
-The remaining visible methods are user-overridable life-cycle hooks which are described in the following:
-
-```csharp
-protected override void PreStart()
-{
-}
-
-protected override void PreRestart(Exception reason, object message)
-{
-    foreach (IActorRef each in Context.GetChildren())
-    {
-      Context.Unwatch(each);
-      Context.Stop(each);
-    }
-    PostStop();
-}
-
-protected override void PostRestart(Exception reason)
-{
-    PreStart();
-}
-
-protected override void PostStop()
-{
-}
-```
-
-The implementations shown above are the defaults provided by the `ReceiveActor` class.
-
-### Actor Lifecycle
-
-![Actor lifecycle](/images/actor_lifecycle.png)
-
-A path in an actor system represents a "place" which might be occupied by a living actor. Initially (apart from system initialized actors) a path is empty. When `ActorOf()` is called it assigns an incarnation of the actor described by the passed `Props` to the given path. An actor incarnation is identified by the path and a UID. A restart only swaps the Actor instance defined by the `Props` but the incarnation and hence the UID remains the same.
-
-The lifecycle of an incarnation ends when the actor is stopped. At that point the appropriate lifecycle events are called and watching actors are notified of the termination. After the incarnation is stopped, the path can be reused again by creating an actor with `ActorOf()`. In this case the name of the new incarnation will be the same as the previous one but the UIDs will differ.
-
-An `IActorRef` always represents an incarnation (path and UID) not just a given path. Therefore if an actor is stopped and a new one with the same name is created an `IActorRef` of the old incarnation will not point to the new one.
-
-`ActorSelection` on the other hand points to the path (or multiple paths if wildcards are used) and is completely oblivious to which incarnation is currently occupying it. `ActorSelection` cannot be watched for this reason. It is possible to resolve the current incarnation's ActorRef living under the path by sending an `Identify` message to the `ActorSelection` which will be replied to with an `ActorIdentity` containing the correct reference (see [Identifying Actors via Actor Selection](#identifying-actors-via-actor-selection)). This can also be done with the resolveOne method of the `ActorSelection`, which returns a `Task` of the matching `IActorRef`.
-
-### Lifecycle Monitoring a.k.a. DeathWatch
-
-In order to be notified when another actor terminates (i.e. stops permanently, not temporary failure and restart), an actor may register itself for reception of the `Terminated` message dispatched by the other actor upon termination (see [Stopping Actors](#stopping-actors)). This service is provided by the DeathWatch component of the actor system.
-
-Registering a monitor is easy (see fourth line, the rest is for demonstrating the whole functionality):
-
-```csharp
-public class WatchActor : ReceiveActor
-{
-    private IActorRef child = Context.ActorOf(Props.Empty, "child");
-    private IActorRef lastSender = Context.System.DeadLetters;
-
-    public WatchActor()
-    {
-        Context.Watch(child); // <-- this is the only call needed for registration
-
-        Receive<string>(s => s.Equals("kill"), msg =>
-        {
-            Context.Stop(child);
-            lastSender = Sender;
-        });
-
-        Receive<Terminated>(t => t.ActorRef.Equals(child), msg =>
-        {
-            lastSender.Tell("finished");
-        });
-    }
-}
-```
-
-It should be noted that the `Terminated` message is generated independent of the order in which registration and termination occur. In particular, the watching actor will receive a `Terminated` message even if the watched actor has already been terminated at the time of registration.
-
-Registering multiple times does not necessarily lead to multiple messages being generated, but there is no guarantee that only exactly one such message is received: if termination of the watched actor has generated and queued the message, and another registration is done before this message has been processed, then a second message will be queued, because registering for monitoring of an already terminated actor leads to the immediate generation of the `Terminated` message.
-
-It is also possible to deregister from watching another actor's liveliness using `Context.Unwatch(target)`. This works even if the Terminated message has already been enqueued in the mailbox; after calling `Unwatch` no `Terminated` message for that actor will be processed anymore.
-
-### Start Hook
-
-Right after starting the actor, its `PreStart` method is invoked.
-
-```csharp
-protected override void PreStart()
-{
-    child = Context.ActorOf(Props.Empty);
-}
-```
-
-This method is called when the actor is first created. During restarts it is called by the default implementation of `PostRestart`, which means that by overriding that method you can choose whether the initialization code in this method is called only exactly once for this actor or for every restart. Initialization code which is part of the actor's constructor will always be called when an instance of the actor class is created, which happens at every restart.
-
-### Restart Hooks
-
-All actors are supervised, i.e. linked to another actor with a fault handling strategy. Actors may be restarted in case an exception is thrown while processing a message (see [Supervision and Monitoring](xref:supervision). This restart involves the hooks mentioned above:
-
-* The old actor is informed by calling `PreRestart` with the exception which caused the restart and the message which triggered that exception; the latter may be None if the restart was not caused by processing a message, e.g. when a supervisor does not trap the exception and is restarted in turn by its supervisor, or if an actor is restarted due to a sibling's failure. If the message is available, then that message's sender is also accessible in the usual way (i.e. by calling the `Sender` property).
-  This method is the best place for cleaning up, preparing hand-over to the fresh actor instance, etc. By default it stops all children and calls `PostStop`.
-* The initial factory from the `ActorOf` call is used to produce the fresh instance.
-* The new actor's `PostRestart` method is invoked with the exception which caused the restart. By default the `PreStart` is called, just as in the normal start-up case.
-
-An actor restart replaces only the actual actor object; the contents of the mailbox is unaffected by the restart, so processing of messages will resume after the `PostRestart` hook returns. The message that triggered the exception will not be received again. Any message sent to an actor while it is being restarted will be queued to its mailbox as usual.
-
-> [!WARNING]
-> Be aware that the ordering of failure notifications relative to user messages is not deterministic. In particular, a parent might restart its child before it has processed the last messages sent by the child before the failure. See Discussion: [Message Ordering for details](xref:message-delivery-reliability#discussion-message-ordering).
-
-### Stop Hook
-
-After stopping an actor, its `PostStop` hook is called, which may be used e.g. for de-registering this actor from other services. This hook is guaranteed to run after message queuing has been disabled for this actor, i.e. messages sent to a stopped actor will be redirected to the `DeadLetters` of the `ActorSystem`.
-
-## Identifying Actors via Actor Selection
-
-As described in Actor References, Paths and Addresses, each actor has a unique logical path, which is obtained by following the chain of actors from child to parent until reaching the root of the actor system, and it has a physical path, which may differ if the supervision chain includes any remote supervisors. These paths are used by the system to look up actors, e.g. when a remote message is received and the recipient is searched, but they are also useful more directly: actors may look up other actors by specifying absolute or relative paths—logical or physical—and receive back an `ActorSelection` with the result:
-
-```csharp
-// will look up this absolute path
-Context.ActorSelection("/user/serviceA/actor");
-
-// will look up sibling beneath same supervisor
-Context.ActorSelection("../joe");
-```
-
-> [!NOTE]
-> It is always preferable to communicate with other Actors using their `IActorRef` instead of relying upon `ActorSelection`. Exceptions are: sending messages using the At-Least-Once Delivery facility, initiating first contact with a remote system. In all other cases `ActorRefs` can be provided during Actor creation or initialization, passing them from parent to child or introducing Actors by sending their `ActorRefs` to other Actors within messages.
-
-The supplied path is parsed as a `System.URI`, which basically means that it is split on `/` into path elements. If the path starts with /, it is absolute and the look-up starts at the root guardian (which is the parent of `"/user"`); otherwise it starts at the current actor. If a path element equals `..`, the look-up will take a step "up" towards the supervisor of the currently traversed actor, otherwise it will step "down" to the named child. It should be noted that the `..` in actor paths here always means the logical structure, i.e. the supervisor.
-
-The path elements of an actor selection may contain wildcard patterns allowing for broadcasting of messages to that section:
-
-```csharp
-// will look all children to serviceB with names starting with worker
-Context.ActorSelection("/user/serviceB/worker*");
-
-// will look up all siblings beneath same supervisor
-Context.ActorSelection("../*");
-```
-
-Messages can be sent via the `ActorSelection` and the path of the `ActorSelection`is looked up when delivering each message. If the selection does not match any actors the message will be dropped.
-
-To acquire an `IActorRef` for an `ActorSelection` you need to send a message to the selection and use the `Sender` reference of the reply from the actor. There is a built-in `Identify` message that all Actors will understand and automatically reply to with a `ActorIdentity` message containing the `IActorRef`. This message is handled specially by the actors which are traversed in the sense that if a concrete name lookup fails (i.e. a non-wildcard path element does not correspond to a live actor) then a negative result is generated. Please note that this does not mean that delivery of that reply is guaranteed, it still is a normal message.
-
-```csharp
-public class Follower : ReceiveActor
-{
-    private readonly IActorRef _probe;
-    private string identifyId = "1";
-    private IActorRef _another;
-
-    public Follower(IActorRef probe)
-    {
-        _probe = probe;
-
-        var selection = Context.ActorSelection("/user/another");
-        selection.Tell(new Identify(identifyId), Self);
-
-        Receive<ActorIdentity>(identity =>
-        {
-            if (identity.MessageId.Equals(identifyId))
-            {
-                var subject = identity.Subject;
-
-                if (subject == null)
-                {
-                    Context.Stop(Self);
-                }
-                else
-                {
-                    _another = subject;
-                    Context.Watch(_another);
-                    _probe.Tell(subject, Self);
-                }
-            }
-        });
-
-        Receive<Terminated>(t =>
-        {
-            if (t.ActorRef.Equals(_another))
-            {
-                Context.Stop(Self);
-            }
-        });
-    }
-}
-```
-
-You can also acquire an `IActorRef` for an `ActorSelection` with the `ResolveOne` method of the `ActorSelection`. It returns a Task of the matching `IActorRef` if such an actor exists. It is completed with failure `akka.actor.ActorNotFound` if no such actor exists or the identification didn't complete within the supplied timeout.
-
-Remote actor addresses may also be looked up, if *remoting* is enabled:
-
-```csharp
-Context.ActorSelection("akka.tcp://app@otherhost:1234/user/serviceB");
-```
-
-## Messages and Immutability
-
-> [!IMPORTANT]
-> Messages can be any kind of object but have to be immutable. Akka can’t enforce immutability (yet) so this has to be by convention.
-
-Here is an example of an immutable message:
-
-```csharp
-public class ImmutableMessage
-{
-    public ImmutableMessage(int sequenceNumber, List<string> values)
-    {
-        SequenceNumber = sequenceNumber;
-        Values = values.AsReadOnly();
-    }
-
-    public int SequenceNumber { get; }
-    public IReadOnlyCollection<string> Values { get; }
-}
-```
-
-## Send Messages
-
-Messages are sent to an Actor through one of the following methods.
-
-* `Tell()` means `fire-and-forget`, e.g. send a message asynchronously and return immediately.
-* `Ask()` sends a message asynchronously and returns a Future representing a possible reply.
-
-Message ordering is guaranteed on a per-sender basis.
-
-> [!NOTE]
-> There are performance implications of using `Ask` since something needs to keep track of when it times out, there needs to be something that bridges a `Task` into an `IActorRef` and it also needs to be reachable through remoting. So always prefer `Tell` for performance, and only `Ask` if you must.
-
-In all these methods you have the option of passing along your own `IActorRef`. Make it a practice of doing so because it will allow the receiver actors to be able to respond to your message, since the `Sender` reference is sent along with the message.
-
-## Tell: Fire-Forget
-
-This is the preferred way of sending messages. No blocking waiting for a message. This gives the best concurrency and scalability characteristics.
-
-```csharp
-// don’t forget to think about who is the sender (2nd argument)
-target.Tell(message, Self);
-```
-
-The sender reference is passed along with the message and available within the receiving actor via its `Sender` property while processing this message. Inside of an actor it is usually `Self` who shall be the sender, but there can be cases where replies shall be routed to some other actor—e.g. the parent—in which the second argument to `Tell` would be a different one. Outside of an actor and if no reply is needed the second argument can be `null`; if a reply is needed outside of an actor you can use the ask-pattern described next.
-
-### Ask: Send-And-Receive-Future
-
-The ask pattern involves actors as well as Tasks, hence it is offered as a use pattern rather than a method on ActorRef:
-
-```csharp
-var tasks = new List<Task>();
-tasks.Add(actorA.Ask("request", TimeSpan.FromSeconds(1)));
-tasks.Add(actorB.Ask("another request", TimeSpan.FromSeconds(5)));
-
-Task.WhenAll(tasks).PipeTo(actorC, Self);
-```
-
-This example demonstrates `Ask` together with the `Pipe` Pattern on tasks, because this is likely to be a common combination. Please note that all of the above is completely non-blocking and asynchronous: `Ask` produces a `Task`, two of which are awaited until both are completed, and when that happens, a new `Result` object is forwarded to another actor.
-
-> [!NOTE]
-> While `Ask` waits for a response, that does not ensure it receives any kind of priority. Messages sent via `Ask` queue in actor mailboxes the same way that messages sent via `Tell` do. You may need to adapt your actor hierarchy if `Ask` messages might be impeded by a large queue in an actor's mailbox.
-
-Using `Ask` will send a message to the receiving Actor as with `Tell`, and the receiving actor must reply with `Sender.Tell(reply, Self)` in order to complete the returned `Task` with a value. The `Ask` operation involves creating an internal actor for handling this reply, which needs to have a timeout after which it is destroyed in order not to leak resources; see more below.
-
-> [!WARNING]
-> To complete the `Task` with an exception you need send a `Failure` message to the sender. This is not done automatically when an actor throws an exception while processing a message.
-
-```csharp
-try
-{
-    var result = operation();
-    Sender.Tell(result, Self);
-}
-catch (Exception e)
-{
-    Sender.Tell(new Akka.Actor.Status.Failure(e), Self);
-}
-```
-
-If the actor does not complete the task, it will expire after the timeout period, specified as parameter to the `Ask` method, and the `Task` will be cancelled and throw a `TaskCancelledException`.
-
-For more information on Tasks, check out the [MSDN documentation](https://msdn.microsoft.com/en-us/library/dd537609(v=vs.110).aspx).
-
-> [!WARNING]
-> When using task callbacks inside actors, you need to carefully avoid closing over the containing actor’s reference, i.e. do not call methods or access mutable state on the enclosing actor from within the callback. This would break the actor encapsulation and may introduce synchronization bugs and race conditions because the callback will be scheduled concurrently to the enclosing actor. Unfortunately there is not yet a way to detect these illegal accesses at compile time.
-
-### Forward Message
-
-You can forward a message from one actor to another. This means that the original sender address/reference is maintained even though the message is going through a 'mediator'. This can be useful when writing actors that work as routers, load-balancers, replicators etc.
-
-```csharp
-target.Forward(result);
-```
-
-## Receive Messages
-
-To receive a message you should create a `Receive` handler in a constructor.
-
-```csharp
-Receive<string>(ms => Console.WriteLine("Received message: " + msg));
-```
-
-### Handler Priority
-
-If more than one handler matches, the one that appears first is used while the others are ignored.
-
-```csharp
-Receive<string>(s => Console.WriteLine("Received string: " + s));      //1
-Receive<string>(s => Console.WriteLine("Also received string: " + s)); //2
-Receive<object>(o => Console.WriteLine("Received object: " + o));      //3
-```
-
-> **Example**
-> The actor receives a message of type string. Only the first handler is invoked, even though all three handlers can handle that message.
-
-### Using Predicates
-
-By specifying a predicate, you can choose which messages to handle.
-
-```csharp
-Receive<string>(s => s.Length > 5, s => Console.WriteLine("Received string: " + s);
-```
-
-The handler above will only be invoked if the length of the string is greater than 5.
-
-If the predicate do not match, the next matching handler will be used.
-
-```csharp
-Receive<string>(s => s.Length > 5, s => Console.WriteLine("1: " + s));    //1
-Receive<string>(s => s.Length > 2, s => Console.WriteLine("2: " + s));    //2
-Receive<string>(s => Console.WriteLine("3: " + s));                     //3
-```
-
-Some examples:
-
-* The actor receives the message "123456". Since the length of is 6, the predicate specified for the first handler will return true, and the first handler will be invoked resulting in "1: 123456" being written to the console.
-
-> [!NOTE]
-> Note that even though the predicate for the second handler matches, and that the third handler matches all messages of type string only the first handler is invoked.
->
-> * If the actor receives the message "1234", then "2: 1234" will be written to the console.
-> * If the actor receives the message "12", then "3: 12" will be written on the console.
-
-Predicates can be specified before the action handler or after. These two declarations are equivalent:
-
-```csharp
-Receive<string>(s => s.Length > 5, s => Console.WriteLine("Received string: " + s));
-Receive<string>(s => Console.WriteLine("Received string: " + s), s => s.Length > 5);
-```
-
-### Unmatched Messages
-
-If the actor receives a message for which no handler matches, the unhandled message is published to the EventStream wrapped in an `UnhandledMessage`. To change this behavior override `Unhandled(object message)`
-
-```csharp
-protected override void Unhandled(object message)
-{
-  //Do something with the message.
-}
-```
-
-Another option is to add a handler last that matches all messages, using `ReceiveAny()`.
-
-### ReceiveAny
-
-To catch messages of any type the `ReceiveAny(Action<object> handler)` overload can be specified.
-
-```csharp
-Receive<string>(s => Console.WriteLine("Received string: " + s);
-ReceiveAny(o => Console.WriteLine("Received object: " + o);
-```
-
-Since it handles everything, it must be specified last. Specifying handlers it after will cause an exception.
-
-```csharp
-ReceiveAny(o => Console.WriteLine("Received object: " + o);
-Receive<string>(s => Console.WriteLine("Received string: " + s);  //This will cause an exception
-```
-
-> [!NOTE]
-> Note that `Receive<object>(Action<object> handler)` behaves the same as `ReceiveAny()` as it catches all messages. These two are equivalent:
-
-```csharp
-ReceiveAny(o => Console.WriteLine("Received object: " + o);
-Receive<object>(o => Console.WriteLine("Received object: " + o);
-```
-
-## Reply to Messages
-
-If you want to have a handle for replying to a message, you can use `Sender`, which gives you an `IActorRef`. You can reply by sending to that `IActorRef` with `Sender.Tell(replyMsg, Self)`. You can also store the `IActorRef` for replying later, or passing on to other actors. If there is no sender (a message was sent without an actor or task context) then the sender defaults to a 'dead-letter' actor ref.
-
-```csharp
-Receive<string>(() => 
-{
-    var result = calculateResult();
-
-    // do not forget the second argument!
-    Sender.Tell(result, Self);
-})
-```
-
-## Receive Timeout
-
-The `IActorContext` `SetReceiveTimeout` defines the inactivity timeout after which the sending of a `ReceiveTimeout` message is triggered. When specified, the receive function should be able to handle an `Akka.Actor.ReceiveTimeout` message.
-
-> [!NOTE]
-> Please note that the receive timeout might fire and enqueue the `ReceiveTimeout` message right after another message was enqueued; hence it is not guaranteed that upon reception of the receive timeout there must have been an idle period beforehand as configured via this method.
-
-Once set, the receive timeout stays in effect (i.e. continues firing repeatedly after inactivity periods). Pass in `null` to `SetReceiveTimeout` to switch off this feature.
-
-```csharp
-public class MyActor : ReceiveActor
-{
-    private ILoggingAdapter log = Context.GetLogger();
-
-    public MyActor()
-    {
-        Receive<string>(s => s.Equals("Hello"), msg =>
-        {
-            Context.SetReceiveTimeout(TimeSpan.FromMilliseconds(100));
-        });
-
-        Receive<ReceiveTimeout>(msg =>
-        {
-            Context.SetReceiveTimeout(null);
-            throw new Exception("Receive timed out");
-            return;
-        });
-    }
-}
-```
-
-## Stopping Actors
-
-Actors are stopped by invoking the `Stop` method of a `ActorRefFactory`, i.e. `ActorContext` or `ActorSystem`. Typically the context is used for stopping child actors and the system for stopping top level actors. The actual termination of the actor is performed asynchronously, i.e. stop may return before the actor is stopped.
-
-```csharp
-public class MyStoppingActor : ReceiveActor
-{
-    private IActorRef child;
-
-    public MyStoppingActor()
-    {
-        Receive<string>(s => s.Equals("interrupt-child"), msg =>
-        {
-            Context.Stop(child);
-        });
-
-        Receive<string>(s => s.Equals("done"), msg =>
-        {
-            Context.Stop(Self);
-        });
-    }
-}
-```
-
-Processing of the current message, if any, will continue before the actor is stopped, but additional messages in the mailbox will not be processed. By default these messages are sent to the `DeadLetters` of the `ActorSystem`, but that depends on the mailbox implementation.
-
-Termination of an actor proceeds in two steps: first the actor suspends its mailbox processing and sends a stop command to all its children, then it keeps processing the internal termination notifications from its children until the last one is gone, finally terminating itself (invoking `PostStop`, dumping mailbox, publishing `Terminated` on the `DeathWatch`, telling its supervisor). This procedure ensures that actor system sub-trees terminate in an orderly fashion, propagating the stop command to the leaves and collecting their confirmation back to the stopped supervisor. If one of the actors does not respond (i.e. processing a message for extended periods of time and therefore not receiving the stop command), this whole process will be stuck.
-
-Upon `ActorSystem.Terminate`, the system guardian actors will be stopped, and the aforementioned process will ensure proper termination of the whole system.
-
-The `PostStop` hook is invoked after an actor is fully stopped. This enables cleaning up of resources:
-
-```csharp
-protected override void PostStop()
-{
-    // clean up resources here ...
-}
-```
-
-> [!NOTE]
-> Since stopping an actor is asynchronous, you cannot immediately reuse the name of the child you just stopped; this will result in an `InvalidActorNameException`. Instead, watch the terminating actor and create its replacement in response to the `Terminated` message which will eventually arrive.
-
-## PoisonPill
-
-You can also send an actor the `Akka.Actor.PoisonPill` message, which will stop the actor when the message is processed. `PoisonPill` is enqueued as ordinary messages and will be handled after messages that were already queued in the mailbox.
-
-Use it like this:
-
-```csharp
-myActor.Tell(PoisonPill.Instance, Sender);
-```
-
-## Graceful Stop
-
-`GracefulStop` is useful if you need to wait for termination or compose ordered termination of several actors:
-
-```csharp
-var manager = system.ActorOf<Manager>();
-
-try
-{
-    await manager.GracefulStop(TimeSpan.FromMilliseconds(5), "shutdown");
-    // the actor has been stopped
-}
-catch (TaskCanceledException)
-{
-    // the actor wasn't stopped within 5 seconds
-}
-
-...
-public class Manager : ReceiveActor
-{
-    private IActorRef worker = Context.Watch(Context.ActorOf<Cruncher>("worker"));
-
-    public Manager()
-    {
-        Receive<string>(s => s.Equals("job"), msg =>
-        {
-            worker.Tell("crunch");
-        });
-
-        Receive<Shutdown>(_ =>
-        {
-            worker.Tell(PoisonPill.Instance, Self);
-            Context.Become(ShuttingDown);
-        });
-    }
-
-    private void ShuttingDown(object message)
-    {
-        Receive<string>(s => s.Equals("job"), msg =>
-        {
-            Sender.Tell("service unavailable, shutting down", Self);
-        });
-
-        Receive<Shutdown>(_ =>
-        {
-            Context.Stop(Self);
-        });
-    }
-}
-```
-
-When `GracefulStop()` returns successfully, the actor’s `PostStop()` hook will have been executed: there exists a happens-before edge between the end of `PostStop()` and the return of `GracefulStop()`.
-
-In the above example a `"shutdown"` message is sent to the target actor to initiate the process of stopping the actor. You can use `PoisonPill` for this, but then you have limited possibilities to perform interactions with other actors before stopping the target actor. Simple cleanup tasks can be handled in `PostStop`.
-
-> [!WARNING]
-> Keep in mind that an actor stopping and its name being deregistered are separate events which happen asynchronously from each other. Therefore it may be that you will find the name still in use after `GracefulStop()` returned. In order to guarantee proper de-registration, only reuse names from within a supervisor you control and only in response to a `Terminated` message, i.e. not for top-level actors.
-
-## Become/Unbecome
-
-### Upgrade
-
-Akka supports hot-swapping the Actor’s message loop (e.g. its implementation) at runtime. Use the `Context.Become` method from within the Actor. The hot-swapped code is kept in a `Stack` which can be pushed (replacing or adding at the top) and popped.
-
-> [!WARNING]
-> Please note that the actor will revert to its original behavior when restarted by its Supervisor.
-
-To hot-swap the Actor using `Context.Become`:
-
-```csharp
-public class HotSwapActor : ReceiveActor
-{
-    public HotSwapActor()
-    {
-        Receive<string>(s => s.Equals("foo"), msg =>
-        {
-            Become(Angry);
-        });
-
-        Receive<string>(s => s.Equals("bar"), msg =>
-        {
-            Become(Happy);
-        });
-    }
-
-    private void Angry()
-    {
-        Receive<string>(s => s.Equals("foo"), msg =>
-        {
-            Sender.Tell("I am already angry?");
-        });
-
-        Receive<string>(s => s.Equals("bar"), msg =>
-        {
-            Become(Happy);
-        });
-    }
-
-    private void Happy()
-    {
-        Receive<string>(s => s.Equals("foo"), msg =>
-        {
-            Sender.Tell("I am already happy :-)");
-        });
-
-        Receive<string>(s => s.Equals("bar"), msg =>
-        {
-            Become(Angry);
-        });
-    }
-}
-```
-
-This variant of the `Become` method is useful for many different things, such as to implement a Finite State Machine (FSM). It will replace the current behavior (i.e. the top of the behavior stack), which means that you do not use Unbecome, instead always the next behavior is explicitly installed.
-
-The other way of using `Become` does not replace but add to the top of the behavior stack. In this case care must be taken to ensure that the number of "pop" operations (i.e. `Unbecome`) matches the number of "push" ones in the long run, otherwise this amounts to a memory leak (which is why this behavior is not the default).
-
-```csharp
-public class Swapper : ReceiveActor
-{
-    public class Swap
-    {
-        public static Swap Instance = new Swap();
-        private Swap() { }
-    }
-
-    private ILoggingAdapter log = Context.GetLogger();
-
-    public Swapper()
-    {
-        Receive<Swap>(swap1 =>
-        {
-            log.Info("Hi");
-
-            BecomeStacked(() =>
-            {
-                Receive<Swap>(swap2 =>
-                {
-                    log.Info("Ho");
-                    UnbecomeStacked();
-                });
-            });
-        });
-    }
-}
-...
-
-static void Main(string[] args)
-{
-    var system = ActorSystem.Create("MySystem");
-    var swapper = system.ActorOf<Swapper>();
-
-    swapper.Tell(Swapper.SWAP);
-    swapper.Tell(Swapper.SWAP);
-    swapper.Tell(Swapper.SWAP);
-    swapper.Tell(Swapper.SWAP);
-    swapper.Tell(Swapper.SWAP);
-    swapper.Tell(Swapper.SWAP);
-
-    Console.ReadLine();
-}
-```
-
-## Stash
-
-The `IWithStash` interface enables an actor to temporarily stash away messages that can not or should not be handled using the actor's current behavior. Upon changing the actor's message handler, i.e., right before invoking `Context.Become()` or `Context.Unbecome()`, all stashed messages can be "un-stashed", thereby prepending them to the actor's mailbox. This way, the stashed messages can be processed in the same order as they have been received originally.
-
-> [!NOTE]
-> The interface `IWithStash` implements the marker interface `IRequiresMessageQueue<IDequeBasedMessageQueueSemantics>` which requests the system to automatically choose a deque-based mailbox implementation for the actor (defaults to an unbounded deque mailbox). If you want more control over the mailbox, see the documentation on mailboxes: [Mailboxes](xref:mailboxes).
-
-Here is an example of the `IWithStash` interface in action:
-
-```csharp
-public class ActorWithProtocol : ReceiveActor, IWithStash
-{
-    public IStash Stash { get; set; }
-
-    public ActorWithProtocol()
-    {
-        Receive<string>(s => s.Equals("open"), open =>
-        {
-            Stash.UnstashAll();
-
-            BecomeStacked(() =>
-            {
-                Receive<string>(s => s.Equals("write"), write =>
-                {
-                    // do writing...
-                });
-
-                Receive<string>(s => s.Equals("close"), write =>
-                {
-                    Stash.UnstashAll();
-                    Context.UnbecomeStacked();
-                });
-
-                ReceiveAny(_ => Stash.Stash());
-            });
-        });
-
-        ReceiveAny(_ => Stash.Stash());
-    }
-}
-```
-
-Invoking `Stash()` adds the current message (the message that the actor received last) to the actor's stash. It is typically invoked when handling the default case in the actor's message handler to stash messages that aren't handled by the other cases. It is illegal to stash the same message twice; to do so results in an `IllegalStateException` being thrown. The stash may also be bounded in which case invoking `Stash()` may lead to a capacity violation, which results in a `StashOverflowException`. The capacity of the stash can be configured using the stash-capacity setting (an `int`) of the mailbox's configuration.
-
-Invoking `UnstashAll()` enqueues messages from the stash to the actor's mailbox until the capacity of the mailbox (if any) has been reached (note that messages from the stash are prepended to the mailbox). In case a bounded mailbox overflows, a `MessageQueueAppendFailedException` is thrown. The stash is guaranteed to be empty after calling `UnstashAll()`.
-
-Note that the stash is part of the ephemeral actor state, unlike the mailbox. Therefore, it should be managed like other parts of the actor's state which have the same property.
-
-However, the `IWithStash` interface implementation of `PreRestart` will call `UnstashAll()`. This means that before the actor restarts, it will transfer all stashed messages back to the actor’s mailbox.
-
-The result of this is that when an actor is restarted, any stashed messages will be delivered to the new incarnation of the actor. This is usually the desired behavior.
-
-> [!NOTE]
-> If you want to enforce that your actor can only work with an unbounded stash, then you should use the `IWithUnboundedStash` interface instead.
-
-### Bounded Stashes
-
-In certain scenarios, it might be helpful to put a limit on the size of the `IStash` inside your actor. You can configure a bounded stash via the following actor definition:
-
-```csharp
-public class StashingActorWithOverflow : UntypedActor, IWithStash
-```
-
-The `IWithStash` interface will default to *unbounded* stash behavior, but the the `Props` class or via `akka.actor.deployment` we can easily configure this actor to impose a limit on its stash capacity:
-
-```csharp
-// create an actor with a stash size of 2
-IActorRef stasher = Sys.ActorOf(Props.Create<StashingActorWithOverflow>().WithStashCapacity(2));
-```
-
-Or via HOCON:
-
-```hocon
-akka.actor.deployment{{
-    /configStashingActor {{
-        stash-capacity = 2
-    }}
-}}
-```
-
-Either of these settings will configure the `IStash` to only have a maximum capacity of 2 items. If a third item is attempted to be stashed the `IStash` will throw a `StashOverflowException`.
-
-> [!TIP]
-> You can always check to see if your `IStash` is approaching its capacity by checking the `IStash.IsFull`, `IStash.Capacity`, or `IStash.Count` properties.
-
-If you attempt to apply a maximum stash capacity to an `IWithUnboundedStash` actor then the setting will be ignored.
-
-## Killing an Actor
-
-You can kill an actor by sending a `Kill` message. This will cause the actor to throw a `ActorKilledException`, triggering a failure. The actor will suspend operation and its supervisor will be asked how to handle the failure, which may mean resuming the actor, restarting it or terminating it completely. See [What Supervision Means](xref:supervision#what-supervision-means) for more information.
-
-Use `Kill` like this:
-
-```csharp
-// kill the 'victim' actor
-victim.Tell(Akka.Actor.Kill.Instance, ActorRefs.NoSender);
-```
-
-## Actors and Exceptions
-
-An exception can be thrown while a message is being processed by an actor, e.g. a database exception or some other type of runtime exception.
-
-When this occurs and the exception is not handled via a `try` / `catch` block, the actor's parent will be notified that its child failed with a specific exception type and will use its [supervision strategy](xref:supervision#what-supervision-means) to restart that child.
-
-### What Happens to the Message
-
-If an exception is thrown while a message is being processed (i.e. taken out of its mailbox and handed over to the current behavior), then this message will be lost. It is important to understand that it is not put back on the mailbox. So if you want to retry processing of a message, you need to deal with it yourself by catching the exception and retry your flow. Make sure that you put a bound on the number of retries since you don't want a system to livelock (so consuming a lot of cpu cycles without making progress).
-
-### What Happens to the Mailbox
-
-If an exception is thrown while a message is being processed, nothing happens to the mailbox. If the actor is restarted, the same mailbox will be there. So all messages on that mailbox will be there as well.
-
-### What Happens to the Actor
-
-If code within an actor throws an exception, that actor is suspended and the supervision process is started (see Supervision and Monitoring). Depending on the supervisor’s decision the actor is resumed (as if nothing happened), restarted (wiping out its internal state and starting from scratch) or terminated.
-
-## Initialization Patterns
-
-The rich lifecycle hooks of `Actors` provide a useful toolkit to implement various initialization patterns. During the lifetime of an `IActorRef`, an actor can potentially go through several restarts, where the old instance is replaced by a fresh one, invisibly to the outside observer who only sees the `IActorRef`.
-
-One may think about the new instances as "incarnations". Initialization might be necessary for every incarnation of an actor, but sometimes one needs initialization to happen only at the birth of the first instance when the `IActorRef` is created. The following sections provide patterns for different initialization needs.
-
-### Initialization via Constructor
-
-Using the constructor for initialization has various benefits. First of all, it makes it possible to use readonly fields to store any state that does not change during the life of the actor instance, making the implementation of the actor more robust. The constructor is invoked for every incarnation of the actor, therefore the internals of the actor can always assume that proper initialization happened. This is also the drawback of this approach, as there are cases when one would like to avoid re-initializing internals on restart. For example, it is often useful to preserve child actors across restarts. The following section provides a pattern for this case.
-
-### Initialization via PreStart
-
-The method `PreStart()` of an actor is only called once directly during the initialization of the first instance, that is, at creation of its ActorRef. In the case of restarts, `PreStart()` is called from `PostRestart()`, therefore if not overridden, `PreStart()` is called on every incarnation. However, overriding `PostRestart()` one can disable this behavior, and ensure that there is only one call to `PreStart()`.
-
-One useful usage of this pattern is to disable creation of new `ActorRefs` for children during restarts. This can be achieved by overriding `PreRestart()`:
-
-```csharp
-protected override void PreStart()
-{
-    // Initialize children here
-}
-
-// Overriding postRestart to disable the call to preStart() after restarts
-protected override void PostRestart(Exception reason)
-{ 
-}
-
-// The default implementation of PreRestart() stops all the children
-// of the actor. To opt-out from stopping the children, we
-// have to override PreRestart()
-protected override void PreRestart(Exception reason, object message)
-{
-    // Keep the call to PostStop(), but no stopping of children
-    PostStop();
-}
-```
-
-Please note, that the child actors are *still restarted*, but no new `IActorRef` is created. One can recursively apply the same principles for the children, ensuring that their `PreStart()` method is called only at the creation of their refs.
-
-For more information see [What Restarting Means](xref:supervision#what-restarting-means).
-
-#### Initialization via Message Passing
-
-There are cases when it is impossible to pass all the information needed for actor initialization in the constructor, for example in the presence of circular dependencies. In this case the actor should listen for an initialization message, and use `Become()` or a finite state-machine state transition to encode the initialized and uninitialized states of the actor.
-
-```csharp
-public class Service : ReceiveActor
-{
-    private string _initializeMe;
-
-    public Service()
-    {
-        Receive<string>(s => s.Equals("init"), init =>
-        {
-            _initializeMe = "Up and running";
-
-            Become(() =>
-            {
-                Receive<string>(s => s.Equals("U OK?") && _initializeMe != null, m => 
-                {
-                    Sender.Tell(_initializeMe, Self);
-                });
-            });
-        });
-    }
-}
-```
-
-If the actor may receive messages before it has been initialized, a useful tool can be the `Stash` to save messages until the initialization finishes, and replaying them after the actor became initialized.
-
-> [!WARNING]
-> This pattern should be used with care, and applied only when none of the patterns above are applicable. One of the potential issues is that messages might be lost when sent to remote actors. Also, publishing an `IActorRef` in an uninitialized state might lead to the condition that it receives a user message before the initialization has been done.
+1. For the guided version, see Bootcamp: ["Our First Akka.NET Application"](https://petabridge.com/bootcamp/lessons/unit-0/first-akkadotnet-app/) and ["Effective Actor Messaging"](https://petabridge.com/bootcamp/lessons/unit-0/effective-actor-messaging/)
+2. Bootcamp: ["Behavior Switching and Receive Timeouts"](https://petabridge.com/bootcamp/lessons/unit-1/behavior-switching/)
+3. Bootcamp: ["Working with Child Actors"](https://petabridge.com/bootcamp/lessons/unit-1/child-actors/)
+4. Bootcamp: ["Actors and Async / Await"](https://petabridge.com/bootcamp/lessons/unit-1/async-await-actors/)
+5. Bootcamp: ["Writing Sagas with Actors, Message Stashing, and IWithTimers"](https://petabridge.com/bootcamp/lessons/unit-1/akkadotnet-sagas/)
+6. [Supervision and Monitoring](xref:supervision) and [Fault Tolerance](xref:fault-tolerance)
+7. [Akka.Hosting](../hosting/index.md)
+8. [Scheduling Future and Recurring Messages](xref:schedulers)
+9. [Finite State Machines](xref:fsm)
+10. ["Why IActorRef.Tell Doesn't Return a Task"](https://petabridge.com/blog/actorref-tell-ask/)
+11. ["How Akka.NET Actors Process Messages"](https://petabridge.com/blog/how-akkadotnet-actors-process-messages/)
+12. ["Async / Await vs. PipeTo&lt;T&gt; in Akka.NET Actors"](https://petabridge.com/blog/async-await-vs-pipeto/)
+13. ["Managing Long-Running Tasks Inside Akka.NET Actors"](https://petabridge.com/blog/akkadotnet-long-running-tasks/), with the runnable [long-running-tasks sample](https://github.com/petabridge/akkadotnet-code-samples/tree/master/src/async/long-running-tasks)
+14. ["Akka.NET Actors' Hidden Super Power: Behavior Switching"](https://petabridge.com/blog/akka-actor-behavior-switching/)
+15. [".NET 7.0's Performance Improvements with Dynamic PGO are Incredible"](https://petabridge.com/blog/dotnet7-pgo-performance-improvements/), which compares `UntypedActor` and `ReceiveActor` throughput

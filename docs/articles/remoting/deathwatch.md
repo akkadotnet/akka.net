@@ -7,7 +7,7 @@ title: Detecting & Handling Network Failures with Remote DeathWatch
 
 Programmers often fall victim to the [fallacies of distributed computing](http://blog.fogcreek.com/eight-fallacies-of-distributed-computing-tech-talk/) when building networked applications, so in this section we want to spend some time address both the realities of network programming AND how to deal with those realities powerfully with Akka.Remote.
 
-Akka.Remote gives us the ability to handle and respond to network failures by extending [Actor life cycle monitoring (DeathWatch)](xref:receive-actor-api#lifecycle-monitoring-aka-deathwatch) to work across the network.
+Akka.Remote gives us the ability to handle and respond to network failures by extending [Actor life cycle monitoring (DeathWatch)](xref:receive-actor-api#lifecycle-monitoring-deathwatch) to work across the network.
 
 ## Syntax
 
