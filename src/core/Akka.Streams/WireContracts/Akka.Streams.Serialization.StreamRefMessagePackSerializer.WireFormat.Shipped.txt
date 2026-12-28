@@ -1,0 +1,13 @@
+# StreamRefs V2 wire contract from 1.6.0-rc.1.
+serializer-id = 70
+message A = map
+field A 1 = Int64 required
+field A 2 = EnvelopePayload required
+message B = map
+field B 1 = Int64 required
+message C = map
+field C 1 = String required
+message D = map
+field D 1 = Int64 required
+message G = map
+field G 1 = ActorRef required

@@ -58,6 +58,17 @@ public sealed class StreamRefMessagePackSerializerSpec : V2PortSpec
 
     protected override IReadOnlyList<V2PortCase> Cases { get; }
 
+    [Fact(DisplayName = "Should dispatch identical maps to their original StreamRefs messages by manifest")]
+    public void Should_DispatchToOriginalMessage_When_ManifestsShareTheSameWireShape()
+    {
+        var serializer = CreateV2((ExtendedActorSystem)Sys);
+        // Both messages have exactly the same wire descriptor. Freeze the tokens independently
+        // of the constants used by the serializer so that swapping the two cannot pass this test.
+        byte[] payload = [0x81, 0x01, 0x40];
+        Assert.IsType<CumulativeDemand>(serializer.FromBinary(payload, "B")).SeqNr.Should().Be(64L);
+        Assert.IsType<RemoteStreamCompleted>(serializer.FromBinary(payload, "D")).SeqNr.Should().Be(64L);
+    }
+
     [Fact(DisplayName = "Should_ReadBothFormats_When_GlobalToggleAndUserPinsDiffer")]
     public async Task Should_ReadBothFormats_When_GlobalToggleAndUserPinsDiffer()
     {

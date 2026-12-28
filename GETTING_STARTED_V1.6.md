@@ -289,6 +289,10 @@ akkaBuilder.WithCustomSerializer(OrderSerializer.CreateSerializerDetails);
 One message type can belong to only one serializer. The generator's analyzer catches a
 conflict at compile time (for example, two serializers binding the same protocol interface).
 
+When the protocol is ready to ship, [opt in to wire baselines](docs/articles/serialization/source-generated-serialization.md#opt-in-to-wire-baselines).
+The `dotnet akka-wire` tool records the contract for serializer `120001`. After you promote it,
+the generator rejects changes such as renumbering a field or narrowing a shipped integer.
+
 Full details: [Source-Generated MessagePack Serialization](docs/articles/serialization/source-generated-serialization.md).
 
 ## Remote deployment wire format

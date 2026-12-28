@@ -44,6 +44,8 @@ namespace Akka.Serialization.V2.Generators;
 //   AkkaSerializerGenerator.Emission.cs    - the per-serializer resolve stage (ResolveSerializer)
 //                                             and source emission: EmitResolvedSerializer, Generate*,
 //                                             union helper planning, naming/folding, collision handling.
+//   AkkaSerializerGenerator.WireProjection.cs - deterministic description of the resolved wire format.
+//   AkkaSerializerGenerator.WireBaselines.cs  - optional shipped/unshipped checks and tool inspection.
 //   AkkaSerializerGenerator.Models.cs      - the model records (SerializerInfo, MessageInfo,
 //                                             FieldInfo, TypeMapping, UnionMemberInfo, CompilationFacts, ...).
 [Generator]
@@ -392,10 +394,19 @@ public sealed partial class AkkaSerializerGenerator : IIncrementalGenerator
         // when it always did.
         context.RegisterSourceOutput(resolvedSerializers, static (ctx, resolved) => EmitResolvedSerializer(ctx, resolved));
 
+        // Only diagnostics depend on baseline files. Editing them should reuse the emitted serializer.
+        var allResolvedSerializers = resolvedSerializers.Collect();
+        var wireBaselines = context.AdditionalTextsProvider
+            .Where(static file => IsWireBaseline(file.Path))
+            .Select(static (file, cancellationToken) => ReadWireBaseline(file, cancellationToken))
+            .Collect();
+        context.RegisterSourceOutput(wireBaselines.Combine(allResolvedSerializers).Combine(allLocations),
+            static (ctx, pair) => ReportWireBaselineDiagnostics(ctx, pair.Left.Left, pair.Left.Right, pair.Right));
+
         // Declaration diagnostics also run when there are no serializers. AKKASG058 needs the
         // complete local reachability set to tell which message schemas have a generated writer.
         context.RegisterSourceOutput(
-            extractedMessages.Collect().Combine(resolvedSerializers.Collect()).Combine(context.CompilationProvider),
+            extractedMessages.Collect().Combine(allResolvedSerializers).Combine(context.CompilationProvider),
             static (ctx, pair) => ReportMessageDeclarationDiagnostics(ctx, pair.Left.Left, pair.Left.Right, pair.Right));
 
         // S6 "locations": ALL diagnostic reporting for a resolved serializer's own gate/validation

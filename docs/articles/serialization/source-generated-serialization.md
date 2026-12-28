@@ -1588,9 +1588,126 @@ Manifests are part of that wire contract in both cases. A generated serializer's
 stable, serializer-owned token. It stays stable across calls and across fresh instances. It is
 never the CLR type's name. Changing it is exactly as breaking as changing a field index.
 
+### Opt In to Wire Baselines
+
+You can rename a property and update every caller in a pull request. You cannot update a node
+that is still running the previous release. Wire baselines let the generator check each build
+against the contract that node understands.
+
+**While designing a serializer, do nothing.** Baseline checks start separately for each
+serializer. To see the contract without enabling checks, run `dotnet akka-wire describe`.
+The tool uses MSBuild to get the project's compiler inputs and runs the project's Akka.NET
+generator in memory. You don't need a running actor system or sample messages.
+
+#### Inspect and Record a Contract
+
+Reference `Akka.Serialization.V2` directly in the C# project. Install the matching build of
+`Akka.Serialization.Tools` from the same package feed. For a local build, add the directory
+containing the packed files as a NuGet source first. Create a tool manifest once per repository,
+then commit it so other developers and CI can run `dotnet tool restore`.
+
+```shell
+dotnet new tool-manifest
+dotnet tool install --local Akka.Serialization.Tools --prerelease
+dotnet build -c Release
+dotnet akka-wire describe
+```
+
+Run the build and wire commands from the project directory, or pass a `.csproj` path after the
+command. Use `--configuration` to override Release. For a project with several target frameworks,
+select one with `--framework net10.0` and verify the contract on every target. The tool needs
+restored packages and built project references. It runs the project's source generators using
+the compiler inputs supplied by MSBuild. Run it only on projects you trust. Roslyn combines
+the generated files for the final compilation. Declare message schemas in source available to
+the Akka.NET generator without relying on another generator running first.
+
+You can also inspect the first-party StreamRefs serializer from the Akka.NET repository root.
+
+```shell
+dotnet build src/core/Akka.Streams -c Release
+dotnet run -c Release --project src/core/Akka.Serialization.Tools -- describe src/core/Akka.Streams/Akka.Streams.csproj --serializer 70
+```
+
+Here is an excerpt. Manifest `B` identifies `CumulativeDemand`. Field 1 must be present and
+readable as a signed 64-bit integer. The encoded length depends on the value.
+
+```text
+serializer-id = 70
+message B = map
+field B 1 = Int64 required
+```
+
+When you are ready to track your own serializer, select its numeric ID from `describe`.
+These commands track the order serializer from the getting started example.
+
+```shell
+dotnet akka-wire init --serializer 120001
+dotnet akka-wire check
+```
+
+Commit both files in `WireContracts/`. The fully qualified serializer name identifies the pair.
+Rename both files if you move or rename the serializer. The package includes them as MSBuild
+`AdditionalFiles`. Projects that reference the generator directly can import
+`Akka.Serialization.V2.targets` as Akka.Streams does.
+
+* `*.WireFormat.Unshipped.txt` starts with the current contract. You can revise pending entries.
+* `*.WireFormat.Shipped.txt` starts empty. At release, review the diff and run
+  `dotnet akka-wire promote --serializer 120001`. Commit both files together.
+
+For a protocol already in production, run `init` and `promote` against the released source first.
+Then apply the proposed changes. Ordinary builds read the files and never rewrite them.
+
+#### Review Changes During Development
+
+Changing a shipped `long` to `int` fails the build with `AKKASG061`. So does changing a manifest,
+removing a shipped key, changing its default or adding a required field to a shipped message.
+The tool refuses to approve these changes. Preserve the existing field and add a new field with
+a fresh number and a nullable type or a constructor default.
+
+A compatible addition still needs review. For example, adding an optional trace ID to
+`CumulativeDemand` produces `AKKASG062` until you record the new row.
+
+```shell
+dotnet akka-wire update --dry-run
+dotnet akka-wire update
+dotnet akka-wire check
+```
+
+The only new row in Unshipped is `field B 2 = String nullable optional`. Commit it with the
+code. Use `promote` at release. The tool sorts manifests in ordinal order and field numbers in numeric order,
+so reordering properties leaves the contract unchanged. New manifests still require the rolling
+upgrade sequence above.
+
+Use `--dry-run` with `init`, `update` or `promote` to preview changes. If a project has several
+serializers, `init` requires `--serializer`. Without a selector, `check`, `update` and `promote`
+cover all tracked serializers. A check with no matching contract fails.
+
+#### Protect Released Contracts in CI
+
+A developer or coding agent could edit the code and its Shipped file in the same change.
+Keep an independent copy of the project's `WireContracts` directory from a trusted release
+or the pull request's target branch. After the first release, include this check in CI.
+
+```shell
+dotnet akka-wire check --against ../release/WireContracts
+```
+
+This checks every previously shipped serializer by ID. It fails if a released row changes,
+disappears or moves back to Unshipped. It also checks the current code against the older
+contract to catch a new required field written directly into Shipped. The command requires at
+least one released contract and returns a nonzero exit code on failure.
+
+The descriptor covers generated maps, nested messages, collections, tuples, unions, scalar
+types, actor references and envelope slots. In `field batch 1[0].2`, `[0]` means the element
+type and `.2` means field 2 of that element. Dictionary values use `[1]`. A case row identifies
+each union member by its escaped manifest in braces.
+A new case goes in Unshipped. Deploy readers everywhere before sending it. Removing a released
+case or changing its payload incompatibly fails the build. An envelope's inner serializer owns
+its payload contract. Handwritten formatters are opaque and fail inspection with `AKKASG063`.
+
 ## Diagnostics Reference
 
-Every id below is a `DiagnosticDescriptor` in `AkkaSerializerGenerator.cs`. Three ids are
+Every id below is a `DiagnosticDescriptor` in the generator. Three ids are
 intentionally absent. **AKKASG030** does not exist. The C# compiler itself already rejects
 duplicate `[AkkaSerializer<T>]` attributes on one class, as `CS0579`: "Duplicate attribute". So the
 generator never needs its own diagnostic for that case. **AKKASG034** does not exist either. It
@@ -1658,6 +1775,11 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG057 | Warning | Member hides an annotated base member | A `new` member without `[AkkaField]` has the name of a base member that has one, so the base member is no longer serialized and its data is dropped. Put `[AkkaField]` on the new member (same index) or rename it. See [Inherited Members](#inherited-members). |
 | AKKASG058 | Warning | [AkkaField] member of a public type is not publicly readable | The type has no generated serializer in its declaring assembly. Make the field or getter public, or generate the serializer there. |
 | AKKASG059 | Warning | Nested value type is not sealed | A field and its unsealed `[AkkaSerializable]` nested value type are declared in this compilation. Seal the nested value type so callers can only assign values the serializer can write. |
+| AKKASG060 | Error | Invalid wire baseline | Supply one shipped and one unshipped file for the serializer. Give every entry a unique key. |
+| AKKASG061 | Error | Shipped wire contract changed | Restore the shipped entry, or make a field added to a shipped message nullable or defaulted. |
+| AKKASG062 | Error | Unshipped wire baseline is out of date | Review the pending diff with `dotnet akka-wire update --dry-run`, then run `dotnet akka-wire update`. |
+| AKKASG063 | Error | Wire shape cannot be tracked by the baseline | Check for an opaque formatter or a contract that exceeds the projection limits. |
+| AKKASG064 | Hidden | Wire contract snapshot | The inspection tool uses this descriptor internally. No action is required. |
 
 ## Limitations Today and Planned Changes
 
