@@ -71,7 +71,7 @@ namespace Akka.TestKit
                         
                 }
                 
-                var t = (stop - Now).Min(intervalValue);
+                var t = (stop - Now).Min(intervalValue).RoundUpToMilliseconds();
                 await Task.Delay(t, cancellationToken);
             }
         }
@@ -119,7 +119,7 @@ namespace Akka.TestKit
                     }
                 }
                 
-                var t = (stop - Now).Min(intervalValue);
+                var t = (stop - Now).Min(intervalValue).RoundUpToMilliseconds();
                 await Task.Delay(t, cancellationToken);
             }
         }

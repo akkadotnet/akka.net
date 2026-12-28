@@ -281,7 +281,7 @@ namespace Akka.Actor
                     else
                     {
                         // foreign ref, continue by sending ActorSelectionMessage to it with remaining elements
-                        actorRef.Tell(new ActorSelectionMessage(sel.Message, iter.ToVector().ToArray()), sender);
+                        actorRef.Tell(sel.Copy(elements: iter.ToVector().ToArray()), sender);
                     }
                 }
 

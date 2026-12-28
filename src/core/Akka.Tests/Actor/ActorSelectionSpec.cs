@@ -11,6 +11,7 @@ using System.Linq;
 using Akka.Actor;
 using Akka.Actor.Internal;
 using Akka.Actor.Dsl;
+using Akka.Dispatch.SysMsg;
 using Akka.Event;
 using Akka.TestKit;
 using Akka.Util.Internal;
@@ -611,6 +612,53 @@ namespace Akka.Tests.Actor
 
             Invoking(() => Sys.ActorSelection("/user/a/**/d").Tell(new Identify(4), probe.Ref))
                 .Should().Throw<IllegalActorNameException>();
+        }
+
+        private sealed class SelectionForwardingParent : ReceiveActor
+        {
+            public SelectionForwardingParent()
+            {
+                const string name = "forwarder";
+                var cell = (ActorCell)Context;
+                cell.ReserveChild(name);
+                var forwarder = new SelectionForwarder((IInternalActorRef)Self, Context.System.DeadLetters, name);
+                if (cell.InitChild(forwarder) is null)
+                    throw new InvalidOperationException("Could not register the selection forwarder.");
+            }
+        }
+
+        private sealed class SelectionForwarder : MinimalActorRef
+        {
+            private readonly IInternalActorRef _parent;
+            private readonly IActorRef _target;
+
+            public SelectionForwarder(IInternalActorRef parent, IActorRef target, string name)
+            {
+                _parent = parent;
+                _target = target;
+                Path = parent.Path / name;
+            }
+
+            public override ActorPath Path { get; }
+            public override IActorRefProvider Provider => _parent.Provider;
+
+            protected override void TellInternal(object message, IActorRef sender) => _target.Tell(message, sender);
+
+            public override void Stop() => _parent.SendSystemMessage(new DeathWatchNotification(this, true, false));
+        }
+
+        [Fact(DisplayName = "Should_KeepWildcardFanOutFlag_When_SelectionIsForwarded")]
+        public async Task Should_KeepWildcardFanOutFlag_When_SelectionIsForwarded()
+        {
+            var probe = CreateTestProbe();
+            var parent = Sys.ActorOf(Props.Create(() => new SelectionForwardingParent()), "fan-out-parent");
+            SelectionPathElement[] path = [new SelectChildName("forwarder"), new SelectChildName("missing")];
+
+            // A missing target is only reported when the selection did not come from a wildcard.
+            parent.Tell(new ActorSelectionMessage(new Identify(1), path, wildCardFanOut: true), probe.Ref);
+            parent.Tell(new ActorSelectionMessage(new Identify(2), path), probe.Ref);
+
+            (await probe.ExpectMsgAsync<ActorIdentity>()).MessageId.Should().Be(2);
         }
 
         [Fact]
