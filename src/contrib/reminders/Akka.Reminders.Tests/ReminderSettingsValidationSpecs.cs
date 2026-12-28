@@ -81,14 +81,14 @@ public class ReminderSettingsValidationSpecs
 
     private const string SecretConnectionString = "Server=db;User ID=app;Password=hunter2";
 
-    public static TheoryData<object> StorageSettings() => new()
-    {
-        SqlReminderStorageSettings.CreateSqlServer(SecretConnectionString, tableName: "custom_table"),
-        SqlServerReminderStorageSettings.Create(SecretConnectionString, tableName: "custom_table"),
-        PostgreSqlReminderStorageSettings.Create(SecretConnectionString, tableName: "custom_table"),
-        MySqlReminderStorageSettings.Create(SecretConnectionString, tableName: "custom_table"),
-        SqliteReminderStorageSettings.Create(SecretConnectionString, tableName: "custom_table")
-    };
+    public static object[][] StorageSettings() =>
+    [
+        [SqlReminderStorageSettings.CreateSqlServer(SecretConnectionString, tableName: "custom_table")],
+        [SqlServerReminderStorageSettings.Create(SecretConnectionString, tableName: "custom_table")],
+        [PostgreSqlReminderStorageSettings.Create(SecretConnectionString, tableName: "custom_table")],
+        [MySqlReminderStorageSettings.Create(SecretConnectionString, tableName: "custom_table")],
+        [SqliteReminderStorageSettings.Create(SecretConnectionString, tableName: "custom_table")]
+    ];
 
     [Theory]
     [MemberData(nameof(StorageSettings))]
