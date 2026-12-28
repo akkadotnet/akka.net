@@ -119,19 +119,21 @@ public static class AkkaHostingExtensions
     }
 
     /// <summary>
-    /// Adds a local (non-clustered) reminder system to the actor system, designed for testing scenarios.
+    /// Adds a local (non-clustered) reminder system to the actor system.
     /// </summary>
     /// <param name="builder">The Akka configuration builder.</param>
     /// <param name="configure">Optional action to configure the local reminders system using a fluent builder.</param>
     /// <returns>The builder for method chaining.</returns>
     /// <remarks>
     /// This method creates a reminder scheduler as a regular actor instead of a ClusterSingleton,
-    /// providing instant startup with no bootstrap delays. This is ideal for unit and integration tests.
+    /// providing instant startup with no bootstrap delays. Use it for single-node, non-sharded applications
+    /// and for tests. Do not use it on several nodes that share storage, because each would run its own
+    /// scheduler. Storage is in-memory, and therefore not durable, unless you configure it.
     /// You must register shard regions using the configuration builder for reminders to be delivered.
     /// </remarks>
     /// <example>
     /// <code>
-    /// // In a test
+    /// // For example, in a test
     /// var targetActor = testKit.CreateTestProbe("billing-actor");
     ///
     /// builder.WithLocalReminders(reminders => reminders

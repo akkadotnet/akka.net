@@ -7,7 +7,8 @@ namespace Akka.Reminders.Sharding;
 /// Thin abstraction for resolving the ShardRegion for a given reminder entity.
 /// </summary>
 /// <remarks>
-/// Exists mostly to facilitate testing, so users can test reminder functionality
+/// <see cref="DefaultShardRegionResolver"/> delivers through Akka.Cluster.Sharding.
+/// <see cref="TestShardRegionResolver"/> delivers to actors you register by name, without sharding.
 /// </remarks>
 public interface IShardRegionResolver
 {
@@ -67,13 +68,21 @@ public sealed class DefaultShardRegionResolver : IShardRegionResolver
 }
 
 /// <summary>
-/// A test-only implementation of <see cref="IShardRegionResolver"/> that allows you to specify
-/// the ShardRegion for a given reminder entity.
+/// An <see cref="IShardRegionResolver"/> that delivers reminders to actors registered by shard region name,
+/// without Akka.Cluster.Sharding.
 /// </summary>
 /// <remarks>
-/// This resolver is designed for testing scenarios where you want to control which actors
-/// receive reminder messages without requiring a full cluster setup. You can register
-/// shard regions manually using the constructor or the <see cref="RegisterShardRegion"/> method.
+/// <para>
+/// This is the default resolver for <c>WithLocalReminders</c>. Despite its name it is not limited to tests:
+/// it is what delivers reminders in single-node, non-sharded applications, and it also lets tests run
+/// without a cluster.
+/// </para>
+/// <para>
+/// The registered actor receives the <see cref="ReminderEnvelope"/> itself, not wrapped in a
+/// <c>ShardingEnvelope</c>, for every entity of that region name; the target entity is in
+/// <see cref="ReminderEnvelope.Entity"/>. Register shard regions with the constructor or the
+/// <see cref="RegisterShardRegion"/> method.
+/// </para>
 /// </remarks>
 public sealed class TestShardRegionResolver : IShardRegionResolver
 {
