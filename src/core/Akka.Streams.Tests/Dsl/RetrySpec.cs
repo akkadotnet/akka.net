@@ -131,7 +131,7 @@ namespace Akka.Streams.Tests.Dsl
             source.SendNext(2);
             sink.ExpectNext().Item1.Value.Should().Be(2);
             killSwitch.Abort(FailedElement.Exception);
-            sink.ExpectError().InnerException.Should().Be(FailedElement.Exception);
+            sink.ExpectError().Should().BeSameAs(FailedElement.Exception);
         }
 
         [Fact]
@@ -149,7 +149,7 @@ namespace Akka.Streams.Tests.Dsl
 
             sink.Request(99);
             killSwitch.Abort(FailedElement.Exception);
-            sink.ExpectError().InnerException.Should().Be(FailedElement.Exception);
+            sink.ExpectError().Should().BeSameAs(FailedElement.Exception);
         }
 
         [Fact]
@@ -167,7 +167,7 @@ namespace Akka.Streams.Tests.Dsl
 
             killSwitch.Abort(FailedElement.Exception);
             sink.Request(1);
-            sink.ExpectError().InnerException.Should().Be(FailedElement.Exception);
+            sink.ExpectError().Should().BeSameAs(FailedElement.Exception);
         }
 
         [Fact]
@@ -191,7 +191,7 @@ namespace Akka.Streams.Tests.Dsl
 
             sink.Request(99);
             killSwitch.Abort(FailedElement.Exception);
-            sink.ExpectError().InnerException.Should().Be(FailedElement.Exception);
+            sink.ExpectError().Should().BeSameAs(FailedElement.Exception);
         }
 
         [Fact]
@@ -210,7 +210,7 @@ namespace Akka.Streams.Tests.Dsl
 
             sink.Request(99);
             killSwitch.Abort(FailedElement.Exception);
-            sink.ExpectError().InnerException.Should().Be(FailedElement.Exception);
+            sink.ExpectError().Should().BeSameAs(FailedElement.Exception);
         }
 
         [Fact]
@@ -229,7 +229,7 @@ namespace Akka.Streams.Tests.Dsl
 
             killSwitch.Abort(FailedElement.Exception);
             sink.Request(1);
-            sink.ExpectError().InnerException.Should().Be(FailedElement.Exception);
+            sink.ExpectError().Should().BeSameAs(FailedElement.Exception);
         }
 
         [Fact]
@@ -344,7 +344,7 @@ namespace Akka.Streams.Tests.Dsl
             source.SendNext(2);
             sink.ExpectNext().Item1.Value.Should().Be(2);
             killswitch.Abort(FailedElement.Exception);
-            sink.ExpectError().InnerException.Should().Be(FailedElement.Exception);
+            sink.ExpectError().Should().BeSameAs(FailedElement.Exception);
         }
 
         [Fact]
@@ -362,7 +362,7 @@ namespace Akka.Streams.Tests.Dsl
 
             sink.Request(99);
             killSwitch.Abort(FailedElement.Exception);
-            sink.ExpectError().InnerException.Should().Be(FailedElement.Exception);
+            sink.ExpectError().Should().BeSameAs(FailedElement.Exception);
         }
 
         [Fact]
@@ -380,7 +380,7 @@ namespace Akka.Streams.Tests.Dsl
 
             killSwitch.Abort(FailedElement.Exception);
             sink.Request(1);
-            sink.ExpectError().InnerException.Should().Be(FailedElement.Exception);
+            sink.ExpectError().Should().BeSameAs(FailedElement.Exception);
         }
 
         [Fact]
@@ -409,7 +409,7 @@ namespace Akka.Streams.Tests.Dsl
             source.SendNext(2);
             sink.ExpectNext().Item1.Value.Should().Be(2);
             killSwitch.Abort(FailedElement.Exception);
-            sink.ExpectError().InnerException.Should().Be(FailedElement.Exception);
+            sink.ExpectError().Should().BeSameAs(FailedElement.Exception);
         }
 
         [Fact]
@@ -427,7 +427,7 @@ namespace Akka.Streams.Tests.Dsl
 
             sink.Request(99);
             killSwitch.Abort(FailedElement.Exception);
-            sink.ExpectError().InnerException.Should().Be(FailedElement.Exception);
+            sink.ExpectError().Should().BeSameAs(FailedElement.Exception);
         }
 
         [Fact]
@@ -447,7 +447,7 @@ namespace Akka.Streams.Tests.Dsl
 
             killSwitch.Abort(FailedElement.Exception);
             sink.Request(1);
-            sink.ExpectError().InnerException.Should().Be(FailedElement.Exception);
+            sink.ExpectError().Should().BeSameAs(FailedElement.Exception);
         }
     }
 }
