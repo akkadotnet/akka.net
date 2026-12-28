@@ -87,4 +87,81 @@ public class FlowSelectValueTaskAsyncSpec : FlowSelectAsyncSpec
             task.Results.Should().Be(1);
         }
     }
+
+    /// <summary>
+    /// Multiplies by ten. Some calls have completed when they return, others finish later, and 7 fails.
+    /// </summary>
+    private static async ValueTask<string> TimesTen(int n)
+    {
+        if (n % 3 != 0)
+            await Task.Yield();
+        if (n == 7)
+            throw new TestException("dropped");
+        return (n * 10).ToString();
+    }
+
+    private static readonly int[] Kept = Enumerable.Range(1, 50).Where(n => n != 7).ToArray();
+
+    [Fact]
+    public async Task SelectValueTaskAsync_must_be_available_on_a_Flow()
+    {
+        var flow = Flow.Create<int>().SelectValueTaskAsync(4, TimesTen);
+
+        var result = await Source.From(Enumerable.Range(1, 50))
+            .Via(flow)
+            .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
+            .RunWith(Sink.Seq<string>(), Materializer)
+            .WaitAsync(3.Seconds());
+
+        result.Should().Equal(Kept.Select(n => (n * 10).ToString()));
+    }
+
+    [Fact]
+    public async Task SelectValueTaskAsync_must_be_available_on_a_SubFlow()
+    {
+        var merged = (Source<string, NotUsed>)Source.From(Enumerable.Range(1, 50))
+            .GroupBy(2, n => n % 2)
+            .SelectValueTaskAsync(4, TimesTen)
+            .MergeSubstreams();
+
+        var result = await merged
+            .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
+            .RunWith(Sink.Seq<string>(), Materializer)
+            .WaitAsync(3.Seconds());
+
+        // only the order within a substream is defined
+        foreach (var rest in new[] { 0, 1 })
+            result.Where(s => int.Parse(s) / 10 % 2 == rest).Should().Equal(Kept.Where(n => n % 2 == rest).Select(n => (n * 10).ToString()));
+        result.Should().HaveCount(Kept.Length);
+    }
+
+    [Fact]
+    public async Task SelectValueTaskAsync_must_keep_the_context_of_a_SourceWithContext()
+    {
+        var result = await Source.From(Enumerable.Range(1, 50))
+            .AsSourceWithContext(n => $"context {n}")
+            .SelectValueTaskAsync(4, TimesTen)
+            .AsSource()
+            .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
+            .RunWith(Sink.Seq<(string, string)>(), Materializer)
+            .WaitAsync(3.Seconds());
+
+        result.Should().Equal(Kept.Select(n => ((n * 10).ToString(), $"context {n}")));
+    }
+
+    [Fact]
+    public async Task SelectValueTaskAsync_must_keep_the_context_of_a_FlowWithContext()
+    {
+        var flow = FlowWithContext.Create<int, string>().SelectValueTaskAsync(4, TimesTen);
+
+        var result = await Source.From(Enumerable.Range(1, 50))
+            .AsSourceWithContext(n => $"context {n}")
+            .Via(flow)
+            .AsSource()
+            .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
+            .RunWith(Sink.Seq<(string, string)>(), Materializer)
+            .WaitAsync(3.Seconds());
+
+        result.Should().Equal(Kept.Select(n => ((n * 10).ToString(), $"context {n}")));
+    }
 }
