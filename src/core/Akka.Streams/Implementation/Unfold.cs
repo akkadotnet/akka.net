@@ -92,8 +92,8 @@ namespace Akka.Streams.Implementation
     /// <summary>
     /// INTERNAL API
     /// </summary>
-    /// <typeparam name="TState">TBD</typeparam>
-    /// <typeparam name="TElement">TBD</typeparam>
+    /// <typeparam name="TState">The state passed from one unfolding step to the next.</typeparam>
+    /// <typeparam name="TElement">The type of elements emitted by the source.</typeparam>
     [InternalApi]
     public class UnfoldValueTaskAsync<TState, TElement> : GraphStage<SourceShape<TElement>>
     {
@@ -192,8 +192,8 @@ namespace Akka.Streams.Implementation
     /// <summary>
     /// INTERNAL API
     /// </summary>
-    /// <typeparam name="TState">The state passed from one unfolding step to the next.</typeparam>
-    /// <typeparam name="TElement">The type of elements emitted by the source.</typeparam>
+    /// <typeparam name="TState">TBD</typeparam>
+    /// <typeparam name="TElement">TBD</typeparam>
     [InternalApi]
     public class UnfoldAsync<TState, TElement> : GraphStage<SourceShape<TElement>>
     {

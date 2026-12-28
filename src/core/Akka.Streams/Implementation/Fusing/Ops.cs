@@ -4336,7 +4336,7 @@ namespace Akka.Streams.Implementation.Fusing
                         }
                     }
 
-                    _ = ProcessTask();
+                    _inFlightMove = ProcessTask();
                 }
             }
 

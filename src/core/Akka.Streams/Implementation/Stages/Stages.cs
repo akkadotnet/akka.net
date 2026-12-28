@@ -280,7 +280,7 @@ namespace Akka.Streams.Implementation.Stages
         /// </summary>
         public static readonly Attributes UnfoldResourceSourceValueTaskAsync = Attributes.CreateName("unfoldResourceSourceValueTaskAsync");
         /// <summary>
-        /// TBD
+        /// Provides the default stage attribute named `terminationWatcher`.
         /// </summary>
         public static readonly Attributes TerminationWatcher = Attributes.CreateName("terminationWatcher");
         public static readonly Attributes Watch = Attributes.CreateName("watch");
