@@ -69,7 +69,7 @@ Every `AddHocon` and `AddHoconFile` overload makes you pass a `HoconAddMode`. Th
 |---|---|---|
 | `Prepend` | Puts the new HOCON in front. Its values win over everything added *before* this call. | Settings that must override what's already there. |
 | `Append` | Puts the new HOCON behind, as a fallback. It only fills in keys nobody has set. | Defaults, and an existing `.conf` file during a migration. |
-| `Replace` | Documented as discarding everything added before it, but in the current implementation it merges exactly like `Prepend`. | Nothing. Use `Prepend`. |
+| `Replace` | Throws away all HOCON added before this call, including what earlier `With*` calls wrote and the Akka.Streams defaults `AddAkka` appends. Only HOCON added after it is merged on top. Through v1.5.76, `Replace` merged exactly like `Prepend`. | Rarely. Loading one complete `.conf` file that should be the whole configuration. In every other case, use `Prepend`. |
 
 Order matters as much as mode. A `Prepend` only beats what was added before it, and the typed `With*` methods prepend their own HOCON. `AddAkka` also appends Akka.Streams' defaults before your delegate runs. This test shows the rules:
 

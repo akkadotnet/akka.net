@@ -70,13 +70,13 @@ Once the check has seen a successful join, it reports `Healthy` for the rest of 
 
 ### Journal and Snapshot Store
 
-The persistence checks ask the plugin for its own health and report its answer as-is:
+The persistence checks ask the plugin for its own health and report:
 
 * `Healthy` when the plugin is working;
 * `Degraded` when the plugin's circuit breaker is open or half-open, which is what the default implementations in `AsyncWriteJournal` and `SnapshotStore` report after repeated failures; and
-* `Unhealthy` when the plugin's health check itself throws.
+* the `unHealthyStatus` you passed to `WithHealthCheck()`, `Degraded` by default, when the plugin reports itself unhealthy or the check can't get an answer from the plugin at all.
 
-Plugins can override this to probe their database directly. The `unHealthyStatus` argument (default `Degraded`) is what you get when the check can't get an answer from the plugin at all, for example because asking the plugin actor failed.
+Plugins can override their health check to probe their database directly. Pass `HealthStatus.Unhealthy` as `unHealthyStatus` when an unhealthy journal should take the node out of rotation.
 
 The persistence checks have no timeout of their own. They ask the plugin actor with `akka.actor.ask-timeout`, which is infinite by default, so a stuck plugin makes the health endpoint wait until the caller gives up.
 
