@@ -10,6 +10,8 @@
   href: actors/toc.yml
 - name: Persistence
   href: persistence/toc.yml
+- name: Reminders
+  href: reminders/toc.yml
 - name: Streams
   href: streams/toc.yml
 - name: Remoting

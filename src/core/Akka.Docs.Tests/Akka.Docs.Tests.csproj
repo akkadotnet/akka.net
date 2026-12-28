@@ -21,6 +21,11 @@
     <ProjectReference Include="..\..\contrib\hosting\Akka.Remote.Hosting\Akka.Remote.Hosting.csproj" />
     <ProjectReference Include="..\..\contrib\hosting\Akka.Cluster.Hosting\Akka.Cluster.Hosting.csproj" />
     <ProjectReference Include="..\..\contrib\hosting\Akka.Persistence.Hosting\Akka.Persistence.Hosting.csproj" />
+    <ProjectReference Include="..\..\contrib\reminders\Akka.Reminders\Akka.Reminders.csproj" />
+    <ProjectReference Include="..\..\contrib\reminders\Akka.Reminders.SqlServer\Akka.Reminders.SqlServer.csproj" />
+    <ProjectReference Include="..\..\contrib\reminders\Akka.Reminders.PostgreSql\Akka.Reminders.PostgreSql.csproj" />
+    <ProjectReference Include="..\..\contrib\reminders\Akka.Reminders.MySql\Akka.Reminders.MySql.csproj" />
+    <ProjectReference Include="..\..\contrib\reminders\Akka.Reminders.Sqlite\Akka.Reminders.Sqlite.csproj" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == '$(NetTestVersion)'">
