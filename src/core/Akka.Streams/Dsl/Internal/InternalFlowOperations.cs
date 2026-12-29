@@ -213,7 +213,8 @@ namespace Akka.Streams.Dsl.Internal
         /// </summary>
         public static IFlow<TOut, TMat> WireTap<TOut, TMat>(this IFlow<TOut, TMat> flow, Action<TOut> action) =>
             //flow.WireTap(Sink.ForEach(action)); // should be this, but can't be due to type constraints
-            flow.WireTapMaterialized(Sink.ForEach(action), Keep.Left);
+            // uses Via because SubFlow does not support ViaMaterialized
+            flow.Via(WireTapGraph(Sink.ForEach(action)));
 
         /// <summary>
         /// Transform each input element into a sequence of output elements that is
