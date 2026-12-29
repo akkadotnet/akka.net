@@ -78,17 +78,17 @@ Instead, run the job as a `Task` the actor owns, and talk to it through messages
 
 Here's how the pieces fit together:
 
-1. The actor owns a `CancellationTokenSource` for the current run. `CancelExport` cancels it, and so does `PostStop`. `PostStop` is the one that's easy to forget, and it matters most, because actors stop without being asked all the time: their parent stops, a supervisor restarts them (the default `PreRestart` calls `PostStop`), the `ActorSystem` shuts down, or Cluster Sharding moves them to another node. Skip it and the `Task` keeps running, doing work nobody wants, and sends its results to dead letters;
+1. The actor owns a `CancellationTokenSource` for the current run. `CancelExport` requests cancellation, and `PostStop` does the same when the actor stops or restarts. The actor keeps the run active until `ExportFinished` arrives, so a writer that is still cleaning up cannot overlap another export. When the actor stops, the task disposes the token source after the work exits;
 2. `Task.Run` starts the job on the thread pool, because an async method you call directly runs on your thread (here, the actor's) until its first `await` that doesn't complete right away;
 3. `RunExportAsync` is `static` and gets everything it needs as arguments, including a copy of `Self`, so it can't touch the actor's fields even by accident;
 4. Progress travels as messages. Each finished page sends an `ExportProgress` to the actor, which updates `_pagesDone` in its own handler. A `GetExportStatus` query gets its answer straight away, because the mailbox never stops;
-5. Every run gets a new `Guid`. Progress and completion messages from a cancelled run carry the old ID, and the actor ignores them. A counter wouldn't do, because it starts over at zero when the actor restarts;
+5. Every run gets a new `Guid`. The actor only applies progress or completion messages whose ID matches the current run. A counter that resets on restart could mistake a late message from the old instance for a message from the new run;
 6. The `catch` filter `when (token.IsCancellationRequested)` separates the cancellation you asked for from an `OperationCanceledException` thrown for some other reason. Leave it off and an HTTP client timeout further down gets reported as a clean cancellation; and
 7. A second `StartExport` while a run is active gets an `ExportRejected` reply. Clients retry, so the same `StartExport` can arrive twice, and two runs writing the same report is rarely what anyone wants.
 
-Cancellation is cooperative. The `Task` stops at its next token check, or at the next `await` that accepts the token, so pass the token all the way down to the calls that do the real work.
+Cancellation is cooperative. Pass the token down to the calls that do the real work, and let them finish any cleanup. `PostStop` requests cancellation without waiting for the task. If multiple actor instances can use the same output, use a writer that coordinates access across those instances or write each run to its own output.
 
-The `AsyncWorkSpecs` test starts an export, checks the reported progress while the job is blocked, and stops the actor. Then it confirms that the token the job was waiting on got cancelled.
+The `AsyncWorkSpecs` tests check progress and cancellation on actor stop. They also hold the writer in its cancellation cleanup and check that a new export is rejected until cleanup finishes.
 
 ### Handing the Work to a Child Actor
 

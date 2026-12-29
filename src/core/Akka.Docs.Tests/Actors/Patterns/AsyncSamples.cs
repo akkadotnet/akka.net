@@ -6,6 +6,8 @@
 
 // Samples for docs/articles/actors/async-and-long-running-work.md
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -133,12 +135,12 @@ namespace DocsExamples.Actors.Patterns.Async
 
         private sealed record ExportFinished(Guid RunId, string Outcome);
 
+        private sealed record ExportRun(Guid Id, CancellationTokenSource Cancellation, Task<ExportFinished> Work);
+
         private readonly IReportPageWriter _writer;
 
-        // owned by the actor: any handler can cancel it, and PostStop always does
-        private CancellationTokenSource _exportCts;
-        private Guid _runId;
-        private bool _running;
+        // The run owns the writer until the task has finished, even after we request cancellation.
+        private ExportRun? _export;
         private int _pagesDone;
         private int _totalPages;
         private string _lastOutcome = "none";
@@ -148,50 +150,50 @@ namespace DocsExamples.Actors.Patterns.Async
             _writer = writer;
 
             Receive<StartExport>(Start);
-            Receive<CancelExport>(_ => CancelCurrentExport("cancelled"));
+            Receive<CancelExport>(_ => _export?.Cancellation.Cancel());
             Receive<GetExportStatus>(_ =>
-                Sender.Tell(new ExportStatus(_running, _pagesDone, _totalPages, _lastOutcome)));
+                Sender.Tell(new ExportStatus(_export is not null, _pagesDone, _totalPages, _lastOutcome)));
 
             // only accept news from the run that's still current
-            Receive<ExportProgress>(p => _running && p.RunId == _runId, p => _pagesDone = p.PagesDone);
-            Receive<ExportFinished>(f => _running && f.RunId == _runId, f =>
+            Receive<ExportProgress>(p => _export?.Id == p.RunId, p => _pagesDone = p.PagesDone);
+            Receive<ExportFinished>(f => _export?.Id == f.RunId, f =>
             {
-                _running = false;
+                _export?.Cancellation.Dispose();
+                _export = null;
                 _lastOutcome = f.Outcome;
-                DisposeCts();
             });
 
-            // anything else is from a run we already cancelled
+            // a message from an earlier run can still arrive after an actor restart
             Receive<ExportProgress>(_ => { });
             Receive<ExportFinished>(_ => { });
         }
 
         private void Start(StartExport start)
         {
-            if (_running)
+            if (_export is not null)
             {
                 Sender.Tell(new ExportRejected("An export is already running"));
                 return;
             }
 
             // a new ID per run, so news from an older run can't be mistaken for this one - even after a restart
-            _runId = Guid.NewGuid();
-            _running = true;
+            var runId = Guid.NewGuid();
             _pagesDone = 0;
             _totalPages = start.Pages;
-            _exportCts = new CancellationTokenSource();
+            var cancellation = new CancellationTokenSource();
 
             // the task gets copies of everything it needs and never touches the actor's fields
             var writer = _writer;
-            var runId = _runId;
             var pages = start.Pages;
             var self = Self;
-            var token = _exportCts.Token;
+            var token = cancellation.Token;
 
             // Task.Run moves the whole job off the actor's thread, including the part before its first await
-            Task.Run(() => RunExportAsync(writer, runId, pages, self, token)).PipeTo(Self);
+            var work = Task.Run(() => RunExportAsync(writer, runId, pages, self, token));
+            _export = new ExportRun(runId, cancellation, work);
+            work.PipeTo(Self);
 
-            Sender.Tell(new ExportStarted(_runId));
+            Sender.Tell(new ExportStarted(runId));
         }
 
         private static async Task<ExportFinished> RunExportAsync(
@@ -221,28 +223,15 @@ namespace DocsExamples.Actors.Patterns.Async
             }
         }
 
-        private void CancelCurrentExport(string outcome)
-        {
-            if (!_running)
-                return;
-
-            _running = false;
-            _lastOutcome = outcome;
-            _exportCts?.Cancel();
-            DisposeCts();
-        }
-
-        private void DisposeCts()
-        {
-            _exportCts?.Dispose();
-            _exportCts = null;
-        }
-
         protected override void PostStop()
         {
-            // the actor can stop without a CancelExport: a parent stopping, a restart, shutdown
-            _exportCts?.Cancel();
-            DisposeCts();
+            // PostStop cannot receive ExportFinished. Let the task finish before disposing its token source.
+            if (_export is { } export)
+            {
+                export.Cancellation.Cancel();
+                _ = export.Work.ContinueWith(_ => export.Cancellation.Dispose(), CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
             base.PostStop();
         }
     }
@@ -298,23 +287,33 @@ namespace DocsExamples.Actors.Patterns.Async
 
         public int BlockOnPage { get; set; } = 3;
 
+        public Task CancellationCleanup { get; set; } = Task.CompletedTask;
+
         public Task<int> Blocked => _blocked.Task;
 
         public Task<int> Cancelled => _cancelled.Task;
 
-        public Task WritePageAsync(int page, CancellationToken cancellationToken)
+        public async Task WritePageAsync(int page, CancellationToken cancellationToken)
         {
             if (page < BlockOnPage)
-                return Task.CompletedTask;
+                return;
 
             var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            cancellationToken.Register(() =>
+            using var registration = cancellationToken.Register(() =>
             {
                 _cancelled.TrySetResult(page);
                 pending.TrySetCanceled(cancellationToken);
             });
             _blocked.TrySetResult(page);
-            return pending.Task;
+
+            try
+            {
+                await pending.Task;
+            }
+            finally
+            {
+                await CancellationCleanup;
+            }
         }
     }
 
@@ -409,6 +408,44 @@ namespace DocsExamples.Actors.Patterns.Async
 
             // PostStop cancelled the token the background task was waiting on
             Assert.Equal(3, await WithTimeout(_writer.Cancelled));
+        }
+
+        [Fact(DisplayName = "A new export waits for the cancelled writer to finish")]
+        public async Task Should_RejectAnotherExport_When_CancelledWriterIsStillExiting()
+        {
+            _writer.BlockOnPage = 2;
+            var cleanup = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _writer.CancellationCleanup = cleanup.Task;
+            var actor = await ActorRegistry.GetAsync<ReportExportActor>();
+            var probe = CreateTestProbe();
+
+            try
+            {
+                actor.Tell(new StartExport(2), probe);
+                await probe.ExpectMsgAsync<ExportStarted>(WaitLimit);
+                Assert.Equal(2, await WithTimeout(_writer.Blocked));
+
+                actor.Tell(CancelExport.Instance, probe);
+                Assert.Equal(2, await WithTimeout(_writer.Cancelled));
+
+                actor.Tell(new StartExport(1), probe);
+                await probe.ExpectMsgAsync<ExportRejected>(WaitLimit);
+            }
+            finally
+            {
+                cleanup.TrySetResult(true);
+            }
+
+            await AwaitAssertAsync(async () =>
+            {
+                actor.Tell(GetExportStatus.Instance, probe);
+                var status = await probe.ExpectMsgAsync<ExportStatus>(WaitLimit);
+                Assert.False(status.Running);
+                Assert.Equal("cancelled", status.LastOutcome);
+            }, WaitLimit);
+
+            actor.Tell(new StartExport(1), probe);
+            await probe.ExpectMsgAsync<ExportStarted>(WaitLimit);
         }
 
         private static async Task<T> WithTimeout<T>(Task<T> task)
