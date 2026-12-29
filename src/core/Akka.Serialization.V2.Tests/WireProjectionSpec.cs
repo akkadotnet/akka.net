@@ -76,10 +76,47 @@ public sealed class WireProjectionSpec
     [InlineData("byte[]", "List<byte>")]
     [InlineData("Dictionary<int, string>", "Dictionary<string, int>")]
     [InlineData("(long, int)", "(int, long)")]
+    [InlineData("(long From, long To)", "(long To, long From)")]
+    [InlineData("List<(long From, long To)?>", "List<(long To, long From)?>")]
     public void Should_RejectChanges_When_CompoundFieldHasShipped(string before, string after)
     {
         var result = Validate(Source(after), Describe(Source(before)));
-        result.GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG061");
+        result.GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG061"
+            && d.GetMessage(null).EndsWith("Restore the contract"));
+    }
+
+    [Theory(DisplayName = "A change that keeps the bytes prints the line that accepts it")]
+    [InlineData("#nullable disable", "#nullable enable", "no existing data has null here")]
+    [InlineData(" Items)", " Items = default)", "you only added a default")]
+    [InlineData("(int A, int)", "(int First, int)", "you only renamed tuple elements")]
+    [InlineData("(int A, int)", "(int, int)", "you only renamed tuple elements")]
+    public void Should_PrintReplacement_When_ChangeKeepsTheBytes(string before, string after, string reason)
+    {
+        var type = before.StartsWith("(") ? before : before.StartsWith("#") ? "Item" : "int";
+        var source = Source(type, Item);
+        if (before.StartsWith("#"))
+            source = source.Replace("#nullable enable", before);
+        var contract = Describe(source);
+
+        var changed = source.Replace(before, after);
+        var message = Validate(changed, contract).GeneratorDiagnostics.Should().ContainSingle().Which.GetMessage(null);
+        message.Should().Contain($"If {reason}, write 'field batch 1 = ");
+
+        var line = message.Split("write '")[1].Split("' in its place")[0];
+        var accepted = contract.Split('\n').Select(row => row.StartsWith("field batch 1 = ") ? line : row);
+        Validate(changed, string.Join("\n", accepted)).GeneratorDiagnostics.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "Members of .NET enums are left out, but not those of a user enum in a System namespace")]
+    public void Should_SkipMembers_When_EnumBelongsToDotNet()
+    {
+        Describe(Source("System.Diagnostics.ActivityTraceFlags")).Should().EndWith("field batch 1 = Items: Int32 required\n");
+
+        var source = Source("Priority", "public enum Priority { High = 7 }").Replace("namespace Events;", "namespace System.Events;");
+        GeneratorTestHarness.RunWithAdditionalTexts(source,
+                new TextFile("System.Events.EventSerializer.WireFormat.Shipped.txt", ""),
+                new TextFile("System.Events.EventSerializer.WireFormat.Unshipped.txt", ""))
+            .GeneratorDiagnostics.Should().ContainSingle(d => d.GetMessage(null).EndsWith("enum batch 1 High = 7"));
     }
 
     [Fact(DisplayName = "Changing a reference element annotation leaves its nil encoding intact")]
@@ -319,8 +356,10 @@ public sealed class WireProjectionSpec
             .GeneratorDiagnostics.Should().BeEmpty();
 
         var renamed = source.Replace("High", "Top");
-        Validate(renamed, contract).GeneratorDiagnostics.Should().Contain(d => d.Id == "AKKASG061"
-            && d.GetMessage(null).Contains("If you only renamed the enum member"));
+        Validate(renamed, contract).GeneratorDiagnostics.Should().ContainSingle().Which.GetMessage(null)
+            .Should().Contain($"If you only renamed the enum member, write '{key} Top = 1' in its place");
+        Validate(source.Replace("Low, High", "Low"), contract).GeneratorDiagnostics.Should().ContainSingle()
+            .Which.GetMessage(null).Should().EndWith($"removed shipped entry '{key} High'. Restore the contract");
         Validate(renamed, contract.Replace(" High", " Top")).GeneratorDiagnostics.Should().BeEmpty();
     }
 

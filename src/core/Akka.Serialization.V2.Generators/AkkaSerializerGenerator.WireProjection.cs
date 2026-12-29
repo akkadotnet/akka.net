@@ -167,7 +167,7 @@ public sealed partial class AkkaSerializerGenerator
                     arguments.Add(nullable ? shape + "?" : shape);
                 }
 
-                return framing + "<" + string.Join(",", arguments) + ">";
+                return framing + "<" + string.Join(",", arguments) + ">" + mapping.TupleNames;
             }
 
             if (mapping.Kind == FieldKind.Enum)
@@ -178,9 +178,14 @@ public sealed partial class AkkaSerializerGenerator
                 if (type is null)
                     return Unsupported(site, $"the enum '{mapping.Key.MetadataName}'");
 
+                // A .NET enum can gain members between target frameworks, which would leave a
+                // multi-targeted project with no baseline that satisfies every target.
+                if (type.ContainingAssembly.Identity is { IsStrongName: true } assembly && assembly.Name.StartsWith("System.", StringComparison.Ordinal))
+                    return "Int32";
+
                 foreach (var member in type.GetMembers().OfType<IFieldSymbol>().Where(f => f.HasConstantValue))
                     entries.Add(new WireEntry("enum " + site.Path + " " + member.Name, "",
-                        Convert.ToString(member.ConstantValue, CultureInfo.InvariantCulture)!, site.Source));
+                        Convert.ToString(member.ConstantValue, CultureInfo.InvariantCulture)!, site.Source, "enum " + site.Path));
             }
 
             return WireType(mapping.Kind) ?? Unsupported(site, $"a '{mapping.Kind}' value");
@@ -196,7 +201,7 @@ public sealed partial class AkkaSerializerGenerator
 
     // A handwritten formatter owns its bytes, so the name is all the generator can compare.
     private static string WireFormatter(FormatterInfo formatter) =>
-        WireFormatterPrefix + WireTypeName(formatter.FormatterTypeKey) + ">";
+        "Formatter<" + WireTypeName(formatter.FormatterTypeKey) + ">";
 
     private static string WireTypeName(TypeKey type)
     {

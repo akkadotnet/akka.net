@@ -79,7 +79,11 @@ public sealed partial class AkkaSerializerGenerator
 
             return new TypeMapping(FieldKind.Tuple, isValueType: tuple.IsValueType,
                 declaredTypeName: GetAnnotatedTypeName(tuple),
-                typeArguments: tuple.TypeArguments.Select(argument => MapCollectionElement(argument, knownTypes)).ToImmutableArray());
+                typeArguments: tuple.TypeArguments.Select(argument => MapCollectionElement(argument, knownTypes)).ToImmutableArray())
+            {
+                TupleNames = type.IsTupleType && type.TupleElements.Any(element => element.IsExplicitlyNamedTupleElement)
+                    ? "(" + string.Join(",", type.TupleElements.Select(element => element.Name)) + ")" : string.Empty
+            };
         }
 
         return null;

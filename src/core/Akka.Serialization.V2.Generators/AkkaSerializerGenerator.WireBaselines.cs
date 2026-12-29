@@ -12,6 +12,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Text;
@@ -24,7 +25,6 @@ public sealed partial class AkkaSerializerGenerator
     private const string UnshippedWireBaselineSuffix = ".WireFormat.Unshipped.txt";
     private const string WireBaselineSeparator = " = ";
     private const string WireNameSeparator = ": ";
-    private const string WireFormatterPrefix = "Formatter<";
 
     private sealed record WireBaselineFile(string Serializer, bool IsShipped, string Path, SourceText? Text)
     {
@@ -35,7 +35,7 @@ public sealed partial class AkkaSerializerGenerator
     private sealed record BaselineEntry(string Value, Location Location);
 
     // Scope groups the rows whose names must stay distinct: the fields of one message, the cases of
-    // one union, or the serializer's messages.
+    // one union, the members of one enum, or the serializer's messages.
     private sealed record WireEntry(string Key, string Name, string Shape, LocationKey Source, string Scope = "", string? RequiredBy = null)
     {
         public string Value => Name.Length == 0 ? Shape : Name + WireNameSeparator + Shape;
@@ -164,12 +164,22 @@ public sealed partial class AkkaSerializerGenerator
         Dictionary<string, BaselineEntry> shipped, Dictionary<string, BaselineEntry> unshipped,
         Dictionary<string, WireEntry> current, LocationBag locations)
     {
+        var renamedEnumMembers = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in shipped)
         {
             if (!current.TryGetValue(entry.Key, out var wire))
+            {
+                // An enum member's name is part of its key, so a rename looks like a removal and an addition.
+                var renamed = current.Values.FirstOrDefault(other => other.Value == entry.Value.Value && !shipped.ContainsKey(other.Key)
+                    && other.Scope.StartsWith("enum ", StringComparison.Ordinal)
+                    && other.Scope == entry.Key.Substring(0, entry.Key.LastIndexOf(' ')));
+                if (renamed is not null)
+                    renamedEnumMembers.Add(renamed.Key);
+
                 context.ReportDiagnostic(Diagnostic.Create(ShippedWireContractChanged, entry.Value.Location, serializer,
-                    $"removed shipped entry '{entry.Key}'. Restore the contract" + (entry.Key.StartsWith("enum ", StringComparison.Ordinal)
-                        ? $". If you only renamed the enum member, change its name in {serializer}{ShippedWireBaselineSuffix}" : "")));
+                    $"removed shipped entry '{entry.Key}'. " + (renamed is null ? "Restore the contract"
+                        : AcceptIf("you only renamed the enum member", renamed, serializer))));
+            }
             else if (wire.Value != entry.Value.Value)
                 context.ReportDiagnostic(Diagnostic.Create(ShippedWireContractChanged, WireSourceLocation(wire.Source, locations), serializer,
                     DescribeShippedChange(serializer, entry.Value.Value, wire, current)));
@@ -184,7 +194,7 @@ public sealed partial class AkkaSerializerGenerator
 
         foreach (var wire in current.Values)
         {
-            if (shipped.ContainsKey(wire.Key))
+            if (shipped.ContainsKey(wire.Key) || renamedEnumMembers.Contains(wire.Key))
                 continue;
 
             if (wire.RequiredBy is { } message && shipped.ContainsKey(message))
@@ -202,18 +212,75 @@ public sealed partial class AkkaSerializerGenerator
     private static string DescribeShippedChange(string serializer, string shipped, WireEntry wire, Dictionary<string, WireEntry> current)
     {
         var change = $"changed shipped entry '{wire.Key}' from '{shipped}' to '{wire.Value}'. ";
-        var separator = shipped.IndexOf(WireNameSeparator, StringComparison.Ordinal);
-        var name = separator < 0 ? "" : shipped.Substring(0, separator);
-        if (wire.Name.Length == 0 || shipped.Substring(separator < 0 ? 0 : separator + WireNameSeparator.Length) != wire.Shape)
-            return change + "Restore the contract" + (shipped.Contains(WireFormatterPrefix) && wire.Shape.Contains(WireFormatterPrefix)
-                ? $". If the change is only a formatter whose replacement reads and writes the same bytes, write '{wire.BaselineLine}' in {serializer}{ShippedWireBaselineSuffix}" : "");
+        const string restore = "Restore the contract";
+        if (wire.Name.Length == 0)
+            return change + restore;
 
-        // The bytes are the same, so only the name can show that the entry now means something else.
-        var moved = current.Values.FirstOrDefault(other => other.Scope == wire.Scope && other.Name == name);
-        return change + (moved is not null
-            ? $"'{name}' is now '{moved.Key}', so existing data would be read into the wrong place. Restore the contract"
-            : $"If you only renamed it, write '{wire.BaselineLine}' in {serializer}{ShippedWireBaselineSuffix}. Otherwise existing data would be read into the wrong place, so restore the contract");
+        var (name, type, rest) = SplitWireValue(shipped);
+        var (_, newType, newRest) = SplitWireValue(wire.Value);
+        var conditions = new List<string>();
+        if (name != wire.Name)
+        {
+            var moved = current.Values.FirstOrDefault(other => other.Scope == wire.Scope && other.Name == name);
+            if (moved is not null)
+                return change + $"'{name}' is now '{moved.Key}', so existing data would be read into the wrong place. " + restore;
+            conditions.Add("you only renamed it");
+        }
+
+        // Turning on nullable annotations: the bytes are the same, but null is no longer accepted.
+        // Without annotations, a nested message or System.Tuple marks its possible nil with '?'.
+        if (newRest.StartsWith(" reject-null", StringComparison.Ordinal)
+            && !rest.StartsWith(" reject-null", StringComparison.Ordinal) && !rest.StartsWith(" nullable", StringComparison.Ordinal))
+        {
+            conditions.Add("no existing data has null here");
+            type = type.TrimEnd('?');
+            rest = " reject-null" + rest;
+        }
+
+        // Every released writer sends the field, so existing data never needs the default.
+        if (rest.EndsWith(" required", StringComparison.Ordinal)
+            && newRest.StartsWith(rest.Substring(0, rest.Length - "required".Length) + "default(", StringComparison.Ordinal))
+        {
+            conditions.Add("you only added a default");
+            rest = newRest;
+        }
+
+        if (type != newType)
+        {
+            string plain = WithoutFormatterNames(type), newPlain = WithoutFormatterNames(newType);
+            if (WithoutTupleNames(plain) != WithoutTupleNames(newPlain))
+                return change + restore;
+            if (WithoutTupleNames(type) != WithoutTupleNames(newType))
+                conditions.Add("the new formatter reads and writes the same bytes");
+            if (plain != newPlain)
+            {
+                if (SortedParts(plain).SequenceEqual(SortedParts(newPlain)))
+                    return change + "Tuple elements traded places, so existing data would be read into the wrong place. " + restore;
+                conditions.Add("you only renamed tuple elements");
+            }
+        }
+
+        return change + (rest == newRest ? AcceptIf(string.Join(" and ", conditions), wire, serializer) : restore);
+
+        static string WithoutFormatterNames(string text) =>
+            Regex.Replace(text, "Formatter<(?>[^<>]+|(?<open><)|(?<-open>>))*(?(open)(?!))>", "Formatter");
+        static string WithoutTupleNames(string text) => Regex.Replace(text, @"(?<=>)\([^()]*\)", "");
+        static IEnumerable<string> SortedParts(string text) =>
+            text.Split('(', ')', ',').OrderBy(part => part, StringComparer.Ordinal);
     }
+
+    // Splits "Name: Type qualifiers". A type token has no spaces.
+    private static (string Name, string Type, string Qualifiers) SplitWireValue(string value)
+    {
+        var separator = value.IndexOf(WireNameSeparator, StringComparison.Ordinal);
+        var name = separator < 0 ? "" : value.Substring(0, separator);
+        var shape = separator < 0 ? value : value.Substring(separator + WireNameSeparator.Length);
+        var end = shape.IndexOf(' ');
+        return end < 0 ? (name, shape, "") : (name, shape.Substring(0, end), shape.Substring(end));
+    }
+
+    private static string AcceptIf(string condition, WireEntry wire, string serializer) =>
+        $"If {condition}, write '{wire.BaselineLine}' in its place in {serializer}{ShippedWireBaselineSuffix}. Otherwise restore the contract";
 
     private static Location WireSourceLocation(LocationKey source, LocationBag locations) =>
         locations.TryGetLocation(source, out var location) ? location.ToLocation() : Location.None;

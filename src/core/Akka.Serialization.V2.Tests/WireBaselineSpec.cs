@@ -135,9 +135,9 @@ public sealed class WireBaselineSpec
         var errors = Run(source).GeneratorDiagnostics;
         errors.Should().HaveCount(2).And.OnlyContain(d => d.Id == "AKKASG061");
         errors.Should().ContainSingle(d => d.GetMessage(null).Contains(
-            $"If you only renamed it, write 'message reading = Telemetry.Observation: map' in {ShippedFile}"));
+            $"If you only renamed it, write 'message reading = Telemetry.Observation: map' in its place in {ShippedFile}"));
         errors.Should().ContainSingle(d => d.GetMessage(null).Contains(
-            $"If you only renamed it, write 'field reading 1 = Total: Int32 required' in {ShippedFile}"));
+            $"If you only renamed it, write 'field reading 1 = Total: Int32 required' in its place in {ShippedFile}"));
 
         Run(source, shipped: """
             serializer-id = 130001
