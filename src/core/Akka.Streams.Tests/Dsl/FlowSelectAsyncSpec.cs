@@ -919,6 +919,47 @@ namespace Akka.Streams.Tests.Dsl
             }, Materializer);
         }
 
+#nullable enable
+        [Theory(DisplayName = "SelectAsync should stop mapping when downstream demand is exhausted and tasks fail")]
+        [InlineData(Directive.Resume)]
+        [InlineData(Directive.Restart)]
+        public async Task Should_Backpressure_When_DownstreamHasNoDemandAndTasksFail(Directive directive)
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                const int parallelism = 4;
+                const int last = parallelism + 2;
+                var mapped = new AtomicCounter(0);
+                var dropped = new AtomicCounter(0);
+                var failure = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var probe = Source.From(Enumerable.Range(1, last))
+                    .SelectAsync(parallelism, n =>
+                    {
+                        mapped.IncrementAndGet();
+                        return n is 1 or last ? Task.FromResult(n) : failure.Task;
+                    })
+                    .WithAttributes(ActorAttributes.CreateSupervisionStrategy(_ =>
+                    {
+                        dropped.IncrementAndGet();
+                        return directive;
+                    }))
+                    .RunWith(this.SinkProbe<int>(), Materializer);
+
+                await probe.RequestAsync(1);
+                await probe.ExpectNextAsync(1);
+                await AwaitConditionAsync(() => Task.FromResult(mapped.Current >= last - 1), 3.Seconds());
+                failure.SetException(new TestException("failed"));
+                await AwaitConditionAsync(() => Task.FromResult(dropped.Current == parallelism), 3.Seconds());
+                await probe.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(200));
+                mapped.Current.Should().Be(last - 1);
+
+                await probe.RequestAsync(1);
+                await probe.ExpectNextAsync(last);
+                await probe.ExpectCompleteAsync();
+            }, Materializer);
+        }
+#nullable restore
+
         [Theory]
         [InlineData(true)]
         [InlineData(false)]

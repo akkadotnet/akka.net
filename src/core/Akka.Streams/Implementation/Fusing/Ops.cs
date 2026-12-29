@@ -2683,23 +2683,9 @@ namespace Akka.Streams.Implementation.Fusing
                 PullIfNeeded();
             }
 
-            public override void OnUpstreamFinish()
-            {
-                if (Todo == 0)
-                    CompleteStage();
-            }
+            public override void OnUpstreamFinish() => PushOne();
 
             public override void OnPull() => PushOne();
-
-            private int Todo
-            {
-                get
-                {
-                    Debug.Assert(_buffer != null, nameof(_buffer) + " != null");
-                
-                    return _buffer!.Used;
-                }
-            }
 
             public override void PreStart() => _buffer = Buffer.Create<Holder<TOut>>(_stage._parallelism, Materializer);
 
@@ -2710,10 +2696,10 @@ namespace Akka.Streams.Implementation.Fusing
                 // an unfinished element at the head blocks the ones behind it, to keep the order
                 while (!_buffer!.IsEmpty && _buffer.Peek()!.Element.Exception != NotYetThereException)
                 {
-                    // A value has to wait for demand. A dropped failure does not: if it stayed in the buffer, the
-                    // stage could not complete until downstream asked for an element that will never come.
+                    // Keep failed tasks in the buffer while upstream is open so that they count toward
+                    // parallelism. After upstream closes, drop them without demand so the stage can complete.
                     var result = _buffer.Peek()!.Element;
-                    if (result.IsSuccess && !IsAvailable(_stage.Out))
+                    if (!IsAvailable(_stage.Out) && (result.IsSuccess || !IsClosed(_stage.In)))
                         break;
 
                     _buffer.Dequeue();
