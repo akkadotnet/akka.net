@@ -181,7 +181,7 @@ namespace DocsExamples.Concepts.DesigningMessages
 
         private bool TryComplete(Guid paymentId, out PendingPayment pending)
         {
-            // an unknown ID is a duplicate reply: ignore it
+            // an ID we aren't waiting for, such as a duplicate reply: ignore it
             if (!_pending.TryGetValue(paymentId, out pending))
                 return false;
 

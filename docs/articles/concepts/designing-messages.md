@@ -76,9 +76,11 @@ Put an ID in the request and have the receiver copy it into the reply:
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Concepts/DesigningMessagesSamples.cs?name=correlation-ids)]
 
-`CheckoutActor` generates a `PaymentId` per charge and remembers who is waiting for it. Each reply carries the same `PaymentId`, so the actor can find the right requester no matter which payment finishes first. A reply with an ID it doesn't recognize is a duplicate, and it's ignored.
+`CheckoutActor` generates a `PaymentId` per charge and remembers who is waiting for it. Each reply carries the same `PaymentId`, so the actor can find the right requester no matter which payment finishes first. A reply with an ID it doesn't recognize, such as a duplicate, is ignored.
 
-If no reply arrives in time, the actor doesn't know whether the card was charged: the request or the reply may be lost, or just late. So a timer started with `IWithTimers` answers `PaymentUnconfirmed`, not `PaymentFailed`, and the actor keeps the entry. If `CardCharged` turns up later, it sends `RefundCard`. Entries that never get an answer stay in `_pending`; a real application would persist them and ask the payment service what happened to each `PaymentId`. The payment service should also use the `PaymentId` to make sure a repeated `ChargeCard` can't charge twice.
+Because `CheckoutActor` makes up the ID, a `PayForCart` that's sent twice gets two IDs and charges the card twice. If your clients can retry, have them generate the `PaymentId` and send the same one with every retry, so that both `CheckoutActor` and the payment service can recognize a repeat.
+
+If no reply arrives in time, the actor doesn't know whether the card was charged: the request or the reply may be lost, or just late. So a timer started with `IWithTimers` answers `PaymentUnconfirmed`, not `PaymentFailed`, and the actor keeps the entry. If `CardCharged` turns up later, it sends `RefundCard`. Entries that never get an answer stay in `_pending`, all of them are lost if the actor restarts, and the refund is a `Tell` that can be lost too. A real application would persist each payment until it's settled, and ask the payment service what happened to each `PaymentId`.
 
 If an ID from your domain already identifies the request, such as an order ID when each order has one request in flight, use it. Generate a new ID when the same entity can have several requests in flight at once.
 

@@ -101,6 +101,9 @@ namespace DocsExamples.Concepts.TellVsAsk
 
     public sealed record OrderRejected(string OrderId, string Reason);
 
+    // no credit decision in time: place the same order again to find out
+    public sealed record OrderUnconfirmed(string OrderId);
+
     #region ask-deadlock
     // DON'T DO THIS: two actors that Ask each other from inside their message handlers
     public sealed record CheckCredit(IActorRef Orders, decimal Amount);
@@ -168,21 +171,19 @@ namespace DocsExamples.Concepts.TellVsAsk
 
     public sealed record CreditDenied(string OrderId);
 
-    public sealed record ReleaseCredit(string OrderId);
-
     public sealed class CreditActor : ReceiveActor
     {
         private decimal _available = 1_000m;
 
-        // what each order holds, so that repeating a request or releasing it is safe
-        private readonly Dictionary<string, decimal> _reserved = new();
+        // orders that already hold credit, so that repeating a request is safe
+        private readonly HashSet<string> _reserved = new();
 
         public CreditActor()
         {
             Receive<ReserveCredit>(reserve =>
             {
                 // a repeat of a request we already granted gets the same answer and reserves nothing more
-                if (!_reserved.ContainsKey(reserve.OrderId))
+                if (!_reserved.Contains(reserve.OrderId))
                 {
                     if (reserve.Amount > _available)
                     {
@@ -191,20 +192,11 @@ namespace DocsExamples.Concepts.TellVsAsk
                     }
 
                     _available -= reserve.Amount;
-                    _reserved[reserve.OrderId] = reserve.Amount;
+                    _reserved.Add(reserve.OrderId);
                 }
 
                 // reply to whoever sent the request; no temporary actor, no waiting
                 Sender.Tell(new CreditReserved(reserve.OrderId));
-            });
-
-            Receive<ReleaseCredit>(release =>
-            {
-                if (!_reserved.TryGetValue(release.OrderId, out var amount))
-                    return;
-
-                _reserved.Remove(release.OrderId);
-                _available += amount;
             });
         }
     }
@@ -245,13 +237,9 @@ namespace DocsExamples.Concepts.TellVsAsk
             Receive<CreditDenied>(reply =>
                 Complete(reply.OrderId, new OrderRejected(reply.OrderId, "credit limit")));
 
+            // no reply doesn't mean no reservation, so don't say the order was rejected
             Receive<CreditCheckTimedOut>(timedOut =>
-            {
-                // no reply doesn't mean no reservation, so release it before rejecting the order.
-                // The release can't overtake the request: both go from this actor to the same one
-                credit.Tell(new ReleaseCredit(timedOut.OrderId));
-                Complete(timedOut.OrderId, new OrderRejected(timedOut.OrderId, "credit check timed out"));
-            });
+                Complete(timedOut.OrderId, new OrderUnconfirmed(timedOut.OrderId)));
         }
 
         private void Complete(string orderId, object result)
@@ -474,7 +462,7 @@ namespace DocsExamples.Concepts.TellVsAsk
         }
 
         [Fact]
-        public async Task Reply_to_sender_should_reject_the_order_when_no_reply_arrives()
+        public async Task Order_should_be_unconfirmed_without_a_reply_and_can_be_retried()
         {
             var credit = CreateTestProbe();
             var orders = Sys.ActorOf(Props.Create(() => new OrdersActor(credit.Ref, TimeSpan.FromMilliseconds(200))));
@@ -482,14 +470,15 @@ namespace DocsExamples.Concepts.TellVsAsk
             orders.Tell(new PlaceOrder("order-1", 50m), TestActor);
             await credit.ExpectMsgAsync(new ReserveCredit("order-1", 50m));
 
-            await ExpectMsgAsync(new OrderRejected("order-1", "credit check timed out"), TimeSpan.FromSeconds(3));
-
-            // the credit may have been reserved anyway, so it's released
-            await credit.ExpectMsgAsync(new ReleaseCredit("order-1"));
+            await ExpectMsgAsync(new OrderUnconfirmed("order-1"), TimeSpan.FromSeconds(3));
 
             // a reply that arrives after the timeout finds nothing pending and is ignored
-            orders.Tell(new CreditReserved("order-1"), TestActor);
-            await ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300));
+            orders.Tell(new CreditReserved("order-1"), credit.Ref);
+            await ExpectNoMsgAsync(TimeSpan.FromMilliseconds(100));
+
+            // placing the same order again repeats the request, under the same ID
+            orders.Tell(new PlaceOrder("order-1", 50m), TestActor);
+            await credit.ExpectMsgAsync(new ReserveCredit("order-1", 50m));
         }
 
         [Fact]
@@ -511,7 +500,7 @@ namespace DocsExamples.Concepts.TellVsAsk
         }
 
         [Fact]
-        public async Task Credit_should_be_reserved_once_per_order_and_be_releasable()
+        public async Task Credit_should_be_reserved_once_per_order()
         {
             var credit = Sys.ActorOf(Props.Create(() => new CreditActor()));
 
@@ -521,10 +510,6 @@ namespace DocsExamples.Concepts.TellVsAsk
             await ExpectMsgAsync(new CreditReserved("order-1"));
             await ExpectMsgAsync(new CreditReserved("order-1"));
             await ExpectMsgAsync(new CreditReserved("order-2"));
-
-            credit.Tell(new ReleaseCredit("order-1"), TestActor);
-            credit.Tell(new ReserveCredit("order-3", 600m), TestActor);
-            await ExpectMsgAsync(new CreditReserved("order-3"));
         }
 
         [Fact]
