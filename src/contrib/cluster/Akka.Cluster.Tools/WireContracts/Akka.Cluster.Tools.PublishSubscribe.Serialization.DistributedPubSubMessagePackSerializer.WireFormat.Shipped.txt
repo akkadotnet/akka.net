@@ -1,0 +1,27 @@
+# V2 wire contract from 1.6.0-rc.1.
+serializer-id = 49
+message A = Akka.Cluster.Tools.PublishSubscribe.Internal.Status: map
+field A 1 = Versions: Formatter<Akka.Cluster.Serialization.ScopedAddressLongMapFormatter> required
+field A 2 = IsReplyToStatus: Boolean required
+message B = Akka.Cluster.Tools.PublishSubscribe.Internal.Delta: map
+field B 1 = WireBuckets: Map required
+field B 1.1 = Owners: Formatter<Akka.Cluster.Serialization.ScopedAddressesFormatter> required
+field B 1.2 = Values: Array<Map> reject-null required
+field B 1.2[0].1 = Version: Int64 required
+field B 1.2[0].2 = Content: Map<String,Map?> reject-null required
+field B 1.2[0].2[1].1 = Version: Int64 required
+field B 1.2[0].2[1].2 = Ref: ActorRef required
+message C = Akka.Cluster.Tools.PublishSubscribe.Send: map
+field C 1 = Path: String required
+field C 2 = LocalAffinity: Boolean default(false)
+field C 3 = Message: EnvelopePayload required
+message D = Akka.Cluster.Tools.PublishSubscribe.SendToAll: map
+field D 1 = Path: String required
+field D 2 = ExcludeSelf: Boolean default(false)
+field D 3 = Message: EnvelopePayload required
+message E = Akka.Cluster.Tools.PublishSubscribe.Publish: map
+field E 1 = Topic: String required
+field E 3 = Message: EnvelopePayload required
+field E 4 = SendOneMessageToEachGroup: Boolean default(false)
+message F = Akka.Cluster.Tools.PublishSubscribe.Internal.SendToOneSubscriber: map
+field F 1 = Message: EnvelopePayload required

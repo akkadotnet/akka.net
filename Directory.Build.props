@@ -56,7 +56,7 @@
     <MsExtVersion>[10.0.0,)</MsExtVersion>
     <MsExtTestVersion>10.0.10</MsExtTestVersion>
     <OpenTelemetryVersion>[1.15.3,)</OpenTelemetryVersion>
-    <AkkaAnalyzerVersion>0.3.3</AkkaAnalyzerVersion>
+    <AkkaAnalyzerVersion>0.4.0</AkkaAnalyzerVersion>
     <VerifyXunitV3Version>31.24.2</VerifyXunitV3Version>
     <VerifyDiffPlexVersion>3.0.0</VerifyDiffPlexVersion>
     <AkkaPackageTags>akka;actors;actor model;Akka;concurrency</AkkaPackageTags>

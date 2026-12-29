@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using Akka.Streams.Dsl;
@@ -117,11 +118,7 @@ namespace Akka.Streams.Tests.Dsl
                     return x;
                 })
                 .Expand(i => Enumerable.Repeat(i, 200).GetEnumerator())
-                .RunAggregate(new HashSet<int>(), (agg, elem) =>
-                {
-                    agg.Add(elem);
-                    return agg;
-                }, Materializer);
+                .RunAggregate(ImmutableHashSet<int>.Empty, (agg, elem) => agg.Add(elem), Materializer);
 
             future.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
             future.Result.Should().BeEquivalentTo(Enumerable.Range(1, 100));

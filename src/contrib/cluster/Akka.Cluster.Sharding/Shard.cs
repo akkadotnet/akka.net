@@ -1220,6 +1220,18 @@ namespace Akka.Cluster.Sharding
                 case RememberEntityTimeout _:
                     LoadingEntityIdsFailed();
                     return true;
+
+                // Not stashed: the shard would report that it is initialized first, and the region would send it the
+                // buffered messages just before it stops.
+                case LeaseLost ll:
+                    ReceiveLeaseLost(ll);
+                    return true;
+
+                // Not stashed: the shard stops when loading fails, and the coordinator would wait for an answer until the
+                // hand-off timeout. No entity has been started yet, so this answers and stops at once.
+                case HandOff ho:
+                    ReceiveCoordinatorMessage(ho);
+                    return true;
             }
 
             if (_verboseDebug)
@@ -1505,13 +1517,18 @@ namespace Akka.Cluster.Sharding
         private void ReceiveLeaseLost(LeaseLost msg)
         {
             // The shard region will re-create this when it receives a message for this shard
+            LogLeaseLost(msg);
+            // Stop entities ASAP rather than send termination message
+            Context.Stop(Self);
+        }
+
+        private void LogLeaseLost(LeaseLost msg)
+        {
             Log.Error("{0}: Shard id [{1}] lease lost, stopping shard and killing [{2}] entities.{3}",
                 _typeName,
                 _shardId,
                 _entities.Count,
                 msg.Reason != null ? $" Reason for losing lease: {msg.Reason}" : "");
-            // Stop entities ASAP rather than send termination message
-            Context.Stop(Self);
         }
 
         private void ReceiveRememberEntityCommand(IRememberEntityCommand msg)
@@ -1684,6 +1701,13 @@ namespace Akka.Cluster.Sharding
                             // requested again, after a timeout or by a new coordinator
                             case HandOff ho when ho.Shard == _shardId:
                                 _handOffRequesters = _handOffRequesters.Add(Sender);
+                                return true;
+                            // Another node may get the lease now, so don't wait for the entities to handle the stop message.
+                            // The HandOffStopper answers as soon as they have stopped, and then the shard stops too.
+                            case LeaseLost ll:
+                                LogLeaseLost(ll);
+                                foreach (var e in activeEntities)
+                                    Context.Stop(e);
                                 return true;
                             case Terminated t:
                                 ReceiveTerminated(t.ActorRef);

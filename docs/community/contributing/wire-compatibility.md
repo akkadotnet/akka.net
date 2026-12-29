@@ -24,9 +24,30 @@ Here are the requirements that Akka.NET introduces to its wire compatibility:
 1. All messages written using a previous stable release of Akka.NET should always be able to be read in the future; this is true across even major version upgrades_.
 2. New changes to the wire format can be introduced on the read-side at any time, but the write-side must always be opt-in (disabled by default). This is designed to give the Akka.NET install base some time to gradually absorb the functioning, but mostly dormant read-side code into their applications so future rolling upgrades can be safely executed in the future.
 3. Wire format changes can be made opt-out only after the release of the next minor version of Akka.NET, after which users have had a significant number of versions where the read-side code.
-4. Under no circumstances are new wire types to be introduced using any type of polymorphic serialization. Schema-based serialization via Google Protocol Buffers only.
+4. Use an explicit schema for internal protocols. Akka.NET uses Protocol Buffers and source-generated MessagePack contracts for Serialization V2.
 
 Again, we [apply the principles of extend-only design](https://aaronstannard.com/extend-only-design/) here. Once you incorporate a change into the wire format it's there for good.
+
+#### Changing a Generated V2 Protocol
+
+Each production V2 serializer has a pair of files under its project's `WireContracts/` directory.
+The generator checks them during the build. Keep released entries in `Shipped` and record additions
+in `Unshipped` until release. For a new project, import `Akka.Serialization.V2.targets` as
+`Akka.Remote.csproj` does and run `init --serializer ID` for each generated serializer.
+
+After building the project's dependencies in Release, preview and check a change from the repository root.
+
+```shell
+dotnet run -c Release --project src/core/Akka.Serialization.Tools -- update src/core/Akka.Remote/Akka.Remote.csproj --dry-run
+dotnet run -c Release --project src/core/Akka.Serialization.Tools -- update src/core/Akka.Remote/Akka.Remote.csproj
+dotnet run -c Release --project src/core/Akka.Serialization.Tools -- check src/core/Akka.Remote/Akka.Remote.csproj --all
+```
+
+PR validation checks every generated serializer in projects with baselines and compares shipped
+entries with the target branch. Review and `promote` pending entries before tagging a release.
+Keep byte-level compatibility tests for handwritten formatters. The
+[wire baseline](../../articles/serialization/source-generated-serialization.md#opt-in-to-wire-baselines)
+records the formatter type but cannot inspect its implementation.
 
 #### Safely Enhancing Existing Wire Types and Introducing New Ones
 

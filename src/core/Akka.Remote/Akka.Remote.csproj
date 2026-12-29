@@ -5,6 +5,7 @@
         <PackageTags>$(AkkaPackageTags);network</PackageTags>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
     </PropertyGroup>
+    <Import Project="..\Akka.Serialization.V2\Akka.Serialization.V2.targets" />
     <ItemGroup>
         <EmbeddedResource Include="Configuration\Remote.conf" />
         <ProjectReference Include="..\Akka\Akka.csproj" />
