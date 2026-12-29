@@ -61,7 +61,7 @@ A parent creates a saga for each request. That's the [child-per-entity pattern](
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/Patterns/SagaSamples.cs?name=saga-parent)]
 
-* The saga is named after the request ID, which makes it easy to find in logs. A retry of a request that's still in progress goes to the running saga instead of throwing `InvalidActorNameException`. The saga doesn't start over: it adds the retry's `Sender` to the list of clients waiting for the result, so every `Ask` gets an answer, even though each one comes from its own temporary actor;
+* The saga is named after the request ID, which makes it easy to find in logs. A retry of a request that's still in progress goes to the running saga instead of throwing `InvalidActorNameException`. The saga doesn't start over: it adds the retry's `Sender` to the list of clients waiting for the result, so every `Ask` gets an answer, even though each one comes from its own temporary actor. A retry that arrives just as the saga stops is lost, so the client still needs its own timeout;
 * `Forward` passes the request on with the client as `Sender`, so the saga replies straight to the client; and
 * The parent's supervisor strategy stops a saga that throws. With the default strategy, a failed saga would restart, lose its progress and go back to waiting for a `RequestQuote` that never comes. Stopping it leaves the client's own timeout, such as an `Ask` timeout, to deal with the missing reply.
 
