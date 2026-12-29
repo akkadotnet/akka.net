@@ -302,8 +302,7 @@ namespace Akka.Cluster.Sharding
                     remaining.Remove(t.ActorRef);
                     if (remaining.Count == 0)
                     {
-                        // Identify the shard incarnation so a late reply cannot complete a replacement's hand-off.
-                        replyTo.Tell(new ShardCoordinator.ShardStopped(shard), Context.Parent);
+                        replyTo.Tell(new ShardCoordinator.ShardStopped(shard));
                         Context.Stop(Self);
                     }
                 });
@@ -612,10 +611,13 @@ namespace Akka.Cluster.Sharding
                 case ShardCoordinator.ShardStopped stopped:
                     // PostStop waits for lease release. Once the entities are gone the worker can finish
                     // without waiting for that operation. Keep buffering until this incarnation terminates.
-                    if (_handingOff.TryGetValue(Sender, out var waiting) && !waiting.IsEmpty
-                        && _shardsByRef[Sender] == stopped.Shard)
+                    // An empty shard replies directly. Otherwise its HandOffStopper replies.
+                    // Match the actor ref, including its UID, to ignore late replies from a previous incarnation.
+                    if (_shards.TryGetValue(stopped.Shard, out var owner)
+                        && (owner.Equals(Sender) || Sender is IInternalActorRef child && owner.Equals(child.Parent))
+                        && _handingOff.TryGetValue(owner, out var waiting) && !waiting.IsEmpty)
                     {
-                        _handingOff = _handingOff.SetItem(Sender, ImmutableHashSet<IActorRef>.Empty);
+                        _handingOff = _handingOff.SetItem(owner, ImmutableHashSet<IActorRef>.Empty);
                         foreach (var requester in waiting)
                             requester.Tell(stopped);
                     }
