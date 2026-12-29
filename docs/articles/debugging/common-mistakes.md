@@ -48,15 +48,17 @@ Memory use grows steadily, and a memory dump shows thousands of actors for users
 
 Actors aren't garbage collected. An actor lives until something stops it, even if nothing holds its `IActorRef` any more. A parent that creates a child per entity and never stops them keeps every one of them forever.
 
-Give each child a way to stop. A receive timeout is the usual one: the child stops itself after a period with no messages, and the parent creates a new one if the entity comes back.
+Give each child a way to stop. A receive timeout is the usual way to notice that a child is idle, but if a parent forwards messages to it, don't call `Context.Stop(Self)` when the timeout fires. Messages already in the child's mailbox are lost, and so are any the parent forwards before it learns that the child has stopped. Have the child ask its parent to stop it instead:
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Debugging/CommonMistakesSamples.cs?name=passivate-idle-child)]
 
-If your entities are spread across a cluster, [Cluster Sharding](xref:cluster-sharding) does this for you, and passivates idle entities automatically.
+The parent sends the child a `PoisonPill`, holds new messages until the child has terminated, and then delivers them to a new child. That code is in the next section.
+
+If your entities are spread across a cluster, [Cluster Sharding](xref:cluster-sharding) does this handoff for you, and passivates idle entities automatically unless remember-entities is on.
 
 ## Tracking Children Without `Context.Watch`
 
-The parent keeps forwarding messages to a child that has stopped, and your logs fill with dead letter warnings ("Message ... was not delivered").
+The parent keeps forwarding messages to a child that has stopped. The messages go to dead letters, which are logged at INFO level ("Message ... was not delivered"). By default Akka.NET logs only 10 of them (`akka.log-dead-letters`) and then stops for five minutes, so you can lose far more than the log shows.
 
 A parent that keeps its children in a dictionary only knows a child has stopped if it watches the child. Without `Context.Watch`, the dictionary keeps the `IActorRef` of a stopped child, and everything sent to it goes to dead letters.
 
@@ -64,7 +66,7 @@ Watch each child when you create it, and remove it when its `Terminated` message
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Debugging/CommonMistakesSamples.cs?name=watch-tracked-children)]
 
-Because the parent only removes a session after `Terminated`, it never tries to create a new child while the old one with the same name is still stopping. If you don't need a dictionary at all, `Context.Child(name)` looks a child up by name and returns `ActorRefs.Nobody` when there's no such child. See [Lifecycle Monitoring (DeathWatch)](xref:receive-actor-api#lifecycle-monitoring-deathwatch).
+Because the parent only removes a session after `Terminated`, it never tries to create a new child while the old one with the same name is still stopping. The `_stopping` buffer is the parent's half of the handoff above. If you don't need a dictionary at all, `Context.Child(name)` looks a child up by name and returns `ActorRefs.Nobody` when there's no such child. See [Lifecycle Monitoring (DeathWatch)](xref:receive-actor-api#lifecycle-monitoring-deathwatch).
 
 ## Mutable Messages
 

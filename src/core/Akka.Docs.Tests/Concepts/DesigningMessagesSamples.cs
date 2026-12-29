@@ -111,6 +111,8 @@ namespace DocsExamples.Concepts.DesigningMessages
         public sealed record CardCharged(Guid PaymentId);
 
         public sealed record CardDeclined(Guid PaymentId, string Reason);
+
+        public sealed record RefundCard(Guid PaymentId);
     }
 
     public static class CheckoutProtocol
@@ -120,11 +122,14 @@ namespace DocsExamples.Concepts.DesigningMessages
         public sealed record PaymentCompleted(string CartId);
 
         public sealed record PaymentFailed(string CartId, string Reason);
+
+        // no answer in time: the card may or may not have been charged
+        public sealed record PaymentUnconfirmed(string CartId);
     }
 
     public sealed class CheckoutActor : ReceiveActor, IWithTimers
     {
-        private sealed record PendingPayment(string CartId, IActorRef ReplyTo);
+        private sealed record PendingPayment(string CartId, IActorRef ReplyTo, bool TimedOut);
 
         private sealed record PaymentTimedOut(Guid PaymentId);
 
@@ -138,35 +143,45 @@ namespace DocsExamples.Concepts.DesigningMessages
             Receive<CheckoutProtocol.PayForCart>(pay =>
             {
                 var paymentId = Guid.NewGuid();
-                _pending[paymentId] = new PendingPayment(pay.CartId, Sender);
+                _pending[paymentId] = new PendingPayment(pay.CartId, Sender, TimedOut: false);
                 payments.Tell(new PaymentProtocol.ChargeCard(paymentId, pay.CartId, pay.Amount));
 
-                // give up if no reply arrives in time, so _pending can't grow forever
+                // don't keep the requester waiting forever
                 Timers.StartSingleTimer(paymentId, new PaymentTimedOut(paymentId), paymentTimeout);
             });
 
             Receive<PaymentProtocol.CardCharged>(charged =>
             {
-                if (TryComplete(charged.PaymentId, out var pending))
+                if (!TryComplete(charged.PaymentId, out var pending))
+                    return;
+
+                // charged after we stopped waiting: the checkout didn't go through, so give the money back
+                if (pending.TimedOut)
+                    payments.Tell(new PaymentProtocol.RefundCard(charged.PaymentId));
+                else
                     pending.ReplyTo.Tell(new CheckoutProtocol.PaymentCompleted(pending.CartId));
             });
 
             Receive<PaymentProtocol.CardDeclined>(declined =>
             {
-                if (TryComplete(declined.PaymentId, out var pending))
+                if (TryComplete(declined.PaymentId, out var pending) && !pending.TimedOut)
                     pending.ReplyTo.Tell(new CheckoutProtocol.PaymentFailed(pending.CartId, declined.Reason));
             });
 
             Receive<PaymentTimedOut>(timedOut =>
             {
-                if (TryComplete(timedOut.PaymentId, out var pending))
-                    pending.ReplyTo.Tell(new CheckoutProtocol.PaymentFailed(pending.CartId, "payment timed out"));
+                if (!_pending.TryGetValue(timedOut.PaymentId, out var pending))
+                    return;
+
+                // the outcome is unknown, so keep the entry until the payment service answers
+                _pending[timedOut.PaymentId] = pending with { TimedOut = true };
+                pending.ReplyTo.Tell(new CheckoutProtocol.PaymentUnconfirmed(pending.CartId));
             });
         }
 
         private bool TryComplete(Guid paymentId, out PendingPayment pending)
         {
-            // an unknown ID is a duplicate or a reply that arrived after we gave up: ignore it
+            // an unknown ID is a duplicate reply: ignore it
             if (!_pending.TryGetValue(paymentId, out pending))
                 return false;
 
@@ -258,7 +273,7 @@ namespace DocsExamples.Concepts.DesigningMessages
         }
 
         [Fact]
-        public async Task Payment_should_fail_when_no_reply_arrives_and_ignore_late_replies()
+        public async Task Payment_should_be_unconfirmed_without_a_reply_and_refunded_if_charged_late()
         {
             var payments = CreateTestProbe();
             var requester = CreateTestProbe();
@@ -269,10 +284,13 @@ namespace DocsExamples.Concepts.DesigningMessages
             var charge = await payments.ExpectMsgAsync<PaymentProtocol.ChargeCard>();
 
             await requester.ExpectMsgAsync(
-                new CheckoutProtocol.PaymentFailed("cart-1", "payment timed out"), TimeSpan.FromSeconds(3));
+                new CheckoutProtocol.PaymentUnconfirmed("cart-1"), TimeSpan.FromSeconds(3));
 
-            // the payment service answers after the actor gave up: nothing is pending, so it's ignored
+            // the charge went through after all, so it's refunded, once
             checkout.Tell(new PaymentProtocol.CardCharged(charge.PaymentId), payments.Ref);
+            await payments.ExpectMsgAsync(new PaymentProtocol.RefundCard(charge.PaymentId));
+            checkout.Tell(new PaymentProtocol.CardCharged(charge.PaymentId), payments.Ref);
+            await payments.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(100));
             await requester.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300));
         }
     }

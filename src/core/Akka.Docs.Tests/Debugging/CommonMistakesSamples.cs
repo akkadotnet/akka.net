@@ -41,6 +41,8 @@ namespace DocsExamples.Debugging.CommonMistakes
 
     public sealed record UserMessage(string UserId, string Text);
 
+    public sealed record MessageHandled(string Text);
+
     public sealed record GetActiveSessions;
 
     public sealed record ActiveSessions(int Count);
@@ -48,15 +50,19 @@ namespace DocsExamples.Debugging.CommonMistakes
     #region passivate-idle-child
     public sealed class SessionActor : ReceiveActor
     {
+        // asks the parent to stop this session
+        public sealed record Idle;
+
         public SessionActor(TimeSpan idleTimeout)
         {
-            Receive<UserMessage>(msg =>
-            {
-                // handle the message
-            });
+            Receive<UserMessage>(msg => Sender.Tell(new MessageHandled(msg.Text)));
 
-            // no messages for idleTimeout: stop, and free the memory this session holds
-            Receive<ReceiveTimeout>(_ => Context.Stop(Self));
+            // no messages for idleTimeout: ask the parent to stop us, and free this session's memory
+            Receive<ReceiveTimeout>(_ =>
+            {
+                Context.SetReceiveTimeout(null); // ask only once
+                Context.Parent.Tell(new Idle());
+            });
 
             Context.SetReceiveTimeout(idleTimeout);
         }
@@ -68,29 +74,66 @@ namespace DocsExamples.Debugging.CommonMistakes
     {
         private readonly Dictionary<string, IActorRef> _sessions = new();
 
+        // messages for sessions that are stopping, and who sent them
+        private readonly Dictionary<string, List<(UserMessage Message, IActorRef Sender)>> _stopping = new();
+
+        private readonly TimeSpan _idleTimeout;
+
         public SessionManagerActor(TimeSpan idleTimeout)
         {
+            _idleTimeout = idleTimeout;
+
             Receive<UserMessage>(msg =>
             {
                 // escape the user ID: a '/' or a space isn't allowed in an actor name
                 var name = Uri.EscapeDataString(msg.UserId);
 
-                if (!_sessions.TryGetValue(name, out var session))
-                {
-                    session = Context.ActorOf(Props.Create(() => new SessionActor(idleTimeout)), name);
-
-                    // without Watch, a stopped session stays in the dictionary forever
-                    Context.Watch(session);
-                    _sessions[name] = session;
-                }
-
-                session.Forward(msg);
+                if (_stopping.TryGetValue(name, out var buffer))
+                    buffer.Add((msg, Sender)); // hold it until the old session is gone
+                else
+                    GetOrCreateSession(name).Forward(msg);
             });
 
-            // the child stopped: forget it, so the next message for that user starts a fresh one
-            Receive<Terminated>(terminated => _sessions.Remove(terminated.ActorRef.Path.Name));
+            Receive<SessionActor.Idle>(_ =>
+            {
+                var name = Sender.Path.Name;
+                if (_stopping.ContainsKey(name) || !Sender.Equals(Context.Child(name)))
+                    return;
+
+                _stopping[name] = new List<(UserMessage, IActorRef)>();
+
+                // PoisonPill queues behind the messages already in the session's mailbox
+                Sender.Tell(PoisonPill.Instance);
+            });
+
+            // the child stopped: forget it, and start a fresh one if messages arrived in the meantime
+            Receive<Terminated>(terminated =>
+            {
+                var name = terminated.ActorRef.Path.Name;
+                _sessions.Remove(name);
+
+                if (!_stopping.TryGetValue(name, out var buffer))
+                    return;
+
+                _stopping.Remove(name);
+                foreach (var (message, sender) in buffer)
+                    GetOrCreateSession(name).Tell(message, sender);
+            });
 
             Receive<GetActiveSessions>(_ => Sender.Tell(new ActiveSessions(_sessions.Count)));
+        }
+
+        private IActorRef GetOrCreateSession(string name)
+        {
+            if (_sessions.TryGetValue(name, out var session))
+                return session;
+
+            session = Context.ActorOf(Props.Create(() => new SessionActor(_idleTimeout)), name);
+
+            // without Watch, a stopped session stays in the dictionary forever
+            Context.Watch(session);
+            _sessions[name] = session;
+            return session;
         }
     }
     #endregion
@@ -316,11 +359,12 @@ namespace DocsExamples.Debugging.CommonMistakes
         {
             var manager = Sys.ActorOf(Props.Create(() => new SessionManagerActor(TimeSpan.FromMilliseconds(200))));
 
-            manager.Tell(new UserMessage("user-1", "hello"), TestActor);
+            var user = CreateTestProbe();
+            manager.Tell(new UserMessage("user-1", "hello"), user.Ref);
             manager.Tell(new GetActiveSessions(), TestActor);
             await ExpectMsgAsync(new ActiveSessions(1));
 
-            // the session stops itself after 200ms without messages, and Watch tells the manager
+            // the session is stopped after 200ms without messages, and Watch tells the manager
             await AwaitAssertAsync(async () =>
             {
                 manager.Tell(new GetActiveSessions(), TestActor);
@@ -329,9 +373,26 @@ namespace DocsExamples.Debugging.CommonMistakes
             }, TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(100));
 
             // a new message for the same user starts a fresh session under the same name
-            manager.Tell(new UserMessage("user-1", "back again"), TestActor);
+            manager.Tell(new UserMessage("user-1", "back again"), user.Ref);
             manager.Tell(new GetActiveSessions(), TestActor);
             await ExpectMsgAsync(new ActiveSessions(1));
+        }
+
+        [Fact]
+        public async Task Message_for_a_stopping_session_should_reach_a_new_one()
+        {
+            var manager = Sys.ActorOf(Props.Create(() => new SessionManagerActor(TimeSpan.FromSeconds(30))));
+            var user = CreateTestProbe();
+            manager.Tell(new UserMessage("user-1", "first"), user.Ref);
+            await user.ExpectMsgAsync(new MessageHandled("first"));
+            var session = user.LastSender;
+
+            // the session asks to be stopped, and a message arrives before it has terminated
+            manager.Tell(new SessionActor.Idle(), session);
+            manager.Tell(new UserMessage("user-1", "second"), user.Ref);
+
+            await user.ExpectMsgAsync(new MessageHandled("second"));
+            Assert.NotEqual(session, user.LastSender);
         }
 
         [Fact]
@@ -339,8 +400,9 @@ namespace DocsExamples.Debugging.CommonMistakes
         {
             var manager = Sys.ActorOf(Props.Create(() => new SessionManagerActor(TimeSpan.FromSeconds(30))));
 
-            manager.Tell(new UserMessage("team/alice smith", "hello"), TestActor);
-            manager.Tell(new UserMessage("team/alice smith", "hello again"), TestActor);
+            var user = CreateTestProbe();
+            manager.Tell(new UserMessage("team/alice smith", "hello"), user.Ref);
+            manager.Tell(new UserMessage("team/alice smith", "hello again"), user.Ref);
             manager.Tell(new GetActiveSessions(), TestActor);
 
             // without escaping, ActorOf would throw InvalidActorNameException and restart the manager

@@ -168,24 +168,43 @@ namespace DocsExamples.Concepts.TellVsAsk
 
     public sealed record CreditDenied(string OrderId);
 
+    public sealed record ReleaseCredit(string OrderId);
+
     public sealed class CreditActor : ReceiveActor
     {
         private decimal _available = 1_000m;
+
+        // what each order holds, so that repeating a request or releasing it is safe
+        private readonly Dictionary<string, decimal> _reserved = new();
 
         public CreditActor()
         {
             Receive<ReserveCredit>(reserve =>
             {
-                if (reserve.Amount > _available)
+                // a repeat of a request we already granted gets the same answer and reserves nothing more
+                if (!_reserved.ContainsKey(reserve.OrderId))
                 {
-                    Sender.Tell(new CreditDenied(reserve.OrderId));
-                    return;
-                }
+                    if (reserve.Amount > _available)
+                    {
+                        Sender.Tell(new CreditDenied(reserve.OrderId));
+                        return;
+                    }
 
-                _available -= reserve.Amount;
+                    _available -= reserve.Amount;
+                    _reserved[reserve.OrderId] = reserve.Amount;
+                }
 
                 // reply to whoever sent the request; no temporary actor, no waiting
                 Sender.Tell(new CreditReserved(reserve.OrderId));
+            });
+
+            Receive<ReleaseCredit>(release =>
+            {
+                if (!_reserved.TryGetValue(release.OrderId, out var amount))
+                    return;
+
+                _reserved.Remove(release.OrderId);
+                _available += amount;
             });
         }
     }
@@ -195,7 +214,7 @@ namespace DocsExamples.Concepts.TellVsAsk
         private sealed record CreditCheckTimedOut(string OrderId);
 
         // orders waiting on a credit decision, and who to tell about it
-        private readonly Dictionary<string, IActorRef> _pending = new();
+        private readonly Dictionary<string, HashSet<IActorRef>> _pending = new();
 
         public ITimerScheduler Timers { get; set; }
 
@@ -203,7 +222,14 @@ namespace DocsExamples.Concepts.TellVsAsk
         {
             Receive<PlaceOrder>(order =>
             {
-                _pending[order.OrderId] = Sender;
+                // a retry of a pending order: answer this sender too, but don't start over
+                if (_pending.TryGetValue(order.OrderId, out var waiting))
+                {
+                    waiting.Add(Sender);
+                    return;
+                }
+
+                _pending[order.OrderId] = new HashSet<IActorRef> { Sender };
 
                 // Tell, then go back to processing the mailbox
                 credit.Tell(new ReserveCredit(order.OrderId, order.Amount));
@@ -220,18 +246,24 @@ namespace DocsExamples.Concepts.TellVsAsk
                 Complete(reply.OrderId, new OrderRejected(reply.OrderId, "credit limit")));
 
             Receive<CreditCheckTimedOut>(timedOut =>
-                Complete(timedOut.OrderId, new OrderRejected(timedOut.OrderId, "credit check timed out")));
+            {
+                // no reply doesn't mean no reservation, so release it before rejecting the order.
+                // The release can't overtake the request: both go from this actor to the same one
+                credit.Tell(new ReleaseCredit(timedOut.OrderId));
+                Complete(timedOut.OrderId, new OrderRejected(timedOut.OrderId, "credit check timed out"));
+            });
         }
 
         private void Complete(string orderId, object result)
         {
             // a reply for an order we already completed or gave up on: ignore it
-            if (!_pending.TryGetValue(orderId, out var requester))
+            if (!_pending.TryGetValue(orderId, out var requesters))
                 return;
 
             _pending.Remove(orderId);
             Timers.Cancel(orderId);
-            requester.Tell(result);
+            foreach (var requester in requesters)
+                requester.Tell(result);
         }
     }
     #endregion
@@ -290,8 +322,12 @@ namespace DocsExamples.Concepts.TellVsAsk
         }
     }
 
-    public sealed class QuoteWorker : ReceiveActor
+    public sealed class QuoteWorker : ReceiveActor, IWithTimers
     {
+        private sealed record DeadlineReached;
+
+        public ITimerScheduler Timers { get; set; }
+
         private readonly GetQuote _request;
         private readonly IActorRef _replyTo;
         private readonly IActorRef _prices;
@@ -318,7 +354,7 @@ namespace DocsExamples.Concepts.TellVsAsk
                 ReplyWhenComplete();
             });
 
-            Receive<ReceiveTimeout>(_ =>
+            Receive<DeadlineReached>(_ =>
             {
                 _replyTo.Tell(new QuoteFailed(_request.Sku, "timed out"));
                 Context.Stop(Self);
@@ -331,8 +367,8 @@ namespace DocsExamples.Concepts.TellVsAsk
             _prices.Tell(new GetPrice(_request.Sku));
             _stock.Tell(new GetStock(_request.Sku));
 
-            // give up if the replies don't arrive
-            Context.SetReceiveTimeout(TimeSpan.FromSeconds(3));
+            // a deadline for the whole request: replies that do arrive don't push it back
+            Timers.StartSingleTimer("deadline", new DeadlineReached(), TimeSpan.FromSeconds(3));
         }
 
         private void ReplyWhenComplete()
@@ -440,16 +476,76 @@ namespace DocsExamples.Concepts.TellVsAsk
         [Fact]
         public async Task Reply_to_sender_should_reject_the_order_when_no_reply_arrives()
         {
-            var credit = Sys.ActorOf(Props.Create(() => new SilentActor()));
-            var orders = Sys.ActorOf(Props.Create(() => new OrdersActor(credit, TimeSpan.FromMilliseconds(200))));
+            var credit = CreateTestProbe();
+            var orders = Sys.ActorOf(Props.Create(() => new OrdersActor(credit.Ref, TimeSpan.FromMilliseconds(200))));
 
             orders.Tell(new PlaceOrder("order-1", 50m), TestActor);
+            await credit.ExpectMsgAsync(new ReserveCredit("order-1", 50m));
 
             await ExpectMsgAsync(new OrderRejected("order-1", "credit check timed out"), TimeSpan.FromSeconds(3));
+
+            // the credit may have been reserved anyway, so it's released
+            await credit.ExpectMsgAsync(new ReleaseCredit("order-1"));
 
             // a reply that arrives after the timeout finds nothing pending and is ignored
             orders.Tell(new CreditReserved("order-1"), TestActor);
             await ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300));
+        }
+
+        [Fact]
+        public async Task Retried_order_should_reserve_credit_once_and_answer_every_requester()
+        {
+            var credit = CreateTestProbe();
+            var orders = Sys.ActorOf(Props.Create(() => new OrdersActor(credit.Ref, TimeSpan.FromSeconds(30))));
+            var retry = CreateTestProbe();
+
+            orders.Tell(new PlaceOrder("order-1", 50m), TestActor);
+            orders.Tell(new PlaceOrder("order-1", 50m), retry.Ref);
+            await credit.ExpectMsgAsync(new ReserveCredit("order-1", 50m));
+
+            orders.Tell(new CreditReserved("order-1"), credit.Ref);
+
+            await ExpectMsgAsync(new OrderAccepted("order-1"));
+            await retry.ExpectMsgAsync(new OrderAccepted("order-1"));
+            await credit.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(100));
+        }
+
+        [Fact]
+        public async Task Credit_should_be_reserved_once_per_order_and_be_releasable()
+        {
+            var credit = Sys.ActorOf(Props.Create(() => new CreditActor()));
+
+            credit.Tell(new ReserveCredit("order-1", 600m), TestActor);
+            credit.Tell(new ReserveCredit("order-1", 600m), TestActor);
+            credit.Tell(new ReserveCredit("order-2", 400m), TestActor);
+            await ExpectMsgAsync(new CreditReserved("order-1"));
+            await ExpectMsgAsync(new CreditReserved("order-1"));
+            await ExpectMsgAsync(new CreditReserved("order-2"));
+
+            credit.Tell(new ReleaseCredit("order-1"), TestActor);
+            credit.Tell(new ReserveCredit("order-3", 600m), TestActor);
+            await ExpectMsgAsync(new CreditReserved("order-3"));
+        }
+
+        [Fact]
+        public async Task Per_request_worker_should_give_up_at_its_deadline_while_replies_keep_arriving()
+        {
+            var prices = CreateTestProbe();
+            var stock = CreateTestProbe();
+            var quotes = Sys.ActorOf(Props.Create(() => new QuoteActor(prices.Ref, stock.Ref)));
+
+            quotes.Tell(new GetQuote("sku-1", 3), TestActor);
+            await prices.ExpectMsgAsync<GetPrice>();
+            var worker = prices.LastSender;
+
+            // stock never answers, and repeated prices mustn't keep the worker waiting for it
+            for (var i = 0; i < 20 && !HasMessages; i++)
+            {
+                worker.Tell(new Price("sku-1", 4.25m));
+                await Task.Delay(500, TestContext.Current.CancellationToken);
+            }
+
+            await ExpectMsgAsync(new QuoteFailed("sku-1", "timed out"), TimeSpan.FromSeconds(1));
         }
 
         [Fact]

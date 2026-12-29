@@ -62,7 +62,7 @@ In C#, make `sealed record` your default for messages. A positional record decla
 
 * Init-only properties, so the message can't change after it's created;
 * Value equality, so `Assert.Equal(new ItemAdded("cart-1", "sku-1", 2), reply)` works in tests; and
-* A readable `ToString()`, which makes log lines and dead letter warnings easier to understand.
+* A readable `ToString()`, which makes log lines, including dead letter entries, easier to understand.
 
 A record is only as immutable as its properties. A record with a `List<T>` property can still be changed through that list, so the advice about collections still applies. Value equality also stops at collections: two records holding equal `ImmutableList<T>` instances compare by reference, not by contents.
 
@@ -76,7 +76,9 @@ Put an ID in the request and have the receiver copy it into the reply:
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Concepts/DesigningMessagesSamples.cs?name=correlation-ids)]
 
-`CheckoutActor` generates a `PaymentId` per charge and remembers who is waiting for it. Each reply carries the same `PaymentId`, so the actor can find the right requester no matter which payment finishes first. If no reply arrives in time, a timer started with `IWithTimers` removes the entry and replies with a failure, so `_pending` can't grow forever. A reply with an ID it doesn't recognize is a duplicate, or one that arrived after that timeout, and it's ignored.
+`CheckoutActor` generates a `PaymentId` per charge and remembers who is waiting for it. Each reply carries the same `PaymentId`, so the actor can find the right requester no matter which payment finishes first. A reply with an ID it doesn't recognize is a duplicate, and it's ignored.
+
+If no reply arrives in time, the actor doesn't know whether the card was charged: the request or the reply may be lost, or just late. So a timer started with `IWithTimers` answers `PaymentUnconfirmed`, not `PaymentFailed`, and the actor keeps the entry. If `CardCharged` turns up later, it sends `RefundCard`. Entries that never get an answer stay in `_pending`; a real application would persist them and ask the payment service what happened to each `PaymentId`. The payment service should also use the `PaymentId` to make sure a repeated `ChargeCard` can't charge twice.
 
 If an ID from your domain already identifies the request, such as an order ID when each order has one request in flight, use it. Generate a new ID when the same entity can have several requests in flight at once.
 

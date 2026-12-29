@@ -30,7 +30,7 @@ Senders that don't wait are what let the receiver deal with messages on its own 
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Concepts/TellVsAskSamples.cs?name=tell-and-ask)]
 
-Always give `Ask` a timeout. The default, `akka.actor.ask-timeout`, is infinite, and so is `TimeSpan.Zero` (analyzer rule [AK2000](xref:AK2000) flags that one). If the target has stopped, doesn't handle the message, or never replies, an `Ask` without a timeout waits forever. With a timeout, the `Task` throws `AskTimeoutException` instead.
+Always give `Ask` a timeout. The default, `akka.actor.ask-timeout`, is infinite, and so is `TimeSpan.Zero` (analyzer rule [AK2000](xref:AK2000) flags that one). If the target has stopped, doesn't handle the message, or never replies, an `Ask` without a timeout waits forever. With a timeout, the `Task` throws `AskTimeoutException` instead. That only means no reply arrived in time: the request may still have been processed, or be processed later.
 
 ### Why Ask Costs More
 
@@ -71,9 +71,9 @@ The simplest option is to `Tell` the request and handle the reply as just anothe
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Concepts/TellVsAskSamples.cs?name=reply-to-sender)]
 
-`OrdersActor` records who placed each order, sends the credit request, and goes back to its mailbox. While the credit check is in flight it can take more orders or handle the reply to an earlier one. When `CreditReserved` or `CreditDenied` arrives, it looks the order up by ID and tells the original requester.
+`OrdersActor` records who placed each order, sends the credit request, and goes back to its mailbox. While the credit check is in flight it can take more orders or handle the reply to an earlier one. When `CreditReserved` or `CreditDenied` arrives, it looks the order up by ID and tells whoever asked. A retried `PlaceOrder` for a pending order doesn't start a second credit check, and `CreditActor` never reserves credit twice for one order ID.
 
-The timer started with `IWithTimers` covers the case where no decision ever comes back: it rejects the order after `creditTimeout`, so `_pending` can't grow forever. A reply that shows up after that finds nothing to complete and gets ignored.
+The timer started with `IWithTimers` covers the case where no decision comes back in time, so `_pending` can't grow forever. A timeout doesn't say what happened, though: the credit may have been reserved and the reply lost or late. So `OrdersActor` sends `ReleaseCredit` before it rejects the order, which does nothing if there was no reservation. A reply that shows up afterwards is ignored. The release is a `Tell` too and can be lost; if that matters, see [Message Delivery Reliability](xref:message-delivery-reliability).
 
 The order ID in every message is what ties a reply to its request. [Designing Messages](xref:designing-messages#correlate-requests-and-replies) covers correlation IDs in more detail.
 
@@ -91,7 +91,7 @@ When one request needs answers from several actors, or goes through several step
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Concepts/TellVsAskSamples.cs?name=per-request-worker)]
 
-`QuoteActor` stays simple: it creates a `QuoteWorker` for each request and moves on. The worker sends both requests at once, collects the replies as they arrive, answers the original sender, and stops itself. If the replies never arrive, the receive timeout makes the worker answer anyway and stop, instead of living forever.
+`QuoteActor` stays simple: it creates a `QuoteWorker` for each request and moves on. The worker sends both requests at once, collects the replies as they arrive, answers the original sender, and stops itself. If the replies don't all arrive before the deadline, a single timer makes the worker answer anyway and stop, instead of living forever. It's a timer rather than `ReceiveTimeout`, which starts over with every message the actor receives.
 
 Each worker holds the state for exactly one request, so there's no dictionary of pending requests to clean up, and one slow request can't hold up the others.
 
