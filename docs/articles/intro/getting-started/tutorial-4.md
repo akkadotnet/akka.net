@@ -81,7 +81,7 @@ The query's behavior is a method called `WaitingForReplies`. It takes the replie
 
 The first two cases share a method, `ReceivedResponse`. It records the reply and removes the device from the set it's waiting on. If that was the last device, it sends the results to the requester and stops. Otherwise it calls `Become` with the updated collections and waits for more.
 
-A device could reply and then stop before the query finishes. Its `Terminated` must not overwrite the reply that already arrived. `Context.Unwatch(deviceActor)` prevents that: once you unwatch an actor, you won't get its `Terminated`, even one that's already in the mailbox. Calling it more than once is harmless.
+A device could reply and then stop before the query finishes. Its `Terminated` must not overwrite the reply that already arrived. `Context.Unwatch(deviceActor)` prevents that: once you stop watching an actor, you won't get its `Terminated`, even one that's already in the mailbox. Calling it more than once is harmless.
 
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceGroupQuery.cs?name=query-collect-reply)]
 
