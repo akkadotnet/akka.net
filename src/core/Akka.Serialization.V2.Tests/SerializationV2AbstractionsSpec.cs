@@ -141,6 +141,30 @@ public sealed class SerializationV2AbstractionsSpec
         facts.ReferencedAssembliesUsingV2.Should().Contain("CoreAttrsContractsFacts");
     }
 
+    [Fact(DisplayName = "Forwarding the message attributes does not change protocol discovery in Akka itself")]
+    public void Should_ExcludeAkkaOwnedMessages_When_UserSerializerTargetsAkkaInterface()
+    {
+        const string source = """
+            using Akka.Routing;
+            using Akka.Serialization.V2;
+
+            [AkkaSerializable(Manifest = "local")]
+            public sealed record LocalMessage([property: AkkaField(1)] int Value) : IConsistentHashable
+            {
+                object IConsistentHashable.ConsistentHashKey => Value;
+            }
+
+            [AkkaSerializer<IConsistentHashable>("hashable-probe", 190203)]
+            public sealed partial class LocalSerializer : AkkaSerializer;
+            """;
+
+        var result = GeneratorTestHarness.Run(source);
+
+        result.GeneratorDiagnostics.Should().NotContain(diagnostic => diagnostic.Id == "AKKASG029");
+        result.CompileDiagnostics.Should().NotContain(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        result.GeneratedSources.Values.Should().ContainSingle().Which.Should().Contain("LocalMessage");
+    }
+
     [Fact]
     public void Should_discover_implementors_and_union_members_in_an_abstractions_only_library()
     {

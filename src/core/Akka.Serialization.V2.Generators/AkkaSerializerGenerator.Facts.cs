@@ -1056,6 +1056,11 @@ public sealed partial class AkkaSerializerGenerator
 
     private static bool ReferencesAttributeAssembly(IAssemblySymbol assembly)
     {
+        // Moving the attributes gives Akka itself a reference to Abstractions. That is not
+        // a reason to discover the runtime's own types as part of a user's message protocol.
+        if (string.Equals(assembly.Name, AkkaCoreAssemblyName, StringComparison.Ordinal))
+            return false;
+
         foreach (var module in assembly.Modules)
         {
             foreach (var identity in module.ReferencedAssemblies)
