@@ -381,11 +381,7 @@ namespace Akka.Streams.Tests.Dsl
                     await Task.Yield();
 
                 return a > 10000000 ? Option<((int, int), int)>.None : ((b, a + b), a).AsOption();
-            }).RunAggregate(new LinkedList<int>(), (ints, i) =>
-            {
-                ints.AddFirst(i);
-                return ints;
-            }, Materializer).WaitAsync(TimeSpan.FromSeconds(3));
+            }).RunAggregate(ImmutableStack<int>.Empty, (ints, i) => ints.Push(i), Materializer).WaitAsync(TimeSpan.FromSeconds(3));
 
             result.Should().Equal(Expected);
         }
