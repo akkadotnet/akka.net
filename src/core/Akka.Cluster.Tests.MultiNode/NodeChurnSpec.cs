@@ -80,7 +80,7 @@ namespace Akka.Cluster.Tests.MultiNode
             {
                 _testActor = testActor;
 
-                // info.Message is a LogMessage, never a string. RemoteMetricsExtension.cs:109 logs a
+                // info.Message is a LogMessage, never a string. RemoteMetricsExtension.cs:113 logs a
                 // format plus two arguments, and ILoggingAdapter.cs:56-61 wraps that in
                 // LogMessage<LogValues<T1, T2>>. The old `info.Message is string` guard never matched,
                 // so every Info went unhandled - visible in CI as "DeadLetter from
@@ -89,16 +89,12 @@ namespace Akka.Cluster.Tests.MultiNode
                 // RemoteMetricsSpec.cs:118 already uses the correct form.
                 //
                 // The prefix must be built from the .NET type, not carried over from the JVM class
-                // name. RemoteMetricsExtension.cs:109 logs type.FullName, and GossipEnvelope
+                // name. RemoteMetricsExtension.cs:113 logs type.FullName, and GossipEnvelope
                 // (Akka.Cluster, internal - Akka.Cluster has InternalsVisibleTo this assembly) is
                 // "Akka.Cluster.GossipEnvelope", not "akka.cluster.GossipEnvelope". String.StartsWith
                 // is case-sensitive, so a literal JVM-cased prefix never matches and this listener
                 // could never forward anything, leaving the payload assertions below unable to fail
                 // either.
-                //
-                // Under Artery there is no RemoteMetricsExtension at all (issue #8555), so this
-                // listener - and the payload-growth assertions it feeds - cannot fire on the Artery
-                // lane regardless of this fix. Only the classic (DotNetty) transport exercises them.
                 var payloadSizePrefix = "New maximum payload size for [" + typeof(GossipEnvelope).FullName + "]";
                 Receive<Info>(info =>
                 {
