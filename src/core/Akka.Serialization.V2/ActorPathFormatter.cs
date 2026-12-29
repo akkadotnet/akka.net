@@ -9,6 +9,7 @@
 using System.Runtime.Serialization;
 using Akka.Actor;
 using MessagePack;
+using SerializerFoundation;
 
 namespace Akka.Serialization.V2;
 
@@ -72,9 +73,9 @@ public sealed class ActorPathFormatter : IAkkaMessagePackFormatter<ActorPath>
     }
 
     /// <inheritdoc />
-    public void Write(ref MessagePackWriter writer, ActorPath value)
+    public void Write(ref BufferWriterWriteBuffer writer, ActorPath value)
     {
-        writer.Write(GetSerializationFormat(value));
+        writer.WriteString(GetSerializationFormat(value));
     }
 
     /// <inheritdoc />

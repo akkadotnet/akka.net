@@ -1,4 +1,5 @@
 ﻿[assembly: System.Reflection.AssemblyMetadata("RepositoryUrl", "https://github.com/akkadotnet/akka.net")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.Benchmarks")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.Cluster.Tools.Tests")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.Cluster.Tools.Tests.MultiNode")]
 [assembly: System.Runtime.InteropServices.ComVisible(false)]
@@ -13,32 +14,42 @@ namespace Akka.Cluster.Tools.Client
         protected override void PreStart() { }
         protected override bool Receive(object message) { }
         public static Akka.Actor.Props Props(Akka.Cluster.Tools.Client.ClusterClientSettings settings) { }
+        [Akka.Serialization.V2.AkkaSerializable(Manifest="AC")]
         [System.Serializable]
         public sealed class Publish : Akka.Cluster.Tools.Client.IClusterClientProtocolMessage, System.IEquatable<Akka.Cluster.Tools.Client.ClusterClient.Publish>
         {
             public Publish(string topic, object message) { }
+            [Akka.Serialization.V2.AkkaField(2)]
             public object Message { get; }
+            [Akka.Serialization.V2.AkkaField(1)]
             public string Topic { get; }
             public bool Equals(Akka.Cluster.Tools.Client.ClusterClient.Publish other) { }
             public override bool Equals(object obj) { }
             public override int GetHashCode() { }
         }
+        [Akka.Serialization.V2.AkkaSerializable(Manifest="AA")]
         [System.Serializable]
         public sealed class Send : Akka.Cluster.Tools.Client.IClusterClientProtocolMessage, System.IEquatable<Akka.Cluster.Tools.Client.ClusterClient.Send>
         {
             public Send(string path, object message, bool localAffinity = false) { }
+            [Akka.Serialization.V2.AkkaField(3)]
             public bool LocalAffinity { get; }
+            [Akka.Serialization.V2.AkkaField(2)]
             public object Message { get; }
+            [Akka.Serialization.V2.AkkaField(1)]
             public string Path { get; }
             public bool Equals(Akka.Cluster.Tools.Client.ClusterClient.Send other) { }
             public override bool Equals(object obj) { }
             public override int GetHashCode() { }
         }
+        [Akka.Serialization.V2.AkkaSerializable(Manifest="AB")]
         [System.Serializable]
         public sealed class SendToAll : Akka.Cluster.Tools.Client.IClusterClientProtocolMessage, System.IEquatable<Akka.Cluster.Tools.Client.ClusterClient.SendToAll>
         {
             public SendToAll(string path, object message) { }
+            [Akka.Serialization.V2.AkkaField(2)]
             public object Message { get; }
+            [Akka.Serialization.V2.AkkaField(1)]
             public string Path { get; }
             public bool Equals(Akka.Cluster.Tools.Client.ClusterClient.SendToAll other) { }
             public override bool Equals(object obj) { }
@@ -116,17 +127,17 @@ namespace Akka.Cluster.Tools.Client
         public static Akka.Cluster.Tools.Client.ClusterClientSettings Create(Akka.Actor.ActorSystem system) { }
         public static Akka.Cluster.Tools.Client.ClusterClientSettings Create(Akka.Configuration.Config config) { }
     }
-    public sealed class ClusterClientUnreachable : Akka.Cluster.Tools.Client.IClusterClientInteraction
+    public sealed class ClusterClientUnreachable : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Tools.Client.IClusterClientInteraction
     {
         public ClusterClientUnreachable(Akka.Actor.IActorRef clusterClient) { }
         public Akka.Actor.IActorRef ClusterClient { get; }
     }
-    public sealed class ClusterClientUp : Akka.Cluster.Tools.Client.IClusterClientInteraction
+    public sealed class ClusterClientUp : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Tools.Client.IClusterClientInteraction
     {
         public ClusterClientUp(Akka.Actor.IActorRef clusterClient) { }
         public Akka.Actor.IActorRef ClusterClient { get; }
     }
-    public sealed class ClusterClients
+    public sealed class ClusterClients : Akka.Actor.INoSerializationVerificationNeeded
     {
         public ClusterClients(System.Collections.Immutable.IImmutableSet<Akka.Actor.IActorRef> clusterClientsList) { }
         public System.Collections.Immutable.IImmutableSet<Akka.Actor.IActorRef> ClusterClientsList { get; }
@@ -156,26 +167,26 @@ namespace Akka.Cluster.Tools.Client
         public static Akka.Cluster.Tools.Client.ClusterReceptionistSettings Create(Akka.Actor.ActorSystem system) { }
         public static Akka.Cluster.Tools.Client.ClusterReceptionistSettings Create(Akka.Configuration.Config config) { }
     }
-    public sealed class ContactPointAdded : Akka.Cluster.Tools.Client.IContactPointChange
+    public sealed class ContactPointAdded : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Tools.Client.IContactPointChange
     {
         public ContactPointAdded(Akka.Actor.ActorPath contactPoint) { }
         public Akka.Actor.ActorPath ContactPoint { get; }
     }
-    public sealed class ContactPointRemoved : Akka.Cluster.Tools.Client.IContactPointChange
+    public sealed class ContactPointRemoved : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Tools.Client.IContactPointChange
     {
         public ContactPointRemoved(Akka.Actor.ActorPath contactPoint) { }
         public Akka.Actor.ActorPath ContactPoint { get; }
     }
-    public sealed class ContactPoints
+    public sealed class ContactPoints : Akka.Actor.INoSerializationVerificationNeeded
     {
         public ContactPoints(System.Collections.Immutable.IImmutableSet<Akka.Actor.ActorPath> contactPoints) { }
         public System.Collections.Immutable.IImmutableSet<Akka.Actor.ActorPath> ContactPointsList { get; }
     }
-    public sealed class GetClusterClients
+    public sealed class GetClusterClients : Akka.Actor.INoSerializationVerificationNeeded
     {
         public static Akka.Cluster.Tools.Client.GetClusterClients Instance { get; }
     }
-    public sealed class GetContactPoints : Akka.Cluster.Tools.Client.IGetContactPoints
+    public sealed class GetContactPoints : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Tools.Client.IGetContactPoints
     {
         public static readonly Akka.Cluster.Tools.Client.GetContactPoints Instance;
     }
@@ -192,19 +203,19 @@ namespace Akka.Cluster.Tools.Client
     public interface IGetContactPoints { }
     public interface ISubscribeContactPoints { }
     public interface IUnsubscribeContactPoints { }
-    public sealed class SubscribeClusterClients
+    public sealed class SubscribeClusterClients : Akka.Actor.INoSerializationVerificationNeeded
     {
         public static Akka.Cluster.Tools.Client.SubscribeClusterClients Instance { get; }
     }
-    public sealed class SubscribeContactPoints : Akka.Cluster.Tools.Client.ISubscribeContactPoints
+    public sealed class SubscribeContactPoints : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Tools.Client.ISubscribeContactPoints
     {
         public static readonly Akka.Cluster.Tools.Client.SubscribeContactPoints Instance;
     }
-    public sealed class UnsubscribeClusterClients
+    public sealed class UnsubscribeClusterClients : Akka.Actor.INoSerializationVerificationNeeded
     {
         public static Akka.Cluster.Tools.Client.UnsubscribeClusterClients Instance { get; }
     }
-    public sealed class UnsubscribeContactPoints : Akka.Cluster.Tools.Client.IUnsubscribeContactPoints
+    public sealed class UnsubscribeContactPoints : Akka.Actor.INoSerializationVerificationNeeded, Akka.Cluster.Tools.Client.IUnsubscribeContactPoints
     {
         public static readonly Akka.Cluster.Tools.Client.UnsubscribeContactPoints Instance;
     }
@@ -223,7 +234,7 @@ namespace Akka.Cluster.Tools.Client.Serialization
 namespace Akka.Cluster.Tools.PublishSubscribe
 {
     [System.Serializable]
-    public sealed class CurrentTopics : System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.CurrentTopics>
+    public sealed class CurrentTopics : Akka.Actor.INoSerializationVerificationNeeded, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.CurrentTopics>
     {
         public CurrentTopics(System.Collections.Immutable.IImmutableSet<string> topics) { }
         public System.Collections.Immutable.IImmutableSet<string> Topics { get; }
@@ -279,18 +290,22 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         public static Akka.Cluster.Tools.PublishSubscribe.DistributedPubSubSettings Create(Akka.Configuration.Config config) { }
     }
     [System.Serializable]
-    public sealed class GetTopics
+    public sealed class GetTopics : Akka.Actor.INoSerializationVerificationNeeded
     {
         public static Akka.Cluster.Tools.PublishSubscribe.GetTopics Instance { get; }
     }
     public interface IDistributedPubSubMessage { }
     public interface IPublishResponse { }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="E")]
     [System.Serializable]
     public sealed class Publish : Akka.Actor.IWrappedMessage, Akka.Cluster.Tools.PublishSubscribe.IDistributedPubSubMessage, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.Publish>
     {
         public Publish(string topic, object message, bool sendOneMessageToEachGroup = false) { }
+        [Akka.Serialization.V2.AkkaField(3)]
         public object Message { get; }
+        [Akka.Serialization.V2.AkkaField(4)]
         public bool SendOneMessageToEachGroup { get; }
+        [Akka.Serialization.V2.AkkaField(1)]
         public string Topic { get; }
         public bool Equals(Akka.Cluster.Tools.PublishSubscribe.Publish other) { }
         public override bool Equals(object obj) { }
@@ -322,7 +337,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         public string Topic { get; }
     }
     [System.Serializable]
-    public sealed class Put : System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.Put>
+    public sealed class Put : Akka.Actor.INoSerializationVerificationNeeded, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.Put>
     {
         public Put(Akka.Actor.IActorRef @ref) { }
         public Akka.Actor.IActorRef Ref { get; }
@@ -332,7 +347,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         public override string ToString() { }
     }
     [System.Serializable]
-    public sealed class Remove : System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.Remove>
+    public sealed class Remove : Akka.Actor.INoSerializationVerificationNeeded, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.Remove>
     {
         public Remove(string path) { }
         public string Path { get; }
@@ -341,24 +356,32 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         public override int GetHashCode() { }
         public override string ToString() { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="C")]
     [System.Serializable]
     public sealed class Send : Akka.Actor.IWrappedMessage, Akka.Cluster.Tools.PublishSubscribe.IDistributedPubSubMessage, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.Send>
     {
         public Send(string path, object message, bool localAffinity = false) { }
+        [Akka.Serialization.V2.AkkaField(2)]
         public bool LocalAffinity { get; }
+        [Akka.Serialization.V2.AkkaField(3)]
         public object Message { get; }
+        [Akka.Serialization.V2.AkkaField(1)]
         public string Path { get; }
         public bool Equals(Akka.Cluster.Tools.PublishSubscribe.Send other) { }
         public override bool Equals(object obj) { }
         public override int GetHashCode() { }
         public override string ToString() { }
     }
+    [Akka.Serialization.V2.AkkaSerializable(Manifest="D")]
     [System.Serializable]
     public sealed class SendToAll : Akka.Actor.IWrappedMessage, Akka.Cluster.Tools.PublishSubscribe.IDistributedPubSubMessage, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.SendToAll>
     {
         public SendToAll(string path, object message, bool excludeSelf = false) { }
+        [Akka.Serialization.V2.AkkaField(2)]
         public bool ExcludeSelf { get; }
+        [Akka.Serialization.V2.AkkaField(3)]
         public object Message { get; }
+        [Akka.Serialization.V2.AkkaField(1)]
         public string Path { get; }
         public bool Equals(Akka.Cluster.Tools.PublishSubscribe.SendToAll other) { }
         public override bool Equals(object obj) { }
@@ -366,7 +389,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         public override string ToString() { }
     }
     [System.Serializable]
-    public sealed class Subscribe : System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.Subscribe>
+    public sealed class Subscribe : Akka.Actor.INoSerializationVerificationNeeded, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.Subscribe>
     {
         public Subscribe(string topic, Akka.Actor.IActorRef @ref, string group = null) { }
         public string Group { get; }
@@ -378,7 +401,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         public override string ToString() { }
     }
     [System.Serializable]
-    public sealed class SubscribeAck : Akka.Event.IDeadLetterSuppression, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.SubscribeAck>
+    public sealed class SubscribeAck : Akka.Actor.INoSerializationVerificationNeeded, Akka.Event.IDeadLetterSuppression, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.SubscribeAck>
     {
         public SubscribeAck(Akka.Cluster.Tools.PublishSubscribe.Subscribe subscribe) { }
         public Akka.Cluster.Tools.PublishSubscribe.Subscribe Subscribe { get; }
@@ -388,7 +411,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         public override string ToString() { }
     }
     [System.Serializable]
-    public sealed class Unsubscribe : System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.Unsubscribe>
+    public sealed class Unsubscribe : Akka.Actor.INoSerializationVerificationNeeded, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.Unsubscribe>
     {
         public Unsubscribe(string topic, Akka.Actor.IActorRef @ref, string group = null) { }
         public string Group { get; }
@@ -400,7 +423,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
         public override string ToString() { }
     }
     [System.Serializable]
-    public sealed class UnsubscribeAck : System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.UnsubscribeAck>
+    public sealed class UnsubscribeAck : Akka.Actor.INoSerializationVerificationNeeded, System.IEquatable<Akka.Cluster.Tools.PublishSubscribe.UnsubscribeAck>
     {
         public UnsubscribeAck(Akka.Cluster.Tools.PublishSubscribe.Unsubscribe unsubscribe) { }
         public Akka.Cluster.Tools.PublishSubscribe.Unsubscribe Unsubscribe { get; }
@@ -413,7 +436,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe
 namespace Akka.Cluster.Tools.PublishSubscribe.Internal
 {
     [Akka.Annotations.ApiMayChange]
-    public sealed class CountSubscribers
+    public sealed class CountSubscribers : Akka.Actor.INoSerializationVerificationNeeded
     {
         public CountSubscribers(string topic) { }
         public string Topic { get; }
@@ -436,8 +459,6 @@ namespace Akka.Cluster.Tools.Singleton
     public class ClusterSingleton : Akka.Actor.IExtension
     {
         public ClusterSingleton(Akka.Actor.ExtendedActorSystem system) { }
-        [System.Obsolete(@"This convenience method is deprecated and will be removed in v1.6, please use ClusterSingletonManager.Props and ClusterSingletonProxy.Props directly instead. See https://getakka.net/community/whats-new/akkadotnet-v1.5-upgrade-advisories.html#upgrading-to-akkanet-v1532. Since 1.5.32.")]
-        public Akka.Actor.IActorRef Init(Akka.Cluster.Tools.Singleton.SingletonActor singleton) { }
         public static Akka.Configuration.Config DefaultConfig() { }
         public static Akka.Cluster.Tools.Singleton.ClusterSingleton Get(Akka.Actor.ActorSystem system) { }
     }
@@ -446,9 +467,6 @@ namespace Akka.Cluster.Tools.Singleton
         public ClusterSingletonManager(Akka.Actor.Props singletonProps, object terminationMessage, Akka.Cluster.Tools.Singleton.ClusterSingletonManagerSettings settings) { }
         protected override void PostStop() { }
         protected override void PreStart() { }
-        [System.Obsolete("Deprecated and will be removed in v1.6, please use ClusterSingleton.DefaultConfig" +
-            "() instead. Since 1.5.32.")]
-        public static Akka.Configuration.Config DefaultConfig() { }
         public static Akka.Actor.Props Props(Akka.Actor.Props singletonProps, Akka.Cluster.Tools.Singleton.ClusterSingletonManagerSettings settings) { }
         public static Akka.Actor.Props Props(Akka.Actor.Props singletonProps, object terminationMessage, Akka.Cluster.Tools.Singleton.ClusterSingletonManagerSettings settings) { }
     }
@@ -527,31 +545,6 @@ namespace Akka.Cluster.Tools.Singleton
         public static Akka.Cluster.Tools.Singleton.ClusterSingletonProxySettings Create(Akka.Actor.ActorSystem system) { }
         public static Akka.Cluster.Tools.Singleton.ClusterSingletonProxySettings Create(Akka.Configuration.Config config, bool considerAppVersion) { }
     }
-    [System.Obsolete(@"This setting class is deprecated and will be removed in v1.6, please use ClusterSingletonManager.Props and ClusterSingletonProxy.Props directly instead. See https://getakka.net/community/whats-new/akkadotnet-v1.5-upgrade-advisories.html#upgrading-to-akkanet-v1532. Since 1.5.32.")]
-    [System.Serializable]
-    public class ClusterSingletonSettings : Akka.Actor.INoSerializationVerificationNeeded
-    {
-        public int BufferSize { get; }
-        public bool ConsiderAppVersion { get; }
-        public System.TimeSpan HandOverRetryInterval { get; }
-        public Akka.Coordination.LeaseUsageSettings LeaseSettings { get; }
-        public bool LogSingletonIdentificationFailure { get; }
-        public System.TimeSpan RemovalMargin { get; }
-        public string Role { get; }
-        public System.TimeSpan SingletonIdentificationFailurePeriod { get; }
-        public System.TimeSpan SingletonIdentificationInterval { get; }
-        public override string ToString() { }
-        public Akka.Cluster.Tools.Singleton.ClusterSingletonSettings WithBufferSize(int bufferSize) { }
-        public Akka.Cluster.Tools.Singleton.ClusterSingletonSettings WithHandOverRetryInterval(System.TimeSpan handOverRetryInterval) { }
-        public Akka.Cluster.Tools.Singleton.ClusterSingletonSettings WithLeaseSettings(Akka.Coordination.LeaseUsageSettings leaseSettings) { }
-        public Akka.Cluster.Tools.Singleton.ClusterSingletonSettings WithLogSingletonIdentificationFailure(bool logSingletonIdentificationFailure) { }
-        public Akka.Cluster.Tools.Singleton.ClusterSingletonSettings WithRemovalMargin(System.TimeSpan removalMargin) { }
-        public Akka.Cluster.Tools.Singleton.ClusterSingletonSettings WithRole(string role) { }
-        public Akka.Cluster.Tools.Singleton.ClusterSingletonSettings WithSingletonIdentificationFailurePeriod(System.TimeSpan singletonIdentificationFailurePeriod) { }
-        public Akka.Cluster.Tools.Singleton.ClusterSingletonSettings WithSingletonIdentificationInterval(System.TimeSpan singletonIdentificationInterval) { }
-        public static Akka.Cluster.Tools.Singleton.ClusterSingletonSettings Create(Akka.Actor.ActorSystem system) { }
-        public static Akka.Cluster.Tools.Singleton.ClusterSingletonSettings Create(Akka.Configuration.Config config) { }
-    }
     [System.Serializable]
     public enum ClusterSingletonState
     {
@@ -568,18 +561,6 @@ namespace Akka.Cluster.Tools.Singleton
     }
     public interface IClusterSingletonData { }
     public interface IClusterSingletonMessage { }
-    [System.Obsolete(@"This setting class is deprecated and will be removed in v1.6, please use ClusterSingletonManager.Props and ClusterSingletonProxy.Props directly instead. See https://getakka.net/community/whats-new/akkadotnet-v1.5-upgrade-advisories.html#upgrading-to-akkanet-v1532. Since 1.5.32.")]
-    public class SingletonActor
-    {
-        public string Name { get; }
-        public Akka.Actor.Props Props { get; }
-        public Akka.Util.Option<Akka.Cluster.Tools.Singleton.ClusterSingletonSettings> Settings { get; }
-        public Akka.Util.Option<object> StopMessage { get; }
-        public Akka.Cluster.Tools.Singleton.SingletonActor WithProps(Akka.Actor.Props props) { }
-        public Akka.Cluster.Tools.Singleton.SingletonActor WithSettings(Akka.Cluster.Tools.Singleton.ClusterSingletonSettings settings) { }
-        public Akka.Cluster.Tools.Singleton.SingletonActor WithStopMessage(object stopMessage) { }
-        public static Akka.Cluster.Tools.Singleton.SingletonActor Create(Akka.Actor.Props props, string name) { }
-    }
 }
 namespace Akka.Cluster.Tools.Singleton.Serialization
 {

@@ -2,6 +2,7 @@
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.Hosting.InvariantGlobalization.Tests")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.Hosting.Maui")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.Hosting.Tests")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.Remote.Hosting")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETCoreApp,Version=v10.0", FrameworkDisplayName=".NET 10.0")]
 namespace Akka.Hosting
 {
@@ -44,7 +45,10 @@ namespace Akka.Hosting
         public Akka.Hosting.AkkaConfigurationBuilder StartActors(Akka.Hosting.ActorStarterWithResolver starter) { }
         public Akka.Hosting.AkkaConfigurationBuilder StartActors(System.Action<Akka.Actor.ActorSystem, Akka.Hosting.IActorRegistry> starter) { }
         public Akka.Hosting.AkkaConfigurationBuilder StartActors(System.Action<Akka.Actor.ActorSystem, Akka.Hosting.IActorRegistry, Akka.DependencyInjection.IDependencyResolver> starter) { }
+        public Akka.Hosting.AkkaConfigurationBuilder WithCustomSerializer(System.Func<Akka.Actor.ExtendedActorSystem, Akka.Serialization.SerializerDetails> factory) { }
         public Akka.Hosting.AkkaConfigurationBuilder WithCustomSerializer(string serializerIdentifier, System.Collections.Generic.IEnumerable<System.Type> boundTypes, System.Func<Akka.Actor.ExtendedActorSystem, Akka.Serialization.Serializer> serializerFactory) { }
+        public Akka.Hosting.AkkaConfigurationBuilder WithCustomSerializer<TSerializer>()
+            where TSerializer : Akka.Serialization.Serializer, Akka.Serialization.ISerializerDetailsFactory { }
         public Akka.Hosting.AkkaConfigurationBuilder WithExtension<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)]  T>()
             where T : Akka.Actor.IExtensionId { }
         [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Creates each extension id from a runtime Type, whose constructor the trimmer may " +

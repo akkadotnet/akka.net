@@ -297,7 +297,7 @@ namespace Akka.Cluster.Tools.Singleton
                 Timers.StartPeriodicTimer(
                     key: IdentifySingletonTimeOutTick.Instance,
                     msg: IdentifySingletonTimeOutTick.Instance,
-                    initialDelay: TimeSpan.Zero,
+                    initialDelay: _settings.SingletonIdentificationFailurePeriod,
                     interval: _settings.SingletonIdentificationFailurePeriod, 
                     sender: Self);
         }

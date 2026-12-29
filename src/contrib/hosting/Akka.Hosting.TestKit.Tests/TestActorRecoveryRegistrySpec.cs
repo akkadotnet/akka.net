@@ -60,6 +60,26 @@ sealed class RecoveryTestKit : Akka.Hosting.TestKit.TestKit
     }
 }
 
+sealed class EarlyProbeMessageTestKit : Akka.Hosting.TestKit.TestKit
+{
+    public const string Marker = "sent-while-test-actor-is-dead";
+
+    public EarlyProbeMessageTestKit(ITestOutputHelper output)
+        : base($"early-probe-{Guid.NewGuid():N}", output: output, startupTimeout: TimeSpan.FromSeconds(10), logLevel: LogLevel.Error)
+    {
+    }
+
+    protected override void ConfigureAkka(AkkaConfigurationBuilder builder, IServiceProvider provider)
+    {
+        // Registered after the TestProbe registration, so it runs once the probe and TestActor exist.
+        builder.StartActors((system, registry) =>
+        {
+            ((IInternalActorRef)TestActor).Stop();
+            registry.Get<TestProbe>().Tell(Marker);
+        });
+    }
+}
+
 public class TestActorRecoveryRegistrySpec
 {
     private readonly ITestOutputHelper _output;
@@ -93,6 +113,15 @@ public class TestActorRecoveryRegistrySpec
 
         kit.Forwarder.Tell(new CachedProbeForwarder.Send("after-recovery"));
         await kit.ExpectMsgAsync<string>("after-recovery", TimeSpan.FromSeconds(3));
+    }
+
+    [Fact]
+    public async Task Registered_TestProbe_should_not_lose_messages_sent_before_TestActor_is_final()
+    {
+        await using var kit = new EarlyProbeMessageTestKit(_output);
+        await kit.InitializeAsync();
+
+        await kit.ExpectMsgAsync<string>(EarlyProbeMessageTestKit.Marker, TimeSpan.FromSeconds(5));
     }
 
     private static async Task WaitUntilProbeStopsAsync(RecoveryTestKit kit, IActorRef probe)

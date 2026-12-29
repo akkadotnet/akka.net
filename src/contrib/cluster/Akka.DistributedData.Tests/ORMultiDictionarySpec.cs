@@ -5,6 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
@@ -60,6 +61,23 @@ namespace Akka.DistributedData.Tests
             {
                 new KeyValuePair<string, IImmutableSet<string>>("b", ImmutableHashSet.Create("B"))
             }));
+        }
+
+        [Fact(DisplayName = "Equal ORMultiValueDictionaries ignore nested set order")]
+        public void Should_CompareEqual_When_NestedSetOrderDiffers()
+        {
+            var first = ORSet<long>.Empty.Add(_node1, 1L);
+            var second = ORSet<long>.Empty.Add(_node2, 1L << 32);
+            var keys = ORSet<string>.Empty.Add(_node1, "key");
+            var values = ImmutableDictionary<string, ORSet<long>>.Empty;
+            var left = new ORMultiValueDictionary<string, long>(
+                new ORDictionary<string, ORSet<long>>(keys, values.Add("key", first.Merge(second))), false);
+            var right = new ORMultiValueDictionary<string, long>(
+                new ORDictionary<string, ORSet<long>>(keys, values.Add("key", second.Merge(first))), false);
+
+            Assert.Multiple(
+                () => Assert.True(left.Equals(right)),
+                () => Assert.Equal(left.GetHashCode(), right.GetHashCode()));
         }
 
         [Fact]
@@ -755,6 +773,43 @@ namespace Akka.DistributedData.Tests
                 // because the merge delta operation will use in that case the natural zero from the delta.
                 // Thus in case of valid API usage and normal operation of delta propagation no tombstones will be created.
             }
+        }
+
+        [Theory(DisplayName = "Should_KeepThirdNodesKey_When_RemoveDeltaArrivesBeforeThatAddDelta")]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Should_KeepThirdNodesKey_When_RemoveDeltaArrivesBeforeThatAddDelta(bool withValueDeltas)
+        {
+            var node3 = new UniqueAddress(new Address("akka.tcp", "Sys", "localhost", 2553), 3);
+            var empty = withValueDeltas
+                ? ORMultiValueDictionary<string, string>.EmptyWithValueDeltas
+                : ORMultiValueDictionary<string, string>.Empty;
+
+            // node 3 adds to "y"
+            var c = empty.AddItem(node3, "y", "Y");
+            var addYDelta = c.Delta;
+            c = c.ResetDelta();
+
+            // node 2 adds to "x", node 1 receives that delta
+            var b = empty.AddItem(_node2, "x", "X");
+            var addXDelta = b.Delta;
+            b = b.ResetDelta();
+            var a = empty.MergeDelta(addXDelta);
+
+            // node 2 receives node 3's add, then removes "x"
+            b = b.MergeDelta(addYDelta).Remove(_node2, "x");
+            var removeXDelta = b.Delta;
+            b = b.ResetDelta();
+
+            // node 1 receives node 2's remove before node 3's add: deltas are only ordered per sender
+            a = a.MergeDelta(removeXDelta).MergeDelta(addYDelta);
+
+            a.Keys.Should().BeEquivalentTo("y");
+            // full state gossip from node 1 must not erase "y" on the other nodes
+            c.Merge(a).Keys.Should().BeEquivalentTo("y");
+            var merged = b.Merge(a);
+            merged.Keys.Should().BeEquivalentTo("y");
+            merged.Entries["y"].Should().BeEquivalentTo("Y");
         }
     }
 }

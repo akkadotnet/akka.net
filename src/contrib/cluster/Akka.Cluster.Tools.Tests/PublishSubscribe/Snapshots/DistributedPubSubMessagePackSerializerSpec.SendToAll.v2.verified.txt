@@ -1,0 +1,11 @@
+﻿case: SendToAll
+message-type: SendToAll
+manifest: D
+serializer-id: 49
+byte-count: 70
+
+0000  83 01 ad 2f 75 73 65 72  2f 73 65 72 76 69 63 65  |.../user/service|
+0010  02 c3 03 83 01 11 02 d9  25 53 79 73 74 65 6d 2e  |........%System.|
+0020  53 74 72 69 6e 67 2c 20  53 79 73 74 65 6d 2e 50  |String, System.P|
+0030  72 69 76 61 74 65 2e 43  6f 72 65 4c 69 62 03 c4  |rivate.CoreLib..|
+0040  05 68 65 6c 6c 6f                                 |.hello|

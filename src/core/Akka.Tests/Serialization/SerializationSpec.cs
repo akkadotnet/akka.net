@@ -608,6 +608,104 @@ namespace Akka.Tests.Serialization
             legacyDeserialized.Should().BeSameAs(message);
         }
 
+        public static readonly TheoryData<object, string, int, string> WriterCases = new()
+        {
+            // the json default for System.Object has no manifest
+            { new ImmutableMessage(("aaa", "bbb")), null, 1, "" },
+            // SerializerWithStringManifest, bound to its type
+            { new V1Message("bound"), null, V1MessageSerializer.Id, "v1" },
+            { new V1Message(string.Empty), null, V1MessageSerializer.Id, "v1" },
+            // a plain serializer with IncludeManifest, using the type name or a manifest of its own
+            { new CustomManifestMessage("type name"), null, CustomManifestSerializer.Id, typeof(CustomManifestMessage).TypeQualifiedName() },
+            { new CustomManifestMessage("custom"), null, CustomManifestSerializer.Id, "custom" },
+            // a serializer that returns null instead of a manifest
+            { new NullManifestMessage(), null, NullManifestSerializer.Id, "" },
+            { new NativeV2Message("v2 payload"), null, -106, NativeV2Serializer.NativeManifest },
+            { new byte[] { 1, 2, 3 }, null, 4, "" },
+            // the named serializer replaces the System.Object fallback, for V1 and V2 serializers
+            { new UnboundV1Message("unbound"), "v1-message", V1MessageSerializer.Id, "v1" },
+            { new UnboundV2Message(), "unbound-v2", UnboundV2Serializer.Id, "unbound" },
+            // a binding wins over the named serializer, and an unknown name falls back to System.Object
+            { new V1Message("bound"), "unbound-v2", V1MessageSerializer.Id, "v1" },
+            { new ImmutableMessage(("ccc", "ddd")), "no-such-serializer", 1, "" }
+        };
+
+        [Theory(DisplayName = "Should_match_the_byte_array_path_When_serializing_into_a_writer")]
+        [MemberData(nameof(WriterCases))]
+        public void Should_match_the_byte_array_path_When_serializing_into_a_writer(object payload, string defaultSerializer, int id, string manifest)
+        {
+            // the writer goes first: resolving a type caches the result, so the other order would hide a lookup difference
+            var writer = new ArrayBufferWriter<byte>();
+            writer.Write(new byte[] { 0xAA });
+            var metadata = Sys.Serialization.Serialize(payload, writer, defaultSerializer);
+
+            metadata.SerializerId.Should().Be(id);
+            metadata.Manifest.Should().Be(manifest);
+            metadata.BytesWritten.Should().Be(writer.WrittenCount - 1);
+            var bytes = writer.WrittenMemory.Slice(1);
+
+            var serializer = Sys.Serialization.FindSerializerForType(payload.GetType(), defaultSerializer);
+            metadata.SerializerId.Should().Be(serializer.Identifier);
+            metadata.Manifest.Should().Be(serializer.Manifest(payload) ?? string.Empty);
+            bytes.ToArray().Should().Equal(serializer.ToBinary(payload));
+
+            Sys.Serialization.Deserialize(new ReadOnlySequence<byte>(bytes), metadata.SerializerId, metadata.Manifest)
+                .Should().BeEquivalentTo(payload, o => o.RespectingRuntimeTypes());
+        }
+
+        [Fact(DisplayName = "Should_set_transport_information_When_serializing_into_a_writer")]
+        public void Should_set_transport_information_When_serializing_into_a_writer()
+        {
+            var payload = new RefMessage(TestActor);
+            var expected = Akka.Serialization.Serialization.WithTransport(
+                (ExtendedActorSystem)Sys, () => Sys.Serialization.FindSerializerFor(payload).ToBinary(payload));
+
+            // RefMessageSerializer throws when no transport information is set
+            var writer = new ArrayBufferWriter<byte>();
+            var metadata = Sys.Serialization.Serialize(payload, writer);
+
+            writer.WrittenSpan.ToArray().Should().Equal(expected);
+            ((RefMessage)Sys.Serialization.Deserialize(new ReadOnlySequence<byte>(writer.WrittenMemory), metadata.SerializerId, metadata.Manifest))
+                .Ref.Should().BeSameAs(TestActor);
+            Akka.Serialization.Serialization.CurrentTransportInformation.Should().BeNull();
+
+            // information the caller already set is kept, as in Serialize(object)
+            var outer = new Information(new Address("akka.tcp", "other", "host", 1), Sys);
+            Akka.Serialization.Serialization.CurrentTransportInformation = outer;
+            try
+            {
+                var nested = new ArrayBufferWriter<byte>();
+                Sys.Serialization.Serialize(payload, nested);
+                nested.WrittenSpan.ToArray().Should().Equal(Sys.Serialization.Serialize(payload)).And.NotEqual(expected);
+                Akka.Serialization.Serialization.CurrentTransportInformation.Should().BeSameAs(outer);
+            }
+            finally
+            {
+                Akka.Serialization.Serialization.CurrentTransportInformation = null;
+            }
+        }
+
+        [Fact(DisplayName = "Should_leave_partial_output_and_restore_transport_information_When_serializing_into_a_writer_fails")]
+        public void Should_leave_partial_output_and_restore_transport_information_When_serializing_into_a_writer_fails()
+        {
+            using var writer = new PooledPayloadWriter();
+            Action failing = () => Sys.Serialization.Serialize(new RefMessage(null), writer);
+
+            failing.Should().Throw<InvalidOperationException>();
+            writer.WrittenCount.Should().Be(1, "the serializer had written one byte before it threw");
+            Akka.Serialization.Serialization.CurrentTransportInformation.Should().BeNull();
+
+            // Reset is the documented way to reuse the writer
+            writer.Reset();
+            var metadata = Sys.Serialization.Serialize(new NativeV2Message("next"), writer);
+            metadata.BytesWritten.Should().Be(writer.WrittenCount);
+            writer.WrittenSpan.ToArray().Should().Equal(Encoding.UTF8.GetBytes("next"));
+
+            Action noWriter = () => Sys.Serialization.Serialize("x", null);
+            noWriter.Should().Throw<ArgumentNullException>();
+            default(SerializedPayloadMetadata).Manifest.Should().BeEmpty();
+        }
+
         [Fact]
         public void Native_v2_serializer_must_return_non_empty_manifest()
         {
@@ -658,6 +756,22 @@ namespace Akka.Tests.Serialization
             serializer.Invoking(s => s.Deserialize(null, 18, typeof(object))).Should()
                 .Throw<SerializationException>()
                 .Where(ex => ex.Message.Contains("Could not find any internal Akka.NET serializer with Id [18]."));
+        }
+
+        [Fact]
+        public void Missing_serializer_hint_should_only_be_given_for_unregistered_ids()
+        {
+            Sys.Serialization.GetMissingSerializerHint(1).Should().BeEmpty();
+            Sys.Serialization.GetMissingSerializerHint(18).Should().Contain("Could not find any internal Akka.NET serializer with Id [18]");
+            // built-in V2 ids have rows too
+            SerializerErrorCode.GetErrorForSerializerId(43).Should().Contain("DaemonMsgCreateMessagePackSerializer");
+            SerializerErrorCode.GetErrorForSerializerId(45).Should().Contain("ClusterMessagePackSerializer");
+            SerializerErrorCode.GetErrorForSerializerId(46).Should().Contain("MessageContainerMessagePackSerializer");
+            SerializerErrorCode.GetErrorForSerializerId(55).Should().Contain("ClusterClientMessagePackSerializer");
+            SerializerErrorCode.GetErrorForSerializerId(50).Should().Contain("ClusterMetricsMessagePackSerializer");
+            SerializerErrorCode.GetErrorForSerializerId(56).Should().Contain("MiscMessageMessagePackSerializer");
+            SerializerErrorCode.GetErrorForSerializerId(62).Should().Contain("SystemMessageMessagePackSerializer");
+            SerializerErrorCode.GetErrorForSerializerId(23).Should().Contain("ArteryControlMessageSerializer");
         }
 
         [Fact]
@@ -733,13 +847,23 @@ namespace Akka.Tests.Serialization
                     dummy = """ + typeof(DummySerializer).AssemblyQualifiedName + @"""
                     dummy2 = """ + typeof(DummyConfigurableSerializer).AssemblyQualifiedName + @"""
                     native-v2 = """ + typeof(NativeV2Serializer).AssemblyQualifiedName + @"""
+                    v1-message = """ + typeof(V1MessageSerializer).AssemblyQualifiedName + @"""
+                    custom-manifest = """ + typeof(CustomManifestSerializer).AssemblyQualifiedName + @"""
+                    null-manifest = """ + typeof(NullManifestSerializer).AssemblyQualifiedName + @"""
+                    unbound-v2 = """ + typeof(UnboundV2Serializer).AssemblyQualifiedName + @"""
+                    ref-message = """ + typeof(RefMessageSerializer).AssemblyQualifiedName + @"""
                 }
 
                 serialization-bindings {
                   ""System.String"" = dummy
                   """ + typeof(NativeV2Message).AssemblyQualifiedName + @""" = native-v2
+                  """ + typeof(V1Message).AssemblyQualifiedName + @""" = v1-message
+                  """ + typeof(CustomManifestMessage).AssemblyQualifiedName + @""" = custom-manifest
+                  """ + typeof(NullManifestMessage).AssemblyQualifiedName + @""" = null-manifest
+                  """ + typeof(RefMessage).AssemblyQualifiedName + @""" = ref-message
                 }
                 serialization-settings {
+                    allow-unregistered-types = on
                     dummy2 {
                         test-key = ""test value""
                     }
@@ -876,6 +1000,135 @@ namespace Akka.Tests.Serialization
             }
         }
 
+        public sealed record V1Message(string Value);
+
+        /// <summary>Has no binding: only a default serializer name reaches <see cref="V1MessageSerializer"/>.</summary>
+        public sealed record UnboundV1Message(string Value);
+
+        public sealed class V1MessageSerializer : SerializerWithStringManifest
+        {
+            public const int Id = -108;
+
+            public V1MessageSerializer(ExtendedActorSystem system) : base(system)
+            {
+            }
+
+            public override int Identifier => Id;
+
+            public override string Manifest(object obj) => "v1";
+
+            public override byte[] ToBinary(object obj) => obj switch
+            {
+                V1Message m => Encoding.UTF8.GetBytes("b" + m.Value),
+                UnboundV1Message m => Encoding.UTF8.GetBytes("u" + m.Value),
+                _ => throw new ArgumentException($"Unsupported type {obj.GetType()}")
+            };
+
+            public override object FromBinary(byte[] bytes, string manifest)
+            {
+                var text = Encoding.UTF8.GetString(bytes);
+                return text[0] == 'b' ? new V1Message(text.Substring(1)) : new UnboundV1Message(text.Substring(1));
+            }
+        }
+
+        public sealed record CustomManifestMessage(string Value);
+
+        /// <summary>Overrides <see cref="Serializer.Manifest"/> for one value, without being a <see cref="SerializerWithStringManifest"/>.</summary>
+        public sealed class CustomManifestSerializer : Serializer
+        {
+            public const int Id = -109;
+
+            public CustomManifestSerializer(ExtendedActorSystem system) : base(system)
+            {
+            }
+
+            public override int Identifier => Id;
+
+            public override bool IncludeManifest => true;
+
+            public override string Manifest(object obj)
+                => ((CustomManifestMessage)obj).Value == "custom" ? "custom" : base.Manifest(obj);
+
+            public override byte[] ToBinary(object obj) => Encoding.UTF8.GetBytes(((CustomManifestMessage)obj).Value);
+
+            public override object FromBinary(byte[] bytes, string manifest)
+                => manifest == "custom" ? FromBinary(bytes, typeof(CustomManifestMessage)) : base.FromBinary(bytes, manifest);
+
+            public override object FromBinary(byte[] bytes, Type type) => new CustomManifestMessage(Encoding.UTF8.GetString(bytes));
+        }
+
+        public sealed record NullManifestMessage;
+
+        /// <summary>Returns a null manifest and an empty payload.</summary>
+        public sealed class NullManifestSerializer : SerializerWithStringManifest
+        {
+            public const int Id = -110;
+
+            public NullManifestSerializer(ExtendedActorSystem system) : base(system)
+            {
+            }
+
+            public override int Identifier => Id;
+
+            public override string Manifest(object obj) => null;
+
+            public override byte[] ToBinary(object obj) => Array.Empty<byte>();
+
+            public override object FromBinary(byte[] bytes, string manifest) => new NullManifestMessage();
+        }
+
+        public sealed record UnboundV2Message;
+
+        public sealed class UnboundV2Serializer : SerializerV2
+        {
+            public const int Id = -111;
+
+            public UnboundV2Serializer(ExtendedActorSystem system) : base(system)
+            {
+            }
+
+            public override int Identifier => Id;
+
+            public override string Manifest(object obj) => "unbound";
+
+            public override int Serialize(object obj, IBufferWriter<byte> writer)
+            {
+                writer.Write(new byte[] { 7 });
+                return 1;
+            }
+
+            public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest) => new UnboundV2Message();
+        }
+
+        public sealed record RefMessage(IActorRef Ref);
+
+        /// <summary>Needs transport information, and fails after its first byte when the ref is null.</summary>
+        public sealed class RefMessageSerializer : SerializerV2
+        {
+            public RefMessageSerializer(ExtendedActorSystem system) : base(system)
+            {
+            }
+
+            public override int Identifier => -112;
+
+            public override string Manifest(object obj) => "ref";
+
+            public override int Serialize(object obj, IBufferWriter<byte> writer)
+            {
+                Akka.Serialization.Serialization.GetCurrentTransportInformation().System.Should().BeSameAs(system);
+                writer.Write(new byte[] { 1 });
+                if (((RefMessage)obj).Ref is not { } actorRef)
+                    throw new InvalidOperationException("no ref");
+
+                var path = Encoding.UTF8.GetBytes(Akka.Serialization.Serialization.SerializedActorPath(actorRef));
+                writer.Write(path);
+                return path.Length + 1;
+            }
+
+            public override object Deserialize(ReadOnlySequence<byte> bytes, string manifest)
+                => new RefMessage(system.Serialization.DeserializeActorRef(Encoding.UTF8.GetString(bytes.Slice(1).ToArray())));
+        }
+
         public sealed class EmptyManifestV2Serializer : SerializerV2
         {
             public EmptyManifestV2Serializer(ExtendedActorSystem system) : base(system)
@@ -919,14 +1172,8 @@ namespace Akka.Tests.Serialization
 
     public class DisallowUnregisteredTypesSpec : AkkaSpec
     {
-        private static readonly Config StrictConfig = ConfigurationFactory.ParseString(@"
-            akka.actor.serialization-settings.allow-unregistered-types = false
-        ");
-
-        public DisallowUnregisteredTypesSpec() : base(StrictConfig) { }
-
-        [Fact(DisplayName = "Should throw for unregistered type when fallback disabled")]
-        public void Should_throw_for_unregistered_type_when_fallback_disabled()
+        [Fact(DisplayName = "Should throw for unregistered type by default")]
+        public void Should_throw_for_unregistered_type_by_default()
         {
             var serialization = Sys.Serialization;
             var unregisteredType = new UnregisteredMessage("test");
@@ -938,8 +1185,20 @@ namespace Akka.Tests.Serialization
             ex.Message.Should().Contain("allow-unregistered-types");
         }
 
-        [Fact(DisplayName = "Should still work for explicitly bound types when fallback disabled")]
-        public void Should_still_work_for_explicitly_bound_types_when_fallback_disabled()
+        public static readonly TheoryData<object> SimpleValues = new()
+        {
+            "text", true, 'c', 1, 2L, 3.5d, 4.5m, Guid.Empty, DateTime.UnixEpoch, DateTimeOffset.UnixEpoch, TimeSpan.FromSeconds(1)
+        };
+
+        [Theory(DisplayName = "Should find a serializer for simple values without a binding")]
+        [MemberData(nameof(SimpleValues))]
+        public void Should_find_a_serializer_for_simple_values_without_a_binding(object value)
+        {
+            Sys.Serialization.FindSerializerFor(value).Should().BeOfType<NewtonSoftJsonSerializer>();
+        }
+
+        [Fact(DisplayName = "Should still work for explicitly bound types by default")]
+        public void Should_still_work_for_explicitly_bound_types_by_default()
         {
             var serialization = Sys.Serialization;
             // byte[] is explicitly bound in default config
@@ -956,16 +1215,10 @@ namespace Akka.Tests.Serialization
 
     public class AllowUnregisteredTypesSpec : AkkaSpec
     {
-        [Fact(DisplayName = "Should have allow-unregistered-types enabled by default")]
-        public void Should_have_allow_unregistered_types_enabled_by_default()
-        {
-            var config = Sys.Settings.Config;
-            var allowUnregisteredTypes = config.GetBoolean("akka.actor.serialization-settings.allow-unregistered-types");
-            allowUnregisteredTypes.Should().BeTrue();
-        }
+        public AllowUnregisteredTypesSpec() : base("akka.actor.serialization-settings.allow-unregistered-types = true") { }
 
-        [Fact(DisplayName = "Should use object fallback by default")]
-        public void Should_use_object_fallback_by_default()
+        [Fact(DisplayName = "Should use object fallback when unregistered types are allowed")]
+        public void Should_use_object_fallback_when_unregistered_types_are_allowed()
         {
             var serialization = Sys.Serialization;
             var unregisteredType = new SomeRandomType();

@@ -63,6 +63,13 @@ namespace Akka.Remote.Artery
         void SendControl(Address to, object message);
 
         /// <summary>
+        /// Something arrived from quarantined <paramref name="uid"/> of <paramref name="from"/>: the stop
+        /// of its outbound streams counts idle time from now (design.md group 9 rule 8). Ignored when
+        /// another uid is current there, so an old incarnation cannot hold off the stop of a new one.
+        /// </summary>
+        void HeardFromQuarantinedPeer(Address from, long uid);
+
+        /// <summary>
         /// Whether <paramref name="originUid"/> is a known (handshake-completed) association,
         /// per the SHARED <see cref="AssociationRegistry"/> reverse index — NOT a per-connection
         /// flag. This is what lets <see cref="InboundHandshakeStage"/> gate ordinary-stream
@@ -103,6 +110,19 @@ namespace Akka.Remote.Artery
         /// </para>
         /// </summary>
         bool IsQuarantined(long originUid);
+
+        bool IsClosed(long originUid);
+
+        /// <summary>
+        /// Claims the right to send one heartbeat-triggered <see cref="ArteryQuarantined"/> notice
+        /// to the quarantined <paramref name="originUid"/>. Returns <see langword="true"/> at most
+        /// once per <see cref="InboundQuarantineCheckStage.HeartbeatNoticeInterval"/> per
+        /// association, and <see langword="false"/> for an unknown uid. See #9010.
+        /// </summary>
+        bool TryClaimHeartbeatQuarantineNotice(long originUid);
+
+        /// <summary>The shared acker entry of <paramref name="origin"/>, or null for per-connection memory only.</summary>
+        InboundSequenceEntry? GetInboundSequenceEntry(long originUid, UniqueAddress origin);
     }
 
     /// <summary>
@@ -145,6 +165,14 @@ namespace Akka.Remote.Artery
         public void SendControl(Address to, object message) => _sendControl(to, message);
 
         /// <inheritdoc/>
+        public void HeardFromQuarantinedPeer(Address from, long uid)
+        {
+            var association = _registry.AssociationFor(from);
+            if (association.CurrentState.UniqueRemoteAddress is not { } current || current.Uid == uid)
+                association.RestartQuarantinedIdle();
+        }
+
+        /// <inheritdoc/>
         public bool IsKnownOrigin(long originUid) => _registry.TryGetByUid(originUid) is not null;
 
         /// <inheritdoc/>
@@ -152,5 +180,16 @@ namespace Akka.Remote.Artery
 
         /// <inheritdoc/>
         public bool IsQuarantined(long originUid) => _registry.TryGetByUid(originUid)?.IsQuarantined(originUid) ?? false;
+
+        public bool IsClosed(long originUid) =>
+            _registry.TryGetByUid(originUid)?.IsClosed(originUid) ?? false;
+
+        /// <inheritdoc/>
+        public bool TryClaimHeartbeatQuarantineNotice(long originUid) =>
+            _registry.TryGetByUid(originUid)?.TryClaimHeartbeatQuarantineNotice(InboundQuarantineCheckStage.HeartbeatNoticeInterval) ?? false;
+
+        /// <inheritdoc/>
+        public InboundSequenceEntry? GetInboundSequenceEntry(long originUid, UniqueAddress origin) =>
+            _registry.GetInboundSequenceEntry(originUid, origin);
     }
 }

@@ -32,7 +32,7 @@ namespace Akka.Cluster.Tools.Singleton
         /// Request to deliver one more event.
         /// </summary>
         [Serializable]
-        public sealed class GetNext
+        public sealed class GetNext : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// The singleton request to deliver the next queued oldest-member change.
@@ -45,7 +45,7 @@ namespace Akka.Cluster.Tools.Singleton
         /// Initial view of role-matching members with assigned up-numbers at or below this node's up-number cutoff, together with whether this node can safely become oldest.
         /// </summary>
         [Serializable]
-        public sealed class InitialOldestState
+        public sealed class InitialOldestState : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// The first event, corresponding to CurrentClusterState.
@@ -73,7 +73,7 @@ namespace Akka.Cluster.Tools.Singleton
         /// Message propagated once the previous oldest member is exiting / downed / removed.
         /// </summary>
         [Serializable]
-        public sealed class OldestChanged
+        public sealed class OldestChanged : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// The new "oldest" - this node will become the new singleton manager.

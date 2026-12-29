@@ -8,7 +8,9 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Runtime.Serialization;
 using System.Text;
+using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Cluster.Configuration;
 using Akka.Cluster.Serialization;
@@ -18,6 +20,7 @@ using Akka.Event;
 using Akka.TestKit;
 using Akka.TestKit.TestActors;
 using FluentAssertions;
+using Google.Protobuf;
 using Xunit;
 
 namespace Akka.Cluster.Tests.Serialization;
@@ -27,6 +30,8 @@ public class ReliableDeliverySerializerSpecs : AkkaSpec
     public ReliableDeliverySerializerSpecs(ITestOutputHelper outputHelper) : base(ClusterConfigFactory.Default(),
         outputHelper)
     {
+        DeliverySerialization.Register<string>(Sys);
+        DeliverySerialization.Register<(int, double)>(Sys);
         Serializer = new ReliableDeliverySerializer((ExtendedActorSystem)Sys);
         RealActorRef = Sys.ActorOf(BlackHoleActor.Props, "blackhole");
     }
@@ -54,7 +59,7 @@ public class ReliableDeliverySerializerSpecs : AkkaSpec
         yield return
         [
             "RegisterConsumer", new ProducerController.RegisterConsumer<(int, double)>(ActorRefs
-                .Nobody) // using a nested tuple type to test the serializer's reflection capabilities
+                .Nobody)
         ];
         yield return
         [
@@ -114,6 +119,45 @@ public class ReliableDeliverySerializerSpecs : AkkaSpec
             "DurableProducerQueue.MessageSent-chunked",
             DurableProducerQueue.MessageSent<string>.FromChunked(3L, new ChunkedMessage("abc"u8.ToArray().AsMemory(), true, true, 20, ""), false, "", Timestamp)
         ];
+    }
+
+    [Theory(DisplayName = "Reliable Delivery recovers historical state with a registration on the receiving system")]
+    [InlineData("System.Private.CoreLib")]
+    [InlineData("mscorlib")]
+    public async Task Should_RecoverHistoricalState_When_ReceivingSystemRegistersPayload(string coreLibrary)
+    {
+        // A snapshot written by the legacy Protobuf serializer.
+        var bytes = Convert.FromHexString(
+            "080410021A09080212017118BFC407226C0803120171180120C0C4072A320A077061796C6F616410111A2553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C69623001380142270A2553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C69622A270A2553797374656D2E537472696E672C2053797374656D2E507269766174652E436F72654C6962");
+        var proto = global::Akka.Cluster.Serialization.Proto.Msg.State.Parser.ParseFrom(bytes);
+        var typeName = $"System.String, {coreLibrary}";
+        proto.TypeInfo.TypeName = typeName;
+        var pending = Assert.Single(proto.Unconfirmed);
+        pending.TypeInfo.TypeName = typeName;
+        pending.Message.MessageManifest = Google.Protobuf.ByteString.CopyFromUtf8(typeName);
+        var persistedBytes = proto.ToByteArray();
+
+        var receiver = ActorSystem.Create("delivery-recovery", ClusterConfigFactory.Default());
+        try
+        {
+            const int serializerId = 36;
+            const string stateManifest = "h";
+            Assert.Throws<SerializationException>(() => receiver.Serialization.Deserialize(persistedBytes, serializerId, stateManifest));
+
+            DeliverySerialization.Register<string>(receiver);
+            var state = Assert.IsType<DurableProducerQueue.State<string>>(
+                receiver.Serialization.Deserialize(persistedBytes, serializerId, stateManifest));
+            Assert.Equal(4, state.CurrentSeqNr);
+            Assert.Equal(2, state.HighestConfirmedSeqNr);
+            Assert.Equal(2, state.ConfirmedSeqNr["q"].Item1);
+            var unconfirmed = Assert.Single(state.Unconfirmed);
+            Assert.Equal(3, unconfirmed.SeqNr);
+            Assert.Equal("payload", unconfirmed.Message.Message);
+        }
+        finally
+        {
+            await receiver.Terminate();
+        }
     }
 
     [Theory]

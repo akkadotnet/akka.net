@@ -5,6 +5,8 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+using System.Reflection;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Cluster;
@@ -94,6 +96,12 @@ namespace Akka.API.Tests
         }
 
         [Fact]
+        public Task ApproveClusterTestKit()
+        {
+            return VerifyAssembly<Akka.Cluster.TestKit.AutoDowning>();
+        }
+
+        [Fact]
         public Task ApproveClusterTools()
         {
             return VerifyAssembly<ClusterSingletonManager>();
@@ -115,6 +123,12 @@ namespace Akka.API.Tests
         public Task ApproveClusterMetrics()
         {
             return VerifyAssembly<ClusterMetrics>();
+        }
+
+        [Fact]
+        public Task ApproveSerializationV2()
+        {
+            return VerifyAssembly<Serialization.V2.AkkaSerializer>();
         }
 
         [Fact]
@@ -183,6 +197,44 @@ namespace Akka.API.Tests
         public Task ApproveHostingTestKit()
         {
             return VerifyAssembly<global::Akka.Hosting.TestKit.TestKit>();
+        }
+
+        [Fact]
+        public Task ApproveReminders()
+        {
+            return VerifyAssembly<Reminders.ReminderSettings>();
+        }
+
+        [Fact]
+        public Task ApproveRemindersMySql()
+        {
+            return VerifyAssembly<Reminders.MySql.MySqlReminderStorage>();
+        }
+
+        [Fact]
+        public Task ApproveRemindersPostgreSql()
+        {
+            return VerifyAssembly<Reminders.PostgreSql.PostgreSqlReminderStorage>();
+        }
+
+        [Fact]
+        public Task ApproveRemindersSqlite()
+        {
+            return VerifyAssembly<Reminders.Sqlite.SqliteReminderStorage>();
+        }
+
+        [Fact]
+        public Task ApproveRemindersSqlServer()
+        {
+            return VerifyAssembly<Reminders.SqlServer.SqlServerReminderStorage>();
+        }
+
+        [Fact]
+        public Task ApproveRemindersSqlShared()
+        {
+            // Every type in this package is internal, so there is no type to name here.
+            var assembly = Assembly.Load("Akka.Reminders.Sql.Shared");
+            return Verifier.Verify(assembly.GeneratePublicApi(ApiOptions));
         }
     }
 }

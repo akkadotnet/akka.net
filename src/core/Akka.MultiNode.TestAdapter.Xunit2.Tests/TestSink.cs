@@ -42,6 +42,7 @@ namespace Akka.MultiNode.TestAdapter.Xunit2.Tests
                     var result = TestResults.First(t => ReferenceEquals(t.TestCase, testFailed.TestCase));
                     result.RunSummary.Total++;
                     result.RunSummary.Failed++;
+                    result.FailureMessages.AddRange(testFailed.Messages);
                     return true;
                 }
                 
@@ -78,6 +79,7 @@ namespace Akka.MultiNode.TestAdapter.Xunit2.Tests
 
         public ITestCase TestCase { get; }
         public RunSummary RunSummary { get; } = new RunSummary();
+        public List<string> FailureMessages { get; } = new List<string>();
 
         public bool Passed => RunSummary.Failed == 0 && RunSummary.Skipped == 0;
         public bool Failed => RunSummary.Failed > 0;

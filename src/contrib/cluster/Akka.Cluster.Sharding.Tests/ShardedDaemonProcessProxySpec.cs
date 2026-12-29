@@ -5,12 +5,16 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Cluster.Tools.Singleton;
 using Akka.Configuration;
+using Akka.Routing;
 using Akka.TestKit;
 using Xunit;
 using FluentAssertions;
@@ -65,45 +69,54 @@ public class ShardedDaemonProcessProxySpec : AkkaSpec
         Cluster.Get(Sys).Join(Cluster.Get(Sys).SelfAddress);
         Cluster.Get(_proxySystem).Join(Cluster.Get(Sys).SelfAddress);
         
-        // validate that we have a 2 node cluster with both members marked as up
+        // validate that we have a 2 node cluster with both members marked as up; joining plus gossip
+        // convergence can take longer than the default 3 s assertion budget on a busy CI agent
         await AwaitAssertAsync(() =>
         {
             Cluster.Get(Sys).State.Members.Count(x => x.Status == MemberStatus.Up).Should().Be(2);
             Cluster.Get(_proxySystem).State.Members.Count(x => x.Status == MemberStatus.Up).Should().Be(2);
-        });
+        }, TimeSpan.FromSeconds(30));
         
+        var askTimeout = Dilated(TimeSpan.FromSeconds(30));
+
         // <PushDaemon>
         // start the daemon process on the host
         var name = "daemonTest";
         var targetRole = "workers";
         var numWorkers = 10;
         var settings = ShardedDaemonProcessSettings.Create(Sys).WithRole(targetRole);
-        IActorRef host = ShardedDaemonProcess.Get(Sys).Init(name, numWorkers, EchoActor.EchoProps, settings, PoisonPill.Instance);
+        var host = ShardedDaemonProcess.Get(Sys).Init(name, numWorkers, EchoActor.EchoProps, settings, PoisonPill.Instance);
+        Assert.NotNull(host);
         
-        // ping some of the workers via the host
-        for(var i = 0; i < numWorkers; i++)
-        {
-            var result = await host.Ask<int>(i);
-            result.Should().Be(i);
-        }
+        // Send one message per worker without waiting for each shard to start in turn.
+        var messages = Enumerable.Range(0, numWorkers).ToArray();
+        var hostReplies = await Task.WhenAll(messages.Select(message => host.Ask<int>(message, askTimeout)));
+        hostReplies.Should().Equal(messages);
         // </PushDaemon>
         
         // <PushDaemonProxy>
         // start the proxy on the proxy system, which runs on a different role not capable of hosting workers
         IActorRef proxy = ShardedDaemonProcess.Get(_proxySystem).InitProxy(name, numWorkers, targetRole);
-
-        // Use AwaitAssertAsync to handle proxy registration timing - the ShardRegion proxy
-        // must register with the coordinator before it can route messages to shards
-        await AwaitAssertAsync(async () =>
-        {
-            // ping some of the workers via the proxy
-            for(var i = 0; i < numWorkers; i++)
-            {
-                var result = await proxy.Ask<int>(i, TimeSpan.FromSeconds(3));
-                result.Should().Be(i);
-            }
-        });
         // </PushDaemonProxy>
+
+        // Each worker is its own shard, so the first message to each one makes the proxy ask the
+        // coordinator where that shard lives. Broadcast once so every shard home is resolved in one
+        // wave, and check that every worker answers through the proxy before testing ordinary messages.
+        var probe = CreateTestProbe(_proxySystem);
+        proxy.Tell(new Broadcast("ready"), probe.Ref);
+        var workers = new HashSet<IActorRef>();
+        await foreach (var reply in probe.ReceiveNAsync(numWorkers, TimeSpan.FromSeconds(60)))
+        {
+            reply.Should().Be("ready");
+            workers.Add(probe.LastSender);
+        }
+        workers.Count.Should().Be(numWorkers);
+
+        // <PushDaemonProxyAsk>
+        // Each Ask has its own reply address. WhenAll returns results in request order.
+        var proxyReplies = await Task.WhenAll(messages.Select(message => proxy.Ask<int>(message, askTimeout)));
+        proxyReplies.Should().Equal(messages);
+        // </PushDaemonProxyAsk>
     }
 
     protected override void AfterAll()

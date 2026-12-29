@@ -36,7 +36,8 @@ This cluster tool is intended for small numbers of consumers and will not scale 
 
 ## Push-Based Communication
 
-[`ShardedDaemonProcess`](xref:Akka.Cluster.Sharding.ShardedDaemonProcess) also supports push-based communication not too dissimilar from a round-robin `Router`:
+[`ShardedDaemonProcess`](xref:Akka.Cluster.Sharding.ShardedDaemonProcess) distributes ordinary messages among its workers in round-robin order.
+The examples use an `askTimeout` of `TimeSpan.FromSeconds(30)` for each request so the first messages have time to start the shards.
 
 [!code-csharp[IActorRef returned by ShardedDaemonProcess](../../../src/contrib/cluster/Akka.Cluster.Sharding.Tests/ShardedDaemonProcessProxySpec.cs?name=PushDaemon)]
 
@@ -47,5 +48,9 @@ The `ShardedDaemonProcess.Init` call returns an `IActorRef` - any messages you s
 You can also interact with `ShardedDaemonProcess` on nodes that don't use the same [Akka.Cluster role](xref:member-roles) as the `ShardedDaemonProcess` host itself.
 
 [!code-csharp[IActorRef returned by ShardedDaemonProcess](../../../src/contrib/cluster/Akka.Cluster.Sharding.Tests/ShardedDaemonProcessProxySpec.cs?name=PushDaemonProxy)]
+
+Once the proxy is started, send messages to it the same way you would on a host node:
+
+[!code-csharp[Messages sent through the ShardedDaemonProcess proxy](../../../src/contrib/cluster/Akka.Cluster.Sharding.Tests/ShardedDaemonProcessProxySpec.cs?name=PushDaemonProxyAsk)]
 
 Under the covers we use a [`ShardRegionProxy`](xref:Akka.Cluster.Sharding.ClusterSharding#Akka_Cluster_Sharding_ClusterSharding_StartProxy_System_String_System_String_Akka_Cluster_Sharding_IMessageExtractor_) to forward any messages you send to the `IActorRef` returned by the `ShardedDaemonProcess.InitProxy` method.

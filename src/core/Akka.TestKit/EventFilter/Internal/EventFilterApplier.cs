@@ -384,14 +384,10 @@ public class InternalEventFilterApplier : IEventFilterApplier
         MatchedEventHandler? matchedEventHandler = null,
         CancellationToken cancellationToken = default)
     {
-        var leeway = system.HasExtension<TestKitSettings>()
-            ? TestKitExtension.For(system).TestEventFilterLeeway
-            : _testkit.TestKitSettings.TestEventFilterLeeway;
-            
         // Calculate timeout - if an explicit timeout is provided, use that (after dilating)
-        // Otherwise, if we're in a WithinAsync block use its remaining time
-        // NOTE: the leeway value is really supposed to be the WithinAsync block's epsilon value
-        // But the design of the testkit doesn't make it feasible to pass that value back currently
+        // Otherwise, if we're in a WithinAsync block use its remaining time, or else
+        // the dilated "akka.test.single-expect-default" value.
+        // NOTE: "akka.test.filter-leeway" is not used here, and has no effect.
         TimeSpan timeoutValue;
         if (timeout.HasValue)
         {

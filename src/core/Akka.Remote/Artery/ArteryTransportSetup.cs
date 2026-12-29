@@ -9,6 +9,9 @@
 
 using System;
 using System.Buffers;
+using System.Net;
+using System.Threading.Tasks;
+using Akka.Actor;
 using Akka.Actor.Setup;
 
 namespace Akka.Remote.Artery
@@ -27,7 +30,7 @@ namespace Akka.Remote.Artery
     /// via <c>System.Settings.Setup.Get&lt;ArteryTransportSetup&gt;()</c> and hands
     /// <see cref="EncodeBufferPool"/> to EVERY <see cref="ArteryEncodeStage"/> it subsequently
     /// materializes -- both the ordinary AND the control outbound stream (see
-    /// <c>ArteryRemoting.MaterializeOutboundStream</c>).
+    /// <c>ArteryRemoting.RunOutbound</c>).
     /// </para>
     ///
     /// <para>
@@ -73,16 +76,26 @@ namespace Akka.Remote.Artery
         /// <param name="onBoundPortKnown">
         /// Test-observability hook -- see <see cref="OnBoundPortKnown"/>.
         /// </param>
+        /// <param name="onOutboundConnectionStarted">
+        /// Fault-injection test hook -- see <see cref="OnOutboundConnectionStarted"/>.
+        /// </param>
+        /// <param name="beforeInboundContextInitialized">
+        /// Startup test hook -- see <see cref="BeforeInboundContextInitialized"/>.
+        /// </param>
         public ArteryTransportSetup(
             ArrayPool<byte>? encodeBufferPool = null,
             Func<object, bool>? dropOutboundControlMessage = null,
             Action<int>? onInboundLanesInitialized = null,
-            Action<bool>? onBoundPortKnown = null)
+            Action<bool>? onBoundPortKnown = null,
+            Action<Address, ArteryStreamId, Action>? onOutboundConnectionStarted = null,
+            Func<IPEndPoint, Task, Task>? beforeInboundContextInitialized = null)
         {
+            OnOutboundConnectionStarted = onOutboundConnectionStarted;
             EncodeBufferPool = encodeBufferPool;
             DropOutboundControlMessage = dropOutboundControlMessage;
             OnInboundLanesInitialized = onInboundLanesInitialized;
             OnBoundPortKnown = onBoundPortKnown;
+            BeforeInboundContextInitialized = beforeInboundContextInitialized;
         }
 
         /// <summary>
@@ -113,16 +126,25 @@ namespace Akka.Remote.Artery
         public Action<int>? OnInboundLanesInitialized { get; }
 
         /// <summary>
-        /// Test-observability hook (P5 regression guard, design.md group 9's inbound-context-before-
-        /// accept ordering): invoked exactly once during <see cref="ArteryRemoting.Start"/>, right
-        /// after the bound port becomes known -- passed <see langword="true"/> if
-        /// <c>ArteryRemoting</c>'s inbound context (the object every accepted connection's
-        /// <c>InboundHandshakeStage</c>/<c>InboundQuarantineCheckStage</c>/<c>SystemMessageAckerStage</c>
-        /// dereferences) was ALREADY published at that point, <see langword="false"/> otherwise. Lets
-        /// a test observe the ordering directly and deterministically instead of racing a real socket
-        /// accept against it. <see langword="null"/> (the default, and the only production value)
-        /// disables this entirely.
+        /// Test-observability hook invoked after the advertised address is published during
+        /// <see cref="ArteryRemoting.Start"/>. The argument indicates whether the inbound context
+        /// has already been initialized.
         /// </summary>
         public Action<bool>? OnBoundPortKnown { get; }
+
+        /// <summary>
+        /// Pauses startup after binding and before initializing the inbound context. Receives the
+        /// bound endpoint and a task that completes when the first connection waits at the readiness
+        /// gate or the handler reads the inbound context. A test can connect and wait for that
+        /// signal before returning control to startup.
+        /// </summary>
+        public Func<IPEndPoint, Task, Task>? BeforeInboundContextInitialized { get; }
+
+        /// <summary>
+        /// Fault-injection test hook: invoked each time an outbound stream opens a TCP connection, with
+        /// the remote address, the stream, and an action that aborts that one connection (as a socket
+        /// failure would). <see langword="null"/> (the default, and the only production value) disables it.
+        /// </summary>
+        public Action<Address, ArteryStreamId, Action>? OnOutboundConnectionStarted { get; }
     }
 }

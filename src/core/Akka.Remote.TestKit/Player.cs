@@ -74,7 +74,7 @@ partial class TestConductor //Player trait in JVM version
         _client = _system.ActorOf(Props.Create(() => new ClientFSM(name, controllerAddr)), "TestConductorClient");
             
         var a = _system.ActorOf(Props.Create<WaitForClientFSMToConnect>());
-        return a.Ask<Done>(_client, cancellationToken);
+        return a.Ask<Done>(_client, Timeout.InfiniteTimeSpan, cancellationToken);
     }
 
     private class WaitForClientFSMToConnect : UntypedActor

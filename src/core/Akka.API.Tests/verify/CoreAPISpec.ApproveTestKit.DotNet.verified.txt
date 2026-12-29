@@ -79,6 +79,8 @@ namespace Akka.TestKit
         public Akka.TestKit.IEventFilterApplier ForLogLevel(Akka.Event.LogLevel logLevel, string? message = null, string? start = null, string? contains = null, string? source = null) { }
         public Akka.TestKit.IEventFilterApplier Info(System.Text.RegularExpressions.Regex pattern, string? source = null) { }
         public Akka.TestKit.IEventFilterApplier Info(string? message = null, string? start = null, string? contains = null, string? source = null) { }
+        public Akka.TestKit.IEventFilterApplier Trace(System.Text.RegularExpressions.Regex pattern, string? source = null) { }
+        public Akka.TestKit.IEventFilterApplier Trace(string? message = null, string? start = null, string? contains = null, string? source = null) { }
         public Akka.TestKit.IEventFilterApplier Warning(System.Text.RegularExpressions.Regex pattern, string? source = null) { }
         public Akka.TestKit.IEventFilterApplier Warning(string? message = null, string? start = null, string? contains = null, string? source = null) { }
         protected static Akka.TestKit.Internal.StringMatcher.IStringMatcher CreateMessageMatcher(string? message, string? start, string? contains) { }
@@ -527,7 +529,9 @@ namespace Akka.TestKit
         public System.TimeSpan ExpectNoMessageDefault { get; }
         public bool LogTestKitCalls { get; }
         public System.TimeSpan SingleExpectDefault { get; }
+        [System.Obsolete("akka.test.filter-leeway has no effect and will be removed in a future version")]
         public System.TimeSpan TestEventFilterLeeway { get; }
+        [System.Obsolete("akka.test.startup-timeout has no effect and will be removed in a future version")]
         public System.TimeSpan TestKitStartupTimeout { get; }
         public double TestTimeFactor { get; }
     }

@@ -33,7 +33,7 @@ public class Bugfix7215Spec: TestKit.Xunit.TestKit
         
         Exception exception = null;
         Invoking(() => exception = helper.DeserializeException(bytes)).Should().NotThrow();
-        exception.Should().BeOfType<InvalidOperationException>();
+        exception.Should().BeOfType<RemoteException>().Which.OriginalTypeName.Should().StartWith("System.InvalidOperationException,");
         exception.Message.Should().Be("You can't do this.");
     }
 }

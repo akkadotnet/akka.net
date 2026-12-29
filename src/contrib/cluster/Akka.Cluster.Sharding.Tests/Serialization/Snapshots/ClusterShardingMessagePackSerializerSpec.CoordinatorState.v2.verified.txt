@@ -1,0 +1,17 @@
+﻿case: CoordinatorState
+message-type: CoordinatorState
+manifest: AA
+serializer-id: 53
+byte-count: 164
+
+0000  84 01 81 a2 73 31 d9 2d  61 6b 6b 61 2e 74 63 70  |....s1.-akka.tcp|
+0010  3a 2f 2f 77 69 72 65 40  31 32 37 2e 30 2e 30 2e  |://wire@127.0.0.|
+0020  31 3a 32 35 35 32 2f 75  73 65 72 2f 72 65 67 69  |1:2552/user/regi|
+0030  6f 6e 23 34 32 02 91 d9  2d 61 6b 6b 61 2e 74 63  |on#42...-akka.tc|
+0040  70 3a 2f 2f 77 69 72 65  40 31 32 37 2e 30 2e 30  |p://wire@127.0.0|
+0050  2e 31 3a 32 35 35 32 2f  75 73 65 72 2f 72 65 67  |.1:2552/user/reg|
+0060  69 6f 6e 23 34 32 03 91  d9 2c 61 6b 6b 61 2e 74  |ion#42...,akka.t|
+0070  63 70 3a 2f 2f 77 69 72  65 40 31 32 37 2e 30 2e  |cp://wire@127.0.|
+0080  30 2e 31 3a 32 35 35 32  2f 75 73 65 72 2f 70 72  |0.1:2552/user/pr|
+0090  6f 78 79 23 34 32 04 91  ab 75 6e 61 6c 6c 6f 63  |oxy#42...unalloc|
+00a0  61 74 65 64                                       |ated|

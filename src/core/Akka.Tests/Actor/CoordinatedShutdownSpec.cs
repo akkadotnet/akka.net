@@ -7,6 +7,7 @@
 
 using System;
 using Akka.Actor;
+using Akka.Actor.Internal;
 using Akka.TestKit;
 using Akka.Util.Internal;
 using System.Collections.Generic;
@@ -23,6 +24,10 @@ namespace Akka.Tests.Actor
 {
     public class CoordinatedShutdownSpec : AkkaSpec
     {
+        public CoordinatedShutdownSpec(ITestOutputHelper output) : base(output)
+        {
+        }
+
         public ExtendedActorSystem ExtSys => Sys.AsInstanceOf<ExtendedActorSystem>();
 
         private Phase Phase(params string[] dependsOn)
@@ -195,22 +200,27 @@ namespace Akka.Tests.Actor
                 return TaskEx.Completed;
             });
 
-            co.AddTask("b", "b2", async () =>
-            {
-                // to verify that c is not performed before b
-                await Task.Delay(TimeSpan.FromMilliseconds(100));
-                TestActor.Tell("B");
-                return Done.Instance;
-            });
-
+            var finishPhaseB = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
+            co.AddTask("b", "b2", () => finishPhaseB.Task);
             co.AddTask("c", "c1", () =>
             {
-                TestActor.Tell("C");
+                TestActor.Tell(finishPhaseB.Task.IsCompletedSuccessfully ? "C" : "C ran early");
                 return TaskEx.Completed;
             });
 
-            await co.Run(CoordinatedShutdown.UnknownReason.Instance).AwaitWithTimeout(RemainingOrDefault);
-            (await ReceiveNAsync(4, default).ToListAsync()).Should().Equal(new object[] { "A", "B", "B", "C" });
+            var run = co.Run(UnknownReason.Instance);
+            try
+            {
+                await ExpectMsgAsync("A");
+                await ExpectMsgAsync("B");
+            }
+            finally
+            {
+                finishPhaseB.SetResult(Done.Instance);
+            }
+
+            await run.WaitAsync(RemainingOrDefault);
+            await ExpectMsgAsync("C");
         }
 
         [Fact]
@@ -291,7 +301,6 @@ namespace Akka.Tests.Actor
 
             co.AddTask("a", "a2", () =>
             {
-                Task.Delay(TimeSpan.FromMilliseconds(100)).Wait();
                 TestActor.Tell("A");
                 return TaskEx.Completed;
             });
@@ -339,7 +348,7 @@ namespace Akka.Tests.Actor
 
             var task = co.Run(CoordinatedShutdown.UnknownReason.Instance);
             await ExpectMsgAsync("B");
-            await Assert.ThrowsAsync<TimeoutException>(async() => await task.AwaitWithTimeout(RemainingOrDefault));
+            await Assert.ThrowsAsync<TimeoutException>(async () => await task.AwaitWithTimeout(RemainingOrDefault));
             await ExpectNoMsgAsync(TimeSpan.FromMilliseconds(200)); // C not run
         }
 
@@ -403,6 +412,121 @@ namespace Akka.Tests.Actor
             CoordinatedShutdown.Get(Sys).ShutdownReason.Should().BeEquivalentTo(customReason);
         }
 
+        public static TheoryData<string, int> ExitCodeReasons => new()
+        {
+            { nameof(UnknownReason), 1 },
+            { nameof(ActorSystemTerminateReason), 0 },
+            { nameof(ClrExitReason), 0 },
+            { nameof(ClusterDowningReason), 3 },
+            { nameof(ClusterLeavingReason), 0 },
+            { nameof(ClusterJoinUnsuccessfulReason), 4 },
+            { nameof(CustomReason), 999 },
+        };
+
+        private static CoordinatedShutdown.Reason ReasonByName(string name) => name switch
+        {
+            nameof(UnknownReason) => UnknownReason.Instance,
+            nameof(ActorSystemTerminateReason) => ActorSystemTerminateReason.Instance,
+            nameof(ClrExitReason) => ClrExitReason.Instance,
+            nameof(ClusterDowningReason) => ClusterDowningReason.Instance,
+            nameof(ClusterLeavingReason) => ClusterLeavingReason.Instance,
+            nameof(ClusterJoinUnsuccessfulReason) => ClusterJoinUnsuccessfulReason.Instance,
+            nameof(CustomReason) => customReason,
+            _ => throw new ArgumentOutOfRangeException(nameof(name), name, null)
+        };
+
+        /// <summary>
+        /// Creates an <see cref="ActorSystem"/> with <c>exit-clr = on</c> whose CLR exit is captured
+        /// instead of actually exiting the test process.
+        /// </summary>
+        private (ActorSystem system, CoordinatedShutdown coord, TaskCompletionSource<int> exitCode) CreateExitClrSystem(string extraConfig = "")
+        {
+            var system = ActorSystem.Create(
+                "exit-clr",
+                ConfigurationFactory
+                    .ParseString("akka.coordinated-shutdown.exit-clr = on\n" + extraConfig)
+                    .WithFallback(Sys.Settings.Config));
+            var coord = CoordinatedShutdown.Get(system);
+            var exitCode = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            coord.ExitClr = code => exitCode.TrySetResult(code);
+            return (system, coord, exitCode);
+        }
+
+        [Theory]
+        [MemberData(nameof(ExitCodeReasons))]
+        public async Task CoordinatedShutdown_must_exit_CLR_with_reason_exit_code_when_terminate_actor_system_is_on(string reasonName, int expectedExitCode)
+        {
+            var reason = ReasonByName(reasonName);
+            reason.ExitCode.Should().Be(expectedExitCode);
+
+            // default terminate-actor-system = on
+            var (system, coord, exitCode) = CreateExitClrSystem();
+            try
+            {
+                await coord.Run(reason).WaitAsync(TimeSpan.FromSeconds(10));
+                system.WhenTerminated.IsCompleted.Should().BeTrue();
+
+                (await exitCode.Task.WaitAsync(TimeSpan.FromSeconds(10))).Should().Be(expectedExitCode);
+            }
+            finally
+            {
+                Shutdown(system);
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(ExitCodeReasons))]
+        public async Task CoordinatedShutdown_must_exit_CLR_with_reason_exit_code_when_terminate_actor_system_is_off(string reasonName, int expectedExitCode)
+        {
+            var reason = ReasonByName(reasonName);
+
+            var (system, coord, exitCode) = CreateExitClrSystem(@"
+                akka.coordinated-shutdown.terminate-actor-system = off
+                akka.coordinated-shutdown.run-by-actor-system-terminate = off");
+            try
+            {
+                await coord.Run(reason).WaitAsync(TimeSpan.FromSeconds(10));
+
+                (await exitCode.Task.WaitAsync(TimeSpan.FromSeconds(10))).Should().Be(expectedExitCode);
+            }
+            finally
+            {
+                Shutdown(system);
+            }
+        }
+
+        [Fact]
+        public async Task CoordinatedShutdown_must_exit_CLR_with_code_0_when_run_by_ActorSystem_Terminate()
+        {
+            var (system, coord, exitCode) = CreateExitClrSystem();
+            try
+            {
+                await system.Terminate().WaitAsync(TimeSpan.FromSeconds(10));
+                coord.ShutdownReason.Should().Be(ActorSystemTerminateReason.Instance);
+
+                (await exitCode.Task.WaitAsync(TimeSpan.FromSeconds(10))).Should().Be(0);
+            }
+            finally
+            {
+                Shutdown(system);
+            }
+        }
+
+        [Fact]
+        public void CoordinatedShutdown_must_use_exit_code_0_for_CLR_exit_when_not_run()
+        {
+            var (system, coord, _) = CreateExitClrSystem();
+            try
+            {
+                coord.ShutdownReason.Should().BeNull();
+                coord.ClrExitCode.Should().Be(0);
+            }
+            finally
+            {
+                Shutdown(system);
+            }
+        }
+
         [Fact]
         public async Task CoordinatedShutdown_must_be_run_by_ActorSystem_Terminate()
         {
@@ -415,7 +539,7 @@ namespace Akka.Tests.Actor
         public async Task CoordinatedShutdown_must_not_be_run_by_ActorSystem_Terminate_when_run_by_actor_system_terminate_is_off()
         {
             var sys = ActorSystem.Create(
-                "name", 
+                "name",
                 ConfigurationFactory
                     .ParseString(@"
                         akka.coordinated-shutdown.terminate-actor-system = on
@@ -438,7 +562,8 @@ namespace Akka.Tests.Actor
         [Fact]
         public void CoordinatedShutdown_must_not_allow_terminate_actor_system_set_to_off_and_run_by_actor_system_terminate_set_to_on()
         {
-            Action act = () => {
+            Action act = () =>
+            {
                 ActorSystem sys = null;
                 try
                 {
@@ -461,5 +586,61 @@ namespace Akka.Tests.Actor
             act.Invoking(a => a()).Should().Throw<ConfigurationException>();
         }
 
+        private sealed class StartShutdown : ReceiveActor
+        {
+            public StartShutdown(bool terminate, bool stopSelf, TaskCompletionSource<Task> shutdown)
+            {
+                ReceiveAsync<string>(_ =>
+                {
+                    var system = Context.System;
+                    shutdown.SetResult(terminate
+                        ? system.Terminate()
+                        : Get(system).Run(UnknownReason.Instance, PhaseServiceUnbind));
+                    if (stopSelf)
+                        Context.Stop(Self);
+                    return Task.CompletedTask;
+                });
+            }
+        }
+
+        [Theory(DisplayName = "Should_CompleteShutdown_When_StartedFromReceiveAsync")]
+        [InlineData(false, true)]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        public async Task Should_CompleteShutdown_When_StartedFromReceiveAsync(bool terminate, bool stopSelf)
+        {
+            var system = ActorSystem.Create("shutdown-from-receive-async", Sys.Settings.Config);
+            var shutdown = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var phaseStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var finishPhase = new TaskCompletionSource<Done>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var coordinatedShutdown = Get(system);
+            coordinatedShutdown.AddTask(PhaseServiceUnbind, "wait-for-test", () =>
+            {
+                phaseStarted.SetResult();
+                return finishPhase.Task;
+            });
+
+            var caller = system.ActorOf(Props.Create(() => new StartShutdown(terminate, stopSelf, shutdown)));
+            var callerStopped = caller.WatchAsync();
+            try
+            {
+                caller.Tell("go");
+                var run = await shutdown.Task.WaitAsync(RemainingOrDefault);
+                await phaseStarted.Task.WaitAsync(RemainingOrDefault);
+                if (stopSelf)
+                    Assert.True(await callerStopped.WaitAsync(RemainingOrDefault));
+
+                finishPhase.SetResult(Done.Instance);
+                await system.WhenTerminated.WaitAsync(RemainingOrDefault);
+                await run.WaitAsync(RemainingOrDefault);
+                Assert.Same(run, coordinatedShutdown.Run(UnknownReason.Instance));
+            }
+            finally
+            {
+                finishPhase.TrySetResult(Done.Instance);
+                if (!system.WhenTerminated.IsCompleted)
+                    await ((ActorSystemImpl)system).FinalTerminate().WaitAsync(RemainingOrDefault);
+            }
+        }
     }
 }

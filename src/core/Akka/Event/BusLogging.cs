@@ -14,7 +14,7 @@ namespace Akka.Event
     /// <summary>
     /// A logging adapter implementation publishing log events to the event stream.
     /// </summary>
-    public sealed class BusLogging : LoggingAdapterBase
+    public sealed class BusLogging : LoggingAdapterBase, ITraceLoggingAdapter
     {
         /// <summary>
         /// For convenience, this is the destination to which logs are written.
@@ -73,11 +73,15 @@ namespace Akka.Event
         /// </summary>
         public override bool IsWarningEnabled { get; }
         
+        /// <inheritdoc/>
+        public bool IsTraceEnabled => Bus.LogLevel <= LogLevel.TraceLevel;
+
         private LogEvent CreateLogEvent(LogLevel logLevel, object message, Exception cause = null)
         {
             return logLevel switch
             {
-                LogLevel.DebugLevel => (LogEvent)new Debug(cause, LogSource, LogClass, message),
+                LogLevel.TraceLevel => new TraceLogEvent(cause, LogSource, LogClass, message),
+                LogLevel.DebugLevel => new Debug(cause, LogSource, LogClass, message),
                 LogLevel.InfoLevel => new Info(cause, LogSource, LogClass, message),
                 LogLevel.WarningLevel => new Warning(cause, LogSource, LogClass, message),
                 LogLevel.ErrorLevel => new Error(cause, LogSource, LogClass, message),

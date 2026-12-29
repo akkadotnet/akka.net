@@ -5,6 +5,9 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+using System.Collections.Generic;
+using System.Collections.Immutable;
 using FluentAssertions;
 using Xunit;
 
@@ -35,6 +38,23 @@ namespace Akka.DistributedData.Tests
             Assert.True(c5.Contains(user2));
             Assert.True(c5.Contains(user3));
             Assert.True(c5.Contains(user4));
+
+            var ascending = GSet.Create<int>(ImmutableSortedSet<int>.Empty).Add(1).Add(2);
+            var descending = GSet.Create<int>(ImmutableSortedSet.Create<int>(Comparer<int>.Create((x, y) => y.CompareTo(x))))
+                .Add(2).Add(1);
+
+            Assert.True(ascending.Equals(descending));
+            Assert.True(descending.Equals(ascending));
+            Assert.Equal(ascending.GetHashCode(), descending.GetHashCode());
+
+            var value = new string('a', 3);
+            var defaultSet = GSet.Create(value);
+            var referenceSet = GSet.Create<string>(ImmutableHashSet.Create<string>(ReferenceEqualityComparer.Instance,
+                value, new string('a', 3)));
+
+            Assert.True(defaultSet.Equals(referenceSet));
+            Assert.True(referenceSet.Equals(defaultSet));
+            Assert.Equal(defaultSet.GetHashCode(), referenceSet.GetHashCode());
         }
 
         [Fact]

@@ -45,6 +45,7 @@ public sealed class GeneratorIncrementalCachingSpec
         using Akka.Actor;
         using Akka.Serialization.V2;
         using MessagePack;
+        using SerializerFoundation;
 
         namespace CachingSample;
 
@@ -56,12 +57,11 @@ public sealed class GeneratorIncrementalCachingSpec
 
         public sealed class ForeignFormatter : IAkkaMessagePackFormatter<Foreign>
         {
-            public void Write(ref MessagePackWriter writer, Foreign value) => writer.Write(value.Value);
+            public void Write(ref BufferWriterWriteBuffer writer, Foreign value) => writer.WriteString(value.Value);
             public Foreign Read(ref MessagePackReader reader) => new Foreign(reader.ReadString() ?? string.Empty);
             public int SizeOf(Foreign value) => Akka.Serialization.SerializerV2.UnknownSize;
         }
 
-        [AkkaUnion(typeof(OrderPlaced), typeof(OrderCancelled))]
         public interface IOrderEvent
         {
         }
@@ -75,14 +75,21 @@ public sealed class GeneratorIncrementalCachingSpec
         [AkkaSerializable]
         public sealed record Wrapper<T>(
             [property: AkkaField(1)] string Id,
-            [property: AkkaField(2)] T Payload) : IProtocol;
+            [property: AkkaField(2)] T Payload) : IProtocol
+        {
+            [AkkaSerializable]
+            public sealed record Nested([property: AkkaField(1)] T Payload);
+        }
 
         [AkkaSerializer<IProtocol>("caching-sample", 150001)]
         [AkkaSerializerFormatter<Foreign, ForeignFormatter>]
-        [AkkaSerializable<Wrapper<int>>(Manifest = "wrapper-int-v1")]
+        [AkkaSerializerIncludes<Wrapper<int>>(Manifest = "wrapper-int-v1")]
+        [AkkaSerializerIncludes<Wrapper<int>.Nested>(Manifest = "nested-int-v1")]
+        [AkkaSerializerIncludes<Wrapper<string>.Nested>(Manifest = "nested-string-v1")]
+        [AkkaSerializerIncludes<Foreign>(Manifest = "foreign-v1")]
         public sealed partial class SampleSerializer : AkkaSerializer
         {
-            public static partial SerializerRegistration CreateRegistration();
+            public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
         }
 
         [AkkaSerializable(Manifest = "outer-v1")]
@@ -115,7 +122,7 @@ public sealed class GeneratorIncrementalCachingSpec
     [Fact(DisplayName = "Generator should reuse every cached pipeline stage across an unrelated edit")]
     public void Generator_should_reuse_cached_stages_across_unrelated_edit()
     {
-        var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp12);
+        var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp13);
         var serializerTree = CSharpSyntaxTree.ParseText(SerializerSource, parseOptions, path: "Serializer.cs");
         var unrelatedTree = CSharpSyntaxTree.ParseText(UnrelatedSourceBefore, parseOptions, path: "Unrelated.cs");
         var compilation = CreateCompilation(serializerTree, unrelatedTree);
@@ -131,6 +138,9 @@ public sealed class GeneratorIncrementalCachingSpec
         // Guard against a vacuous pass: the baseline source must actually generate, cleanly.
         firstRun.Diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         firstRun.GeneratedTrees.Should().NotBeEmpty();
+        firstRun.GeneratedTrees.Single().ToString().Should()
+            .Contain("global::CachingSample.Wrapper<int>.Nested => \"nested-int-v1\"")
+            .And.Contain("global::CachingSample.Wrapper<string>.Nested => \"nested-string-v1\"");
 
         // The unrelated edit: same trees except one file the generator does not care about.
         var editedTree = CSharpSyntaxTree.ParseText(UnrelatedSourceAfter, parseOptions, path: "Unrelated.cs");
@@ -195,6 +205,36 @@ public sealed class GeneratorIncrementalCachingSpec
         compilationFacts.LocalUnmarkedImplementorsByProtocol.Values.SelectMany(implementors => implementors).Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "Pipeline models should only hold members that compare by value")]
+    public void Pipeline_models_should_only_hold_value_equal_members()
+    {
+        // A record compares each member with that member's own equality. These types compare by
+        // reference (or hold a compilation alive), so one of them on a model defeats caching.
+        // TypeKey writes its own equality and compares its array by content.
+        var models = typeof(AkkaSerializerGenerator).GetNestedTypes(BindingFlags.NonPublic)
+            .Where(type => type.IsNestedAssembly && typeof(IEquatable<>).MakeGenericType(type).IsAssignableFrom(type))
+            .Where(type => type != typeof(AkkaSerializerGenerator.TypeKey))
+            .ToList();
+        models.Should().Contain(typeof(AkkaSerializerGenerator.MessageInfo)).And.Contain(typeof(AkkaSerializerGenerator.ExtractedMessage));
+
+        var offenders = models
+            .SelectMany(model => model.GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public))
+            .Where(field => !HasValueEquality(field.FieldType))
+            .Select(field => $"{field.DeclaringType!.Name}.{field.Name}: {field.FieldType.Name}");
+        offenders.Should().BeEmpty();
+
+        static bool HasValueEquality(Type type)
+        {
+            type = Nullable.GetUnderlyingType(type) ?? type;
+            if (type.IsEnum)
+                return true;
+            if (type.IsGenericType && type.Namespace == typeof(ImmutableArray).Namespace)
+                return false;
+            return typeof(IEquatable<>).MakeGenericType(type).IsAssignableFrom(type)
+                && type.GetGenericArguments().All(HasValueEquality);
+        }
+    }
+
     [Fact(DisplayName = "Generator should emit source alongside an AKKASG029 coverage error")]
     public void Generator_should_emit_source_alongside_AKKASG029()
     {
@@ -217,7 +257,7 @@ public sealed class GeneratorIncrementalCachingSpec
             [AkkaSerializer<IProtocol>("coverage-sample", 150002)]
             public sealed partial class SampleSerializer : AkkaSerializer
             {
-                public static partial SerializerRegistration CreateRegistration();
+                public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
             }
 
             [AkkaSerializable(Manifest = "outer-v1")]
@@ -227,7 +267,7 @@ public sealed class GeneratorIncrementalCachingSpec
             public sealed record Forgotten(string Value) : IProtocol;
             """;
 
-        var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp12);
+        var parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp13);
         var compilation = CreateCompilation(CSharpSyntaxTree.ParseText(source, parseOptions));
 
         GeneratorDriver driver = CSharpGeneratorDriver.Create(

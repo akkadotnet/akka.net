@@ -33,6 +33,7 @@ internal class ShardingConsumerController<T> : ReceiveActor, IWithStash, IWithTi
     public ShardingConsumerController(Func<IActorRef, Props> consumerProps,
         ShardingConsumerController.Settings settings)
     {
+        DeliverySerialization.Register<T>(Context.System);
         ConsumerProps = consumerProps;
         Settings = settings;
         WaitForStart();

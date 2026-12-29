@@ -14,9 +14,11 @@ using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Annotations;
 using Akka.Cluster.Sharding.Internal;
+using Akka.Cluster.Sharding.Serialization;
 using Akka.Coordination;
 using Akka.Event;
 using Akka.Pattern;
+using Akka.Serialization.V2;
 using Akka.Util;
 using Akka.Util.Internal;
 using Debug = System.Diagnostics.Debug;
@@ -41,7 +43,7 @@ namespace Akka.Cluster.Sharding
         /// <summary>
         /// A Shard command
         /// </summary>
-        public interface IRememberEntityCommand
+        public interface IRememberEntityCommand : INoSerializationVerificationNeeded
         {
         }
 
@@ -144,7 +146,8 @@ namespace Akka.Cluster.Sharding
         /// Query requesting the current shard id and the entity ids currently active in that shard.
         /// </summary>
         [Serializable]
-        public sealed class GetCurrentShardState : IShardQuery, IClusterShardingSerializable
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.GetCurrentShardStateManifest, AllowEmpty = true)]
+        public sealed class GetCurrentShardState : IShardQuery, IClusterShardingSerializable, IShardingWireMessage
         {
             /// <summary>
             /// Singleton query requesting the current state of a shard.
@@ -160,17 +163,20 @@ namespace Akka.Cluster.Sharding
         /// Reply containing a shard id and the entity ids currently active in that shard.
         /// </summary>
         [Serializable]
-        public sealed class CurrentShardState : IClusterShardingSerializable, IEquatable<CurrentShardState>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.CurrentShardStateManifest)]
+        public sealed class CurrentShardState : IClusterShardingSerializable, IEquatable<CurrentShardState>, IShardingWireMessage
         {
             /// <summary>
             /// Gets the id of the shard described by this reply.
             /// </summary>
-            public readonly ShardId ShardId;
+            [AkkaField(1)]
+            internal readonly ShardId ShardId;
 
             /// <summary>
             /// Gets the entity ids currently active in this shard.
             /// </summary>
-            public readonly IImmutableSet<EntityId> EntityIds;
+            [AkkaField(2)]
+            internal readonly IImmutableSet<EntityId> EntityIds;
 
             /// <summary>
             /// Creates a shard-state reply from a shard id and its active entity ids.
@@ -223,7 +229,8 @@ namespace Akka.Cluster.Sharding
         /// Query requesting the id and entity count for this shard.
         /// </summary>
         [Serializable]
-        public sealed class GetShardStats : IShardQuery, IClusterShardingSerializable
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.GetShardStatsManifest, AllowEmpty = true)]
+        public sealed class GetShardStats : IShardQuery, IClusterShardingSerializable, IShardingWireMessage
         {
             /// <summary>
             /// Singleton query requesting shard statistics.
@@ -242,17 +249,20 @@ namespace Akka.Cluster.Sharding
         /// Reply containing a shard id and the entity count reported by that shard.
         /// </summary>
         [Serializable]
-        public sealed class ShardStats : IClusterShardingSerializable, IEquatable<ShardStats>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.ShardStatsManifest)]
+        public sealed class ShardStats : IClusterShardingSerializable, IEquatable<ShardStats>, IShardingWireMessage
         {
             /// <summary>
             /// Gets the id of the shard described by this reply.
             /// </summary>
-            public readonly ShardId ShardId;
+            [AkkaField(1)]
+            internal readonly ShardId ShardId;
 
             /// <summary>
             /// Gets the entity count reported by the shard.
             /// </summary>
-            public readonly int EntityCount;
+            [AkkaField(2)]
+            internal readonly int EntityCount;
 
             /// <summary>
             /// Creates a shard-statistics reply.
@@ -368,7 +378,7 @@ namespace Akka.Cluster.Sharding
             }
         }
 
-        private sealed class EntityTerminated
+        private sealed class EntityTerminated : INoSerializationVerificationNeeded
         {
             public EntityTerminated(IActorRef @ref)
             {
@@ -378,7 +388,7 @@ namespace Akka.Cluster.Sharding
             public IActorRef Ref { get; }
         }
 
-        private sealed class RememberedEntityIds
+        private sealed class RememberedEntityIds : INoSerializationVerificationNeeded
         {
             public RememberedEntityIds(IImmutableSet<EntityId> ids)
             {
@@ -388,7 +398,7 @@ namespace Akka.Cluster.Sharding
             public IImmutableSet<string> Ids { get; }
         }
 
-        private sealed class RememberEntityStoreCrashed
+        private sealed class RememberEntityStoreCrashed : INoSerializationVerificationNeeded
         {
             public RememberEntityStoreCrashed(IActorRef store)
             {
@@ -400,7 +410,7 @@ namespace Akka.Cluster.Sharding
 
         private const string RememberEntityTimeoutKey = "RememberEntityTimeout";
 
-        internal sealed class RememberEntityTimeout
+        internal sealed class RememberEntityTimeout : INoSerializationVerificationNeeded
         {
             public RememberEntityTimeout(RememberEntitiesShardStore.ICommand operation)
             {
@@ -962,6 +972,10 @@ namespace Akka.Cluster.Sharding
         private readonly MessageBufferMap<EntityId> _messageBuffers = new();
 
         private IActorRef? _handOffStopper;
+
+        // everyone who asked for the hand-off, the HandOffStopper answers the first one
+        private ImmutableList<IActorRef> _handOffRequesters = ImmutableList<IActorRef>.Empty;
+
         private readonly ICancelable? _passivateIdleTask;
         private readonly Lease? _lease;
         private readonly TimeSpan _leaseRetryInterval = TimeSpan.FromSeconds(5); // won't be used
@@ -1660,11 +1674,17 @@ namespace Akka.Cluster.Sharding
                             _handOffStopMessage, entityHandOffTimeout),
                         "HandOffStopper"));
 
+                    _handOffRequesters = _handOffRequesters.Add(replyTo);
+
                     //During hand off we only care about watching for termination of the hand off stopper
                     Context.Become(message =>
                     {
                         switch (message)
                         {
+                            // requested again, after a timeout or by a new coordinator
+                            case HandOff ho when ho.Shard == _shardId:
+                                _handOffRequesters = _handOffRequesters.Add(Sender);
+                                return true;
                             case Terminated t:
                                 ReceiveTerminated(t.ActorRef);
                                 return true;
@@ -1684,7 +1704,11 @@ namespace Akka.Cluster.Sharding
         private void ReceiveTerminated(IActorRef @ref)
         {
             if (Equals(_handOffStopper, @ref))
+            {
+                foreach (var requester in _handOffRequesters.Skip(1))
+                    requester.Tell(new ShardStopped(_shardId));
                 Context.Stop(Self);
+            }
         }
 
         private void ReceiveEntityTerminated(IActorRef @ref)
@@ -2085,11 +2109,42 @@ namespace Akka.Cluster.Sharding
             throw new InvalidOperationException($"Remember entities store [{msg.Store}] crashed");
         }
 
+        protected override void PreRestart(Exception reason, object message)
+        {
+            // The HandOffStopper stops as well, so the hand-off has to start over. The next incarnation has no active
+            // entities when it handles this, so it can answer and stop at once.
+            if (_handOffRequesters.Count > 0)
+                Self.Tell(new HandOff(_shardId), _handOffRequesters[_handOffRequesters.Count - 1]);
+
+            // drained here because PostStop, which the base method calls, doesn't know the reason
+            DropAllBuffers($"restarting because [{reason.Message}]");
+            base.PreRestart(reason, message);
+        }
+
         protected override void PostStop()
         {
             ReleaseLeaseIfNeeded();
             _passivateIdleTask.CancelIfNotNull();
+            DropAllBuffers("stopping");
             Log.Debug("{0}: Shard [{1}] shutting down", _typeName, _shardId);
+        }
+
+        /// <summary>
+        /// The region removed its own copy of these messages when it handed them to this shard, so
+        /// nothing can redeliver them once the shard stops or restarts.
+        /// </summary>
+        private void DropAllBuffers(string cause)
+        {
+            var messageCount = _messageBuffers.TotalCount;
+            if (messageCount == 0)
+                return;
+
+            var entityIds = _messageBuffers.Select(kv => kv.Key).ToList();
+            Log.Info("{0}: Shard [{1}] is {2}, dropping [{3}] buffered messages for [{4}] entities",
+                _typeName, _shardId, cause, messageCount, entityIds.Count);
+
+            foreach (var entityId in entityIds)
+                DropBufferFor(entityId, "the shard stopped or restarted before the buffered messages could be delivered");
         }
     }
 }

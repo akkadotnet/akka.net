@@ -20,7 +20,7 @@ namespace Akka.Serialization.V2;
 /// </summary>
 /// <remarks>
 /// Every method returns the exact number of bytes the corresponding
-/// <see cref="MessagePackWriter"/> operation produces, using the same encoding choices as the
+/// <see cref="WriteBufferExtensions"/> operation produces, using the same encoding choices as the
 /// generated serializers. Formatters should compose these helpers when implementing
 /// <see cref="IAkkaMessagePackFormatter{T}.SizeOf"/> so their results honor the
 /// exact-or-<see cref="Akka.Serialization.SerializerV2.UnknownSize"/> contract.
@@ -54,19 +54,34 @@ public static class MessagePackSizes
     /// Returns the encoded size of a 32-bit integer value.
     /// </summary>
     /// <param name="value">The value whose variable-length encoded size is being computed.</param>
-    public static int SizeOfInt32(int value) => MessagePackWriter.GetEncodedLength((long)value);
+    public static int SizeOfInt32(int value) => SizeOfInt64(value);
 
     /// <summary>
     /// Returns the encoded size of a 64-bit integer value.
     /// </summary>
     /// <param name="value">The value whose variable-length encoded size is being computed.</param>
-    public static int SizeOfInt64(long value) => MessagePackWriter.GetEncodedLength(value);
+    public static int SizeOfInt64(long value) => value switch
+    {
+        >= 0 => SizeOfUInt64((ulong)value),
+        >= -32 => 1,
+        >= sbyte.MinValue => 2,
+        >= short.MinValue => 3,
+        >= int.MinValue => 5,
+        _ => 9
+    };
 
     /// <summary>
     /// Returns the encoded size of an unsigned 64-bit integer value.
     /// </summary>
     /// <param name="value">The value whose variable-length encoded size is being computed.</param>
-    public static int SizeOfUInt64(ulong value) => MessagePackWriter.GetEncodedLength(value);
+    public static int SizeOfUInt64(ulong value) => value switch
+    {
+        <= 127 => 1,
+        <= byte.MaxValue => 2,
+        <= ushort.MaxValue => 3,
+        <= uint.MaxValue => 5,
+        _ => 9
+    };
 
     /// <summary>
     /// Returns the encoded size of an enum value written using the generated int32 convention.
@@ -138,7 +153,8 @@ public static class MessagePackSizes
     /// <param name="value">The value whose encoded size is being computed.</param>
     public static int SizeOfDateTime(DateTime value)
     {
-        return checked(SizeOfArrayHeader(2) + SizeOfInt64(value.Ticks) + SizeOfInt32((int)value.Kind));
+        // 1 byte for the fixarray header of two elements
+        return checked(1 + SizeOfInt64(value.Ticks) + SizeOfInt32((int)value.Kind));
     }
 
     /// <summary>
@@ -148,7 +164,9 @@ public static class MessagePackSizes
     /// <param name="value">The value whose encoded size is being computed.</param>
     public static int SizeOfDateTimeOffset(DateTimeOffset value)
     {
-        return checked(SizeOfArrayHeader(2) + SizeOfInt64(value.Ticks) + SizeOfInt32((int)value.Offset.TotalMinutes));
+        // 1 byte for the fixarray header of two elements. An offset is always a whole number of minutes, so
+        // integer division equals the (int)TotalMinutes the writer emits, without the floating point round trip.
+        return checked(1 + SizeOfInt64(value.Ticks) + SizeOfInt32((int)(value.Offset.Ticks / TimeSpan.TicksPerMinute)));
     }
 
     /// <summary>
@@ -161,7 +179,7 @@ public static class MessagePackSizes
         Span<int> bits = stackalloc int[4];
         decimal.GetBits(value, bits);
         return checked(
-            SizeOfArrayHeader(4) +
+            1 + // fixarray header of four elements
             SizeOfInt32(bits[0]) +
             SizeOfInt32(bits[1]) +
             SizeOfInt32(bits[2]) +
@@ -175,7 +193,12 @@ public static class MessagePackSizes
     /// <param name="actorRef">The actor reference; <see cref="ActorRefs.NoSender"/> and null encode as an empty string.</param>
     public static int SizeOfActorRef(IActorRef? actorRef)
     {
-        return SizeOfString(Serialization.SerializedActorPath(actorRef));
+        // Mirrors SizeOfString(Serialization.SerializedActorPath(actorRef)) without building the path string;
+        // branches that can't be counted exactly fall back to building it.
+        if (Serialization.TryGetSerializedActorPathUtf8Length(actorRef!, out var byteCount))
+            return checked(SizeOfStringHeader(byteCount) + byteCount);
+
+        return SizeOfString(Serialization.SerializedActorPath(actorRef!));
     }
 
     /// <summary>

@@ -101,11 +101,10 @@ namespace Akka.Remote.Artery
     /// recursively through <c>Serialization.FindSerializerFor</c>/<c>Deserialize</c>" for wrapping an
     /// arbitrary payload inside a hand-rolled msgpack message. <see cref="ISystemMessage"/> types
     /// (<see cref="Watch"/>/<see cref="Unwatch"/>/<see cref="DeathWatchNotification"/>/
-    /// <see cref="Terminate"/>) have classic (non-V2) serializers
-    /// (<see cref="Akka.Remote.Serialization.SystemMessageSerializer"/>) -- <c>WriteEnvelopePayload</c>
-    /// already handles the classic-serializer case (falls back to <c>serializer.ToBinary(payload)</c>
-    /// when the resolved serializer is not a <see cref="Akka.Serialization.SerializerV2"/>), so no new
-    /// nesting mechanism was written for this -- it is reused as-is. This was the "cleanest" option
+    /// <see cref="Terminate"/>) are written by <see cref="Akka.Remote.Serialization.SystemMessageSerializer"/>,
+    /// or by the id 62 <see cref="Akka.Serialization.SerializerV2"/> when Serialization V2 is on.
+    /// <c>WriteEnvelopePayload</c> handles both kinds of serializer, so no new nesting mechanism was
+    /// written for this -- it is reused as-is. This was the "cleanest" option
     /// investigated: a bespoke inner encoding would have duplicated this helper for no benefit.
     /// </para>
     /// <para>
@@ -150,11 +149,10 @@ namespace Akka.Remote.Artery
     ///
     /// <para>
     /// <b>Local-only, documented simplification vs. Pekko (this is the "where you simplify, say so"
-    /// callout).</b> This message is enqueued directly onto an association's own outbound CONTROL
-    /// channel (the SAME mechanism <see cref="ArteryQuarantined"/> uses) purely as a way to get an
-    /// async, in-order instruction into <see cref="SystemMessageDeliveryStage"/>'s single-threaded
-    /// <c>GraphStageLogic</c> from <see cref="ArteryRemoting.Quarantine"/> (a different execution
-    /// context) -- reusing the existing queue plumbing rather than inventing a new callback channel.
+    /// callout).</b> This command can be enqueued onto an association's outbound CONTROL
+    /// channel to request an in-order reset by its single-threaded delivery owner. Local quarantine
+    /// instead resets through observation of atomic association state before replay: it cannot
+    /// depend on a clear reaching the head of a queue containing retained control frames.
     /// <see cref="SystemMessageDeliveryStage"/> intercepts and CONSUMES this message (never forwards
     /// it to <c>Out</c>/the encoder); it never actually reaches the wire in this implementation. Pekko
     /// may send the equivalent across the wire to evict the peer's inbound acker state early; this

@@ -6,8 +6,9 @@
 //-----------------------------------------------------------------------
 
 using System;
-using System.Diagnostics;
 using Akka.Actor;
+using Akka.Configuration;
+using Akka.Event;
 using Akka.Pattern;
 using Akka.TestKit;
 using Xunit;
@@ -20,6 +21,10 @@ namespace Akka.Tests.Pattern
 {
     public class BackoffOnRestartSupervisorSpec : AkkaSpec
     {
+        public BackoffOnRestartSupervisorSpec(ITestOutputHelper output) : base(output)
+        {
+        }
+
         #region Infrastructure
         public class TestException : Exception
         {
@@ -45,11 +50,17 @@ namespace Akka.Tests.Pattern
         public class RestartTestActor : ReceiveActor
         {
             private readonly IActorRef _probe;
+            private readonly Action _onStop;
 
 #pragma warning disable CS0162 // Disabled because without the return, the compiler complains about ambigious reference between Receive<T>(Action<T>,Predicate<T>) and Receive<T>(Predicate<T>,Action<T>)
-            public RestartTestActor(IActorRef probe)
+            public RestartTestActor(IActorRef probe) : this(probe, null)
+            {
+            }
+
+            public RestartTestActor(IActorRef probe, Action onStop)
             {
                 _probe = probe;
+                _onStop = onStop;
 
                 _probe.Tell("STARTED");
 
@@ -75,6 +86,8 @@ namespace Akka.Tests.Pattern
                 ReceiveAny(other => _probe.Tell(other));
             }
 #pragma warning restore CS0162
+
+            protected override void PostStop() => _onStop?.Invoke();
 
             public static Props Props(IActorRef probe)
             {
@@ -138,8 +151,8 @@ namespace Akka.Tests.Pattern
         {
             var options = Backoff.OnFailure(RestartTestActor.Props(probeRef), "someChildName", 200.Milliseconds(), 10.Seconds(), 0.0, -1)
                 .WithManualReset()
-                .WithSupervisorStrategy(new OneForOneStrategy(4, TimeSpan.FromSeconds(30), ex => ex is StoppingException 
-                    ? Directive.Stop 
+                .WithSupervisorStrategy(new OneForOneStrategy(4, TimeSpan.FromSeconds(30), ex => ex is StoppingException
+                    ? Directive.Stop
                     : SupervisorStrategy.DefaultStrategy.Decider.Decide(ex)));
 
             return BackoffSupervisor.Props(options);
@@ -200,7 +213,7 @@ namespace Akka.Tests.Pattern
             var supervisor = Sys.ActorOf(SupervisorProps(probe.Ref));
             await probe.ExpectMsgAsync("STARTED");
 
-            await EventFilter.Exception<TestException>().ExpectAsync(1, async() =>
+            await EventFilter.Exception<TestException>().ExpectAsync(1, async () =>
             {
                 probe.Watch(supervisor);
                 // This should cause the supervisor to stop the child actor and then
@@ -227,8 +240,8 @@ namespace Akka.Tests.Pattern
         {
             var postStopLatch = CreateTestLatch(1);
             var options = Backoff.OnFailure(SlowlyFailingActor.Props(postStopLatch), "someChildName", 1.Ticks(), 1.Ticks(), 0.0, -1)
-                .WithSupervisorStrategy(new OneForOneStrategy(ex => ex is StoppingException 
-                    ? Directive.Stop 
+                .WithSupervisorStrategy(new OneForOneStrategy(ex => ex is StoppingException
+                    ? Directive.Stop
                     : SupervisorStrategy.DefaultStrategy.Decider.Decide(ex)));
             var supervisor = Sys.ActorOf(BackoffSupervisor.Props(options));
 
@@ -269,7 +282,7 @@ namespace Akka.Tests.Pattern
             var supervisor = Sys.ActorOf(SupervisorProps(probe.Ref));
             await probe.ExpectMsgAsync("STARTED");
 
-            await EventFilter.Exception<TestException>().ExpectAsync(5, async() =>
+            await EventFilter.Exception<TestException>().ExpectAsync(5, async () =>
             {
                 probe.Watch(supervisor);
                 for (var i = 1; i <= 5; i++)
@@ -287,47 +300,87 @@ namespace Akka.Tests.Pattern
             });
         }
 
-        [Fact]
-        public async Task BackoffOnRestartSupervisor_must_respect_withinTimeRange_property_of_OneForOneStrategy()
+        public sealed class RetryWindowScheduler(Config config, ILoggingAdapter log)
+            : TestScheduler(config, log), ITimeProvider
         {
+            TimeSpan ITimeProvider.MonotonicClock => Now - DateTimeOffset.UnixEpoch;
+        }
+
+        [Fact(DisplayName = "Should_ResetTheRestartCount_When_TheWindowFromTheFirstFailureExpires")]
+        public async Task Should_ResetTheRestartCount_When_TheWindowFromTheFirstFailureExpires()
+        {
+            var config = ConfigurationFactory.ParseString(
+                $"""akka.scheduler.implementation = "{typeof(RetryWindowScheduler).AssemblyQualifiedName}" """);
+            var system = ActorSystem.Create("retry-window", config.WithFallback(Sys.Settings.Config));
+            var scheduler = (RetryWindowScheduler)system.Scheduler;
             var probe = CreateTestProbe();
-            // withinTimeRange indicates the time range in which maxNrOfRetries will cause the child to
-            // stop. IE: If we restart more than maxNrOfRetries in a time range longer than withinTimeRange
-            // that is acceptable.
-            var options = Backoff.OnFailure(RestartTestActor.Props(probe.Ref), "someChildName", 100.Milliseconds(), 10.Seconds(), 0.0, -1)
-                .WithSupervisorStrategy(new OneForOneStrategy(3, 2.Seconds(), ex => ex is StoppingException 
-                    ? Directive.Stop 
-                    : SupervisorStrategy.DefaultStrategy.Decider.Decide(ex)));
-            var supervisor = Sys.ActorOf(BackoffSupervisor.Props(options));
+            var stopping = CreateTestProbe();
+            using var releaseChild = new ManualResetEventSlim();
+            var timeout = RemainingOrDefault;
 
-            supervisor.Tell(BackoffSupervisor.GetCurrentChild.Instance);
-            await probe.ExpectMsgAsync("STARTED");
-
-            probe.Watch(supervisor);
-            // Throw three times rapidly
-            for (var i = 1; i <= 3; i++)
+            Action onStop = () =>
             {
-                supervisor.Tell("THROW");
-                await probe.ExpectMsgAsync("STARTED");
+                stopping.Ref.Tell("STOPPING");
+                releaseChild.Wait(timeout);
+            };
+
+            var options = Backoff.OnFailure(Props.Create(() => new RestartTestActor(probe.Ref, onStop)),
+                    "child", 50.Milliseconds(), 1.Seconds(), 0.0, -1)
+                .WithManualReset()
+                .WithSupervisorStrategy(new OneForOneStrategy(2, 500.Milliseconds(), _ => Directive.Restart));
+            var supervisor = system.ActorOf(BackoffSupervisor.Props(options));
+
+            async Task RestartChild(TimeSpan backoff)
+            {
+                await AwaitAssertAsync(async () =>
+                {
+                    var child = await supervisor.Ask<BackoffSupervisor.CurrentChild>(
+                        BackoffSupervisor.GetCurrentChild.Instance, timeout);
+                    Assert.Null(child.Ref);
+                }, timeout);
+                scheduler.Advance(backoff);
+                await probe.ExpectMsgAsync("STARTED", timeout);
             }
 
-            // Now wait the length of our window, and throw again. We should still restart.
-            await Task.Delay(2100);
+            Task<BackoffSupervisor.RestartCount> GetRestartCount() =>
+                supervisor.Ask<BackoffSupervisor.RestartCount>(BackoffSupervisor.GetRestartCount.Instance, timeout);
 
-            var stopwatch = Stopwatch.StartNew();
-            // Throw three times rapidly
-            for (var i = 1; i <= 3; i++)
+            try
             {
+                await probe.ExpectMsgAsync("STARTED", timeout);
+                probe.Watch(supervisor);
                 supervisor.Tell("THROW");
-                await probe.ExpectMsgAsync("STARTED");
+                await stopping.ExpectMsgAsync("STOPPING", timeout);
+                scheduler.Advance(200.Milliseconds());
+                releaseChild.Set();
+                await RestartChild(50.Milliseconds());
+
+                releaseChild.Reset();
+                supervisor.Tell("THROW");
+                await stopping.ExpectMsgAsync("STOPPING", timeout);
+
+                scheduler.Advance(249.Milliseconds());
+                Assert.True((await GetRestartCount()).Count > 0);
+                scheduler.Advance(1.Milliseconds());
+                Assert.Equal(0, (await GetRestartCount()).Count);
+
+                releaseChild.Set();
+                await RestartChild(100.Milliseconds());
+                for (var attempt = 0; attempt < 2; attempt++)
+                {
+                    supervisor.Tell("THROW");
+                    await stopping.ExpectMsgAsync("STOPPING", timeout);
+                    await RestartChild(attempt == 0 ? 50.Milliseconds() : 100.Milliseconds());
+                }
+
+                supervisor.Tell("THROW");
+                await probe.ExpectTerminatedAsync(supervisor, timeout);
             }
-            stopwatch.Stop();
-            if(stopwatch.ElapsedMilliseconds > 1500)
-                Assert.Fail("Could not satisfy test condition. Execution time exceeds the prescribed 2 seconds limit.");
-            
-            // Now we'll issue another request and should be terminated.
-            supervisor.Tell("THROW");
-            await probe.ExpectTerminatedAsync(supervisor);
+            finally
+            {
+                releaseChild.Set();
+                await system.Terminate().WaitAsync(timeout);
+            }
         }
     }
 }

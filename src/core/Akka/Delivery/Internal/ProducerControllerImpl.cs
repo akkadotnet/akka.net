@@ -396,7 +396,7 @@ internal sealed class ProducerController<T> : ReceiveActor, IWithTimers
             throw new IllegalStateException(
                 $"SeqNsg [{seqMsg.SeqNr}] was last chunk but remaining {remainingChunks.Count} chunks");
 
-        if (_log.IsDebugEnabled) _log.Debug("Sending [{0}] with seqNo [{1}] to consumer", seqMsg.Message, seqMsg.SeqNr);
+        _log.Trace("Sending [{0}] with seqNo [{1}] to consumer", seqMsg.Message, seqMsg.SeqNr);
 
         var newUnconfirmed = CurrentState.SupportResend
             ? CurrentState.Unconfirmed.Add(seqMsg)
@@ -443,8 +443,8 @@ internal sealed class ProducerController<T> : ReceiveActor, IWithTimers
         var newReplyAfterStore =
             CurrentState.ReplyAfterStore.Where(c => c.Key > newConfirmedSeqNr).ToImmutableDictionary();
 
-        if (_log.IsDebugEnabled && replies.Any())
-            _log.Debug("Sending confirmation replies from [{0}] to [{1}]", replies.First().Key, replies.Last().Key);
+        if (_log.IsTraceEnabled() && replies.Any())
+            _log.Trace("Sending confirmation replies from [{0}] to [{1}]", replies.First().Key, replies.Last().Key);
 
         foreach (var (seqNr, replyTo) in replies) replyTo.Tell(seqNr);
 
@@ -474,7 +474,7 @@ internal sealed class ProducerController<T> : ReceiveActor, IWithTimers
 
     private void ReceiveRequest(long newConfirmedSeqNr, long newRequestedSeqNr, bool supportResend, bool viaTimeout)
     {
-        _log.Debug("Received request, confirmed [{0}], requested [{1}], current [{2}]", newConfirmedSeqNr,
+        _log.Trace("Received request, confirmed [{0}], requested [{1}], current [{2}]", newConfirmedSeqNr,
             newRequestedSeqNr, CurrentState.CurrentSeqNr);
 
         var stateAfterAck = OnAck(newConfirmedSeqNr);
@@ -533,8 +533,7 @@ internal sealed class ProducerController<T> : ReceiveActor, IWithTimers
 
     private void ReceiveAck(long newConfirmedSeqNr)
     {
-        if (_log.IsDebugEnabled)
-            _log.Debug("Received ack, confirmed [{0}], current [{1}]", newConfirmedSeqNr, CurrentState.CurrentSeqNr);
+        _log.Trace("Received ack, confirmed [{0}], current [{1}]", newConfirmedSeqNr, CurrentState.CurrentSeqNr);
 
         var stateAfterAck = OnAck(newConfirmedSeqNr);
         if (newConfirmedSeqNr == stateAfterAck.FirstSeqNr && !stateAfterAck.Unconfirmed.IsEmpty)
@@ -676,8 +675,8 @@ internal sealed class ProducerController<T> : ReceiveActor, IWithTimers
             CurrentState.RemainingChunks.First().SeqNr <= CurrentState.RequestedSeqNr &&
             CurrentState.StoreMessageSentInProgress == 0)
         {
-            if (_log.IsDebugEnabled)
-                _log.Debug("Send next chunk seqNr [{0}].", CurrentState.RemainingChunks.First().SeqNr);
+            if (_log.IsTraceEnabled())
+                _log.Trace("Send next chunk seqNr [{0}].", CurrentState.RemainingChunks.First().SeqNr);
 
             if (DurableProducerQueueRef.IsEmpty)
             {
@@ -708,13 +707,13 @@ internal sealed class ProducerController<T> : ReceiveActor, IWithTimers
 
         // chunking is enabled
         var chunkedMessages = CreateChunks(msg, chunkSize, serialization).ToList();
-        if (_log.IsDebugEnabled)
+        if (_log.IsTraceEnabled())
         {
             if (chunkedMessages.Count == 1)
-                _log.Debug("No chunking of SeqNo [{0}], size [{1}] bytes", CurrentState.CurrentSeqNr,
+                _log.Trace("No chunking of SeqNo [{0}], size [{1}] bytes", CurrentState.CurrentSeqNr,
                     chunkedMessages.First().SerializedMessage.Length);
             else
-                _log.Debug("Chunking SeqNo [{0}] into [{1}] chunks, total size [{2}] bytes",
+                _log.Trace("Chunking SeqNo [{0}] into [{1}] chunks, total size [{2}] bytes",
                     CurrentState.CurrentSeqNr, chunkedMessages.Count,
                     chunkedMessages.Sum(x => x.SerializedMessage.Length));
         }
@@ -781,7 +780,7 @@ internal sealed class ProducerController<T> : ReceiveActor, IWithTimers
 
             if (CurrentState.ReplyAfterStore.TryGetValue(seqNr, out var replyAfterStore))
             {
-                if (_log.IsDebugEnabled) _log.Debug("Sending confirmation reply to [{0}] after storage", seqNr);
+                _log.Trace("Sending confirmation reply to [{0}] after storage", seqNr);
 
                 replyAfterStore.Tell(seqNr);
             }

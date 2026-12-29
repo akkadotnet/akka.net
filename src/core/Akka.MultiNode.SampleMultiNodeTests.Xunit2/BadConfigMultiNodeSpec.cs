@@ -13,7 +13,7 @@ namespace Akka.MultiNode.TestAdapter.SampleTests
         }
     }
     
-    // This spec should be skipped because failed to build it's config
+    // This spec must be reported as a failure: its config cannot be built
     public class BadConfigMultiNodeSpec : MultiNodeClusterSpec
     {
         public BadConfigMultiNodeSpec() : this(new BadMultiNodeSpecConfig())
@@ -26,6 +26,32 @@ namespace Akka.MultiNode.TestAdapter.SampleTests
 
         [MultiNodeFact]
         public void Should_not_be_started()
+        {
+        }
+    }
+
+    // Skipped on purpose, and its config throws: it must stay skipped
+    public class SkippedBadConfigMultiNodeSpec : MultiNodeClusterSpec
+    {
+        public SkippedBadConfigMultiNodeSpec() : this(new BadMultiNodeSpecConfig())
+        {
+        }
+
+        private SkippedBadConfigMultiNodeSpec(BadMultiNodeSpecConfig config) : base(config, typeof(SkippedBadConfigMultiNodeSpec))
+        {
+        }
+
+        [MultiNodeFact(Skip = "This spec should be skipped")]
+        public void Should_skip()
+        {
+        }
+    }
+
+    // Skipped on purpose, and not a MultiNodeSpec at all: it must stay skipped too
+    public class SkippedNotAMultiNodeSpec
+    {
+        [MultiNodeFact(Skip = "This spec should be skipped")]
+        public void Should_skip()
         {
         }
     }

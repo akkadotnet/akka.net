@@ -95,6 +95,12 @@ namespace Akka.Remote.Artery
         /// </summary>
         public ImmutableHashSet<long> QuarantinedUids { get; init; }
 
+        internal ImmutableHashSet<long> ClosedUids { get; init; } = ImmutableHashSet<long>.Empty;
+
+        internal bool IsClosed(long uid) => !ClosedUids.IsEmpty && ClosedUids.Contains(uid);
+
+        internal bool IsCurrentPeerClosed => UniqueRemoteAddress is { } peer && IsClosed(peer.Uid);
+
         /// <summary>
         /// Whether <paramref name="uid"/> has been quarantined.
         /// </summary>
@@ -128,7 +134,7 @@ namespace Akka.Remote.Artery
                 {
                     // Returning THIS (not a `with` copy) is load-bearing: the CAS loops in
                     // Association detect "nothing to publish" by reference.
-                    if (!answeredOurReq || OutboundHandshakeCompleted)
+                    if (!answeredOurReq || OutboundHandshakeCompleted || IsQuarantined(peer.Uid))
                         return this;
 
                     return this with { OutboundHandshakeCompleted = true };
@@ -140,29 +146,34 @@ namespace Akka.Remote.Artery
                 {
                     Incarnation = Incarnation + 1,
                     UniqueRemoteAddress = peer,
-                    OutboundHandshakeCompleted = answeredOurReq
+                    OutboundHandshakeCompleted = answeredOurReq && !IsQuarantined(peer.Uid)
                 };
             }
 
+            // A uid quarantined before it handshaked never counts as answered: the message streams
+            // keep what they hold until they stop (design.md group 9 rule 11).
             return this with
             {
                 UniqueRemoteAddress = peer,
-                OutboundHandshakeCompleted = answeredOurReq
+                OutboundHandshakeCompleted = answeredOurReq && !IsQuarantined(peer.Uid)
             };
         }
 
         /// <summary>
         /// Computes the state that results from quarantining <paramref name="uid"/>. Acts ONLY
-        /// if <paramref name="uid"/> equals the current <see cref="UniqueRemoteAddress"/>'s uid —
-        /// a stale-uid request (from a superseded incarnation) is ignored. The caller
-        /// (<see cref="Association.Quarantine"/>) reports whether the uid was current via the
-        /// returned <c>Acted</c> flag; <c>NewState</c> is reference-equal to <c>this</c> when
-        /// nothing changed (already quarantined, or stale uid).
+        /// if <paramref name="uid"/> equals the current <see cref="UniqueRemoteAddress"/>'s uid.
+        /// Any other uid is only remembered: a superseded one stays cut off, and one that has not
+        /// handshaked yet is quarantined the moment it does (design.md group 9 rule 11). The caller
+        /// (<see cref="Association.Quarantine"/>) uses <c>Acted</c> to decide whether to log or
+        /// notify. A repeat request may notify again unless the UID has since closed.
         /// </summary>
         public (AssociationState NewState, bool Acted) Quarantine(long uid)
         {
-            if (UniqueRemoteAddress is not { } current || current.Uid != uid)
+            if (IsClosed(uid))
                 return (this, false);
+
+            if (UniqueRemoteAddress is not { } current || current.Uid != uid)
+                return (QuarantinedUids.Contains(uid) ? this : this with { QuarantinedUids = QuarantinedUids.Add(uid) }, false);
 
             if (QuarantinedUids.Contains(uid))
                 return (this, true);

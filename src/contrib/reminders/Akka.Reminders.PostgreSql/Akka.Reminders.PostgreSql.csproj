@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>$(NetStandardLibVersion)</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PackageId>Akka.Reminders.PostgreSql</PackageId>
+    <Description>PostgreSQL storage implementation for Akka.Reminders.</Description>
+    <PackageTags>$(AkkaPackageTags);reminders;sql;postgresql</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Akka.Reminders.Tests" />
+    <InternalsVisibleTo Include="Akka.Reminders.Benchmarks" />
+    <ProjectReference Include="..\Akka.Reminders\Akka.Reminders.csproj" />
+    <ProjectReference Include="..\Akka.Reminders.Sql.Shared\Akka.Reminders.Sql.Shared.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Akka.Event" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Npgsql" Version="10.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Remove="$([System.IO.Path]::GetDirectoryName($(DirectoryBuildPropsPath)))/README.md" />
+    <None Include="..\Akka.Reminders\README.md" Pack="true" PackagePath="\" />
+    <None Update="Scripts\PostgreSql-Create.sql" Pack="true" PackagePath="Scripts/PostgreSql-Create.sql" />
+    <EmbeddedResource Include="Scripts\PostgreSql-Create.sql" />
+  </ItemGroup>
+
+</Project>

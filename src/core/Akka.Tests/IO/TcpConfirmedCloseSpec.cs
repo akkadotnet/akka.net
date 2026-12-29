@@ -51,8 +51,7 @@ namespace Akka.Tests.IO
     public class TcpConfirmedCloseSpec : AkkaSpec
     {
         public TcpConfirmedCloseSpec(ITestOutputHelper output)
-            : base(@"akka.loglevel = DEBUG
-                     akka.io.tcp.trace-logging = true", output: output)
+            : base("akka.loglevel = TRACE", output: output)
         {
         }
 
@@ -359,7 +358,7 @@ namespace Akka.Tests.IO
             // drain has already finished -- this test is specifically about the "waiting on a
             // _peerClosed that will never come" hang, not the drain-completion race the other
             // specs in this file cover.
-            await EventFilter.Debug(contains: "FIN sent, waiting for peer FIN").ExpectOneAsync(() =>
+            await EventFilter.Trace(contains: "FIN sent, waiting for peer FIN").ExpectOneAsync(() =>
             {
                 handler.Send(connection, Tcp.Write.Create(payload.AsMemory()));
                 handler.Send(connection, Tcp.ConfirmedClose.Instance);
@@ -402,7 +401,7 @@ namespace Akka.Tests.IO
 
             // Wait until our FIN is actually sent (_outputShutdown) -- exercises the
             // "already drained" branch, where Close must finish right away.
-            await EventFilter.Debug(contains: "FIN sent, waiting for peer FIN").ExpectOneAsync(() =>
+            await EventFilter.Trace(contains: "FIN sent, waiting for peer FIN").ExpectOneAsync(() =>
             {
                 handler.Send(connection, Tcp.Write.Create(payload.AsMemory()));
                 handler.Send(connection, Tcp.ConfirmedClose.Instance);
@@ -535,7 +534,7 @@ namespace Akka.Tests.IO
             // PostStop to actually finish (its final, unconditional log line) before touching the
             // socket -- otherwise our own reads could race ahead of it and drain real backpressure
             // that was never actually stuck yet.
-            await EventFilter.Debug(contains: "sending close event").ExpectOneAsync(() =>
+            await EventFilter.Trace(contains: "sending close event").ExpectOneAsync(() =>
             {
                 Sys.Stop(handler.Ref);
                 return Task.CompletedTask;

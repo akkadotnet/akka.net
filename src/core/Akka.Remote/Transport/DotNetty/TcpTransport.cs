@@ -6,6 +6,7 @@
 //-----------------------------------------------------------------------
 
 using System;
+using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
@@ -101,25 +102,36 @@ namespace Akka.Remote.Transport.DotNetty
 
                 // Determine if this is client or server side based on handler type
                 var isClient = this is TcpClientHandler;
-                var detailedError = TlsErrorMessageBuilder.BuildTlsHandshakeErrorMessage(ex, isClient);
+                var transportFailure = isClient && IsTransportFailure(ex);
 
-                Log.Error(ex, "TLS handshake failed on channel [{0}->{1}](Id={2})\n{3}",
-                    context.Channel.LocalAddress, context.Channel.RemoteAddress,
-                    context.Channel.Id, detailedError);
-
-                // Only shutdown the ActorSystem if this is a client-side failure
-                // Server-side failures (incoming connections) should just reject the connection
-                if (isClient)
+                if (transportFailure)
                 {
-                    // Client-side: We initiated the connection and TLS failed - this is critical
-                    var cs = CoordinatedShutdown.Get(Transport.System);
-                    cs.Run(new TlsHandshakeFailureReason($"TLS handshake failed on outbound connection to [{context.Channel.RemoteAddress}]"));
+                    // Reset / closed channel: not a certificate problem, so no certificate advice. The
+                    // TlsHandshakeTask fault fails this association and EndpointManager gates and retries it.
+                    Log.Warning(ex, "TLS handshake to [{0}] failed due to a transport error; the association will be retried.",
+                        context.Channel.RemoteAddress);
                 }
                 else
                 {
-                    // Server-side: Someone connected to us with invalid TLS - just reject them
-                    Log.Warning("Rejected incoming connection from [{0}] due to TLS handshake failure. This is likely invalid or malicious traffic.",
-                        context.Channel.RemoteAddress);
+                    var detailedError = TlsErrorMessageBuilder.BuildTlsHandshakeErrorMessage(ex, isClient);
+
+                    Log.Error(ex, "TLS handshake failed on channel [{0}->{1}](Id={2})\n{3}",
+                        context.Channel.LocalAddress, context.Channel.RemoteAddress,
+                        context.Channel.Id, detailedError);
+
+                    if (isClient)
+                    {
+                        // Client-side: our own certificate / TLS configuration failed - no connection can ever
+                        // succeed, so this is critical
+                        var cs = CoordinatedShutdown.Get(Transport.System);
+                        cs.Run(new TlsHandshakeFailureReason($"TLS handshake failed on outbound connection to [{context.Channel.RemoteAddress}]"));
+                    }
+                    else
+                    {
+                        // Server-side: Someone connected to us with invalid TLS - just reject them
+                        Log.Warning("Rejected incoming connection from [{0}] due to TLS handshake failure. This is likely invalid or malicious traffic.",
+                            context.Channel.RemoteAddress);
+                    }
                 }
 
                 context.CloseAsync();
@@ -127,6 +139,34 @@ namespace Akka.Remote.Transport.DotNetty
             }
 
             base.UserEventTriggered(context, evt);
+        }
+
+        /// <summary>
+        /// Returns true when a TLS handshake failure was caused by the connection itself (reset, closed channel,
+        /// socket error) rather than by our certificate or TLS configuration. SslStream reports I/O failures
+        /// during the handshake as an AuthenticationException wrapping an IOException, so a transport exception
+        /// anywhere in the chain wins over the authentication/cryptographic types.
+        /// </summary>
+        internal static bool IsTransportFailure(Exception exception)
+        {
+            var transport = false;
+            var pending = new Stack<Exception>();
+            if (exception != null)
+                pending.Push(exception);
+
+            while (pending.Count > 0)
+            {
+                var current = pending.Pop();
+                if (current is System.IO.IOException or SocketException or ClosedChannelException)
+                    transport = true;
+                if (current is AggregateException agg)
+                    foreach (var inner in agg.InnerExceptions)
+                        pending.Push(inner);
+                else if (current.InnerException != null)
+                    pending.Push(current.InnerException);
+            }
+
+            return transport;
         }
 
         /// <summary>

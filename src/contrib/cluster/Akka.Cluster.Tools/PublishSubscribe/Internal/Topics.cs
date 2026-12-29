@@ -184,15 +184,18 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
             return Business(message) || DefaultReceive(message);
         }
 
+#nullable enable
         protected void Remove(IActorRef actorRef)
         {
-            Subscribers.Remove(actorRef);
+            if (Subscribers.Remove(actorRef) && Subscribers.Count == 0)
+                Context.Parent.Tell(LastSubscriberRemoved.Instance);
 
             if (Subscribers.Count == 0 && !Context.GetChildren().Any())
             {
                 PruneDeadline = Deadline.Now + EmptyTimeToLive;
             }
         }
+#nullable restore
     }
 
     /// <summary>
@@ -265,6 +268,7 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Internal
                     return true;
 
                 case Unsubscribed:
+                case LastSubscriberRemoved:
                     Context.Parent.Forward(message);
                     return true;
 

@@ -167,8 +167,7 @@ internal sealed class ConsumerController<T> : ReceiveActor, IWithTimers, IWithSt
             }
             else if (CurrentState.IsNextExpected(seqMsg))
             {
-                if (_log.IsDebugEnabled) // should really be tracing loglevel
-                    _log.Debug("Received SequencedMessage seqNr [{0}], delivering to consumer.", seqNr);
+                _log.Trace("Received SequencedMessage seqNr [{0}], delivering to consumer.", seqNr);
 
                 CurrentState = CurrentState.Copy(receivedSeqNr: seqNr);
                 Deliver(seqMsg);
@@ -238,7 +237,7 @@ internal sealed class ConsumerController<T> : ReceiveActor, IWithTimers, IWithSt
             var seqNr = seqMsg.SeqNr;
             if (CurrentState.IsProducerChanged(seqMsg))
             {
-                if (seqMsg.First && _log.IsDebugEnabled) // TODO: should really be trace
+                if (seqMsg.First && _log.IsDebugEnabled)
                     _log.Debug("Received first SequencedMessage from seqNr [{0}], delivering to consumer.", seqNr);
                 ReceiveChangedProducer(seqMsg);
             }
@@ -289,8 +288,8 @@ internal sealed class ConsumerController<T> : ReceiveActor, IWithTimers, IWithSt
         Receive<Confirmed>(_ =>
         {
             var seqNr = sequencedMessage.SeqNr;
-            if (_log.IsDebugEnabled)
-                _log.Debug("Received Confirmed seqNr [{0}] from consumer, stashed size [{1}].", seqNr, Stash.Count);
+            if (_log.IsTraceEnabled())
+                _log.Trace("Received Confirmed seqNr [{0}] from consumer, stashed size [{1}].", seqNr, Stash.Count);
 
             var requestedSeqNr = ComputeNextSeqNr();
             if (CurrentState.Stopping && Stash.IsEmpty)
@@ -348,7 +347,7 @@ internal sealed class ConsumerController<T> : ReceiveActor, IWithTimers, IWithSt
                 if (CurrentState.RequestedSeqNr - seqNr == Settings.FlowControlWindow / 2)
                 {
                     var newRequestedSeqNr = CurrentState.RequestedSeqNr + Settings.FlowControlWindow / 2;
-                    _log.Debug("Sending Request with confirmedSeqNr [{0}], requestUpToSeqNr [{1}]", seqNr,
+                    _log.Trace("Sending Request with confirmedSeqNr [{0}], requestUpToSeqNr [{1}]", seqNr,
                         newRequestedSeqNr);
                     CurrentState.ProducerController.Tell(new Request(seqNr, newRequestedSeqNr, ResendLost, false));
                     _retryTimer.Start(); // reset interval since Request was just sent
@@ -357,8 +356,7 @@ internal sealed class ConsumerController<T> : ReceiveActor, IWithTimers, IWithSt
 
                 if (sequencedMessage.Ack)
                 {
-                    if (_log.IsDebugEnabled)
-                        _log.Debug("Sending Ack seqNr [{0}]", seqNr);
+                    _log.Trace("Sending Ack seqNr [{0}]", seqNr);
                     CurrentState.ProducerController.Tell(new Ack(seqNr));
                 }
 
@@ -381,8 +379,8 @@ internal sealed class ConsumerController<T> : ReceiveActor, IWithTimers, IWithSt
             }
             else
             {
-                if (_log.IsDebugEnabled)
-                    _log.Debug(
+                if (_log.IsTraceEnabled())
+                    _log.Trace(
                         "Received SequencedMessage seqNr [{0}], stashing while waiting for consumer to confirm [{1}]. Stashed size [{2}].",
                         msg.SeqNr,
                         sequencedMessage.SeqNr, Stash.Count + 1);
@@ -576,7 +574,7 @@ internal sealed class ConsumerController<T> : ReceiveActor, IWithTimers, IWithSt
                 if (CurrentState.RequestedSeqNr - seqMsg.SeqNr == Settings.FlowControlWindow / 2)
                 {
                     var newRequestedSeqNr = CurrentState.RequestedSeqNr + Settings.FlowControlWindow / 2;
-                    _log.Debug(
+                    _log.Trace(
                         "Sending Request when collecting chunks seqNr [{0}], confirmedSeqNr [{1}], requestUpToSeqNr [{2}]",
                         seqMsg.SeqNr,
                         CurrentState.ConfirmedSeqNr, newRequestedSeqNr);

@@ -7,7 +7,9 @@
 
 using System;
 using Akka.Actor;
+using Akka.Cluster.SBR;
 using Akka.Configuration;
+using Akka.Util;
 
 namespace Akka.Cluster
 {
@@ -39,8 +41,7 @@ namespace Akka.Cluster
     }
 
     /// <summary>
-    /// Default downing provider used when no provider is configured and 'auto-down-unreachable-after'
-    /// is not enabled.
+    /// Downing provider used when no automatic downing provider is configured.
     /// </summary>
     public sealed class NoDowning : IDowningProvider
     {
@@ -69,6 +70,26 @@ namespace Akka.Cluster
     /// </summary>
     internal static class DowningProvider
     {
+#nullable enable
+        internal static Type ResolveType(string typeName)
+        {
+            if (AkkaFeatures.IsDynamicTypeLoadingSupported)
+                return Type.GetType(typeName, throwOnError: true)!;
+
+            if (Util.TypeExtensions.TrySplitTypeName(typeName, out var name, out var assembly)
+                && (assembly is null || string.Equals(assembly, "Akka.Cluster", StringComparison.OrdinalIgnoreCase)))
+            {
+                if (name == typeof(SplitBrainResolverProvider).FullName)
+                    return typeof(SplitBrainResolverProvider);
+                if (name == typeof(NoDowning).FullName)
+                    return typeof(NoDowning);
+            }
+
+            throw new ConfigurationException(AkkaFeatures.NotBuiltIn("akka.cluster.downing-provider-class",
+                typeName, "a built-in downing provider"));
+        }
+#nullable restore
+
         /// <summary>
         /// Loads the <see cref="IDowningProvider"/> from configuration and instantiates it via reflection.
         /// </summary>
@@ -88,7 +109,16 @@ namespace Akka.Cluster
             var extendedSystem = system as ExtendedActorSystem;
             try
             {
-                return (IDowningProvider)Activator.CreateInstance(downingProviderType, extendedSystem, cluster);
+                if (AkkaFeatures.IsDynamicTypeLoadingSupported)
+                    return (IDowningProvider)Activator.CreateInstance(downingProviderType, extendedSystem, cluster);
+
+                if (downingProviderType == typeof(SplitBrainResolverProvider))
+                    return new SplitBrainResolverProvider(extendedSystem, cluster);
+                if (downingProviderType == typeof(NoDowning))
+                    return new NoDowning(extendedSystem, cluster);
+
+                throw new ConfigurationException(AkkaFeatures.NotBuiltIn("akka.cluster.downing-provider-class",
+                    downingProviderType.FullName, "a built-in downing provider"));
             }
             catch (Exception e)
             {

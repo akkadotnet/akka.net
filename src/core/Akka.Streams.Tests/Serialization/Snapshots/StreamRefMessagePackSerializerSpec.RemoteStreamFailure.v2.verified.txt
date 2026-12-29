@@ -1,0 +1,7 @@
+﻿case: RemoteStreamFailure
+message-type: RemoteStreamFailure
+manifest: C
+serializer-id: 70
+byte-count: 8
+
+0000  81 01 a5 42 6f 6f 6d 21                           |...Boom!|

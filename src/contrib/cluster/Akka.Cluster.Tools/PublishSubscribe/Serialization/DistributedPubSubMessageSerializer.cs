@@ -26,12 +26,12 @@ namespace Akka.Cluster.Tools.PublishSubscribe.Serialization
     /// </summary>
     public class DistributedPubSubMessageSerializer : SerializerWithStringManifest
     {
-        private const string StatusManifest = "A";
-        private const string DeltaManifest = "B";
-        private const string SendManifest = "C";
-        private const string SendToAllManifest = "D";
-        private const string PublishManifest = "E";
-        private const string SendToOneSubscriberManifest = "F";
+        internal const string StatusManifest = "A";
+        internal const string DeltaManifest = "B";
+        internal const string SendManifest = "C";
+        internal const string SendToAllManifest = "D";
+        internal const string PublishManifest = "E";
+        internal const string SendToOneSubscriberManifest = "F";
 
         private readonly IDictionary<string, Func<byte[], object>> _fromBinaryMap;
 

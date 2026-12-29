@@ -50,7 +50,7 @@ public static class ShardingProducerController
     /// Marker interface for all commands handled by the <see cref="ShardingProducerController"/>.
     /// </summary>
     /// <typeparam name="T">The types of messages handled by the <see cref="ShardingProducerController"/>.</typeparam>
-    public interface IShardingProducerControllerCommand<T>
+    public interface IShardingProducerControllerCommand<T> : INoSerializationVerificationNeeded
     {
     }
 
@@ -82,7 +82,7 @@ public static class ShardingProducerController
     /// <typeparam name="T">The type of message that can be handled by the consumer actors.</typeparam>
     public sealed record RequestNext<T>(IActorRef SendNextTo, IActorRef AskNextToRef,
         ImmutableHashSet<string> EntitiesWithDemand,
-        ImmutableDictionary<string, int> BufferedForEntitiesWithoutDemand)
+        ImmutableDictionary<string, int> BufferedForEntitiesWithoutDemand) : INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Uses an Ask{T} to send the message to the SendNextTo actor and returns an Ack(long).
@@ -92,10 +92,11 @@ public static class ShardingProducerController
         /// <param name="cancellationToken">Optional - a CancellationToken.
         /// 
         /// Note: this token only cancels the receipt of the Ack (long) - it does not stop the message from being delivered.</param>
-        /// <returns>A task that will complete once the message has been successfully persisted by the <see cref="ProducerController"/>.</returns>
+        /// <returns>A task that will complete once the message has been successfully persisted by the <see cref="ProducerController"/>.
+        /// <c>akka.actor.ask-timeout</c> does not apply.</returns>
         public Task<long> AskNextTo(EntityId entityId, T msg, CancellationToken cancellationToken = default)
         {
-            return AskNextToRef.Ask<long>(Wrapper, cancellationToken: cancellationToken, timeout: null);
+            return AskNextToRef.Ask<long>(Wrapper, Timeout.InfiniteTimeSpan, cancellationToken);
 
             MessageWithConfirmation<T> Wrapper(IActorRef r)
             {
@@ -175,11 +176,11 @@ public static class ShardingProducerController
         }
     }
 
-    internal sealed record Ack(string OutKey, long ConfirmedSeqNr);
+    internal sealed record Ack(string OutKey, long ConfirmedSeqNr) : INoSerializationVerificationNeeded;
 
-    internal sealed record AskTimeout(string OutKey, long OutSeqNr);
+    internal sealed record AskTimeout(string OutKey, long OutSeqNr) : INoSerializationVerificationNeeded;
 
-    internal sealed class WrappedRequestNext<T>
+    internal sealed class WrappedRequestNext<T> : INoSerializationVerificationNeeded
     {
         public WrappedRequestNext(ProducerController.RequestNext<T> requestNext)
         {
@@ -189,23 +190,23 @@ public static class ShardingProducerController
         public ProducerController.RequestNext<T> RequestNext { get; }
     }
 
-    internal sealed record Msg(ShardingEnvelope Envelope, long AlreadyStored)
+    internal sealed record Msg(ShardingEnvelope Envelope, long AlreadyStored) : INoSerializationVerificationNeeded
     {
         public bool IsAlreadyStored => AlreadyStored > 0;
     }
 
-    internal sealed record LoadStateReply<T>(DurableProducerQueue.State<T> State);
+    internal sealed record LoadStateReply<T>(DurableProducerQueue.State<T> State) : INoSerializationVerificationNeeded;
 
-    internal sealed record LoadStateFailed(int Attempt);
+    internal sealed record LoadStateFailed(int Attempt) : INoSerializationVerificationNeeded;
 
-    internal sealed record StoreMessageSentReply(DurableProducerQueue.StoreMessageSentAck Ack);
+    internal sealed record StoreMessageSentReply(DurableProducerQueue.StoreMessageSentAck Ack) : INoSerializationVerificationNeeded;
 
     internal sealed record StoreMessageSentFailed<T>(DurableProducerQueue.MessageSent<T> MessageSent,
-        int Attempt);
+        int Attempt) : INoSerializationVerificationNeeded;
 
-    internal sealed record StoreMessageSentCompleted<T>(DurableProducerQueue.MessageSent<T> MessageSent);
+    internal sealed record StoreMessageSentCompleted<T>(DurableProducerQueue.MessageSent<T> MessageSent) : INoSerializationVerificationNeeded;
 
-    internal sealed class DurableQueueTerminated
+    internal sealed class DurableQueueTerminated : INoSerializationVerificationNeeded
     {
         public static readonly DurableQueueTerminated Instance = new();
 
@@ -239,7 +240,8 @@ public static class ShardingProducerController
     internal record struct OutState<T>
     {
         public OutState(EntityId EntityId, IActorRef ProducerController, Option<IActorRef> NextTo,
-            ImmutableList<Buffered<T>> Buffered, long SeqNr, ImmutableList<Unconfirmed<T>> Unconfirmed, long LastUsed)
+            ImmutableList<Buffered<T>> Buffered, long SeqNr, ImmutableList<Unconfirmed<T>> Unconfirmed, long LastUsed,
+            bool Stopping = false)
         {
             this.EntityId = EntityId;
             this.ProducerController = ProducerController;
@@ -248,6 +250,7 @@ public static class ShardingProducerController
             this.SeqNr = SeqNr;
             this.Unconfirmed = Unconfirmed;
             this.LastUsed = LastUsed;
+            this.Stopping = Stopping;
 
             if (NextTo.HasValue && Buffered.Any())
                 throw new IllegalStateException("NextTo and Buffered shouldn't both be nonEmpty");
@@ -260,6 +263,14 @@ public static class ShardingProducerController
         public long SeqNr { get; init; }
         public ImmutableList<Unconfirmed<T>> Unconfirmed { get; init; }
         public long LastUsed { get; init; }
+
+        /// <summary>
+        /// The per-entity <see cref="ProducerController"/> has been stopped but has not reported
+        /// termination yet. Its name is still reserved in this actor's children container, so a
+        /// replacement cannot be created until <see cref="Terminated"/> arrives. Messages arriving
+        /// in the meantime are buffered.
+        /// </summary>
+        public bool Stopping { get; init; }
     };
 
     internal readonly record struct State<T>(long CurrentSeqNr, IActorRef Producer,

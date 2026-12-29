@@ -269,6 +269,7 @@ akka {
             ""System.Object"" = hyperion
         }
         serialization-settings.hyperion.disallow-unsafe-type = false
+        serialization-settings.allow-unregistered-types = on
     }
 }");
             var system = ActorSystem.Create("unsafeSystem", config);
@@ -300,6 +301,7 @@ akka {
         serialization-bindings {
             ""System.Object"" = hyperion
         }
+        serialization-settings.allow-unregistered-types = on
     }
 }");
             var system = ActorSystem.Create("unsafeSystem", config);

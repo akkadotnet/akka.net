@@ -21,7 +21,10 @@ namespace Akka.Tests.Delivery;
 
 public class ProducerControllerSpec : TestKit.Xunit.TestKit
 {
-    private static readonly Config Config = "akka.reliable-delivery.consumer-controller.flow-control-window = 20";
+    private static readonly Config Config = """
+        akka.reliable-delivery.consumer-controller.flow-control-window = 20
+        akka.actor.ask-timeout = 100ms
+        """;
 
     public ProducerControllerSpec(ITestOutputHelper output) : base(
         Config.WithFallback(TestSerializer.Config), output: output)
@@ -224,6 +227,26 @@ public class ProducerControllerSpec : TestKit.Xunit.TestKit
         await replyTo.ExpectMsgAsync(5L);
     }
     
+    [Fact]
+    public async Task Should_WaitForConfirmation_When_AskNextToOutlivesDefaultAskTimeout()
+    {
+        NextId();
+        var consumerControllerProbe = CreateTestProbe();
+        var producerController = Sys.ActorOf(ProducerController.Create<Job>(Sys, ProducerId, Option<Props>.None),
+            $"producerController-{_idCount}");
+        var producerProbe = CreateTestProbe();
+        producerController.Tell(new ProducerController.Start<Job>(producerProbe.Ref));
+        producerController.Tell(new ProducerController.RegisterConsumer<Job>(consumerControllerProbe.Ref));
+
+        var confirmed = (await producerProbe.ExpectMsgAsync<ProducerController.RequestNext<Job>>()).AskNextTo(new Job("msg-1"));
+        await consumerControllerProbe.ExpectMsgAsync(SequencedMessage(ProducerId, 1, producerController, ack: true));
+
+        // Confirm only after the configured ask-timeout has passed.
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        producerController.Tell(new ProducerController.Request(1L, 10L, true, false));
+        (await confirmed).Should().Be(1L);
+    }
+
     [Fact]
     public async Task ProducerController_should_reply_to_MessageWithConfirmation_when_Chunking()
     {

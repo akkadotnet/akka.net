@@ -15,11 +15,11 @@ namespace Akka.Remote.Artery
     /// <summary>
     /// INTERNAL API.
     ///
-    /// Source-generated V2 MessagePack serializer for ALL NINE Artery control/handshake/reliable-
+    /// Source-generated V2 MessagePack serializer for ALL TEN Artery control/handshake/reliable-
     /// system-message-delivery messages (<see cref="HandshakeReq"/> / <see cref="HandshakeRsp"/> /
     /// <see cref="ArteryHeartbeat"/> / <see cref="ArteryHeartbeatRsp"/> / <see cref="ArteryQuarantined"/> /
     /// <see cref="Ack"/> / <see cref="Nack"/> / <see cref="SystemMessageEnvelope"/> /
-    /// <see cref="ClearSystemMessageDelivery"/>).
+    /// <see cref="ClearSystemMessageDelivery"/> / <see cref="ActorSystemTerminating"/>).
     ///
     /// <para>
     /// This class used to be hand-rolled (see git history) because the <c>Akka.Serialization.V2</c>
@@ -81,6 +81,8 @@ namespace Akka.Remote.Artery
         /// </summary>
         public const string QuarantinedManifest = "QRN";
 
+        public const string TerminatingManifest = "AST";
+
         /// <summary>
         /// The manifest for <see cref="Ack"/> (design.md gate G3, reliable system-message delivery).
         /// </summary>
@@ -106,9 +108,9 @@ namespace Akka.Remote.Artery
         /// AOT-safe, explicit alternative to reflection-based (HOCON class-name) construction. Not
         /// used by <c>RemoteSerializers</c>' registration (which constructs this class directly through
         /// the classic <c>Serializer</c> contract), but available for
-        /// <see cref="Akka.Serialization.V2.SerializerRegistration.CreateSetup(Akka.Serialization.V2.SerializerRegistration[])"/>-based
+        /// <see cref="Akka.Serialization.SerializationSetup"/>-based
         /// composition.
         /// </summary>
-        public static partial SerializerRegistration CreateRegistration();
+        public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
     }
 }

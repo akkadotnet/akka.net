@@ -199,9 +199,19 @@ namespace Akka.Persistence.Fsm
         }
 
         /// <summary>
+        /// Lets the persistence serializer read a snapshot without reflection.
+        /// </summary>
+        internal interface IPersistentFSMSnapshot
+        {
+            string StateIdentifier { get; }
+            object Data { get; }
+            TimeSpan? Timeout { get; }
+        }
+
+        /// <summary>
         /// FSM state and data snapshot
         /// </summary>
-        public class PersistentFSMSnapshot<TD> : IMessage
+        public class PersistentFSMSnapshot<TD> : IMessage, IPersistentFSMSnapshot
         {
             /// <summary>
             /// Initializes a new instance of the <see cref="PersistentFSMSnapshot{TD}"/> class.
@@ -225,6 +235,8 @@ namespace Akka.Persistence.Fsm
             /// FSM state data.
             /// </summary>
             public TD Data { get; }
+
+            object IPersistentFSMSnapshot.Data => Data;
 
             /// <summary>
             /// FSM state timeout.

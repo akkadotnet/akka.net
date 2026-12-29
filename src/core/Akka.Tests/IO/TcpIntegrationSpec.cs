@@ -42,10 +42,9 @@ namespace Akka.Tests.IO
 
 
         public TcpIntegrationSpec(ITestOutputHelper output)
-            : base($@"akka.loglevel = DEBUG
+            : base($@"akka.loglevel = TRACE
                      akka.actor.serialize-creators = on
                      akka.actor.serialize-messages = on
-                     akka.io.tcp.trace-logging = true
                      akka.io.tcp.write-commands-queue-max-size = {InternalConnectionActorMaxQueueSize}", output: output)
         { }
 
@@ -74,6 +73,30 @@ namespace Akka.Tests.IO
                 await VerifyActorTermination(actors.ClientConnection);
                 await VerifyActorTermination(actors.ServerConnection);
             });
+        }
+
+        [Fact(DisplayName = nameof(Should_CloseConnection_When_SelfRegisteredClientStops))]
+        public async Task Should_CloseConnection_When_SelfRegisteredClientStops()
+        {
+            var server = CreateTestProbe();
+            server.Send(Sys.Tcp(), new Tcp.Bind(server.Ref, new IPEndPoint(IPAddress.Loopback, 0)));
+            var bound = await server.ExpectMsgAsync<Tcp.Bound>(TimeSpan.FromSeconds(3));
+
+            var client = CreateTestProbe();
+            client.Send(Sys.Tcp(), new Tcp.Connect(bound.LocalAddress));
+            await client.ExpectMsgAsync<Tcp.Connected>(TimeSpan.FromSeconds(3));
+            var connection = client.LastSender;
+            client.Send(connection, new Tcp.Register(client.Ref));
+
+            await server.ExpectMsgAsync<Tcp.Connected>(TimeSpan.FromSeconds(3));
+            server.Reply(new Tcp.Register(server.Ref));
+
+            // Wait for a write acknowledgment so the client is registered before it stops.
+            client.Send(connection, Tcp.Write.Create(new byte[] { 42 }, Ack.Instance));
+            await client.ExpectMsgAsync<Ack>(TimeSpan.FromSeconds(3));
+            await WatchAsync(connection);
+            Sys.Stop(client.Ref);
+            await ExpectTerminatedAsync(connection, TimeSpan.FromSeconds(3));
         }
 
         [Fact]
@@ -520,35 +543,19 @@ namespace Akka.Tests.IO
         [Fact]
         public async Task Should_report_CommandFailed_when_outgoing_connection_is_refused()
         {
-            // Regression guard for https://github.com/akkadotnet/akka.net/issues/8195
-            //
-            // When a connect attempt fails, TcpOutgoingConnection schedules a retry. The retry
-            // used to run on the scheduler thread, so any exception it threw (e.g.
-            // PlatformNotSupportedException on Linux when reusing a socket after a failed
-            // connect) was logged and swallowed by the scheduler - the commander was never
-            // told and stayed stuck forever. The retry now runs inside the actor's message
-            // loop, so any such failure is surfaced to the commander as Tcp.CommandFailed.
-            //
-            // The commander must always end up receiving CommandFailed rather than hanging.
+            // https://github.com/akkadotnet/akka.net/issues/8195 and https://github.com/akkadotnet/akka.net/issues/9307
+            // The commander must be told about a refused connect, with the socket's own error, on every platform.
             var connectCommander = CreateTestProbe();
 
-            // Bind a socket to grab a free loopback port, then release it so the
-            // connection attempt is refused.
-            int port;
-            using (var probeSocket = new Socket(SocketType.Stream, ProtocolType.Tcp))
-            {
-                probeSocket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-                port = ((IPEndPoint)probeSocket.LocalEndPoint).Port;
-            }
+            // Bound but not listening, so the connect is refused and nothing else can take the port.
+            using var boundSocket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            boundSocket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
 
-            // A connect timeout makes the outcome deterministic across platforms: on Linux the
-            // refused connection fails fast and drives the retry path, while on platforms where
-            // connecting to an unused port does not fail fast (e.g. Windows), the connect-timeout
-            // ReceiveTimeout still guarantees CommandFailed is delivered.
-            connectCommander.Send(Sys.Tcp(),
-                new Tcp.Connect(new IPEndPoint(IPAddress.Loopback, port), timeout: TimeSpan.FromSeconds(3)));
+            connectCommander.Send(Sys.Tcp(), new Tcp.Connect(boundSocket.LocalEndPoint));
 
-            await connectCommander.ExpectMsgAsync<Tcp.CommandFailed>(TimeSpan.FromSeconds(20));
+            var failed = await connectCommander.ExpectMsgAsync<Tcp.CommandFailed>(TimeSpan.FromSeconds(20));
+            failed.Cause.Value.Should().BeOfType<SocketException>()
+                .Which.SocketErrorCode.Should().Be(SocketError.ConnectionRefused);
         }
 
         [Fact]

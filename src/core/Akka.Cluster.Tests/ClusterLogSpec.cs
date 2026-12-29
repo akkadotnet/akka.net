@@ -20,7 +20,6 @@ namespace Akka.Cluster.Tests
     {
         public const string Config = @"
             akka.cluster {
-              auto-down-unreachable-after = 0s
               publish-stats-interval = 0s # always, when it happens
               run-coordinated-shutdown-when-down = off
             }
@@ -96,7 +95,14 @@ namespace Akka.Cluster.Tests
                 .Info(contains: expected)
                 .ExpectOneAsync(Timeout, async () =>
                 {
-                    _cluster.Down(_selfAddress);
+                    var events = CreateTestProbe();
+                    Sys.EventStream.Subscribe(events.Ref, typeof(IClusterDiagnosticEvent));
+                    _cluster.Down(_selfAddress, "maintenance");
+                    var request = await events.ExpectMsgAsync<MembershipChangeRequested>(Timeout);
+                    Assert.Equal(MembershipOperation.Down, request.Operation);
+                    Assert.Equal(MembershipRequestSource.Api, request.Source);
+                    Assert.Equal("maintenance", request.Reason);
+                    Assert.Equal(_selfAddress, request.Target);
                     // IsTerminated is set at the start of Shutdown(), which is
                     // called by ShutdownSelfWhenDown() on the next LeaderActionsTick
                     // after the expected log message is emitted.
@@ -134,8 +140,10 @@ namespace Akka.Cluster.Tests
             : base(output)
         { }
 
-        [Fact]
-        public async Task A_cluster_must_not_log_verbose_cluster_events_by_default()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task A_cluster_must_not_log_verbose_cluster_events_by_default(bool staleIncarnation)
         {
             _cluster.Settings.LogInfoVerbose.ShouldBeFalse();
 
@@ -162,7 +170,17 @@ namespace Akka.Cluster.Tests
                 .Info(contains: downLogMessage)
                 .ExpectAsync(0, async () =>
                 {
-                    _cluster.Down(_selfAddress);
+                    var events = CreateTestProbe();
+                    Sys.EventStream.Subscribe(events.Ref, typeof(MembershipChangeRequested));
+                    var self = _cluster.SelfUniqueAddress;
+                    var target = staleIncarnation ? new UniqueAddress(self.Address, self.Uid ^ 1) : self;
+                    _cluster.Down(target, MembershipRequestSource.SplitBrainResolver);
+                    var request = await events.ExpectMsgAsync<MembershipChangeRequested>(Timeout);
+                    Assert.Equal(MembershipRequestSource.SplitBrainResolver, request.Source);
+                    Assert.Equal(staleIncarnation ? null : self, request.Member?.UniqueAddress);
+                    Assert.Equal<MemberStatus?>(staleIncarnation ? null : MemberStatus.Up, request.Member?.Status);
+                    Assert.Equal<bool?>(staleIncarnation ? null : true, request.IsReachable);
+
                     // Wait for the cluster to shut down, confirming that
                     // MemberDowned events have been published and the
                     // EventBusListener has had a chance to log them.

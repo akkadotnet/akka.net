@@ -39,6 +39,10 @@ The Akka.Cluster.Sharding.Delivery relationship consists of the following actors
 
 In order to make use of Akka.Cluster.Sharding.Delivery, we have to change the way we spawn our `ShardRegion`'s entity actors:
 
+Call `DeliverySerialization.Register<T>(system)` on every node that hosts the shard region before
+starting sharding. Use the same protocol type `T` that you pass to `ShardingConsumerController.Create<T>`.
+The node deserializes the first delivery before it creates the entity's controller.
+
 [!code-csharp[Launching ShardRegion with ShardingConsumerController configured](../../../src/examples/Cluster/ClusterSharding/ShoppingCart/Program.cs?name=LaunchShardRegion)]
 
 1. The `ShardingConsumerController` needs to be the actor initially created by the `ShardRegion` each time an entity is spawned;

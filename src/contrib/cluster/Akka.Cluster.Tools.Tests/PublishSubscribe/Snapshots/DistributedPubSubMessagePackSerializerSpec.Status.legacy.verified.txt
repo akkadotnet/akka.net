@@ -1,0 +1,9 @@
+﻿case: Status
+message-type: Status
+manifest: A
+serializer-id: 9
+byte-count: 45
+
+0000  0a 29 0a 1f 0a 06 70 75  62 73 75 62 12 08 31 30  |.)....pubsub..10|
+0010  2e 30 2e 30 2e 31 18 f8  13 22 08 61 6b 6b 61 2e  |.0.0.1...".akka.|
+0020  74 63 70 10 91 b0 b4 86  de c3 0e 10 01           |tcp..........|

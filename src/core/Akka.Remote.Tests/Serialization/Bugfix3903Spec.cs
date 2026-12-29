@@ -20,6 +20,7 @@ namespace Akka.Remote.Tests.Serialization
     {
         // hocon config enabling akka.remote
         private static readonly Config Config = @"akka.actor.provider = remote
+                                                    akka.actor.serialization-settings.allow-unregistered-types = on
                                                     akka.remote.dot-netty.tcp.hostname = localhost
                                                     akka.remote.dot-netty.tcp.port = 0";
 
@@ -109,7 +110,8 @@ namespace Akka.Remote.Tests.Serialization
                 
                 // cause the child to crash
                 child.Tell(EchoActor.Fail.Instance);
-                var exception = ExpectMsg<ApplicationException>();
+                var exception = await ExpectMsgAsync<RemoteException>();
+                exception.OriginalTypeName.Should().StartWith("System.ApplicationException,");
                 exception.Message.Should().Be("fail");
                 ExpectTerminated(child);
             }

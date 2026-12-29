@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
+using Akka.Actor;
 
 namespace Akka.Cluster.Sharding
 {
@@ -18,7 +19,7 @@ namespace Akka.Cluster.Sharding
     /// <summary>
     /// The result of a group query and metadata.
     /// </summary>
-    internal sealed class ShardsQueryResult<T>
+    internal sealed class ShardsQueryResult<T> : INoSerializationVerificationNeeded
     {
         /// <summary>
         ///

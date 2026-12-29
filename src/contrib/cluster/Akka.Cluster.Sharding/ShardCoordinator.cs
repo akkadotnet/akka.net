@@ -5,13 +5,16 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
 using Akka.Actor;
+using Akka.Cluster.Sharding.Serialization;
 using Akka.Event;
+using Akka.Serialization.V2;
 
 namespace Akka.Cluster.Sharding
 {
@@ -27,7 +30,7 @@ namespace Akka.Cluster.Sharding
         /// <summary>
         /// Used as a special termination message from <see cref="ClusterSharding"/>
         /// </summary>
-        internal sealed class Terminate : IDeadLetterSuppression
+        internal sealed class Terminate : IDeadLetterSuppression, INoSerializationVerificationNeeded
         {
             public static readonly Terminate Instance = new();
 
@@ -50,12 +53,14 @@ namespace Akka.Cluster.Sharding
         /// <see cref="Sharding.ShardRegion"/> registers to <see cref="ShardCoordinator"/>, until it receives <see cref="RegisterAck"/>.
         /// </summary>
         [Serializable]
-        internal sealed class Register : ICoordinatorCommand, IDeadLetterSuppression, IEquatable<Register>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.RegisterManifest)]
+        internal sealed class Register : ICoordinatorCommand, IDeadLetterSuppression, IEquatable<Register>, IShardingWireMessage
         {
             /// <summary>
             /// Reference to a shard region actor.
             /// </summary>
-            public readonly IActorRef ShardRegion;
+            [AkkaField(1)]
+            internal readonly IActorRef ShardRegion;
 
             /// <summary>
             /// Creates a new <see cref="Register"/> request for a given <paramref name="shardRegion"/>.
@@ -69,12 +74,12 @@ namespace Akka.Cluster.Sharding
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as Register);
             }
 
-            public bool Equals(Register other)
+            public bool Equals(Register? other)
             {
                 if (other is null) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -98,12 +103,14 @@ namespace Akka.Cluster.Sharding
         /// <see cref="ShardRegion"/> in proxy only mode registers to <see cref="ShardCoordinator"/>, until it receives <see cref="RegisterAck"/>.
         /// </summary>
         [Serializable]
-        internal sealed class RegisterProxy : ICoordinatorCommand, IDeadLetterSuppression, IEquatable<RegisterProxy>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.RegisterProxyManifest)]
+        internal sealed class RegisterProxy : ICoordinatorCommand, IDeadLetterSuppression, IEquatable<RegisterProxy>, IShardingWireMessage
         {
             /// <summary>
             /// Reference to a shard region proxy actor.
             /// </summary>
-            public readonly IActorRef ShardRegionProxy;
+            [AkkaField(1)]
+            internal readonly IActorRef ShardRegionProxy;
 
             /// <summary>
             /// Creates a new <see cref="RegisterProxy"/> request for a given <paramref name="shardRegionProxy"/>.
@@ -117,12 +124,12 @@ namespace Akka.Cluster.Sharding
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as RegisterProxy);
             }
 
-            public bool Equals(RegisterProxy other)
+            public bool Equals(RegisterProxy? other)
             {
                 if (other is null) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -145,12 +152,14 @@ namespace Akka.Cluster.Sharding
         /// <summary>
         /// Acknowledgement from <see cref="ShardCoordinator"/> that <see cref="Register"/> or <see cref="RegisterProxy"/> was successful.
         /// </summary>
-        internal sealed class RegisterAck : ICoordinatorMessage, IEquatable<RegisterAck>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.RegisterAckManifest)]
+        internal sealed class RegisterAck : ICoordinatorMessage, IEquatable<RegisterAck>, IShardingWireMessage
         {
             /// <summary>
             /// Gets the coordinator actor reference returned in the registration acknowledgement.
             /// </summary>
-            public readonly IActorRef Coordinator;
+            [AkkaField(1)]
+            internal readonly IActorRef Coordinator;
 
             /// <summary>
             /// Creates a successful registration acknowledgement containing the coordinator reference.
@@ -164,12 +173,12 @@ namespace Akka.Cluster.Sharding
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as RegisterAck);
             }
 
-            public bool Equals(RegisterAck other)
+            public bool Equals(RegisterAck? other)
             {
                 if (other is null) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -195,12 +204,14 @@ namespace Akka.Cluster.Sharding
         /// to the <see cref="ShardCoordinator"/>.
         /// </summary>
         [Serializable]
-        internal sealed class GetShardHome : ICoordinatorCommand, IDeadLetterSuppression, IEquatable<GetShardHome>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.GetShardHomeManifest)]
+        internal sealed class GetShardHome : ICoordinatorCommand, IDeadLetterSuppression, IEquatable<GetShardHome>, IShardingWireMessage
         {
             /// <summary>
             /// Gets the shard id whose responsible region is requested.
             /// </summary>
-            public readonly ShardId Shard;
+            [AkkaField(1)]
+            internal readonly ShardId Shard;
 
             /// <summary>
             /// Creates a request for the coordinator to resolve a shard's responsible region.
@@ -214,12 +225,12 @@ namespace Akka.Cluster.Sharding
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as GetShardHome);
             }
 
-            public bool Equals(GetShardHome other)
+            public bool Equals(GetShardHome? other)
             {
                 if (other is null) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -243,16 +254,19 @@ namespace Akka.Cluster.Sharding
         /// <see cref="ShardCoordinator"/> replies with this message for <see cref="GetShardHome"/> requests.
         /// </summary>
         [Serializable]
-        internal sealed class ShardHome : ICoordinatorMessage, IEquatable<ShardHome>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.ShardHomeManifest)]
+        internal sealed class ShardHome : ICoordinatorMessage, IEquatable<ShardHome>, IShardingWireMessage
         {
             /// <summary>
             /// Gets the shard id associated with this region reference.
             /// </summary>
-            public readonly ShardId Shard;
+            [AkkaField(1)]
+            internal readonly ShardId Shard;
             /// <summary>
             /// Gets the actor reference of the region responsible for the shard.
             /// </summary>
-            public readonly IActorRef Ref;
+            [AkkaField(2)]
+            internal readonly IActorRef Ref;
 
             /// <summary>
             /// Creates a shard-home reply containing the shard id and its responsible region.
@@ -268,12 +282,12 @@ namespace Akka.Cluster.Sharding
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as ShardHome);
             }
 
-            public bool Equals(ShardHome other)
+            public bool Equals(ShardHome? other)
             {
                 if (other is null) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -303,12 +317,14 @@ namespace Akka.Cluster.Sharding
         /// <see cref="ShardCoordinator"/> informs a <see cref="ShardRegion"/> that it is hosting this shard
         /// </summary>
         [Serializable]
-        internal sealed class HostShard : ICoordinatorMessage, IEquatable<HostShard>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.HostShardManifest)]
+        internal sealed class HostShard : ICoordinatorMessage, IEquatable<HostShard>, IShardingWireMessage
         {
             /// <summary>
             /// Gets the id of the shard the coordinator has asked this region to host.
             /// </summary>
-            public readonly ShardId Shard;
+            [AkkaField(1)]
+            internal readonly ShardId Shard;
 
             /// <summary>
             /// Creates a request for a region to host the specified shard.
@@ -322,12 +338,12 @@ namespace Akka.Cluster.Sharding
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as HostShard);
             }
 
-            public bool Equals(HostShard other)
+            public bool Equals(HostShard? other)
             {
                 if (other is null) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -351,12 +367,14 @@ namespace Akka.Cluster.Sharding
         /// Acknowledges that a region accepted hosting a shard; it does not confirm that the shard has initialized.
         /// </summary>
         [Serializable]
-        internal sealed class ShardStarted : ICoordinatorMessage, IEquatable<ShardStarted>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.ShardStartedManifest)]
+        internal sealed class ShardStarted : ICoordinatorMessage, IEquatable<ShardStarted>, IShardingWireMessage
         {
             /// <summary>
             /// Gets the id of the shard whose hosting was acknowledged.
             /// </summary>
-            public readonly ShardId Shard;
+            [AkkaField(1)]
+            internal readonly ShardId Shard;
 
             /// <summary>
             /// Creates an acknowledgement that the region accepted hosting the requested shard.
@@ -370,12 +388,12 @@ namespace Akka.Cluster.Sharding
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as ShardStarted);
             }
 
-            public bool Equals(ShardStarted other)
+            public bool Equals(ShardStarted? other)
             {
                 if (other is null) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -404,12 +422,14 @@ namespace Akka.Cluster.Sharding
         /// <see cref="HandOff" /> to the <see cref="ShardRegion" /> responsible for the shard.
         /// </summary>
         [Serializable]
-        internal sealed class BeginHandOff : ICoordinatorMessage, IEquatable<BeginHandOff>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.BeginHandOffManifest)]
+        internal sealed class BeginHandOff : ICoordinatorMessage, IEquatable<BeginHandOff>, IShardingWireMessage
         {
             /// <summary>
             /// Gets the id of the shard whose handoff is being prepared.
             /// </summary>
-            public readonly ShardId Shard;
+            [AkkaField(1)]
+            internal readonly ShardId Shard;
 
             /// <summary>
             /// Creates a notification asking regions to stop routing to the shard before handoff.
@@ -423,12 +443,12 @@ namespace Akka.Cluster.Sharding
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as BeginHandOff);
             }
 
-            public bool Equals(BeginHandOff other)
+            public bool Equals(BeginHandOff? other)
             {
                 if (other is null) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -453,12 +473,14 @@ namespace Akka.Cluster.Sharding
         /// Acknowledgement of <see cref="BeginHandOff"/>
         /// </summary>
         [Serializable]
-        internal sealed class BeginHandOffAck : ICoordinatorCommand, IEquatable<BeginHandOffAck>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.BeginHandOffAckManifest)]
+        internal sealed class BeginHandOffAck : ICoordinatorCommand, IEquatable<BeginHandOffAck>, IShardingWireMessage
         {
             /// <summary>
             /// Gets the id of the shard for which a region acknowledged <see cref="BeginHandOff"/>.
             /// </summary>
-            public readonly ShardId Shard;
+            [AkkaField(1)]
+            internal readonly ShardId Shard;
 
             /// <summary>
             /// Creates an acknowledgement that a region has received the begin-handoff request.
@@ -472,12 +494,12 @@ namespace Akka.Cluster.Sharding
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as BeginHandOffAck);
             }
 
-            public bool Equals(BeginHandOffAck other)
+            public bool Equals(BeginHandOffAck? other)
             {
                 if (other is null) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -504,12 +526,14 @@ namespace Akka.Cluster.Sharding
         /// all entities have terminated reply with <see cref="ShardStopped"/> to the <see cref="ShardCoordinator"/>.
         /// </summary>
         [Serializable]
-        internal sealed class HandOff : ICoordinatorMessage, IEquatable<HandOff>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.HandOffManifest)]
+        internal sealed class HandOff : ICoordinatorMessage, IEquatable<HandOff>, IShardingWireMessage
         {
             /// <summary>
             /// Gets the id of the shard whose entities should be stopped for handoff.
             /// </summary>
-            public readonly ShardId Shard;
+            [AkkaField(1)]
+            internal readonly ShardId Shard;
 
             /// <summary>
             /// Creates a request for the responsible region to stop entities in a shard for handoff.
@@ -523,12 +547,12 @@ namespace Akka.Cluster.Sharding
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as HandOff);
             }
 
-            public bool Equals(HandOff other)
+            public bool Equals(HandOff? other)
             {
                 if (other is null) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -552,12 +576,14 @@ namespace Akka.Cluster.Sharding
         /// Reply to <see cref="HandOff"/> when all entities in the shard have been terminated.
         /// </summary>
         [Serializable]
-        internal sealed class ShardStopped : ICoordinatorCommand, IEquatable<ShardStopped>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.ShardStoppedManifest)]
+        internal sealed class ShardStopped : ICoordinatorCommand, IEquatable<ShardStopped>, IShardingWireMessage
         {
             /// <summary>
             /// Gets the id of the shard whose handoff has completed.
             /// </summary>
-            public readonly ShardId Shard;
+            [AkkaField(1)]
+            internal readonly ShardId Shard;
 
             /// <summary>
             /// Creates a notification that the shard's entities have stopped for handoff.
@@ -571,12 +597,12 @@ namespace Akka.Cluster.Sharding
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as ShardStopped);
             }
 
-            public bool Equals(ShardStopped other)
+            public bool Equals(ShardStopped? other)
             {
                 if (other is null) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -601,12 +627,14 @@ namespace Akka.Cluster.Sharding
         /// Notification when the entire shard region has stopped
         /// </summary>
         [Serializable]
-        internal sealed class RegionStopped : ICoordinatorCommand, IEquatable<RegionStopped>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.RegionStoppedManifest)]
+        internal sealed class RegionStopped : ICoordinatorCommand, IEquatable<RegionStopped>, IShardingWireMessage
         {
             /// <summary>
             /// Gets the actor reference of the shard region that stopped.
             /// </summary>
-            public IActorRef ShardRegion { get; }
+            [AkkaField(1)]
+            internal IActorRef ShardRegion { get; }
 
             /// <summary>
             /// Creates a notification that a shard region actor has stopped.
@@ -620,12 +648,12 @@ namespace Akka.Cluster.Sharding
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as RegionStopped);
             }
 
-            public bool Equals(RegionStopped other)
+            public bool Equals(RegionStopped? other)
             {
                 if (other is null) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -650,12 +678,14 @@ namespace Akka.Cluster.Sharding
         /// <see cref="Sharding.ShardRegion"/> requests full handoff to be able to shutdown gracefully.
         /// </summary>
         [Serializable]
-        internal sealed class GracefulShutdownRequest : ICoordinatorCommand, IDeadLetterSuppression, IEquatable<GracefulShutdownRequest>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.GracefulShutdownReqManifest)]
+        internal sealed class GracefulShutdownRequest : ICoordinatorCommand, IDeadLetterSuppression, IEquatable<GracefulShutdownRequest>, IShardingWireMessage
         {
             /// <summary>
             /// Gets the region requesting graceful handoff of its hosted shards.
             /// </summary>
-            public readonly IActorRef ShardRegion;
+            [AkkaField(1)]
+            internal readonly IActorRef ShardRegion;
 
             /// <summary>
             /// Creates a request for the coordinator to hand off all shards hosted by a region.
@@ -669,12 +699,12 @@ namespace Akka.Cluster.Sharding
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as GracefulShutdownRequest);
             }
 
-            public bool Equals(GracefulShutdownRequest other)
+            public bool Equals(GracefulShutdownRequest? other)
             {
                 if (other is null) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -703,12 +733,14 @@ namespace Akka.Cluster.Sharding
         /// Coordinator state-change event recording shard-region registration. Persistence-backed coordinators journal this event; the distributed-data coordinator applies it to replicated state.
         /// </summary>
         [Serializable]
-        public sealed class ShardRegionRegistered : IDomainEvent, IEquatable<ShardRegionRegistered>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.ShardRegionRegisteredManifest)]
+        public sealed class ShardRegionRegistered : IDomainEvent, IEquatable<ShardRegionRegistered>, IShardingWireMessage
         {
             /// <summary>
             /// Gets the actor reference of the registered shard region.
             /// </summary>
-            public readonly IActorRef Region;
+            [AkkaField(1)]
+            internal readonly IActorRef Region;
 
             /// <summary>
             /// Creates an event recording shard-region registration.
@@ -722,12 +754,12 @@ namespace Akka.Cluster.Sharding
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as ShardRegionRegistered);
             }
 
-            public bool Equals(ShardRegionRegistered other)
+            public bool Equals(ShardRegionRegistered? other)
             {
                 if (other is null) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -751,12 +783,14 @@ namespace Akka.Cluster.Sharding
         /// Coordinator state-change event recording registration of a proxy-only shard region. Persistence-backed coordinators journal this event; the distributed-data coordinator applies it to replicated state.
         /// </summary>
         [Serializable]
-        public sealed class ShardRegionProxyRegistered : IDomainEvent, IEquatable<ShardRegionProxyRegistered>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.ShardRegionProxyRegisteredManifest)]
+        public sealed class ShardRegionProxyRegistered : IDomainEvent, IEquatable<ShardRegionProxyRegistered>, IShardingWireMessage
         {
             /// <summary>
             /// Gets the actor reference of the registered shard-region proxy.
             /// </summary>
-            public readonly IActorRef RegionProxy;
+            [AkkaField(1)]
+            internal readonly IActorRef RegionProxy;
 
             /// <summary>
             /// Creates an event recording shard-region proxy registration.
@@ -770,12 +804,12 @@ namespace Akka.Cluster.Sharding
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as ShardRegionProxyRegistered);
             }
 
-            public bool Equals(ShardRegionProxyRegistered other)
+            public bool Equals(ShardRegionProxyRegistered? other)
             {
                 if (other is null) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -799,12 +833,14 @@ namespace Akka.Cluster.Sharding
         /// Coordinator state-change event recording termination of a registered shard region. Persistence-backed coordinators journal this event; the distributed-data coordinator applies it to replicated state.
         /// </summary>
         [Serializable]
-        public sealed class ShardRegionTerminated : IDomainEvent, IEquatable<ShardRegionTerminated>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.ShardRegionTerminatedManifest)]
+        public sealed class ShardRegionTerminated : IDomainEvent, IEquatable<ShardRegionTerminated>, IShardingWireMessage
         {
             /// <summary>
             /// Gets the actor reference of the terminated shard region.
             /// </summary>
-            public readonly IActorRef Region;
+            [AkkaField(1)]
+            internal readonly IActorRef Region;
 
             /// <summary>
             /// Creates an event recording shard-region termination.
@@ -818,12 +854,12 @@ namespace Akka.Cluster.Sharding
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as ShardRegionTerminated);
             }
 
-            public bool Equals(ShardRegionTerminated other)
+            public bool Equals(ShardRegionTerminated? other)
             {
                 if (other is null) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -847,12 +883,14 @@ namespace Akka.Cluster.Sharding
         /// Coordinator state-change event recording termination of a registered shard-region proxy. Persistence-backed coordinators journal this event; the distributed-data coordinator applies it to replicated state.
         /// </summary>
         [Serializable]
-        public sealed class ShardRegionProxyTerminated : IDomainEvent, IEquatable<ShardRegionProxyTerminated>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.ShardRegionProxyTerminatedManifest)]
+        public sealed class ShardRegionProxyTerminated : IDomainEvent, IEquatable<ShardRegionProxyTerminated>, IShardingWireMessage
         {
             /// <summary>
             /// Gets the actor reference of the terminated proxy.
             /// </summary>
-            public readonly IActorRef RegionProxy;
+            [AkkaField(1)]
+            internal readonly IActorRef RegionProxy;
 
             /// <summary>
             /// Creates an event recording shard-region proxy termination.
@@ -866,12 +904,12 @@ namespace Akka.Cluster.Sharding
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as ShardRegionProxyTerminated);
             }
 
-            public bool Equals(ShardRegionProxyTerminated other)
+            public bool Equals(ShardRegionProxyTerminated? other)
             {
                 if (other is null) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -895,16 +933,19 @@ namespace Akka.Cluster.Sharding
         /// Coordinator state-change event recording allocation of a shard to a region. Persistence-backed coordinators journal this event; the distributed-data coordinator applies it to replicated state.
         /// </summary>
         [Serializable]
-        public sealed class ShardHomeAllocated : IDomainEvent, IEquatable<ShardHomeAllocated>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.ShardHomeAllocatedManifest)]
+        public sealed class ShardHomeAllocated : IDomainEvent, IEquatable<ShardHomeAllocated>, IShardingWireMessage
         {
             /// <summary>
             /// Gets the id of the allocated shard.
             /// </summary>
-            public readonly ShardId Shard;
+            [AkkaField(1)]
+            internal readonly ShardId Shard;
             /// <summary>
             /// Gets the region responsible for the allocated shard.
             /// </summary>
-            public readonly IActorRef Region;
+            [AkkaField(2)]
+            internal readonly IActorRef Region;
 
             /// <summary>
             /// Creates an event recording the region assignment for a shard.
@@ -920,12 +961,12 @@ namespace Akka.Cluster.Sharding
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as ShardHomeAllocated);
             }
 
-            public bool Equals(ShardHomeAllocated other)
+            public bool Equals(ShardHomeAllocated? other)
             {
                 if (other is null) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -955,12 +996,14 @@ namespace Akka.Cluster.Sharding
         /// Coordinator state-change event recording removal of a shard's region assignment. Persistence-backed coordinators journal this event; the distributed-data coordinator applies it to replicated state.
         /// </summary>
         [Serializable]
-        public sealed class ShardHomeDeallocated : IDomainEvent, IEquatable<ShardHomeDeallocated>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.ShardHomeDeallocatedManifest)]
+        public sealed class ShardHomeDeallocated : IDomainEvent, IEquatable<ShardHomeDeallocated>, IShardingWireMessage
         {
             /// <summary>
             /// Gets the id of the shard whose allocation was removed.
             /// </summary>
-            public readonly ShardId Shard;
+            [AkkaField(1)]
+            internal readonly ShardId Shard;
 
             /// <summary>
             /// Creates an event recording shard deallocation.
@@ -974,12 +1017,12 @@ namespace Akka.Cluster.Sharding
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as ShardHomeDeallocated);
             }
 
-            public bool Equals(ShardHomeDeallocated other)
+            public bool Equals(ShardHomeDeallocated? other)
             {
                 if (other is null) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -1014,12 +1057,12 @@ namespace Akka.Cluster.Sharding
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as ShardCoordinatorInitialized);
             }
 
-            public bool Equals(ShardCoordinatorInitialized other)
+            public bool Equals(ShardCoordinatorInitialized? other)
             {
                 if (other is null) return false;
                 return true;
@@ -1042,7 +1085,7 @@ namespace Akka.Cluster.Sharding
         /// Internal signal that the coordinator's backing state has finished initialization.
         /// </summary>
         [Serializable]
-        internal sealed class StateInitialized
+        internal sealed class StateInitialized : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// The singleton signal that the coordinator's backing state is initialized.
@@ -1057,7 +1100,8 @@ namespace Akka.Cluster.Sharding
         /// Was also used as the persistent state in the old persistent coordinator.
         /// </summary>
         [Serializable]
-        internal sealed class CoordinatorState : IClusterShardingSerializable, IEquatable<CoordinatorState>
+        [AkkaSerializable(Manifest = ClusterShardingMessageSerializer.CoordinatorStateManifest)]
+        internal sealed class CoordinatorState : IClusterShardingSerializable, IEquatable<CoordinatorState>, IShardingWireMessage
         {
             /// <summary>
             /// Empty coordinator state with no registered regions, proxies, or shard allocations.
@@ -1067,22 +1111,31 @@ namespace Akka.Cluster.Sharding
             /// <summary>
             /// Region for each shard.
             /// </summary>
-            public readonly IImmutableDictionary<ShardId, IActorRef> Shards;
+            [AkkaField(1)]
+            internal readonly IImmutableDictionary<ShardId, IActorRef> Shards;
 
             /// <summary>
             /// Shards for each region.
             /// </summary>
-            public readonly IImmutableDictionary<IActorRef, IImmutableList<ShardId>> Regions;
+            internal readonly IImmutableDictionary<IActorRef, IImmutableList<ShardId>> Regions;
+
+            /// <summary>
+            /// Registered regions serialized by the V2 coordinator state format.
+            /// </summary>
+            [AkkaField(2)]
+            internal readonly IImmutableSet<IActorRef> RegionRefs;
             /// <summary>
             /// Registered region proxies that can route messages but do not host shards.
             /// </summary>
-            public readonly IImmutableSet<IActorRef> RegionProxies;
+            [AkkaField(3)]
+            internal readonly IImmutableSet<IActorRef> RegionProxies;
             /// <summary>
             /// Shard ids remembered after their former region terminated or their allocation was removed.
             /// </summary>
-            public readonly IImmutableSet<ShardId> UnallocatedShards;
+            [AkkaField(4)]
+            internal readonly IImmutableSet<ShardId> UnallocatedShards;
 
-            public readonly bool RememberEntities;
+            internal readonly bool RememberEntities;
 
             private CoordinatorState() : this(
                 shards: ImmutableDictionary<ShardId, IActorRef>.Empty,
@@ -1109,9 +1162,32 @@ namespace Akka.Cluster.Sharding
             {
                 Shards = shards;
                 Regions = regions;
+                RegionRefs = regions.Keys.ToImmutableHashSet();
                 RegionProxies = regionProxies;
                 UnallocatedShards = unallocatedShards;
                 RememberEntities = rememberEntities;
+            }
+
+            // The wire stores registered regions and allocations. Rebuild the inverse index on read;
+            // RememberEntities comes from the coordinator's local settings.
+            internal CoordinatorState(
+                IImmutableDictionary<ShardId, IActorRef> shards,
+                IImmutableSet<IActorRef> regionRefs,
+                IImmutableSet<IActorRef> regionProxies,
+                IImmutableSet<ShardId> unallocatedShards)
+                : this(shards, RebuildRegions(shards, regionRefs), regionProxies, unallocatedShards)
+            {
+            }
+
+            private static IImmutableDictionary<IActorRef, IImmutableList<ShardId>> RebuildRegions(
+                IImmutableDictionary<ShardId, IActorRef> shards, IImmutableSet<IActorRef> regionRefs)
+            {
+                var regions = ImmutableDictionary.CreateBuilder<IActorRef, IImmutableList<ShardId>>();
+                foreach (var region in regionRefs)
+                    regions.Add(region, ImmutableList<ShardId>.Empty);
+                foreach (var (shard, region) in shards)
+                    regions[region] = regions[region].Add(shard);
+                return regions.ToImmutable();
             }
 
             public CoordinatorState WithRememberEntities(bool enabled)
@@ -1226,10 +1302,10 @@ namespace Akka.Cluster.Sharding
             /// <param name="rememberEntities">Replacement remembered-entities flag, or <see langword="null"/> to retain the current value.</param>
             /// <returns>This instance if no replacement values are supplied; otherwise a new coordinator state with the requested values.</returns>
             public CoordinatorState Copy(
-                IImmutableDictionary<ShardId, IActorRef> shards = null,
-                IImmutableDictionary<IActorRef, IImmutableList<ShardId>> regions = null,
-                IImmutableSet<IActorRef> regionProxies = null,
-                IImmutableSet<ShardId> unallocatedShards = null,
+                IImmutableDictionary<ShardId, IActorRef>? shards = null,
+                IImmutableDictionary<IActorRef, IImmutableList<ShardId>>? regions = null,
+                IImmutableSet<IActorRef>? regionProxies = null,
+                IImmutableSet<ShardId>? unallocatedShards = null,
                 bool? rememberEntities = null)
             {
                 if (shards == null && regions == null && regionProxies == null && unallocatedShards == null && rememberEntities == null) return this;
@@ -1245,12 +1321,12 @@ namespace Akka.Cluster.Sharding
             #region Equals
 
             /// <inheritdoc/>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
                 return Equals(obj as CoordinatorState);
             }
 
-            public bool Equals(CoordinatorState other)
+            public bool Equals(CoordinatorState? other)
             {
                 if (other is null) return false;
                 if (ReferenceEquals(other, this)) return true;
@@ -1309,7 +1385,7 @@ namespace Akka.Cluster.Sharding
         /// <summary>
         /// End of rebalance process performed by <see cref="RebalanceWorker"/>.
         /// </summary>
-        private sealed class RebalanceDone
+        internal sealed class RebalanceDone : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Gets the id of the shard processed by the rebalance worker.
@@ -1384,7 +1460,7 @@ namespace Akka.Cluster.Sharding
         /// Result of <see cref="IShardAllocationStrategy.AllocateShard"/> is piped to self with this message.
         /// </summary>
         [Serializable]
-        private sealed class AllocateShardResult
+        private sealed class AllocateShardResult : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Gets the shard id for the completed asynchronous allocation request.
@@ -1393,7 +1469,7 @@ namespace Akka.Cluster.Sharding
             /// <summary>
             /// Gets the selected region, or <see langword="null"/> when allocation failed.
             /// </summary>
-            public readonly IActorRef ShardRegion;
+            public readonly IActorRef? ShardRegion;
             /// <summary>
             /// Gets the actor that requested the shard's location.
             /// </summary>
@@ -1405,7 +1481,7 @@ namespace Akka.Cluster.Sharding
             /// <param name="shard">The id of the shard being allocated.</param>
             /// <param name="shardRegion">The selected region, or <see langword="null"/> if the allocation operation failed.</param>
             /// <param name="getShardHomeSender">The actor that requested the shard's location.</param>
-            public AllocateShardResult(ShardId shard, IActorRef shardRegion, IActorRef getShardHomeSender)
+            public AllocateShardResult(ShardId shard, IActorRef? shardRegion, IActorRef getShardHomeSender)
             {
                 Shard = shard;
                 ShardRegion = shardRegion;
@@ -1420,7 +1496,7 @@ namespace Akka.Cluster.Sharding
         /// Result of <see cref="IShardAllocationStrategy.Rebalance"/> is piped to self with this message.
         /// </summary>
         [Serializable]
-        private sealed class RebalanceResult
+        private sealed class RebalanceResult : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Gets the shard ids selected by the allocation strategy for rebalance.
@@ -1450,9 +1526,10 @@ namespace Akka.Cluster.Sharding
         /// <see cref="ShardCoordinator"/>. If the process takes longer than the `handOffTimeout` it
         /// also sends <see cref="RebalanceDone"/>.
         /// </summary>
+#nullable enable
         internal class RebalanceWorker : ActorBase, IWithTimers
         {
-            public sealed class ShardRegionTerminated
+            public sealed class ShardRegionTerminated : INoSerializationVerificationNeeded
             {
                 public ShardRegionTerminated(IActorRef region)
                 {
@@ -1486,7 +1563,8 @@ namespace Akka.Cluster.Sharding
             private readonly IActorRef _shardRegionFrom;
             private readonly ISet<IActorRef> _remaining;
             private readonly bool _isRebalance;
-            private ILoggingAdapter _log;
+            private bool _shardRegionFromTerminated;
+            private ILoggingAdapter? _log;
 
             private ILoggingAdapter Log { get { return _log ??= Context.GetLogger(); } }
 
@@ -1514,6 +1592,7 @@ namespace Akka.Cluster.Sharding
                 _shardRegionFrom = shardRegionFrom;
                 _isRebalance = isRebalance;
 
+                PublishHandOff(ShardHandOffPhase.Started);
                 _remaining = new HashSet<IActorRef>(regions);
                 foreach (var region in _remaining)
                 {
@@ -1546,6 +1625,8 @@ namespace Akka.Cluster.Sharding
                         Acked(Sender);
                         return true;
                     case ShardRegionTerminated t:
+                        if (t.Region.Equals(_shardRegionFrom))
+                            _shardRegionFromTerminated = true;
                         if (_remaining.Contains(t.Region))
                         {
                             Log.Debug("{0}: ShardRegion [{1}] terminated while waiting for BeginHandOffAck for shard [{2}].", _typeName, t.Region, _shard);
@@ -1568,6 +1649,12 @@ namespace Akka.Cluster.Sharding
                 _remaining.Remove(shardRegion);
                 if (_remaining.Count == 0)
                 {
+                    if (_shardRegionFromTerminated)
+                    {
+                        Done(true);
+                        return;
+                    }
+
                     Log.Debug("{0}: All shard regions acked, handing off shard [{1}].", _typeName, _shard);
                     _shardRegionFrom.Tell(new HandOff(_shard));
                     Context.Become(StoppingShard);
@@ -1596,8 +1683,15 @@ namespace Akka.Cluster.Sharding
                 return false;
             }
 
+            private void PublishHandOff(ShardHandOffPhase phase)
+            {
+                Context.System.EventStream.Publish(new ShardHandOff(_typeName, _shard, _shardRegionFrom,
+                    _isRebalance, Self.Path.ToSerializationFormat(), phase));
+            }
+
             private void Done(bool ok)
             {
+                PublishHandOff(ok ? ShardHandOffPhase.Completed : ShardHandOffPhase.TimedOut);
                 Context.Parent.Tell(new RebalanceDone(_shard, ok));
                 Context.Stop(Self);
             }
@@ -1757,10 +1851,19 @@ namespace Akka.Cluster.Sharding
                         if (activeRegions.Count > 0)
                         {
                             var getShardHomeSender = _context.Sender;
-                            var regionTask = AllocationStrategy.AllocateShard(getShardHomeSender, m.Shard, activeRegions);
+                            Task<IActorRef> regionTask;
+                            try
+                            {
+                                regionTask = AllocationStrategy.AllocateShard(getShardHomeSender, m.Shard, activeRegions);
+                            }
+                            catch (Exception)
+                            {
+                                PublishAllocationFailure(m.Shard);
+                                throw;
+                            }
 
-                            // if task completed immediately, just continue
-                            if (regionTask.IsCompleted && !regionTask.IsFaulted)
+                            // if task completed successfully right away, just continue
+                            if (regionTask.Status == TaskStatus.RanToCompletion)
                                 ContinueGetShardHome(m.Shard, regionTask.Result, getShardHomeSender);
                             else
                             {
@@ -1777,6 +1880,7 @@ namespace Akka.Cluster.Sharding
                     return true;
 
                 case AllocateShardResult m when m.ShardRegion == null:
+                    PublishAllocationFailure(m.Shard);
                     Log.Debug("{0}: Shard [{1}] allocation failed. It will be retried.", TypeName, m.Shard);
                     return true;
 
@@ -1793,6 +1897,15 @@ namespace Akka.Cluster.Sharding
                     return true;
 
                 case ShardStopped m:
+                    if (!_rebalanceInProgress.ContainsKey(m.Shard) && _unAckedHostShards.ContainsKey(m.Shard))
+                    {
+                        // A region answers HostShard at once, so this one was sent before the region received it.
+                        // It is about an earlier incarnation of the shard, and the region is about to start the next one.
+                        Log.Debug("{0}: Ignoring ShardStopped for shard [{1}] from [{2}] - HostShard has not been acknowledged yet.",
+                            TypeName, m.Shard, _context.Sender);
+                        return true;
+                    }
+
                     // Ported from Pekko: clean up unAckedHostShards when shard reports stopped
                     if (_unAckedHostShards.TryGetValue(m.Shard, out var stopCancel))
                     {
@@ -1814,10 +1927,13 @@ namespace Akka.Cluster.Sharding
                             Log.Info("{0}: Shard [{1}] stopped - performing late deallocation " +
                                      "(rebalance worker timed out). Sender [{2}] matches current owner.",
                                 TypeName, m.Shard, _context.Sender);
+                            // defer requests for the shard home until the old home has been removed, as for a rebalance
+                            _rebalanceInProgress = _rebalanceInProgress.SetItem(m.Shard, ImmutableHashSet<IActorRef>.Empty);
                             Update(new ShardHomeDeallocated(m.Shard), evt =>
                             {
                                 State = State.Updated(evt);
                                 Log.Debug("{0}: Shard [{1}] deallocated (late)", TypeName, m.Shard);
+                                ClearRebalanceInProgress(m.Shard);
                                 AllocateShardHomesForRememberEntities();
                                 _context.Self.Tell(new GetShardHome(m.Shard), _ignoreRef);
                             });
@@ -2062,6 +2178,16 @@ namespace Akka.Cluster.Sharding
             }
         }
 
+        /// <summary>
+        /// The deallocation of a shard could not be stored, so the shard keeps its home. The region that has stopped it
+        /// reports that again when it is told that it still is the home.
+        /// </summary>
+        internal void DeallocationRejected(ShardId shard)
+        {
+            Log.Warning("{0}: Deallocation of shard [{1}] was rejected. It will be retried.", TypeName, shard);
+            ClearRebalanceInProgress(shard);
+        }
+
         private void DeferGetShardHomeRequest(ShardId shard, IActorRef from)
         {
             Log.Debug(
@@ -2229,6 +2355,7 @@ namespace Akka.Cluster.Sharding
                 Update(new ShardRegionTerminated(@ref), evt =>
                 {
                     State = State.Updated(evt);
+                    _context.System.EventStream.Publish(new ShardRegionRemoved(TypeName, @ref, shards));
                     _gracefulShutdownInProgress = _gracefulShutdownInProgress.Remove(@ref);
                     _regionTerminationInProgress = _regionTerminationInProgress.Remove(@ref);
                     _aliveRegions = _aliveRegions.Remove(@ref);
@@ -2283,6 +2410,11 @@ namespace Akka.Cluster.Sharding
             }
         }
 
+        private void PublishAllocationFailure(ShardId shard)
+        {
+            _context.System.EventStream.Publish(new ShardAllocationFailed(TypeName, shard));
+        }
+
         private void ContinueGetShardHome(ShardId shard, IActorRef region, IActorRef getShardHomeSender)
         {
             if (_rebalanceInProgress.ContainsKey(shard))
@@ -2302,6 +2434,8 @@ namespace Akka.Cluster.Sharding
                         Update(new ShardHomeAllocated(shard, region), evt =>
                         {
                             State = State.Updated(evt);
+                            _context.System.EventStream.Publish(new ShardAllocated(TypeName, shard, region));
+
                             Log.Debug("{0}: Shard [{1}] allocated at [{2}]",
                               TypeName,
                               evt.Shard,

@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using Akka.Actor;
 using Newtonsoft.Json;
 
 namespace Akka.Persistence
@@ -89,17 +90,6 @@ namespace Akka.Persistence
         /// The singleton comparer instance.
         /// </summary>
         public static IComparer<SnapshotMetadata> Comparer { get; } = new SnapshotMetadataComparer();
-
-        /// <summary>
-        /// Initializes a new instance of the <see cref="SnapshotMetadata"/> class.
-        /// </summary>
-        /// <param name="persistenceId">The id of the persistent actor fro which the snapshot was taken.</param>
-        /// <param name="sequenceNr">The sequence number at which the snapshot was taken.</param>
-        [Obsolete("This constructor is deprecated and will be removed in v1.6. Use the constructor with the timestamp parameter instead. Since v1.5.28", true)]
-        public SnapshotMetadata(string persistenceId, long sequenceNr)
-            : this(persistenceId, sequenceNr, DateTime.UtcNow)
-        {
-        }
 
         /// <summary>
         /// Initializes a new instance of the <see cref="SnapshotMetadata"/> class.
@@ -457,7 +447,7 @@ namespace Akka.Persistence
     /// This offer is received before any further replayed messages.
     /// </summary>
     [Serializable]
-    public sealed class SnapshotOffer : IEquatable<SnapshotOffer>
+    public sealed class SnapshotOffer : IEquatable<SnapshotOffer>, INoSerializationVerificationNeeded
     {
         /// <summary>
         /// Initializes a new instance of the <see cref="SnapshotOffer"/> class.

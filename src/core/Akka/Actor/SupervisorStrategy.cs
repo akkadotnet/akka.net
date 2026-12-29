@@ -731,29 +731,10 @@ namespace Akka.Actor
     }
 
     /// <summary>
-    /// Collection of failures, used to keep track of how many times a given actor has failed.
-    /// </summary>
-    [Obsolete("Use List of Akka.Actor.Status.Failure. Will be removed in v1.6")]
-    public class Failures
-    {
-        /// <summary>
-        /// Initializes a new instance of the <see cref="Failures" /> class.
-        /// </summary>
-        public Failures()
-        {
-            Entries = new List<Failure>();
-        }
-
-        /// <summary>
-        /// A list of failures for a given actor.
-        /// </summary>
-        public List<Failure> Entries { get; private set; }
-    }
-
-    /// <summary>
     ///     Represents a single failure.
     /// </summary>
-    [Obsolete("Use Akka.Actor.Status.Failure. Will be removed in v1.6")]
+    // Published Akka.Management versions, up to at least 1.6.0-rc.1, fail to load without this type
+    [Obsolete("Use Akka.Actor.Status.Failure. Will be removed in v1.7")]
     public class Failure
     {
         /// <summary>

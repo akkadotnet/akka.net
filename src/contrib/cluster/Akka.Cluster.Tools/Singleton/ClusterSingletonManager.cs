@@ -17,6 +17,7 @@ using Akka.Coordination;
 using Akka.Dispatch;
 using Akka.Event;
 using Akka.Remote;
+using Akka.Serialization.V2;
 using Akka.Util.Internal;
 using static Akka.Cluster.ClusterEvent;
 
@@ -35,6 +36,7 @@ namespace Akka.Cluster.Tools.Singleton
     /// are expected replies.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "A", AllowEmpty = true)]
     internal sealed class HandOverToMe : IClusterSingletonMessage, IDeadLetterSuppression
     {
         public static HandOverToMe Instance { get; } = new();
@@ -50,6 +52,7 @@ namespace Akka.Cluster.Tools.Singleton
     /// started.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "B", AllowEmpty = true)]
     internal sealed class HandOverInProgress : IClusterSingletonMessage
     {
         public static HandOverInProgress Instance { get; } = new();
@@ -65,6 +68,7 @@ namespace Akka.Cluster.Tools.Singleton
     /// completed.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "C", AllowEmpty = true)]
     internal sealed class HandOverDone : IClusterSingletonMessage
     {
         public static HandOverDone Instance { get; } = new();
@@ -82,6 +86,7 @@ namespace Akka.Cluster.Tools.Singleton
     /// oldest.
     /// </summary>
     [Serializable]
+    [AkkaSerializable(Manifest = "D", AllowEmpty = true)]
     internal sealed class TakeOverFromMe : IClusterSingletonMessage, IDeadLetterSuppression
     {
         public static TakeOverFromMe Instance { get; } = new();
@@ -108,7 +113,7 @@ namespace Akka.Cluster.Tools.Singleton
     /// Initialize the oldest changed buffer actor.
     /// </summary>
     [Serializable]
-    internal sealed class StartOldestChangedBuffer
+    internal sealed class StartOldestChangedBuffer : INoSerializationVerificationNeeded
     {
         public static StartOldestChangedBuffer Instance { get; } = new();
 
@@ -398,7 +403,7 @@ namespace Akka.Cluster.Tools.Singleton
     /// until the node shuts itself down.
     /// </summary>
     [Serializable]
-    internal sealed class DelayedMemberRemoved
+    internal sealed class DelayedMemberRemoved : INoSerializationVerificationNeeded
     {
         /// <summary>
         /// The removed member.
@@ -416,7 +421,7 @@ namespace Akka.Cluster.Tools.Singleton
     ///
     /// Used for graceful termination as part of <see cref="CoordinatedShutdown"/>.
     /// </summary>
-    internal sealed class SelfExiting
+    internal sealed class SelfExiting : INoSerializationVerificationNeeded
     {
         private SelfExiting()
         {
@@ -531,17 +536,6 @@ namespace Akka.Cluster.Tools.Singleton
     /// </summary>
     public sealed class ClusterSingletonManager : FSM<ClusterSingletonState, IClusterSingletonData>
     {
-        /// <summary>
-        /// Returns default HOCON configuration for the cluster singleton.
-        /// </summary>
-        /// <returns>Default HOCON configuration loaded from the cluster singleton reference resource.</returns>
-        [Obsolete("Deprecated and will be removed in v1.6, please use ClusterSingleton.DefaultConfig() instead. Since 1.5.32.")]
-        public static Config DefaultConfig()
-        {
-            return ConfigurationFactory.FromResource<ClusterSingletonManager>(
-                "Akka.Cluster.Tools.Singleton.reference.conf");
-        }
-
         /// <summary>
         /// Creates props for the current cluster singleton manager using <see cref="PoisonPill"/>
         /// as the default termination message.

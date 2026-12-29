@@ -8,6 +8,22 @@ Before we delve further into writing our first actors, we should stop for a mome
 that come out-of-the-box. This will help you identify which modules and libraries provide the functionality you
 want to use in your system.
 
+## Akka.Hosting (Recommended Setup)
+
+Akka.Hosting is how you configure and run every module on this page. You call `AddAkka` on the .NET generic host's `IServiceCollection`, configure the `ActorSystem` with typed C# extension methods instead of HOCON, and the host starts the `ActorSystem` and shuts it down cleanly through `CoordinatedShutdown`. Actors become available to the rest of your application through dependency injection, and Akka.NET's logs flow into `Microsoft.Extensions.Logging`.
+
+Each module has a matching Hosting package:
+
+| Module | Hosting Package | Entry Point |
+| --- | --- | --- |
+| Actors (core) | `Akka.Hosting` | `AddAkka`, `WithActors` |
+| Remoting | `Akka.Remote.Hosting` | `WithRemoting` |
+| Cluster, Cluster Sharding, Cluster Singleton, Cluster Publish-Subscribe, Distributed Data | `Akka.Cluster.Hosting` | `WithClustering`, `WithShardRegion`, `WithSingleton`, `WithDistributedPubSub`, `WithDistributedData` |
+| Persistence | `Akka.Persistence.Hosting` | `WithJournal`, `WithSnapshot`, `WithInMemoryJournal` |
+| Testing | `Akka.Hosting.TestKit` | A TestKit that runs your real `AddAkka` configuration |
+
+The quickest way to start a new project with all of this already wired up is `dotnet new akka.console` from [Akka.Templates](https://github.com/akkadotnet/akkadotnet-templates). See [Akka.Hosting](../hosting/index.md) for a walkthrough.
+
 ## Actors (`Akka` Library, the Core)
 
 The use of actors across Akka.NET libraries provides a consistent, integrated model that relieves you from individually

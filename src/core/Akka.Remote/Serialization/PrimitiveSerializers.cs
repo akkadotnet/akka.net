@@ -132,8 +132,8 @@ namespace Akka.Remote.Serialization
         /// <inheritdoc />
         public override byte[] ToBinary(object obj)
         {
-            // The base implementation goes through an ArrayBufferWriter and copies. These are the cheapest
-            // byte[] paths: one exact-size allocation, no copy.
+            // The base implementation writes into a pooled writer and then copies out. These are the
+            // cheapest byte[] paths: one exact-size allocation, no copy.
             switch (obj)
             {
                 case string s:
@@ -175,6 +175,30 @@ namespace Akka.Remote.Serialization
                 default:
                     throw new ArgumentException($"Unimplemented deserialization of message with manifest [{manifest}] in [${GetType()}]");
             }
+        }
+
+        /// <inheritdoc />
+        public override object Deserialize(ReadOnlySequence<byte> bytes, ReadOnlySequence<byte> manifest)
+        {
+            if (Matches(manifest, "S"u8) || Matches(manifest, "System.String, System.Private.CoreLib"u8) || Matches(manifest, "System.String, mscorlib"u8))
+                return ReadString(bytes);
+            if (Matches(manifest, "I"u8) || Matches(manifest, "System.Int32, System.Private.CoreLib"u8) || Matches(manifest, "System.Int32, mscorlib"u8))
+                return ReadInt32(bytes);
+            if (Matches(manifest, "L"u8) || Matches(manifest, "System.Int64, System.Private.CoreLib"u8) || Matches(manifest, "System.Int64, mscorlib"u8))
+                return ReadInt64(bytes);
+
+            return base.Deserialize(bytes, manifest);
+        }
+
+        private static bool Matches(ReadOnlySequence<byte> manifest, ReadOnlySpan<byte> expected)
+        {
+            if (manifest.Length != expected.Length)
+                return false;
+            if (manifest.IsSingleSegment)
+                return manifest.FirstSpan.SequenceEqual(expected);
+
+            var reader = new SequenceReader<byte>(manifest);
+            return reader.IsNext(expected);
         }
 
         private static string ReadString(in ReadOnlySequence<byte> bytes)

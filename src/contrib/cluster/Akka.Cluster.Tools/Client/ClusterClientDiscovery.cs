@@ -25,7 +25,7 @@ public class ClusterClientDiscovery: UntypedActor, IWithUnboundedStash, IWithTim
 {
     #region Discovery messages
 
-    internal sealed class DiscoverTick: IEquatable<DiscoverTick>
+    internal sealed class DiscoverTick: IEquatable<DiscoverTick>, INoSerializationVerificationNeeded
     {
         public static readonly DiscoverTick Instance = new();
 
@@ -212,7 +212,7 @@ public class ClusterClientDiscovery: UntypedActor, IWithUnboundedStash, IWithTim
             var actorPath = ActorPath.Parse(payload.ReceptionistPath);
             var selection = context.ActorSelection(actorPath);
             
-            var identity = await selection.Ask<ActorIdentity>(new Identify(null), cts.Token);
+            var identity = await selection.Ask<ActorIdentity>(new Identify(null), Timeout.InfiniteTimeSpan, cts.Token);
             return identity.Subject is null ? null : actorPath;
         }
         catch (Exception ex)

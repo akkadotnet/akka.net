@@ -80,7 +80,7 @@ namespace Akka.Remote.Tests.Artery
             restarted.QuarantinedUids.Should().BeEmpty();
         }
 
-        [Fact(DisplayName = "Quarantine should ignore a stale (superseded) uid and return Acted=false")]
+        [Fact(DisplayName = "Quarantine of a stale (superseded) uid returns Acted=false, remembers it, and leaves the current uid alone")]
         public void Quarantine_should_ignore_stale_uid()
         {
             var firstPeer = new UniqueAddress(RemoteAddress, 1L);
@@ -89,9 +89,10 @@ namespace Akka.Remote.Tests.Artery
 
             var (newState, acted) = restarted.Quarantine(firstPeer.Uid);
 
-            acted.Should().BeFalse();
-            newState.Should().BeSameAs(restarted);
-            newState.IsQuarantined(firstPeer.Uid).Should().BeFalse();
+            acted.Should().BeFalse("only the current peer is notified");
+            newState.IsQuarantined(firstPeer.Uid).Should().BeTrue("the old uid stays cut off");
+            newState.IsQuarantined(secondPeer.Uid).Should().BeFalse();
+            newState.UniqueRemoteAddress.Should().Be(secondPeer);
         }
 
         [Fact(DisplayName = "Only CompleteOutboundHandshake should set OutboundHandshakeCompleted (issue #8496)")]
@@ -185,15 +186,19 @@ namespace Akka.Remote.Tests.Artery
             AssociationState.Create().IsQuarantined(999L).Should().BeFalse();
         }
 
-        [Fact(DisplayName = "Quarantine before any handshake (Associating) should be ignored (no current uid to match)")]
+        [Fact(DisplayName = "Quarantine before any handshake is remembered: a later handshake with that uid is quarantined at once")]
         public void Quarantine_before_handshake_should_be_ignored()
         {
+            var peer = new UniqueAddress(RemoteAddress, 1L);
             var initial = AssociationState.Create();
 
-            var (newState, acted) = initial.Quarantine(1L);
+            var (newState, acted) = initial.Quarantine(peer.Uid);
 
-            acted.Should().BeFalse();
-            newState.Should().BeSameAs(initial);
+            acted.Should().BeFalse("there is no current peer to notify");
+            newState.CompleteHandshake(peer).IsQuarantined(peer.Uid).Should().BeTrue(
+                "a peer the cluster already gave up on must not start a fresh delivery window");
+            newState.CompleteOutboundHandshake(peer).OutboundHandshakeCompleted.Should().BeFalse(
+                "its answer must not release what the message streams hold");
         }
 
         #endregion

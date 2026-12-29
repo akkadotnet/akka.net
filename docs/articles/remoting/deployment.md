@@ -211,6 +211,21 @@ Here are some important things to remember about remote actor deployments:
 2. The C# code that defines the `EchoActor` type and the message types it expects must be present on **both the Deployer and the DeployTarget**, or the deployment fails because the `Props` can't be deserialized.
 3. All of the constructor arguments for `EchoActor` and any other remote-deployed actor must be serializable, again, because otherwise it can't be deployed.
 
+### Remote Deployment Serialization
+
+Remote deployment uses Protobuf ID 3 by default. With `akka.actor.serialization-v2 = on`, the sender uses MessagePack ID 43.
+Upgrade every node to a release that reads ID 43 before enabling V2. Both readers remain available after the upgrade.
+ID 43 preserves explicit mailbox settings, so configure any named mailboxes on the destination.
+Both formats require dynamic type loading for remote deployment.
+
+To keep sending deployment requests with ID 3 while other protocols use V2, pin the binding on the sender.
+
+```hocon
+akka.actor.serialization-bindings {
+    "Akka.Remote.DaemonMsgCreate, Akka.Remote" = daemon-create
+}
+```
+
 ## When to Use Remote Deployment
 
 When would you want to remotely deploy a new actor versus just sending a message to a remote actor that already exists somewhere else on the network?

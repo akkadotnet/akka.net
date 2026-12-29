@@ -1,0 +1,7 @@
+﻿case: RegionStats
+message-type: ShardRegionStats
+manifest: DD
+serializer-id: 53
+byte-count: 16
+
+0000  82 01 81 a2 73 31 11 02  91 a6 66 61 69 6c 65 64  |....s1....failed|

@@ -5,6 +5,8 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using Akka.Actor;
@@ -35,42 +37,11 @@ namespace Akka.Persistence.Serialization
 
         public override byte[] ToBinary(object obj)
         {
-            if (obj is Snapshot snapshot) return GetPersistentPayload(snapshot).ToByteArray();
+            if (obj is not Snapshot snapshot)
+                throw new ArgumentException($"Can't serialize object of type [{obj.GetType()}] in [{GetType()}]");
 
-            throw new ArgumentException($"Can't serialize object of type [{obj.GetType()}] in [{GetType()}]");
-        }
-
-        private PersistentPayload GetPersistentPayload(Snapshot snapshot)
-        {
-            PersistentPayload Serialize()
-            {
-                var serializer = system.Serialization.FindSerializerFor(snapshot.Data);
-                var payload = new PersistentPayload();
-
-                var manifest = Akka.Serialization.Serialization.ManifestFor(serializer, snapshot.Data);
-                if (!string.IsNullOrEmpty(manifest))
-                {
-                    payload.PayloadManifest = ByteString.CopyFromUtf8(manifest);
-                }
-
-                payload.Payload = ByteString.CopyFrom(serializer.ToBinary(snapshot.Data));
-                payload.SerializerId = serializer.Identifier;
-
-                return payload;
-            }
-
-            var oldInfo = Akka.Serialization.Serialization.CurrentTransportInformation;
-            try
-            {
-                if (oldInfo == null)
-                    Akka.Serialization.Serialization.CurrentTransportInformation =
-                        system.Provider.SerializationInformation;
-                return Serialize();
-            }
-            finally
-            {
-                Akka.Serialization.Serialization.CurrentTransportInformation = oldInfo;
-            }
+            using var codec = new PersistencePayloadCodec(system);
+            return codec.Encode(snapshot.Data).ToByteArray();
         }
 
         public override object FromBinary(byte[] bytes, Type type)
@@ -86,12 +57,8 @@ namespace Akka.Persistence.Serialization
 
         private Snapshot GetSnapshot(byte[] bytes)
         {
-            PersistentPayload payload = PersistentPayload.Parser.ParseFrom(bytes);
-
-            string manifest = "";
-            if (payload.PayloadManifest != null) manifest = payload.PayloadManifest.ToStringUtf8();
-
-            return new Snapshot(system.Serialization.Deserialize(payload.Payload.ToByteArray(), payload.SerializerId, manifest));
+            var payload = PersistentPayload.Parser.ParseFrom(bytes);
+            return new Snapshot(PersistencePayloadCodec.Decode(system.Serialization, payload));
         }
     }
 }

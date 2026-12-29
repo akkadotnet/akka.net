@@ -86,7 +86,7 @@ namespace Akka.IO
                 }
 
                 if (_connect.LocalAddress != null)
-                    _socket.Bind(address);
+                    _socket.Bind(_connect.LocalAddress);
 
                 _socket.Connect(_connect.RemoteAddress);
 
@@ -142,7 +142,7 @@ namespace Akka.IO
                     {
                         if (WritePending)
                         {
-                            if (Udp.Settings.TraceLogging) Log.Debug("Dropping write because queue is full");
+                            Log.Trace("Dropping write because queue is full");
                             Sender.Tell(new CommandFailed(send));
                         }
                         else
@@ -168,8 +168,7 @@ namespace Akka.IO
                     var (send, sender) = _pendingSend.Value;
                     if (send.WantsAck)
                         sender.Tell(send.Ack);
-                    if (Udp.Settings.TraceLogging)
-                        Log.Debug("Wrote [{0}] bytes to socket", sent.BytesTransferred);
+                    Log.Trace("Wrote [{0}] bytes to socket", sent.BytesTransferred);
                     _pendingSend = null;
                     return true;
                 }
@@ -197,12 +196,11 @@ namespace Akka.IO
                 var data = send.Payload;
 
                 var bytesWritten = _socket.Send(data.Span);
-                if (Udp.Settings.TraceLogging)
-                    Log.Debug("Wrote [{0}] bytes to socket", bytesWritten);
+                Log.Trace("Wrote [{0}] bytes to socket", bytesWritten);
 
                 // Datagram channel either sends the whole message or nothing
-                if (bytesWritten == 0) _commander.Tell(new CommandFailed(send));
-                else if (send.WantsAck) _commander.Tell(send.Ack);
+                if (bytesWritten == 0) sender.Tell(new CommandFailed(send));
+                else if (send.WantsAck) sender.Tell(send.Ack);
             }
             finally
             {

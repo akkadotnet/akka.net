@@ -19,6 +19,7 @@
     <ProjectReference Include="..\Akka.TestKit\Akka.TestKit.csproj" />
     <ProjectReference Include="..\Akka\Akka.csproj" />
     <ProjectReference Include="..\Akka.Cluster\Akka.Cluster.csproj" />
+    <ProjectReference Include="..\Akka.Cluster.TestKit\Akka.Cluster.TestKit.csproj" />
     <ProjectReference Include="..\..\contrib\cluster\Akka.Cluster.Tools\Akka.Cluster.Tools.csproj" />
     <ProjectReference Include="..\Akka.Persistence\Akka.Persistence.csproj" />
     <ProjectReference Include="..\Akka.Remote\Akka.Remote.csproj" />
@@ -29,6 +30,11 @@
     <ProjectReference Include="..\..\contrib\hosting\Akka.Cluster.Hosting\Akka.Cluster.Hosting.csproj" />
     <ProjectReference Include="..\..\contrib\hosting\Akka.Persistence.Hosting\Akka.Persistence.Hosting.csproj" />
     <ProjectReference Include="..\..\contrib\hosting\Akka.Hosting.TestKit\Akka.Hosting.TestKit.csproj" />
+    <ProjectReference Include="..\..\contrib\reminders\Akka.Reminders\Akka.Reminders.csproj" />
+    <ProjectReference Include="..\..\contrib\reminders\Akka.Reminders.MySql\Akka.Reminders.MySql.csproj" />
+    <ProjectReference Include="..\..\contrib\reminders\Akka.Reminders.PostgreSql\Akka.Reminders.PostgreSql.csproj" />
+    <ProjectReference Include="..\..\contrib\reminders\Akka.Reminders.Sqlite\Akka.Reminders.Sqlite.csproj" />
+    <ProjectReference Include="..\..\contrib\reminders\Akka.Reminders.SqlServer\Akka.Reminders.SqlServer.csproj" />
   </ItemGroup>
 
   <ItemGroup>

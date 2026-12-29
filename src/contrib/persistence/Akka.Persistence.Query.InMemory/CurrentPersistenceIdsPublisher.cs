@@ -6,6 +6,8 @@
 //-----------------------------------------------------------------------
 
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Akka.Actor;
 using Akka.Event;
 using Akka.Persistence.Journal;
@@ -41,7 +43,7 @@ namespace Akka.Persistence.Query.InMemory
                 case Request _:
                     Become(Initializing);
                     _journalRef
-                        .Ask<MemoryJournal.CurrentPersistenceIds>(new MemoryJournal.SelectCurrentPersistenceIds(0, Self))
+                        .Ask<MemoryJournal.CurrentPersistenceIds>(replyTo => new MemoryJournal.SelectCurrentPersistenceIds(0, replyTo), null, default)
                         .PipeTo(Self);
                     return true;
                 
@@ -87,7 +89,7 @@ namespace Akka.Persistence.Query.InMemory
                     }
                     
                     _journalRef
-                        .Ask<MemoryJournal.CurrentPersistenceIds>(new MemoryJournal.SelectCurrentPersistenceIds(0, Self))
+                        .Ask<MemoryJournal.CurrentPersistenceIds>(replyTo => new MemoryJournal.SelectCurrentPersistenceIds(0, replyTo), null, default)
                         .PipeTo(Self);
                     return true;
                     
@@ -136,6 +138,10 @@ namespace Akka.Persistence.Query.InMemory
         }
 
         private int _lastOrderingOffset;
+
+        // Each poll returns the ids that wrote since the last offset, which includes ids already emitted
+        // when those actors persist again, so remember every id this stream has emitted.
+        private readonly HashSet<string> _emittedIds = new();
         private readonly ICancelable _tickCancelable;
         private readonly IActorRef _journalRef;
         private readonly DeliveryBuffer<string> _buffer;
@@ -169,7 +175,7 @@ namespace Akka.Persistence.Query.InMemory
                 case Request _:
                     Become(Waiting);
                     _journalRef
-                        .Ask<MemoryJournal.CurrentPersistenceIds>(new MemoryJournal.SelectCurrentPersistenceIds(_lastOrderingOffset, Self))
+                        .Ask<MemoryJournal.CurrentPersistenceIds>(replyTo => new MemoryJournal.SelectCurrentPersistenceIds(_lastOrderingOffset, replyTo), null, default)
                         .PipeTo(Self);
                     return true;
                 
@@ -191,7 +197,7 @@ namespace Akka.Persistence.Query.InMemory
             {
                 case MemoryJournal.CurrentPersistenceIds current:
                     _lastOrderingOffset = current.HighestOrderingNumber;
-                    _buffer.AddRange(current.AllPersistenceIds);
+                    _buffer.AddRange(current.AllPersistenceIds.Where(id => _emittedIds.Add(id)));
                     _buffer.DeliverBuffer(TotalDemand);
 
                     Become(Active);
@@ -240,7 +246,7 @@ namespace Akka.Persistence.Query.InMemory
                 case Continue _:
                     Become(Waiting);
                     _journalRef
-                        .Ask<MemoryJournal.CurrentPersistenceIds>(new MemoryJournal.SelectCurrentPersistenceIds(_lastOrderingOffset, Self))
+                        .Ask<MemoryJournal.CurrentPersistenceIds>(replyTo => new MemoryJournal.SelectCurrentPersistenceIds(_lastOrderingOffset, replyTo), null, default)
                         .PipeTo(Self);
                     return true;
                 

@@ -101,10 +101,10 @@ public sealed class GeneratorMessageModelSnapshotSpec
         sb.AppendLine($"IsGenericDefinition: {message.IsGenericDefinition}");
         if (message.IsGenericDefinition)
             sb.AppendLine($"DefinitionFullName: {message.DefinitionFullName}");
-        sb.AppendLine($"Protocols: {(message.Protocols.IsDefaultOrEmpty ? "(none)" : string.Join(", ", message.Protocols))}");
+        sb.AppendLine($"Protocols: {(message.Protocols.IsEmpty ? "(none)" : string.Join(", ", message.Protocols))}");
 
         sb.AppendLine("Fields:");
-        if (message.Fields.IsDefaultOrEmpty)
+        if (message.Fields.IsEmpty)
         {
             sb.AppendLine("  (none)");
         }
@@ -115,17 +115,15 @@ public sealed class GeneratorMessageModelSnapshotSpec
                 var flags = new List<string> { $"nullable: {field.IsNullable}" };
                 if (field.Mapping.IsValueType)
                     flags.Add("valueType");
-                if (field.UnionDeclaredOnObjectField)
-                    flags.Add("unionDeclaredOnObjectField");
 
                 sb.AppendLine($"  [{field.Index}] {field.Name}: kind={field.Mapping.Kind}, type={field.TypeFullName} ({string.Join(", ", flags)})");
 
-                if (!field.UnionMembers.IsDefaultOrEmpty)
+                if (!field.UnionMembers.IsEmpty)
                 {
                     foreach (var member in field.UnionMembers.OrderBy(m => m.TypeFullName, StringComparer.Ordinal))
                     {
                         sb.AppendLine(
-                            $"      union member: {member.TypeFullName} (valueType={member.IsValueType}, assignable={member.IsAssignable}, " +
+                            $"      union member: {member.TypeFullName} (valueType={member.IsValueType}, " +
                             $"supported={member.IsSupported}, sealed={member.IsSealed}, abstract={member.IsAbstract})");
                     }
                 }
@@ -135,7 +133,7 @@ public sealed class GeneratorMessageModelSnapshotSpec
             }
         }
 
-        if (!message.InvalidFields.IsDefaultOrEmpty)
+        if (!message.InvalidFields.IsEmpty)
         {
             sb.AppendLine("InvalidFields:");
             foreach (var invalid in message.InvalidFields)
@@ -143,21 +141,21 @@ public sealed class GeneratorMessageModelSnapshotSpec
         }
 
         var plan = message.ConstructionPlan;
-        sb.AppendLine($"ConstructionPlan: valid={plan.Errors.IsDefaultOrEmpty}");
-        if (!plan.Arguments.IsDefaultOrEmpty)
+        sb.AppendLine($"ConstructionPlan: valid={plan.Errors.IsEmpty}");
+        if (!plan.Arguments.IsEmpty)
         {
             sb.AppendLine("  Arguments:");
             foreach (var argument in plan.Arguments)
                 sb.AppendLine($"    {argument.ParameterName} <- {argument.FieldName}");
         }
 
-        if (!plan.InitializerFieldNames.IsDefaultOrEmpty)
+        if (!plan.InitializerFieldNames.IsEmpty)
             sb.AppendLine($"  InitializerFields: {string.Join(", ", plan.InitializerFieldNames)}");
 
-        if (!plan.UncoveredDefaultedParameters.IsDefaultOrEmpty)
+        if (!plan.UncoveredDefaultedParameters.IsEmpty)
             sb.AppendLine($"  UncoveredDefaultedParameters: {string.Join(", ", plan.UncoveredDefaultedParameters)}");
 
-        if (!plan.Errors.IsDefaultOrEmpty)
+        if (!plan.Errors.IsEmpty)
             sb.AppendLine($"  Errors: {string.Join(" | ", plan.Errors)}");
 
         return sb.ToString();

@@ -17,14 +17,22 @@ namespace Akka.Cluster.Metrics.Serialization
     /// </summary>
     internal sealed class MetricsSerializers : ModuleSerializers
     {
-        public override ImmutableHashSet<SerializerDetails> Create(ExtendedActorSystem system) => ImmutableHashSet.Create(
-            SerializerDetails.Create("akka-cluster-metrics", new ClusterMetricsMessageSerializer(system),
-                ImmutableHashSet.Create(
-                    typeof(MetricsGossipEnvelope),
-                    typeof(AdaptiveLoadBalancingPool),
-                    typeof(MixMetricsSelector),
-                    typeof(CpuMetricsSelector),
-                    typeof(MemoryMetricsSelector)))
-        );
+        public override ImmutableDictionary<string, string> Supersedes { get; } =
+            ImmutableDictionary<string, string>.Empty.Add("akka-cluster-metrics-v2", "akka-cluster-metrics");
+
+        public override ImmutableHashSet<SerializerDetails> Create(ExtendedActorSystem system)
+        {
+            var legacy = new ClusterMetricsMessageSerializer(system);
+            return ImmutableHashSet.Create(
+                SerializerDetails.Create("akka-cluster-metrics", legacy,
+                    ImmutableHashSet.Create(
+                        typeof(MetricsGossipEnvelope),
+                        typeof(AdaptiveLoadBalancingPool),
+                        typeof(MixMetricsSelector),
+                        typeof(CpuMetricsSelector),
+                        typeof(MemoryMetricsSelector))),
+                SerializerDetails.Create("akka-cluster-metrics-v2", new ClusterMetricsMessagePackSerializer(system, legacy),
+                    ImmutableHashSet<System.Type>.Empty));
+        }
     }
 }

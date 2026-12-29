@@ -29,7 +29,7 @@ namespace Akka.Cluster.Sharding.Internal
         }
 
         //  private final case class StartBatch(batchSize: Int) extends NoSerializationVerificationNeeded
-        private class StartBatch
+        private class StartBatch : INoSerializationVerificationNeeded
         {
             public StartBatch(int batchSize)
             {

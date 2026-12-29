@@ -74,6 +74,7 @@ namespace Akka.Cluster.Tests.MultiNode.Routing
             Third = Role("third");
 
             CommonConfig = DebugConfig(false)
+                .WithFallback("akka.actor.serialization-settings.allow-unregistered-types = on")
                 .WithFallback(MultiNodeClusterSpec.ClusterConfig());
 
             NodeConfig(new List<RoleName> { First }, new List<Config> { ConfigurationFactory.ParseString(@"akka.cluster.roles =[""a"", ""c""]") });

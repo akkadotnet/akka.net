@@ -39,19 +39,21 @@ namespace Akka.IO
 
             return new UdpSettings(
                 bufferPoolConfigPath: null,
-                traceLogging: config.GetBoolean("trace-logging", false),
+                traceLogging: false,
                 initialSocketAsyncEventArgs: config.GetInt("nr-of-socket-async-event-args", 32),
                 batchReceiveLimit: config.GetInt("receive-throughput", 0),
                 managementDispatcher: config.GetString("management-dispatcher", "akka.actor.default-dispatcher"),
                 fileIoDispatcher: config.GetString("file-io-dispatcher", "akka.actor.default-dispatcher"));
         }
         
+        private readonly bool _traceLogging;
+
         public UdpSettings(string bufferPoolConfigPath, bool traceLogging, int initialSocketAsyncEventArgs, int batchReceiveLimit, string managementDispatcher, string fileIoDispatcher)
         {
 #pragma warning disable CS0618 // set here so the ctor can still accept a caller-supplied value
             BufferPoolConfigPath = bufferPoolConfigPath;
 #pragma warning restore CS0618
-            TraceLogging = traceLogging;
+            _traceLogging = traceLogging;
             InitialSocketAsyncEventArgs = initialSocketAsyncEventArgs;
             BatchReceiveLimit = batchReceiveLimit;
             ManagementDispatcher = managementDispatcher;
@@ -65,11 +67,10 @@ namespace Akka.IO
         public string BufferPoolConfigPath { get; }
 
         /// <summary>
-        /// Enable fine grained logging of what goes on inside the implementation. 
-        /// Be aware that this may log more than once per message sent to the 
-        /// actors of the tcp implementation.
+        /// Retained for compatibility. Socket diagnostics now use <c>akka.loglevel = TRACE</c>.
         /// </summary>
-        public bool TraceLogging { get; }
+        [Obsolete("Obsolete since v1.6.0. Use akka.loglevel = TRACE for socket diagnostics.")]
+        public bool TraceLogging => _traceLogging;
 
         /// <summary>
         /// The initial number of SocketAsyncEventArgs to be preallocated. This value

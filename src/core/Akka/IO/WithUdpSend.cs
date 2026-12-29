@@ -34,7 +34,7 @@ namespace Akka.IO
             {
                 case Send send when HasWritePending:
                     {
-                        if (Udp.Setting.TraceLogging) _log.Debug("Dropping write because queue is full");
+                        _log.Trace("Dropping write because queue is full");
                         Sender.Tell(new CommandFailed(send));
                         return true;
                     }
@@ -83,8 +83,7 @@ namespace Akka.IO
                     {
                         if (sent.SocketError == SocketError.Success)
                         {
-                            if (Udp.Setting.TraceLogging)
-                                _log.Debug("Wrote [{0}] bytes to channel", sent.BytesTransferred);
+                            _log.Trace("Wrote [{0}] bytes to channel", sent.BytesTransferred);
 
                             if (_pendingSend.WantsAck) _pendingCommander.Tell(_pendingSend.Ack);
 
@@ -118,8 +117,7 @@ namespace Akka.IO
                 var data = _pendingSend.Payload;
 
                 var bytesWritten = Socket.SendTo(data.Span, _pendingSend.Target);
-                if (Udp.Setting.TraceLogging)
-                    _log.Debug("Wrote [{0}] bytes to socket", bytesWritten);
+                _log.Trace("Wrote [{0}] bytes to socket", bytesWritten);
 
                 // Datagram channel either sends the whole message or nothing
                 if (bytesWritten == 0) _pendingCommander.Tell(new CommandFailed(_pendingSend));

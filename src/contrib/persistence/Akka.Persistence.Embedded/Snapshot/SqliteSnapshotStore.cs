@@ -7,6 +7,7 @@
 
 #nullable enable
 using System;
+using System.Buffers;
 using System.Runtime.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
@@ -104,7 +105,7 @@ namespace Akka.Persistence.Embedded.Snapshot
 
         protected override async Task<SelectedSnapshot> LoadAsync(string persistenceId, SnapshotSelectionCriteria criteria, CancellationToken cancellationToken)
         {
-            var row = await _worker
+            using var row = await _worker
                 .Run(connection => _sql.Load(connection, persistenceId, criteria), cancellationToken)
                 .ConfigureAwait(false);
             if (row is null)
@@ -118,7 +119,7 @@ namespace Akka.Persistence.Embedded.Snapshot
                     "Re-write these rows with Akka.Persistence.Sql first.");
             }
 
-            var snapshot = _system.Serialization.Deserialize(row.Payload, (int)row.SerializerId.Value, row.Manifest ?? string.Empty);
+            var snapshot = _system.Serialization.Deserialize(new ReadOnlySequence<byte>(row.Payload), (int)row.SerializerId.Value, row.Manifest ?? string.Empty);
             var metadata = new SnapshotMetadata(row.PersistenceId, row.SequenceNr, new DateTime(row.Created, DateTimeKind.Utc));
             return new SelectedSnapshot(metadata, snapshot);
         }

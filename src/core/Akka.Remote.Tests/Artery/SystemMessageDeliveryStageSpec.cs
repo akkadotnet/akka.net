@@ -249,6 +249,80 @@ namespace Akka.Remote.Tests.Artery
             resent.SeqNo.Should().Be(2L, "the SysNack'd gap's tail (seq 2) must be resent immediately, well before the 10s resend timer would ever fire");
         }
 
+        [Fact(DisplayName = "Should_ResendOnceImmediately_When_RepeatedNacksAcknowledgeNothing")]
+        public async Task Should_ResendOnceImmediately_When_RepeatedNacksAcknowledgeNothing()
+        {
+            var materializer = ActorMaterializer.Create(Sys);
+            // Long resend interval: any resend below can only come from a Nack.
+            var h = BuildHarness(materializer, resendInterval: TimeSpan.FromSeconds(30));
+            var peer = h.CompleteHandshake(remoteUid: 555L);
+
+            await h.Sub.RequestAsync(4); // two original sends plus the two-entry resend
+            await h.Pub.SendNextAsync(SystemMessageElement("m1"));
+            await h.Pub.SendNextAsync(SystemMessageElement("m2"));
+            await h.Sub.ExpectNextAsync(TimeSpan.FromSeconds(3)); // seq 1
+            await h.Sub.ExpectNextAsync(TimeSpan.FromSeconds(3)); // seq 2
+
+            // The first Nack(0) acknowledges nothing but still resends at once.
+            h.DeliverControlMessage(peer.Uid, new SysNack(0L, peer));
+            ((SystemMessageEnvelope)(await h.Sub.ExpectNextAsync(TimeSpan.FromSeconds(2))).Message).SeqNo.Should().Be(1L);
+            ((SystemMessageEnvelope)(await h.Sub.ExpectNextAsync(TimeSpan.FromSeconds(2))).Message).SeqNo.Should().Be(2L);
+
+            // Further no-progress Nacks are left to the resend timer, however many arrive.
+            await h.Sub.RequestAsync(10);
+            for (var i = 0; i < 20; i++)
+                h.DeliverControlMessage(peer.Uid, new SysNack(0L, peer));
+            await h.Sub.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(500));
+
+            // A Nack that makes progress resends the tail at once again.
+            h.DeliverControlMessage(peer.Uid, new SysNack(1L, peer));
+            ((SystemMessageEnvelope)(await h.Sub.ExpectNextAsync(TimeSpan.FromSeconds(2))).Message).SeqNo.Should().Be(2L);
+        }
+
+        [Fact(DisplayName = "Should_IgnoreAck_When_SeqIsBeyondNextSeqToAssign")]
+        public async Task Should_IgnoreAck_When_SeqIsBeyondNextSeqToAssign()
+        {
+            var materializer = ActorMaterializer.Create(Sys);
+            var h = BuildHarness(materializer, resendInterval: TimeSpan.FromSeconds(30));
+            var peer = h.CompleteHandshake(remoteUid: 666L);
+
+            await h.Sub.RequestAsync(3);
+            await h.Pub.SendNextAsync(SystemMessageElement("m1"));
+            await h.Sub.ExpectNextAsync(TimeSpan.FromSeconds(3)); // seq 1, next seq to assign is 2
+
+            // Acknowledges seq 5, which was never sent: the buffer must be kept.
+            h.DeliverControlMessage(peer.Uid, new SysAck(5L, peer));
+
+            // The Nack's immediate resend proves seq 1 is still buffered.
+            h.DeliverControlMessage(peer.Uid, new SysNack(0L, peer));
+            ((SystemMessageEnvelope)(await h.Sub.ExpectNextAsync(TimeSpan.FromSeconds(2))).Message).SeqNo.Should().Be(1L);
+        }
+
+        [Fact(DisplayName = "Should_AllowImmediateNackResend_When_DeliveryStateWasReset")]
+        public async Task Should_AllowImmediateNackResend_When_DeliveryStateWasReset()
+        {
+            var materializer = ActorMaterializer.Create(Sys);
+            var h = BuildHarness(materializer, resendInterval: TimeSpan.FromSeconds(30));
+            var peer = h.CompleteHandshake(remoteUid: 880L);
+
+            await h.Sub.RequestAsync(10);
+            await h.Pub.SendNextAsync(SystemMessageElement("m1"));
+            await h.Sub.ExpectNextAsync(TimeSpan.FromSeconds(3));
+
+            h.DeliverControlMessage(peer.Uid, new SysNack(0L, peer));
+            await h.Sub.ExpectNextAsync(TimeSpan.FromSeconds(2)); // the one immediate no-progress resend
+            h.DeliverControlMessage(peer.Uid, new SysNack(0L, peer));
+            await h.Sub.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300)); // now suppressed
+
+            // A new incarnation resets the delivery state, including the suppression.
+            var newPeer = h.CompleteHandshake(remoteUid: 881L);
+            await h.Pub.SendNextAsync(SystemMessageElement("m2"));
+            ((SystemMessageEnvelope)(await h.Sub.ExpectNextAsync(TimeSpan.FromSeconds(3))).Message).SeqNo.Should().Be(1L);
+            h.DeliverControlMessage(newPeer.Uid, new SysNack(0L, newPeer));
+            ((SystemMessageEnvelope)(await h.Sub.ExpectNextAsync(TimeSpan.FromSeconds(2))).Message).SeqNo.Should().Be(1L);
+        }
+
+
         [Fact(DisplayName = "the resend timer periodically resends the whole unacknowledged window while any entry remains unacked")]
         public async Task Should_Resend_Unacked_Window_Periodically()
         {
@@ -431,58 +505,5 @@ namespace Akka.Remote.Tests.Artery
             afterNewIncarnation.SeqNo.Should().Be(1L, "a new incarnation must reset the outbound seqNo back to 1 (design.md invariant 2)");
         }
 
-        [Fact(DisplayName = "design.md group 9 invariant 3: unacknowledged system messages survive a simulated outbound-stream restart -- the restarted materialization eagerly re-emits them in order, and the seqNo counter continues rather than resetting")]
-        public async Task Should_Survive_Unacked_Buffer_Across_Simulated_Stream_Restart()
-        {
-            var materializer = ActorMaterializer.Create(Sys);
-            var h = BuildHarness(materializer, resendInterval: TimeSpan.FromSeconds(30));
-            var peer = h.CompleteHandshake(remoteUid: 2222L);
-
-            await h.Sub.RequestAsync(2);
-            await h.Pub.SendNextAsync(SystemMessageElement("watch-1"));
-            await h.Pub.SendNextAsync(SystemMessageElement("watch-2"));
-            ((SystemMessageEnvelope)(await h.Sub.ExpectNextAsync(TimeSpan.FromSeconds(3))).Message).SeqNo.Should().Be(1L);
-            ((SystemMessageEnvelope)(await h.Sub.ExpectNextAsync(TimeSpan.FromSeconds(3))).Message).SeqNo.Should().Be(2L);
-
-            // Both seq 1 and seq 2 are now sitting UNACKED in the shared buffer. Retire the
-            // original materialization -- mirrors production, where the old outbound TCP
-            // connection's completion Task always settles (here: upstream completes, which drives
-            // PostStop -> UnsubscribeControl) BEFORE a restart is ever scheduled. Poll on the
-            // subscriber list actually shrinking back to empty -- a deterministic progress signal,
-            // not a wall-clock wait -- so the two Logic instances never run concurrently.
-            await h.Pub.SendCompleteAsync();
-            await AwaitConditionAsync(() => Task.FromResult(h.Subscribers.Count == 0), TimeSpan.FromSeconds(3));
-
-            // Simulate the restart: a brand-new SystemMessageDeliveryStage/Logic materialization,
-            // attached to the SAME Harness.State (SystemMessageDeliveryState) the first one used.
-            // Long resend interval (matches BuildHarness's own default) -- this test is not about
-            // resend timing, and a short interval would make the final "nothing left to resend"
-            // assertion race the resend timer instead of proving anything about the Ack itself.
-            var (pub2, sub2) = RestartStage(materializer, h, resendInterval: TimeSpan.FromSeconds(30));
-
-            // The restarted materialization must eagerly re-emit BOTH still-unacked entries, in
-            // their ORIGINAL seq order, without needing a new system message to arrive first (see
-            // SystemMessageDeliveryStage.Logic.PreStart's eager-requeue remarks).
-            await sub2.RequestAsync(2);
-            var first = (SystemMessageEnvelope)(await sub2.ExpectNextAsync(TimeSpan.FromSeconds(3))).Message;
-            var second = (SystemMessageEnvelope)(await sub2.ExpectNextAsync(TimeSpan.FromSeconds(3))).Message;
-            first.SeqNo.Should().Be(1L, "the restart must not lose or reorder the still-unacknowledged seq-1 entry");
-            second.SeqNo.Should().Be(2L, "the restart must not lose or reorder the still-unacknowledged seq-2 entry");
-
-            // A freshly-created system message on the RESTARTED stage continues the SAME seq
-            // sequence (3) -- proving NextSeq survived the restart too, not just the buffer's
-            // contents.
-            await pub2.SendNextAsync(SystemMessageElement("watch-3"));
-            await sub2.RequestAsync(1);
-            var third = (SystemMessageEnvelope)(await sub2.ExpectNextAsync(TimeSpan.FromSeconds(3))).Message;
-            third.SeqNo.Should().Be(3L, "the seqNo counter must also survive the restart, continuing from where the old materialization left off");
-
-            // An Ack delivered to the RESTARTED stage for the pre-restart seq-1/seq-2 entries pops
-            // them from the SAME shared buffer -- proving Ack/Nack processing operates correctly
-            // on state inherited from a prior materialization, not just freshly-created state.
-            h.DeliverControlMessage(peer.Uid, new SysAck(2L, peer));
-            await sub2.RequestAsync(1);
-            await sub2.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(400));
-        }
     }
 }

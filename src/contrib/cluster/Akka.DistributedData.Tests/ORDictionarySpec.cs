@@ -5,6 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
 using System;
 using System.Collections.Immutable;
 using System.Linq;
@@ -57,6 +58,30 @@ namespace Akka.DistributedData.Tests
 
             var m2 = m1.SetItem(_node1, "a", GSet.Create("C"));
             m2.Entries["a"].Should().BeEquivalentTo("C");
+        }
+
+        [Fact(DisplayName = "Equal ORDictionary entries and update deltas ignore map order")]
+        public void Should_CompareEqual_When_ValueMapOrderDiffers()
+        {
+            const long first = 1L;
+            const long second = 1L << 32;
+            var keys = ORSet<long>.Empty.Add(_node1, first).Add(_node1, second);
+            var disabled = new Flag(false);
+            var enabled = new Flag(true);
+            var leftValues = ImmutableDictionary<long, Flag>.Empty.Add(first, disabled).Add(second, enabled);
+            var rightValues = ImmutableDictionary<long, Flag>.Empty.Add(second, enabled).Add(first, disabled);
+            var left = new ORDictionary<long, Flag>(keys, leftValues);
+            var right = new ORDictionary<long, Flag>(keys, rightValues);
+            var leftDelta = new ORDictionary<long, Flag>.UpdateDeltaOperation(keys.Delta,
+                leftValues.ToImmutableDictionary(pair => pair.Key, pair => (IReplicatedData)pair.Value));
+            var rightDelta = new ORDictionary<long, Flag>.UpdateDeltaOperation(keys.Delta,
+                rightValues.ToImmutableDictionary(pair => pair.Key, pair => (IReplicatedData)pair.Value));
+
+            Assert.Multiple(
+                () => Assert.True(left.Equals(right)),
+                () => Assert.Equal(left.GetHashCode(), right.GetHashCode()),
+                () => Assert.True(leftDelta.Equals(rightDelta)),
+                () => Assert.Equal(leftDelta.GetHashCode(), rightDelta.GetHashCode()));
         }
 
         [Fact]

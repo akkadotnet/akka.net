@@ -5,13 +5,13 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
 using System;
 using System.Collections.Immutable;
 using System.Linq;
 using Akka.Cluster.Metrics.Helpers;
 using Akka.Cluster.Metrics.Serialization;
 using Akka.Configuration;
-using Akka.Util;
 
 namespace Akka.Cluster.Metrics
 {
@@ -47,7 +47,8 @@ namespace Akka.Cluster.Metrics
                 case "memory": return MemoryMetricsSelector.Instance;
                 case "cpu": return CpuMetricsSelector.Instance;
                 default:
-                    return DynamicAccess.CreateInstanceFor<IMetricsSelector>(selectorTypeName, config)
+                    return MetricsProviderLoader.Create<IMetricsSelector>(selectorTypeName, config, "metrics-selector",
+                            "one of the built-in metrics selectors (mix, memory, cpu)")
                         .Recover(ex => throw new ArgumentException($"Cannot instantiate metrics-selector [{selectorTypeName}]," +
                                                                    $"make sure it extends [Akka.Cluster.Metrics.MetricsSelector] and " +
                                                                    $"has constructor with [Akka.Configuration.Config] parameter", ex))

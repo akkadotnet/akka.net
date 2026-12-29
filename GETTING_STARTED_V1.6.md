@@ -4,9 +4,9 @@ The [Akka.NET website](https://getakka.net) is frozen on v1.5 until v1.6 stabili
 is the guide for the v1.6 beta until the website catches up. It's current against the `dev`
 branch.
 
-**No v1.6 package is on NuGet yet.** Every `Version="1.6.0-beta*"` reference below fails to
-restore (`NU1102`) until the first beta ships. Until then, build Akka.NET from source and
-reference the projects you need with a `ProjectReference` instead.
+**The v1.6 release candidate is on NuGet.** `1.6.0-beta1` through `1.6.0-beta10` and
+`1.6.0-rc.1` are published, so the `Version="1.6.0-*"` references below restore. Pin an exact
+version rather than the wildcard if you need a reproducible build.
 
 ## What's in v1.6
 
@@ -30,11 +30,8 @@ reference the projects you need with a `ProjectReference` instead.
   for MessagePack-backed serializers: a compile-time schema, no reflection, AOT-safe
   registration. See
   [Source-generated serializer](#source-generated-serializer-akkaserializationv2) below.
-* **Native AOT support, in progress.** A local `ActorSystem` and a basic Akka.Hosting app
-  publish and run clean under Native AOT in CI. Classic remoting does not work under AOT at
-  all; Artery is the target transport for Remote under AOT, but only a manual probe has tried
-  it so far. Akka.Persistence runs under AOT through the Akka.Persistence.Hosting builders; Akka.Cluster
-  and cluster tools aren't supported under AOT yet. See
+* **Native AOT support, in progress.** CI covers local actor systems, Akka.Hosting, persistence,
+  and a two-node cluster over experimental Artery TCP. See
   [Native AOT and trimming](#native-aot-and-trimming) below.
 
 Every breaking change in this cycle is tracked in
@@ -49,10 +46,59 @@ Before a rolling upgrade of a live cluster, read every `Wire` row in
 [`BREAKING_CHANGES_V1.6.md`](BREAKING_CHANGES_V1.6.md) - those are the changes that can break
 compatibility between a 1.5 node and a 1.6 node while both are up.
 
+### Upgrading clusters that use DistributedData directly
+
+**Upgrade every node to 1.6 before you turn on `akka.actor.serialization-v2`.** That switch also
+moves the default replicator from `/user/ddataReplicator` to `/system/ddataReplicator`, and 1.5
+nodes only look for it under `/user`. With the switch off, 1.5 and 1.6 nodes replicate to each
+other. Once every node is on 1.6, you can turn it on or off one node at a time: each node forwards
+messages sent to the path it doesn't use. Durable data keeps the same directory.
+
+**From a 1.6 beta or rc.1, keep the switch off until every node is upgraded, or restart the whole
+cluster.** Those builds don't forward, so upgraded nodes with the switch on can't reach their
+replicators. `WriteAll` and `ReadAll` then fail on the upgraded nodes only, which is easy to miss.
+
+This affects apps that use the `DistributedData` extension, `WithDistributedData`, or
+`ExternalShardAllocationStrategy`. Sharding's own replicators don't move.
+
+### Upgrading durable DistributedData
+
+**Plan a maintenance window for each LMDB directory.** The default packages for 1.5 and
+1.6.0-beta1 through beta3 used LMDB 0.9. Beta4 switched to LMDB 1.0. A dependency
+override can move that boundary. The built-in store now upgrades supported 0.9 files
+automatically on first load. Already-current stores skip conversion. In-memory DData
+and unrelated custom durable stores are unaffected.
+
+1. Locate every node's actual DData and remembered-entity directories in its startup
+   logs. A path ending in `ddata` expands to include the system, parent actor and port,
+   for example `ddata-Orders-ddataReplicator-2552`. Changing the port can select an
+   empty directory. A path such as `/var/lib/orders/replica-1` is used as configured.
+2. Stop every writer and tool using each volume, including older nodes. Take an
+   independent, consistent backup. Allow space for the original, a full backup and
+   the new file, plus growth. Allow readiness checks enough time for copy and verification.
+3. Keep application serializers and their IDs available. Convert old custom **outer**
+   envelope formats to built-in Protobuf before upgrading. The importer copies raw
+   records unchanged, including application-defined CRDTs and nested payloads.
+4. Start one owner per volume. Verify the logged path, migrated count, application data
+   and remembered entities before admitting traffic. Keep `data.mdb.0.9.bak` protected.
+   A rollback requires stopping all owners and restoring a compatible pre-upgrade
+   snapshot. It loses subsequent writes and can reintroduce stale cluster state.
+
+To refuse conversion while checking an upgrade, set the relevant policy to `off`.
+Sharding inherits DData settings unless overridden.
+
+```hocon
+akka.cluster.distributed-data.durable.lmdb.migration-mode = auto
+akka.cluster.sharding.distributed-data.durable.lmdb.migration-mode = off
+```
+
+See [LMDB storage and recovery](docs/articles/clustering/distributed-data.md#lmdb-storage-and-recovery)
+for supported layouts, recovery after interruption and safe cleanup.
+
 ## Getting Started with Akka.Hosting
 
 ```xml
-<PackageReference Include="Akka.Hosting" Version="1.6.0-beta*" />
+<PackageReference Include="Akka.Hosting" Version="1.6.0-*" />
 <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
 ```
 
@@ -102,17 +148,15 @@ sharding, see the larger samples under `src/examples/Hosting/` in this repo.
 
 ## Native AOT and Trimming
 
-CI publishes two canary apps on every PR, with `PublishAot=true`, and fails the build on any
-new trimming/AOT warning: `src/aot/Akka.AOT.App` (a plain `ActorSystem`) and
-`src/aot/Akka.Hosting.AOT.App` (an Akka.Hosting app). Both run clean today.
+CI publishes and runs four Native AOT canaries under `src/aot/` and checks for new warnings
+against their baselines. They cover Core, Hosting, Persistence, and Persistence.Embedded.
+The Hosting canary starts two Cluster nodes over [experimental Artery TCP](#enabling-artery),
+checks mixed legacy and V2 cluster messaging, and tests remote DeathWatch.
 
-Everything beyond that is unverified by CI. Classic DotNetty remoting does not work under
-Native AOT - it loads its transport by type name, and that lookup fails at startup.
-[Artery](#enabling-artery) is the target transport for Remote under AOT; a manual probe has
-round-tripped a remote `Ask` over Artery under AOT, but no CI canary covers it yet. Treat
-Akka.Cluster and cluster tools (ClusterClient, PubSub, Singleton) as
-unsupported under AOT for now - several of their own settings (the downing provider, the DData
-durable store) still resolve a type by name, unguarded, regardless of the switch below.
+Classic DotNetty remoting still loads transport and adapter types from HOCON. The cluster tools
+have separate limitations, including the DData durable store and custom sharding state stores.
+The [Native AOT support guide](docs/articles/deployment/native-aot.md) lists the scope of the
+distributed coverage and the configuration paths that still require dynamic loading.
 
 Akka.Persistence works under AOT when you configure it through the Akka.Persistence.Hosting
 builders (`WithJournal`, `WithSnapshot`, `WithInMemoryJournal` and the others): they hand core the
@@ -158,7 +202,7 @@ using Akka.Serialization;
 var setup = ActorSystemSetup.Create(BootstrapSetup.Create())
     .And(LoggerSetup.Create(Props.Create<ConsoleLogger>()))
     .And(ExtensionsSetup.Create(CounterExtensionProvider.Instance))
-    .And(SerializationSetup.Create(system => ImmutableHashSet.Create(
+    .And(SerializationSetup.Create(extendedSystem => ImmutableHashSet.Create(
         SerializerDetails.Create(
             "counter",
             new CounterMessageSerializer(system),
@@ -171,17 +215,15 @@ Put every serializer into that one `SerializationSetup` call. `ActorSystemSetup`
 one setup per type, so a second `.And(SerializationSetup.Create(...))` replaces the first
 instead of adding to it.
 
-Two more things this doesn't cover: stream refs need the switch left **on**
-([#8667](https://github.com/akkadotnet/akka.net/issues/8667)), and a serializer that writes a
-manifest has to map it back to a type itself - override `FromBinary(byte[], string)`, or
-derive from `SerializerWithStringManifest`, instead of relying on `Type.GetType` from the
-manifest string.
+Stream refs can travel in typed fields of source-generated messages with the switch off.
+Bare stream refs still require dynamic loading to reconstruct the element type.
+A legacy serializer that writes a manifest can handle it without dynamic loading by overriding
+`FromBinary(byte[], string)` or deriving from `SerializerWithStringManifest`.
 
-The default JSON serializer, Newtonsoft.Json, is reflection-based and gets trimmed away when
-the switch is off. Use the
+When the switch is off, use the
 [source-generated serializer](#source-generated-serializer-akkaserializationv2) for your own
-message types instead - it's designed for AOT (no reflection, an AOT-safe `CreateSetup()`),
-though no CI canary exercises it under Native AOT yet either.
+messages. The Hosting canary exercises this registration path. The reflection-based default
+JSON serializer is omitted.
 
 To opt back into reflection-based loading (and bring back its `IL2026`/`IL3050` warnings):
 
@@ -195,17 +237,20 @@ Full details, including everything not yet supported:
 ## Source-Generated Serializer (Akka.Serialization.V2)
 
 ```xml
-<PackageReference Include="Akka.Serialization.V2" Version="1.6.0-beta*" />
+<PackageReference Include="Akka.Serialization.V2" Version="1.6.0-*" />
 ```
 
 No separate generator package - the generator ships inside `Akka.Serialization.V2` itself and
 NuGet wires it in automatically.
 
 ```csharp
+using System.Collections.Immutable;
 using Akka.Actor;
+using Akka.Actor.Setup;
+using Akka.Serialization;
 using Akka.Serialization.V2;
 
-var setup = OrderSerializer.CreateRegistration().CreateSetup();
+var setup = SerializationSetup.Create(extendedSystem => ImmutableHashSet.Create(OrderSerializer.CreateSerializerDetails(extendedSystem)));
 var bootstrap = BootstrapSetup.Create().And(setup);
 var system = ActorSystem.Create("order-system", bootstrap);
 
@@ -216,41 +261,82 @@ public interface IOrderProtocol
 
 // Index every field with [AkkaField(n)]. Two fields sharing an index is a build error
 // (AKKASG005); on a positional record, a constructor parameter with no matching [AkkaField]
-// is too (AKKASG026). Gaps in the numbering are fine.
+// is too (AKKASG026). Gaps in the numbering are fine. A public stored property with no
+// [AkkaField] warns (AKKASG046) - it is not serialized - and [AkkaField] on a type without
+// [AkkaSerializable] warns too (AKKASG047). Both fail a warnings-as-errors build.
 [AkkaSerializable(Manifest = "submit-order-v1")]
 public sealed record SubmitOrder(
     [property: AkkaField(0)] string OrderId,
     [property: AkkaField(1)] Guid CustomerId,
     [property: AkkaField(2)] decimal Total) : IOrderProtocol;
 
-// A sealed partial class. The generator fills in CreateRegistration(). Name and id are
-// always explicit - ids 1-100 are reserved for Akka's own built-in serializers.
+// The generator adds CreateSerializerDetails. Set both the name and ID explicitly.
+// IDs 1 through 100 are reserved for Akka's own built-in serializers.
 [AkkaSerializer<IOrderProtocol>("order-serializer", 120001)]
-public sealed partial class OrderSerializer : AkkaSerializer
-{
-    public static partial SerializerRegistration CreateRegistration();
-}
+public sealed partial class OrderSerializer : AkkaSerializer;
 ```
 
-To register several generated serializers at once, use
-`SerializerRegistration.CreateSetup(params SerializerRegistration[])` and merge the result into
-`ActorSystemSetup` the same way. A generated serializer also satisfies Akka's classic
-`Serializer` contract, so you can register it through HOCON instead, exactly like a
-hand-written one.
+To register several generated serializers, return their `SerializerDetails` in the same
+`SerializationSetup.Create` factory. A generated serializer also satisfies Akka's classic
+`Serializer` contract, so you can register it through HOCON instead.
 
-Using Akka.Hosting? `akkaBuilder.AddSetup(registration.CreateSetup())` works. Don't also call
-`WithCustomSerializer` on the same builder - it builds its own `SerializationSetup` and adds
-it last, which replaces yours instead of merging with it (the same one-setup-per-type rule as
-above).
+Using Akka.Hosting? Pass the generated factory directly:
+
+```csharp
+akkaBuilder.WithCustomSerializer(OrderSerializer.CreateSerializerDetails);
+```
 
 One message type can belong to only one serializer. The generator's analyzer catches a
-conflict at compile time (for example, two serializers binding the same protocol interface);
-`SerializerRegistration.CreateSetup` catches the same conflict at startup when registrations
-come from more than one assembly.
+conflict at compile time (for example, two serializers binding the same protocol interface).
 
 Full details: [Source-Generated MessagePack Serialization](docs/articles/serialization/source-generated-serialization.md).
 
+## Remote deployment wire format
+
+Akka.Remote registers two readers for remote deployment. The default writer, `daemon-create`,
+sends Protobuf with serializer ID 3 and an empty manifest. Once all peers can read ID 43, turn on
+`akka.actor.serialization-v2` to write MessagePack with the `daemon-create-v2` serializer and
+manifest `a`. Systems that already have V2 enabled begin writing ID 43 when they upgrade.
+
+Pin the daemon binding to Protobuf when any peer still requires ID 3.
+
+```hocon
+akka.actor.serialization-bindings {
+    "Akka.Remote.DaemonMsgCreate, Akka.Remote" = daemon-create
+}
+```
+
+The V2 format carries mailbox selections from both deployment records. Configure named
+mailboxes on the destination. Constructor arguments still use their registered serializers.
+Remote deployment requires resolving the actor type on the receiving node. With
+`Akka.DynamicTypeLoading` disabled, create the actor locally on the destination and send it
+messages.
+
+## Miscellaneous Remoting Messages
+
+Akka.Remote can read both the original Protobuf serializer, ID 16, and its MessagePack
+counterpart, ID 56. Both use the same manifests for actor identification and references,
+control messages, watcher heartbeats, status replies, and routing configuration.
+
+Leave `akka.actor.serialization-v2` off while peers still need the ID 16 writer. Once all
+readers support ID 56, turn V2 on to select `akka-misc-v2` for the types bound to `akka-misc`.
+Systems that already have V2 enabled select ID 56 on upgrade. To keep writing ID 16 with V2
+enabled for other protocols, explicitly pin all of the `akka-misc` bindings to that alias.
+
+The MessagePack writer preserves configured virtual node counts in consistent-hashing pools.
+Both readers apply the same remote exception rules to `Status.Failure`. A cause represented
+by `RemoteException` records the original type name along with the message, source, stack
+trace, and inner exception. Correlation IDs, status payloads, and custom resizers continue
+to use their configured serializers.
+
+ID 56 writes `DefaultResizer`, `FromConfig` and `RemoteScope` only as those exact types. ID 16
+replaced a subclass with its base type without an error; ID 56 throws. Bind your own subclass to
+its own serializer before enabling V2.
+
 ## Enabling Artery
+
+Moving an existing deployment? Follow [Migrating From DotNetty to Artery](docs/articles/remoting/dotnetty-to-artery.md)
+for configuration, cluster transition, addresses, Hosting, and TLS migration.
 
 Artery is experimental. Don't use it in production - Akka.NET logs that warning itself the
 moment it starts. It's off by default, and needs the `Akka.Remote` package either way, same as
@@ -274,8 +360,132 @@ values fail at startup. One `ActorSystem` uses one transport: classic (`akka.tcp
 Artery (`akka://...`) are not wire-compatible, so every node in a cluster must run the same
 one. That also changes every address and seed node you write down - classic's
 `akka.tcp://MySystem@host:2552` becomes Artery's `akka://MySystem@host:25520`, a different
-scheme and a different default port. There's no `Akka.Hosting` helper for Artery yet;
-configure it through HOCON as shown above.
+scheme and a different default port. With Akka.Hosting, `WithArteryRemoting` enables Artery
+and accepts host, port, and optional TLS settings, as shown below. It preserves an existing
+Cluster provider; a local or unspecified provider becomes Remote.
+
+### TLS and Mutual TLS
+
+Artery supports server-only TLS and mutual TLS (mTLS) through immutable settings configured
+in code. An `ArteryTlsSetup` enables TLS for every inbound and outbound connection, including
+ordinary, control, and large-message channels. Omitting TLS settings uses plaintext TCP;
+a failed TLS handshake never falls back to plaintext. TLS keeps the `akka://` address scheme.
+
+The TLS APIs in this section require a build containing [#8791](https://github.com/akkadotnet/akka.net/pull/8791)
+and its prerequisite PRs; `1.6.0-beta6` and earlier do not include them.
+
+For mTLS, every node needs a certificate with an accessible private key, suitable for both
+client and server authentication. The following console example needs `Akka.Remote`, a
+`node.pfx` file, and its password in `NODE_CERT_PASSWORD`. It uses the operating system's
+certificate-chain trust, matching DotNetty's default validation with hostname checking off.
+Install your private CA in the operating system trust store if you use one.
+
+```csharp
+using System;
+using System.Security.Cryptography.X509Certificates;
+using Akka.Actor;
+using Akka.Actor.Setup;
+using Akka.Configuration;
+using Akka.IO;
+using Akka.Remote.Artery;
+
+using var certificate = TlsCertificateLoader.LoadPkcs12FromFile(
+    "node.pfx", Environment.GetEnvironmentVariable("NODE_CERT_PASSWORD"),
+    X509KeyStorageFlags.DefaultKeySet);
+var peerPolicy = TlsPeerPolicy.SystemTrust();
+var tls = ArteryTlsSettings.Mutual(certificate, peerPolicy);
+var config = ConfigurationFactory.ParseString("""
+    akka.actor.provider = remote
+    akka.remote.artery {
+        enabled = on
+        canonical.hostname = "127.0.0.1"
+        canonical.port = 25520
+    }
+    """);
+var setup = ActorSystemSetup.Create(
+    BootstrapSetup.Create().WithConfig(config), new ArteryTlsSetup(tls));
+var system = ActorSystem.Create("MySystem", setup);
+try
+{
+    Console.WriteLine("TLS node running. Press Enter to stop.");
+    Console.ReadLine();
+}
+finally
+{
+    await system.Terminate();
+}
+```
+
+Use an address reachable by the other nodes in place of the loopback hostname. Keep the
+certificate alive until the actor system has terminated, as above. For server-only TLS,
+replace `Mutual(certificate, peerPolicy)` with `ServerOnly(certificate, peerPolicy)` on each
+node: each listener still presents its server certificate, while incoming clients do not
+have to present one.
+
+For Akka.Hosting, reference `Akka.Remote.Hosting`, add `using Akka.Remote.Hosting;`, and
+pass the same `tls` profile inside your `AddAkka` callback:
+
+```csharp
+akkaBuilder.WithArteryRemoting(options =>
+{
+    options.HostName = "127.0.0.1";
+    options.Port = 25520;
+    options.Tls = tls;
+});
+```
+
+### Migrating DotNetty TLS Settings
+
+Artery does not read `akka.remote.dot-netty.tcp.ssl`, `DotNettySslSetup`, or the DotNetty
+`WithRemoting` SSL options. Replace them with certificate loading and an explicit peer
+policy. For example, this classic configuration's trust and mTLS settings map to the
+`SystemTrust()` and `Mutual(...)` example above:
+
+```hocon
+akka.remote.dot-netty.tcp {
+    enable-ssl = on
+    ssl {
+        certificate.path = "node.pfx"
+        certificate.password = "your-existing-password"
+        suppress-validation = off
+        require-mutual-authentication = on
+        validate-certificate-hostname = off
+    }
+}
+```
+
+| DotNetty setting or API | Artery TLS equivalent |
+| --- | --- |
+| `enable-ssl = on` | Supply `ArteryTlsSetup`, or set `WithArteryRemoting`'s `options.Tls`. |
+| `certificate.path`, `password`, `flags` | `TlsCertificateLoader.LoadPkcs12FromFile(path, password, keyStorageFlags)`. |
+| `certificate.use-thumbprint-over-file`, `thumbprint`, `store-name`, `store-location` | `TlsCertificateLoader.LoadFromStore(thumbprint, storeName, storeLocation, validOnly)`. Choose `validOnly` explicitly; it defaults to `true`. |
+| `DotNettySslSetup.Certificate` / `Ssl.X509Certificate` | Pass the existing caller-owned `X509Certificate2` to the TLS factory. |
+| `require-mutual-authentication = on` / `off` | `ArteryTlsSettings.Mutual(...)` / `ServerOnly(...)`. |
+| `suppress-validation = off` | `TlsPeerPolicy.SystemTrust()` for operating-system chain trust. |
+| `suppress-validation = on` | Choose an explicit trust policy, such as `PinnedCertificates(...)` for known self-signed peers, or `CustomTrust(...)` for your own acceptance rules. |
+| `validate-certificate-hostname = on` | Add `.And(TlsCertificateValidation.ValidateHostname())` to the outbound server policy. |
+| `CustomValidator` and `CertificateValidation` helpers | `TlsPeerPolicy.CustomTrust(...)` and the corresponding `TlsCertificateValidation` helpers. The callback has the same five arguments; wrap an existing delegate in a lambda to adapt its type. |
+
+`SystemTrust()` alone leaves hostname checking off. To enable it, use
+`ArteryTlsSettings.Mutual(certificate, inboundClientPolicy, outboundServerPolicy)` and add
+`ValidateHostname()` to the outbound policy. This validates the remote endpoint's host;
+inbound clients do not have an independently known DNS identity to infer from their address.
+Use explicit pins, subject/issuer checks, or a custom policy for inbound identity rules.
+
+`CustomTrust(...)` replaces the complete trust decision; `.And(...)` only adds restrictions.
+Pins alone do not add chain, expiry, revocation, or hostname checks. A missing required
+certificate is rejected even if a callback would accept it. Store lookup's `validOnly` filter
+is separate from peer validation; DotNetty tied that filter to `suppress-validation`.
+
+As with any classic-to-Artery migration, switch every participating node to the same
+transport and update actor and seed-node addresses. A TLS-enabled classic address such as
+`akka.ssl.tcp://MySystem@host:2552` becomes `akka://MySystem@host:25520` with Artery TLS
+configured in code. Classic and Artery cannot communicate during a mixed-transport rollout.
+
+See [TLS for Akka.IO, Akka.Streams, and Artery](docs/articles/remoting/tls-for-io-streams-artery.md)
+for certificate-store loading, pin rotation, custom policies, Streams APIs, and further
+compiled examples. The console example above is also maintained in
+[ArteryTlsExamples.cs](src/core/Akka.Docs.Tests/Networking/ArteryTlsExamples.cs).
 
 ## Getting Help and Reporting Beta Issues
 

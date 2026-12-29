@@ -14,6 +14,8 @@ using Akka.Dispatch;
 using Akka.Event;
 using Akka.Util.Internal;
 
+#nullable enable
+
 namespace Akka.IO
 {
     using static Udp;
@@ -26,6 +28,9 @@ namespace Akka.IO
     {
         private readonly IActorRef _bindCommander;
         private readonly Bind _bind;
+        private bool _readingSuspended;
+        private bool _receivePending;
+        private Received? _pendingRead;
         protected readonly ILoggingAdapter Log = Context.GetLogger();
 
         public UdpListener(UdpExt udp, IActorRef bindCommander, Bind bind)
@@ -87,12 +92,19 @@ namespace Akka.IO
             switch (message)
             {
                 case SuspendReading _:
-                    // TODO: What should we do here - we cant cancel a pending ReceiveAsync
+                    _readingSuspended = true;
                     return true;
                 case ResumeReading _:
+                    _readingSuspended = false;
+                    if (_pendingRead != null)
+                    {
+                        _bind.Handler.Tell(_pendingRead);
+                        _pendingRead = null;
+                    }
                     ReceiveAsync();
                     return true;
                 case SocketReceived received:
+                    _receivePending = false;
                     DoReceive(received, _bind.Handler);
                     return true;
                 case Unbind _:
@@ -125,31 +137,36 @@ namespace Akka.IO
             if (e.SocketError != SocketError.Success)
                 throw new SocketException((int)e.SocketError);
 
-            handler.Tell(new Received(e.Data, e.RemoteEndPoint));
+            var received = new Received(e.Data, e.RemoteEndPoint);
+            if (_readingSuspended)
+                _pendingRead = received;
+            else
+                handler.Tell(received);
             ReceiveAsync();
         }
 
         /// <inheritdoc/>
         protected override void PostStop()
         {
-            if (Socket.Connected)
+            Log.Debug("Closing DatagramChannel after being stopped");
+            try
             {
-                Log.Debug("Closing DatagramChannel after being stopped");
-                try
-                {
-                    Socket.Dispose();
-                }
-                catch (Exception e)
-                {
-                    Log.Debug("Error closing DatagramChannel: {0}", e);
-                }
+                Socket.Dispose();
+            }
+            catch (Exception e)
+            {
+                Log.Debug("Error closing DatagramChannel: {0}", e);
             }
         }
         
         private void ReceiveAsync()
         {
+            if (_readingSuspended || _receivePending)
+                return;
+
             var e = Udp.SocketEventArgsPool.Acquire(Self);
             e.RemoteEndPoint = Socket.LocalEndPoint;
+            _receivePending = true;
             if (!Socket.ReceiveFromAsync(e))
             {
                 Self.Tell(new SocketReceived(e));

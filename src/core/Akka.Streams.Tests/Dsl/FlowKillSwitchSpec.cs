@@ -10,6 +10,7 @@ using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Akka.Actor;
 using Akka.Streams.Dsl;
 using Akka.Streams.TestKit;
 using Akka.Streams.Util;
@@ -71,8 +72,7 @@ namespace Akka.Streams.Tests.Dsl
             killSwitch.Abort(testException);
 
             await upstream.ExpectCancellationAsync();
-            //is a AggregateException from the Task
-            downstream.ExpectError().InnerException.Should().Be(testException);
+            downstream.ExpectError().Should().BeSameAs(testException);
         }
 
         [Fact]
@@ -80,8 +80,7 @@ namespace Akka.Streams.Tests.Dsl
         {
             var t = this.SourceProbe<int>()
                 .ViaMaterialized(KillSwitches.Single<int>(), Keep.Both)
-                //ex is a AggregateException from the Task
-                .Recover(ex => ex.InnerException is TestException ? -1 : Option<int>.None)
+                .Recover(ex => ex is TestException ? -1 : Option<int>.None)
                 .ViaMaterialized(KillSwitches.Single<int>(), Keep.Both)
                 .ToMaterialized(this.SinkProbe<int>(), Keep.Both)
                 .Run(Materializer);
@@ -131,6 +130,31 @@ namespace Akka.Streams.Tests.Dsl
         #region shared kill switch
 
         [Fact]
+        public async Task A_SharedKillSwitch_must_not_keep_completed_streams_in_memory()
+        {
+            var killSwitch = KillSwitches.Shared("switch");
+
+            async Task<WeakReference> RunStreamAsync()
+            {
+                var payload = new object();
+                await Source.Single(1).Select(_ => payload).Via(killSwitch.Flow<object>()).RunWith(Sink.Ignore<object>(), Materializer);
+                return new WeakReference(payload);
+            }
+
+            var payloads = new WeakReference[10];
+            for (var i = 0; i < payloads.Length; i++)
+                payloads[i] = await RunStreamAsync();
+
+            await AwaitAssertAsync(() =>
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                payloads.Count(p => p.IsAlive).Should().Be(0);
+            });
+            GC.KeepAlive(killSwitch);
+        }
+
+        [Fact]
         public async Task A_SharedKillSwitch_must_stop_a_stream_if_requested()
         {
             await this.AssertAllStagesStoppedAsync(async() => {
@@ -173,7 +197,7 @@ namespace Akka.Streams.Tests.Dsl
                 var testException = new TestException("Abort");
                 killSwitch.Abort(testException);
                 await upstream.ExpectCancellationAsync();
-                downstream.ExpectError().InnerException.Should().Be(testException);
+                downstream.ExpectError().Should().BeSameAs(testException);
             }, Materializer);
         }
 
@@ -261,8 +285,8 @@ namespace Akka.Streams.Tests.Dsl
                 await upstream1.ExpectCancellationAsync();
                 await upstream2.ExpectCancellationAsync();
 
-                downstream1.ExpectError().InnerException.Should().Be(testException);
-                downstream2.ExpectError().InnerException.Should().Be(testException);
+                downstream1.ExpectError().Should().BeSameAs(testException);
+                downstream2.ExpectError().Should().BeSameAs(testException);
             }, Materializer);
         }
 
@@ -317,7 +341,7 @@ namespace Akka.Streams.Tests.Dsl
                 var testException = new TestException("Abort");
                 killSwitch.Abort(testException);
                 await upstream.ExpectCancellationAsync();
-                downstream.ExpectError().InnerException.Should().Be(testException);
+                downstream.ExpectError().Should().BeSameAs(testException);
 
                 killSwitch.Shutdown();
                 await upstream.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(100));
@@ -364,7 +388,7 @@ namespace Akka.Streams.Tests.Dsl
                 var downstream = t.Item2;
 
                 await upstream.ExpectCancellationAsync();
-                downstream.ExpectSubscriptionAndError().InnerException.Should().Be(testException);
+                downstream.ExpectSubscriptionAndError().Should().BeSameAs(testException);
             }, Materializer);
         }
 
@@ -443,7 +467,7 @@ namespace Akka.Streams.Tests.Dsl
                 await upstream1.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(100));
                 await downstream1.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(100));
                 await upstream2.ExpectCancellationAsync();
-                downstream2.ExpectError().InnerException.Should().Be(testException);
+                downstream2.ExpectError().Should().BeSameAs(testException);
             }, Materializer);
         }
 
@@ -488,6 +512,258 @@ namespace Akka.Streams.Tests.Dsl
             }, Materializer);
         }
         
+        #endregion
+
+        #region abort reason
+
+        // Abort(reason) must fail the stream with reason itself, not with an AggregateException
+        // wrapping it: https://github.com/akkadotnet/akka.net/issues/9373
+
+        [Fact]
+        public async Task A_UniqueKillSwitch_aborted_after_materialization_must_fail_with_the_abort_reason()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var ((upstream, killSwitch), last) = this.SourceProbe<int>()
+                    .ViaMaterialized(KillSwitches.Single<int>(), Keep.Both)
+                    .ToMaterialized(Sink.Last<int>(), Keep.Both)
+                    .Run(Materializer);
+
+                await upstream.SendNextAsync(1);
+
+                var testException = new TestException("Abort");
+                killSwitch.Abort(testException);
+
+                await upstream.ExpectCancellationAsync();
+                await AssertFailedWithAsync(last, testException);
+            }, Materializer);
+        }
+
+        [Fact]
+        public async Task A_UniqueKillSwitch_aborted_immediately_on_materialization_must_fail_with_the_abort_reason()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var testException = new TestException("Abort");
+
+                // the stage may or may not have started when Abort is called, so this covers whichever path wins
+                var seq = Source.Maybe<int>()
+                    .ViaMaterialized(KillSwitches.Single<int>(), Keep.Right)
+                    .MapMaterializedValue(killSwitch =>
+                    {
+                        killSwitch.Abort(testException);
+                        return NotUsed.Instance;
+                    })
+                    .RunWith(Sink.Seq<int>(), Materializer);
+
+                await AssertFailedWithAsync(seq, testException);
+
+                var downstream = Source.Maybe<int>()
+                    .ViaMaterialized(KillSwitches.Single<int>(), Keep.Right)
+                    .MapMaterializedValue(killSwitch =>
+                    {
+                        killSwitch.Abort(testException);
+                        return NotUsed.Instance;
+                    })
+                    .RunWith(this.SinkProbe<int>(), Materializer);
+
+                (await downstream.ExpectSubscriptionAndErrorAsync()).Should().BeSameAs(testException);
+            }, Materializer);
+        }
+
+        [Fact]
+        public async Task A_UniqueKillSwitch_abort_must_pass_the_abort_reason_to_Recover()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var ((upstream, killSwitch), downstream) = this.SourceProbe<int>()
+                    .ViaMaterialized(KillSwitches.Single<int>(), Keep.Both)
+                    .Recover(ex =>
+                    {
+                        TestActor.Tell(ex, ActorRefs.NoSender);
+                        return Option<int>.Create(-1);
+                    })
+                    .ToMaterialized(this.SinkProbe<int>(), Keep.Both)
+                    .Run(Materializer);
+
+                await downstream.RequestAsync(2);
+                await upstream.SendNextAsync(1);
+                await downstream.ExpectNextAsync(1);
+
+                var testException = new TestException("Abort");
+                killSwitch.Abort(testException);
+
+                await upstream.ExpectCancellationAsync();
+                (await ExpectMsgAsync<Exception>()).Should().BeSameAs(testException);
+                await downstream.ExpectNextAsync(-1);
+                await downstream.ExpectCompleteAsync();
+            }, Materializer);
+        }
+
+        [Fact]
+        public async Task A_SharedKillSwitch_aborted_before_materialization_must_fail_with_the_abort_reason()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var killSwitch = KillSwitches.Shared("switch");
+                var testException = new TestException("Abort");
+                killSwitch.Abort(testException);
+
+                var last = Source.Maybe<int>()
+                    .Via(killSwitch.Flow<int>())
+                    .RunWith(Sink.Last<int>(), Materializer);
+                await AssertFailedWithAsync(last, testException);
+
+                var seq = Source.Maybe<string>()
+                    .Via(killSwitch.Flow<string>())
+                    .RunWith(Sink.Seq<string>(), Materializer);
+                await AssertFailedWithAsync(seq, testException);
+            }, Materializer);
+        }
+
+        [Fact]
+        public async Task A_SharedKillSwitch_aborted_after_materialization_must_fail_with_the_abort_reason()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var killSwitch = KillSwitches.Shared("switch");
+
+                var (upstream1, last) = this.SourceProbe<int>()
+                    .Via(killSwitch.Flow<int>())
+                    .ToMaterialized(Sink.Last<int>(), Keep.Both)
+                    .Run(Materializer);
+                var (upstream2, seq) = this.SourceProbe<string>()
+                    .Via(killSwitch.Flow<string>())
+                    .ToMaterialized(Sink.Seq<string>(), Keep.Both)
+                    .Run(Materializer);
+
+                await upstream1.SendNextAsync(1);
+                await upstream2.SendNextAsync("A");
+
+                var testException = new TestException("Abort");
+                killSwitch.Abort(testException);
+
+                await upstream1.ExpectCancellationAsync();
+                await upstream2.ExpectCancellationAsync();
+                await AssertFailedWithAsync(last, testException);
+                await AssertFailedWithAsync(seq, testException);
+            }, Materializer);
+        }
+
+        [Fact]
+        public async Task A_SharedKillSwitch_abort_must_pass_the_abort_reason_to_Recover()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var killSwitch = KillSwitches.Shared("switch");
+                var testException = new TestException("Abort");
+                killSwitch.Abort(testException);
+
+                var seq = Source.Maybe<int>()
+                    .Via(killSwitch.Flow<int>())
+                    .Recover(ex =>
+                    {
+                        TestActor.Tell(ex, ActorRefs.NoSender);
+                        return Option<int>.Create(-1);
+                    })
+                    .RunWith(Sink.Seq<int>(), Materializer);
+
+                (await ExpectMsgAsync<Exception>()).Should().BeSameAs(testException);
+                (await AwaitResultAsync(seq)).Should().BeEquivalentTo(new[] { -1 });
+            }, Materializer);
+        }
+
+        [Fact]
+        public async Task A_KillSwitch_must_pass_upstream_failures_through_unchanged()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var sharedKillSwitch = KillSwitches.Shared("switch");
+
+                var ((upstream1, _), last1) = this.SourceProbe<int>()
+                    .ViaMaterialized(KillSwitches.Single<int>(), Keep.Both)
+                    .ToMaterialized(Sink.Last<int>(), Keep.Both)
+                    .Run(Materializer);
+                var (upstream2, last2) = this.SourceProbe<int>()
+                    .Via(sharedKillSwitch.Flow<int>())
+                    .ToMaterialized(Sink.Last<int>(), Keep.Both)
+                    .Run(Materializer);
+
+                var failure = new TestException("upstream failure");
+                await upstream1.SendNextAsync(1);
+                await upstream2.SendNextAsync(1);
+                upstream1.SendError(failure);
+                upstream2.SendError(failure);
+
+                await AssertFailedWithAsync(last1, failure);
+                await AssertFailedWithAsync(last2, failure);
+            }, Materializer);
+        }
+
+        [Fact]
+        public async Task A_KillSwitch_shutdown_must_complete_materialized_tasks_successfully()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var sharedKillSwitch = KillSwitches.Shared("switch");
+
+                var ((upstream1, uniqueKillSwitch), seq1) = this.SourceProbe<int>()
+                    .ViaMaterialized(KillSwitches.Single<int>(), Keep.Both)
+                    .ToMaterialized(Sink.Seq<int>(), Keep.Both)
+                    .Run(Materializer);
+                var (upstream2, seq2) = this.SourceProbe<int>()
+                    .Via(sharedKillSwitch.Flow<int>())
+                    .ToMaterialized(Sink.Seq<int>(), Keep.Both)
+                    .Run(Materializer);
+
+                await upstream1.SendNextAsync(1);
+                await upstream2.SendNextAsync(2);
+
+                uniqueKillSwitch.Shutdown();
+                sharedKillSwitch.Shutdown();
+
+                await upstream1.ExpectCancellationAsync();
+                await upstream2.ExpectCancellationAsync();
+                (await AwaitResultAsync(seq1)).Should().BeEquivalentTo(new[] { 1 });
+                (await AwaitResultAsync(seq2)).Should().BeEquivalentTo(new[] { 2 });
+
+                // a switch that was shut down before materialization also completes the stream
+                var seq3 = Source.Maybe<int>()
+                    .Via(sharedKillSwitch.Flow<int>())
+                    .RunWith(Sink.Seq<int>(), Materializer);
+                (await AwaitResultAsync(seq3)).Should().BeEmpty();
+            }, Materializer);
+        }
+
+        private async Task<T> AwaitResultAsync<T>(Task<T> task)
+        {
+            var completed = await Task.WhenAny(task, Task.Delay(RemainingOrDefault));
+            completed.Should().BeSameAs(task, "the materialized task should complete");
+            return await task;
+        }
+
+        private async Task AssertFailedWithAsync(Task task, Exception expected)
+        {
+            var completed = await Task.WhenAny(task, Task.Delay(RemainingOrDefault));
+            completed.Should().BeSameAs(task, "the materialized task should fail");
+            task.IsFaulted.Should().BeTrue();
+
+            // the task holds the reason itself, not AggregateException(reason)
+            task.Exception!.InnerExceptions.Should().ContainSingle().Which.Should().BeSameAs(expected);
+
+            Exception thrown = null;
+            try
+            {
+                await task;
+            }
+            catch (Exception ex)
+            {
+                thrown = ex;
+            }
+
+            thrown.Should().BeSameAs(expected, "awaiting the materialized task should throw the abort reason");
+        }
+
         #endregion
 
         #region cancellable kill switch

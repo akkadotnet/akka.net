@@ -5,19 +5,23 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable
 using System;
+using System.Buffers;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.IO;
+using System.Runtime.Serialization;
 using System.Text;
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.DistributedData.Durable;
+using Akka.DistributedData.Serialization;
 using Akka.Event;
 using Akka.Serialization;
 using LightningDB;
-using System.Diagnostics;
-using System.Linq;
 
 namespace Akka.DistributedData.LightningDB
 {
@@ -48,17 +52,30 @@ namespace Akka.DistributedData.LightningDB
             private WriteBehind() { }
         }
 
+        // Protobuf field zero is invalid. A zero first byte distinguishes framed records from
+        // the historical Protobuf payload. Version 1 stores the serializer ID and UTF-8 manifest length
+        // as little-endian Int32s, followed by the manifest and payload.
+        private const byte RecordMarker = 0;
+        private const byte RecordVersion = 1;
+        private const int SerializerIdOffset = 2;
+        private const int ManifestLengthOffset = SerializerIdOffset + sizeof(int);
+        private const int RecordHeaderSize = ManifestLengthOffset + sizeof(int);
+
         private readonly Config _config;
         private readonly Akka.Serialization.Serialization _serialization;
         private readonly Serializer _serializer;
-        private readonly string _manifest;
+        private readonly ReplicatorMessageSerializer _legacySerializer;
+        private readonly string _legacyManifest;
         private readonly long _mapSize;
+        private readonly bool _migrate;
+        private FileStream? _lease;
 
         private readonly TimeSpan _writeBehindInterval;
         private readonly string _path;
-        private string _dir;
+        private string? _dir;
 
         private readonly Dictionary<string, DurableDataEnvelope> _pending = new();
+        private readonly ArrayBufferWriter<byte> _recordBuffer = new();
         private readonly ILoggingAdapter _log;
 
         public LmdbDurableStore(Config config)
@@ -69,9 +86,11 @@ namespace Akka.DistributedData.LightningDB
 
             _log = Context.GetLogger();
 
-            _serialization = Context.System.Serialization;
+            var system = (ExtendedActorSystem)Context.System;
+            _serialization = system.Serialization;
             _serializer = _serialization.FindSerializerForType(typeof(DurableDataEnvelope));
-            _manifest = Akka.Serialization.Serialization.ManifestFor(_serializer, new DurableDataEnvelope(GCounter.Empty));
+            _legacySerializer = new ReplicatorMessageSerializer(system);
+            _legacyManifest = _legacySerializer.Manifest(new DurableDataEnvelope(GCounter.Empty));
 
             var useWriteBehind = _config.GetString("write-behind-interval", "").ToLowerInvariant();
             _writeBehindInterval = 
@@ -81,6 +100,12 @@ namespace Akka.DistributedData.LightningDB
 
             _mapSize = _config.GetByteSize("map-size") ?? 100 * 1024 * 1024;
 
+            _migrate = _config.GetString("migration-mode", "auto").ToLowerInvariant() switch
+            {
+                "auto" => true,
+                "off" => false,
+                _ => throw new ConfigurationException("Expected durable.lmdb.migration-mode to be auto or off.")
+            };
             _path = _config.GetString("dir");
 
             if (string.IsNullOrEmpty(_path))
@@ -95,14 +120,37 @@ namespace Akka.DistributedData.LightningDB
         protected override void PostRestart(Exception reason)
         {
             base.PostRestart(reason);
-            // Load is only done on first start, not on restart
-            Become(Active);
+            if (reason is LoadFailedException)
+            {
+                Context.Stop(Self);
+                return;
+            }
+
+            // The replicator does not send LoadAll again after a write failure.
+            _lease = LmdbFiles.Acquire(_dir!);
+            try
+            {
+                LmdbStartup.CheckCurrent(_dir!, _mapSize);
+                Become(Active);
+            }
+            catch
+            {
+                _lease.Dispose();
+                throw;
+            }
         }
 
         protected override void PostStop()
         {
-            base.PostStop();
-            DoWriteBehind();
+            try
+            {
+                base.PostStop();
+                DoWriteBehind();
+            }
+            finally
+            {
+                _lease?.Dispose();
+            }
         }
 
         protected override void PreStart()
@@ -110,7 +158,7 @@ namespace Akka.DistributedData.LightningDB
             base.PreStart();
 
             _dir = _path.EndsWith(DatabaseName)
-                ? Path.GetFullPath($"{_path}-{Context.System.Name}-{Self.Path.Parent.Name}-{Cluster.Cluster.Get(Context.System).SelfAddress.Port}")
+                ? Path.GetFullPath($"{_path}-{Context.System.Name}-{Self.Path.Parent?.Name}-{Cluster.Cluster.Get(Context.System).SelfAddress.Port}")
                 : Path.GetFullPath(_path);
             if (!Directory.Exists(_dir))
                 Directory.CreateDirectory(_dir);
@@ -122,7 +170,7 @@ namespace Akka.DistributedData.LightningDB
         {
             var t0 = Stopwatch.StartNew();      
          
-            var env = new LightningEnvironment(_dir)
+            var env = new LightningEnvironment(_dir ?? throw new InvalidOperationException("The LMDB directory is not initialized."))
             {
                 MapSize = _mapSize,
                 MaxDatabases = 1
@@ -142,6 +190,59 @@ namespace Akka.DistributedData.LightningDB
             return env;
         }
 
+        private ReadOnlySpan<byte> WriteRecord(DurableDataEnvelope envelope)
+        {
+            _recordBuffer.ResetWrittenCount();
+            var manifest = Akka.Serialization.Serialization.ManifestFor(_serializer, envelope);
+            var manifestLength = Encoding.UTF8.GetByteCount(manifest);
+            var headerLength = checked(RecordHeaderSize + manifestLength);
+            var header = _recordBuffer.GetSpan(headerLength);
+
+            header[0] = RecordMarker;
+            header[1] = RecordVersion;
+            BinaryPrimitives.WriteInt32LittleEndian(header[SerializerIdOffset..], _serializer.Identifier);
+            BinaryPrimitives.WriteInt32LittleEndian(header[ManifestLengthOffset..], manifestLength);
+            Encoding.UTF8.GetBytes(manifest, header.Slice(RecordHeaderSize, manifestLength));
+            _recordBuffer.Advance(headerLength);
+
+            if (_serializer is SerializerV2 serializerV2)
+                serializerV2.Serialize(envelope, _recordBuffer);
+            else
+                _recordBuffer.Write(_serializer.ToBinary(envelope));
+
+            return _recordBuffer.WrittenSpan;
+        }
+
+        private void PutRecord(LightningTransaction tx, LightningDatabase db, string key, DurableDataEnvelope envelope)
+        {
+            const int MaxStackKeySize = 512;
+            var keyLength = Encoding.UTF8.GetByteCount(key);
+            Span<byte> keyBytes = keyLength <= MaxStackKeySize ? stackalloc byte[keyLength] : new byte[keyLength];
+            Encoding.UTF8.GetBytes(key, keyBytes);
+            tx.Put(db, keyBytes, WriteRecord(envelope));
+        }
+
+        private DurableDataEnvelope ReadRecord(byte[] record)
+        {
+            if (record.Length == 0 || record[0] != RecordMarker)
+                return (DurableDataEnvelope)_legacySerializer.FromBinary(record, _legacyManifest);
+
+            if (record.Length < RecordHeaderSize || record[1] != RecordVersion)
+                throw new SerializationException("Invalid or unsupported LMDB record header.");
+
+            var serializerId = BinaryPrimitives.ReadInt32LittleEndian(record.AsSpan(SerializerIdOffset));
+            var manifestLength = BinaryPrimitives.ReadInt32LittleEndian(record.AsSpan(ManifestLengthOffset));
+            if (manifestLength < 0 || manifestLength > record.Length - RecordHeaderSize)
+                throw new SerializationException("Invalid LMDB record manifest length.");
+
+            var manifest = new ReadOnlySequence<byte>(record.AsMemory(RecordHeaderSize, manifestLength));
+            var payload = new ReadOnlySequence<byte>(record.AsMemory(RecordHeaderSize + manifestLength));
+            if (_serialization.Deserialize(payload, serializerId, manifest) is DurableDataEnvelope envelope)
+                return envelope;
+
+            throw new SerializationException($"Serializer [{serializerId}] did not return a durable DistributedData envelope.");
+        }
+
         private void Active()
         {
             Receive<Store>(store =>
@@ -156,9 +257,7 @@ namespace Akka.DistributedData.LightningDB
                         {
                             try
                             {
-                                var byteKey = Encoding.UTF8.GetBytes(store.Key);
-                                var byteValue = _serializer.ToBinary(store.Data);
-                                tx.Put(db, byteKey, byteValue);
+                                PutRecord(tx, db, store.Key, store.Data);
                                 tx.Commit();
                             }
                             catch (Exception)
@@ -170,8 +269,10 @@ namespace Akka.DistributedData.LightningDB
                     }
                     else
                     {
-                        if (_pending.Count > 0)
-                           Timers.StartSingleTimer("write-behind", WriteBehind.Instance, _writeBehindInterval);
+                        // Start the flush timer with the first pending write only. Restarting it on
+                        // every Store would postpone the flush for as long as writes keep coming.
+                        if (_pending.Count == 0)
+                            Timers.StartSingleTimer("write-behind", WriteBehind.Instance, _writeBehindInterval);
                         _pending[store.Key] = store.Data;
                     }
 
@@ -192,43 +293,29 @@ namespace Akka.DistributedData.LightningDB
         {
             Receive<LoadAll>(_ =>
             {
-
                 var t0 = Stopwatch.StartNew();
-                
                 try
                 {
-                    using (var env = GetLightningEnvironment())
-                    using (var tx = env.BeginTransaction(TransactionBeginFlags.ReadOnly))
-                    using(var db = tx.OpenDatabase(DatabaseName))
-                    using(var cursor = tx.CreateCursor(db))
+                    _lease = LmdbFiles.Acquire(_dir!);
+                    var data = ImmutableDictionary.CreateBuilder<string, DurableDataEnvelope>();
+                    LmdbStartup.Load(_dir!, _mapSize, _migrate, (key, value) =>
                     {
-                        var data = cursor.AsEnumerable().Select((x, _)
-                            => {
-                            var (key, value) = x;
-                            return new KeyValuePair<string, DurableDataEnvelope>(
-                                Encoding.UTF8.GetString(key.CopyToNewArray()),
-                                (DurableDataEnvelope)_serializer.FromBinary(value.CopyToNewArray(), _manifest));
-                        }).ToImmutableDictionary();
+                        // Deserialized objects may retain payload slices after the transaction ends.
+                        data.Add(Encoding.UTF8.GetString(key), ReadRecord(value.ToArray()));
+                    }, _log);
 
-                        if (data.Count > 0)
-                        {
-                            var loadData = new LoadData(data);
-                            Sender.Tell(loadData);
-                        }
+                    if (data.Count > 0)
+                        Sender.Tell(new LoadData(data.ToImmutable()));
+                    Sender.Tell(LoadAllCompleted.Instance);
+                    if (_log.IsDebugEnabled)
+                        _log.Debug($"Load all of [{data.Count}] entries took [{t0.ElapsedMilliseconds} ms]");
 
-                        Sender.Tell(LoadAllCompleted.Instance);
-
-                        t0.Stop();
-                        if (_log.IsDebugEnabled)
-                            _log.Debug($"Load all of [{data.Count}] entries took [{t0.ElapsedMilliseconds}]");
-
-                        Become(Active);
-                    }
+                    Become(Active);
                 }
                 catch (Exception e)
                 {
-                    if (t0.IsRunning) t0.Stop();
-                    throw new LoadFailedException("failed to load durable distributed-data", e);
+                    _lease?.Dispose();
+                    throw new LoadFailedException($"failed to load durable distributed-data in [{_dir}]. Check directory ownership, volume and store format before retrying.", e);
                 }
             });
         }
@@ -246,11 +333,7 @@ namespace Akka.DistributedData.LightningDB
                         using (var db = tx.OpenDatabase(DatabaseName))
                         {
                             foreach (var entry in _pending)
-                            {
-                                var byteKey = Encoding.UTF8.GetBytes(entry.Key);
-                                var byteValue = _serializer.ToBinary(entry.Value);
-                                tx.Put(db, byteKey, byteValue);
-                            }
+                                PutRecord(tx, db, entry.Key, entry.Value);
                             tx.Commit();
 
                             t0.Stop();
@@ -275,6 +358,6 @@ namespace Akka.DistributedData.LightningDB
             }
         }
 
-        public ITimerScheduler Timers { get; set; }
+        public ITimerScheduler Timers { get; set; } = null!; // Injected by the actor system.
     }
 }

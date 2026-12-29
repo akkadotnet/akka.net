@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>$(NetTestVersion)</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <IsFsharp>true</IsFsharp>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Protocol.fs" />
+    <ProjectReference Include="../Akka/Akka.csproj" />
+    <PackageReference Update="FSharp.Core" Version="$(FsharpVersion)" />
+  </ItemGroup>
+</Project>

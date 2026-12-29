@@ -1324,7 +1324,7 @@ namespace Akka.Actor
         #endregion
 
         /// <summary>
-        /// By default, <see cref="Failure"/> is logged at error level and other
+        /// By default, <see cref="FSMBase.Failure"/> is logged at error level and other
         /// reason types are not logged. It is possible to override this behavior.
         /// </summary>
         /// <param name="reason">The reason this FSM is terminating.</param>

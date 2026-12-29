@@ -94,7 +94,7 @@ namespace Akka.Persistence.Query.InMemory
         protected void Replay()
         {
             var limit = MaxBufferSize - Buffer.Length;
-            Log.Debug("replay all events request from [{0}] to [{1}], limit [{2}]", CurrentOffset, ToOffset, limit);
+            Log.Trace("replay all events request from [{0}] to [{1}], limit [{2}]", CurrentOffset, ToOffset, limit);
             JournalRef.Tell(new MemoryJournal.ReplayAllEvents(CurrentOffset, ToOffset, limit, Self));
             Context.Become(Replaying);
         }
@@ -116,7 +116,7 @@ namespace Akka.Persistence.Query.InMemory
                     Buffer.DeliverBuffer(TotalDemand);
                     return true;
                 case MemoryJournal.EventReplaySuccess success:
-                    Log.Debug("event replay completed, currOffset [{0}], highestSequenceNr [{1}]", CurrentOffset, success.HighestSequenceNr);
+                    Log.Trace("event replay completed, currOffset [{0}], highestSequenceNr [{1}]", CurrentOffset, success.HighestSequenceNr);
                     ReceiveRecoverySuccess(success.HighestSequenceNr);
                     return true;
                 case MemoryJournal.EventReplayFailure failure:
@@ -207,7 +207,9 @@ namespace Akka.Persistence.Query.InMemory
             if (highestOrderingNr < ToOffset)
                 _toOffset = highestOrderingNr;
 
-            if (Buffer.IsEmpty && CurrentOffset >= ToOffset)
+            // ToOffset is the offset of the last event to deliver (inclusive), and CurrentOffset is the next
+            // offset to read, so the query is complete only once CurrentOffset has moved past ToOffset.
+            if (Buffer.IsEmpty && CurrentOffset > ToOffset)
                 OnCompleteThenStop();
             else
                 Self.Tell(AllEventsPublisher.Continue.Instance);

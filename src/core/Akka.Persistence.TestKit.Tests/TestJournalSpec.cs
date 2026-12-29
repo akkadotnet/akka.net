@@ -147,6 +147,73 @@ namespace Akka.Persistence.TestKit.Tests
             await _probe.ExpectMsgAsync("ack");
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task when_reject_on_type_is_set_with_generic_or_type_overload_matching_type_will_be_rejected(bool useGenericOverload)
+        {
+            var actor = ActorOf(() => new PersistActor(_probe));
+            Watch(actor);
+            await _probe.ExpectMsgAsync<RecoveryCompleted>();
+
+            if (useGenericOverload)
+                await Journal.OnWrite.RejectOnType<SpecificMessage>();
+            else
+                await Journal.OnWrite.RejectOnType(typeof(SpecificMessage));
+
+            actor.Tell(new PersistActor.WriteMessage(new SpecificMessage()), TestActor);
+            await _probe.ExpectMsgAsync("rejected");
+
+            // a rejection must not stop the actor (a persist failure would), so it can keep persisting
+            actor.Tell(new PersistActor.WriteMessage("write"), TestActor);
+            await _probe.ExpectMsgAsync("ack");
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task when_reject_on_type_with_delay_is_set_matching_type_will_be_rejected(bool useGenericOverload)
+        {
+            var actor = ActorOf(() => new PersistActor(_probe));
+            Watch(actor);
+            await _probe.ExpectMsgAsync<RecoveryCompleted>();
+
+            var delay = TimeSpan.FromMilliseconds(100);
+            if (useGenericOverload)
+                await Journal.OnWrite.RejectOnTypeWithDelay<SpecificMessage>(delay);
+            else
+                await Journal.OnWrite.RejectOnTypeWithDelay(delay, typeof(SpecificMessage));
+
+            actor.Tell(new PersistActor.WriteMessage(new SpecificMessage()), TestActor);
+
+            // OnPersistRejected must be called, not OnPersistFailure
+            await _probe.ExpectMsgAsync("rejected");
+
+            // a rejection must not stop the actor (a persist failure would), so it can keep persisting
+            actor.Tell(new PersistActor.WriteMessage("write"), TestActor);
+            await _probe.ExpectMsgAsync("ack");
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task when_reject_on_type_with_delay_is_set_non_matching_type_will_succeed(bool useGenericOverload)
+        {
+            var actor = ActorOf(() => new PersistActor(_probe));
+            Watch(actor);
+            await _probe.ExpectMsgAsync<RecoveryCompleted>();
+
+            var delay = TimeSpan.FromMilliseconds(100);
+            if (useGenericOverload)
+                await Journal.OnWrite.RejectOnTypeWithDelay<SpecificMessage>(delay);
+            else
+                await Journal.OnWrite.RejectOnTypeWithDelay(delay, typeof(SpecificMessage));
+
+            actor.Tell(new PersistActor.WriteMessage("write"), TestActor);
+
+            await _probe.ExpectMsgAsync("ack");
+        }
+
         private class SpecificMessage { }
 
         [Fact]

@@ -8,8 +8,11 @@
 using System;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Runtime.Serialization;
+using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Configuration;
+using Google.Protobuf;
 using Akka.Remote.Serialization;
 using Akka.Routing;
 using Akka.TestKit;
@@ -17,6 +20,8 @@ using Xunit;
 
 namespace Akka.Remote.Tests.Serialization
 {
+    // the dynamic type loading switch is process-wide
+    [Collection(DynamicTypeLoadingCollection.Name)]
     public class DaemonMsgCreateSerializerSpec : AkkaSpec
     {
         class MyActor : UntypedActor
@@ -49,6 +54,33 @@ namespace Akka.Remote.Tests.Serialization
             _ser.FindSerializerForType(typeof(DaemonMsgCreate)).GetType().ShouldBe(typeof(DaemonMsgCreateSerializer));
         }
 
+        [Fact(DisplayName = "Should_RejectAndLogError_When_ReceivingDaemonMsgCreateWithDynamicTypeLoadingOff")]
+        public async Task Should_RejectAndLogError_When_ReceivingDaemonMsgCreateWithDynamicTypeLoadingOff()
+        {
+            var serializer = new DaemonMsgCreateSerializer((ExtendedActorSystem)Sys);
+            var proto = Akka.Remote.Serialization.Proto.Msg.DaemonMsgCreateData.Parser.ParseFrom(
+                serializer.ToBinary(new DaemonMsgCreate(Props.Create<MyActor>(), new Deploy(), "foo", _supervisor)));
+            // a type name that cannot resolve: the guard must run before anything is resolved
+            proto.Props.Clazz = "No.Such.Actor, No.Such.Assembly";
+            var bytes = proto.ToByteArray();
+
+            const string switchName = "Akka.DynamicTypeLoading";
+            var hadSwitch = AppContext.TryGetSwitch(switchName, out var previous);
+            AppContext.SetSwitch(switchName, false);
+            try
+            {
+                await EventFilter.Error().ExpectOneAsync(() =>
+                {
+                    Assert.Throws<SerializationException>(() => serializer.FromBinary(bytes, typeof(DaemonMsgCreate)));
+                    return Task.CompletedTask;
+                });
+            }
+            finally
+            {
+                AppContext.SetSwitch(switchName, !hadSwitch || previous);
+            }
+        }
+
         [Fact]
         public void Serialization_must_serialize_and_deserialize_DaemonMsgCreate_with_FromClassCreator()
         {
@@ -61,16 +93,20 @@ namespace Akka.Remote.Tests.Serialization
             VerifySerialization(new DaemonMsgCreate(Props.Create(() => new MyActor()), new Deploy(), "foo", _supervisor));
         }
 
-        [Fact]
-        public void Serialization_must_serialize_and_deserialize_DaemonMsgCreate_with_Deploy_and_RouterConfig()
+        public static readonly TheoryData<RouterConfig> Routers = new()
         {
-            var decider = Decider.From(
-              Directive.Escalate);
+            new RoundRobinPool(5, null, new OneForOneStrategy(3, TimeSpan.FromSeconds(10), Decider.From(Directive.Escalate)), null),
+            new SmallestMailboxPool(5),
+            new RoundRobinGroup("/user/a", "/user/b")
+        };
 
-            var supervisorStrategy = new OneForOneStrategy(3, TimeSpan.FromSeconds(10), decider);
+        [Theory]
+        [MemberData(nameof(Routers))]
+        public void Serialization_must_serialize_and_deserialize_DaemonMsgCreate_with_Deploy_and_RouterConfig(RouterConfig router)
+        {
             var deploy1 = new Deploy("path1",
                 ConfigurationFactory.ParseString("a=1"),
-                new RoundRobinPool(5, null, supervisorStrategy, null),
+                router,
                 new RemoteScope(new Address("akka", "Test", "host1", 1921)),
                 "mydispatcher").WithStashCapacity(10);
             var deploy2 = new Deploy("path2",

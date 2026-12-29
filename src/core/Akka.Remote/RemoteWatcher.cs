@@ -10,11 +10,12 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Akka.Actor;
+using Akka.Configuration;
 using Akka.Dispatch;
 using Akka.Dispatch.SysMsg;
 using Akka.Event;
+using Akka.Serialization.V2;
 using Akka.Util.Internal;
-using Akka.Configuration;
 
 namespace Akka.Remote
 {
@@ -61,7 +62,7 @@ namespace Akka.Remote
         /// <summary>
         /// Base message carrying a watch or unwatch operation for a remote actor.
         /// </summary>
-        public abstract class WatchCommand
+        public abstract class WatchCommand : INoSerializationVerificationNeeded
         {
             readonly IInternalActorRef _watchee;
             readonly IInternalActorRef _watcher;
@@ -123,6 +124,7 @@ namespace Akka.Remote
         /// <summary>
         /// Heartbeat request sent to a remote watcher to verify that its actor system is responsive.
         /// </summary>
+        [AkkaSerializable(Manifest = "RWHB", AllowEmpty = true)]
         public sealed class Heartbeat : IPriorityMessage
         {
             private Heartbeat()
@@ -138,6 +140,7 @@ namespace Akka.Remote
         /// <summary>
         /// Heartbeat reply containing the sender actor system's UID.
         /// </summary>
+        [AkkaSerializable(Manifest = "RWHR")]
         public class HeartbeatRsp : IPriorityMessage
         {
             readonly long _addressUid;
@@ -154,6 +157,7 @@ namespace Akka.Remote
             /// <summary>
             /// Gets the UID announced by the actor system that sent the reply.
             /// </summary>
+            [AkkaField(1)]
             public long AddressUid
             {
                 get { return _addressUid; }
@@ -470,7 +474,7 @@ namespace Akka.Remote
             var from = Sender.Path.Address;
 
             if (_failureDetector.IsMonitoring(from))
-                Log.Debug("Received heartbeat rsp from [{0}]", from);
+                Log.Trace("Received heartbeat rsp from [{0}]", from);
             else
                 Log.Debug("Received first heartbeat rsp from [{0}]", from);
 
@@ -649,7 +653,7 @@ namespace Akka.Remote
                 {
                     if (_failureDetector.IsMonitoring(a))
                     {
-                        Log.Debug("Sending Heartbeat to [{0}]", a);
+                        Log.Trace("Sending Heartbeat to [{0}]", a);
                     }
                     else
                     {

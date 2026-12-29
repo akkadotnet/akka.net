@@ -18,7 +18,7 @@ namespace Akka.Remote.Artery
     ///
     /// Liveness heartbeat for the Artery control stream (design.md task group 6, "Control
     /// Stream" -- tasks 6.4/6.6). Inserted ONLY into the control outbound pipeline, UPSTREAM of
-    /// <see cref="OutboundHandshakeStage"/> (see <c>ArteryRemoting.MaterializeOutboundStream</c>):
+    /// <see cref="OutboundHandshakeStage"/> (see <c>ArteryRemoting.RunOutbound</c>):
     /// a pass-through <c>GraphStage&lt;FlowShape&lt;IOutboundEnvelope, IOutboundEnvelope&gt;&gt;</c>
     /// that injects an <see cref="ArteryHeartbeat"/> control envelope whenever the stream has been
     /// idle (no element has flowed) for at least <see cref="Interval"/>.
@@ -49,6 +49,16 @@ namespace Akka.Remote.Artery
     /// channel; see design.md's "Ack/Nack best-effort" invariant for the analogous system-message
     /// case).
     /// </para>
+    ///
+    /// <para>
+    /// A heartbeat pushed while <c>In</c> is pulled uses up the demand the pull was made for. An
+    /// element that then arrives waits in <c>_held</c>, the one slot, until the next <c>OnPull</c>;
+    /// <c>In</c> is not pulled again while it waits. Downstream stops pulling while the connection
+    /// is down, so this happens during outages. The stage sits after
+    /// <see cref="SystemMessageDeliveryStage"/>, so a held system message is already in the delivery
+    /// buffer, which sends it again or reports it. Any other element still held when the stage stops
+    /// goes to the stop callback, which reports it as dropped.
+    /// </para>
     /// </summary>
     internal sealed class ArteryHeartbeatStage : GraphStage<FlowShape<IOutboundEnvelope, IOutboundEnvelope>>
     {
@@ -58,14 +68,18 @@ namespace Akka.Remote.Artery
         /// Initializes a new instance of the <see cref="ArteryHeartbeatStage"/> class.
         /// </summary>
         /// <param name="interval">How long the stream must be idle before a heartbeat is injected.</param>
-        public ArteryHeartbeatStage(TimeSpan interval)
+        /// <param name="onStopHolding">Gets an element other than a system message still held when the stage stops.</param>
+        public ArteryHeartbeatStage(TimeSpan interval, Action<IOutboundEnvelope>? onStopHolding = null)
         {
             if (interval <= TimeSpan.Zero)
                 throw new ArgumentOutOfRangeException(nameof(interval), interval, "must be positive.");
 
             Interval = interval;
+            _onStopHolding = onStopHolding;
             Shape = new FlowShape<IOutboundEnvelope, IOutboundEnvelope>(In, Out);
         }
+
+        private readonly Action<IOutboundEnvelope>? _onStopHolding;
 
         public TimeSpan Interval { get; }
 
@@ -80,6 +94,7 @@ namespace Akka.Remote.Artery
         {
             private readonly ArteryHeartbeatStage _stage;
             private DateTime _lastActivity = DateTime.UtcNow;
+            private IOutboundEnvelope? _held;
             private IOutboundEnvelope? _pendingHeartbeat;
 
             public Logic(ArteryHeartbeatStage stage) : base(stage.Shape)
@@ -91,32 +106,51 @@ namespace Akka.Remote.Artery
 
             public override void PreStart() => ScheduleRepeatedly(HeartbeatTimerKey, _stage.Interval);
 
+            // A system message held here is numbered and in the delivery buffer already.
+            public override void PostStop()
+            {
+                if (_held is { Message: not SystemMessageEnvelope } held)
+                    _stage._onStopHolding?.Invoke(held);
+                _held = null;
+                base.PostStop();
+            }
+
             public void OnPush()
             {
                 _lastActivity = DateTime.UtcNow;
-                Push(_stage.Out, Grab(_stage.In));
+                var element = Grab(_stage.In);
+                if (IsAvailable(_stage.Out))
+                    Push(_stage.Out, element);
+                else
+                    _held = element; // a heartbeat took the demand this pull was made for
             }
 
             public void OnPull()
             {
-                if (_pendingHeartbeat is { } heartbeat)
+                if (_held is { } held)
+                {
+                    _held = null;
+                    Push(_stage.Out, held);
+                }
+                else if (_pendingHeartbeat is { } heartbeat)
                 {
                     _pendingHeartbeat = null;
                     _lastActivity = DateTime.UtcNow;
                     Push(_stage.Out, heartbeat);
-                    return;
                 }
-
-                if (!HasBeenPulled(_stage.In) && !IsClosed(_stage.In))
+                else if (!HasBeenPulled(_stage.In) && !IsClosed(_stage.In))
                     Pull(_stage.In);
+
+                CompleteIfDrained();
             }
 
-            public void OnUpstreamFinish()
-            {
-                if (_pendingHeartbeat is null)
-                    CompleteStage();
+            // Upstream finished: complete once the held element and a pending heartbeat are out.
+            public void OnUpstreamFinish() => CompleteIfDrained();
 
-                // else: let the queued heartbeat drain via OnPull first.
+            private void CompleteIfDrained()
+            {
+                if (IsClosed(_stage.In) && _held is null && _pendingHeartbeat is null)
+                    CompleteStage();
             }
 
             public void OnUpstreamFailure(Exception e) => FailStage(e);

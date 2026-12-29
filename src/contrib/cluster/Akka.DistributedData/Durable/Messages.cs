@@ -8,8 +8,10 @@
 using System;
 using System.Collections.Immutable;
 using System.Runtime.Serialization;
+using Akka.DistributedData.Serialization;
 using Akka.Actor;
 using Akka.DistributedData.Internal;
+using Akka.Serialization.V2;
 
 namespace Akka.DistributedData.Durable
 {
@@ -18,7 +20,7 @@ namespace Akka.DistributedData.Durable
     /// should be used to signal success or failure of the operation to the contained
     /// <see cref="StoreReply.ReplyTo"/> actor.
     /// </summary>
-    public sealed class Store
+    public sealed class Store : INoSerializationVerificationNeeded
     {
         public readonly string Key;
         public readonly DurableDataEnvelope Data;
@@ -55,7 +57,7 @@ namespace Akka.DistributedData.Durable
     /// If the `LoadAll` fails it can throw `LoadFailedException` and the `Replicator` supervisor
     /// will stop itself and the durable store.
     /// </summary>
-    public sealed class LoadAll : IEquatable<LoadAll>
+    public sealed class LoadAll : IEquatable<LoadAll>, INoSerializationVerificationNeeded
     {
         public static readonly LoadAll Instance = new();
         private LoadAll() { }
@@ -64,7 +66,7 @@ namespace Akka.DistributedData.Durable
         public override int GetHashCode() => 761;
     }
 
-    public sealed class LoadData
+    public sealed class LoadData : INoSerializationVerificationNeeded
     {
         public readonly ImmutableDictionary<string, DurableDataEnvelope> Data;
 
@@ -74,7 +76,7 @@ namespace Akka.DistributedData.Durable
         }
     }
 
-    public sealed class LoadAllCompleted : IEquatable<LoadAllCompleted>
+    public sealed class LoadAllCompleted : IEquatable<LoadAllCompleted>, INoSerializationVerificationNeeded
     {
         public static readonly LoadAllCompleted Instance = new();
         private LoadAllCompleted() { }
@@ -98,8 +100,20 @@ namespace Akka.DistributedData.Durable
         }
     }
 
+    [AkkaSerializable(Manifest = "P")]
     public sealed class DurableDataEnvelope : IReplicatorMessage, IEquatable<DurableDataEnvelope>
     {
+        [AkkaField(1)]
+        internal object WireData => Data;
+
+        [AkkaField(2)]
+        internal PruningEntries WirePruning => new(DataEnvelope.Pruning, PerformedOnly: true);
+
+        internal DurableDataEnvelope(object wireData, PruningEntries wirePruning)
+            : this(new DataEnvelope((IReplicatedData)wireData, wirePruning.Entries))
+        {
+        }
+
         internal DataEnvelope DataEnvelope { get; }
         public IReplicatedData Data => DataEnvelope.Data;
 

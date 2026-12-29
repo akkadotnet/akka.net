@@ -5,12 +5,11 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-using System;
+#nullable enable
 using Akka.Actor;
 using Akka.Annotations;
 using Akka.Cluster.Metrics.Configuration;
 using Akka.Cluster.Metrics.Events;
-using Akka.Cluster.Metrics.Helpers;
 using Akka.Cluster.Metrics.Serialization;
 using Akka.Configuration;
 using Akka.Event;
@@ -84,15 +83,20 @@ namespace Akka.Cluster.Metrics
         {
             get
             {
-                return DynamicAccess.CreateInstanceFor<ClusterMetricsStrategy>(Settings.SupervisorStrategyProvider, Settings.SupervisorStrategyConfiguration)
-                    .GetOrElse(() =>
-                    {
-                        _system.Log.Error(
-                            $"Configured strategy provider {Settings.SupervisorStrategyProvider} failed to load, " +
-                            $"using default {nameof(ClusterMetricsStrategy)}.");
-                        return new ClusterMetricsStrategy(Settings.SupervisorStrategyConfiguration);
-                    })
-                    .Get();
+                var provider = Settings.SupervisorStrategyProvider;
+                var config = Settings.SupervisorStrategyConfiguration;
+                var strategy = MetricsProviderLoader.IsBuiltIn(provider, typeof(ClusterMetricsStrategy))
+                    ? Try<ClusterMetricsStrategy>.From(() => new ClusterMetricsStrategy(config))
+                    : MetricsProviderLoader.Create<ClusterMetricsStrategy>(provider, config,
+                        "akka.cluster.metrics.supervisor.strategy.provider", "the built-in metrics strategy");
+
+                return strategy.GetOrElse(() =>
+                {
+                    _system.Log.Error(
+                        $"Configured strategy provider {provider} failed to load, " +
+                        $"using default {nameof(ClusterMetricsStrategy)}.");
+                    return new ClusterMetricsStrategy(config);
+                }).Get();
             }
         }
 

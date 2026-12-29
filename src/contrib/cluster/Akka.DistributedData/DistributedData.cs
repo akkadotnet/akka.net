@@ -86,10 +86,49 @@ namespace Akka.DistributedData
             else
             {
                 var name = config.GetString("name", null);
-                Replicator = _settings.RestartReplicatorOnFailure 
-                    ? system.ActorOf(GetSupervisedReplicator(_settings, name), name+"Supervisor")
-                    : system.ActorOf(Akka.DistributedData.Replicator.Props(_settings), name);
+                var supervised = _settings.RestartReplicatorOnFailure;
+                var topLevelName = supervised ? name + "Supervisor" : name;
+                var replicatorProps = supervised
+                    ? GetSupervisedReplicator(_settings, name)
+                    : Akka.DistributedData.Replicator.Props(_settings);
+
+                // Replicators find each other by path. v1.5 nodes only look under /user, so stay there until
+                // Serialization V2 is on, which requires every node to be on v1.6. While that switch is rolled out,
+                // the forwarder at the other path keeps nodes with it on and nodes with it off replicating.
+                if (system.Settings.Config.GetBoolean(Akka.Serialization.Serialization.SerializationV2Key, false))
+                {
+                    Replicator = system.SystemActorOf(replicatorProps, topLevelName);
+                    system.ActorOf(GetForwarder(Replicator, supervised ? name : null), topLevelName);
+                }
+                else
+                {
+                    Replicator = system.ActorOf(replicatorProps, topLevelName);
+                    system.SystemActorOf(GetForwarder(Replicator, supervised ? name : null), topLevelName);
+                }
             }
+        }
+
+        private Props GetForwarder(IActorRef replicator, string childName) =>
+            Props.Create(() => new ReplicatorForwarder(replicator, childName))
+                .WithDeploy(Deploy.Local)
+                .WithDispatcher(_settings.Dispatcher);
+
+        /// <summary>
+        /// Passes messages sent to the path this node's replicator doesn't use on to the replicator, keeping the sender.
+        /// A supervised replicator is a child of its supervisor, so <c>childName</c> adds a forwarder at the child's path.
+        /// </summary>
+        private sealed class ReplicatorForwarder : UntypedActor
+        {
+            private readonly IActorRef _replicator;
+
+            public ReplicatorForwarder(IActorRef replicator, string childName)
+            {
+                _replicator = replicator;
+                if (childName != null)
+                    Context.ActorOf(Props.Create(() => new ReplicatorForwarder(replicator, null)).WithDispatcher(Context.Props.Dispatcher), childName);
+            }
+
+            protected override void OnReceive(object message) => _replicator.Forward(message);
         }
 
         private static Props GetSupervisedReplicator(ReplicatorSettings settings, string name) => BackoffSupervisor.Props(
@@ -113,6 +152,17 @@ namespace Akka.DistributedData
             ConfigurationFactory.FromResource<DistributedData>("Akka.DistributedData.reference.conf");
 
         #region async API
+
+        private TimeSpan GetAskTimeout(TimeSpan? consistencyTimeout)
+        {
+            var askTimeout = _system.Settings.AskTimeout;
+            if (askTimeout <= TimeSpan.Zero || consistencyTimeout is not { Ticks: > 0 } timeout)
+                return askTimeout;
+
+            // Leave time for the replicator to send its consistency result before Ask expires.
+            var replyTimeout = timeout + TimeSpan.FromSeconds(1);
+            return replyTimeout > askTimeout ? replyTimeout : askTimeout;
+        }
 
         /// <summary>
         /// Asynchronously returns list of locally known keys.
@@ -150,7 +200,7 @@ namespace Akka.DistributedData
             where T : class, IReplicatedData<T>
         {
             var id = Guid.NewGuid();
-            var response = await Replicator.Ask(Dsl.Get(key, consistency, id), cancellation);
+            var response = await Replicator.Ask(Dsl.Get(key, consistency, id), GetAskTimeout(consistency?.Timeout), cancellation);
             switch (response)
             {
                 case GetSuccess success:
@@ -188,7 +238,8 @@ namespace Akka.DistributedData
             where T : IReplicatedData<T>
         {
             var id = Guid.NewGuid();
-            var response = await Replicator.Ask(Dsl.Update(key, replica, consistency, id, old => old.Merge(replica)), cancellation);
+            var response = await Replicator.Ask(Dsl.Update(key, replica, consistency, id, old => old.Merge(replica)),
+                GetAskTimeout(consistency?.Timeout), cancellation);
             switch (response)
             {
                 case UpdateSuccess success:
@@ -222,7 +273,7 @@ namespace Akka.DistributedData
         public async Task DeleteAsync<T>(IKey<T> key, IWriteConsistency consistency = null, CancellationToken cancellation = default(CancellationToken)) where T : IReplicatedData<T>
         {
             var id = Guid.NewGuid();
-            var response = await Replicator.Ask(Dsl.Delete(key, consistency, id), cancellation);
+            var response = await Replicator.Ask(Dsl.Delete(key, consistency, id), GetAskTimeout(consistency?.Timeout), cancellation);
             switch (response)
             {
                 case DeleteSuccess success:

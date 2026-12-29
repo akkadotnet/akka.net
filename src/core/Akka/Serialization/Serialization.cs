@@ -6,6 +6,7 @@
 //-----------------------------------------------------------------------
 
 using System;
+using System.Text;
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -77,25 +78,32 @@ namespace Akka.Serialization
         }
     }
 
+#nullable enable
     /// <summary>
-    /// INTERNAL API.
+    /// What <see cref="Serialization.Serialize(object, IBufferWriter{byte}, string)"/> wrote. Store the serializer id and
+    /// manifest next to the bytes: <see cref="Serialization.Deserialize(ReadOnlySequence{byte}, int, string)"/> needs both.
     /// </summary>
-    [InternalApi]
-    internal readonly struct SerializedPayloadMetadata
+    public readonly struct SerializedPayloadMetadata
     {
-        public SerializedPayloadMetadata(int serializerId, string manifest, int bytesWritten)
+        private readonly string? _manifest;
+
+        internal SerializedPayloadMetadata(int serializerId, string? manifest, int bytesWritten)
         {
             SerializerId = serializerId;
-            Manifest = manifest;
+            _manifest = manifest;
             BytesWritten = bytesWritten;
         }
 
+        /// <summary>The <see cref="Serializer.Identifier"/> of the serializer that wrote the payload.</summary>
         public int SerializerId { get; }
 
-        public string Manifest { get; }
+        /// <summary>The serializer's manifest for the payload. Empty when the serializer has none, never null.</summary>
+        public string Manifest => _manifest ?? string.Empty;
 
+        /// <summary>The number of bytes appended to the writer.</summary>
         public int BytesWritten { get; }
     }
+#nullable restore
 
     /// <summary>
     /// The serialization system used by Akka.NET to serialize and deserialize objects
@@ -203,6 +211,9 @@ namespace Akka.Serialization
         // consults stale default bookkeeping.
         private HashSet<string> _defaultSerializerAliases = new(StringComparer.Ordinal);
         private HashSet<Type> _defaultBoundTypes = new();
+
+        // module messages that use the object serializer when nothing binds them
+        private readonly List<Type> _objectSerializerTypes = new();
         private Dictionary<int, string> _defaultSerializerIdAlias = new();
         private Dictionary<string, (SerializerV2 Serializer, ImmutableHashSet<Type> UseFor)> _moduleDefaultsByAlias = new(StringComparer.Ordinal);
 
@@ -363,6 +374,8 @@ namespace Akka.Serialization
                     continue;
                 }
 
+                _objectSerializerTypes.AddRange(raw.ObjectSerializerTypes);
+
                 if (serializationV2 && built.Takeovers.Count > 0)
                     (takeoverModules ??= new List<LoadedModule>()).Add(built);
 
@@ -385,7 +398,7 @@ namespace Akka.Serialization
             var serializersConfig = system.Settings.Config.GetConfig("akka.actor.serializers").AsEnumerable().ToList();
             var serializerBindingConfig = system.Settings.Config.GetConfig("akka.actor.serialization-bindings").AsEnumerable().ToList();
             var serializerSettingsConfig = system.Settings.Config.GetConfig("akka.actor.serialization-settings");
-            _allowUnregisteredTypes = serializerSettingsConfig.GetBoolean("allow-unregistered-types", true);
+            _allowUnregisteredTypes = serializerSettingsConfig.GetBoolean("allow-unregistered-types", false);
 
             _serializerDetails = system.Settings.Setup.Get<SerializationSetup>()
                 .Select(x => x.CreateSerializers(system)).GetOrElse(ImmutableHashSet<SerializerDetails>.Empty);
@@ -916,48 +929,25 @@ namespace Akka.Serialization
         }
 
         /// <summary>
-        /// Remove the serializer mapping for <see cref="Type"/> <paramref name="type"/> and all other types
-        /// that were derived from it.
+        /// Replaces the binding of <paramref name="type"/> with the <see cref="object"/> serializer, if there is one.
         /// </summary>
-        /// <param name="type">The <see cref="Type"/> that will be removed from the serializer mapping</param>
-        /// <exception cref="InvalidOperationException">>Thrown when <paramref name="type"/> is of type <see cref="Object"/></exception>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal void RemoveSerializationMap(Type type)
+        internal void UseObjectSerializer(Type type)
         {
-            if (type == typeof(object))
-                throw new InvalidOperationException("Could not remove the default object type serializer.");
-            
-            if(!_serializerMap.ContainsKey(type))
-                return;
-            
-            if (!_serializerMap.TryRemove(type, out _))
-            {
-                LogWarning($"Failed to remove serializer for type [{type}]");
-            }
-            
-            foreach (var serializerType in _serializerMap.Keys)
-            {
-                if (serializerType.IsAssignableFrom(type) && serializerType != _objectType)
-                {
-                    if (!_serializerMap.TryRemove(serializerType, out _))
-                    {
-                        LogWarning($"Failed to remove serializer for type [{serializerType}] which derives from type [{type}]");
-                    }
-                }
-            }
+            if (_serializerMap.TryGetValue(_objectType, out var serializer))
+                _serializerMap[type] = serializer;
         }
 
         /// <summary>
         /// A deployed module whose serializer table fails with a version-skew error contributes no defaults. Startup
         /// carries on, since an app that never uses the module should still run, but nothing may hide the loss: its
-        /// messages fall back to other serializers.
+        /// messages fail to serialize or use other serializers.
         /// </summary>
         private void LogModuleSkew(string assembly, Exception error)
         {
             _initializationLogger.Tell(new Error(error, nameof(Serialization), typeof(Serialization),
                 $"The serializers of module [{assembly}] are not registered: its serializer table failed to load, " +
-                $"most likely because [{assembly}] and Akka.dll are different versions. Its messages will fall back to " +
-                $"other serializers. Cause: {error.GetType().Name}: {error.Message}"), ActorRefs.Nobody);
+                $"most likely because [{assembly}] and Akka.dll are different versions. Its messages will " +
+                $"fail to serialize or use other serializers. Cause: {error.GetType().Name}: {error.Message}"), ActorRefs.Nobody);
         }
 
         /// <summary>
@@ -968,14 +958,19 @@ namespace Akka.Serialization
         private void LogSerializationV2(ExtendedActorSystem system, List<LoadedModule> takeoverModules)
         {
             var takeovers = (takeoverModules ?? Enumerable.Empty<LoadedModule>())
-                .SelectMany(m => m.Takeovers)
-                .OrderBy(t => t.Legacy.Alias, StringComparer.Ordinal)
-                .Select(t =>
+                .SelectMany(m => m.Takeovers.Select(t => (Module: m, Takeover: t)))
+                .OrderBy(x => x.Takeover.Legacy.Alias, StringComparer.Ordinal)
+                .Select(x =>
                 {
-                    var moved = t.Legacy.UseFor.Count(type =>
+                    var t = x.Takeover;
+                    // types the module keeps on the legacy row never take part in the takeover
+                    var candidates = t.Legacy.UseFor.Except(x.Module.KeptOnLegacy).ToList();
+                    var moved = candidates.Count(type =>
                         _serializerMap.TryGetValue(type, out var now) && ReferenceEquals(now, t.V2.SerializerV2));
-                    var kept = t.Legacy.UseFor.Count - moved;
-                    return $"[{t.Legacy.Alias}] -> [{t.V2.Alias}] ({moved} of {t.Legacy.UseFor.Count} bindings" +
+                    var kept = candidates.Count - moved;
+                    var stay = t.Legacy.UseFor.Count - candidates.Count;
+                    return $"[{t.Legacy.Alias}] -> [{t.V2.Alias}] ({moved} of {candidates.Count} bindings" +
+                           (stay > 0 ? $", {stay} stay on legacy" : "") +
                            (kept > 0 ? $", {kept} kept by user configuration)" : ")");
                 })
                 .ToList();
@@ -1011,22 +1006,61 @@ namespace Akka.Serialization
             return WithTransport(() => FindSerializerFor(o).ToBinary(o));
         }
 
+#nullable enable
         /// <summary>
-        /// Serializes the given message into <paramref name="writer"/> using the V2 serializer contract.
+        /// Appends the serialized form of <paramref name="o"/> to <paramref name="writer"/>. Journals and snapshot stores
+        /// can use it to serialize a payload into a buffer they own instead of getting a new array from
+        /// <see cref="Serializer.ToBinary"/>.
         /// </summary>
-        internal SerializedPayloadMetadata Serialize(object o, IBufferWriter<byte> writer)
+        /// <param name="o">The object to serialize.</param>
+        /// <param name="writer">The destination. The caller owns it and decides when its memory can be reused.</param>
+        /// <param name="defaultSerializerName">
+        /// The config name of the serializer to use when the type has no binding of its own, with the same rule as
+        /// <see cref="FindSerializerForType"/>. A persistence plugin passes its <c>serializer</c> setting.
+        /// </param>
+        /// <returns>The serializer id and manifest to store with the bytes, and the number of bytes written.</returns>
+        /// <remarks>
+        /// <para>
+        /// The id and manifest are the ones <see cref="FindSerializerForType"/> and
+        /// <see cref="ManifestFor(Serializer, object)"/> give for the same payload. A <see cref="SerializerV2"/> writes
+        /// straight into <paramref name="writer"/>. Any other serializer runs its own <see cref="Serializer.ToBinary"/>
+        /// and the result is copied, so its bytes do not change.
+        /// </para>
+        /// <para>
+        /// Transport information is set for the call unless the caller already set it, so actor references inside the
+        /// payload serialize with this system's address.
+        /// </para>
+        /// <para>
+        /// If this method throws, <paramref name="writer"/> may hold part of the payload. Nothing is rolled back, because
+        /// <see cref="IBufferWriter{T}"/> has no way to do that. Discard the writer, or reset it to the position it had
+        /// before the call, before using it again. With one writer per payload that is
+        /// <see cref="PooledPayloadWriter.Dispose"/> or <see cref="PooledPayloadWriter.Reset"/>.
+        /// </para>
+        /// </remarks>
+        /// <exception cref="SerializationException">
+        /// No serializer was found for the type of <paramref name="o"/>, or a <see cref="SerializerV2"/> returned an empty manifest.
+        /// </exception>
+        public SerializedPayloadMetadata Serialize(object? o, IBufferWriter<byte> writer, string? defaultSerializerName = null)
         {
-            if (writer == null)
+            if (writer is null)
                 throw new ArgumentNullException(nameof(writer));
 
-            return WithTransport(() =>
+            // no WithTransport: its delegate would allocate a closure per call
+            var oldInfo = CurrentTransportInformation;
+            try
             {
-                var serializer = FindSerializerV2For(o);
+                CurrentTransportInformation ??= SerializationInfo;
+                var serializer = FindSerializerV2For(o, defaultSerializerName);
                 var manifest = ManifestFor(serializer, o);
-                var bytesWritten = serializer.Serialize(o, writer);
+                var bytesWritten = serializer.Serialize(o!, writer);
                 return new SerializedPayloadMetadata(serializer.Identifier, manifest, bytesWritten);
-            });
+            }
+            finally
+            {
+                CurrentTransportInformation = oldInfo;
+            }
         }
+#nullable restore
 
         /// <summary>
         /// Deserializes the given array of bytes using the specified serializer id, using the optional type hint to the Serializer.
@@ -1097,6 +1131,10 @@ namespace Akka.Serialization
         /// <summary>
         /// Deserializes the given bytes using the V2 serializer contract.
         /// </summary>
+        /// <remarks>
+        /// <paramref name="bytes"/> is only borrowed for the call, so the caller can reuse or return the memory behind it
+        /// afterwards. A serializer that is not a <see cref="SerializerV2"/> gets its own copy.
+        /// </remarks>
         public object Deserialize(ReadOnlySequence<byte> bytes, int serializerId, string manifest)
         {
             if (!_serializersById.TryGetValue(serializerId, out var serializer))
@@ -1116,6 +1154,33 @@ namespace Akka.Serialization
             finally
             {
                 Serialization.CurrentTransportInformation = oldInfo;
+            }
+        }
+
+        internal IEnumerable<SerializerV2> RegisteredSerializers => _serializersById.Values;
+
+        internal SerializerV2 TryGetSerializerById(int serializerId)
+            => _serializersById.TryGetValue(serializerId, out var serializer) ? serializer : null;
+
+        /// <summary>
+        /// Deserializes sequence-backed bytes using a borrowed UTF-8 manifest, which must not be retained by the serializer.
+        /// </summary>
+        public object Deserialize(ReadOnlySequence<byte> bytes, int serializerId, ReadOnlySequence<byte> manifest)
+        {
+            if (!_serializersById.TryGetValue(serializerId, out var serializer))
+                return Deserialize(bytes, serializerId, Encoding.UTF8.GetString(in manifest));
+
+            var oldInfo = CurrentTransportInformation;
+            try
+            {
+                if (oldInfo == null)
+                    CurrentTransportInformation = SerializationInfo;
+
+                return serializer.Deserialize(bytes, manifest);
+            }
+            finally
+            {
+                CurrentTransportInformation = oldInfo;
             }
         }
 
@@ -1156,7 +1221,30 @@ namespace Akka.Serialization
             return AsPublicSerializer(FindSerializerV2ForType(objectType, defaultSerializerName));
         }
 
-        internal SerializerV2 FindSerializerV2ForType(Type objectType, string defaultSerializerName = null)
+        /// <summary>
+        /// Plain values, actor references, Akka's own core types and the types modules declare can always use the
+        /// <see cref="object"/> serializer. Core types include envelopes such as <see cref="Routing.Broadcast"/>, whose
+        /// inner message is written along with them.
+        /// </summary>
+        private bool CanAlwaysUseObjectSerializer(Type type)
+            => type.IsPrimitive
+               || type == typeof(string)
+               || type == typeof(decimal)
+               || type == typeof(Guid)
+               || type == typeof(DateTime)
+               || type == typeof(DateTimeOffset)
+               || type == typeof(TimeSpan)
+               || type.Assembly == typeof(Serialization).Assembly
+               || typeof(IActorRef).IsAssignableFrom(type)
+               || _objectSerializerTypes.Exists(t => t.IsAssignableFrom(type));
+
+        /// <summary>
+        /// Finds a serializer without requiring a binding, for data that is not a message of its own.
+        /// </summary>
+        internal Serializer FindSerializerAllowingUnregistered(object obj)
+            => AsPublicSerializer(obj == null ? _nullSerializer : FindSerializerV2ForType(obj.GetType(), allowUnregistered: true));
+
+        internal SerializerV2 FindSerializerV2ForType(Type objectType, string defaultSerializerName = null, bool allowUnregistered = false)
         {
             if (_serializerMap.TryGetValue(objectType, out var fullMatchSerializer))
                 return fullMatchSerializer;
@@ -1179,7 +1267,7 @@ namespace Akka.Serialization
                 serializer = GetSerializerByName(defaultSerializerName);
 
             // do a final check for the "object" serializer (if allowed)
-            if (serializer == null && _allowUnregisteredTypes)
+            if (serializer == null && (_allowUnregisteredTypes || allowUnregistered || CanAlwaysUseObjectSerializer(type)))
                 _serializerMap.TryGetValue(_objectType, out serializer);
 
             if (serializer == null)
@@ -1201,7 +1289,9 @@ namespace Akka.Serialization
                 throw new SerializationException(message);
             }
 
-            AddSerializationMap(type, serializer);
+            // caching the fallback would register the type
+            if (!allowUnregistered)
+                AddSerializationMap(type, serializer);
             return serializer;
         }
         
@@ -1229,6 +1319,7 @@ namespace Akka.Serialization
         /// <returns>Absolute path to the serialized actor.</returns>
         public static string SerializedActorPath(IActorRef actorRef)
         {
+            // Keep in sync with TryGetSerializedActorPathUtf8Length, which mirrors these branches.
             if (Equals(actorRef, ActorRefs.NoSender))
                 return string.Empty;
 
@@ -1275,6 +1366,82 @@ namespace Akka.Serialization
                 return res;
             }
         }
+
+        /// <summary>
+        /// INTERNAL API. The UTF-8 byte count of <see cref="SerializedActorPath"/> for <paramref name="actorRef"/>,
+        /// computed without building the string. Returns <c>false</c> for the branches that can't be counted
+        /// exactly without allocating, so the caller must fall back to <see cref="SerializedActorPath"/>.
+        /// </summary>
+        /// <remarks>
+        /// This must stay in sync with <see cref="SerializedActorPath"/>, branch for branch.
+        /// </remarks>
+        internal static bool TryGetSerializedActorPathUtf8Length(IActorRef actorRef, out int byteCount)
+        {
+            byteCount = 0;
+
+            // NoSender is null
+            if (Equals(actorRef, ActorRefs.NoSender))
+                return true;
+
+            var path = actorRef.Path;
+            ExtendedActorSystem originalSystem = null;
+            if (actorRef is ActorRefWithCell actorRefWithCell)
+            {
+                originalSystem = actorRefWithCell.Underlying.System.AsInstanceOf<ExtendedActorSystem>();
+            }
+
+            var info = CurrentTransportInformation;
+            if (info == null)
+            {
+                if (originalSystem == null)
+                {
+                    // ToSerializationFormat: the path's own address
+                    byteCount = SerializedActorPathUtf8Length(path, path.Address);
+                    return true;
+                }
+
+                Address defaultAddress;
+                try
+                {
+                    defaultAddress = originalSystem.Provider.DefaultAddress;
+                }
+                catch
+                {
+                    byteCount = SerializedActorPathUtf8Length(path, path.Address);
+                    return true;
+                }
+
+                byteCount = SerializedActorPathUtf8Length(path, defaultAddress);
+                return true;
+            }
+
+            if (originalSystem == null || originalSystem == info.System)
+            {
+                byteCount = SerializedActorPathUtf8Length(path, info.Address);
+                return true;
+            }
+
+            // a ref from a different system resolves its external address through the provider; not counted here
+            return false;
+        }
+
+        // Must match ActorPath.ToSerializationFormatWithAddress.
+        private static int SerializedActorPathUtf8Length(ActorPath path, Address address)
+        {
+            // IgnoreActorRef is formatted with ToString() and no uid
+            if (IgnoreActorRef.IsIgnoreRefPath(path))
+                return IgnoreActorRef.PathUtf8Length;
+
+            var prefixAddress = path.Address is { Host: not null, Port: not null } ? path.Address : address;
+            return prefixAddress.ToStringUtf8Length + path.ElementsWithUidUtf8Length;
+        }
+
+        /// <summary>
+        /// Returns the "serializer is missing" hint for <paramref name="serializerId"/>, or an empty string when a
+        /// serializer is registered for that id (in which case a deserialization failure came from the serializer itself).
+        /// </summary>
+        internal string GetMissingSerializerHint(int serializerId)
+            => _serializersById.ContainsKey(serializerId) ? string.Empty : Serializer.GetErrorForSerializerId(serializerId);
 
         internal Serializer GetSerializerById(int serializerId)
         {

@@ -10,6 +10,8 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 using Akka.Streams.Stage;
 
+#nullable enable
+
 namespace Akka.Streams.Implementation
 {
     internal sealed class ChannelSinkLogic<T> : InGraphStageLogic
@@ -19,7 +21,7 @@ namespace Akka.Streams.Implementation
         private readonly Action<bool> _onWriteAvailable;
         private readonly Action<Exception> _onWriteFailed;
         private readonly Action<Task<bool>> _onWriteReady;
-        private T _awaitingElement;
+        private T _awaitingElement = default!;
         private readonly bool _isOwner;
         private bool _writeInFlight;
         private bool _finishPending;
@@ -43,7 +45,7 @@ namespace Akka.Streams.Implementation
             if (available && _writer.TryWrite(_awaitingElement))
             {
                 _writeInFlight = false;
-                _awaitingElement = default;
+                _awaitingElement = default!;
                 if (_finishPending)
                     TryComplete();
                 else
@@ -113,30 +115,35 @@ namespace Akka.Streams.Implementation
                 var continuation = _writer.WaitToWriteAsync();
                 if (continuation.IsCompletedSuccessfully)
                 {
-                    var available = continuation.GetAwaiter().GetResult();
-                    if (available && _writer.TryWrite(element))
+                    if (!continuation.GetAwaiter().GetResult())
+                    {
+                        // the writer will not accept any further writes
+                        TryComplete();
+                        return;
+                    }
+
+                    if (_writer.TryWrite(element))
                     {
                         Pull(_inlet);
+                        return;
                     }
-                    else
-                    {
-                        TryComplete();
-                    }
+
+                    // Space was signalled, but another producer sharing the writer took the free slot: keep the
+                    // element and wait again (like OnWriteAvailable does) instead of dropping it and completing.
+                    // The retry goes through an async callback, so a contended writer can't spin the stage.
+                    continuation = _writer.WaitToWriteAsync();
                 }
-                else
-                {
-                    var task = continuation.AsTask();
-                    _awaitingElement = element;
-                    _writeInFlight = true;
-                    task.ContinueWith(_onWriteReady);
-                }
+
+                _awaitingElement = element;
+                _writeInFlight = true;
+                continuation.AsTask().ContinueWith(_onWriteReady);
             }
 
         }
 
         private void OnWriteReady(Task<bool> t)
         {
-            if (t.IsFaulted) _onWriteFailed(t.Exception);
+            if (t.Exception is { } failure) _onWriteFailed(failure);
             else if (t.IsCanceled)
                 _onWriteFailed(new TaskCanceledException(t));
             else _onWriteAvailable(t.Result);

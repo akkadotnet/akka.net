@@ -5,6 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
+#nullable enable warnings
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -155,7 +156,7 @@ namespace Akka.DistributedData
             if (ReferenceEquals(other, null)) return false;
             if (ReferenceEquals(this, other)) return true;
 
-            return Elements.SetEquals(other.Elements);
+            return Elements.ToImmutableHashSet().SetEquals(other.Elements.ToImmutableHashSet());
         }
 
         
@@ -169,10 +170,11 @@ namespace Akka.DistributedData
         {
             unchecked
             {
-                var hashCode = 0;
-                foreach (var element in Elements)
+                var elements = Elements.ToImmutableHashSet();
+                var hashCode = elements.Count;
+                foreach (var element in elements)
                 {
-                    hashCode = (hashCode * 397) ^ (element?.GetHashCode() ?? 0);
+                    hashCode += element?.GetHashCode() ?? 0;
                 }
                 return hashCode;
             }

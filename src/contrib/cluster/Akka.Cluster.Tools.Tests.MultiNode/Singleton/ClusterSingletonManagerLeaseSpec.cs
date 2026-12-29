@@ -41,6 +41,7 @@ namespace Akka.Cluster.Tools.Tests.MultiNode.Singleton
             CommonConfig = ConfigurationFactory.ParseString(@"
                 akka.loglevel = DEBUG
                 akka.actor.provider = ""cluster""
+                akka.actor.serialization-settings.allow-unregistered-types = on
                 akka.remote.log-remote-lifecycle-events = off
                 # De-flake: give the cluster failure detector enough tolerance that a transient
                 # heartbeat stall during cluster formation on a loaded CI agent does not trip a
@@ -48,11 +49,8 @@ namespace Akka.Cluster.Tools.Tests.MultiNode.Singleton
                 # single false unreachable instantly and permanently downed a joining node with zero
                 # grace, and the 'wait for N members Up' assertions in form_a_cluster would fail.
                 # This spec removes nodes only via explicit Cluster.Down(...) (see the oldest-node
-                # phase), so it never relied on auto-down to reap a genuinely-crashed node; a small
-                # auto-down grace is therefore safe and keeps transient blips from being fatal.
+                # phase), so it does not need an automatic downing provider.
                 akka.cluster.failure-detector.acceptable-heartbeat-pause = 6s
-                akka.cluster.auto-down-unreachable-after = 5s
-                akka.cluster.testkit.auto-down-unreachable-after = 5s
                 test-lease {
                     lease-class = ""Akka.TestKit.TestLeaseActorClient, Akka.Tests.Shared.Internals.Xunit3""
                     heartbeat-interval = 1s
@@ -376,7 +374,13 @@ namespace Akka.Cluster.Tools.Tests.MultiNode.Singleton
             // all the proxies failed to reacquire the new singleton actor ref
             RunOn(() =>
             {
-                ExpectMsg(new ClusterSingletonManagerLeaseSpecConfig.ImportantSingleton.Response("Ping", GetAddress(_config.Second)), TimeSpan.FromSeconds(20));
+                // The proxy is best effort: the ping above is lost if it was sent before this node's proxy
+                // saw the old singleton stop, so keep pinging until the new one answers.
+                AwaitAssert(() =>
+                {
+                    _proxy.Tell("Ping");
+                    ExpectMsg(new ClusterSingletonManagerLeaseSpecConfig.ImportantSingleton.Response("Ping", GetAddress(_config.Second)), TimeSpan.FromSeconds(3));
+                }, TimeSpan.FromSeconds(20));
             }, _config.Second, _config.Third, _config.Fourth);
             
             EnterBarrier("singleton-proxy-reacquire-singleton-actor");

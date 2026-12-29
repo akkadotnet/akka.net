@@ -135,6 +135,7 @@ namespace Akka.Event
                     var logLevel = logEvent.LogLevel();
                     switch (logLevel)
                     {
+                        case LogLevel.TraceLevel:
                         case LogLevel.DebugLevel:
                             color = DebugColor;
                             break;

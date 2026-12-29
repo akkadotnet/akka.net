@@ -130,12 +130,14 @@ namespace Akka.Remote.Tests.Artery
             }
         }
 
-        [Fact(DisplayName = "9.3: B restarts on the SAME port with a NEW uid -- A re-associates (new incarnation visible via the registry), post-restart ordinary sends reach the new incarnation, the pre-kill Watch's Terminated arrives, and a stale-uid Quarantine call for the OLD uid is ignored")]
+        [Fact(DisplayName = "9.3: B restarts on the SAME port with a NEW uid -- A re-associates (new incarnation visible via the registry), post-restart ordinary sends reach the new incarnation, the pre-kill Watch's Terminated arrives, and a stale-uid Quarantine call for the OLD uid leaves the new incarnation alone")]
         public async Task Should_Reassociate_After_Peer_Restarts_With_New_Uid()
         {
             const string peerSystemName = "ArteryReconnect93Peer";
 
-            var systemA = ActorSystem.Create("ArteryReconnect93A", ArteryConfig());
+            // Give the replacement handshake time to supersede the old UID before the notice takes effect.
+            var systemA = ActorSystem.Create("ArteryReconnect93A", ConfigurationFactory
+                .ParseString("akka.remote.artery.advanced.flush-wait-on-shutdown = 2m").WithFallback(ArteryConfig()));
             ActorSystem? systemB = ActorSystem.Create(peerSystemName, ArteryConfig());
             ActorSystem? systemB2 = null;
             try
@@ -171,19 +173,16 @@ namespace Akka.Remote.Tests.Artery
                 var newUid = AddressUidExtension.Uid(systemB2);
                 newUid.Should().NotBe(oldUid);
 
-                // A must re-associate on its own (group 9's automatic outbound-stream restart).
-                // Wait for the registry to actually show the NEW incarnation (handshake complete)
-                // before sending -- while a stream is mid-reconnect, a held-but-not-yet-flushed
-                // ordinary envelope can still be lost if THAT SAME materialization has to restart
-                // AGAIN before its own handshake completes (an accepted best-effort characteristic
-                // of the ordinary stream, same as design.md's pinned invariant 5: only elements
-                // already dequeued from the association-owned channel are at risk, and only across
-                // a SECOND restart of the same stream instance) -- this test's "the new incarnation
-                // is visible via the registry" assertion below is exactly that stable point, so
-                // check it first, THEN send.
+                // A failed idle association waits for demand instead of reconnecting forever.
+                // Resolve through a fresh selection to wake it and complete the new handshake
+                // before asserting incarnation state or sending ordinary at-most-once traffic.
+                var echoSelectionAfter = systemA.ActorSelection(SelectionPath(peerSystemName, boundPort, "echo"));
+                await AwaitAssertAsync(async () =>
+                {
+                    await echoSelectionAfter.ResolveOne(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
+                }, TimeSpan.FromSeconds(30), cancellationToken: TestContext.Current.CancellationToken);
                 var transportA = (ArteryRemoting)RARP.For(systemA).Provider.Transport;
                 var associationToB = transportA.Registry.AssociationFor(bAddress);
-                await AwaitConditionAsync(() => Task.FromResult(associationToB.CurrentState.Incarnation > 1), TimeSpan.FromSeconds(30));
 
                 // The new incarnation must be visible via the registry.
                 associationToB.CurrentState.UniqueRemoteAddress.Should().NotBeNull();
@@ -210,7 +209,6 @@ namespace Akka.Remote.Tests.Artery
                 // best-effort characteristic invariant 5 documents. A well-behaved caller that
                 // cares about confirmation retries; this loop does exactly that.
                 var probeAfter = CreateTestProbe(systemA);
-                var echoSelectionAfter = systemA.ActorSelection(SelectionPath(peerSystemName, boundPort, "echo"));
                 var delivered = false;
                 for (var attempt = 0; attempt < 10 && !delivered; attempt++)
                 {
@@ -235,14 +233,11 @@ namespace Akka.Remote.Tests.Artery
                 // own give-up-timeout path to time out on) -- it just needs to arrive.
                 await terminatedProbe.ExpectMsgAsync<Terminated>(TimeSpan.FromSeconds(60));
 
-                // A stale-uid Quarantine call (the OLD uid, now superseded by the new incarnation)
-                // must be IGNORED -- design.md/AssociationState.Quarantine's documented, pre-existing
-                // G2 semantics ("Acts ONLY if uid equals the CURRENT UniqueRemoteAddress's uid -- a
-                // stale-uid request is ignored"), unaffected by group 9: a plain uid change does not
-                // auto-quarantine the old uid, and an explicit LATE attempt to quarantine it after
-                // the fact is a deliberate no-op, not an error.
+                // A stale-uid Quarantine call (the old uid, now superseded by the new incarnation)
+                // only records that uid (design.md group 9 rule 11); the current incarnation is
+                // untouched and nothing is notified.
                 transportA.Quarantine(bAddress, oldUid);
-                associationToB.IsQuarantined(oldUid).Should().BeFalse("a stale-uid Quarantine call (superseded by the new incarnation) must be ignored");
+                associationToB.IsQuarantined(oldUid).Should().BeTrue("the superseded uid is remembered, so it stays cut off");
                 associationToB.IsQuarantined(newUid).Should().BeFalse("the current incarnation must be entirely unaffected by a stale-uid Quarantine call");
             }
             finally

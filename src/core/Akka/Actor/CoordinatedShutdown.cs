@@ -272,7 +272,7 @@ namespace Akka.Actor
         public class ClusterJoinUnsuccessfulReason : Reason
         {
             public static readonly Reason Instance = new ClusterJoinUnsuccessfulReason();
-            
+
             public override int ExitCode => (int)CommonExitCodes.ClusterJoinFailed;
 
             private ClusterJoinUnsuccessfulReason() { }
@@ -308,6 +308,22 @@ namespace Akka.Actor
         private readonly TaskCompletionSource<Done> _hooksRunPromise = new();
 
         private volatile bool _runningClrHook = false;
+
+        /// <summary>
+        /// INTERNAL API
+        ///
+        /// Used to exit the CLR when <c>akka.coordinated-shutdown.exit-clr = on</c>. Defaults to
+        /// <see cref="Environment.Exit"/>; replaced only in tests.
+        /// </summary>
+        internal Action<int> ExitClr { get; set; } = Environment.Exit;
+
+        /// <summary>
+        /// INTERNAL API
+        ///
+        /// The exit code to use when exiting the CLR: the <see cref="Reason.ExitCode"/> of the
+        /// <see cref="ShutdownReason"/> that triggered the run, or 0 if no run has been started.
+        /// </summary>
+        internal int ClrExitCode => ShutdownReason?.ExitCode ?? (int)CommonExitCodes.Ok;
 
         /// <summary>
         /// INTERNAL API
@@ -414,7 +430,7 @@ namespace Akka.Actor
         /// has not been started.
         /// </summary>
         public Reason ShutdownReason => _runStarted.Value;
-        
+
         /// <summary>
         /// Run tasks of all phases including and after the given phase.
         /// </summary>
@@ -430,7 +446,7 @@ namespace Akka.Actor
             if (_runStarted.CompareAndSet(null, reason))
             {
                 Log.Info("CoordinatedShutdown invoked due to [Reason:{Reason}]. Exiting with [ExitCode:{ExitCode}].", reason.GetType(), reason.ExitCode);
-                
+
                 var debugEnabled = Log.IsDebugEnabled;
 
                 Task<Done> Loop(List<string> remainingPhases)
@@ -469,7 +485,7 @@ namespace Akka.Actor
                                             if (tr.IsCanceled || tr.IsFaulted)
                                                 Log.Warning("Task [{0}] failed in phase [{1}]: {2}", taskName, phase, tr.Exception?.Flatten().Message);
                                             return Done.Instance;
-                                        });
+                                        }, TaskScheduler.Default);
                                     }
 
                                     return r;
@@ -491,7 +507,7 @@ namespace Akka.Actor
                                 // forces downstream error propagation if recover is disabled
                                 var force = tr.Result;
                                 return Done.Instance;
-                            });
+                            }, TaskScheduler.Default);
                         var timeout = Phases[phase].Timeout;
                         var deadLine = MonotonicClock.Elapsed + timeout;
                         Task<Done> timeoutFunction = null;
@@ -536,7 +552,7 @@ namespace Akka.Actor
                             // and so failure gets propagated back to caller
                             var r = tr.Result;
                             return Loop(remaining);
-                        })
+                        }, TaskScheduler.Default)
                         .Unwrap();
                 }
 
@@ -544,7 +560,10 @@ namespace Akka.Actor
                     ? OrderedPhases // all
                     : OrderedPhases.From(fromPhase)).ToList();
 
-                var done = Loop(runningPhases);
+                // The first phase must also start independently of a calling actor's scheduler.
+                var done = TaskScheduler.Current == TaskScheduler.Default
+                    ? Loop(runningPhases)
+                    : Task.Run(() => Loop(runningPhases));
                 done.ContinueWith(tr =>
                 {
                     if (!tr.IsFaulted && !tr.IsCanceled)
@@ -554,7 +573,7 @@ namespace Akka.Actor
                         // ReSharper disable once PossibleNullReferenceException
                         _runPromise.SetException(tr.Exception.Flatten());
                     }
-                });
+                }, TaskScheduler.Default);
             }
             return _runPromise.Task;
         }
@@ -678,7 +697,7 @@ namespace Akka.Actor
                         {
                             if (!system.WhenTerminated.Wait(timeout) && !coord._runningClrHook)
                             {
-                                Environment.Exit(coord.ShutdownReason?.ExitCode ?? 0);
+                                coord.ExitClr(coord.ClrExitCode);
                             }
                         });
                     }
@@ -689,15 +708,15 @@ namespace Akka.Actor
                         {
                             if (exitClr && !coord._runningClrHook)
                             {
-                                Environment.Exit(0);
+                                coord.ExitClr(coord.ClrExitCode);
                             }
 
                             return Done.Instance;
-                        });
+                        }, TaskScheduler.Default);
                     }
                     else if (exitClr)
                     {
-                        Environment.Exit(coord.ShutdownReason?.ExitCode ?? 0);
+                        coord.ExitClr(coord.ClrExitCode);
                         return TaskEx.Completed;
                     }
                     else
