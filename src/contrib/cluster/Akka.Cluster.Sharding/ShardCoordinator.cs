@@ -1922,13 +1922,8 @@ namespace Akka.Cluster.Sharding
                             m.Shard,
                             Settings.TuningParameters.HandOffTimeout);
 
-                        // was that due to a graceful region shutdown?
-                        // if so, consider the region as still alive and let it retry to gracefully shutdown later
-                        if (State.Shards.TryGetValue(m.Shard, out var region))
-                        {
-                            _gracefulShutdownInProgress = _gracefulShutdownInProgress.Remove(region);
-                        }
-
+                        // If that was due to a graceful region shutdown, the region is still shutting down, so it must not
+                        // get new shards. It repeats its request, and then the hand-off of this shard starts again.
                         ClearRebalanceInProgress(m.Shard);
                     }
                     return true;
@@ -1956,6 +1951,17 @@ namespace Akka.Cluster.Sharding
                         else
                         {
                             Log.Debug("{0}: Unknown region requested graceful shutdown [{1}]", TypeName, m.ShardRegion);
+                        }
+                    }
+                    else if (State.Regions.TryGetValue(m.ShardRegion, out var hostedShards))
+                    {
+                        // the region repeats its request until it has stopped, so retry the hand-offs that timed out
+                        var remainingShards = hostedShards.Where(s => !_rebalanceInProgress.ContainsKey(s)).ToImmutableHashSet();
+                        if (remainingShards.Count > 0)
+                        {
+                            Log.Debug("{0}: Retrying graceful shutdown of region [{1}] with [{2}] remaining shards",
+                                TypeName, m.ShardRegion, remainingShards.Count);
+                            ShutdownShards(m.ShardRegion, remainingShards);
                         }
                     }
                     return true;
