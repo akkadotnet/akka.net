@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using Akka.IO;
@@ -47,11 +48,7 @@ namespace Akka.Streams.Tests.Dsl
 
             var result = Source.Single(ByteString.FromString(input))
                 .Via(JsonFraming.ObjectScanner(int.MaxValue))
-                .RunAggregate(new List<string>(), (list, s) =>
-                {
-                    list.Add(s.ToString());
-                    return list;
-                }, Materializer);
+                .RunAggregate(ImmutableList<string>.Empty, (list, s) => list.Add(s.ToString()), Materializer);
 
             var complete = await result.WaitAsync(3.Seconds());
             complete.Should().BeEquivalentTo(new []
@@ -73,11 +70,7 @@ namespace Akka.Streams.Tests.Dsl
             var result = Source.Single(ByteString.FromString(input))
                 .Via(JsonFraming.ObjectScanner(int.MaxValue))
                 .Take(1)
-                .RunAggregate(new List<string>(), (list, s) =>
-                {
-                    list.Add(s.ToString());
-                    return list;
-                }, Materializer);
+                .RunAggregate(ImmutableList<string>.Empty, (list, s) => list.Add(s.ToString()), Materializer);
 
             var complete = await result.WaitAsync(3.Seconds());
             complete.Should().HaveCount(1).And.Subject.Should().Contain(@"{ ""name"" : ""john"" }");
@@ -94,11 +87,7 @@ namespace Akka.Streams.Tests.Dsl
 
             var result = Source.Single(ByteString.FromString(input))
                 .Via(JsonFraming.ObjectScanner(int.MaxValue))
-                .RunAggregate(new List<string>(), (list, s) =>
-                {
-                    list.Add(s.ToString());
-                    return list;
-                }, Materializer);
+                .RunAggregate(ImmutableList<string>.Empty, (list, s) => list.Add(s.ToString()), Materializer);
 
             var complete = await result.WaitAsync(3.Seconds());
             complete.Should().BeEquivalentTo(new[]
@@ -117,11 +106,7 @@ namespace Akka.Streams.Tests.Dsl
 
             var result = Source.Single(ByteString.FromString(input))
                 .Via(JsonFraming.ObjectScanner(int.MaxValue))
-                .RunAggregate(new List<string>(), (list, s) =>
-                {
-                    list.Add(s.ToString());
-                    return list;
-                }, Materializer);
+                .RunAggregate(ImmutableList<string>.Empty, (list, s) => list.Add(s.ToString()), Materializer);
 
             var complete = await result.WaitAsync(3.Seconds());
             complete.Should().BeEquivalentTo(new[]
@@ -144,11 +129,7 @@ namespace Akka.Streams.Tests.Dsl
             };
             var result = await Source.From(input)
                 .Via(JsonFraming.ObjectScanner(int.MaxValue))
-                .RunAggregate(new List<string>(), (list, s) =>
-                {
-                    list.Add(s.ToString());
-                    return list;
-                }, Materializer)
+                .RunAggregate(ImmutableList<string>.Empty, (list, s) => list.Add(s.ToString()), Materializer)
                 .WaitAsync(3.Seconds()); ;
 
 
@@ -453,11 +434,7 @@ namespace Akka.Streams.Tests.Dsl
             var result = Source.Single(ByteString.FromString(input))
                 .Via(JsonFraming.ObjectScanner(5))
                 .Select(b => b.ToString())
-                .RunAggregate(new List<string>(), (list, s) =>
-                {
-                    list.Add(s);
-                    return list;
-                }, Materializer);
+                .RunAggregate(ImmutableList<string>.Empty, (list, s) => list.Add(s), Materializer);
 
             result.Invoking(t => t.Wait(TimeSpan.FromSeconds(3))).Should().Throw<Framing.FramingException>();
         }

@@ -49,7 +49,7 @@
     <MsExtTestVersion>10.0.16</MsExtTestVersion>
     <MsExtHostingVersion>[9.0.0,)</MsExtHostingVersion>
     <OpenTelemetryVersion>[1.12.0,)</OpenTelemetryVersion>
-    <AkkaAnalyzerVersion>0.3.3</AkkaAnalyzerVersion>
+    <AkkaAnalyzerVersion>0.4.0</AkkaAnalyzerVersion>
     <AkkaPackageTags>akka;actors;actor model;Akka;concurrency</AkkaPackageTags>
   </PropertyGroup>
   <PropertyGroup>
