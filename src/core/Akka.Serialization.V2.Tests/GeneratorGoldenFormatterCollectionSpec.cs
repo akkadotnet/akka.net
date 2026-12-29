@@ -22,7 +22,7 @@ namespace Akka.Serialization.V2.Tests;
 /// </summary>
 public sealed class GeneratorGoldenFormatterCollectionSpec
 {
-    private const string HintName = "FormatterPositionsSerializer.AkkaSerialization.g.cs";
+    private const string HintName = "FormatterGolden.FormatterPositionsSerializer.AkkaSerialization.g.cs";
 
     // Each field is a distinct emission path: a reference-type element (nullable and not), a value-type
     // key and a reference-type value, a Nullable<T> value-type element, a nested collection, and an

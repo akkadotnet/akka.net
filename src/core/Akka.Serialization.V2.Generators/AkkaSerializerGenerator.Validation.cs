@@ -77,7 +77,7 @@ public sealed partial class AkkaSerializerGenerator
             .Where(s => s.SerializerId > 0)
             .GroupBy(s => s.SerializerId)
             .Where(group => group.Count() > 1)
-            .ToImmutableDictionary(group => group.Key, group => string.Join(", ", group.Select(s => s.ClassName)));
+            .ToImmutableDictionary(group => group.Key, group => JoinSerializerNames(group.ToList()));
     }
 
     private static ImmutableDictionary<string, string> ComputeDuplicateProtocolBindings(ImmutableArray<SerializerInfo?> serializers)
@@ -88,7 +88,7 @@ public sealed partial class AkkaSerializerGenerator
             .Where(s => !string.IsNullOrEmpty(s.ProtocolTypeFullName))
             .GroupBy(s => s.ProtocolTypeFullName, StringComparer.Ordinal)
             .Where(group => group.Count() > 1)
-            .ToImmutableDictionary(group => group.Key, group => string.Join(", ", group.Select(s => s.ClassName)), StringComparer.Ordinal);
+            .ToImmutableDictionary(group => group.Key, group => JoinSerializerNames(group.ToList()), StringComparer.Ordinal);
     }
 
     /// <summary>

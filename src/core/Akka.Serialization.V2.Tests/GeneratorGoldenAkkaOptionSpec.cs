@@ -18,7 +18,7 @@ namespace Akka.Serialization.V2.Tests;
 /// </summary>
 public sealed class GeneratorGoldenAkkaOptionSpec
 {
-    private const string HintName = "OptionGoldenSerializer.AkkaSerialization.g.cs";
+    private const string HintName = "OptionGolden.OptionGoldenSerializer.AkkaSerialization.g.cs";
 
     private const string Source = """
         #nullable enable

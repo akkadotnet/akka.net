@@ -22,7 +22,7 @@ namespace Akka.Serialization.V2.Tests;
 /// </summary>
 public sealed class GeneratorGoldenNativeScalarSpec
 {
-    private const string HintName = "ScalarGoldenSerializer.AkkaSerialization.g.cs";
+    private const string HintName = "ScalarGolden.ScalarGoldenSerializer.AkkaSerialization.g.cs";
 
     // Every new scalar as a required field, as a Nullable field, and in the three collection positions
     // (element, dictionary key, dictionary value), with a Nullable element in one of them.

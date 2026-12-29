@@ -572,7 +572,7 @@ public sealed class UnionCollectionElementSpec : AkkaSpec
 
     // ----- golden output -----
 
-    private const string GoldenHintName = "UnionElementsSerializer.AkkaSerialization.g.cs";
+    private const string GoldenHintName = "UnionElementsGolden.UnionElementsSerializer.AkkaSerialization.g.cs";
 
     private const string GoldenSource = """
         #nullable enable
