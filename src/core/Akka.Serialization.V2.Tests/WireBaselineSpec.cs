@@ -57,7 +57,7 @@ public sealed class WireBaselineSpec
 
         result.GeneratorDiagnostics.Should().BeEmpty();
         result.CompileDiagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
-        result.GeneratedSources.Keys.Should().Contain("ReadingSerializer.AkkaSerialization.g.cs");
+        result.GeneratedSources.Keys.Should().Contain(name => name.EndsWith("ReadingSerializer.AkkaSerialization.g.cs"));
     }
 
     [Fact(DisplayName = "Should let a second serializer evolve independently while the first one is tracked")]
@@ -75,7 +75,7 @@ public sealed class WireBaselineSpec
 
         result.GeneratorDiagnostics.Should().BeEmpty();
         result.CompileDiagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
-        result.GeneratedSources.Keys.Should().Contain("DraftSerializer.AkkaSerialization.g.cs");
+        result.GeneratedSources.Keys.Should().Contain(name => name.EndsWith("DraftSerializer.AkkaSerialization.g.cs"));
     }
 
     [Fact(DisplayName = "Should allow changes to a new serializer while all of its entries are unshipped")]
