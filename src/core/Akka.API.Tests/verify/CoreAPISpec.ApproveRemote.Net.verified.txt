@@ -377,7 +377,7 @@ namespace Akka.Remote
         public override Akka.Event.LogLevel LogLevel() { }
         public override string ToString() { }
     }
-    public abstract class RemotingLifecycleEvent
+    public abstract class RemotingLifecycleEvent : Akka.Actor.INoSerializationVerificationNeeded
     {
         protected RemotingLifecycleEvent() { }
         public abstract Akka.Event.LogLevel LogLevel();
