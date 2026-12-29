@@ -1,13 +1,13 @@
 # StreamRefs V2 wire contract from 1.6.0-rc.1.
 serializer-id = 70
-message A = map
-field A 1 = Int64 required
-field A 2 = EnvelopePayload required
-message B = map
-field B 1 = Int64 required
-message C = map
-field C 1 = String required
-message D = map
-field D 1 = Int64 required
-message G = map
-field G 1 = ActorRef required
+message A = Akka.Streams.Implementation.StreamRef.SequencedOnNext: map
+field A 1 = SeqNr: Int64 required
+field A 2 = Payload: EnvelopePayload required
+message B = Akka.Streams.Implementation.StreamRef.CumulativeDemand: map
+field B 1 = SeqNr: Int64 required
+message C = Akka.Streams.Implementation.StreamRef.RemoteStreamFailure: map
+field C 1 = Message: String required
+message D = Akka.Streams.Implementation.StreamRef.RemoteStreamCompleted: map
+field D 1 = SeqNr: Int64 required
+message G = Akka.Streams.Implementation.StreamRef.OnSubscribeHandshake: map
+field G 1 = TargetRef: ActorRef required

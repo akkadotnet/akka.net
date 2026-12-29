@@ -24,6 +24,7 @@ public sealed partial class AkkaSerializerGenerator
     private const string UnshippedWireBaselineSuffix = ".WireFormat.Unshipped.txt";
     private const string InspectionRequest = "Akka.WireFormat.Inspect";
     private const string WireBaselineSeparator = " = ";
+    private const string WireNameSeparator = ": ";
 
     private sealed record WireBaselineFile(string Serializer, bool IsShipped, string Path, SourceText? Text)
     {
@@ -33,8 +34,11 @@ public sealed partial class AkkaSerializerGenerator
 
     private sealed record BaselineEntry(string Value, Location Location);
 
-    private sealed record WireEntry(string Key, string Value, LocationKey Source, string? RequiredBy = null)
+    // Scope groups the rows whose names must stay distinct: the fields of one message, the cases of
+    // one union, or the serializer's messages.
+    private sealed record WireEntry(string Key, string Name, string Shape, LocationKey Source, string Scope = "", string? RequiredBy = null)
     {
+        public string Value => Name.Length == 0 ? Shape : Name + WireNameSeparator + Shape;
         public string BaselineLine => Key + WireBaselineSeparator + Value;
     }
 
@@ -192,7 +196,7 @@ public sealed partial class AkkaSerializerGenerator
                     $"removed shipped entry '{entry.Key}'. Restore the contract"));
             else if (wire.Value != entry.Value.Value)
                 context.ReportDiagnostic(Diagnostic.Create(ShippedWireContractChanged, WireSourceLocation(wire.Source, locations), serializer,
-                    $"changed shipped entry '{entry.Key}' from '{entry.Value.Value}' to '{wire.Value}'. Restore the contract"));
+                    DescribeShippedChange(serializer, entry.Value.Value, wire, current)));
         }
 
         foreach (var entry in unshipped)
@@ -216,6 +220,21 @@ public sealed partial class AkkaSerializerGenerator
                     ImmutableDictionary<string, string?>.Empty.Add("serializer", serializer), serializer,
                     $"needs '{wire.BaselineLine}' in its unshipped wire baseline. Review with 'dotnet akka-wire update --dry-run'"));
         }
+    }
+
+    private static string DescribeShippedChange(string serializer, string shipped, WireEntry wire, Dictionary<string, WireEntry> current)
+    {
+        var change = $"changed shipped entry '{wire.Key}' from '{shipped}' to '{wire.Value}'. ";
+        var separator = shipped.IndexOf(WireNameSeparator, StringComparison.Ordinal);
+        var name = separator < 0 ? "" : shipped.Substring(0, separator);
+        if (wire.Name.Length == 0 || shipped.Substring(separator < 0 ? 0 : separator + WireNameSeparator.Length) != wire.Shape)
+            return change + "Restore the contract";
+
+        // The bytes are the same, so only the name can show that the entry now means something else.
+        var moved = current.Values.FirstOrDefault(other => other.Scope == wire.Scope && other.Name == name);
+        return change + (moved is not null
+            ? $"'{name}' is now '{moved.Key}', so existing data would be read into the wrong place. Restore the contract"
+            : $"If you only renamed it, write '{wire.BaselineLine}' in {serializer}{ShippedWireBaselineSuffix}. Otherwise existing data would be read into the wrong place, so restore the contract");
     }
 
     private static Location WireSourceLocation(LocationKey source, LocationBag locations) =>

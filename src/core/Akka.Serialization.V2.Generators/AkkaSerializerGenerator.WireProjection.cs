@@ -23,7 +23,7 @@ public sealed partial class AkkaSerializerGenerator
         var serializer = resolved.Serializer;
         var entries = ImmutableArray.CreateBuilder<WireEntry>();
         var serializerSource = new LocationKey(serializer.Key, string.Empty);
-        entries.Add(new WireEntry("serializer-id", serializer.SerializerId.ToString(CultureInfo.InvariantCulture), serializerSource));
+        entries.Add(new WireEntry("serializer-id", "", serializer.SerializerId.ToString(CultureInfo.InvariantCulture), serializerSource));
 
         var projection = new WireProjection(context, resolved, locations, entries);
         foreach (var member in resolved.TopLevelMessages.Members.OrderBy(m => m.Manifest, StringComparer.Ordinal))
@@ -39,7 +39,7 @@ public sealed partial class AkkaSerializerGenerator
             var shape = projection.Message(message, site, 0);
             if (shape is null)
                 return null;
-            entries.Insert(position, new WireEntry(site.Key, shape, source));
+            entries.Insert(position, new WireEntry(site.Key, WireTypeName(member.Key), shape, source, "message"));
         }
 
         return entries.ToImmutable();
@@ -47,6 +47,7 @@ public sealed partial class AkkaSerializerGenerator
 
     // Key is the enclosing baseline row. Path can descend through a type argument [n] or
     // union case {manifest} within that row. Neither uses a CLR name or declaration position.
+    // The row's value starts with the CLR name so that swapping two members of the same shape shows.
     private readonly record struct WireSite(string Key, string Path, LocationKey Source);
 
     private sealed class WireProjection(SourceProductionContext context, ResolvedSerializer resolved,
@@ -97,7 +98,7 @@ public sealed partial class AkkaSerializerGenerator
                         fieldShape += " reject-null";
                     fieldShape += value is not null ? " default(" + WireDefault(field.Mapping.Kind, value) + ")"
                         : required ? " required" : " optional";
-                    entries.Insert(position, new WireEntry(key, fieldShape, source, required ? site.Key : null));
+                    entries.Insert(position, new WireEntry(key, field.Name, fieldShape, source, "field " + site.Path, required ? site.Key : null));
                 }
             }
 
@@ -133,7 +134,7 @@ public sealed partial class AkkaSerializerGenerator
                     var payload = Message(message, child, depth + 1);
                     if (payload is null)
                         return null;
-                    entries.Insert(position, new WireEntry(child.Key, payload, source));
+                    entries.Insert(position, new WireEntry(child.Key, WireTypeName(member.Key), payload, source, "case " + site.Path));
                 }
 
                 return "Union";
@@ -176,6 +177,10 @@ public sealed partial class AkkaSerializerGenerator
             return null;
         }
     }
+
+    private static string WireTypeName(TypeKey type) => type.TypeArguments.IsEmpty
+        ? type.MetadataName
+        : type.MetadataName + "<" + string.Join(",", type.TypeArguments.Select(WireTypeName)) + ">";
 
     private static string WireDefault(FieldKind kind, string literal)
     {

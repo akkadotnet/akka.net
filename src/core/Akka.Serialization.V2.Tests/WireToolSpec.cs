@@ -87,7 +87,7 @@ public sealed class WireToolSpec : IDisposable
         var diagnostics = project.Run([new WireProject.Input("Akka.WireFormat.Inspect", "130001")],
             TestContext.Current.CancellationToken);
         diagnostics.Single(d => d.Id == "AKKASG064").Properties["schema"].Should()
-            .Be("serializer-id = 130001\nmessage value = map\nfield value 1 = Int64 required\n");
+            .Be("serializer-id = 130001\nmessage value = Metrics.Measurement: map\nfield value 1 = Value: Int64 required\n");
     }
 
     private sealed class OtherGenerator : IIncrementalGenerator
@@ -122,7 +122,7 @@ public sealed class WireToolSpec : IDisposable
         Run("init", "130001");
         Run("init", "130002");
         File.WriteAllText(Measurement + "Unshipped.txt", "# Keep this comment\r\n");
-        File.AppendAllText(Reading + "Unshipped.txt", "message removed = map\n");
+        File.AppendAllText(Reading + "Unshipped.txt", "message removed = Metrics.Removed: map\n");
         var original = File.ReadAllText(Reading + "Unshipped.txt");
 
         Assert.Throws<InvalidOperationException>(() => Run("promote", "130001")).Message.Should().Contain("AKKASG062");
@@ -131,7 +131,7 @@ public sealed class WireToolSpec : IDisposable
         Run("check", "130001");
         Run("promote", "130001");
 
-        File.ReadAllText(Measurement + "Shipped.txt").Should().Contain("field value 1 = Int64 required");
+        File.ReadAllText(Measurement + "Shipped.txt").Should().Contain("field value 1 = Value: Int64 required");
         File.ReadAllText(Measurement + "Unshipped.txt").Should().Be("# Keep this comment\n");
         File.ReadAllText(Reading + "Unshipped.txt").Should().Be(original);
         File.ReadAllText(Reading + "Shipped.txt").Should().BeEmpty();
@@ -161,7 +161,7 @@ public sealed class WireToolSpec : IDisposable
         File.Copy(Measurement + "Shipped.txt", before);
         Run("check", against: released).Should().Be(0);
 
-        File.WriteAllText(before, "serializer-id = 130001\nmessage value = map\n");
+        File.WriteAllText(before, "serializer-id = 130001\nmessage value = Metrics.Measurement: map\n");
         Assert.Throws<InvalidOperationException>(() => Run("check", against: released))
             .Message.Should().Contain("AKKASG061").And.Contain("added required");
     }

@@ -1633,9 +1633,13 @@ readable as a signed 64-bit integer. The encoded length depends on the value.
 
 ```text
 serializer-id = 70
-message B = map
-field B 1 = Int64 required
+message B = Akka.Streams.Implementation.StreamRef.CumulativeDemand: map
+field B 1 = SeqNr: Int64 required
 ```
+
+The CLR names are not on the wire. They are recorded because swapping the numbers of two `long`
+fields, or the manifests of two messages with the same fields, leaves every type in the contract
+unchanged while old data is read into the wrong member.
 
 When you are ready to track your own serializer, select its numeric ID from `describe`.
 These commands track the order serializer from the getting started example.
@@ -1664,6 +1668,10 @@ removing a shipped key, changing its default or adding a required field to a shi
 The tool refuses to approve these changes. Preserve the existing field and add a new field with
 a fresh number and a nullable type or a constructor default.
 
+Renaming a field or a message type is safe on the wire, but the generator cannot tell a rename from
+a reused number. It reports `AKKASG061` and prints the row with the new name. If you only renamed
+the member, put that row in Shipped.
+
 A compatible addition still needs review. For example, adding an optional trace ID to
 `CumulativeDemand` produces `AKKASG062` until you record the new row.
 
@@ -1673,7 +1681,7 @@ dotnet akka-wire update
 dotnet akka-wire check
 ```
 
-The only new row in Unshipped is `field B 2 = String nullable optional`. Commit it with the
+The only new row in Unshipped is `field B 2 = TraceId: String nullable optional`. Commit it with the
 code. Use `promote` at release. The tool sorts manifests in ordinal order and field numbers in numeric order,
 so reordering properties leaves the contract unchanged. New manifests still require the rolling
 upgrade sequence above.

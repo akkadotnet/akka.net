@@ -27,8 +27,8 @@ public sealed class WireBaselineSpec
     private const string UnshippedFile = "Telemetry.ReadingSerializer.WireFormat.Unshipped.txt";
     private const string Shipped = """
         serializer-id = 130001
-        message reading = map
-        field reading 1 = Int32 required
+        message reading = Telemetry.Reading: map
+        field reading 1 = Value: Int32 required
         """;
 
     private static string Source(string fields, int serializerId = 130001, string manifest = "reading",
@@ -85,29 +85,29 @@ public sealed class WireBaselineSpec
             shipped: "# No released version yet",
             unshipped: """
                 serializer-id = 130002
-                message sample = map
-                field sample 4 = Int64 required
+                message sample = Telemetry.Reading: map
+                field sample 4 = Number: Int64 required
                 """);
 
         result.GeneratorDiagnostics.Should().BeEmpty();
         result.CompileDiagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
     }
 
-    [Fact(DisplayName = "Should allow renames and optional additions when the shipped field contract is preserved")]
+    [Fact(DisplayName = "Should allow optional additions when the shipped field contract is preserved")]
     public void Should_AllowExtensions_When_ShippedEntriesArePreserved()
     {
         var result = Run(Source("""
-            [property: AkkaField(1)] int Renamed,
+            [property: AkkaField(1)] int Value,
             [property: AkkaField(2)] string? Note,
             [property: AkkaField(3)] int Scale = 1
             """, extraMessages: """
             [AkkaSerializable(Manifest = "reset")]
             public sealed record Reset([property: AkkaField(1)] int Reason) : IProtocol;
             """), unshipped: """
-            field reading 2 = String nullable optional
-            field reading 3 = Int32 default(1)
-            message reset = map
-            field reset 1 = Int32 required
+            field reading 2 = Note: String nullable optional
+            field reading 3 = Scale: Int32 default(1)
+            message reset = Telemetry.Reset: map
+            field reset 1 = Reason: Int32 required
             """);
 
         result.GeneratorDiagnostics.Should().BeEmpty();
@@ -132,14 +132,58 @@ public sealed class WireBaselineSpec
         diagnostic.Location.GetLineSpan().Path.Should().Be(path);
     }
 
-    [Fact(DisplayName = "Should exclude CLR names when a message is renamed")]
-    public void Should_KeepContract_When_MessageIsRenamed()
+    [Fact(DisplayName = "Should accept a rename once its shipped rows carry the new names")]
+    public void Should_AcceptRename_When_ShippedNamesAreEdited()
     {
-        var source = Source("[property: AkkaField(1)] int Value").Replace("record Reading(", "record Observation(");
-        Run(source).GeneratorDiagnostics.Should().BeEmpty();
+        var source = Source("[property: AkkaField(1)] int Total").Replace("record Reading(", "record Observation(");
+
+        var errors = Run(source).GeneratorDiagnostics;
+        errors.Should().HaveCount(2).And.OnlyContain(d => d.Id == "AKKASG061");
+        errors.Should().ContainSingle(d => d.GetMessage(null).Contains(
+            $"If you only renamed it, write 'message reading = Telemetry.Observation: map' in {ShippedFile}"));
+        errors.Should().ContainSingle(d => d.GetMessage(null).Contains(
+            $"If you only renamed it, write 'field reading 1 = Total: Int32 required' in {ShippedFile}"));
+
+        Run(source, shipped: """
+            serializer-id = 130001
+            message reading = Telemetry.Observation: map
+            field reading 1 = Total: Int32 required
+            """).GeneratorDiagnostics.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "Should return the same wire-only text in numeric field order for either declaration order")]
+    [Fact(DisplayName = "Should reject swapped field numbers even when both fields have the same type")]
+    public void Should_RejectSwap_When_FieldsHaveTheSameShape()
+    {
+        var result = Run(Source("[property: AkkaField(2)] long From, [property: AkkaField(1)] long To"), shipped: """
+            serializer-id = 130001
+            message reading = Telemetry.Reading: map
+            field reading 1 = From: Int64 required
+            field reading 2 = To: Int64 required
+            """);
+
+        result.GeneratorDiagnostics.Should().HaveCount(2).And.OnlyContain(d => d.Id == "AKKASG061");
+        result.GeneratorDiagnostics.Should().ContainSingle(d => d.GetMessage(null).Contains("'From' is now 'field reading 2'"));
+        result.GeneratorDiagnostics.Should().ContainSingle(d => d.GetMessage(null).Contains("'To' is now 'field reading 1'"));
+    }
+
+    [Fact(DisplayName = "Should reject swapped manifests even when both messages have the same shape")]
+    public void Should_RejectSwap_When_MessagesHaveTheSameShape()
+    {
+        var result = Run(Source("[property: AkkaField(1)] int Value", manifest: "reset", extraMessages: """
+            [AkkaSerializable(Manifest = "reading")]
+            public sealed record Reset([property: AkkaField(1)] int Value) : IProtocol;
+            """), shipped: Shipped + """
+
+            message reset = Telemetry.Reset: map
+            field reset 1 = Value: Int32 required
+            """);
+
+        result.GeneratorDiagnostics.Should().HaveCount(2).And.OnlyContain(d => d.Id == "AKKASG061");
+        result.GeneratorDiagnostics.Should().ContainSingle(d => d.GetMessage(null).Contains("'Telemetry.Reading' is now 'message reset'"));
+        result.GeneratorDiagnostics.Should().ContainSingle(d => d.GetMessage(null).Contains("'Telemetry.Reset' is now 'message reading'"));
+    }
+
+    [Fact(DisplayName = "Should return the same text in numeric field order for either declaration order")]
     public void Should_DescribeWithoutInstances_When_ToolInspectsSerializer()
     {
         const string first = "[property: AkkaField(2)] long Count";
@@ -151,8 +195,8 @@ public sealed class WireBaselineSpec
             var diagnostic = result.GeneratorDiagnostics.Should().ContainSingle().Which;
             diagnostic.Id.Should().Be("AKKASG064");
             diagnostic.Properties["serializer"].Should().Be("Telemetry.ReadingSerializer");
-            diagnostic.Properties["schema"].Should().Be("serializer-id = 130001\nmessage reading = map\n" +
-                "field reading 2 = Int64 required\nfield reading 10 = String nullable optional\n");
+            diagnostic.Properties["schema"].Should().Be("serializer-id = 130001\nmessage reading = Telemetry.Reading: map\n" +
+                "field reading 2 = Count: Int64 required\nfield reading 10 = Note: String nullable optional\n");
         }
     }
 
@@ -170,18 +214,18 @@ public sealed class WireBaselineSpec
     public void Should_RejectNewDefault_When_PreviousDefaultHasShipped()
     {
         var result = Run(Source("[property: AkkaField(1)] int Value, [property: AkkaField(2)] int Scale = 2"),
-            shipped: Shipped + "\nfield reading 2 = Int32 default(1)");
+            shipped: Shipped + "\nfield reading 2 = Scale: Int32 default(1)");
 
         var diagnostic = result.GeneratorDiagnostics.Should().ContainSingle().Which;
         diagnostic.Id.Should().Be("AKKASG061");
-        diagnostic.GetMessage().Should().Contain("from 'Int32 default(1)' to 'Int32 default(2)'");
+        diagnostic.GetMessage().Should().Contain("from 'Scale: Int32 default(1)' to 'Scale: Int32 default(2)'");
     }
 
     [Fact(DisplayName = "Should reject a required addition even when it is recorded as unshipped")]
     public void Should_RejectRequiredAddition_When_MessageHasShipped()
     {
         var result = Run(Source("[property: AkkaField(1)] int Value, [property: AkkaField(2)] long Offset"),
-            unshipped: "field reading 2 = Int64 required");
+            unshipped: "field reading 2 = Offset: Int64 required");
 
         result.GeneratorDiagnostics.Should().ContainSingle(d =>
             d.Id == "AKKASG061" && d.GetMessage(null).Contains("added required 'field reading 2'"));
@@ -191,10 +235,10 @@ public sealed class WireBaselineSpec
     public void Should_ReportUnshippedDrift_When_DraftFieldChanges()
     {
         var result = Run(Source("[property: AkkaField(1)] int Value, [property: AkkaField(3)] long? Offset"),
-            unshipped: "field reading 2 = Int64 nullable optional");
+            unshipped: "field reading 2 = Offset: Int64 nullable optional");
 
         result.GeneratorDiagnostics.Should().ContainSingle(d =>
-            d.Id == "AKKASG062" && d.GetMessage(null).Contains("needs 'field reading 3 = Int64 nullable optional'"));
+            d.Id == "AKKASG062" && d.GetMessage(null).Contains("needs 'field reading 3 = Offset: Int64 nullable optional'"));
         result.GeneratorDiagnostics.Should().ContainSingle(d =>
             d.Id == "AKKASG062" && d.GetMessage(null).Contains("Remove 'field reading 2'"));
     }
@@ -209,7 +253,7 @@ public sealed class WireBaselineSpec
         before.GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG062");
 
         var after = before.Driver
-            .ReplaceAdditionalText(draft, new TextFile(UnshippedFile, "field reading 2 = Int32 nullable optional"))
+            .ReplaceAdditionalText(draft, new TextFile(UnshippedFile, "field reading 2 = Scale: Int32 nullable optional"))
             .RunGenerators(before.InputCompilation)
             .GetRunResult();
 
@@ -252,7 +296,7 @@ public sealed class WireBaselineSpec
     public void Should_RejectIncompleteRelease_When_ShippedSerializerIdMissing()
     {
         var result = Run(Source("[property: AkkaField(1)] int Value"),
-            "message reading = map\nfield reading 1 = Int32 required", "serializer-id = 130001");
+            "message reading = Telemetry.Reading: map\nfield reading 1 = Value: Int32 required", "serializer-id = 130001");
         result.GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG060");
     }
 
@@ -263,7 +307,7 @@ public sealed class WireBaselineSpec
             Source("[property: AkkaField(1)] int Value", manifest: "a = b/%"),
             new TextFile("Akka.WireFormat.Inspect", "*"));
         var snapshot = result.GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG064").Which;
-        snapshot.Properties["schema"].Should().Contain("field a%20%3D%20b%2F%25 1 = Int32 required");
+        snapshot.Properties["schema"].Should().Contain("field a%20%3D%20b%2F%25 1 = Value: Int32 required");
     }
 
     [Fact(DisplayName = "Should fail when one wire baseline is missing")]
@@ -278,7 +322,7 @@ public sealed class WireBaselineSpec
 
     [Theory(DisplayName = "Should point at the offending baseline line when an entry is malformed or duplicated")]
     [InlineData("missing separator")]
-    [InlineData("message reading = map")]
+    [InlineData("message reading = Telemetry.Reading: map")]
     public void Should_ReportInvalidLine_When_BaselineIsMalformed(string invalidEntry)
     {
         var result = Run(Source("[property: AkkaField(1)] int Value"), shipped: Shipped + "\n" + invalidEntry);
@@ -292,7 +336,7 @@ public sealed class WireBaselineSpec
     [Fact(DisplayName = "Should reject a shipped key duplicated in the unshipped file")]
     public void Should_ReportConfigurationError_When_EntriesOverlap()
     {
-        var result = Run(Source("[property: AkkaField(1)] int Value"), unshipped: "field reading 1 = Int32 required");
+        var result = Run(Source("[property: AkkaField(1)] int Value"), unshipped: "field reading 1 = Value: Int32 required");
 
         result.GeneratorDiagnostics.Should().ContainSingle(d =>
             d.Id == "AKKASG060" && d.Location.GetLineSpan().Path == UnshippedFile);
@@ -336,7 +380,7 @@ public sealed class WireBaselineSpec
             File.ReadAllText(pending).Should().BeEmpty();
             Execute("update", extension);
             Execute("check", extension);
-            var expected = "field reading 2 = String nullable optional\n"u8.ToArray();
+            var expected = "field reading 2 = TraceId: String nullable optional\n"u8.ToArray();
             File.ReadAllBytes(pending).Should().Equal(expected);
             var failure = Assert.Throws<InvalidOperationException>(() =>
                 Execute("update", "[property: AkkaField(1)] long Value"));

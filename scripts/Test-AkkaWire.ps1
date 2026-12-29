@@ -131,8 +131,8 @@ try {
     $build = @('build', '-c', 'Release', '--no-restore')
     $shipped = 'WireContracts/Telemetry.ReadingSerializer.WireFormat.Shipped.txt'
     $pending = 'WireContracts/Telemetry.ReadingSerializer.WireFormat.Unshipped.txt'
-    $initial = "serializer-id = 130001`nmessage reading = map`nfield reading 1 = Int64 required`n"
-    $addition = 'field reading 2 = String nullable optional'
+    $initial = "serializer-id = 130001`nmessage reading = Telemetry.Reading: map`nfield reading 1 = SeqNr: Int64 required`n"
+    $addition = 'field reading 2 = TraceId: String nullable optional'
     $field = '[property: AkkaField(1)] long SeqNr'
     $optional = '[property: AkkaField(2)] string? TraceId'
     # Inspection must honor the compiler's other generators too.
@@ -154,9 +154,9 @@ internal static partial class Identifiers
     Invoke-WireBuildTest @('tool', 'install', 'Akka.Serialization.Tools', '--local', '--version', $version)
     Invoke-WireBuildTest @('restore')
     Invoke-WireBuildTest $build
-    Invoke-WireBuildTest @('akka-wire', 'describe') -Contains 'field r%C3%A9ading 1 = Int64 required'
+    Invoke-WireBuildTest @('akka-wire', 'describe') -Contains 'field r%C3%A9ading 1 = SeqNr: Int64 required'
     Write-ReadingFixture $field
-    Invoke-WireBuildTest @('akka-wire', 'describe') -Contains 'field reading 1 = Int64 required'
+    Invoke-WireBuildTest @('akka-wire', 'describe') -Contains 'field reading 1 = SeqNr: Int64 required'
     if (Test-Path WireContracts) { throw 'Inspection must leave a draft serializer untracked.' }
     Invoke-WireBuildTest @('akka-wire', 'init', '--serializer', '130001')
     Assert-BaselineText $shipped ''
