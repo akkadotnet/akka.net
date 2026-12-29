@@ -163,11 +163,11 @@ Register the service with the host:
 Run the application, and the service logs a report every ten seconds:
 
 ```text
-info: Tutorials.Tutorial4.TemperatureReportService[0]
+info: TemperatureReportService[0]
       Temperatures for group home: []
 ```
 
-The list is empty because nothing registers devices yet. That's the job of the networking layer this tutorial leaves out. The hosted test below plays that role: it registers two devices through the `DeviceManager` it gets from the `ActorRegistry`, records a reading, and makes the same `Ask` call the service makes:
+The list is empty because nothing registers devices yet. That's the job of the networking layer this tutorial leaves out. The hosted test below plays that role: it registers two devices through the `DeviceManager` it gets from the `ActorRegistry`, records a reading, and makes the same `Ask` call the service makes. It replaces the `DeviceManagerSpec` from part 3:
 
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/DeviceManagerSpec.cs?name=hosted-query-test)]
 

@@ -118,7 +118,7 @@ A few things worth pointing out:
 
 ## Testing the Device
 
-Even an actor this small should have a test. The device doesn't depend on the host, so the test creates it directly. It uses the standard Akka.NET TestKit for xUnit v3, `Akka.TestKit.Xunit`, which `Akka.Hosting.TestKit` brings in:
+Even an actor this small should have a test. The device doesn't depend on the host, so the test creates it directly. It uses the standard Akka.NET TestKit for xUnit v3, `Akka.TestKit.Xunit`, which `Akka.Hosting.TestKit` brings in. Close the class with a `}` after this first test:
 
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial2/DeviceSpec.cs?name=device-read-test)]
 
@@ -145,7 +145,7 @@ And the device actor that implements it:
 
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial2/Device.cs?name=full-device)]
 
-A new test exercises the write and read sides together. Because the messages are records, the test compares whole messages instead of checking fields one by one:
+Add a second test inside the `DeviceSpec` class, before its closing brace, to exercise the write and read sides together. Because the messages are records, the test compares whole messages instead of checking fields one by one:
 
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial2/DeviceSpec.cs?name=device-write-read-test)]
 
