@@ -1315,6 +1315,12 @@ public sealed partial class AkkaSerializerGenerator
         /// </summary>
         public string UnionTypeFullName => IsCSharpUnion ? TypeFullName : DeclaredTypeName;
 
+        /// <summary>
+        /// For a tuple with named elements: the names as <c>(From,To)</c>, for the wire baseline. The wire
+        /// carries only positions. Empty for an unnamed tuple and for every other kind.
+        /// </summary>
+        public string TupleNames { get; init; } = string.Empty;
+
         public TypeKey FormatterTarget { get; init; }
 
         public TypeMapping WithFormatterTarget(TypeKey key, TypeKey formatterTarget)

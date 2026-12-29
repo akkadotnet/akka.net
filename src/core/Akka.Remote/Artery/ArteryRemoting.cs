@@ -95,6 +95,9 @@ namespace Akka.Remote.Artery
         // two, so it keeps one connection (design.md group 9 rule 8).
         private readonly TimeSpan _quarantinedIdleLimit;
         private readonly ILoggingAdapter _log;
+
+        // Null when akka.remote.log-frame-size-exceeding is off, so that costs a send one null check.
+        private readonly RemoteMetricsOn? _remoteMetrics;
         private readonly AssociationRegistry _registry;
 
         /// <summary>
@@ -336,6 +339,7 @@ namespace Akka.Remote.Artery
             : base(system, provider)
         {
             _log = Logging.GetLogger(system, "artery");
+            _remoteMetrics = RemoteMetricsExtension.Create(system) as RemoteMetricsOn;
             _settings = new ArterySettings(system.Settings.Config.GetConfig("akka.remote.artery"));
             _quarantinedIdleLimit = TimeSpan.FromTicks(Math.Max(
                 _settings.StopQuarantinedAfterIdle.Ticks, 3 * _settings.ControlHeartbeatInterval.Ticks));
@@ -2371,11 +2375,11 @@ namespace Akka.Remote.Artery
                         foreach (var envelope in held)
                             DropOutbound(envelope, dropReason);
                     },
-                    DefaultAddress, _settings.MaximumFrameSize)
+                    DefaultAddress, _settings.MaximumFrameSize, _remoteMetrics)
                 : new ArteryEncodeStage(
                     () => System.Serialization, _localUniqueAddress.Uid, DefaultAddress,
                     streamId == ArteryStreamId.Large ? _settings.MaximumLargeFrameSize : _settings.MaximumFrameSize,
-                    encodeBufferPool);
+                    encodeBufferPool, _remoteMetrics);
 
             return source.Via(Flow.FromGraph(encode));
         }

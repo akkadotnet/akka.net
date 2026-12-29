@@ -416,7 +416,7 @@ namespace Akka.Remote
         /// <summary>
         /// Query if the <see cref="ReliableDeliverySupervisor"/> is idle
         /// </summary>
-        public class IsIdle
+        public class IsIdle : INoSerializationVerificationNeeded
         {
             public static readonly IsIdle Instance = new();
             private IsIdle() { }
@@ -425,7 +425,7 @@ namespace Akka.Remote
         /// <summary>
         /// Response to a <see cref="IsIdle"/> query
         /// </summary>
-        public class Idle
+        public class Idle : INoSerializationVerificationNeeded
         {
             public static readonly Idle Instance = new();
             private Idle() { }
@@ -434,7 +434,7 @@ namespace Akka.Remote
         /// <summary>
         /// Triggers a <see cref="HopelessAssociation"/> exception when the <see cref="ReliableDeliverySupervisor"/> has been idle for too long
         /// </summary>
-        public class TooLongIdle
+        public class TooLongIdle : INoSerializationVerificationNeeded
         {
             public static readonly TooLongIdle Instance = new();
             private TooLongIdle() { }
@@ -800,17 +800,17 @@ namespace Akka.Remote
         /// <summary>
         /// Requests another attempt to deliver buffered system messages.
         /// </summary>
-        public class AttemptSysMsgRedelivery { }
+        public class AttemptSysMsgRedelivery : INoSerializationVerificationNeeded { }
 
         /// <summary>
         /// Requests that a gated association resume after its retry delay.
         /// </summary>
-        public class Ungate { }
+        public class Ungate : INoSerializationVerificationNeeded { }
 
         /// <summary>
         /// Identifies the remote actor system after an association handshake.
         /// </summary>
-        public sealed class GotUid
+        public sealed class GotUid : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Creates a message containing the remote system UID and address.
@@ -1700,25 +1700,25 @@ namespace Akka.Remote
             public AkkaProtocolHandle ProtocolHandle { get; private set; }
         }
         
-        public sealed class BackoffTimer
+        public sealed class BackoffTimer : INoSerializationVerificationNeeded
         {
             private BackoffTimer() { }
             public static BackoffTimer Instance { get; } = new();
         }
         
-        public sealed class FlushAndStop
+        public sealed class FlushAndStop : INoSerializationVerificationNeeded
         {
             private FlushAndStop() { }
             public static FlushAndStop Instance { get; } = new();
         }
         
-        public sealed class AckIdleCheckTimer
+        public sealed class AckIdleCheckTimer : INoSerializationVerificationNeeded
         {
             private AckIdleCheckTimer() { }
             public static AckIdleCheckTimer Instance { get; } = new();
         }
 
-        private sealed class FlushAndStopTimeout
+        private sealed class FlushAndStopTimeout : INoSerializationVerificationNeeded
         {
             private FlushAndStopTimeout() { }
             public static FlushAndStopTimeout Instance { get; } = new();
@@ -1734,7 +1734,7 @@ namespace Akka.Remote
             public AkkaProtocolHandle ProtocolHandle { get; }
         }
         
-        public sealed class StopReading
+        public sealed class StopReading : INoSerializationVerificationNeeded
         {
             public StopReading(IActorRef writer, IActorRef replyTo)
             {
@@ -1747,7 +1747,7 @@ namespace Akka.Remote
             public IActorRef ReplyTo { get; private set; }
         }
         
-        public sealed class StoppedReading
+        public sealed class StoppedReading : INoSerializationVerificationNeeded
         {
             public StoppedReading(IActorRef writer)
             {
@@ -1757,7 +1757,7 @@ namespace Akka.Remote
             public IActorRef Writer { get; private set; }
         }
         
-        public sealed class OutboundAck
+        public sealed class OutboundAck : INoSerializationVerificationNeeded
         {
             public OutboundAck(Ack ack)
             {

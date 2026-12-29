@@ -30,8 +30,8 @@ namespace Akka.Serialization.V2.Tests;
 public sealed class ClosedGenericExpansionGoldenOutputSpec
 {
     private const string RegenEnvVar = "AKKA_GOLDEN_REGEN";
-    private const string LocalHintName = "ExpansionGoldenSerializer.AkkaSerialization.g.cs";
-    private const string CrossAssemblyHintName = "ExpansionGoldenCrossAssemblySerializer.AkkaSerialization.g.cs";
+    private const string LocalHintName = "ExpansionGolden.ExpansionGoldenSerializer.AkkaSerialization.g.cs";
+    private const string CrossAssemblyHintName = "ExpansionGoldenCrossAssembly.AssemblyB.ExpansionGoldenCrossAssemblySerializer.AkkaSerialization.g.cs";
 
     // Local corpus: covers three of the four required shapes in one compilation.
     //   - ManifestPrefix expansion with a derived manifest: Envelope<Cassette>/Envelope<Notice>.

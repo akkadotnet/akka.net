@@ -57,6 +57,7 @@ namespace Akka.Remote.Artery
     internal sealed class ArteryEncodeStage : GraphStage<FlowShape<IOutboundEnvelope, ReadOnlySequence<byte>>>
     {
         private readonly Func<Akka.Serialization.Serialization> _serializationProvider;
+        private readonly RemoteMetricsOn? _remoteMetrics;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="ArteryEncodeStage"/> class.
@@ -98,9 +99,11 @@ namespace Akka.Remote.Artery
             long originUid,
             Akka.Actor.Address localAddress,
             int maxFrameLength,
-            ArrayPool<byte>? pool = null)
+            ArrayPool<byte>? pool = null,
+            RemoteMetricsOn? remoteMetrics = null)
         {
             _serializationProvider = serializationProvider ?? throw new ArgumentNullException(nameof(serializationProvider));
+            _remoteMetrics = remoteMetrics;
             OriginUid = originUid;
             Pool = pool;
             MaxFrameLength = maxFrameLength;
@@ -150,7 +153,8 @@ namespace Akka.Remote.Artery
                 {
                     writer = ArteryEnvelopeCodec.Encode(
                         _stage.Serialization, _stage.OriginUid, elem.SenderPath, elem.RecipientPath, elem.Message, _stage.MaxFrameLength, _stage.Pool,
-                        elem.SenderId, elem.RecipientId, elem.RecipientPathUtf8, _writer, elem.SenderActorPath, _stage.LocalAddress);
+                        elem.SenderId, elem.RecipientId, elem.RecipientPathUtf8, _writer, elem.SenderActorPath, _stage.LocalAddress,
+                        remoteMetrics: _stage._remoteMetrics);
                 }
                 catch (Exception e) when (ArteryEncodeFailures.IsDroppable(elem, e))
                 {

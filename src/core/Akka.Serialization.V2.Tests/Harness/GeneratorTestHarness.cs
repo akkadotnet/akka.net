@@ -148,6 +148,12 @@ internal static class GeneratorTestHarness
         return RunCore(CreateDriver(), compilation);
     }
 
+    public static GeneratorRunResult RunWithAdditionalTexts(string source, params AdditionalText[] additionalTexts)
+    {
+        var compilation = CreateCompilation(DefaultAssemblyName, [new SourceFile(DefaultSourcePath, source)], []);
+        return RunCore(CreateDriver().AddAdditionalTexts([.. additionalTexts]), compilation);
+    }
+
     /// <summary>
     /// Compiles <paramref name="source"/> to an in-memory assembly and returns a
     /// <see cref="MetadataReference"/> to it -- the "assembly A supplies types, assembly B runs the

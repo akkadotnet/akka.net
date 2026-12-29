@@ -19,6 +19,10 @@ namespace Akka.Util
         private static readonly object _lock = new();
         private static readonly bool _isConsoleAvailable = DetectConsoleAvailability();
 
+        // Console colors throw PlatformNotSupportedException on these platforms. IsIOS includes Mac Catalyst.
+        private static readonly bool _areColorsSupported = !(OperatingSystem.IsAndroid() || OperatingSystem.IsIOS()
+            || OperatingSystem.IsTvOS() || OperatingSystem.IsBrowser());
+
         /// <summary>
         /// Detects whether a real console is available for output.
         /// In environments like IIS and Windows Services, console output is redirected to StreamWriter.Null,
@@ -84,6 +88,9 @@ namespace Akka.Util
             // See: https://github.com/akkadotnet/akka.net/issues/7691
             if (!_isConsoleAvailable)
                 return;
+
+            if (!_areColorsSupported)
+                foregroundColor = backgroundColor = null;
 
             lock (_lock)
             {

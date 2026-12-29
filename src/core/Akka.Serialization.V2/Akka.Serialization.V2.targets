@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup>
+    <AkkaWireContractsEnabled>true</AkkaWireContractsEnabled>
+  </PropertyGroup>
+  <ItemGroup>
+    <AdditionalFiles Include="WireContracts/*.WireFormat.Shipped.txt;WireContracts/*.WireFormat.Unshipped.txt" />
+  </ItemGroup>
+</Project>

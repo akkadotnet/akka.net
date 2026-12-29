@@ -111,7 +111,7 @@ namespace RemotePingPong.RealPayload.V2
     /// Akka.Serialization.V2.Generators.AkkaSerializerGenerator analyzer (referenced by
     /// RemotePingPong.csproj the same way Akka.Remote.csproj references it for
     /// <c>ArteryControlMessageSerializer</c>) emits the other half
-    /// (<c>RealBenchmarkSerializer.AkkaSerialization.g.cs</c>): the constructor, <c>Identifier</c>,
+    /// (<c>RemotePingPong.RealPayload.V2.RealBenchmarkSerializer.AkkaSerialization.g.cs</c>): the constructor, <c>Identifier</c>,
     /// <c>Manifest</c>/<c>Serialize</c>/<c>Deserialize</c>/<c>SizeHint</c> dispatch, and one
     /// Write/Read/SizeOf method per reachable message type -- including the native
     /// <c>IReadOnlyList&lt;Reading&gt;</c> collection field on <see cref="RealBenchmarkMessage"/>.

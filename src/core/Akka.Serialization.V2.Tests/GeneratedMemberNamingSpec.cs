@@ -110,10 +110,10 @@ public sealed class GeneratedMemberNamingSpec
 
         result.GeneratorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         result.CompileDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
-        result.GeneratedSources.Keys.Should().Contain("SampleSerializer.AkkaSerialization.g.cs");
+        result.GeneratedSources.Keys.Should().Contain("Sample.SampleSerializer.AkkaSerialization.g.cs");
         GeneratorTestHarness.Run(source + "\npublic sealed class Unrelated { }")
-            .GeneratedSources["SampleSerializer.AkkaSerialization.g.cs"]
-            .Should().Be(result.GeneratedSources["SampleSerializer.AkkaSerialization.g.cs"]);
+            .GeneratedSources["Sample.SampleSerializer.AkkaSerialization.g.cs"]
+            .Should().Be(result.GeneratedSources["Sample.SampleSerializer.AkkaSerialization.g.cs"]);
 
         if (scenario == "namespaces")
         {
@@ -122,4 +122,61 @@ public sealed class GeneratedMemberNamingSpec
             duplicateManifest.GeneratorDiagnostics.Should().NotContain(d => d.Id == "AKKASG024");
         }
     }
+
+    [Fact(DisplayName = "Should generate both serializers when two namespaces declare the same serializer class name")]
+    public void Should_GenerateBoth_When_SerializerClassNamesRepeatAcrossNamespaces()
+    {
+        var result = GeneratorTestHarness.Run(TwoSerializersNamedSer(firstId: 1701, secondId: 1702));
+
+        result.AllDiagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
+        result.GeneratedSources.Keys.Should().BeEquivalentTo("First.Ser.AkkaSerialization.g.cs", "Second.Ser.AkkaSerialization.g.cs");
+    }
+
+    [Fact(DisplayName = "Should report conflicts between serializers that share a class name by their full names")]
+    public void Should_ReportFullNames_When_ConflictingSerializersShareAClassName()
+    {
+        // Shared belongs to all four serializers, First.Ser and Second.Ser use one id, and Common.Ser binds First's
+        // protocol. Common is declared last but sorts first among the serializers named Ser.
+        var result = GeneratorTestHarness.Run(TwoSerializersNamedSer(firstId: 1701, secondId: 1701) + """
+
+            namespace Common
+            {
+                [AkkaSerializable(Manifest = "shared")]
+                public sealed record Shared([property: AkkaField(1)] int Value) : First.IProtocol, Second.IProtocol, IProtocol;
+                public interface IProtocol { }
+                [AkkaSerializer<IProtocol>("common", 1703)]
+                public sealed partial class Other : AkkaSerializer { }
+                [AkkaSerializer<First.IProtocol>("common-first", 1704)]
+                public sealed partial class Ser : AkkaSerializer { }
+            }
+            """);
+
+        result.GeneratorDiagnostics.Should().NotContain(d => d.Id == "CS8785");
+        result.GeneratorDiagnostics.Where(d => d.Id == "AKKASG041" && d.GetMessage(null).Contains("Common.Shared")).Should().HaveCount(4)
+            .And.OnlyContain(d => d.GetMessage(null).Contains("Common.Other, Common.Ser, First.Ser, Second.Ser"));
+        result.GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG013")
+            .Which.GetMessage().Should().Contain("First.Ser, Second.Ser");
+        result.GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG031")
+            .Which.GetMessage().Should().Contain("First.Ser, Common.Ser");
+    }
+
+    private static string TwoSerializersNamedSer(int firstId, int secondId) => $$"""
+        using Akka.Serialization.V2;
+        namespace First
+        {
+            public interface IProtocol { }
+            [AkkaSerializable(Manifest = "a")]
+            public sealed record Message([property: AkkaField(1)] int Value) : IProtocol;
+            [AkkaSerializer<IProtocol>("first", {{firstId}})]
+            public sealed partial class Ser : AkkaSerializer { }
+        }
+        namespace Second
+        {
+            public interface IProtocol { }
+            [AkkaSerializable(Manifest = "a")]
+            public sealed record Message([property: AkkaField(1)] int Value) : IProtocol;
+            [AkkaSerializer<IProtocol>("second", {{secondId}})]
+            public sealed partial class Ser : AkkaSerializer { }
+        }
+        """;
 }

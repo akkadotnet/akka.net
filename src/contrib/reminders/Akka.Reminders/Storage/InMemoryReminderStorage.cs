@@ -1,6 +1,7 @@
 #nullable enable
 
 using System.Collections.Concurrent;
+using Akka.Actor;
 
 namespace Akka.Reminders.Storage;
 
@@ -13,11 +14,25 @@ namespace Akka.Reminders.Storage;
 /// </remarks>
 public sealed class InMemoryReminderStorage : IConditionalReminderMutationStorage, IConditionalReminderRetryStorage, IReminderRetryPolicyStorage
 {
+    private readonly ITimeProvider? _timeProvider;
     private readonly object _sync = new();
     private readonly ConcurrentDictionary<(ReminderEntity Entity, ReminderKey Key, DateTimeOffset DueTimeUtc), ScheduledReminder> _pendingReminders = new();
     private readonly ConcurrentDictionary<(ReminderEntity Entity, ReminderKey Key, DateTimeOffset DueTimeUtc), (ScheduledReminder Reminder, AwaitingAckReminder State)> _awaitingAckReminders = new();
     private readonly ConcurrentDictionary<(ReminderEntity Entity, ReminderKey Key, DateTimeOffset DueTimeUtc), CompletedReminder> _completedReminders = new();
     private readonly ConcurrentDictionary<(ReminderEntity Entity, ReminderKey Key, DateTimeOffset DueTimeUtc), ScheduledReminder> _completedReminderDetails = new();
+
+    /// <summary>Creates standalone storage using the system UTC clock.</summary>
+    public InMemoryReminderStorage()
+    {
+    }
+
+    /// <summary>Creates storage using the supplied clock for deadlines and completion timestamps.</summary>
+    public InMemoryReminderStorage(ITimeProvider timeProvider)
+    {
+        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+    }
+
+    private DateTimeOffset GetNow() => _timeProvider?.Now ?? DateTimeOffset.UtcNow;
 
     private static (ReminderEntity Entity, ReminderKey Key, DateTimeOffset DueTimeUtc) ToKey(ScheduledReminder reminder)
         => (reminder.Entity, reminder.Key, reminder.DueTimeUtc);
@@ -53,7 +68,7 @@ public sealed class InMemoryReminderStorage : IConditionalReminderMutationStorag
                     key.Entity,
                     key.Key,
                     key.DueTimeUtc,
-                    DateTimeOffset.UtcNow,
+                    GetNow(),
                     ReminderCompletionStatus.Cancelled);
             }
 
@@ -68,7 +83,7 @@ public sealed class InMemoryReminderStorage : IConditionalReminderMutationStorag
                     key.Entity,
                     key.Key,
                     key.DueTimeUtc,
-                    DateTimeOffset.UtcNow,
+                    GetNow(),
                     ReminderCompletionStatus.Cancelled);
             }
 
@@ -229,7 +244,7 @@ public sealed class InMemoryReminderStorage : IConditionalReminderMutationStorag
                         entity,
                         key,
                         activeKey.DueTimeUtc,
-                        DateTimeOffset.UtcNow,
+                        GetNow(),
                         ReminderCompletionStatus.Cancelled);
                     cancelledKeys.Add(key);
                 }
@@ -247,7 +262,7 @@ public sealed class InMemoryReminderStorage : IConditionalReminderMutationStorag
                         entity,
                         key,
                         activeKey.DueTimeUtc,
-                        DateTimeOffset.UtcNow,
+                        GetNow(),
                         ReminderCompletionStatus.Cancelled);
                     cancelledKeys.Add(key);
                 }
@@ -289,7 +304,7 @@ public sealed class InMemoryReminderStorage : IConditionalReminderMutationStorag
                         activeKey.Entity,
                         activeKey.Key,
                         activeKey.DueTimeUtc,
-                        DateTimeOffset.UtcNow,
+                        GetNow(),
                         ReminderCompletionStatus.Cancelled);
                     cancelledKeys.Add(activeKey.Key);
                 }
@@ -307,7 +322,7 @@ public sealed class InMemoryReminderStorage : IConditionalReminderMutationStorag
                         activeKey.Entity,
                         activeKey.Key,
                         activeKey.DueTimeUtc,
-                        DateTimeOffset.UtcNow,
+                        GetNow(),
                         ReminderCompletionStatus.Cancelled);
                     cancelledKeys.Add(activeKey.Key);
                 }
@@ -335,7 +350,7 @@ public sealed class InMemoryReminderStorage : IConditionalReminderMutationStorag
         int skip = 0,
         CancellationToken ct = default)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = GetNow();
         var reminders = OrderByWhen(_pendingReminders.Values
             .Where(r => IsActivePending(r, now))
             .Concat(_awaitingAckReminders.Values

@@ -18,7 +18,7 @@ namespace Akka.Remote
     /// Remote lifecycle events that are published to the <see cref="EventStream"/> when
     /// initialization / connect / disconnect events that occur during network operations
     /// </summary>
-    public abstract class RemotingLifecycleEvent
+    public abstract class RemotingLifecycleEvent : INoSerializationVerificationNeeded
     {
         /// <summary>
         ///     Logs the level.
