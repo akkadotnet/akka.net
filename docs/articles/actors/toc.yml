@@ -1,5 +1,9 @@
 - name: Actor API
   href: receive-actor-api.md
+- name: Modeling Actor Hierarchies and Child-per-Entity
+  href: modeling-hierarchies.md
+- name: Async/Await, PipeTo and Long-Running Work
+  href: async-and-long-running-work.md
 - name: Routers
   href: routers.md
 - name: Routing Strategies
@@ -16,6 +20,8 @@
   href: inbox.md
 - name: Finite State Machines
   href: finite-state-machine.md
+- name: Coordinating Work with Saga Actors
+  href: sagas.md
 - name: Fault Tolerance
   href: fault-tolerance.md
 - name: Dependency Injection

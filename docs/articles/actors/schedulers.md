@@ -145,3 +145,4 @@ Akka.Reminders covers those cases. It stores reminders in SQL Server, PostgreSQL
 5. ["SQL Sharding" sample](https://github.com/petabridge/akkadotnet-code-samples/tree/master/src/clustering/sharding-sqlserver), which uses keyed single timers to retry requests.
 6. ["Akka.Reminders: a Reliable, High-Speed, Durable, Distributed Scheduler for .NET"](https://petabridge.com/blog/akka-reminders-v1/)
 7. ["Building a Distributed Job Scheduler with Akka.NET"](https://petabridge.com/blog/akkadotnet-distributed-job-scheduler/)
+8. [Coordinating Work with Saga Actors](xref:actor-sagas), which uses a single timer as the deadline for a job that spans several actors
