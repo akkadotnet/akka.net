@@ -4,7 +4,7 @@ title: Split Brain Resolver
 ---
 # Split Brain Resolver
 
-When working with an Akka.NET cluster, you must consider how to handle [network partitions](https://en.wikipedia.org/wiki/Network_partition) (a.k.a. split brain scenarios) and machine crashes (including .NET CLR/Core and hardware failures). This is crucial for correct behavior of your cluster, especially if you use Cluster Singleton or Cluster Sharding.
+When working with an [Akka.NET cluster](xref:cluster-overview), you must consider how to handle [network partitions](https://en.wikipedia.org/wiki/Network_partition) (a.k.a. split brain scenarios) and machine crashes (including .NET CLR/Core and hardware failures). This is crucial for correct behavior of your cluster, especially if you use [Cluster Singleton](xref:cluster-singleton) or [Cluster Sharding](xref:cluster-sharding).
 
 <!-- markdownlint-disable MD033 -->
 <iframe width="560" height="315" src="https://www.youtube.com/embed/1u9Yhxic2NE?si=vuZ2iBgfUjVwOw0y" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
@@ -47,7 +47,7 @@ Beginning in Akka.NET v1.4.16, the Akka.NET project has ported the original spli
 
 ### Disabling the Default Downing Provider
 
-To disable the default Akka.Cluster downing provider, simply configure the following in your HOCON:
+To disable the default Akka.Cluster downing provider, simply configure the following in your [HOCON](xref:hocon):
 
 ```hocon
 akka.cluster.downing-provider-class = ""
@@ -117,7 +117,7 @@ akka.cluster.split-brain-resolver {
 There is no simple way to decide the value of `stable-after`, as:
 
 * A shorter value will give you the faster reaction time for unreachable nodes at cost of higher risk of false positives, i.e. healthy nodes that are slow to be observed as reachable again prematurely being removed for the cluster due to temporary network issues.
-* A higher value will increase the amount of time it takes to move resources on the truly unreachable side of the partition, i.e. sharded actors, cluster singletons, DData replicas, and so on longer to be re-homed onto reachable nodes in the healthy partition.
+* A higher value will increase the amount of time it takes to move resources on the truly unreachable side of the partition, i.e. sharded actors, cluster singletons, [DData](xref:distributed-data) replicas, and so on longer to be re-homed onto reachable nodes in the healthy partition.
 
 > [!NOTE]
 > The rule of thumb for this setting is to set `stable-after` to `log10(maxExpectedNumberOfNodes) * 10`.
@@ -132,7 +132,7 @@ The `down-all-when-unstable` option, which is *enabled by default*, will termina
 
 The `static-quorum` strategy works well, when you are able to define minimum required cluster size. It will down unreachable nodes if the number of reachable ones is greater than or equal to a configured `quorum-size`. Otherwise reachable ones will be downed.
 
-When to use it? When you have a cluster with fixed size of nodes or fixed size of nodes with specific role.
+When to use it? When you have a cluster with fixed size of nodes or fixed size of nodes with specific [role](xref:member-roles).
 
 Things to keep in mind:
 
@@ -282,7 +282,7 @@ akka.cluster.split-brain-resolver.lease-majority {
 }
 ```
 
-A `Lease` is a type of distributed lock implementation. In the context of SBR, the leader who acquires the Lease gets to make downing decisions for the entire cluster. Only one SBR instance can acquire the lease to make the decision to remain up. The other side will not be able to acquire the lease and will therefore down itself.
+A `Lease` is a type of [distributed lock](xref:lease) implementation. In the context of SBR, the leader who acquires the Lease gets to make downing decisions for the entire cluster. Only one SBR instance can acquire the lease to make the decision to remain up. The other side will not be able to acquire the lease and will therefore down itself.
 
 Best effort is to keep the side that has the most nodes, i.e. the majority side. This is achieved by delaying the minority site from trying to acquire a lease.
 
@@ -335,7 +335,7 @@ akka.cluster.split-brain-resolver {
 
 ### How Split Brain Resolver Works
 
-* The SBR actor subscribes itself to all cluster events from the event bus during actor `PreStart`.
+* The SBR actor subscribes itself to all cluster events from the [event bus](xref:event-bus) during actor `PreStart`.
 * The SBR actor starts a one second recurring timer (ticks).
 * The SBR updates its internal cluster state representation based on the received cluster events:
   * Detects if the node its living in has been elected as the cluster leader.
@@ -355,7 +355,7 @@ akka.cluster.split-brain-resolver {
 
 ### Relation to Cluster Singleton and Cluster Sharding
 
-Cluster singleton actors and sharded entities of cluster sharding have their lifecycle managed automatically. This means that there can be only one instance of a target actor at the same time in the cluster, and when detected dead, it will be resurrected on another node. However it's important the the old instance of the actor must be stopped before new one will be spawned, especially when used together will Akka.Persistence module. Otherwise this may result in corruption of actor's persistent state and violate actor state consistency.
+Cluster singleton actors and sharded entities of cluster sharding have their lifecycle managed automatically. This means that there can be only one instance of a target actor at the same time in the cluster, and when detected dead, it will be resurrected on another node. However it's important the the old instance of the actor must be stopped before new one will be spawned, especially when used together will [Akka.Persistence](xref:persistence-architecture) module. Otherwise this may result in corruption of actor's persistent state and violate actor state consistency.
 
 Since different nodes may apply their split brain decisions at different points in time, it may be good to configure a time margin necessary to make sure, that other nodes will get enough time to apply their strategies. This can be done using `akka.cluster.down-removal-margin` setting. The shorter it is, the faster reaction time of your cluster will be. However it will also increase the risk of having multiple singleton/sharded entity instances at the same time. It's recommended to set this value to be equal `stable-after` option described above.
 

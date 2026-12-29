@@ -29,7 +29,7 @@ Put the messages for each actor or entity together, so the set of messages an ac
 
 Nesting each message in a static class named after its entity and its kind makes it obvious who the message is for and what kind of effect it has: `CartCommands.AddItem` is a command for a cart. In the actor, `using static` keeps the handlers short.
 
-Every cart message also implements `IWithCartId`. Code that routes messages to the right actor, such as a parent that keeps a child per cart, or a [Cluster Sharding](xref:cluster-sharding) message extractor, can handle `IWithCartId` instead of every type that implements it. Add a new cart message later, mark it with `IWithCartId`, and the routing code doesn't change.
+Every cart message also implements `IWithCartId`. Code that routes messages to the right actor, such as a [parent that keeps a child per cart](xref:modeling-hierarchies), or a [Cluster Sharding](xref:cluster-sharding) message extractor, can handle `IWithCartId` instead of every type that implements it. Add a new cart message later, mark it with `IWithCartId`, and the routing code doesn't change.
 
 ## Make Messages Immutable
 
@@ -80,7 +80,7 @@ Put an ID in the request and have the receiver copy it into the reply:
 
 Because `CheckoutActor` makes up the ID, a `PayForCart` that's sent twice gets two IDs and charges the card twice. If your clients can retry, have them generate the `PaymentId` and send the same one with every retry, so that both `CheckoutActor` and the payment service can recognize a repeat.
 
-If no reply arrives in time, the actor doesn't know whether the card was charged: the request or the reply may be lost, or just late. So a timer started with `IWithTimers` answers `PaymentUnconfirmed`, not `PaymentFailed`, and the actor keeps the entry. If `CardCharged` turns up later, it sends `RefundCard`. Entries that never get an answer stay in `_pending`, all of them are lost if the actor restarts, and the refund is a `Tell` that can be lost too. A real application would persist each payment until it's settled, and ask the payment service what happened to each `PaymentId`.
+If no reply arrives in time, the actor doesn't know whether the card was charged: the request or the reply may be lost, or just late. So a [timer](xref:schedulers) started with `IWithTimers` answers `PaymentUnconfirmed`, not `PaymentFailed`, and the actor keeps the entry. If `CardCharged` turns up later, it sends `RefundCard`. Entries that never get an answer stay in `_pending`, all of them are lost if the actor restarts, and the refund is a `Tell` that can be lost too. A real application would persist each payment until it's settled, and ask the payment service what happened to each `PaymentId`.
 
 If an ID from your domain already identifies the request, such as an order ID when each order has one request in flight, use it. Generate a new ID when the same entity can have several requests in flight at once.
 

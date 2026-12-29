@@ -5,7 +5,7 @@ title: Terminology and Concepts
 
 # Terminology and Concepts
 
-In this chapter we attempt to establish a common terminology to define a solid ground for communicating about concurrent, distributed systems which Akka.NET targets. Please note that, for many of these terms, there is no single agreed-upon definition. We simply seek to give working definitions that will be used in the scope of the Akka.NET documentation.
+In this chapter we attempt to establish a common terminology to define a solid ground for communicating about [concurrent, distributed systems](xref:what-problems-does-actor-model-solve) which Akka.NET targets. Please note that, for many of these terms, there is no single agreed-upon definition. We simply seek to give working definitions that will be used in the scope of the Akka.NET documentation.
 
 ## Concurrency vs. Parallelism
 
@@ -23,7 +23,7 @@ Concurrency and parallelism are related concepts, but there are small difference
 
 A method call is considered synchronous if the caller cannot make progress until the method returns a value or throws an exception. An asynchronous call allows the caller to progress after a finite number of steps, and the completion of the method may be signalled via some additional mechanism, such as a registered callback, Task, or message.
 
-A synchronous API may use blocking to implement synchrony, but this is not a necessity. A very CPU intensive task might give a similar behavior as blocking. In general, it is preferred to use asynchronous APIs, as they guarantee that the system is able to progress. Actors are asynchronous by nature: an actor can progress after sending a message without waiting for the delivery to happen.
+A synchronous API may use blocking to implement synchrony, but this is not a necessity. A very CPU intensive task might give a similar behavior as blocking. In general, it is preferred to use asynchronous APIs, as they guarantee that the system is able to progress. [Actors](xref:actors) are asynchronous by nature: an actor can progress after sending a message without waiting for the delivery to happen.
 
 ## Non-Blocking vs. Blocking
 

@@ -4,7 +4,7 @@ title: Akka.Cluster.Sharding - Reliable, Automatic State Distribution with Akka.
 ---
 # Akka.Cluster.Sharding
 
-Cluster sharding is useful in cases when you want to contact with cluster actors using their logical id's, but don't want to care about their physical location inside the cluster or manage their creation. Moreover it's able to re-balance them, as nodes join/leave the cluster.
+Cluster sharding is useful in cases when you want to contact with [cluster](xref:cluster-overview) actors using their logical id's, but don't want to care about their physical location inside the cluster or manage their creation. Moreover it's able to re-balance them, as nodes join/leave the cluster.
 
 <!-- markdownlint-disable MD033 -->
 <iframe width="560" height="315" src="https://www.youtube.com/embed/2apFt9v0Vjw?si=1CEHMstm6GSXizSu" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
@@ -13,10 +13,10 @@ Cluster sharding is useful in cases when you want to contact with cluster actors
 > [!IMPORTANT]
 > Interested in upgrading an Akka.NET v1.4 Cluster.Sharding application to v1.5? [Please read our Akka.Cluster.Sharding v1.5 migration guide](xref:akkadotnet-v15-upgrade-advisories#akkaclustersharding-state-storage).
 
-Cluster sharding can operate in 2 modes, configured via `akka.cluster.sharding.state-store-mode` HOCON configuration:
+Cluster sharding can operate in 2 modes, configured via `akka.cluster.sharding.state-store-mode` [HOCON](xref:hocon) configuration:
 
-1. `persistence` (the default) depends on Akka.Persistence. Shard placement is held by a cluster singleton called the *coordinator*, which stores its state in an Akka.Persistence journal that every participating node can reach. This mode is deprecated: use `state-store-mode = ddata` for all new and existing applications.
-2. `ddata` depends on Akka.DistributedData module. It uses Conflict-free Replicated Data Types (CRDT) to ensure eventually consistent shard placement and global availability via node-to-node replication and automatic conflict resolution. In this mode event journals don't have to be configured.
+1. `persistence` (the default) depends on Akka.Persistence. Shard placement is held by a [cluster singleton](xref:cluster-singleton) called the *coordinator*, which stores its state in an Akka.Persistence journal that every participating node can reach. This mode is deprecated: use `state-store-mode = ddata` for all new and existing applications.
+2. `ddata` depends on [Akka.DistributedData](xref:distributed-data) module. It uses Conflict-free Replicated Data Types (CRDT) to ensure eventually consistent shard placement and global availability via node-to-node replication and automatic conflict resolution. In this mode event journals don't have to be configured.
 
 Cluster sharding may be active only on nodes in `Up` status - so the ones fully recognized and acknowledged by every other node in a cluster.
 
@@ -369,7 +369,7 @@ instead.
 
 ### Setting Up the Roles
 
-In a sharded cluster, it is common for the shards to be assigned their own specialized role inside the
+In a sharded cluster, it is common for the shards to be assigned their own specialized [role](xref:member-roles) inside the
 cluster to distribute their actors in. In this tutorial we will have a single frontend node that will
 feed three backend nodes with purchasing data. Usually, these nodes will be separated into different
 specialized projects but in this example, we will roll them into a single project and control their

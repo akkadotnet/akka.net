@@ -11,7 +11,7 @@ There are two ways to send a message to an actor. `Tell` is fire-and-forget: it 
 
 ## Tell
 
-`Tell` returns as soon as the message is handed off: into the mailbox for a local actor, or to the remoting transport for a remote one. It doesn't wait for the actor to process the message, and there's no `Task` to await. You also get no confirmation that the message arrived or was processed - delivery is at-most-once (see [Message Delivery Reliability](xref:message-delivery-reliability)).
+`Tell` returns as soon as the message is handed off: into the [mailbox](xref:mailboxes) for a local actor, or to the [remoting transport](xref:remote-transports) for a remote one. It doesn't wait for the actor to process the message, and there's no `Task` to await. You also get no confirmation that the message arrived or was processed - delivery is at-most-once (see [Message Delivery Reliability](xref:message-delivery-reliability)).
 
 When you call `Tell` from inside an actor, Akka.NET passes `Self` as the sender. The receiving actor can reply with `Sender.Tell(...)`, and the reply shows up in your mailbox as an ordinary message. From outside an actor there's no sender, so replies go to dead letters unless you pass a sender explicitly.
 
@@ -46,7 +46,7 @@ That's slow, and it can deadlock. Here are two actors that ask each other for in
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Concepts/TellVsAskSamples.cs?name=ask-deadlock)]
 
-`BlockingOrdersActor` asks `BlockingCreditActor` for a credit check and waits. `BlockingCreditActor` then asks `BlockingOrdersActor` for its open order total and waits too. That request sits in the orders actor's mailbox, which stays suspended until the credit check finishes. Neither actor can answer the other. Both `Ask` calls time out inside their `ReceiveAsync` handlers, so both actors crash and get restarted by their supervisors, and the customer who placed the order never hears back. Without the timeouts, both actors would wait forever.
+`BlockingOrdersActor` asks `BlockingCreditActor` for a credit check and waits. `BlockingCreditActor` then asks `BlockingOrdersActor` for its open order total and waits too. That request sits in the orders actor's mailbox, which stays suspended until the credit check finishes. Neither actor can answer the other. Both `Ask` calls time out inside their `ReceiveAsync` handlers, so both actors crash and get restarted by their [supervisors](xref:supervision), and the customer who placed the order never hears back. Without the timeouts, both actors would wait forever.
 
 The cycle can involve more than two actors, and it's easy to build one by accident as a system grows. An actor that asks itself deadlocks every time.
 
@@ -55,7 +55,7 @@ The cycle can involve more than two actors, and it's easy to build one by accide
 
 ## When Ask Is the Right Tool
 
-None of this means "never use `Ask`" - it just shouldn't be the default. `Ask` fits where the caller isn't an actor and can't continue without an answer: an ASP.NET Core endpoint that has to return a response, a hosted service, a console application, or a test. That code already runs on `Task`s, so `Ask` slots right in. In an Akka.Hosting application, inject the actor as `IRequiredActor<T>` and `Ask` it:
+None of this means "never use `Ask`" - it just shouldn't be the default. `Ask` fits where the caller isn't an actor and can't continue without an answer: an ASP.NET Core endpoint that has to return a response, a hosted service, a console application, or a test. That code already runs on `Task`s, so `Ask` slots right in. In an [Akka.Hosting](xref:akka-hosting) application, inject the actor as `IRequiredActor<T>` and `Ask` it:
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Concepts/TellVsAskSamples.cs?name=ask-at-the-edge)]
 
@@ -73,7 +73,7 @@ The simplest option is to `Tell` the request and handle the reply as just anothe
 
 `OrdersActor` records who placed each order, sends the credit request, and goes back to its mailbox. While the credit check is in flight it can take more orders or handle the reply to an earlier one. When `CreditReserved` or `CreditDenied` arrives, it looks the order up by ID and tells whoever asked. A retried `PlaceOrder` for a pending order doesn't start a second credit check, and `CreditActor` never reserves credit twice for one order ID.
 
-The timer started with `IWithTimers` covers the case where no decision comes back in time, so `_pending` can't grow forever. A timeout doesn't say what happened, though: the credit may have been reserved and the reply lost or late. So `OrdersActor` answers `OrderUnconfirmed`, not `OrderRejected`, and the client can safely place the same order again: `CreditActor` recognizes the order ID and gives the same answer without reserving twice. If the client never retries, the credit stays reserved, so a real application would also expire or cancel reservations nobody confirmed.
+The [timer](xref:schedulers) started with `IWithTimers` covers the case where no decision comes back in time, so `_pending` can't grow forever. A timeout doesn't say what happened, though: the credit may have been reserved and the reply lost or late. So `OrdersActor` answers `OrderUnconfirmed`, not `OrderRejected`, and the client can safely place the same order again: `CreditActor` recognizes the order ID and gives the same answer without reserving twice. If the client never retries, the credit stays reserved, so a real application would also expire or cancel reservations nobody confirmed.
 
 The order ID in every message is what ties a reply to its request. [Designing Messages](xref:designing-messages#correlate-requests-and-replies) covers correlation IDs in more detail.
 

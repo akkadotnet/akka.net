@@ -21,13 +21,13 @@ size) and the reliability. In case of a remote message send there are obviously
 more steps involved which means that more can go wrong. Another aspect is that
 local sending will just pass a reference to the message inside the same application,
 without any restrictions on the underlying object which is sent, whereas a
-remote transport will place a limit on the message size.
+[remote transport](xref:remote-transports) will place a limit on the message size.
 
 Writing your actors such that every interaction could possibly be remote is the
 safe, pessimistic bet. It means to only rely on those properties which are
 always guaranteed and which are discussed in detail below.  This has of course
 some overhead in the actor's implementation. If you are willing to sacrifice full
-location transparency—for example in case of a group of closely collaborating
+[location transparency](xref:location-transparency)—for example in case of a group of closely collaborating
 actors—you can place them always on the same local application and enjoy stricter guarantees
 on message delivery. The details of this trade-off are discussed further below.
 
@@ -38,7 +38,7 @@ role of the "Dead Letter Office".
 ## The General Rules
 
 These are the rules for message sends (i.e. the `Tell` method, which
-also underlies the `Ask` pattern):
+also underlies the [`Ask` pattern](xref:tell-vs-ask)):
 
 * **at-most-once delivery**, i.e. no guaranteed delivery
 * **message ordering per sender–receiver pair**
@@ -89,7 +89,7 @@ mean:
 
 Each one of these have different challenges and costs, and it is obvious that
 there are conditions under which any message passing library would be unable to
-comply; think for example about configurable mailbox types and how a bounded
+comply; think for example about configurable [mailbox types](xref:mailboxes) and how a bounded
 mailbox would interact with the third point, or even what it would mean to
 decide upon the "successfully" part of point five.
 
@@ -181,7 +181,7 @@ a user and system message cannot guarantee the ordering of their dequeue times.
 Relying on the stronger reliability in this section is not recommended since it
 will bind your application to local-only deployment: an application may have to
 be designed differently (as opposed to just employing some message exchange
-patterns local to some actors) in order to be fit for running on a cluster of
+patterns local to some actors) in order to be fit for running on a [cluster](xref:cluster-overview) of
 machines. Our credo is "design once, deploy any way you wish", and to achieve
 this you should only rely on The [General Rules](xref:message-delivery-reliability#the-general-rules).
 
@@ -205,7 +205,7 @@ In addition, local sends can fail in Akka-specific ways:
 
 While the first is clearly a matter of configuration the second deserves some
 thought: the sender of a message does not get feedback if there was an
-exception while processing, that notification goes to the supervisor instead.
+exception while processing, that notification goes to the [supervisor](xref:supervision) instead.
 This is in general not distinguishable from a lost message for an outside
 observer.
 
@@ -224,7 +224,7 @@ possibly non-exhaustive list of counter-indications is:
   may be reordered depending on low-level thread scheduling. Since completely
   fair locks do not exist on the CLR this is un-fixable.
 
-* The same mechanism is used during the construction of a Router, more
+* The same mechanism is used during the construction of a [Router](xref:routers), more
   precisely the routed ActorRef, hence the same problem exists for actors
   deployed with Routers.
 
@@ -271,7 +271,7 @@ idempotent on the level of the business logic.
 
 ### Event Sourcing
 
-Event sourcing (and sharding) is what makes large websites scale to
+Event sourcing (and [sharding](xref:cluster-sharding)) is what makes large websites scale to
 billions of users, and the idea is quite simple: when a component (think actor)
 processes a command it will generate a list of events representing the effect
 of the command. These events are stored in addition to being applied to the
@@ -282,7 +282,7 @@ components may consume the event stream as a means to replicate the component's
 state on a different continent or to react to changes). If the component's
 state is lost—due to a machine failure or by being pushed out of a cache—it can
 easily be reconstructed by replaying the event stream (usually employing
-snapshots to speed up the process). [Event-sourcing](xref:persistent-actors) is supported by
+[snapshots](xref:snapshots) to speed up the process). [Event-sourcing](xref:persistent-actors) is supported by
 Akka.NET Persistence.
 
 ### Mailbox with Explicit Acknowledgement

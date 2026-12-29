@@ -4,7 +4,7 @@ title: What problems does the actor model solve?
 ---
 # What Problems Does the Actor Model Solve?
 
-Akka.NET uses the actor model to overcome the limitations of traditional object-oriented programming models and meet the
+Akka.NET uses [the actor model](../concepts/actors.md) to overcome the limitations of traditional object-oriented programming models and meet the
 unique challenges of highly distributed systems. To fully understand why the actor model is necessary, it helps to
 identify mismatches between traditional approaches to programming and the realities of concurrent and distributed
 computing.
@@ -185,13 +185,13 @@ In this way, actors actually achieve the execution we imagined for objects:
 An important difference of passing messages instead of calling methods is that messages have no return value.
 By sending a message, an actor delegates work to another actor. As we saw in [The illusion of a call stack](#the-illusion-of-a-call-stack),
 if it expected a return value, the sending actor would either need to block or to execute the other actor's work on the same thread.
-Instead, the receiving actor delivers the results in a reply message.
+Instead, the receiving actor delivers the results in a [reply message](../concepts/tell-vs-ask.md).
 
 The second key change we need in our model is to reinstate encapsulation. Actors react to messages just like objects
 "react" to methods invoked on them. The difference is that instead of multiple threads "protruding" into our actor and
 wreaking havoc to internal state and invariants, actors execute independently from the senders of a message, and they
 react to incoming messages sequentially, one at a time. While each actor processes messages sent to it sequentially,
-different actors work concurrently with each other so an actor system can process as many messages simultaneously
+different actors work concurrently with each other so an [actor system](../concepts/actor-systems.md) can process as many messages simultaneously
 as many processor cores are available on the machine. Since there is always at most one message being processed per actor
 the invariants of an actor can be kept without synchronization. This happens automatically without using locks:
 
@@ -208,12 +208,12 @@ In summary, this is what happens when an actor receives a message:
 
 To accomplish this behavior, actors have:
 
-* A Mailbox (the queue where messages end up).
+* A [Mailbox](../actors/mailboxes.md) (the queue where messages end up).
 * A Behavior (the state of the actor, internal variables etc.).
-* Messages (pieces of data representing a signal, similar to method calls and their parameters).
-* An Execution Environment (the machinery that takes actors that have messages to react to and invokes
+* [Messages](../concepts/designing-messages.md) (pieces of data representing a signal, similar to method calls and their parameters).
+* An [Execution Environment](../actors/dispatchers.md) (the machinery that takes actors that have messages to react to and invokes
    their message handling code).
-* An Address (more on this later).
+* An [Address](../concepts/addressing.md) (more on this later).
 
 Messages are put into so-called Mailboxes of Actors. The Behavior of the actor describes how the actor responds to
 messages (like sending more messages and/or changing state). An Execution Environment orchestrates a pool of threads
@@ -228,7 +228,7 @@ This is a very simple model and it solves the issues enumerated previously:
 * There are no locks used anywhere, and senders are not blocked. Millions of actors can be efficiently scheduled on a
    dozen of threads reaching the full potential of modern CPUs. Task delegation is the natural mode of operation for actors.
 * State of actors is local and not shared, changes and data is propagated via messages, which maps to how modern
-   memory hierarchy actually works.    In many cases, this means transferring over only the cache lines that contain the data in the message while keeping local state and data cached at the original core. The same model maps exactly to remote communication where the state is kept in the RAM of machines and changes/data is propagated over the network as packets.
+   memory hierarchy actually works.    In many cases, this means transferring over only the cache lines that contain the data in the message while keeping local state and data cached at the original core. The same model maps exactly to [remote communication](../concepts/location-transparency.md) where the state is kept in the RAM of machines and changes/data is propagated over the network as packets.
 
 ## Actors Handle Error Situations Gracefully
 
@@ -242,7 +242,7 @@ error situations differently. There are two kinds of errors we need to consider:
 * The second case is when a service itself encounters an internal fault. Akka.NET enforces that all actors are organized
    into a tree-like hierarchy, i.e. an actor that creates another actor becomes the parent of that new actor. This is very similar how operating systems organize processes into a tree. Just like with processes, when an actor fails,
    its parent actor is notified and it can react to the failure. Also, if the parent actor is stopped,
-   all of its children are recursively stopped, too. This service is called supervision and it is central to Akka.NET.
+   all of its children are recursively stopped, too. This service is called [supervision](../concepts/supervision.md) and it is central to Akka.NET.
 
 ![actors supervise and handle the failures of child actors](/images/actor_tree_supervision.png)
 
@@ -251,3 +251,5 @@ others. Children never go silently dead (with the notable exception of entering 
 either failing and their parent can react to the fault, or they are stopped (in which case interested parties are
 automatically notified). There is always a responsible entity for managing an actor: its parent. Restarts are not
 visible from the outside: collaborating actors can keep continuing sending messages while the target actor restarts.
+
+To decide whether this model fits your application, read [when to use Akka.NET](when-to-use-akka.md).

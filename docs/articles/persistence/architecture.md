@@ -35,7 +35,7 @@ Here's the life of a persistent actor:
 1. The actor starts and waits for a recovery permit. At most `max-concurrent-recoveries` actors (50 by default) recover at the same time, so a node restart doesn't flood the database;
 2. It asks the snapshot store for the newest snapshot and, if there is one, receives it as a `SnapshotOffer`;
 3. It replays every event written after that snapshot through its recovery handlers, in sequence-number order;
-4. It receives `RecoveryCompleted`. Any commands that arrived during steps 1-3 were stashed, and now it processes them; and
+4. It receives `RecoveryCompleted`. Any commands that arrived during steps 1-3 were [stashed](xref:receive-actor-api#stash), and now it processes them; and
 5. For each command it validates, calls `Persist`, and updates its state in the persist callback once the journal confirms the write.
 
 [Event Sourcing](xref:persistent-actors) covers writing the actor itself. The rest of this page is about wiring up storage.
@@ -99,7 +99,7 @@ The `*-plugin-fallback` settings live under `akka.persistence` and apply to ever
 1. The journal was never configured. The application runs, tests pass, and then a restart wipes every entity's state because events were going to the in-memory journal. Configure a real plugin in every environment that isn't a unit test.
 2. Two live actors share a `PersistenceId`. Both write sequence number 42, and replay now has two different versions of the same event. `PersistenceId` must be unique per entity across the whole cluster, which is what [Cluster.Sharding](xref:cluster-sharding) guarantees. The [replay filter](xref:persistent-actors#replay-filter) detects and repairs some of the damage, but it doesn't prevent it.
 3. Cluster.Sharding loses track of its shards. Sharding's `state-store-mode` defaults to `persistence`, so the shard coordinator writes to the default journal and snapshot store. If those are the in-memory defaults, the coordinator's state disappears when it moves to another node.
-4. The database goes down. Writes fail, each failing persistent actor stops (it can't know whether its event was saved), and the journal's circuit breaker opens. Restart the actors with a back-off, as described in [Event Sourcing](xref:persistent-actors#failures), so they don't all hit the database the moment it comes back.
+4. The database goes down. Writes fail, each failing persistent actor stops (it can't know whether its event was saved), and the journal's [circuit breaker](xref:circuit-breaker) opens. Restart the actors with a back-off, as described in [Event Sourcing](xref:persistent-actors#failures), so they don't all hit the database the moment it comes back.
 5. Events are hard to change. Events stay in the journal for years, so the serialized format is a long-term contract. Bind your events to a schema-based serializer instead of relying on the default JSON serialization, and use [Event Adapters](xref:event-adapters) to upgrade old events during replay. See [Serialization](xref:serialization).
 
 ## Legacy APIs

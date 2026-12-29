@@ -7,11 +7,11 @@ title: Basics and working with Flows
 
 ## Core Concepts
 
-Akka Streams is a library to process and transfer a sequence of elements using bounded buffer space.
+Akka Streams is a library to process and transfer a sequence of elements using [bounded buffer space](xref:streams-buffers).
 This latter property is what we refer to as *boundedness* and it is the defining feature of Akka Streams.
 Translated to everyday terms it is possible to express a chain (or as we see later, graphs)
 of processing entities, each executing independently (and possibly concurrently) from the others while only buffering a limited number of elements at any given time.
-This property of bounded buffers is one of the differences from the actor model, where each actor usually has an unbounded, or a bounded, but dropping mailbox.
+This property of bounded buffers is one of the differences from [the actor model](xref:actors), where each actor usually has an unbounded, or a bounded, but dropping [mailbox](xref:mailboxes).
 Akka Stream processing entities have bounded "mailboxes" that do not drop.
 
 Before we move on, let's define some basic terminology which will be used throughout the entire documentation:
@@ -61,7 +61,7 @@ A processing stage which has *exactly one input and output*, which connects its 
 **RunnableGraph**  
 A Flow that has both ends "attached" to a `Source` and `Sink` respectively, and is ready to be `run()`.
 
-It is possible to attach a ``Flow`` to a ``Source`` resulting in a composite source, and it is also possible to prepend
+It is possible to attach a ``Flow`` to a ``Source`` resulting in a [composite source](xref:streams-modularity), and it is also possible to prepend
 a ``Flow`` to a ``Sink`` to get a new sink. After a stream is properly terminated by having both a source and a sink,
 it will be represented by the ``RunnableGraph`` type, indicating that it is ready to be executed.
 
@@ -280,7 +280,7 @@ well-known sinks, such as ``RunForeach(el => ...)`` (being an alias to ``RunWith
 
 Materialization is currently performed synchronously on the materializing thread.
 The actual stream processing is handled by actors started up during the streams materialization,
-which will be running on the thread pools they have been configured to run on - which defaults to the dispatcher set in
+which will be running on the thread pools they have been configured to run on - which defaults to the [dispatcher](xref:dispatchers) set in
 `MaterializationSettings` while constructing the `ActorMaterializer`.
 
 > [!NOTE]
@@ -293,7 +293,7 @@ By default Akka Streams will fuse the stream operators. This means that the proc
 * passing elements from one processing stage to the next is a lot faster between fused stages due to avoiding the asynchronous messaging overhead
 * fused stream processing stages does not run in parallel to each other, meaning that only up to one CPU core is used for each fused part
 
-To allow for parallel processing you will have to insert asynchronous boundaries manually into your flows and graphs by way of adding ``Attributes.AsyncBoundary`` using the method
+To allow for [parallel processing](xref:streams-pipelining) you will have to insert asynchronous boundaries manually into your flows and graphs by way of adding ``Attributes.AsyncBoundary`` using the method
 ``Async`` on ``Source``, ``Sink`` and ``Flow`` to pieces that shall communicate with the rest of the graph in an
 asynchronous fashion.  
 

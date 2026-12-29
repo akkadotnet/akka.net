@@ -23,7 +23,7 @@ Start with the messages. They're the actor's public API, so define them first as
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/ActorApi/DefiningActors.cs?name=message-protocol)]
 
-Messages must be immutable. A local `Tell` hands the receiver the same object reference the sender holds, so a mutable message is shared state between two actors running on different threads. Akka.NET can't enforce this for you: use records with read-only properties, and `IReadOnlyList<T>` or System.Collections.Immutable for collections.
+[Messages](xref:designing-messages) must be immutable. A local `Tell` hands the receiver the same object reference the sender holds, so a mutable message is shared state between two actors running on different threads. Akka.NET can't enforce this for you: use records with read-only properties, and `IReadOnlyList<T>` or System.Collections.Immutable for collections.
 
 Here's an actor that handles those messages, in each style:
 
@@ -56,7 +56,7 @@ You never call an actor's constructor yourself; doing so throws `ActorInitializa
 
 ### Props
 
-`Props` is the recipe for an actor: which class to create, which constructor arguments to pass, and deployment options such as the dispatcher or mailbox. It's immutable, so you can share and reuse it. Use one of two forms:
+`Props` is the recipe for an actor: which class to create, which constructor arguments to pass, and deployment options such as the [dispatcher](xref:dispatchers) or mailbox. It's immutable, so you can share and reuse it. Use one of two forms:
 
 * `Props.Create<MyActor>()` for a parameterless constructor; and
 * `Props.Create(() => new MyActor(arg1, arg2))` for a constructor with arguments.

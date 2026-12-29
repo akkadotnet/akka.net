@@ -20,7 +20,7 @@ Use a router when all 3 of these are true:
 Don't use a router when:
 
 * Each message belongs to an entity with its own state, such as a customer, order or device. Use [Akka.Cluster.Sharding](xref:cluster-sharding). A consistent hashing router can pin a key to one routee, but when the number of routees changes the keys move to other routees and the state doesn't go with them.
-* Routees need to control how much work they take on. Routers don't apply backpressure: a slow routee's mailbox keeps growing. Use [Akka.Streams](xref:streams-introduction) or have workers pull work from a coordinator.
+* Routees need to control how much work they take on. Routers don't apply backpressure: a slow routee's [mailbox](xref:mailboxes) keeps growing. Use [Akka.Streams](xref:streams-introduction) or have workers pull work from a coordinator.
 * Routing depends on business logic, such as "send VIP customers to this actor". Write a plain parent actor that decides where each message goes.
 
 ## Pools vs. Groups
@@ -42,7 +42,7 @@ All of the examples on this page route to this worker. It holds no state, so any
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/RoutersSamples.cs?name=routers-worker)]
 
-With [Akka.Hosting](../hosting/index.md), create the router inside `WithActors` and register it in the `ActorRegistry`. Any class resolved from dependency injection can then take an `IRequiredActor<WordCountWorker>`:
+With [Akka.Hosting](../hosting/index.md), create the router inside `WithActors` and register it in the `ActorRegistry`. Any class resolved from [dependency injection](../hosting/dependency-injection.md) can then take an `IRequiredActor<WordCountWorker>`:
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/RoutersSamples.cs?name=routers-hosting)]
 
@@ -69,7 +69,7 @@ A group takes the paths of actors that already exist. The router doesn't create,
 
 ### Defining a Router in HOCON
 
-You can also describe the router in an `akka.actor.deployment` section and create the actor with `FromConfig.Instance`. Use this when operations staff need to change the pool size or strategy without a rebuild. Akka.Hosting has no typed option for deployment sections, so pass the HOCON through `AddHocon`:
+You can also describe the router in an `akka.actor.deployment` section and create the actor with `FromConfig.Instance`. Use this when operations staff need to change the pool size or strategy without a rebuild. Akka.Hosting has no typed option for deployment sections, so pass the [HOCON](xref:hocon) through `AddHocon`:
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Actors/RoutersSamples.cs?name=routers-hosting-hocon)]
 
@@ -210,12 +210,12 @@ A router looks like an actor, but ordinary messages never wait in the router act
 This has two consequences:
 
 1. Many senders can route through one router concurrently without queueing behind each other; and
-2. Message order is kept only between one sender and one routee. Two messages from the same sender can go to different routees and be processed in either order.
+2. [Message order](xref:message-delivery-reliability) is kept only between one sender and one routee. Two messages from the same sender can go to different routees and be processed in either order.
 
 ## What Goes Wrong in Production
 
 1. Mailboxes grow without limit. A router keeps pushing even when routees fall behind. You'll see memory climb and latency rise across the whole pool. Add more routees, a resizer, or switch to a pull-based design with backpressure.
-2. The pool shrinks without anyone noticing. Routees that stop, for example from a constructor exception, aren't replaced. Check `GetRoutees` in a health check, or keep constructors free of I/O.
+2. The pool shrinks without anyone noticing. Routees that stop, for example from a constructor exception, aren't replaced. Check `GetRoutees` in a [health check](../hosting/health-checks.md), or keep constructors free of I/O.
 3. Group paths go nowhere. A typo in `routees.paths` or a routee that stopped sends messages to dead letters without an exception. Watch the dead-letter log.
 4. Keys move. Resizing a consistent hashing pool, or a node joining a clustered group, remaps some keys to other routees. Anything a routee cached for those keys is lost. Use [Cluster Sharding](xref:cluster-sharding) when routees own state.
 5. Ask-based routers don't get answers. Scatter-gather and tail-chopping routers wait for a reply, so routees must reply to `Sender`. If they don't, the caller gets a `Status.Failure` with an `AskTimeoutException` when `within` expires.
