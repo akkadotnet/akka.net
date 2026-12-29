@@ -4,6 +4,10 @@
   href: actor-systems.md
 - name: What is an Actor?
   href: actors.md
+- name: Tell vs Ask
+  href: tell-vs-ask.md
+- name: Designing Messages
+  href: designing-messages.md
 - name: Supervision and Monitoring
   href: supervision.md
 - name: Actor References, Paths and Addresses

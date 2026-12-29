@@ -37,6 +37,8 @@ There are different mailbox implementations to choose from, the default being a 
 
 An important feature in which Akka.NET differs from some other actor model implementations is that the current behavior must always handle the next dequeued message, there is no scanning the mailbox for the next matching one. Failure to handle a message will typically be treated as a failure, unless this behavior is overridden.
 
+For how to send messages and what to put in them, see [Tell vs Ask](xref:tell-vs-ask) and [Designing Messages](xref:designing-messages).
+
 ## Child Actors
 
 Each actor is potentially a supervisor: if it creates children for delegating sub-tasks, it will automatically supervise them. The list of children is maintained within the actor's context and the actor has access to it. Modifications to the list are done by creating (`Context.ActorOf(...)`) or stopping (`Context.Stop(child)`) children and these actions are reflected immediately. The actual creation and termination actions happen behind the scenes in an asynchronous way, so they do not "block" their supervisor.
