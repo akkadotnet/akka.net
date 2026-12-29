@@ -1,5 +1,5 @@
 ﻿//-----------------------------------------------------------------------
-// <copyright file="IotApp.cs" company="Akka.NET Project">
+// <copyright file="IotHost.cs" company="Akka.NET Project">
 //     Copyright (C) 2013-2025 .NET Foundation <https://github.com/akkadotnet/akka.net>
 // </copyright>
 //-----------------------------------------------------------------------
@@ -85,9 +85,9 @@ namespace Tutorials.Tutorial4
     }
     #endregion
 
-    public static class IotApp
+    #region iot-app
+    public static class IotHost
     {
-        #region iot-app
         public static IHost BuildHost(string[] args)
         {
             var builder = Host.CreateApplicationBuilder(args);
@@ -104,15 +104,15 @@ namespace Tutorials.Tutorial4
 
             return builder.Build();
         }
-        #endregion
     }
+    #endregion
 
-    public class IotAppSpec
+    public class IotHostSpec
     {
         [Fact]
         public async Task Host_should_start_and_stop_with_the_report_service()
         {
-            using var host = IotApp.BuildHost(Array.Empty<string>());
+            using var host = IotHost.BuildHost(Array.Empty<string>());
             await host.StartAsync(TestContext.Current.CancellationToken);
 
             var deviceManager = await host.Services.GetRequiredService<IRequiredActor<DeviceManager>>()

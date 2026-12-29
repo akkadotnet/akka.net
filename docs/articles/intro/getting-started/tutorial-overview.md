@@ -37,7 +37,7 @@ dotnet add IotApp.Tests reference IotApp
 
 `Akka.Hosting` brings in Akka.NET itself. `Akka.Hosting.TestKit` brings in Akka.NET's standard TestKit for xUnit v3, `Akka.TestKit.Xunit`, which you'll use for tests that don't need a host.
 
-The finished code for every part lives in the akka.net repository under [`src/core/Akka.Docs.Tutorials`](https://github.com/akkadotnet/akka.net/tree/v1.5/src/core/Akka.Docs.Tutorials). Every snippet on these pages comes from that project, and its tests run on every build.
+The finished code for every part lives in the akka.net repository under [`src/core/Akka.Docs.Tutorials`](https://github.com/akkadotnet/akka.net/tree/v1.5/src/core/Akka.Docs.Tutorials). Every snippet on these pages comes from that project, and CI runs its tests on .NET 10.
 
 ## Our Goals for the IoT System
 

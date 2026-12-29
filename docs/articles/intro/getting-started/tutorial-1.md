@@ -34,6 +34,8 @@ The quickest way to see the tree is to print some `IActorRef`s.
 
 The experiments on this page are small scratch programs that create their own `ActorSystem` with `ActorSystem.Create`. That's fine for experiments and for learning the actor API. The real application uses Akka.Hosting, which you'll set up at the end of this page.
 
+The snippets leave out `using` directives. Besides the ones the project templates import for you, the tutorial needs `Akka.Actor`, `Akka.Hosting`, `Akka.Event` (for `Context.GetLogger()`) and, from Part 3 on, `System.Collections.Immutable`.
+
 Here's an actor that creates a child when it receives `"printit"` and prints the child's reference:
 
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial1/ActorHierarchyExperiments.cs?name=print-refs)]
@@ -163,7 +165,7 @@ This tutorial builds the device side of the system, so the only top-level actor 
 
 Top-level actors are created in a `WithActors` callback. Put it in an extension method on `AkkaConfigurationBuilder`, which is to Akka.Hosting what `IServiceCollection` is to dependency injection - the same `AddXyz` pattern you already use for ASP.NET Core services:
 
-[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial1/IotApp.cs?name=iot-actors)]
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial1/IotHost.cs?name=iot-actors)]
 
 The extension method matters once you start writing tests. Your application and your tests call the same method, which puts your production configuration under test coverage, and part 3 does just that.
 
@@ -171,12 +173,12 @@ The extension method matters once you start writing tests. Your application and 
 
 Now build the host:
 
-[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial1/IotApp.cs?name=iot-app)]
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial1/IotHost.cs?name=iot-app)]
 
-And run it from `Program.cs`:
+Then run it. Delete the template's `Worker.cs`, which the tutorial doesn't use, and replace everything in `Program.cs` with:
 
 ```csharp
-await IotApp.BuildHost(args).RunAsync();
+await IotHost.BuildHost(args).RunAsync();
 ```
 
 `ConfigureLoggers(logging => logging.AddLoggerFactory())` sends Akka.NET's log events to the host's logging, so `DeviceManager started` shows up next to the host's own startup messages. `Host.CreateApplicationBuilder` registers the console logger along with the other defaults. A bare `new HostBuilder()` registers no logging providers at all, and your log output disappears.

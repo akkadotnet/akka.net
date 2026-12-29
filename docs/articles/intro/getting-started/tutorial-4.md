@@ -147,7 +147,7 @@ A final test checks that the pieces work together, this time through a real grou
 
 The last step is the one every real application needs: reaching the actors from ordinary .NET code. This `BackgroundService` asks the `DeviceManager` for a group's temperatures every ten seconds and logs the result:
 
-[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/IotApp.cs?name=temperature-report-service)]
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/IotHost.cs?name=temperature-report-service)]
 
 The service gets the `DeviceManager` through `IRequiredActor<DeviceManager>`, the key you registered in `AddIotActors()`. `IRequiredActor<T>` gives you the `IActorRef` in two ways:
 
@@ -158,7 +158,7 @@ The service uses `Ask`, because it isn't an actor and needs the reply. The `Ask`
 
 Register the service with the host:
 
-[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/IotApp.cs?name=iot-app)]
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial4/IotHost.cs?name=iot-app)]
 
 Run the application, and the service logs a report every ten seconds:
 

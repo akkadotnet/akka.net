@@ -150,7 +150,7 @@ The last piece is the component's entry point. `DeviceManager` works much like `
 
 In part 1 you registered a stub `DeviceManager`. The extension method stays the same, and now it creates the real one:
 
-[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/IotApp.cs?name=register-device-manager)]
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/IotHost.cs?name=register-device-manager)]
 
 Your `Program.cs` doesn't change. It still calls `AddIotActors()`, and every part of the application that needs the manager asks for `IRequiredActor<DeviceManager>`.
 

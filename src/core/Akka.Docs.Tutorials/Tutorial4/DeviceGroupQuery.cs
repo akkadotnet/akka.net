@@ -46,7 +46,7 @@ namespace Tutorials.Tutorial4
         }
 
         // set by Akka.NET before the constructor body runs
-        public ITimerScheduler Timers { get; set; }
+        public ITimerScheduler Timers { get; set; } = null!;
 
         protected override void PreStart()
         {
