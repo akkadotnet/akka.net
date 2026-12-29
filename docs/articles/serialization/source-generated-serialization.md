@@ -1674,7 +1674,8 @@ dotnet akka-wire check
 At release, review the changes and run `dotnet akka-wire promote`. Commit both files together.
 Use `--dry-run` with `init`, `update` or `promote` to preview the diff. When several serializers
 are present, `init` requires `--serializer ID`. Without a selector, `update`, `promote` and
-`check` cover all tracked serializers.
+`check` cover all tracked serializers. Use `dotnet akka-wire check --all` to fail if any generated
+serializer in the project is untracked. You can combine `--all` with `--against` in CI.
 
 #### What Is Not Checked
 

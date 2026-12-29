@@ -1,0 +1,6 @@
+# V2 wire contract from 1.6.0-rc.1.
+serializer-id = 50
+message a = Akka.Cluster.Metrics.Serialization.MetricsGossipEnvelope: map
+field a 1 = FromAddress: Formatter<Akka.Serialization.V2.AddressFormatter> reject-null required
+field a 2 = Gossip: Formatter<Akka.Cluster.Metrics.Serialization.MetricsGossipFormatter> reject-null required
+field a 3 = Reply: Boolean required

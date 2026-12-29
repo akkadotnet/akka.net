@@ -1,0 +1,21 @@
+# V2 wire contract from 1.6.0-rc.1.
+serializer-id = 55
+message A = Akka.Cluster.Tools.Client.ClusterReceptionist+Contacts: map
+field A 1 = ContactPoints: Array<String> required
+message AA = Akka.Cluster.Tools.Client.ClusterClient+Send: map
+field AA 1 = Path: String required
+field AA 2 = Message: EnvelopePayload required
+field AA 3 = LocalAffinity: Boolean default(false)
+message AB = Akka.Cluster.Tools.Client.ClusterClient+SendToAll: map
+field AB 1 = Path: String required
+field AB 2 = Message: EnvelopePayload required
+message AC = Akka.Cluster.Tools.Client.ClusterClient+Publish: map
+field AC 1 = Topic: String required
+field AC 2 = Message: EnvelopePayload required
+message AD = Akka.Cluster.Tools.Client.ClusterClient+RefreshContactsTick: map
+message AE = Akka.Cluster.Tools.Client.ClusterClient+HeartbeatTick: map
+message AF = Akka.Cluster.Tools.Client.ClusterClient+ReconnectTimeout: map
+message B = Akka.Cluster.Tools.Client.ClusterReceptionist+GetContacts: map
+message C = Akka.Cluster.Tools.Client.ClusterReceptionist+Heartbeat: map
+message D = Akka.Cluster.Tools.Client.ClusterReceptionist+HeartbeatRsp: map
+message E = Akka.Cluster.Tools.Client.ClusterReceptionist+ReceptionistShutdown: map

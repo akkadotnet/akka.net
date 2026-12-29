@@ -23,7 +23,7 @@ internal static class Program
 {
     private const string Usage = """
         dotnet akka-wire <command> [project.csproj] [--serializer ID] [--framework TFM] [--configuration NAME] [--dry-run]
-                          [--against DIRECTORY]
+                          [--all] [--against DIRECTORY]
 
         describe  Show the resolved wire contracts, including untracked serializers.
         init      Start tracking one serializer in WireContracts/.
@@ -35,6 +35,7 @@ internal static class Program
         build its dependencies first. The default configuration is Release.
         Every target framework must have the same contract. Use --framework to inspect one.
         Specify a numeric --serializer ID to limit the command to one serializer.
+        Use check --all to require a baseline for every generated serializer in the project.
         For CI, check --against DIRECTORY also verifies every previously shipped
         serializer against a trusted WireContracts directory from a prior release.
         Pass --dry-run to init, update or promote to preview changes without writing.
@@ -83,6 +84,7 @@ internal static class Program
         string? against = null;
         string? configuration = null;
         var preview = false;
+        var requireAll = false;
         for (var i = 1; i < args.Length; i++)
         {
             var argument = args[i];
@@ -94,6 +96,8 @@ internal static class Program
                     throw new ArgumentException("--serializer requires a positive integer ID.");
                 selector = id.ToString(CultureInfo.InvariantCulture);
             }
+            else if (argument == "--all" && command == "check" && !requireAll)
+                requireAll = true;
             else if (argument == "--against" && command == "check" && against is null)
                 against = Path.GetFullPath(Value());
             else if (argument == "--framework" && framework is null)
@@ -115,6 +119,8 @@ internal static class Program
 
         if (against is not null && selector is not null)
             throw new ArgumentException("--against checks every shipped serializer. Omit --serializer.");
+        if (requireAll && selector is not null)
+            throw new ArgumentException("--all checks every serializer. Omit --serializer.");
 
         if (path is null)
         {
@@ -136,7 +142,7 @@ internal static class Program
             if (targets.Length > 1)
                 Console.WriteLine($"[{target}]");
             var project = await LoadAsync(path, target, configuration, token);
-            var proposed = PrepareChanges(project, Path.GetDirectoryName(path)!, command, selector, token, against);
+            var proposed = PrepareChanges(project, Path.GetDirectoryName(path)!, command, selector, token, against, requireAll);
 
             // All frameworks share the same files. Even a dry run must check each target
             // before publishing the first target's proposed contract.
@@ -158,10 +164,10 @@ internal static class Program
     }
 
     internal static IReadOnlyList<BaselineChange> PrepareChanges(WireProject project, string root, string command,
-        string? selector, CancellationToken token, string? against = null)
+        string? selector, CancellationToken token, string? against = null, bool requireAll = false)
     {
         token.ThrowIfCancellationRequested();
-        var filter = selector ?? (command is "describe" or "init" ? "*" : "tracked");
+        var filter = selector ?? (requireAll || command is "describe" or "init" ? "*" : "tracked");
         var request = new Input("Akka.WireFormat.Inspect", filter);
         var diagnostics = project.Run(project.Baselines.Append(request), token);
         var snapshots = diagnostics.Where(d => d.Id == "AKKASG064")
@@ -170,8 +176,6 @@ internal static class Program
             throw new InvalidOperationException(selector is null
                 ? "No matching wire contracts. Check the generator version or run dotnet akka-wire init."
                 : $"No wire contract for serializer ID {selector}. Run dotnet akka-wire describe to list the available IDs.");
-        if (filter == "tracked" && snapshots.Length * 2 != project.Baselines.Count)
-            throw new InvalidOperationException("Could not inspect every tracked serializer. Check the baseline file names and generator version.");
         if (command == "init" && snapshots.Length > 1)
             throw new ArgumentException("Select a serializer with --serializer ID. Run describe to see the available IDs.");
 
@@ -204,7 +208,7 @@ internal static class Program
             if (shipped is null)
             {
                 if (command != "init")
-                    throw new InvalidOperationException("This serializer is untracked. Run init first.");
+                    throw new InvalidOperationException($"Serializer '{name}' is untracked. Run dotnet akka-wire init --serializer {snapshot["id"]} first.");
                 if (!project.CanInitialize)
                     throw new InvalidOperationException("WireContracts is not enabled. Reference the Akka.Serialization.V2 package " +
                         "or import Akka.Serialization.V2.targets before running init.");
@@ -228,6 +232,8 @@ internal static class Program
             }
         }
 
+        if ((filter == "tracked" || requireAll) && snapshots.Length * 2 != project.Baselines.Count)
+            throw new InvalidOperationException("Could not inspect every tracked serializer. Check the baseline file names and generator version.");
         if (command == "describe")
             return changes;
         if (against is not null)
