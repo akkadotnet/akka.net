@@ -11,6 +11,7 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Annotations;
+using Akka.Event;
 using Akka.Pattern;
 using Akka.Streams.Dsl;
 using Akka.Streams.Implementation.Stages;
@@ -18,6 +19,7 @@ using Akka.Streams.Stage;
 using Akka.Streams.Supervision;
 using Akka.Util;
 using Akka.Util.Internal;
+using Debug = System.Diagnostics.Debug;
 
 namespace Akka.Streams.Implementation
 {
@@ -704,15 +706,7 @@ namespace Akka.Streams.Implementation
                     {
                         // end of resource reached, lets close it
                         if (_state.HasValue)
-                        {
-                            var resource = _state.Value;
-                            _stage._close(resource).OnComplete(GetAsyncCallback<Try<Done>>(done =>
-                            {
-                                if (done.IsSuccess) CompleteStage();
-                                else FailStage(done.Failure.Value);
-                            }));
-                            _state = Option<TSource>.None;
-                        }
+                            CloseResource(CompleteStage);
                         else
                         {
                             // cannot happen, but for good measure
@@ -736,7 +730,9 @@ namespace Akka.Streams.Implementation
                     }
                     catch (Exception ex)
                     {
-                        ErrorHandler(ex);
+                        // Handled asynchronously, like a failed task, so that a resource that keeps throwing with a
+                        // resuming decider does not recurse through ErrorHandler
+                        ReadCallback(new Try<Option<TOut>>(ex));
                     }
                 }
                 else
@@ -750,29 +746,74 @@ namespace Akka.Streams.Implementation
             public override void PostStop()
             {
                 if (_state.HasValue)
-                    _stage._close(_state.Value);
+                    _ = CloseAfterStop(_state.Value, Log);
             }
+
+            // Stopping does not wait for the resource to close, and nobody else is left to see it fail
+            private async Task CloseAfterStop(TSource resource, ILoggingAdapter log)
+            {
+                try
+                {
+                    await _stage._close(resource).ConfigureAwait(false);
+                }
+                catch (Exception ex) // including cancellation, and a close function that throws instead of returning a task
+                {
+                    LogCloseFailure(ex, log);
+                }
+            }
+
+            private static void LogCloseFailure(Exception ex, ILoggingAdapter log)
+                => log.Error(ex, "Failed to close the resource of a stopped UnfoldResourceAsync");
 
             private void RestartResource()
             {
                 if (_state.HasValue)
+                    CloseResource(CreateResource); // wait for the resource to close before restarting
+                else
+                    CreateResource();
+            }
+
+            private void CloseResource(Action onClosed)
+            {
+                var log = Log; // not safe to get from the callback below, which does not run inside the stage
+                var closedCallback = GetTypedAsyncCallback<Try<Done>>(done =>
                 {
-                    var resource = _state.Value;
-                    // wait for the resource to close before restarting
-                    _stage._close(resource).OnComplete(GetAsyncCallback<Try<Done>>(done =>
+                    if (done.IsSuccess) onClosed();
+                    else FailStage(done.Failure.Value);
+                });
+
+                // cleared first, so that PostStop does not close the resource again if this throws
+                var resource = _state.Value;
+                _state = Option<TSource>.None;
+                _stage._close(resource).OnComplete(done =>
+                {
+                    async Task InvokeCallback()
                     {
-                        if (done.IsSuccess) CreateResource();
-                        else FailStage(done.Failure.Value);
-                    }));
-                    _state = Option<TSource>.None;
-                }
-                else CreateResource();
+                        try
+                        {
+                            await closedCallback.InvokeWithFeedback(done);
+                        }
+                        catch (StreamDetachedException)
+                        {
+                            // stream stopped while the resource was closing, so the stage can no longer fail with the error
+                            if (!done.IsSuccess)
+                                LogCloseFailure(done.Failure.Value, log);
+                        }
+                    }
+
+                    _ = InvokeCallback();
+                });
             }
 
             private void CreateResource()
             {
+                var log = Log; // not safe to get from the callback below, which does not run inside the stage
                 _stage._create().OnComplete(resource =>
                 {
+                    // a Try holding null is neither a success nor a failure
+                    if (!resource.IsSuccess && !resource.Failure.HasValue)
+                        resource = new Try<TSource>(new InvalidOperationException("The create function of UnfoldResourceAsync returned null instead of a resource"));
+
                     async Task InvokeCallback()
                     {
                         try
@@ -785,9 +826,7 @@ namespace Akka.Streams.Implementation
                             // to close the resource if it is was opened, to not leak it
                             if (resource.IsSuccess)
                             {
-#pragma warning disable CS4014 // Because this call is not awaited - fire-and-forget is intentional for cleanup
-                                _stage._close(resource.Success.Value);
-#pragma warning restore CS4014
+                                await CloseAfterStop(resource.Success.Value, log);
                             }
                             else
                             {
