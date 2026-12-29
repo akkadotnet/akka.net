@@ -25,6 +25,7 @@ public sealed partial class AkkaSerializerGenerator
     private const string InspectionRequest = "Akka.WireFormat.Inspect";
     private const string WireBaselineSeparator = " = ";
     private const string WireNameSeparator = ": ";
+    private const string WireFormatterPrefix = "Formatter<";
 
     private sealed record WireBaselineFile(string Serializer, bool IsShipped, string Path, SourceText? Text)
     {
@@ -229,7 +230,8 @@ public sealed partial class AkkaSerializerGenerator
         var separator = shipped.IndexOf(WireNameSeparator, StringComparison.Ordinal);
         var name = separator < 0 ? "" : shipped.Substring(0, separator);
         if (wire.Name.Length == 0 || shipped.Substring(separator < 0 ? 0 : separator + WireNameSeparator.Length) != wire.Shape)
-            return change + "Restore the contract";
+            return change + "Restore the contract" + (shipped.Contains(WireFormatterPrefix) && wire.Shape.Contains(WireFormatterPrefix)
+                ? $". If the change is only a formatter whose replacement reads and writes the same bytes, write '{wire.BaselineLine}' in {serializer}{ShippedWireBaselineSuffix}" : "");
 
         // The bytes are the same, so only the name can show that the entry now means something else.
         var moved = current.Values.FirstOrDefault(other => other.Scope == wire.Scope && other.Name == name);

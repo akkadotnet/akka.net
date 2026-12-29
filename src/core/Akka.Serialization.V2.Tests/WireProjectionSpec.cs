@@ -323,10 +323,10 @@ public sealed class WireProjectionSpec
         Validate(renamed, contract.Replace(" High", " Top")).GeneratorDiagnostics.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "Handwritten formatters inside collections fail inspection instead of returning a partial contract")]
-    public void Should_FailClosed_When_AnyElementIsOpaque()
+    [Fact(DisplayName = "A handwritten formatter is recorded by name and the rest of the contract is still checked")]
+    public void Should_NameFormatter_When_ValuesAreOpaque()
     {
-        var source = Source("List<Token>", """
+        const string definitions = """
             public sealed record Token(int Value);
             public sealed class Codec : IAkkaMessagePackFormatter<Token>
             {
@@ -334,10 +334,31 @@ public sealed class WireProjectionSpec
                 public Token Read(ref MessagePackReader reader) => new(reader.ReadInt32());
                 public int SizeOf(Token value) => Akka.Serialization.SerializerV2.UnknownSize;
             }
-            """, "[AkkaSerializerFormatter<Token, Codec>]");
-        var result = GeneratorTestHarness.RunWithAdditionalTexts(source, Inspect);
-        result.GeneratorDiagnostics.Should().ContainSingle().Which.Id.Should().Be("AKKASG063");
-        result.CompileDiagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
+            """;
+        const string attributes = """
+            [AkkaSerializerFormatter<Token, Codec>]
+            [AkkaSerializerIncludes<Token>(Manifest = "token")]
+            """;
+        var source = Source("List<Token>", definitions, attributes)
+            .Replace(" Items)", " Items, [property: AkkaField(2)] Token? Last, [property: AkkaField(3)] int Count)");
+        var contract = Describe(source);
+        contract.Should().Be("""
+            serializer-id = 130007
+            message batch = Events.Batch: map
+            field batch 1 = Items: Array<Formatter<Events.Codec>?> reject-null required
+            field batch 2 = Last: Formatter<Events.Codec> nullable optional
+            field batch 3 = Count: Int32 required
+            message token = Events.Token: Formatter<Events.Codec>
+
+            """.ReplaceLineEndings("\n"));
+
+        Validate(source.Replace("int Count", "long Count"), contract).GeneratorDiagnostics
+            .Should().ContainSingle(d => d.Id == "AKKASG061" && d.GetMessage(null).Contains("field batch 3"));
+
+        var replaced = source.Replace("Codec", "TokenCodec");
+        Validate(replaced, contract).GeneratorDiagnostics.Should().HaveCount(3).And.OnlyContain(d => d.Id == "AKKASG061"
+            && d.GetMessage(null).Contains("reads and writes the same bytes"));
+        Validate(replaced, contract.Replace("Codec", "TokenCodec")).GeneratorDiagnostics.Should().BeEmpty();
     }
 
     private sealed class TextFile(string path, string text) : AdditionalText

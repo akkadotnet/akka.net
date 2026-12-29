@@ -1715,7 +1715,10 @@ type and `.2` means field 2 of that element. Dictionary values use `[1]`. A case
 each union member by its escaped manifest in braces.
 A new case goes in Unshipped. Deploy readers everywhere before sending it. Removing a released
 case or changing its payload incompatibly fails the build. An envelope's inner serializer owns
-its payload contract. Handwritten formatters are opaque and fail inspection with `AKKASG063`.
+its payload contract.
+
+A value written by a handwritten formatter appears as `Formatter<Name>`. The generator checks which
+formatter is used but cannot see the bytes it writes. Cover those with a test that reads stored bytes.
 
 ## Diagnostics Reference
 
@@ -1790,7 +1793,7 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG060 | Error | Invalid wire baseline | Supply one shipped and one unshipped file for the serializer. Give every entry a unique key. |
 | AKKASG061 | Error | Shipped wire contract changed | Restore the shipped entry, or make a field added to a shipped message nullable or defaulted. |
 | AKKASG062 | Error | Unshipped wire baseline is out of date | Review the pending diff with `dotnet akka-wire update --dry-run`, then run `dotnet akka-wire update`. |
-| AKKASG063 | Error | Wire shape cannot be tracked by the baseline | Check for an opaque formatter or a contract that exceeds the projection limits. |
+| AKKASG063 | Error | Wire shape cannot be tracked by the baseline | The contract is too deep or too large to describe. Remove the serializer's baseline files. |
 | AKKASG064 | Hidden | Wire contract snapshot | The inspection tool uses this descriptor internally. No action is required. |
 
 ## Limitations Today and Planned Changes

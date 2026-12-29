@@ -59,8 +59,8 @@ public sealed partial class AkkaSerializerGenerator
         public string? Message(MessageInfo message, WireSite site, int depth)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
-            if (message.IsFormatterBacked)
-                return Unsupported(site, "a handwritten formatter");
+            if (message.BackingFormatter is { } formatter)
+                return WireFormatter(formatter);
 
             // A back edge names an enclosing map by distance. Expanding a shared subtree at
             // each sibling path lets the siblings evolve independently without renumbering.
@@ -116,6 +116,9 @@ public sealed partial class AkkaSerializerGenerator
             if (mapping.Kind == FieldKind.Object)
                 return Message(resolved.ResolvedMessagesByType[mapping.Key], site, depth);
 
+            if (mapping.Kind == FieldKind.Formatted)
+                return WireFormatter((field?.Formatter ?? mapping.Formatter)!);
+
             if (mapping.Kind == FieldKind.Union)
             {
                 var signature = field is null ? BuildUnionSignature(mapping) : BuildUnionSignature(field);
@@ -156,9 +159,9 @@ public sealed partial class AkkaSerializerGenerator
                     var shape = Mapping(argument, element, depth + 1);
                     if (shape is null)
                         return null;
-                    // Like EmitReadElement, ignore annotations on reference elements. A nil
-                    // guard varies only for scalars and the struct forms of objects and tuples.
-                    var nullable = argument.Kind is FieldKind.Object or FieldKind.Tuple
+                    // Like EmitReadElement, ignore annotations on reference elements. A nil guard varies only
+                    // for scalars and the struct forms of objects, tuples and formatter targets.
+                    var nullable = argument.Kind is FieldKind.Object or FieldKind.Tuple or FieldKind.Formatted
                         ? !argument.IsValueType || argument.IsNullable
                         : IsScalarValueKind(argument.Kind) && argument.IsNullable;
                     arguments.Add(nullable ? shape + "?" : shape);
@@ -191,9 +194,16 @@ public sealed partial class AkkaSerializerGenerator
         }
     }
 
-    private static string WireTypeName(TypeKey type) => type.TypeArguments.IsEmpty
-        ? type.MetadataName
-        : type.MetadataName + "<" + string.Join(",", type.TypeArguments.Select(WireTypeName)) + ">";
+    // A handwritten formatter owns its bytes, so the name is all the generator can compare.
+    private static string WireFormatter(FormatterInfo formatter) =>
+        WireFormatterPrefix + WireTypeName(formatter.FormatterTypeKey) + ">";
+
+    private static string WireTypeName(TypeKey type)
+    {
+        // Formatter keys start with an assembly identity, whose version changes with every release.
+        var name = type.MetadataName.Substring(type.MetadataName.IndexOf('|') + 1);
+        return type.TypeArguments.IsEmpty ? name : name + "<" + string.Join(",", type.TypeArguments.Select(WireTypeName)) + ">";
+    }
 
     private static string WireDefault(FieldKind kind, string literal)
     {
