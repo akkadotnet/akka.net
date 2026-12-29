@@ -166,7 +166,7 @@ public static class MauiProgram
 }
 ```
 
-Disposing the `MauiApp` terminates the `ActorSystem`, and `CoordinatedShutdown` also runs on process exit by default. Mobile platforms can kill an app without either, so run `CoordinatedShutdown` from your app's lifecycle events if you need a clean stop. `src/aot/Akka.Maui.AOT.App` in the Akka.NET repository is a complete app that uses `AddAkkaMaui` under Native AOT.
+Disposing the `MauiApp` terminates the `ActorSystem`, and `CoordinatedShutdown` also runs on process exit by default. Mobile platforms can kill an app without either, so run `CoordinatedShutdown` from your app's lifecycle events if you need a clean stop.
 
 ## In This Section
 

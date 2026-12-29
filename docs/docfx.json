@@ -8,7 +8,6 @@
                 "_site/**",
                 "**/examples/**",
                 "**/benchmark/**",
-                "**/Akka.Maui.AOT.App.csproj",
                 "**/*TestRunner*.csproj",
                 "**/Akka.Docs.*.csproj",
                 "**/*Tests*.csproj",
