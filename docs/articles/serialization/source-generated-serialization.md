@@ -1599,38 +1599,37 @@ Checks are off until you create the files, so do nothing while you are still des
 
 #### Track a Serializer
 
-Create two empty files in the project's `WireContracts` directory, named after the serializer's full
-type name:
-
-```text
-WireContracts/MyApp.OrderSerializer.WireFormat.Shipped.txt
-WireContracts/MyApp.OrderSerializer.WireFormat.Unshipped.txt
-```
-
-The `Akka.Serialization.V2` package adds them to the compilation. Build the project. Each `AKKASG062`
-error ends with one line to paste into Unshipped. For a large serializer, let a command do the
-pasting. In PowerShell:
-
-```powershell
-dotnet build |
-    Select-String ' in MyApp\.OrderSerializer\.WireFormat\.Unshipped\.txt: (.+) \[' |
-    ForEach-Object { $_.Matches[0].Groups[1].Value } |
-    Select-Object -Unique |
-    Add-Content WireContracts/MyApp.OrderSerializer.WireFormat.Unshipped.txt
-```
-
-On Linux or macOS:
+Reference `Akka.Serialization.V2` in the C# project and install the matching version of
+`Akka.Serialization.Tools`. Create the tool manifest once per repository and commit it so
+other developers and CI can run `dotnet tool restore`.
 
 ```shell
-dotnet build |
-    sed -n 's/.* in MyApp\.OrderSerializer\.WireFormat\.Unshipped\.txt: \(.*\) \[.*/\1/p' |
-    awk '!seen[$0]++' >> WireContracts/MyApp.OrderSerializer.WireFormat.Unshipped.txt
+dotnet new tool-manifest
+dotnet tool install --local Akka.Serialization.Tools --prerelease
+dotnet build -c Release
+dotnet akka-wire describe
 ```
 
-To regenerate Unshipped after more changes, empty the file and run the command again.
+Run these commands from the project directory or pass a `.csproj` path after the wire command.
+The tool uses MSBuild and the project's source generators, so use it only on trusted projects.
+Restore dependencies and build project references first. Use `--configuration` to override
+Release. The tool inspects each target framework and checks that proposed changes agree before
+writing either file. Use `--framework net10.0` to select a single target.
 
-Commit both files. If the serializer is already in production, do this on the released source and
-put the lines in Shipped, then make your changes.
+`describe` prints contracts without enabling checks. Choose the numeric ID of the serializer
+you want to track. For example, the order serializer in the getting started guide uses ID 120001.
+
+```shell
+dotnet akka-wire init --serializer 120001
+dotnet akka-wire check
+```
+
+Commit both files under `WireContracts/`. The package adds them to the compilation automatically.
+Rename both files if the serializer's fully qualified name changes.
+
+* `MyApp.OrderSerializer.WireFormat.Unshipped.txt` starts with the current contract.
+* `MyApp.OrderSerializer.WireFormat.Shipped.txt` starts empty. For a protocol already in
+  production, run `init` and `promote` on the released source before changing it.
 
 Here is an excerpt from the StreamRefs serializer in Akka.Streams. Manifest `B` is a
 `CumulativeDemand`, and its field 1 is a required 64-bit integer.
@@ -1664,7 +1663,18 @@ order of the lines does not matter.
   `enum batch 1 High = 7`. Inserting a member in the middle of an enum without explicit values
   renumbers the ones after it, and the build fails.
 
-When you release, move every line from Unshipped to Shipped and commit.
+Preview and record pending changes, then verify them against the current code.
+
+```shell
+dotnet akka-wire update --dry-run
+dotnet akka-wire update
+dotnet akka-wire check
+```
+
+At release, review the changes and run `dotnet akka-wire promote`. Commit both files together.
+Use `--dry-run` with `init`, `update` or `promote` to preview the diff. When several serializers
+are present, `init` requires `--serializer ID`. Without a selector, `update`, `promote` and
+`check` cover all tracked serializers.
 
 #### What Is Not Checked
 
@@ -1678,12 +1688,18 @@ When you release, move every line from Unshipped to Shipped and commit.
 * The generator trusts the Shipped file. Someone can still edit it together with the code, or delete
   both files to stop the checks, so review changes to `WireContracts` as you would a public API change.
 
-To flag edits to Shipped in a pull request, fetch `main` and run this in CI. It fails when a line
-was changed or removed, which includes genuine renames.
+#### Protect Released Contracts in CI
+
+Keep a separate copy of the released project's `WireContracts` directory. Run the following
+check in CI after the first release.
 
 ```shell
-! git diff origin/main -- '*.WireFormat.Shipped.txt' | grep -E '^-[^-#]'
+dotnet akka-wire check --against ../release/WireContracts
 ```
+
+This checks the current code and Shipped files against every released serializer by numeric
+ID. It catches deleted baselines, edited rows and new required fields written directly into
+Shipped. A rename also fails so a reviewer can verify that the bytes are compatible.
 
 ## Diagnostics Reference
 
@@ -1759,6 +1775,7 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG061 | Error | Shipped wire contract changed | Restore the shipped entry, or make a field added to a shipped message nullable or defaulted. If you only renamed something, put the printed line in Shipped. |
 | AKKASG062 | Error | Unshipped wire baseline is out of date | Add the line printed in the error to Unshipped, or remove the line it says is stale. |
 | AKKASG063 | Error | Wire shape cannot be tracked by the baseline | The contract is too deep or too large to describe. Remove the serializer's baseline files. |
+| AKKASG064 | Hidden | Wire contract snapshot | Carries the resolved contract to `dotnet akka-wire` during inspection. |
 
 ## Limitations Today and Planned Changes
 

@@ -47,6 +47,14 @@ jobs:
       shell: pwsh
       run: dotnet pack -c Release -o ./bin/nuget
 
+    # A manual dispatch may check out a tag that predates the wire tool.
+    - name: Verify the packaged serializer and wire tool
+      shell: pwsh
+      run: |
+        if (Test-Path ./scripts/Test-AkkaWire.ps1) {
+          ./scripts/Test-AkkaWire.ps1 -Packages ./bin/nuget
+        }
+
     - name: NuGet login (OIDC)
       uses: NuGet/login@v1
       id: nuget-login

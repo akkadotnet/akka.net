@@ -34,3 +34,6 @@ build.sh eol=lf
 *.verified.txt text eol=lf working-tree-encoding=UTF-8
 *.verified.xml text eol=lf working-tree-encoding=UTF-8
 *.verified.json text eol=lf working-tree-encoding=UTF-8
+
+# The wire tool emits canonical UTF-8 text with LF line endings.
+*.WireFormat.*.txt text eol=lf

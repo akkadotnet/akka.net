@@ -45,7 +45,7 @@ namespace Akka.Serialization.V2.Generators;
 //                                             and source emission: EmitResolvedSerializer, Generate*,
 //                                             union helper planning, naming/folding, collision handling.
 //   AkkaSerializerGenerator.WireProjection.cs - deterministic description of the resolved wire format.
-//   AkkaSerializerGenerator.WireBaselines.cs  - optional shipped/unshipped checks.
+//   AkkaSerializerGenerator.WireBaselines.cs  - optional shipped/unshipped checks and tool inspection.
 //   AkkaSerializerGenerator.Models.cs      - the model records (SerializerInfo, MessageInfo,
 //                                             FieldInfo, TypeMapping, UnionMemberInfo, CompilationFacts, ...).
 [Generator]

@@ -43,15 +43,15 @@ public sealed class WireProjectionSpec
         public sealed record Item([property: AkkaField(2)] int Value);
         """;
 
-    // Enroll with two empty files and collect the lines the build asks for, as a user does.
+    private static readonly AdditionalText Inspect = new TextFile("Akka.WireFormat.Inspect", "130007");
+
     private static string Describe(string source)
     {
-        var result = Validate(source, "");
+        var result = GeneratorTestHarness.RunWithAdditionalTexts(source, Inspect);
         result.CompileDiagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
-        result.GeneratorDiagnostics.Should().NotBeEmpty().And.OnlyContain(d => d.Id == "AKKASG062");
-        const string marker = "Unshipped.txt: ";
-        return string.Concat(result.GeneratorDiagnostics.Select(d => d.GetMessage(null))
-            .Select(text => text.Substring(text.IndexOf(marker) + marker.Length) + "\n"));
+        var snapshot = result.GeneratorDiagnostics.Should().ContainSingle().Which;
+        snapshot.Id.Should().Be("AKKASG064");
+        return snapshot.Properties["schema"]!;
     }
 
     private static Harness.GeneratorRunResult Validate(string source, string shipped, string pending = "") =>

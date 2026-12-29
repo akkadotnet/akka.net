@@ -34,7 +34,9 @@
     C# analyzer/source generator for any project that references this package: no separate
     generator package, and no manual wiring required on the consumer's side.
   -->
-  <Target Name="_AkkaSerializationV2PackGeneratorAnalyzer" BeforeTargets="_GetPackageFiles">
+  <!-- Resolve the analyzer project output even when packing without rebuilding. -->
+  <Target Name="_AkkaSerializationV2PackGeneratorAnalyzer" BeforeTargets="_GetPackageFiles"
+          DependsOnTargets="ResolveProjectReferences">
     <ItemGroup>
       <None Include="@(Analyzer)"
             Condition="'%(Filename)' == 'Akka.Serialization.V2.Generators'"

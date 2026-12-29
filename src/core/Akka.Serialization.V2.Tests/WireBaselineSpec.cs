@@ -6,11 +6,16 @@
 
 #nullable enable
 
+using System;
+using System.IO;
 using System.Linq;
 using System.Threading;
+using Akka.Serialization.Tools;
+using Akka.Serialization.V2.Generators;
 using Akka.Serialization.V2.Tests.Harness;
 using FluentAssertions;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Text;
 using Xunit;
 
@@ -178,23 +183,31 @@ public sealed class WireBaselineSpec
         result.GeneratorDiagnostics.Should().ContainSingle(d => d.GetMessage(null).Contains("'Telemetry.Reset' is now 'message reading'"));
     }
 
-    [Fact(DisplayName = "Should print every line to record, in numeric field order, when both files are empty")]
-    public void Should_PrintContract_When_SerializerIsFirstTracked()
+    [Fact(DisplayName = "Should return the same text in numeric field order for either declaration order")]
+    public void Should_DescribeWithoutInstances_When_ToolInspectsSerializer()
     {
         const string first = "[property: AkkaField(2)] long Count";
         const string second = "[property: AkkaField(10)] string? Note";
         foreach (var fields in new[] { $"{first}, {second}", $"{second}, {first}" })
         {
-            Run(Source(fields), shipped: "").GeneratorDiagnostics.Select(d => $"{d.Id} {d.GetMessage(null)}").Should().Equal(
-                new[]
-                {
-                    "serializer-id = 130001",
-                    "message reading = Telemetry.Reading: map",
-                    "field reading 2 = Count: Int64 required",
-                    "field reading 10 = Note: String nullable optional"
-                }.Select(line => "AKKASG062 Serializer 'Telemetry.ReadingSerializer' has an unrecorded wire entry. "
-                    + $"Put this line in {UnshippedFile}: {line}"));
+            var result = GeneratorTestHarness.RunWithAdditionalTexts(Source(fields),
+                new TextFile("Akka.WireFormat.Inspect", "130001"));
+            var diagnostic = result.GeneratorDiagnostics.Should().ContainSingle().Which;
+            diagnostic.Id.Should().Be("AKKASG064");
+            diagnostic.Properties["serializer"].Should().Be("Telemetry.ReadingSerializer");
+            diagnostic.Properties["schema"].Should().Be("serializer-id = 130001\nmessage reading = Telemetry.Reading: map\n" +
+                "field reading 2 = Count: Int64 required\nfield reading 10 = Note: String nullable optional\n");
         }
+    }
+
+    [Fact(DisplayName = "Should still reject a breaking change during tool inspection")]
+    public void Should_KeepShippedGuard_When_ToolInspectsSerializer()
+    {
+        var result = GeneratorTestHarness.RunWithAdditionalTexts(Source("[property: AkkaField(1)] long Value"),
+            new TextFile(ShippedFile, Shipped), new TextFile(UnshippedFile, ""),
+            new TextFile("Akka.WireFormat.Inspect", "tracked"));
+        result.GeneratorDiagnostics.Should().Contain(d => d.Id == "AKKASG061");
+        result.GeneratorDiagnostics.Should().Contain(d => d.Id == "AKKASG064");
     }
 
     [Fact(DisplayName = "Should preserve the missing-key default after an extension ships")]
@@ -225,13 +238,14 @@ public sealed class WireBaselineSpec
             unshipped: "field reading 2 = Offset: Int64 nullable optional");
 
         result.GeneratorDiagnostics.Should().ContainSingle(d =>
-            d.Id == "AKKASG062" && d.GetMessage(null).Contains("Unshipped.txt: field reading 3 = Offset: Int64 nullable optional"));
+            d.Id == "AKKASG062" && d.GetMessage(null).EndsWith(
+                $"Run 'dotnet akka-wire update', or put this line in {UnshippedFile}: field reading 3 = Offset: Int64 nullable optional"));
         result.GeneratorDiagnostics.Should().ContainSingle(d =>
             d.Id == "AKKASG062" && d.GetMessage(null).Contains("no longer has 'field reading 2'"));
 
         var retyped = Run(Source("[property: AkkaField(1)] int Value, [property: AkkaField(2)] int? Offset"),
             unshipped: "field reading 2 = Offset: Int64 nullable optional").GeneratorDiagnostics.Should().ContainSingle().Which;
-        retyped.GetMessage(null).Should().EndWith("Replace this line with: field reading 2 = Offset: Int32 nullable optional");
+        retyped.GetMessage(null).Should().EndWith("replace this line with: field reading 2 = Offset: Int32 nullable optional");
         retyped.Location.GetLineSpan().Path.Should().Be(UnshippedFile);
     }
 
@@ -295,8 +309,11 @@ public sealed class WireBaselineSpec
     [Fact(DisplayName = "Should encode manifest separators and whitespace without ambiguous baseline keys")]
     public void Should_EscapeManifest_When_DescribingContract()
     {
-        Run(Source("[property: AkkaField(1)] int Value", manifest: "a = b/%"), shipped: "").GeneratorDiagnostics.Should()
-            .ContainSingle(d => d.GetMessage(null).EndsWith("field a%20%3D%20b%2F%25 1 = Value: Int32 required"));
+        var result = GeneratorTestHarness.RunWithAdditionalTexts(
+            Source("[property: AkkaField(1)] int Value", manifest: "a = b/%"),
+            new TextFile("Akka.WireFormat.Inspect", "*"));
+        var snapshot = result.GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG064").Which;
+        snapshot.Properties["schema"].Should().Contain("field a%20%3D%20b%2F%25 1 = Value: Int32 required");
     }
 
     [Fact(DisplayName = "Should fail when one wire baseline is missing")]
@@ -329,6 +346,63 @@ public sealed class WireBaselineSpec
 
         result.GeneratorDiagnostics.Should().ContainSingle(d =>
             d.Id == "AKKASG060" && d.Location.GetLineSpan().Path == UnshippedFile);
+    }
+
+    [Fact(DisplayName = "Should update only pending fields and refuse to approve shipped changes")]
+    public void Should_ProtectShipped_When_ToolUpdatesPendingFields()
+    {
+        var root = Directory.CreateTempSubdirectory("akka-wire-");
+        var folder = Path.Combine(root.FullName, "WireContracts");
+        var shipped = Path.Combine(folder, ShippedFile);
+        var pending = Path.Combine(folder, UnshippedFile);
+        const string original = "[property: AkkaField(1)] int Value";
+        const string extension = original + ", [property: AkkaField(2)] string? TraceId";
+
+        void Execute(string command, string fields, bool preview = false)
+        {
+            var compilation = (CSharpCompilation)GeneratorTestHarness.Run(Source(fields)).InputCompilation;
+            var options = (CSharpParseOptions)compilation.SyntaxTrees.First().Options;
+            var files = new[] { shipped, pending }.Where(File.Exists)
+                .Select(path => new WireProject.Input(path, File.ReadAllText(path))).ToArray();
+            var driver = CSharpGeneratorDriver.Create([new AkkaSerializerGenerator().AsSourceGenerator()], parseOptions: options);
+            var project = new WireProject(compilation, driver, files);
+            var token = TestContext.Current.CancellationToken;
+            var changes = Akka.Serialization.Tools.Program.PrepareChanges(project, root.FullName, command, null, token);
+            BaselineChange.Apply(changes, files, preview, token);
+        }
+
+        try
+        {
+            Execute("init", original, preview: true);
+            Directory.Exists(folder).Should().BeFalse();
+            Execute("init", original);
+            File.ReadAllText(shipped).Should().BeEmpty();
+            Execute("promote", original);
+            var released = File.ReadAllBytes(shipped);
+            released.Should().NotBeEmpty();
+            File.ReadAllText(pending).Should().BeEmpty();
+
+            var stale = Assert.Throws<InvalidOperationException>(() => Execute("check", extension));
+            stale.Message.Should().Contain("AKKASG062");
+            Execute("update", extension, preview: true);
+            File.ReadAllText(pending).Should().BeEmpty();
+            Execute("update", extension);
+            Execute("check", extension);
+            var expected = "field reading 2 = TraceId: String nullable optional\n"u8.ToArray();
+            File.ReadAllBytes(pending).Should().Equal(expected);
+            var failure = Assert.Throws<InvalidOperationException>(() =>
+                Execute("update", "[property: AkkaField(1)] long Value"));
+            failure.Message.Should().Contain("AKKASG061");
+            File.ReadAllBytes(pending).Should().Equal(expected);
+            File.ReadAllBytes(shipped).Should().Equal(released);
+
+            Execute("update", original);
+            File.ReadAllText(pending).Should().BeEmpty();
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
     }
 
     private static Harness.GeneratorRunResult Run(string source, string shipped = Shipped, string unshipped = "") =>
