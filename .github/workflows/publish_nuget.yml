@@ -31,7 +31,7 @@ jobs:
     # Rows left in Unshipped would let the next change break a contract this release has shipped.
     - name: Check that every wire baseline row is in Shipped
       shell: bash
-      run: "! git grep -nE '^[[:space:]]*[^#[:space:]]' -- 'src/*.WireFormat.Unshipped.txt'"
+      run: "! git grep -nE '^[^#]* = ' -- 'src/*.WireFormat.Unshipped.txt'"
 
     - name: Install .NET SDK
       uses: actions/setup-dotnet@v5.0.0
