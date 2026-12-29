@@ -192,7 +192,6 @@ namespace Akka.Streams.Dsl
         /// <para>Backpressures when downstream backpressures</para>
         /// <para>Completes when upstream completes</para>
         /// <para>Cancels when downstream cancels</para>
-        /// <para>The current built-in <c>SubFlowImpl</c> delegates this operation through <c>ViaMaterialized</c>, which throws <see cref="NotImplementedException"/>. Other <see cref="SubFlow{TOut,TMat,TClosed}"/> implementations may support it.</para>
         /// </summary>
         /// <typeparam name="TOut">The element type carried by the subflow.</typeparam>
         /// <typeparam name="TMat">The materialized value type retained by the subflow.</typeparam>
