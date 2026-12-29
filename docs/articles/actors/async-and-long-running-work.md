@@ -64,9 +64,9 @@ The tests in [AsyncSamples.cs](https://github.com/akkadotnet/akka.net/blob/v1.5/
 
 ## Never Block on a Task
 
-`.Result`, `.Wait()` and `.GetAwaiter().GetResult()` turn an asynchronous call into a blocked thread. Inside an actor, that's a dispatcher thread, shared with every other actor on the same [dispatcher](xref:dispatchers). While it's blocked, your actor can't process anything, system messages included, so it won't even stop when asked. Block enough actors at once and the dispatcher runs out of threads: actors that have nothing to do with the slow call stop processing too. And if the `Task` needs a reply from the blocked actor to finish, such as an `Ask` to `Self`, it never finishes.
+`.Result`, `.Wait()` and `.GetAwaiter().GetResult()` turn an asynchronous call into a blocked thread. Inside an actor, that's by default a .NET thread pool thread, shared with the other actors and with the rest of your process. While it's blocked, your actor can't process anything, system messages included, so it won't even stop when asked. Block enough actors at once and the pool runs short of threads: actors and tasks that have nothing to do with the slow call stall too. And if the `Task` needs a reply from the blocked actor to finish, such as an `Ask` to `Self`, it never finishes.
 
-Use `await` or `PipeTo`. If you're stuck with a library that only has a blocking API, put the actors that call it on their own dispatcher, so the blocking stays away from everything else.
+Use `await` or `PipeTo`. The thread pool is usually the right place for actors to run. If you're stuck with a library that only has a blocking API and it's starving everything else, give the actors that call it a [dispatcher](xref:dispatchers) with its own threads, a `ForkJoinDispatcher` or `PinnedDispatcher`. A custom dispatcher of type `Dispatcher` isn't enough, because by default it uses the same thread pool.
 
 ## Long-Running Work
 

@@ -18,7 +18,6 @@ using Xunit;
 
 namespace DocsExamples.Actors.Patterns.Async
 {
-    #region stock-messages
     public interface IStockService
     {
         Task<int> GetStockAsync(string sku, CancellationToken cancellationToken = default);
@@ -41,7 +40,6 @@ namespace DocsExamples.Actors.Patterns.Async
         public static readonly Pong Instance = new();
         private Pong() { }
     }
-    #endregion
 
     #region receive-async
     public sealed class AwaitingStockActor : ReceiveActor
@@ -102,7 +100,6 @@ namespace DocsExamples.Actors.Patterns.Async
     }
     #endregion
 
-    #region export-messages
     public interface IReportPageWriter
     {
         Task WritePageAsync(int page, CancellationToken cancellationToken);
@@ -127,7 +124,6 @@ namespace DocsExamples.Actors.Patterns.Async
     }
 
     public sealed record ExportStatus(bool Running, int PagesDone, int TotalPages, string LastOutcome);
-    #endregion
 
     #region long-running
     public sealed class ReportExportActor : ReceiveActor
@@ -252,7 +248,6 @@ namespace DocsExamples.Actors.Patterns.Async
     }
     #endregion
 
-    #region async-hosting
     public static class StockConfiguration
     {
         public static AkkaConfigurationBuilder AddStockActors(this AkkaConfigurationBuilder builder)
@@ -269,7 +264,6 @@ namespace DocsExamples.Actors.Patterns.Async
             });
         }
     }
-    #endregion
 
     // test double: a stock lookup that finishes only when the test says so
     public sealed class ControlledStockService : IStockService

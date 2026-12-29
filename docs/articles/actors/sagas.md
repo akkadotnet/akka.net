@@ -79,7 +79,11 @@ The quote saga keeps its state in memory. If the process crashes mid-quote, the 
 
 Keep a saga in memory when the work is safe to repeat: read-only queries, calls that are idempotent, or jobs the caller will retry.
 
-Persist the saga when it causes side effects that must not be repeated or forgotten halfway through, such as charging a card, reserving stock or shipping an order. Make it a [persistent actor](xref:persistent-actors) that persists an event for every step it completes, so that after a crash it recovers its state and carries on from where it stopped. Two things change when you do:
+Persist the saga when it causes side effects that must not be forgotten halfway through, such as charging a card, reserving stock or shipping an order. Make it a [persistent actor](xref:persistent-actors) that persists an event for every step it completes, so that after a crash it recovers its state and carries on from where it stopped.
+
+Persisting doesn't stop a step from running twice. If the process crashes after a step happens but before its event is saved, the recovered saga runs the step again, and redelivering a message can repeat it too. Make every step idempotent, or have the participant deduplicate requests on an ID that stays the same across retries, such as the saga's ID plus the step name.
+
+Two more things change when you persist a saga:
 
 * An in-memory timer doesn't survive a restart. Persist the deadline as an absolute time, and when the saga recovers, start a timer for whatever time is left. If the saga has to wake up even when nothing sends it a message, use Akka.Reminders, described in [Durable Scheduling](xref:schedulers#durable-scheduling-with-akkareminders); and
 * If a step can't be skipped, a fire-and-forget `Tell` to the participant may not be enough. [Reliable Message Delivery](xref:reliable-delivery) can redeliver until the participant confirms it.

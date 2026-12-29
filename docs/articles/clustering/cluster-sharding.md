@@ -92,7 +92,7 @@ If you are interested in ensuring that all messages are guaranteed to be deliver
 
 ## Passivation
 
-To reduce memory consumption, you may decide to stop entities after some period of inactivity using `Context.SetReceiveTimeout(timeout)`. To make cluster sharding aware of stopping entities, don't use `Context.Stop(Self)` on the entities, as this may result in losing messages. Instead send a `ShardRegion.Passivate` message to current entity `Context.Parent` (which is shard itself in this case). This will inform shard to stop forwarding messages to target entity, and buffer them instead until it's terminated. Once that happens, if there are still some messages buffered, entity will be reincarnated and messages flushed to it automatically.
+To reduce memory consumption, you may decide to stop entities after some period of inactivity using `Context.SetReceiveTimeout(timeout)`. To make cluster sharding aware of stopping entities, don't use `Context.Stop(Self)` on the entities, as this may result in losing messages. Instead send a [`Passivate`](xref:Akka.Cluster.Sharding.Passivate) message to current entity `Context.Parent` (which is shard itself in this case). This will inform shard to stop forwarding messages to target entity, and buffer them instead until it's terminated. Once that happens, if there are still some messages buffered, entity will be reincarnated and messages flushed to it automatically.
 
 Without a cluster, [Modeling Actor Hierarchies and Child-per-Entity](xref:modeling-hierarchies#passivating-idle-children) shows the same handoff built with plain child actors.
 

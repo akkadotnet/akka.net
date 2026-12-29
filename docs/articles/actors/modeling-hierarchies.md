@@ -91,7 +91,7 @@ So the device asks its parent to stop it instead, and the parent does the work:
 2. It buffers new messages for that device instead of forwarding them; and
 3. When the child's termination arrives, it creates a new child if anything was buffered and delivers the buffered messages in order.
 
-[Akka.Cluster.Sharding](xref:cluster-sharding#passivation) does the same handoff when an entity sends `ShardRegion.Passivate`.
+[Akka.Cluster.Sharding](xref:cluster-sharding#passivation) does the same handoff when an entity sends its parent a [`Passivate`](xref:Akka.Cluster.Sharding.Passivate) message.
 
 Every message the child processes resets its receive timeout. That's a problem for traffic that isn't real use, such as health checks: a monitor that pings every device every 10 seconds keeps all of them in memory forever. Mark those messages with `INotInfluenceReceiveTimeout`, like `PingDevice` above, and they no longer reset the timer. The parent also answers a `PingDevice` itself when the device isn't running, so a health check doesn't bring a passivated device back.
 
@@ -137,7 +137,7 @@ A child-per-entity parent keeps every entity in one process, and every message f
 * Entities need to move to another node when the one hosting them shuts down or fails; or
 * The parent's mailbox becomes the bottleneck.
 
-The programming model barely changes. Sharding is child-per-entity spread across a cluster: a message extractor replaces the parent's ID-to-name mapping, a shard plays the parent, and passivation is built in. By default Sharding passivates any entity that's been idle for 120 seconds (`passivate-idle-entity-after`), so you can often delete the receive timeout and passivation code entirely. If you keep your own, the entity sends `ShardRegion.Passivate` to its parent instead of a message of your own. [Cluster Sharding and Singletons With Akka.Hosting](xref:hosting-cluster-sharding) shows the setup.
+The programming model barely changes. Sharding is child-per-entity spread across a cluster: a message extractor replaces the parent's ID-to-name mapping, a shard plays the parent, and passivation is built in. By default Sharding passivates any entity that's been idle for 120 seconds (`passivate-idle-entity-after`), so you can often delete the receive timeout and passivation code entirely. That automatic passivation is off when [remember-entities](xref:cluster-sharding#remembering-entities) is enabled. If you passivate entities yourself, the entity sends its parent `new Passivate(PoisonPill.Instance)`, from the `Akka.Cluster.Sharding` namespace, instead of a message of your own. [Cluster Sharding and Singletons With Akka.Hosting](xref:hosting-cluster-sharding) shows the setup.
 
 ## Further Reading
 
