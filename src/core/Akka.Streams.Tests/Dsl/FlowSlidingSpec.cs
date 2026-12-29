@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
 using Akka.Actor;
@@ -39,19 +40,11 @@ namespace Akka.Streams.Tests.Dsl
 
                 var af = Source.FromEnumerator(() => Enumerable.Range(0, int.MaxValue).Take(len).GetEnumerator())
                     .Sliding(win, step)
-                    .RunAggregate(new List<IEnumerable<int>>(), (ints, e) =>
-                    {
-                        ints.Add(e);
-                        return ints;
-                    }, Materializer);
+                    .RunAggregate(ImmutableList<IEnumerable<int>>.Empty, (ints, e) => ints.Add(e), Materializer);
 
                 var input = Enumerable.Range(0, int.MaxValue).Take(len).ToList();
                 var cf = Source.FromEnumerator(() => Sliding(input, win, step).GetEnumerator())
-                    .RunAggregate(new List<IEnumerable<int>>(), (ints, e) =>
-                    {
-                        ints.Add(e);
-                        return ints;
-                    }, Materializer);
+                    .RunAggregate(ImmutableList<IEnumerable<int>>.Empty, (ints, e) => ints.Add(e), Materializer);
 
                 af.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
                 cf.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
