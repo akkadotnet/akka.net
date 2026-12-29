@@ -86,10 +86,10 @@ namespace Akka.Hosting
             
             if (Util.IsRunningInMaui)
             {
-                // blow up Maui users who are about to footgun
+                // fail here, because MAUI would never start the ActorSystem and nothing would say so
                 throw new PlatformNotSupportedException(
-                    "Due to https://github.com/dotnet/maui/issues/2244, normal Akka.Hosting.AddAkka method will not work." +
-                    "Instead, you need to install Akka.Hosting.Maui and use the AddAkkaMaui extension method instead.");
+                    "Akka.Hosting does not support .NET MAUI, because MAUI does not start hosted services " +
+                    "(https://github.com/dotnet/maui/issues/2244). Create the ActorSystem with ActorSystem.Create instead of AddAkka.");
             }
             else
             {
