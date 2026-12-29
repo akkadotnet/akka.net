@@ -461,6 +461,8 @@ jobs:
       # server, a stuck launch). macOS has no coreutils `timeout`.
       - bash: |
           log="$(MauiCanaryLogs)/maui-aot-run.log"
+          started="$(Agent.TempDirectory)/maui-canary-started"
+          touch "$started"
           AKKA_CANARY_SELFTEST=1 "$(MauiCanaryExe)" > "$log" 2>&1 &
           pid=$!
           for _ in $(seq 1 300); do
@@ -477,6 +479,18 @@ jobs:
           rc=$?
           cat "$log"
           if [ "$rc" -ne 0 ]; then
+            # macOS writes the crash report a little after the process dies.
+            for _ in $(seq 1 30); do
+              report=$(find ~/Library/Logs/DiagnosticReports -name '*.ips' -newer "$started" 2>/dev/null | head -1)
+              [ -n "$report" ] && break
+              sleep 1
+            done
+            if [ -n "$report" ]; then
+              cp "$report" "$(MauiCanaryLogs)/"
+              cat "$report"
+            else
+              echo "No macOS crash report was written within 30s."
+            fi
             echo "##vso[task.logissue type=error]The MAUI AOT canary exited with code $rc."
             exit 1
           fi
