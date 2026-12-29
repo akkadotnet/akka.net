@@ -27,6 +27,7 @@ namespace Akka.Streams.Dsl
         /// <typeparam name="T2">The output element type of the connected flow stage.</typeparam>
         /// <typeparam name="TMat2">The connected flow stage's materialized value type, which is not retained by this overload.</typeparam>
         /// <param name="flow">The flow stage applied to the output of each subflow.</param>
+        /// <remarks>Use <see cref="SubFlowOperations.ViaSubFlow{TOut,TOut2,TMat,TMat2,TClosed}"/> to keep adding operators without a cast.</remarks>
         public abstract IFlow<T2, TMat> Via<T2, TMat2>(IGraph<FlowShape<TOut, T2>, TMat2> flow);
 
         /// <summary>
@@ -96,6 +97,7 @@ namespace Akka.Streams.Dsl
         /// without parallelism limit (i.e. having an unbounded number of sub-flows
         /// active concurrently).
         /// </summary>
+        /// <remarks>Use <see cref="SubFlowOperations.MergeToSource{TOut,TMat}"/> or <see cref="SubFlowOperations.MergeToFlow{TIn,TOut,TMat}"/> to keep adding operators without a cast.</remarks>
         public virtual IFlow<TOut, TMat> MergeSubstreams() => MergeSubstreamsWithParallelism(int.MaxValue);
 
         /// <summary>

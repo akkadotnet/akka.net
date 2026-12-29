@@ -27,6 +27,52 @@ namespace Akka.Streams.Dsl
     public static class SubFlowOperations
     {
         /// <summary>
+        /// Connects a flow to each substream, like <see cref="SubFlow{TOut,TMat,TClosed}.Via{T2,TMat2}"/>, but returns a
+        /// <see cref="SubFlow{TOut,TMat,TClosed}"/>, so that further operators can be added without a cast.
+        /// The materialized value of <paramref name="via"/> is discarded.
+        /// </summary>
+        /// <typeparam name="TOut">The element type carried by the subflow.</typeparam>
+        /// <typeparam name="TOut2">The element type emitted by the connected flow.</typeparam>
+        /// <typeparam name="TMat">The materialized value type retained by the subflow.</typeparam>
+        /// <typeparam name="TMat2">The materialized value type of the connected flow.</typeparam>
+        /// <typeparam name="TClosed">The type returned when this subflow is connected to a sink.</typeparam>
+        /// <param name="flow">The subflow to extend with this operation.</param>
+        /// <param name="via">The flow applied to each substream.</param>
+        public static SubFlow<TOut2, TMat, TClosed> ViaSubFlow<TOut, TOut2, TMat, TMat2, TClosed>(this SubFlow<TOut, TMat, TClosed> flow, IGraph<FlowShape<TOut, TOut2>, TMat2> via) =>
+            (SubFlow<TOut2, TMat, TClosed>)flow.Via(via);
+
+        /// <summary>
+        /// Flattens the substreams back into the <see cref="Source{TOut,TMat}"/> they were created from, by merging them.
+        /// Unlike <see cref="SubFlow{TOut,TMat,TClosed}.MergeSubstreams"/>, the result can be used without a cast.
+        /// </summary>
+        /// <remarks>
+        /// Use a <paramref name="parallelism"/> of 1 to concatenate the substreams. See <see cref="SubFlow{TOut,TMat,TClosed}.ConcatSubstream"/>
+        /// for why that can lead to deadlock after a GroupBy.
+        /// </remarks>
+        /// <typeparam name="TOut">The element type carried by the subflow.</typeparam>
+        /// <typeparam name="TMat">The materialized value type of the source.</typeparam>
+        /// <param name="flow">A subflow that was created from a source.</param>
+        /// <param name="parallelism">The maximum number of substreams run concurrently. Unlimited by default.</param>
+        public static Source<TOut, TMat> MergeToSource<TOut, TMat>(this SubFlow<TOut, TMat, IRunnableGraph<TMat>> flow, int parallelism = int.MaxValue) =>
+            (Source<TOut, TMat>)flow.MergeSubstreamsWithParallelism(parallelism);
+
+        /// <summary>
+        /// Flattens the substreams back into the <see cref="Flow{TIn,TOut,TMat}"/> they were created from, by merging them.
+        /// Unlike <see cref="SubFlow{TOut,TMat,TClosed}.MergeSubstreams"/>, the result can be used without a cast.
+        /// </summary>
+        /// <remarks>
+        /// Use a <paramref name="parallelism"/> of 1 to concatenate the substreams. See <see cref="SubFlow{TOut,TMat,TClosed}.ConcatSubstream"/>
+        /// for why that can lead to deadlock after a GroupBy.
+        /// </remarks>
+        /// <typeparam name="TIn">The input element type of the flow.</typeparam>
+        /// <typeparam name="TOut">The element type carried by the subflow.</typeparam>
+        /// <typeparam name="TMat">The materialized value type of the flow.</typeparam>
+        /// <param name="flow">A subflow that was created from a flow.</param>
+        /// <param name="parallelism">The maximum number of substreams run concurrently. Unlimited by default.</param>
+        public static Flow<TIn, TOut, TMat> MergeToFlow<TIn, TOut, TMat>(this SubFlow<TOut, TMat, Sink<TIn, TMat>> flow, int parallelism = int.MaxValue) =>
+            (Flow<TIn, TOut, TMat>)flow.MergeSubstreamsWithParallelism(parallelism);
+
+        /// <summary>
         /// Recover allows to send last element on failure and gracefully complete the stream
         /// Since the underlying failure signal onError arrives out-of-band, it might jump over existing elements.
         /// This stage can recover the failure signal, but not the skipped elements, which will be dropped.
