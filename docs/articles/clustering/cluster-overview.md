@@ -124,7 +124,7 @@ In total, expect roughly 25 seconds between a node crashing and the cluster acti
 
 Three failure modes come up in production:
 
-* A downed node doesn't recover in place. Its `ActorSystem` terminates, and with Akka.Hosting the host stops with exit code `-1`. Run your nodes under something that restarts them: Kubernetes, a Windows Service with recovery options, or systemd;
+* A downed node doesn't recover in place. Its `ActorSystem` terminates, and with Akka.Hosting the host stops with exit code 3 (-1 before v1.5.77). Run your nodes under something that restarts them, such as Kubernetes or systemd;
 * A node that restarts on the same host and port gets a new unique id. When it tries to join, the cluster downs the old incarnation and then lets the new one in. A node that restarts on a different port (for example, `port = 0`) leaves the old incarnation unreachable until the Split Brain Resolver downs it; and
 * If you turn the downing provider off, nothing removes a crashed node. It stays unreachable forever, the cluster can't converge, and new nodes never get past `WeaklyUp`. Don't turn it off.
 

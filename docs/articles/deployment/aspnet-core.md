@@ -124,7 +124,7 @@ Because the actor registration lives in an extension method, a test can run exac
 
 You don't write any shutdown code. When the host stops - SIGTERM from Kubernetes or systemd, Ctrl+C, or a call to `IHostApplicationLifetime.StopApplication()` - ASP.NET Core stops its hosted services in reverse start order. Kestrel stops accepting connections and drains in-flight requests first, then Akka.Hosting runs [Coordinated Shutdown](xref:coordinated-shutdown) with `CoordinatedShutdown.ClrExitReason`. That stops your actors, leaves the cluster if there is one, hands off shards and terminates the `ActorSystem`.
 
-It works in the other direction too. If the `ActorSystem` terminates on its own, for example because this node was downed by the split brain resolver, Akka.Hosting calls `StopApplication()` so the web app doesn't keep serving requests with no actors behind them. When the cause was the node being downed or removed from the cluster, it also sets `Environment.ExitCode` to `-1`, so your orchestrator sees a failed process and restarts it.
+It works in the other direction too. If the `ActorSystem` terminates on its own, for example because this node was downed by the split brain resolver, Akka.Hosting calls `StopApplication()` so the web app doesn't keep serving requests with no actors behind them. It also sets `Environment.ExitCode` to the shutdown reason's exit code, 3 for a downed node, so your orchestrator sees a failed process and restarts it. Before v1.5.77 it set `-1` when the node was downed or removed from the cluster.
 
 The timeouts that matter during shutdown:
 

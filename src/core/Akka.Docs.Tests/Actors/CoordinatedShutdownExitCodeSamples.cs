@@ -252,10 +252,19 @@ namespace DocsExamples.Actors.CoordinatedShutdownSamples
             // a safety net: if shutdown never starts, the token stops the host and the exit code is 0
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 
-            var exitCode = await InventoryServiceProgram.RunAsync(
-                Array.Empty<string>(), new UnreachableInventoryDatabase(), cts.Token);
+            // AkkaHostedService sets Environment.ExitCode to the reason's code; don't leave 10 on the test runner
+            var previousExitCode = Environment.ExitCode;
+            try
+            {
+                var exitCode = await InventoryServiceProgram.RunAsync(
+                    Array.Empty<string>(), new UnreachableInventoryDatabase(), cts.Token);
 
-            Assert.Equal(10, exitCode);
+                Assert.Equal(10, exitCode);
+            }
+            finally
+            {
+                Environment.ExitCode = previousExitCode;
+            }
         }
     }
 }

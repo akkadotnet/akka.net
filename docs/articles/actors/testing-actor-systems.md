@@ -111,7 +111,7 @@ The TestKit layers your config over its own reference config, so you only set th
 | `akka.test.testkit.debug` | `off` | Logs each `ExpectNoMsgAsync` and `AwaitConditionAsync` wait at Debug level. Only visible with `akka.loglevel = DEBUG` |
 | `akka.loggers` | `["Akka.TestKit.TestEventListener, Akka.TestKit"]` | The logger that feeds `EventFilter` |
 
-The [Akka.TestKit configuration reference](../configuration/modules/akka.testkit.md) shows the whole reference config. It also contains `akka.test.filter-leeway` and `akka.test.startup-timeout`, but the TestKit doesn't use either one, so changing them has no effect. With Akka.Hosting.TestKit, override the `Config` property for HOCON-only settings like these.
+The [Akka.TestKit configuration reference](../configuration/modules/akka.testkit.md) shows the whole reference config. It also contains `akka.test.filter-leeway` and `akka.test.startup-timeout`, but the TestKit doesn't use either one, so changing them has no effect. Since v1.5.77 the matching `TestKitSettings.TestEventFilterLeeway` and `TestKitStartupTimeout` properties are marked `[Obsolete]`. With Akka.Hosting.TestKit, override the `Config` property for HOCON-only settings like these.
 
 > [!WARNING]
 > If a test config sets `akka.loggers`, keep `Akka.TestKit.TestEventListener, Akka.TestKit` in the list. Without it nothing feeds log events to `EventFilter`, and every `EventFilter` assertion times out.

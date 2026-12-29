@@ -89,7 +89,7 @@ These are the built-in behaviors:
 3. `FailOnType`, on `OnWrite` and `OnRecovery` only, which fails events of one type; and
 4. `Reject`, `RejectIf`, `RejectUnless` and `RejectOnType`, on `OnWrite` only, which reject events instead of failing them.
 
-Every `Fail*` and `Reject*` behavior also has a `*WithDelay` form, such as `FailWithDelay`, that waits before it fails. The delay applies to each operation separately, and it must be greater than zero. One exception to watch for: the generic `RejectOnTypeWithDelay<T>(delay)` fails writes instead of rejecting them, so call `RejectOnTypeWithDelay(delay, typeof(T))` when you need a delayed rejection.
+Every `Fail*` and `Reject*` behavior also has a `*WithDelay` form, such as `FailWithDelay`, that waits before it fails. The delay applies to each operation separately, and it must be greater than zero. Before v1.5.77, the generic `RejectOnTypeWithDelay<T>(delay)` failed writes instead of rejecting them. On those versions, call `RejectOnTypeWithDelay(delay, typeof(T))` when you need a delayed rejection.
 
 ## Simulating Connection Failures
 
