@@ -1,3 +1,8 @@
+using Akka.Reminders.MySql.Configuration;
+using Akka.Reminders.PostgreSql.Configuration;
+using Akka.Reminders.Sql.Configuration;
+using Akka.Reminders.Sqlite.Configuration;
+using Akka.Reminders.SqlServer.Configuration;
 using Akka.Reminders.Storage;
 
 namespace Akka.Reminders.Tests;
@@ -72,5 +77,28 @@ public class ReminderSettingsValidationSpecs
         Assert.Equal(TimeSpan.FromSeconds(5), settings.MaxSlippage);
         Assert.Equal(TimeSpan.FromSeconds(5), settings.StorageTimeout);
         Assert.Null(settings.DefaultMaxDeliveryWindow);
+    }
+
+    private const string SecretConnectionString = "Server=db;User ID=app;Password=hunter2";
+
+    public static object[][] StorageSettings() =>
+    [
+        [SqlReminderStorageSettings.CreateSqlServer(SecretConnectionString, tableName: "custom_table")],
+        [SqlServerReminderStorageSettings.Create(SecretConnectionString, tableName: "custom_table")],
+        [PostgreSqlReminderStorageSettings.Create(SecretConnectionString, tableName: "custom_table")],
+        [MySqlReminderStorageSettings.Create(SecretConnectionString, tableName: "custom_table")],
+        [SqliteReminderStorageSettings.Create(SecretConnectionString, tableName: "custom_table")]
+    ];
+
+    [Theory]
+    [MemberData(nameof(StorageSettings))]
+    public void ToString_ShouldHideConnectionString(object settings)
+    {
+        var text = settings.ToString();
+
+        Assert.DoesNotContain(SecretConnectionString, text);
+        Assert.DoesNotContain("hunter2", text);
+        Assert.Contains("ConnectionString = ***", text);
+        Assert.Contains("TableName = custom_table", text);
     }
 }

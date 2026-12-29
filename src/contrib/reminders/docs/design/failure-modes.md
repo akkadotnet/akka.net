@@ -8,7 +8,7 @@ guarantee by itself.
 
 Akka.Reminders uses **at-least-once delivery with explicit acknowledgement**.
 
-- Reminders are delivered through `IShardRegionResolver.DeliverReminder`, which wraps the message in a `ShardingEnvelope(entityId, ReminderEnvelope<T>)` and sends it to the shard region via fire-and-forget `Tell`. The consumer actor receives a strongly-typed `ReminderEnvelope<T>`.
+- Reminders are delivered through `IShardRegionResolver.DeliverReminder`, which wraps the message in a `ShardingEnvelope(entityId, ReminderEnvelope<T>)` and sends it to the shard region via fire-and-forget `Tell`. `TestShardRegionResolver`, the default for local reminders, sends the `ReminderEnvelope<T>` without that wrapper. The consumer actor receives a strongly-typed `ReminderEnvelope<T>`.
 - Consumers MUST be idempotent.
 - Each occurrence is identified by `(ReminderEntity, ReminderKey, DueTimeUtc)`.
 - The envelope exposes a non-null `Deadline` value object. Unbounded reminders use `ReminderDeadline.Infinite`.

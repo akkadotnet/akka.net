@@ -119,29 +119,29 @@ public static class AkkaHostingExtensions
     }
 
     /// <summary>
-    /// Adds a local (non-clustered) reminder system to the actor system, designed for testing scenarios.
+    /// Adds a local (non-clustered) reminder system to the actor system.
     /// </summary>
     /// <param name="builder">The Akka configuration builder.</param>
     /// <param name="configure">Optional action to configure the local reminders system using a fluent builder.</param>
     /// <returns>The builder for method chaining.</returns>
     /// <remarks>
     /// This method creates a reminder scheduler as a regular actor instead of a ClusterSingleton,
-    /// providing instant startup with no bootstrap delays. This is ideal for unit and integration tests.
-    /// You must register shard regions using the configuration builder for reminders to be delivered.
+    /// providing instant startup with no bootstrap delays. Use it for single-node, non-sharded applications
+    /// and for tests. Do not use it on several nodes that share storage, because each would run its own
+    /// scheduler. Storage is in-memory, and therefore not durable, unless you configure it.
+    /// Reminders are only delivered to shard region names the resolver knows. Start your actors before this call, and
+    /// look them up in <see cref="LocalReminderConfigurationBuilder.WithResolver"/>, as in the example.
     /// </remarks>
     /// <example>
     /// <code>
-    /// // In a test
-    /// var targetActor = testKit.CreateTestProbe("billing-actor");
-    ///
-    /// builder.WithLocalReminders(reminders => reminders
-    ///     .WithInMemoryStorage()
-    ///     .WithShardRegion("billing-shard", targetActor)
-    ///     .WithSettings(new ReminderSettings
-    ///     {
-    ///         MaxSlippage = TimeSpan.FromMilliseconds(100),
-    ///         MaxDeliveryAttempts = 3
-    ///     }));
+    /// builder
+    ///     .WithActors((system, registry) =>
+    ///         registry.Register&lt;BillingActor&gt;(system.ActorOf(Props.Create&lt;BillingActor&gt;(), "billing")))
+    ///     .WithLocalReminders(reminders => reminders
+    ///         .WithResolver(system => new TestShardRegionResolver(new Dictionary&lt;string, IActorRef&gt;
+    ///         {
+    ///             ["billing-shard"] = ActorRegistry.For(system).Get&lt;BillingActor&gt;()
+    ///         })));
     /// </code>
     /// </example>
     public static AkkaConfigurationBuilder WithLocalReminders(
