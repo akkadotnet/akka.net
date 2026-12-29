@@ -698,8 +698,7 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
             diagnostic.Id == "AKKASG013" &&
             diagnostic.Severity == DiagnosticSeverity.Error &&
             diagnostic.GetMessage(null).Contains("120904", StringComparison.Ordinal) &&
-            diagnostic.GetMessage(null).Contains("SampleSerializerA", StringComparison.Ordinal) &&
-            diagnostic.GetMessage(null).Contains("SampleSerializerB", StringComparison.Ordinal));
+            diagnostic.GetMessage(null).Contains(" SampleSerializerA, SampleSerializerB", StringComparison.Ordinal));
 
         diagnostics.Count(d => d.Id == "AKKASG013").Should().Be(1);
     }
