@@ -28,7 +28,7 @@ Here are the requirements that Akka.NET introduces to its wire compatibility:
 
 Again, we [apply the principles of extend-only design](https://aaronstannard.com/extend-only-design/) here. Once you incorporate a change into the wire format it's there for good.
 
-#### Changing a generated V2 protocol
+#### Changing a Generated V2 Protocol
 
 Each production V2 serializer has a pair of files under its project's `WireContracts/` directory.
 The generator checks them during the build. Keep released entries in `Shipped` and record additions
