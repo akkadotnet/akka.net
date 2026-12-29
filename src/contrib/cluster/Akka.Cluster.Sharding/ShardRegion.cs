@@ -417,7 +417,10 @@ namespace Akka.Cluster.Sharding
         private IImmutableDictionary<ShardId, IActorRef> _shards = ImmutableDictionary<ShardId, IActorRef>.Empty;
         private IImmutableDictionary<IActorRef, ShardId> _shardsByRef = ImmutableDictionary<IActorRef, ShardId>.Empty;
         private IImmutableSet<ShardId> _startingShards = ImmutableHashSet<ShardId>.Empty;
-        private IImmutableSet<IActorRef> _handingOff = ImmutableHashSet<IActorRef>.Empty;
+
+        // An empty set means the entities stopped and we answered, but the shard is still terminating.
+        private ImmutableDictionary<IActorRef, ImmutableHashSet<IActorRef>> _handingOff =
+            ImmutableDictionary<IActorRef, ImmutableHashSet<IActorRef>>.Empty;
 
         private IActorRef? _coordinator;
         private int _retryCount;
@@ -594,6 +597,20 @@ namespace Akka.Cluster.Sharding
                 case ShardInitialized si:
                     InitializeShard(si.ShardId, Sender);
                     return true;
+                case ShardCoordinator.ShardStopped stopped:
+                    // PostStop waits for lease release. Once the entities are gone the worker can finish
+                    // without waiting for that operation. Keep buffering until this incarnation terminates.
+                    // An empty shard replies directly. Otherwise its HandOffStopper replies.
+                    // Match the actor ref, including its UID, to ignore late replies from a previous incarnation.
+                    if (_shards.TryGetValue(stopped.Shard, out var owner)
+                        && (owner.Equals(Sender) || Sender is IInternalActorRef child && owner.Equals(child.Parent))
+                        && _handingOff.TryGetValue(owner, out var waiting) && !waiting.IsEmpty)
+                    {
+                        _handingOff = _handingOff.SetItem(owner, ImmutableHashSet<IActorRef>.Empty);
+                        foreach (var requester in waiting)
+                            requester.Tell(stopped);
+                    }
+                    return true;
                 case ClusterEvent.IClusterDomainEvent cde:
                     HandleClusterEvent(cde);
                     return true;
@@ -631,6 +648,9 @@ namespace Akka.Cluster.Sharding
 
         private void InitializeShard(ShardId id, IActorRef shardRef)
         {
+            if (!_shards.TryGetValue(id, out var current) || !current.Equals(shardRef) || _handingOff.ContainsKey(shardRef))
+                return;
+
             _log.Debug("{0}: Shard was initialized [{1}]", _typeName, id);
             _startingShards = _startingShards.Remove(id);
             DeliverBufferedMessages(id, shardRef);
@@ -1208,8 +1228,18 @@ namespace Akka.Cluster.Sharding
 
                     if (_shards.TryGetValue(shard, out var actorRef))
                     {
-                        _handingOff = _handingOff.Add(actorRef);
-                        actorRef.Forward(message);
+                        if (_handingOff.TryGetValue(actorRef, out var requesters))
+                        {
+                            if (requesters.IsEmpty)
+                                Sender.Tell(new ShardCoordinator.ShardStopped(shard));
+                            else
+                                _handingOff = _handingOff.SetItem(actorRef, requesters.Add(Sender));
+                        }
+                        else
+                        {
+                            _handingOff = _handingOff.Add(actorRef, ImmutableHashSet.Create(Sender));
+                            actorRef.Tell(message, Self);
+                        }
                     }
                     else
                         Sender.Tell(new ShardCoordinator.ShardStopped(shard));
@@ -1296,7 +1326,13 @@ namespace Akka.Cluster.Sharding
             if (_startingShards.Contains(id))
                 return ActorRefs.Nobody;
 
-            if (_shards.TryGetValue(id, out var shard)) return shard ?? ActorRefs.Nobody;
+            if (_shards.TryGetValue(id, out var shard))
+            {
+                // The worker can finish before the old shard releases its lease.
+                if (_handingOff.Count > 0 && _handingOff.ContainsKey(shard))
+                    return ActorRefs.Nobody;
+                return shard ?? ActorRefs.Nobody;
+            }
             if (_entityProps == null)
                 throw new IllegalStateException("Shard must not be allocated to a proxy only ShardRegion");
 
@@ -1407,13 +1443,16 @@ namespace Akka.Cluster.Sharding
                 _shardsByRef = _shardsByRef.Remove(terminated.ActorRef);
                 _shards = _shards.Remove(shard);
                 _startingShards = _startingShards.Remove(shard);
-                if (_handingOff.Contains(terminated.ActorRef))
+                if (_handingOff.TryGetValue(terminated.ActorRef, out var requesters))
                 {
                     _handingOff = _handingOff.Remove(terminated.ActorRef);
                     _log.Debug("{0}: Shard [{1}] handoff complete", _typeName, shard);
+                    // A shard already stopping (e.g. after lease loss) may never process HandOff.
+                    foreach (var requester in requesters)
+                        requester.Tell(new ShardCoordinator.ShardStopped(shard));
 
                     // Send backup ShardStopped to coordinator in case the RebalanceWorker
-                    // has already timed out and missed the ShardStopped from HandOffStopper.
+                    // has already timed out and missed the answer.
                     // The coordinator's Active handler will only deallocate if no rebalance
                     // is currently in progress for this shard.
                     _coordinator?.Tell(new ShardCoordinator.ShardStopped(shard));
