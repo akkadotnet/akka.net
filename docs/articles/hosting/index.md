@@ -178,6 +178,8 @@ The `ActorSystem` is created once and nothing restarts it:
 
 Disposing the `MauiApp` terminates the `ActorSystem`, and `CoordinatedShutdown` also runs on process exit by default. Mobile platforms can kill an app without doing either, so don't depend on a clean stop. If you dispose the app on the UI thread, stop actors that use the synchronized dispatcher first, or it blocks for about 10 seconds.
 
+`src/aot/Akka.Maui.AOT.App` in the Akka.NET repository is a complete app that uses `AddAkkaMaui` under Native AOT.
+
 ## In This Section
 
 * [Lifecycle and Shutdown](lifecycle.md): what happens when the host starts and stops, startup ordering, and the startup mistakes that hang or crash an application.
