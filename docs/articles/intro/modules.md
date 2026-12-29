@@ -10,7 +10,7 @@ want to use in your system.
 
 ## Akka.Hosting (Recommended Setup)
 
-Akka.Hosting is how you configure and run every module on this page. You call `AddAkka` on the .NET generic host's `IServiceCollection`, configure the `ActorSystem` with typed C# extension methods instead of HOCON, and the host starts the `ActorSystem` and shuts it down cleanly through `CoordinatedShutdown`. Actors become available to the rest of your application through dependency injection, and Akka.NET's logs flow into `Microsoft.Extensions.Logging`.
+Akka.Hosting is how you configure and run every module on this page. You call `AddAkka` on the .NET generic host's `IServiceCollection`, configure the `ActorSystem` with typed C# extension methods instead of HOCON, and the host starts the `ActorSystem` and shuts it down cleanly through `CoordinatedShutdown`. Actors become available to the rest of your application through [dependency injection](../hosting/dependency-injection.md), and Akka.NET's logs flow into `Microsoft.Extensions.Logging`.
 
 Each module has a matching Hosting package:
 
@@ -33,7 +33,7 @@ Unlike objects, actors encapsulate not only their
 state but their execution. Communication with actors is not via method calls but by passing messages. While this
 difference may seem minor, it is actually what allows us to break clean from the limitations of OOP when it
 comes to concurrency and remote communication. Don’t worry if this description feels too high level to fully grasp
-yet, in the next chapter we will explain actors in detail. For now, the important point is that this is a model that
+yet, in the next chapter we will explain [actors in detail](../concepts/actors.md). For now, the important point is that this is a model that
 handles concurrency and distribution at the fundamental level instead of ad hoc patched attempts to bring these
 features to OOP.
 
@@ -45,7 +45,7 @@ Challenges that actors solve include:
 
 ## Remoting
 
-Remoting enables actors that are remote, living on different computers, to seamlessly exchange messages.
+[Remoting](../remoting/index.md) enables actors that are remote, living on different computers, to seamlessly exchange messages.
 Remoting can be enabled mostly with configuration; it has only a few APIs. Thanks to the actor model,
 a remote and local message send looks exactly the same. The patterns that you use on local systems translate
 directly to remote systems. You will rarely need to use Remoting directly, but it provides the foundation on
@@ -64,7 +64,7 @@ Some of the challenges Remoting solves are:
 
 If you have a set of actor systems that cooperate to solve some business problem, then you likely want to manage these set of
 systems in a disciplined way. While Remoting solves the problem of addressing and communicating with components of
-remote systems, Clustering gives you the ability to organize these into a "meta-system" tied together by a membership
+remote systems, [Clustering](../clustering/cluster-overview.md) gives you the ability to organize these into a "meta-system" tied together by a membership
 protocol. **In most cases, you want to use the Cluster module instead of using Remoting directly.**
 Clustering provides an additional set of services on top of Remoting that most real world applications need.
 
@@ -79,7 +79,7 @@ The challenges the Cluster module solves, among others, are:
 
 ## Cluster Sharding
 
-Sharding helps to solve the problem of distributing a set of actors among members of an Akka.NET cluster.
+[Sharding](../clustering/cluster-sharding.md) helps to solve the problem of distributing a set of actors among members of an Akka.NET cluster.
 Sharding is a pattern that is mostly used together with Persistence to balance a large set of persistent entities
 (backed by actors) to members of a cluster and also migrate them to other nodes when members crash or leave.
 
@@ -95,7 +95,7 @@ The challenge space that Sharding targets:
 A common (in fact, a bit too common) use case in distributed systems is to have a single entity responsible
 for a given task which is shared among other members of the cluster and migrated if the host system fails.
 While this undeniably introduces a common bottleneck for the whole cluster that limits scaling,
-there are scenarios where the use of this pattern is unavoidable. Cluster singleton allows a cluster to select an
+there are scenarios where the use of this pattern is unavoidable. [Cluster singleton](../clustering/cluster-singleton.md) allows a cluster to select an
 actor system which will host a particular actor while other systems can always access said service independently from
 where it is.
 
@@ -108,7 +108,7 @@ The Singleton module can be used to solve these challenges:
 ## Cluster Publish-Subscribe
 
 For coordination among systems, it is often necessary to distribute messages to all, or one system of a set of
-interested systems in a cluster. This pattern is usually called publish-subscribe and this module solves this exact
+interested systems in a cluster. This pattern is usually called [publish-subscribe](../clustering/distributed-publish-subscribe.md) and this module solves this exact
 problem. It is possible to broadcast messages to all subscribers of a topic or send a message to an arbitrary actor that has expressed interest.
 
 Cluster Publish-Subscribe is intended to solve the following challenges:
@@ -120,7 +120,7 @@ Cluster Publish-Subscribe is intended to solve the following challenges:
 ## Persistence
 
 Just like objects in OOP, actors keep their state in volatile memory. Once the system is shut down, gracefully or
-because of a crash, all data that was in memory is lost. Persistence provides patterns to enable actors to persist
+because of a crash, all data that was in memory is lost. [Persistence](../persistence/architecture.md) provides patterns to enable actors to persist
 events that lead to their current state. Upon startup, events can be replayed to restore the state of the entity hosted
 by the actor. The event stream can be queried and fed into additional processing pipelines (an external Big Data
 cluster for example) or alternate views (like reports).
@@ -138,7 +138,7 @@ Persistence tackles the following challenges:
 In situations where eventual consistency is acceptable, it is possible to share data between nodes in
 an Akka.NET Cluster and accept both reads and writes even in the face of cluster partitions. This can be
 achieved using [Conflict Free Replicated Data Types](https://en.wikipedia.org/wiki/Conflict-free_replicated_data_type) (CRDTs), where writes on different nodes can
-happen concurrently and are merged in a predictable way afterward. The Distributed Data module
+happen concurrently and are merged in a predictable way afterward. The [Distributed Data](../clustering/distributed-data.md) module
 provides infrastructure to share data and a number of useful data types.
 
 Distributed Data is intended to solve the following challenges:
@@ -151,7 +151,7 @@ Distributed Data is intended to solve the following challenges:
 Actors are a fundamental model for concurrency, but there are common patterns where their use requires the user
 to implement the same pattern over and over. Very common is the scenario where a chain, or graph, of actors, need to
 process a potentially large, or infinite, stream of sequential events and properly coordinate resource usage so that
-faster processing stages does not overwhelm slower ones in the chain or graph. Streams provide a higher-level
+faster processing stages does not overwhelm slower ones in the chain or graph. [Streams](../streams/introduction.md) provide a higher-level
 abstraction on top of actors that simplifies writing such processing networks, handling all the fine details in the
 background and providing a safe, typed, composable programming model. Streams is also an implementation
 of the [Reactive Streams standard](http://www.reactive-streams.org) which enables integration with all third
@@ -172,7 +172,7 @@ integrate together seamlessly. For example, take a large set of stateful busines
 (a document, a shopping cart, etc) that is accessed by on-line users of your website. Model these as sharded
 entities using Sharding and Persistence to keep them balanced across a cluster that you can scale out on-demand
 (for example during an advertising campaign before holidays) and keep them available even if some systems crash.
-Take the real-time stream of domain events of your business objects with Persistence Query and use Streams to pipe
+Take the real-time stream of domain events of your business objects with [Persistence Query](../persistence/persistence-query.md) and use Streams to pipe
 it into a streaming BigData engine.
 
 Has this made you interested? Keep on reading to learn more.

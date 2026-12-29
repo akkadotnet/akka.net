@@ -7,7 +7,7 @@ title: Event Sourcing with Akka.Persistence Actors
 A persistent actor has to survive restarts without losing state, and it can't afford to save state that turns out to be invalid. Event sourcing handles both by separating the decision from the record:
 
 1. The actor receives a *command* and checks it against its current state. The check can be as small as a field comparison or as large as a call to another service;
-2. If the command is valid, the actor describes the outcome as one or more *events* and asks the journal to store them; and
+2. If the command is valid, the actor describes the outcome as one or more *events* and asks the [journal](xref:storage-plugins) to store them; and
 3. Only once the journal confirms the write does the actor apply the events to its state.
 
 On restart the actor replays its stored events through the same state-change code. Events record things that already passed validation, so replaying them can't fail the way a command can. Queries never change state, so they never produce events.
@@ -18,7 +18,7 @@ This page covers writing the actor. For the journal, snapshot store and Akka.Hos
 
 Use `ReceivePersistentActor`. It gives you `Command<T>` handlers for normal processing and `Recover<T>` handlers for replay, in the same style as `ReceiveActor`. (`UntypedPersistentActor` is the switch-statement version, with `OnCommand` and `OnRecover` overrides.)
 
-Start with the messages. Commands, events, and state are separate types:
+Start with the [messages](xref:designing-messages). Commands, events, and state are separate types:
 
 [!code-csharp[Main](../../../src/core/Akka.Docs.Tests/Persistence/EventSourcing/EventSourcingCart.cs?name=es-cart-protocol)]
 
@@ -53,7 +53,7 @@ Build it from the entity type and the entity's own ID, as `"cart-" + cartId` doe
 
 ## Recovery
 
-A persistent actor recovers automatically when it starts and every time it restarts. Commands that arrive during recovery are stashed and processed after `RecoveryCompleted`, so they never interleave with replayed events.
+A persistent actor recovers automatically when it starts and every time it restarts. Commands that arrive during recovery are [stashed](xref:receive-actor-api#stash) and processed after `RecoveryCompleted`, so they never interleave with replayed events.
 
 Three behaviors to know about:
 
@@ -177,7 +177,7 @@ Stashing is the only difference between the two methods' callbacks. `PersistAllA
 
 The callback only runs for a batch the journal stored. There are four ways it doesn't:
 
-1. The journal rejects the batch, usually because an event can't be serialized. The whole batch is rejected: `OnPersistRejected` is called once per event, no handler runs, the callback doesn't run, and the actor continues with the next command;
+1. The journal rejects the batch, usually because an event can't be [serialized](xref:custom-serialization). The whole batch is rejected: `OnPersistRejected` is called once per event, no handler runs, the callback doesn't run, and the actor continues with the next command;
 2. The write fails. `OnPersistFailure` is called and the actor stops before the callback can run;
 3. A handler or the callback throws. The events are already stored, and the actor fails as it would for any exception in a handler. Under the default supervision it restarts, anything still pending is dropped, and recovery replays the stored events; and
 4. The actor stops or restarts before the journal confirms the write. Pending handlers and callbacks are dropped, the same as for `Persist`.

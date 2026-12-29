@@ -6,7 +6,7 @@ title: What is Akka
 
 Welcome to Akka.NET, a set of open-source libraries for designing scalable, resilient systems that
 span processor cores and networks. Akka allows you to focus on meeting business needs instead
-of writing low-level code to provide reliable behavior, fault tolerance, and high performance.
+of writing low-level code to provide reliable behavior, [fault tolerance](../actors/fault-tolerance.md), and high performance.
 
 Common practices and programming models do not address important challenges inherent in designing systems
 for modern computer architectures. To be successful, distributed systems must cope in an environment where components
@@ -18,9 +18,9 @@ To deal with these realities, Akka.NET provides:
 
 * Multi-threaded behavior without the use of low-level concurrency constructs like
    atomics or locks. You do not even need to think about memory visibility issues.
-* Transparent remote communication between systems and their components. You do
+* Transparent [remote communication](../remoting/index.md) between systems and their components. You do
    not need to write or maintain difficult networking code.
-* A clustered, high-availability architecture that is elastic, scales in or out, on demand.
+* A [clustered, high-availability architecture](../clustering/cluster-overview.md) that is elastic, scales in or out, on demand.
 
 All of these features are available through a uniform programming model: Akka.NET exploits the actor model
 to provide a level of abstraction that makes it easier to write correct concurrent, parallel and distributed systems.
@@ -40,7 +40,7 @@ But relatively recently, their applicability to the challenges of modern computi
 proved to be effective.
 
 The actor model provides an abstraction that allows you to think about your code in terms of communication, not unlike
-people in a large organization. The basic characteristic of actors is that they model the world as stateful entities
+people in a large organization. The basic characteristic of [actors](../concepts/actors.md) is that they model the world as stateful entities
 communicating with each other by explicit message passing.
 
 As computational entities, actors have these characteristics:
@@ -51,3 +51,5 @@ As computational entities, actors have these characteristics:
   * Create other (child) actors
   * Send messages to other actors
   * Stop (child) actors or themselves
+
+To see why this model fits modern multi-core and networked systems, read [what problems the actor model solves](what-problems-does-actor-model-solve.md).

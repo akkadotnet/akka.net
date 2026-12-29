@@ -273,3 +273,5 @@ Examples:
 
 [!code-csharp[SerializationSetupDocSpec](../../../src/core/Akka.Docs.Tests/Configuration/SerializationSetupDocSpec.cs?name=StringSubstitutionSample)]
 [!code-csharp[SerializationSetupDocSpec](../../../src/core/Akka.Docs.Tests/Configuration/SerializationSetupDocSpec.cs?name=ArraySubstitutionSample)]
+
+To see how Akka.NET loads this configuration, read [Akka.NET configuration](config.md) and the [AkkaConfigurationBuilder API](../hosting/configuration-builder.md).

@@ -5,7 +5,7 @@ title: Actor References, Paths and Addresses
 
 # Actor References, Paths and Addresses
 
-This chapter describes how actors are identified and located within a possibly distributed actor system. It ties into the central idea that [Actor Systems](xref:actor-systems) form intrinsic supervision hierarchies as well as that communication between actors is transparent with respect to their placement across multiple network nodes.
+This chapter describes how actors are identified and located within a possibly distributed actor system. It ties into the central idea that [Actor Systems](xref:actor-systems) form intrinsic supervision hierarchies as well as that [communication between actors is transparent](xref:location-transparency) with respect to their placement across multiple network nodes.
 
 ![Actor path](/images/ActorPath.png)
 
@@ -13,14 +13,14 @@ The above image displays the relationship between the most important entities wi
 
 ## What Is an Actor Reference?
 
-An actor reference is a subtype of `ActorRef`, whose foremost purpose is to support sending messages to the actor it represents. Each actor has access to its canonical (local) reference through the `Self` property; this reference is also included as sender reference by default for all messages sent to other actors. Conversely, during message processing the actor has access to a reference representing the sender of the current message through the sender method.
+An actor reference is a subtype of `ActorRef`, whose foremost purpose is to support [sending messages](xref:receive-actor-api#sending-messages) to the actor it represents. Each actor has access to its canonical (local) reference through the `Self` property; this reference is also included as sender reference by default for all messages sent to other actors. Conversely, during message processing the actor has access to a reference representing the sender of the current message through the sender method.
 
 There are several different types of actor references that are supported depending on the configuration of the actor system:
 
 * Purely local actor references are used by actor systems which are not configured to support networking functions. These actor references will not function if sent across a network connection to a remote CLR.
-* Local actor references when remoting is enabled are used by actor systems which support networking functions for those references which represent actors within the same CLR. In order to also be reachable when sent to other network nodes, these references include protocol and remote addressing information.
-* There is a subtype of local actor references which is used for routers. Its logical structure is the same as for the aforementioned local references, but sending a message to them dispatches to one of their children directly instead.
-* Remote actor references represent actors which are reachable using remote communication, i.e. sending messages to them will serialize the messages transparently and send them to the remote CLR.
+* Local actor references when [remoting](xref:remote-overview) is enabled are used by actor systems which support networking functions for those references which represent actors within the same CLR. In order to also be reachable when sent to other network nodes, these references include protocol and remote addressing information.
+* There is a subtype of local actor references which is used for [routers](xref:routers). Its logical structure is the same as for the aforementioned local references, but sending a message to them dispatches to one of their children directly instead.
+* Remote actor references represent actors which are reachable using remote communication, i.e. sending messages to them will [serialize the messages](xref:serialization) transparently and send them to the remote CLR.
 * There are several special types of actor references which behave like local actor references for all practical purposes:
   * `PromiseActorRef` is the special representation of a `Task` for the purpose of being completed by the response from an actor. `ICanTell.Ask` creates this actor reference.
   * `DeadLetterActorRef` is the default implementation of the dead letters service to which Akka routes all messages whose destinations are shut down or non-existent.
@@ -50,7 +50,7 @@ Each actor path has an address component, describing the protocol and location b
 "akka.tcp://my-sys@host.example.com:5678/user/service-b" // remote
 ````
 
-Here, `akka.tcp` is the default remote transport; other transports are pluggable. A remote host using UDP would be accessible by using akka.udp. The interpretation of the host and port part (i.e.``serv.example.com:5678`` in the example) depends on the transport mechanism used, but it must abide by the URI structural rules.
+Here, `akka.tcp` is the default [remote transport](xref:remote-transports); other transports are pluggable. A remote host using UDP would be accessible by using akka.udp. The interpretation of the host and port part (i.e.``serv.example.com:5678`` in the example) depends on the transport mechanism used, but it must abide by the URI structural rules.
 
 ### Logical Actor Paths
 
@@ -58,7 +58,7 @@ The unique path obtained by following the parental supervision links towards the
 
 ### Physical Actor Paths
 
-While the logical actor path describes the functional location within one actor system, configuration-based remote deployment means that an actor may be created on a different network host than its parent, i.e. within a different actor system. In this case, following the actor path from the root guardian up entails traversing the network, which is a costly operation. Therefore, each actor also has a physical path, starting at the root guardian of the actor system where the actual actor object resides. Using this path as sender reference when querying other actors will let them reply directly to this actor, minimizing delays incurred by routing.
+While the logical actor path describes the functional location within one actor system, configuration-based [remote deployment](xref:remote-deployment) means that an actor may be created on a different network host than its parent, i.e. within a different actor system. In this case, following the actor path from the root guardian up entails traversing the network, which is a costly operation. Therefore, each actor also has a physical path, starting at the root guardian of the actor system where the actual actor object resides. Using this path as sender reference when querying other actors will let them reply directly to this actor, minimizing delays incurred by routing.
 
 One important aspect is that a physical actor path never spans multiple actor systems or CLRs. This means that the logical path (supervision hierarchy) and the physical path (actor deployment) of an actor may diverge if one of its ancestors is remotely supervised.
 
@@ -126,7 +126,7 @@ When an actor is terminated, its reference will point to the dead letter mailbox
 
 It may be the right thing to do in very specific circumstances, but make sure to confine the handling of this precisely to the actor's supervisor, because that is the only actor which can reliably detect proper de-registration of the name, before which creation of the new child will fail.
 
-It may also be required during testing, when the test subject depends on being instantiated at a specific path. In that case it is best to mock its supervisor so that it will forward the Terminated message to the appropriate point in the test procedure, enabling the latter to await proper de-registration of the name.
+It may also be required during [testing](xref:testing-actor-systems), when the test subject depends on being instantiated at a specific path. In that case it is best to mock its supervisor so that it will forward the Terminated message to the appropriate point in the test procedure, enabling the latter to await proper de-registration of the name.
 
 ## The Interplay with Remote Deployment
 

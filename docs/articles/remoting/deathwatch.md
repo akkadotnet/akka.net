@@ -5,7 +5,7 @@ title: Detecting & Handling Network Failures with Remote DeathWatch
 
 # Detecting and Handling Network Failures with Remote DeathWatch
 
-Programmers often fall victim to the [fallacies of distributed computing](http://blog.fogcreek.com/eight-fallacies-of-distributed-computing-tech-talk/) when building networked applications, so in this section we want to spend some time address both the realities of network programming AND how to deal with those realities powerfully with Akka.Remote.
+Programmers often fall victim to the [fallacies of distributed computing](http://blog.fogcreek.com/eight-fallacies-of-distributed-computing-tech-talk/) when building networked applications, so in this section we want to spend some time address both the realities of network programming AND how to deal with those realities powerfully with [Akka.Remote](xref:remote-overview).
 
 Akka.Remote gives us the ability to handle and respond to network failures by extending [Actor life cycle monitoring (DeathWatch)](xref:receive-actor-api#lifecycle-monitoring-deathwatch) to work across the network.
 
@@ -40,7 +40,7 @@ public class MyActor : ReceiveActor{
 Under Akka.Remote, you will receive a `Terminated` message from remote DeathWatch under the following two circumstances:
 
 1. **The remote actor was gracefully terminated**, meaning that the actor or an actor above it on the hierarchy was explicitly terminated. The network is still healthy.
-2. **The association between the two remote actor systems has disassociated**; this can mean that there was a network failure or that the remote process crashed. In either case, we assume that the remote actor is dead and receive a `Terminated` message.
+2. **The association between the two remote [actor systems](xref:actor-systems) has disassociated**; this can mean that there was a network failure or that the remote process crashed. In either case, we assume that the remote actor is dead and receive a `Terminated` message.
 
 ### Different Types of `DeathWatch` Notifications
 

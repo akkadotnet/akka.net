@@ -5,7 +5,7 @@ uid: akka-management
 
 # Automatic Cluster Formation with Akka.Management
 
-Akka.Management is a toolkit for managing and bootstrapping Akka.NET clusters in dynamic environments. It provides HTTP endpoints for cluster coordination, integrates with Akka.Discovery for service discovery, and enables safe, automated cluster formation using Cluster Bootstrap.
+Akka.Management is a toolkit for managing and bootstrapping [Akka.NET clusters](../clustering/cluster-overview.md) in dynamic environments. It provides HTTP endpoints for cluster coordination, integrates with Akka.Discovery for service discovery, and enables safe, automated cluster formation using Cluster Bootstrap.
 
 ## Video: Form Akka.NET Clusters Dynamically with Akka.Management and Akka.Discovery
 
@@ -41,7 +41,7 @@ The following images illustrate the cluster formation process with Akka.Manageme
 
 ![12-node Akka.NET cluster with 5 node split, including all 3 seed nodes](../../images/cluster/akka-management/seed-nodes-2.png)
 
-*If a network partition occurs, static seed nodes can lead to split-brain scenarios, where two separate clusters form. Akka.Management is not present to coordinate or prevent this; recovery is manual and error-prone.*
+*If a network partition occurs, static seed nodes can lead to [split-brain scenarios](../clustering/split-brain-resolver.md), where two separate clusters form. Akka.Management is not present to coordinate or prevent this; recovery is manual and error-prone.*
 
 ### 3. Dynamic Discovery Startup
 
@@ -72,7 +72,7 @@ The following images illustrate the cluster formation process with Akka.Manageme
 * **Always clear out static `SeedNodes`** when using Akka.Management and Cluster Bootstrap.
 * Use a supported Akka.Discovery plugin for your environment (Azure, AWS, Kubernetes, etc.).
 * Set `requiredContactPoints` to a safe value (never 1) to avoid split-brain scenarios.
-* Use Akka.Hosting for modern, type-safe configuration.
+* Use [Akka.Hosting](../hosting/index.md) for modern, type-safe configuration.
 
 ## Example Configuration with Akka.Hosting
 

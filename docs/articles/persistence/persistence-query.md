@@ -4,9 +4,9 @@ title: Persistence Query
 ---
 # Persistence Query
 
-A persistent actor writes every event to its journal, but it only reads those events back during its own recovery. The moment you need events from outside that one actor, to build a read model, feed a report, or publish to another system, you need another way in.
+A persistent actor writes every event to its [journal](xref:storage-plugins), but it only reads those events back during its own recovery. The moment you need events from outside that one actor, to build a read model, feed a report, or publish to another system, you need another way in.
 
-Akka.Persistence.Query is that way in. It defines a set of query interfaces that journal plugins implement, and every query returns its events as an Akka.Streams `Source`, so you can filter, batch and throttle them with ordinary stream stages.
+Akka.Persistence.Query is that way in. It defines a set of query interfaces that journal plugins implement, and every query returns its events as an [Akka.Streams](xref:streams-introduction) `Source`, so you can filter, batch and throttle them with ordinary stream stages.
 
 The most common use is the read side of CQRS: persistent actors write events, and projections read those events and write them into tables shaped for the queries your application runs. Persistence Query moves the data. It isn't the read-side database, and user-facing reads should go to the read model, not to the journal.
 
@@ -126,7 +126,7 @@ Akka.Persistence.TCK includes `FromEndOffsetSpec`, an opt-in spec that checks `E
 
 ## Building Projections
 
-A projection reads events from a query, transforms them, and writes the result somewhere else. Because the query is an Akka.Streams `Source`, the usual stream stages do the work:
+A projection reads events from a query, transforms them, and writes the result somewhere else. Because the query is an Akka.Streams `Source`, the usual [stream stages](xref:streams-builtin-stages) do the work:
 
 1. `Select` converts each event into the read side's types;
 2. `Grouped` or `GroupedWithin` batches writes, so the read-side database sees one insert per batch instead of one per event; and
@@ -165,12 +165,12 @@ And this one checks the `FromEnd` query from earlier:
 The in-memory read journal has limits you should know about:
 
 1. Live queries poll every `refresh-interval`, 3 seconds by default. A test that writes an event and then waits for a live query to see it can take that long, so lower the interval in tests that depend on it, or use the current queries, which see every acknowledged write;
-2. Events never leave memory and are never serialized, so these tests can't catch a serialization problem or a plugin's ordering rules. Keep at least one integration test against your real plugin; and
+2. Events never leave memory and are never serialized, so these tests can't catch a [serialization](xref:serialization) problem or a plugin's ordering rules. Keep at least one integration test against your real plugin; and
 3. Offsets are `Sequence` positions in the journal's memory. They're only meaningful within one `ActorSystem`, so don't store them anywhere that outlives the test.
 
 ## Configuration Reference
 
-Each read journal reads its settings from the HOCON path that matches its identifier. These are the in-memory read journal's settings and their defaults:
+Each read journal reads its settings from the [HOCON](xref:hocon) path that matches its identifier. These are the in-memory read journal's settings and their defaults:
 
 ```hocon
 akka.persistence.query.journal.inmem {
