@@ -135,7 +135,7 @@ All Akka.Hosting packages ship from the akka.net repository with the same versio
 Plugins outside this repository ship their own `AkkaConfigurationBuilder` extensions. Akka.Persistence.Sql.Hosting is the recommended SQL persistence plugin, and Akka.Management and the Akka.Discovery plugins include Hosting support in their main packages. See [Persistence with Akka.Hosting](persistence.md) and [Akka.Management](../discovery/akka-management.md).
 
 > [!NOTE]
-> Akka.Hosting doesn't support .NET MAUI. `AddAkka` starts the `ActorSystem` from a hosted service, and [MAUI doesn't start those](https://github.com/dotnet/maui/issues/2244), so it throws `PlatformNotSupportedException`. Create the `ActorSystem` with `ActorSystem.Create` instead. The old `Akka.Hosting.Maui` package hasn't been updated for Akka.NET 1.6.
+> `AddAkka` throws `PlatformNotSupportedException` on .NET MAUI. Install `Akka.Hosting.Maui` and call `AddAkkaMaui` instead.
 
 ## In This Section
 
