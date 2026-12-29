@@ -6,7 +6,6 @@
 //-----------------------------------------------------------------------
 
 using System;
-using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
@@ -115,100 +114,10 @@ namespace Akka.Hosting.Maui
         {
             var akka = services.GetRequiredService<MauiAkkaService>();
 
-            // Blocks Build() until the ActorSystem is up, like IHost.StartAsync does before an app runs.
-            // A failed start throws out of Build().
-            StartupSynchronizationContext.Run(() => akka.StartAsync(CancellationToken.None));
-        }
-    }
-
-    /// <summary>
-    /// INTERNAL API
-    /// </summary>
-    /// <remarks>
-    /// Startup has to run on the UI thread, because <c>akka.actor.synchronized-dispatcher</c> captures the current
-    /// <see cref="SynchronizationContext"/> when an actor is created. But Build() blocks that thread, so an <c>await</c>
-    /// that posts back to it would deadlock. While startup runs, this context runs posted work on the blocked thread;
-    /// after that it passes everything on to the UI thread's own context.
-    /// </remarks>
-    internal sealed class StartupSynchronizationContext : SynchronizationContext
-    {
-        private readonly SynchronizationContext _ui;
-        private readonly Queue<(SendOrPostCallback Callback, object? State)> _work = new();
-        private bool _started;
-
-        private StartupSynchronizationContext(SynchronizationContext ui) => _ui = ui;
-
-        public static void Run(Func<Task> start)
-        {
-            var ui = Current;
-            if (ui is null)
-            {
-                start().GetAwaiter().GetResult();
-                return;
-            }
-
-            var context = new StartupSynchronizationContext(ui);
-            SetSynchronizationContext(context);
-            try
-            {
-                var startup = start();
-                // wakes the loop below if startup completes on another thread
-                startup.ContinueWith(_ => context.Post(_ => { }, null), TaskScheduler.Default);
-                while (!startup.IsCompleted)
-                {
-                    var (callback, state) = context.Take();
-                    callback(state);
-                }
-
-                startup.GetAwaiter().GetResult();
-            }
-            finally
-            {
-                context.HandOver();
-                SetSynchronizationContext(ui);
-            }
-        }
-
-        public override void Post(SendOrPostCallback d, object? state)
-        {
-            lock (_work)
-            {
-                if (_started)
-                {
-                    _ui.Post(d, state);
-                    return;
-                }
-
-                _work.Enqueue((d, state));
-                Monitor.Pulse(_work);
-            }
-        }
-
-        public override void Send(SendOrPostCallback d, object? state) => _ui.Send(d, state);
-
-        public override SynchronizationContext CreateCopy() => this;
-
-        private (SendOrPostCallback Callback, object? State) Take()
-        {
-            lock (_work)
-            {
-                while (_work.Count == 0)
-                    Monitor.Wait(_work);
-
-                return _work.Dequeue();
-            }
-        }
-
-        // Work that is left over (such as UI actors that have just been created) runs after Build() returns.
-        private void HandOver()
-        {
-            lock (_work)
-            {
-                while (_work.TryDequeue(out var work))
-                    _ui.Post(work.Callback, work.State);
-
-                _started = true;
-            }
+            // Blocks Build() until the ActorSystem is up, like IHost.StartAsync does before an app runs. Task.Run keeps
+            // the start off the UI thread's SynchronizationContext, so a continuation inside StartAsync that is not
+            // ConfigureAwait(false) cannot deadlock against this wait. A failed start throws out of Build().
+            Task.Run(() => akka.StartAsync(CancellationToken.None)).GetAwaiter().GetResult();
         }
     }
 }

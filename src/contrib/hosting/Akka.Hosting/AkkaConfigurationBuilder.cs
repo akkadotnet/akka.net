@@ -561,16 +561,14 @@ namespace Akka.Hosting
 
             var registry = ActorRegistry.For(sys);
 
-            // No ConfigureAwait(false) here: on a UI thread, every callback has to run on that thread so it can
-            // create actors that use akka.actor.synchronized-dispatcher.
             foreach (var starter in _actorStarters)
             {
-                await starter(sys, registry);
+                await starter(sys, registry).ConfigureAwait(false);
             }
 
             foreach (var startupTask in _startupTasks)
             {
-                await startupTask(sys, registry);
+                await startupTask(sys, registry).ConfigureAwait(false);
             }
 
             return sys;

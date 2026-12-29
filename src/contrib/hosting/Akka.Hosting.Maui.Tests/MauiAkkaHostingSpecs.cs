@@ -6,11 +6,9 @@
 //-----------------------------------------------------------------------
 
 using System;
-using System.Collections.Concurrent;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
-using Akka.Dispatch;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Maui.Hosting;
@@ -38,54 +36,6 @@ public sealed class MauiAkkaHostingSpecs
         }
 
         public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-    }
-
-    private sealed class ThreadIdActor : ReceiveActor
-    {
-        public ThreadIdActor() => ReceiveAny(_ => Sender.Tell(Environment.CurrentManagedThreadId));
-    }
-
-    /// <summary>
-    /// A single thread that runs the work posted to it in order, like the UI thread of a MAUI app.
-    /// </summary>
-    private sealed class UiThread : SynchronizationContext, IDisposable
-    {
-        private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> _work = new();
-        private readonly Thread _thread;
-
-        public UiThread()
-        {
-            _thread = new Thread(() =>
-            {
-                SetSynchronizationContext(this);
-                foreach (var (callback, state) in _work.GetConsumingEnumerable())
-                    callback(state);
-            }) { IsBackground = true };
-            _thread.Start();
-        }
-
-        public int ThreadId => _thread.ManagedThreadId;
-
-        public override void Post(SendOrPostCallback d, object? state) => _work.Add((d, state));
-
-        public Task<T> RunAsync<T>(Func<T> func)
-        {
-            var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-            Post(_ =>
-            {
-                try
-                {
-                    result.SetResult(func());
-                }
-                catch (Exception ex)
-                {
-                    result.SetException(ex);
-                }
-            }, null);
-            return result.Task;
-        }
-
-        public void Dispose() => _work.CompleteAdding();
     }
 
     private static void AddEcho(AkkaConfigurationBuilder builder) =>
@@ -157,27 +107,5 @@ public sealed class MauiAkkaHostingSpecs
 
         var ex = Assert.Throws<InvalidOperationException>(() => builder.Build());
         Assert.Equal("startup failure", ex.Message);
-    }
-
-    [Theory(DisplayName = "Should_RunActorOnUiThread_When_WithActorsUsesSynchronizedDispatcher")]
-    [InlineData(false)]
-    [InlineData(true)] // an earlier callback that resumes on the UI thread must not deadlock Build()
-    public async Task Should_RunActorOnUiThread_When_WithActorsUsesSynchronizedDispatcher(bool awaitFirst)
-    {
-        using var ui = new UiThread();
-        var builder = MauiApp.CreateBuilder();
-        builder.Services.AddAkkaMaui("maui-ui-thread", b =>
-        {
-            if (awaitFirst)
-                b.WithActors(async (_, _) => await Task.Yield());
-
-            b.WithActors((system, registry) => registry.Register<ThreadIdActor>(system.ActorOf(
-                Props.Create(() => new ThreadIdActor()).WithDispatcher(Dispatchers.SynchronizedDispatcherId))));
-        });
-
-        await using var app = await ui.RunAsync(builder.Build).WaitAsync(Timeout, TestContext.Current.CancellationToken);
-
-        var actor = app.Services.GetRequiredService<ActorRegistry>().Get<ThreadIdActor>();
-        Assert.Equal(ui.ThreadId, await actor.Ask<int>("thread", Timeout, TestContext.Current.CancellationToken));
     }
 }
