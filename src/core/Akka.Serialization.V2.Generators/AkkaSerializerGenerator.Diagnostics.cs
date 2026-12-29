@@ -673,11 +673,6 @@ public sealed partial class AkkaSerializerGenerator
         "Akka.Serialization.V2", DiagnosticSeverity.Error, isEnabledByDefault: true,
         customTags: [WellKnownDiagnosticTags.NotConfigurable]);
 
-    private static readonly DiagnosticDescriptor WireContractSnapshot = new(
-        "AKKASG064", "Wire contract snapshot", "Wire contract available to the inspection tool",
-        "Akka.Serialization.V2", DiagnosticSeverity.Hidden, isEnabledByDefault: true,
-        customTags: [WellKnownDiagnosticTags.NotConfigurable]);
-
     /// <summary>
     /// Resolves a <see cref="DiagnosticKey"/> to the exact <see cref="DiagnosticDescriptor"/> field
     /// above it names, and turns a <see cref="DiagnosticSpec"/> into a real <see cref="Diagnostic"/>

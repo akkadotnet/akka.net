@@ -7,6 +7,7 @@
 #nullable enable
 
 using System.Collections.Immutable;
+using System.Linq;
 using System.Threading;
 using Akka.Serialization.V2.Tests.Harness;
 using FluentAssertions;
@@ -42,15 +43,15 @@ public sealed class WireProjectionSpec
         public sealed record Item([property: AkkaField(2)] int Value);
         """;
 
-    private static readonly AdditionalText Inspect = new TextFile("Akka.WireFormat.Inspect", "130007");
-
+    // Enroll with two empty files and collect the lines the build asks for, as a user does.
     private static string Describe(string source)
     {
-        var result = GeneratorTestHarness.RunWithAdditionalTexts(source, Inspect);
+        var result = Validate(source, "");
         result.CompileDiagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
-        var snapshot = result.GeneratorDiagnostics.Should().ContainSingle().Which;
-        snapshot.Id.Should().Be("AKKASG064");
-        return snapshot.Properties["schema"]!;
+        result.GeneratorDiagnostics.Should().NotBeEmpty().And.OnlyContain(d => d.Id == "AKKASG062");
+        const string marker = "Unshipped.txt: ";
+        return string.Concat(result.GeneratorDiagnostics.Select(d => d.GetMessage(null))
+            .Select(text => text.Substring(text.IndexOf(marker) + marker.Length) + "\n"));
     }
 
     private static Harness.GeneratorRunResult Validate(string source, string shipped, string pending = "") =>

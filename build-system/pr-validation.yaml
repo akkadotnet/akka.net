@@ -531,6 +531,6 @@ jobs:
       name: "nuget_pack"
       displayName: "NuGet Pack"
       vmImage: "windows-latest"
-      command: "dotnet pack -c Release -o bin/nuget && pwsh -NoProfile -File scripts/Test-AkkaWire.ps1 -Packages bin/nuget"
+      command: "dotnet pack -c Release -o bin/nuget"
       outputDirectory: "bin/nuget"
       artifactName: "nuget_pack-$(Build.BuildId)"

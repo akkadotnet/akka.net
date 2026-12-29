@@ -22,7 +22,6 @@ public sealed partial class AkkaSerializerGenerator
 {
     private const string ShippedWireBaselineSuffix = ".WireFormat.Shipped.txt";
     private const string UnshippedWireBaselineSuffix = ".WireFormat.Unshipped.txt";
-    private const string InspectionRequest = "Akka.WireFormat.Inspect";
     private const string WireBaselineSeparator = " = ";
     private const string WireNameSeparator = ": ";
     private const string WireFormatterPrefix = "Formatter<";
@@ -44,16 +43,12 @@ public sealed partial class AkkaSerializerGenerator
     }
 
     private static bool IsWireBaseline(string path) =>
-        Path.GetFileName(path) == InspectionRequest ||
         path.EndsWith(ShippedWireBaselineSuffix, StringComparison.Ordinal)
         || path.EndsWith(UnshippedWireBaselineSuffix, StringComparison.Ordinal);
 
     private static WireBaselineFile ReadWireBaseline(AdditionalText file, CancellationToken cancellationToken)
     {
         var fileName = Path.GetFileName(file.Path);
-        if (fileName == InspectionRequest)
-            return new WireBaselineFile(string.Empty, false, file.Path, file.GetText(cancellationToken));
-
         var isShipped = fileName.EndsWith(ShippedWireBaselineSuffix, StringComparison.Ordinal);
         var suffix = isShipped ? ShippedWireBaselineSuffix : UnshippedWireBaselineSuffix;
         return new WireBaselineFile(fileName.Substring(0, fileName.Length - suffix.Length),
@@ -66,48 +61,27 @@ public sealed partial class AkkaSerializerGenerator
         if (files.IsEmpty)
             return;
 
-        // Only the tool supplies an in-memory request. Use one projection for both inspection
-        // and diagnostics so an inspection can never change the compatibility decision.
-        var filter = files.FirstOrDefault(file => Path.GetFileName(file.Path) == InspectionRequest)?.Text?.ToString();
-        var tracked = files.Where(file => Path.GetFileName(file.Path) != InspectionRequest)
-            .ToLookup(file => file.Serializer, StringComparer.Ordinal);
+        var tracked = files.ToLookup(file => file.Serializer, StringComparer.Ordinal);
         var unmatched = new HashSet<string>(tracked.Select(group => group.Key), StringComparer.Ordinal);
         foreach (var serializer in serializers)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
             var name = serializer.Serializer.Key.MetadataName;
-            var enrolled = unmatched.Remove(name);
-            if (!enrolled && filter is null)
+            if (!unmatched.Remove(name))
                 continue;
 
             // The regular generator diagnostics explain why there is no effective wire contract yet.
             if (!CanEmitSerializer(serializer))
                 continue;
 
-            var id = serializer.Serializer.SerializerId.ToString(CultureInfo.InvariantCulture);
-            var inspect = filter == "*" || filter == id || (filter == "tracked" && enrolled);
-            if (!enrolled && !inspect)
-                continue;
-
             if (ProjectWireContract(context, serializer, locations, compilation) is not { } contract)
-                continue;
-
-            if (inspect)
-            {
-                var properties = ImmutableDictionary<string, string?>.Empty
-                    .Add("serializer", name).Add("id", id)
-                    .Add("schema", string.Concat(contract.Select(row => row.BaselineLine + "\n")));
-                context.ReportDiagnostic(Diagnostic.Create(WireContractSnapshot, Location.None, properties));
-            }
-
-            if (!enrolled)
                 continue;
 
             var pair = tracked[name].ToArray();
             if (pair.Length != 2 || pair[0].IsShipped == pair[1].IsShipped)
             {
                 context.ReportDiagnostic(Diagnostic.Create(InvalidWireBaseline, pair[0].LineLocation(default),
-                    $"Serializer '{name}' needs exactly one shipped and one unshipped wire baseline"));
+                    $"Serializer '{name}' needs exactly one '{name}{ShippedWireBaselineSuffix}' and one '{name}{UnshippedWireBaselineSuffix}'. Both may be empty"));
                 continue;
             }
 
@@ -128,7 +102,7 @@ public sealed partial class AkkaSerializerGenerator
             if (shipped.Count != 0 && !shipped.ContainsKey("serializer-id"))
             {
                 context.ReportDiagnostic(Diagnostic.Create(InvalidWireBaseline, shippedFile.LineLocation(default),
-                    "A nonempty shipped wire baseline must include serializer-id"));
+                    "A shipped wire baseline with entries must include serializer-id. Move that line from the unshipped file too"));
                 continue;
             }
 
@@ -139,7 +113,7 @@ public sealed partial class AkkaSerializerGenerator
         foreach (var name in unmatched.OrderBy(name => name, StringComparer.Ordinal))
         {
             context.ReportDiagnostic(Diagnostic.Create(InvalidWireBaseline, tracked[name].First().LineLocation(default),
-                $"No generated serializer named '{name}' matches the wire baseline filenames"));
+                $"No generated serializer is named '{name}'. Start both file names with the serializer's full type name, or delete the files if the serializer is gone"));
         }
     }
 
@@ -205,8 +179,7 @@ public sealed partial class AkkaSerializerGenerator
         {
             if (!current.ContainsKey(entry.Key))
                 context.ReportDiagnostic(Diagnostic.Create(UnshippedWireContractOutOfDate, entry.Value.Location,
-                    ImmutableDictionary<string, string?>.Empty.Add("serializer", serializer), serializer,
-                    $"has a stale entry. Remove '{entry.Key}' from the unshipped wire baseline with 'dotnet akka-wire update'"));
+                    serializer, $"no longer has '{entry.Key}'. Remove its line from {serializer}{UnshippedWireBaselineSuffix}"));
         }
 
         foreach (var wire in current.Values)
@@ -217,10 +190,12 @@ public sealed partial class AkkaSerializerGenerator
             if (wire.RequiredBy is { } message && shipped.ContainsKey(message))
                 context.ReportDiagnostic(Diagnostic.Create(ShippedWireContractChanged, WireSourceLocation(wire.Source, locations), serializer,
                     $"added required '{wire.Key}' to shipped '{message}'. Make the field nullable or supply a constructor default"));
-            else if (!unshipped.TryGetValue(wire.Key, out var entry) || wire.Value != entry.Value)
+            else if (!unshipped.TryGetValue(wire.Key, out var entry))
                 context.ReportDiagnostic(Diagnostic.Create(UnshippedWireContractOutOfDate, WireSourceLocation(wire.Source, locations),
-                    ImmutableDictionary<string, string?>.Empty.Add("serializer", serializer), serializer,
-                    $"needs '{wire.BaselineLine}' in its unshipped wire baseline. Review with 'dotnet akka-wire update --dry-run'"));
+                    serializer, $"has an unrecorded wire entry. Put this line in {serializer}{UnshippedWireBaselineSuffix}: {wire.BaselineLine}"));
+            else if (wire.Value != entry.Value)
+                context.ReportDiagnostic(Diagnostic.Create(UnshippedWireContractOutOfDate, entry.Location,
+                    serializer, $"changed an unshipped wire entry. Replace this line with: {wire.BaselineLine}"));
         }
     }
 
