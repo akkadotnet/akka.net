@@ -10,6 +10,7 @@
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
         <Nullable>enable</Nullable>
     </PropertyGroup>
+    <Import Project="..\..\..\core\Akka.Serialization.V2\Akka.Serialization.V2.targets" />
 
     <ItemGroup>
       <ProjectReference Include="..\..\..\core\Akka.Cluster\Akka.Cluster.csproj" />
