@@ -32,10 +32,16 @@ namespace Akka.Hosting.Maui
     /// <c>WithActors</c> / <c>StartActors</c> callback has run - the same guarantee <c>IHost.StartAsync</c> gives.
     /// </para>
     /// <para>
+    /// Startup runs on the UI thread, so a callback can create actors that use <c>akka.actor.synchronized-dispatcher</c>.
+    /// <c>Build()</c> blocks that thread: a callback that waits for work another thread sends to the UI thread hangs the app.
+    /// </para>
+    /// <para>
     /// Shutdown: the <see cref="ActorSystem"/> is a singleton in the app's service provider, so disposing the
     /// <c>MauiApp</c> terminates it, and <see cref="CoordinatedShutdown"/> also runs on process exit by default
-    /// (<c>akka.coordinated-shutdown.run-by-clr-shutdown-hook</c>). Mobile platforms can kill an app without either;
-    /// call <c>CoordinatedShutdown.Get(system).Run(...)</c> from your app's lifecycle events if you need a clean stop.
+    /// (<c>akka.coordinated-shutdown.run-by-clr-shutdown-hook</c>). Mobile platforms can kill an app without either.
+    /// Nothing restarts the <see cref="ActorSystem"/>, so run <see cref="CoordinatedShutdown"/> yourself only when the app
+    /// is exiting for good, never when it sleeps or a window is destroyed. Sleep and resume are not handled. If the
+    /// <see cref="ActorSystem"/> terminates, the app keeps running without actors; Akka.Hosting.Maui 1.5.8 quit the app.
     /// </para>
     /// </remarks>
     public static class MauiAkkaHostingExtensions
