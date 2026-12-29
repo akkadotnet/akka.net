@@ -331,11 +331,7 @@ namespace Akka.Streams.Tests.Dsl
                     return Option<((int, int), int)>.None;
                 
                 return ((b, a + b), a);
-            }).RunAggregate(new LinkedList<int>(), (ints, i) =>
-            {
-                ints.AddFirst(i);
-                return ints;
-            }, Materializer).Result.Should().Equal(Expected);
+            }).RunAggregate(ImmutableStack<int>.Empty, (ints, i) => ints.Push(i), Materializer).Result.Should().Equal(Expected);
         }
 
         [Fact]
@@ -351,11 +347,7 @@ namespace Akka.Streams.Tests.Dsl
                         throw new Exception("expected");
                     
                     return ((b, a + b), a).AsOption();
-                }).RunAggregate(new LinkedList<int>(), (ints, i) =>
-                {
-                    ints.AddFirst(i);
-                    return ints;
-                }, Materializer);
+                }).RunAggregate(ImmutableStack<int>.Empty, (ints, i) => ints.Push(i), Materializer);
                 task.Invoking(t => t.Wait(TimeSpan.FromSeconds(3)))
                     .Should().Throw<Exception>()
                     .WithMessage("expected");
@@ -373,11 +365,7 @@ namespace Akka.Streams.Tests.Dsl
                     return Task.FromResult(Option<((int, int), int)>.None);
                 
                 return Task.FromResult(((b, a + b), a).AsOption());
-            }).RunAggregate(new LinkedList<int>(), (ints, i) =>
-            {
-                ints.AddFirst(i);
-                return ints;
-            }, Materializer).Result.Should().Equal(Expected);
+            }).RunAggregate(ImmutableStack<int>.Empty, (ints, i) => ints.Push(i), Materializer).Result.Should().Equal(Expected);
         }
 
         [Fact]
@@ -390,11 +378,7 @@ namespace Akka.Streams.Tests.Dsl
                 return((b, a + b), a).AsOption();
             })
             .Take(36)
-            .RunAggregate(new LinkedList<int>(), (ints, i) =>
-            {
-                ints.AddFirst(i);
-                return ints;
-            }, Materializer).Result.Should().Equal(Expected);
+            .RunAggregate(ImmutableStack<int>.Empty, (ints, i) => ints.Push(i), Materializer).Result.Should().Equal(Expected);
         }
 
         [Fact]

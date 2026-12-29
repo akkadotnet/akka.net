@@ -202,11 +202,7 @@ namespace Akka.Streams.Tests.Dsl
         [Fact]
         public void Delimiter_bytes_based_framing_must_work_with_empty_streams()
         {
-            var task = Source.Empty<ReadOnlySequence<byte>>().Via(SimpleLines("\n", 256)).RunAggregate(new List<string>(), (list, s) =>
-            {
-                list.Add(s);
-                return list;
-            }, Materializer);
+            var task = Source.Empty<ReadOnlySequence<byte>>().Via(SimpleLines("\n", 256)).RunAggregate(ImmutableList<string>.Empty, (list, s) => list.Add(s), Materializer);
             task.Wait(TimeSpan.FromSeconds(3)).Should().BeTrue();
             task.Result.Should().BeEmpty();
         }
@@ -391,11 +387,7 @@ namespace Akka.Streams.Tests.Dsl
         {
             var task = Source.Empty<ReadOnlySequence<byte>>()
                 .Via(Framing.LengthField(4, int.MaxValue, 0, ByteOrder.BigEndian))
-                .RunAggregate(new List<ReadOnlySequence<byte>>(), (list, s) =>
-                {
-                    list.Add(s);
-                    return list;
-                }, Materializer);
+                .RunAggregate(ImmutableList<ReadOnlySequence<byte>>.Empty, (list, s) => list.Add(s), Materializer);
 
             task.Wait(TimeSpan.FromSeconds(3)).Should().BeTrue();
             task.Result.Should().BeEmpty();
@@ -406,20 +398,12 @@ namespace Akka.Streams.Tests.Dsl
         {
             var task1 = Source.Single(Encode(ReferenceChunk.Slice(0, 100), 0, 1, ByteOrder.BigEndian))
                 .Via(Framing.LengthField(1, 99, 0, ByteOrder.BigEndian))
-                .RunAggregate(new List<ReadOnlySequence<byte>>(), (list, s) =>
-                {
-                    list.Add(s);
-                    return list;
-                }, Materializer);
+                .RunAggregate(ImmutableList<ReadOnlySequence<byte>>.Empty, (list, s) => list.Add(s), Materializer);
             task1.Invoking(t => t.Wait(TimeSpan.FromSeconds(3))).Should().Throw<Framing.FramingException>();
 
             var task2 = Source.Single(Encode(ReferenceChunk.Slice(0, 100), 49, 1, ByteOrder.BigEndian))
                 .Via(Framing.LengthField(1, 100, 0, ByteOrder.BigEndian))
-                .RunAggregate(new List<ReadOnlySequence<byte>>(), (list, s) =>
-                {
-                    list.Add(s);
-                    return list;
-                }, Materializer);
+                .RunAggregate(ImmutableList<ReadOnlySequence<byte>>.Empty, (list, s) => list.Add(s), Materializer);
             task2.Invoking(t => t.Wait(TimeSpan.FromSeconds(3))).Should().Throw<Framing.FramingException>();
         }
 
