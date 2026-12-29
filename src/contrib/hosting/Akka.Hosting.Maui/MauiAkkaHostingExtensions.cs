@@ -31,8 +31,9 @@ namespace Akka.Hosting.Maui
     /// <c>WithActors</c> / <c>StartActors</c> callback has run - the same guarantee <c>IHost.StartAsync</c> gives.
     /// </para>
     /// <para>
-    /// Startup runs on the UI thread, so a callback can create actors that use <c>akka.actor.synchronized-dispatcher</c>.
-    /// <c>Build()</c> blocks that thread: a callback that waits for work another thread sends to the UI thread hangs the app.
+    /// <c>Build()</c> blocks the UI thread until startup finishes, and the callbacks run on another thread. A callback that
+    /// waits for work sent to the UI thread hangs the app. Create actors that use
+    /// <c>akka.actor.synchronized-dispatcher</c> after <c>Build()</c>, on the UI thread; creating one in a callback throws.
     /// </para>
     /// <para>
     /// Shutdown: the <see cref="ActorSystem"/> is a singleton in the app's service provider, so disposing the

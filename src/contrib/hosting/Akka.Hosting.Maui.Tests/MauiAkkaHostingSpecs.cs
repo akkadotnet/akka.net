@@ -38,6 +38,12 @@ public sealed class MauiAkkaHostingSpecs
         public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
+    // Never runs posted work, like a UI thread that Build() is blocking
+    private sealed class BlockedUiContext : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state) { }
+    }
+
     private static void AddEcho(AkkaConfigurationBuilder builder) =>
         builder.WithActors((system, registry) => registry.Register<EchoActor>(system.ActorOf(Props.Create(() => new EchoActor()), "echo")));
 
@@ -96,6 +102,28 @@ public sealed class MauiAkkaHostingSpecs
 
         var terminated = await Task.WhenAny(system.WhenTerminated, Task.Delay(Timeout, TestContext.Current.CancellationToken));
         Assert.Same(system.WhenTerminated, terminated);
+    }
+
+    [Fact(DisplayName = "Should_NotDeadlock_When_StartupCallbackAwaitsOnUiThread")]
+    public async Task Should_NotDeadlock_When_StartupCallbackAwaitsOnUiThread()
+    {
+        var builder = MauiApp.CreateBuilder();
+        builder.Services.AddAkkaMaui("maui-await", b => b.WithActors(async (_, _) => await Task.Yield()));
+
+        var built = Task.Run(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new BlockedUiContext());
+            try
+            {
+                return builder.Build();
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(null);
+            }
+        }, TestContext.Current.CancellationToken);
+
+        await using var app = await built.WaitAsync(Timeout, TestContext.Current.CancellationToken);
     }
 
     [Fact(DisplayName = "Should_ThrowFromBuild_When_ActorSystemFailsToStart")]

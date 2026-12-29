@@ -163,10 +163,12 @@ public static class MauiProgram
 }
 ```
 
-Startup runs on the UI thread, and `Build()` blocks that thread until startup has finished. A `WithActors` callback can use `await`, and it can create actors that update the UI through the [`akka.actor.synchronized-dispatcher`](../actors/dispatchers.md#synchronizeddispatcher). Those actors can start before the first page exists.
+`Build()` blocks the UI thread until startup has finished, and the `WithActors` callbacks run on another thread. A callback can use `await`, but it must not touch the UI.
 
 > [!WARNING]
-> Don't make a startup callback wait for work that another thread or actor sends to the UI thread, for example with `MainThread.BeginInvokeOnMainThread` or `Dispatcher.Dispatch`. That work can't run until `Build()` returns, so the app hangs at startup.
+> Don't make a startup callback wait for work sent to the UI thread, for example with `MainThread.InvokeOnMainThreadAsync`. That work can't run until `Build()` returns, so the app hangs at startup.
+
+Create actors that use the [`akka.actor.synchronized-dispatcher`](../actors/dispatchers.md#synchronizeddispatcher) after `Build()`, on the UI thread, for example when your first page is created. Creating one in `WithActors` throws. `Akka.Hosting.Maui` 1.5.8 allowed it, so move that code when you upgrade.
 
 The `ActorSystem` is created once and nothing restarts it:
 
@@ -174,7 +176,7 @@ The `ActorSystem` is created once and nothing restarts it:
 * `Akka.Hosting.Maui` doesn't handle sleep and resume. If your actors need to know about them, send them a message from your app's lifecycle events.
 * If the `ActorSystem` terminates, the app keeps running without actors. `Akka.Hosting.Maui` 1.5.8 quit the app instead. Watch `ActorSystem.WhenTerminated` if your app has to react.
 
-Disposing the `MauiApp` terminates the `ActorSystem`, and `CoordinatedShutdown` also runs on process exit by default. Mobile platforms can kill an app without doing either, so don't depend on a clean stop.
+Disposing the `MauiApp` terminates the `ActorSystem`, and `CoordinatedShutdown` also runs on process exit by default. Mobile platforms can kill an app without doing either, so don't depend on a clean stop. If you dispose the app on the UI thread, stop actors that use the synchronized dispatcher first, or it blocks for about 10 seconds.
 
 ## In This Section
 
