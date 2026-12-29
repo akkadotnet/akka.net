@@ -52,7 +52,8 @@ jobs:
       shell: pwsh
       run: |
         if (Test-Path ./scripts/Test-AkkaWire.ps1) {
-          ./scripts/Test-AkkaWire.ps1 -Packages ./bin/nuget
+          # The script ends with commands that must fail. A child process keeps their exit code out of this step.
+          pwsh -NoProfile -File ./scripts/Test-AkkaWire.ps1 -Packages ./bin/nuget
         }
 
     - name: NuGet login (OIDC)
