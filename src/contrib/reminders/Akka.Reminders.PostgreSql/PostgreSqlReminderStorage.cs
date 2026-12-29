@@ -23,6 +23,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
     private readonly PostgreSqlDialect _dialect;
     private readonly MutationWriter _mutations;
     private readonly AcknowledgementWriter _acknowledgements;
+    private readonly ITimeProvider _timeProvider;
     private readonly Akka.Serialization.Serialization _serialization;
     private readonly ReminderReader<UtcDateTimeValues> _reader;
     private readonly ILoggingAdapter _log;
@@ -47,6 +48,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _settings.Validate();
 
+        _timeProvider = system.Scheduler;
         _serialization = system.Serialization;
         _log = Logging.GetLogger(system, GetType());
         _dialect = PostgreSqlDialect.Instance;
@@ -114,7 +116,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
                 _dialect.AddParameter(cancelCommand, "@ShardRegionName", adjustedReminder.Entity.ShardRegionName);
                 _dialect.AddParameter(cancelCommand, "@EntityId", adjustedReminder.Entity.EntityId);
                 _dialect.AddParameter(cancelCommand, "@ReminderKey", adjustedReminder.Key.Name);
-                _dialect.AddParameter(cancelCommand, "@CompletedAtUtc", TruncateToMicroseconds(DateTimeOffset.UtcNow));
+                _dialect.AddParameter(cancelCommand, "@CompletedAtUtc", _timeProvider.Now);
                 await cancelCommand.ExecuteNonQueryAsync(cancellationToken);
             }
 
@@ -352,7 +354,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
             _dialect.AddParameter(command, "@ShardRegionName", entity.ShardRegionName);
             _dialect.AddParameter(command, "@EntityId", entity.EntityId);
             _dialect.AddParameter(command, "@ReminderKey", key.Name);
-            _dialect.AddParameter(command, "@CompletedAtUtc", TruncateToMicroseconds(DateTimeOffset.UtcNow));
+            _dialect.AddParameter(command, "@CompletedAtUtc", _timeProvider.Now);
             var count = await command.ExecuteNonQueryAsync(cancellationToken);
             return count > 0
                 ? new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Success, [key])
@@ -380,7 +382,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
                 selectCommand.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
                 _dialect.AddParameter(selectCommand, "@ShardRegionName", entity.ShardRegionName);
                 _dialect.AddParameter(selectCommand, "@EntityId", entity.EntityId);
-                _dialect.AddParameter(selectCommand, "@Now", TruncateToMicroseconds(DateTimeOffset.UtcNow));
+                _dialect.AddParameter(selectCommand, "@Now", _timeProvider.Now);
                 await using var reader = await selectCommand.ExecuteReaderAsync(cancellationToken);
                 var keyOrdinal = reader.GetOrdinal("reminder_key");
                 while (await reader.ReadAsync(cancellationToken))
@@ -397,7 +399,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
             command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
             _dialect.AddParameter(command, "@ShardRegionName", entity.ShardRegionName);
             _dialect.AddParameter(command, "@EntityId", entity.EntityId);
-            _dialect.AddParameter(command, "@CompletedAtUtc", TruncateToMicroseconds(DateTimeOffset.UtcNow));
+            _dialect.AddParameter(command, "@CompletedAtUtc", _timeProvider.Now);
             await command.ExecuteNonQueryAsync(cancellationToken);
 
             return new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Success, cancelledKeys.ToList());
@@ -422,7 +424,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         _dialect.AddParameter(command, "@ShardRegionName", entity.ShardRegionName);
         _dialect.AddParameter(command, "@EntityId", entity.EntityId);
-        _dialect.AddParameter(command, "@Now", TruncateToMicroseconds(DateTimeOffset.UtcNow));
+        _dialect.AddParameter(command, "@Now", _timeProvider.Now);
 
         return await _reader.ReadListingAsync(command, take, skip, _hasRetryPolicyColumn, cancellationToken);
     }

@@ -128,11 +128,12 @@ By default, a type with no binding falls back to the `System.Object` serializer,
 
 `Setup` objects are the programmatic side of `ActorSystem` configuration: they carry things HOCON can't, such as delegates and object instances. Most of the time you never touch them, because the extension methods add the ones they need. `WithCustomSerializer` builds a `SerializationSetup`, for example, and TLS options build a `DotNettySslSetup`.
 
-Call `AddSetup(setup)` when you have a `Setup` that no extension method creates for you, such as one from a third-party library, or when you're moving code that built an `ActorSystemSetup` by hand. Three things to know:
+Call `AddSetup(setup)` when you have a `Setup` that no extension method creates for you, such as one from a third-party library, or when you're moving code that built an `ActorSystemSetup` by hand. Four things to know:
 
 1. A `BootstrapSetup` isn't kept as-is. Its `Config` is merged in front of the existing HOCON, like `Prepend`, and its `ActorRefProvider`, if set, replaces the current provider;
-2. A `DependencyResolverSetup` is ignored. Akka.Hosting always creates its own from the host's `IServiceProvider`; and
-3. Every other `Setup` is passed to the `ActorSystem` unchanged.
+2. A `DependencyResolverSetup` is ignored. Akka.Hosting always creates its own from the host's `IServiceProvider`;
+3. A `SerializationSetup` is combined with your `WithCustomSerializer` registrations, which win for any type both bind; and
+4. Every other `Setup` is passed to the `ActorSystem` unchanged.
 
 ## Other Builder Methods
 

@@ -1,3 +1,5 @@
+#nullable enable
+
 using Akka.Actor;
 using Akka.Reminders.Sharding;
 using Akka.Reminders.Storage;
@@ -90,6 +92,9 @@ public sealed class LocalReminderConfigurationBuilder
     /// <returns>This builder instance for method chaining.</returns>
     public LocalReminderConfigurationBuilder WithStorage<TStorage>() where TStorage : IReminderStorage, new()
     {
+        if (typeof(TStorage) == typeof(InMemoryReminderStorage))
+            return WithInMemoryStorage();
+
         _storageFactory = _ => new TStorage();
         return this;
     }
@@ -100,7 +105,7 @@ public sealed class LocalReminderConfigurationBuilder
     /// <returns>This builder instance for method chaining.</returns>
     public LocalReminderConfigurationBuilder WithInMemoryStorage()
     {
-        return WithStorage<InMemoryReminderStorage>();
+        return WithStorage(system => new InMemoryReminderStorage(system.Scheduler));
     }
 
     /// <summary>
@@ -157,7 +162,7 @@ public sealed class LocalReminderConfigurationBuilder
 
     internal Func<ActorSystem, IReminderStorage> GetStorageFactory()
     {
-        return _storageFactory ?? (_ => new InMemoryReminderStorage());
+        return _storageFactory ?? (system => new InMemoryReminderStorage(system.Scheduler));
     }
 
     internal Func<ActorSystem,IShardRegionResolver> GetResolver()

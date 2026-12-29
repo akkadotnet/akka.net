@@ -67,7 +67,8 @@ namespace Akka.Hosting
     {
         internal readonly string ActorSystemName;
         internal readonly IServiceCollection ServiceCollection;
-        internal readonly HashSet<Func<ExtendedActorSystem, SerializerDetails>> Serializers = new();
+        // in registration order: a later registration wins over an earlier one
+        internal readonly List<Func<ExtendedActorSystem, SerializerDetails>> Serializers = new();
         
         // we use a name / registration dictionary to make health check registrations unique by name
         internal readonly Dictionary<string, AkkaHealthCheckRegistration> HealthChecks = new();
@@ -275,6 +276,12 @@ namespace Akka.Hosting
         /// Registers a serializer and its message type bindings using a factory.
         /// </summary>
         /// <param name="factory">Creates the serializer and its message type bindings for the actor system.</param>
+        /// <remarks>
+        /// When two registrations bind the same type, the last one wins. Every <c>WithCustomSerializer</c> registration
+        /// wins over a <see cref="SerializationSetup"/> added with <c>AddSetup</c>, whichever was called first. The
+        /// setup's other types keep their serializers. Serializer ids must be unique: if two serializers share an id,
+        /// only the last one reads messages with that id.
+        /// </remarks>
         /// <returns>This builder for further configuration.</returns>
         /// <exception cref="ArgumentNullException">The factory is null.</exception>
         public AkkaConfigurationBuilder WithCustomSerializer(Func<ExtendedActorSystem, SerializerDetails> factory)
@@ -282,6 +289,8 @@ namespace Akka.Hosting
             if (factory is null)
                 throw new ArgumentNullException(nameof(factory));
 
+            // registering the same factory again moves it to the end, so it's still only invoked once
+            Serializers.Remove(factory);
             Serializers.Add(factory);
             return this;
         }
@@ -491,10 +500,15 @@ namespace Akka.Hosting
                 /* check to see if we have any custom serializers that need to be registered */
                 if (config.Serializers.Count > 0)
                 {
+                    // And() replaces a setup of the same type, so the user's SerializationSetup has to be merged in
+                    var userSetup = actorSystemSetup.Get<SerializationSetup>();
                     var serializationSetup = SerializationSetup.Create(system =>
-                        config.Serializers
-                            .Select(factory => factory(system))
-                            .ToImmutableHashSet());
+                    {
+                        // core accepts a setup that returns null, so this has to as well
+                        var userDetails = (userSetup.HasValue ? userSetup.Value.CreateSerializers(system) : null)
+                            ?? ImmutableHashSet<SerializerDetails>.Empty;
+                        return InRegistrationOrder(userDetails.Concat(config.Serializers.Select(factory => factory(system))));
+                    });
 
                     actorSystemSetup = actorSystemSetup.And(serializationSetup);
                 }
@@ -514,6 +528,21 @@ namespace Akka.Hosting
 
                 return sys;
             };
+        }
+
+        /// <summary>
+        /// Core applies <see cref="SerializationSetup"/> entries in enumeration order and the last one wins. An
+        /// <see cref="ImmutableHashSet{T}"/> enumerates by hash code, so use each entry's position as its hash code.
+        /// </summary>
+        private static ImmutableHashSet<SerializerDetails> InRegistrationOrder(IEnumerable<SerializerDetails> details)
+        {
+            var positions = new Dictionary<SerializerDetails, int>();
+            var position = 0;
+            foreach (var entry in details)
+                positions[entry] = position++;
+
+            return positions.Keys.ToImmutableHashSet(
+                EqualityComparer<SerializerDetails>.Create(ReferenceEquals, entry => positions.GetValueOrDefault(entry, -1)));
         }
 
         internal Task<ActorSystem> StartAsync(IServiceProvider sp)

@@ -465,6 +465,7 @@ namespace Akka.Reminders.Storage
     public sealed class InMemoryReminderStorage : Akka.Reminders.Storage.IConditionalReminderMutationStorage, Akka.Reminders.Storage.IConditionalReminderRetryStorage, Akka.Reminders.Storage.IReminderRetryPolicyStorage, Akka.Reminders.Storage.IReminderStorage
     {
         public InMemoryReminderStorage() { }
+        public InMemoryReminderStorage(Akka.Actor.ITimeProvider timeProvider) { }
         public System.Threading.Tasks.Task<Akka.Reminders.Storage.AckResult> AcknowledgeReminderAsync(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderKey key, System.DateTimeOffset dueTimeUtc, System.DateTimeOffset ackedAt, System.Threading.CancellationToken ct = default) { }
         public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Akka.Reminders.Storage.AckResult>> AcknowledgeRemindersAsync(System.Collections.Generic.IEnumerable<Akka.Reminders.Storage.ReminderAcknowledgement> acknowledgements, System.Threading.CancellationToken ct = default) { }
         public System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.RemindersCancelled> CancelAllRemindersForEntityAsync(Akka.Reminders.ReminderEntity entity, System.Threading.CancellationToken ct = default) { }
