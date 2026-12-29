@@ -144,12 +144,12 @@ public sealed class AttributesInCoreAssemblySpec
         result.GeneratorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
 
         // Protocol implementor declared only in the Akka-only assembly gets a dispatch arm.
-        var orders = result.GeneratedSources["OrdersSerializer.AkkaSerialization.g.cs"];
+        var orders = result.GeneratedSources["CoreAttrs.Consumer.OrdersSerializer.AkkaSerialization.g.cs"];
         orders.Should().Contain("OrderPlaced");
         orders.Should().Contain("OrderCancelled");
 
         // Interface union member declared only in the Akka-only assembly is discovered.
-        var envelope = result.GeneratedSources["EnvelopeSerializer.AkkaSerialization.g.cs"];
+        var envelope = result.GeneratedSources["CoreAttrs.Consumer.EnvelopeSerializer.AkkaSerialization.g.cs"];
         envelope.Should().Contain("CommsDestination");
         envelope.Should().Contain("TechDestination");
     }

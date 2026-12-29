@@ -25,6 +25,10 @@ namespace Akka.Remote.Tests
     {
         public static readonly Config RemoteConfig = ConfigurationFactory.ParseString(@"
             akka.actor.provider = ""Akka.Remote.RemoteActorRefProvider, Akka.Remote""
+            # The endpoint actors' internal messages have no serializer binding, so they must be exempt from this check.
+            # If FlushAndStop gets dropped, shutdown waits out flush-wait-on-shutdown, which exceeds the tests' 10 s limit.
+            akka.actor.serialize-messages = on
+            akka.remote.flush-wait-on-shutdown = 30s
             akka.remote.dot-netty.tcp {
                 hostname = 127.0.0.1
                 port = 0

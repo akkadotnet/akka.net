@@ -21,6 +21,7 @@ using Akka.Util;
 using FluentAssertions;
 using FluentAssertions.Extensions;
 using Xunit;
+using static FluentAssertions.FluentActions;
 
 namespace Akka.Streams.Tests.Dsl
 {
@@ -65,6 +66,13 @@ namespace Akka.Streams.Tests.Dsl
                     Sender.Tell(new Reply(msg));
                 });
             }
+        }
+
+        sealed class ForwardOnly : UntypedActor
+        {
+            private readonly IActorRef _to;
+            public ForwardOnly(IActorRef to) => _to = to;
+            protected override void OnReceive(object message) => _to.Tell(message);
         }
 
         sealed class RandomDelaysReplier : ReceiveActor
@@ -361,6 +369,50 @@ namespace Akka.Streams.Tests.Dsl
             sub.ExpectSubscription().Cancel();
             upstream.ExpectCancellation();
             return Task.CompletedTask;
+        }, _materializer);
+
+        [Fact]
+        public async Task SubFlow_with_ask_must_produce_asked_elements_in_order_within_each_substream() => await this.AssertAllStagesStoppedAsync(async () => {
+            var replier = Sys.ActorOf(Props.Create(() => new RandomDelaysReplier()).WithDispatcher("akka.test.stream-dispatcher"), "subFlowReplier");
+
+            var source = (Source<Reply, NotUsed>)Source.From(Enumerable.Range(1, 20))
+                .GroupBy(2, i => i % 2)
+                .Ask<Reply>(replier, _timeout, 4)
+                .MergeSubstreams();
+
+            var result = await source.RunWith(Sink.Seq<Reply>(), _materializer).WaitAsync(_timeout);
+            var payloads = result.Select(r => r.Payload).ToArray();
+
+            payloads.Where(i => i % 2 == 0).Should().Equal(Enumerable.Range(1, 20).Where(i => i % 2 == 0));
+            payloads.Where(i => i % 2 == 1).Should().Equal(Enumerable.Range(1, 20).Where(i => i % 2 == 1));
+        }, _materializer);
+
+        [Fact]
+        public async Task SubFlow_with_ask_must_fail_the_stream_when_an_ask_fails() => await this.AssertAllStagesStoppedAsync(async () => {
+            var source = (Source<Reply, NotUsed>)Source.From(Enumerable.Range(1, 3))
+                .GroupBy(3, i => i)
+                .Ask<Reply>(ReplierFailOn(2), _timeout)
+                .MergeSubstreams();
+
+            var task = source.RunWith(Sink.Seq<Reply>(), _materializer);
+
+            await Awaiting(() => task.WaitAsync(_timeout)).Should().ThrowAsync<Exception>().WithMessage("Booming for 2!");
+        }, _materializer);
+
+        [Fact]
+        public async Task SubFlow_with_ask_must_fail_the_stream_when_the_actor_terminates() => await this.AssertAllStagesStoppedAsync(async () => {
+            var dontReply = Sys.ActorOf(Props.Create(() => new ForwardOnly(TestActor)).WithDispatcher("akka.test.stream-dispatcher"), "subFlowDontReply");
+            var source = (Source<Reply, NotUsed>)Source.Single(1)
+                .Concat(Source.Never<int>()) // the actor is only watched until upstream completes
+                .GroupBy(1, i => i)
+                .Ask<Reply>(dontReply, _timeout)
+                .MergeSubstreams();
+
+            var task = source.RunWith(Sink.Seq<Reply>(), _materializer);
+            await ExpectMsgAsync(1);
+            Sys.Stop(dontReply);
+
+            await Awaiting(() => task.WaitAsync(_timeout)).Should().ThrowAsync<WatchedActorTerminatedException>();
         }, _materializer);
 
         private IActorRef ReplierFailOn(int n) => 

@@ -1592,6 +1592,7 @@ namespace Akka.Cluster.Sharding
                 _shardRegionFrom = shardRegionFrom;
                 _isRebalance = isRebalance;
 
+                PublishHandOff(ShardHandOffPhase.Started);
                 _remaining = new HashSet<IActorRef>(regions);
                 foreach (var region in _remaining)
                 {
@@ -1682,8 +1683,15 @@ namespace Akka.Cluster.Sharding
                 return false;
             }
 
+            private void PublishHandOff(ShardHandOffPhase phase)
+            {
+                Context.System.EventStream.Publish(new ShardHandOff(_typeName, _shard, _shardRegionFrom,
+                    _isRebalance, Self.Path.ToSerializationFormat(), phase));
+            }
+
             private void Done(bool ok)
             {
+                PublishHandOff(ok ? ShardHandOffPhase.Completed : ShardHandOffPhase.TimedOut);
                 Context.Parent.Tell(new RebalanceDone(_shard, ok));
                 Context.Stop(Self);
             }
@@ -1843,10 +1851,19 @@ namespace Akka.Cluster.Sharding
                         if (activeRegions.Count > 0)
                         {
                             var getShardHomeSender = _context.Sender;
-                            var regionTask = AllocationStrategy.AllocateShard(getShardHomeSender, m.Shard, activeRegions);
+                            Task<IActorRef> regionTask;
+                            try
+                            {
+                                regionTask = AllocationStrategy.AllocateShard(getShardHomeSender, m.Shard, activeRegions);
+                            }
+                            catch (Exception)
+                            {
+                                PublishAllocationFailure(m.Shard);
+                                throw;
+                            }
 
-                            // if task completed immediately, just continue
-                            if (regionTask.IsCompleted && !regionTask.IsFaulted)
+                            // if task completed successfully right away, just continue
+                            if (regionTask.Status == TaskStatus.RanToCompletion)
                                 ContinueGetShardHome(m.Shard, regionTask.Result, getShardHomeSender);
                             else
                             {
@@ -1863,6 +1880,7 @@ namespace Akka.Cluster.Sharding
                     return true;
 
                 case AllocateShardResult m when m.ShardRegion == null:
+                    PublishAllocationFailure(m.Shard);
                     Log.Debug("{0}: Shard [{1}] allocation failed. It will be retried.", TypeName, m.Shard);
                     return true;
 
@@ -2343,6 +2361,7 @@ namespace Akka.Cluster.Sharding
                 Update(new ShardRegionTerminated(@ref), evt =>
                 {
                     State = State.Updated(evt);
+                    _context.System.EventStream.Publish(new ShardRegionRemoved(TypeName, @ref, shards));
                     _gracefulShutdownInProgress = _gracefulShutdownInProgress.Remove(@ref);
                     _regionTerminationInProgress = _regionTerminationInProgress.Remove(@ref);
                     _aliveRegions = _aliveRegions.Remove(@ref);
@@ -2397,6 +2416,11 @@ namespace Akka.Cluster.Sharding
             }
         }
 
+        private void PublishAllocationFailure(ShardId shard)
+        {
+            _context.System.EventStream.Publish(new ShardAllocationFailed(TypeName, shard));
+        }
+
         private void ContinueGetShardHome(ShardId shard, IActorRef region, IActorRef getShardHomeSender)
         {
             if (_rebalanceInProgress.ContainsKey(shard))
@@ -2416,6 +2440,8 @@ namespace Akka.Cluster.Sharding
                         Update(new ShardHomeAllocated(shard, region), evt =>
                         {
                             State = State.Updated(evt);
+                            _context.System.EventStream.Publish(new ShardAllocated(TypeName, shard, region));
+
                             Log.Debug("{0}: Shard [{1}] allocated at [{2}]",
                               TypeName,
                               evt.Shard,

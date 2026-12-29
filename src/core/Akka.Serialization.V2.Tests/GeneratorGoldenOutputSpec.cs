@@ -410,10 +410,10 @@ public sealed class GeneratorGoldenOutputSpec
 
     private static readonly string[] ExpectedHintNames =
     {
-        "GoldenSerializer.AkkaSerialization.g.cs",
-        "MiniSerializer.AkkaSerialization.g.cs",
+        "GoldenSample.GoldenSerializer.AkkaSerialization.g.cs",
+        "GoldenSample.MiniSerializer.AkkaSerialization.g.cs",
         "RootSerializer.AkkaSerialization.g.cs",
-        "NestingSerializer.AkkaSerialization.g.cs"
+        "GoldenNesting.NestingSerializer.AkkaSerialization.g.cs"
     };
 
     [Fact(DisplayName = "Generator output should be byte-identical to the golden baselines")]

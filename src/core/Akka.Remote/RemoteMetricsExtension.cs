@@ -89,6 +89,10 @@ namespace Akka.Remote
                 {
                     type = envelope.Message.GetType();
                 }
+                else if (msg is Artery.SystemMessageEnvelope systemMessage)
+                {
+                    type = systemMessage.Message.GetType();
+                }
                 else
                 {
                     type = msg.GetType();

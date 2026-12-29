@@ -44,6 +44,8 @@ namespace Akka.Serialization.V2.Generators;
 //   AkkaSerializerGenerator.Emission.cs    - the per-serializer resolve stage (ResolveSerializer)
 //                                             and source emission: EmitResolvedSerializer, Generate*,
 //                                             union helper planning, naming/folding, collision handling.
+//   AkkaSerializerGenerator.WireProjection.cs - deterministic description of the resolved wire format.
+//   AkkaSerializerGenerator.WireBaselines.cs  - optional shipped/unshipped checks and tool inspection.
 //   AkkaSerializerGenerator.Models.cs      - the model records (SerializerInfo, MessageInfo,
 //                                             FieldInfo, TypeMapping, UnionMemberInfo, CompilationFacts, ...).
 [Generator]
@@ -186,21 +188,32 @@ public sealed partial class AkkaSerializerGenerator : IIncrementalGenerator
         // directly and reading .Locations inside MergeExtractedLocations gets the same merged bag one
         // Select cheaper. The schemas-only projections below are NOT removed the same way: Resolve and
         // Emit depend on them directly, so they earn their keep as separate nodes.
-        var ignoredFieldDeclarations = context.SyntaxProvider
-            .CreateSyntaxProvider(
-                static (node, _) => node is PropertyDeclarationSyntax { AttributeLists.Count: > 0 }
-                    or VariableDeclaratorSyntax { Parent.Parent: FieldDeclarationSyntax { AttributeLists.Count: > 0 } }
-                    or IndexerDeclarationSyntax { AttributeLists.Count: > 0 }
-                    or ParameterSyntax { AttributeLists.Count: > 0, Parent.Parent: RecordDeclarationSyntax },
-                static (ctx, cancellationToken) => ExtractIgnoredFieldDeclaration(ctx, cancellationToken))
+        var ignoredFieldMembers = context.SyntaxProvider
+            .ForAttributeWithMetadataName(
+                FieldAttributeFullName,
+                // An enum member is a field symbol too, but its type can never be [AkkaSerializable].
+                static (node, _) => node is not EnumMemberDeclarationSyntax,
+                static (ctx, cancellationToken) => ExtractIgnoredFieldDeclaration(ctx.SemanticModel, ctx.TargetNode, cancellationToken))
             .Where(static declaration => declaration.HasValue)
             .Select(static (declaration, _) => declaration!.Value)
             .Collect();
 
+        // ForAttributeWithMetadataName matches a record parameter against the parameter's own
+        // attributes, so it never sees [property: AkkaField]. Those need their own syntax scan.
+        var ignoredFieldRecordParameters = context.SyntaxProvider
+            .CreateSyntaxProvider(
+                static (node, _) => MayBeIgnoredFieldRecordParameter(node),
+                static (ctx, cancellationToken) => ExtractIgnoredFieldDeclaration(ctx.SemanticModel, ctx.Node, cancellationToken))
+            .Where(static declaration => declaration.HasValue)
+            .Select(static (declaration, _) => declaration!.Value)
+            .Collect();
+
+        var ignoredFieldDeclarations = ignoredFieldMembers.Combine(ignoredFieldRecordParameters);
+
         context.RegisterSourceOutput(ignoredFieldDeclarations.Combine(context.CompilationProvider), static (ctx, pair) =>
         {
             var knownTypes = GetKnownTypes(pair.Right);
-            foreach (var declaration in pair.Left.GroupBy(d => d.Key).Select(group => group.First()))
+            foreach (var declaration in pair.Left.Left.Concat(pair.Left.Right).GroupBy(d => d.Key).Select(group => group.First()))
             {
                 // A concrete base whose annotations exist to be inherited by an [AkkaSerializable]
                 // subclass in this compilation is not "ignored".
@@ -381,10 +394,21 @@ public sealed partial class AkkaSerializerGenerator : IIncrementalGenerator
         // when it always did.
         context.RegisterSourceOutput(resolvedSerializers, static (ctx, resolved) => EmitResolvedSerializer(ctx, resolved));
 
+        // Only diagnostics depend on baseline files. Editing them should reuse the emitted serializer.
+        // The compilation supplies enum members. Without baseline files this output returns at once.
+        var allResolvedSerializers = resolvedSerializers.Collect();
+        var wireBaselines = context.AdditionalTextsProvider
+            .Where(static file => IsWireBaseline(file.Path))
+            .Select(static (file, cancellationToken) => ReadWireBaseline(file, cancellationToken))
+            .Collect();
+        context.RegisterSourceOutput(
+            wireBaselines.Combine(allResolvedSerializers).Combine(allLocations).Combine(context.CompilationProvider),
+            static (ctx, pair) => ReportWireBaselineDiagnostics(ctx, pair.Left.Left.Left, pair.Left.Left.Right, pair.Left.Right, pair.Right));
+
         // Declaration diagnostics also run when there are no serializers. AKKASG058 needs the
         // complete local reachability set to tell which message schemas have a generated writer.
         context.RegisterSourceOutput(
-            extractedMessages.Collect().Combine(resolvedSerializers.Collect()).Combine(context.CompilationProvider),
+            extractedMessages.Collect().Combine(allResolvedSerializers).Combine(context.CompilationProvider),
             static (ctx, pair) => ReportMessageDeclarationDiagnostics(ctx, pair.Left.Left, pair.Left.Right, pair.Right));
 
         // S6 "locations": ALL diagnostic reporting for a resolved serializer's own gate/validation

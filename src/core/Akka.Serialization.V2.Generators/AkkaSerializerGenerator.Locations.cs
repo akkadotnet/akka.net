@@ -163,16 +163,16 @@ public sealed partial class AkkaSerializerGenerator
     /// plain <see cref="ImmutableArray{T}"/>, not a dictionary -- see this file's own header comment
     /// for why that matters for a bag built on every extraction re-run.
     /// </summary>
-    internal sealed class LocationBag : IEquatable<LocationBag>
+    internal sealed record LocationBag
     {
         public static readonly LocationBag Empty = new(ImmutableArray<LocationEntry>.Empty);
 
         public LocationBag(ImmutableArray<LocationEntry> entries)
         {
-            Entries = entries.IsDefault ? ImmutableArray<LocationEntry>.Empty : entries;
+            Entries = entries;
         }
 
-        public ImmutableArray<LocationEntry> Entries { get; }
+        public EquatableArray<LocationEntry> Entries { get; }
 
         /// <summary>Linear scan: bags are small, and a lookup only happens when a diagnostic is actually reported.</summary>
         public bool TryGetLocation(LocationKey key, out LocationSpec location)
@@ -188,26 +188,6 @@ public sealed partial class AkkaSerializerGenerator
 
             location = default;
             return false;
-        }
-
-        public bool Equals(LocationBag? other)
-        {
-            if (ReferenceEquals(this, other))
-                return true;
-
-            if (other is null)
-                return false;
-
-            return ValueEquality.SequenceEquals(Entries, other.Entries);
-        }
-
-        public override bool Equals(object? obj) => Equals(obj as LocationBag);
-
-        public override int GetHashCode()
-        {
-            var hash = ValueEquality.Seed;
-            hash = ValueEquality.Combine(hash, Entries);
-            return hash;
         }
     }
 
@@ -226,7 +206,7 @@ public sealed partial class AkkaSerializerGenerator
     internal readonly record struct ExtractedMessage(
         MessageInfo? Info,
         LocationBag Locations,
-        ImmutableArray<DiagnosticSpec> DeclarationDiagnostics);
+        EquatableArray<DiagnosticSpec> DeclarationDiagnostics);
 
     /// <summary>
     /// Merges every extracted serializer's and message's location bag, plus (S7) the ManifestPrefix

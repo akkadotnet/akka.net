@@ -22,6 +22,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
     private readonly SqlServerDialect _dialect;
     private readonly MutationWriter _mutations;
     private readonly AcknowledgementWriter _acknowledgements;
+    private readonly ITimeProvider _timeProvider;
     private readonly Akka.Serialization.Serialization _serialization;
     private readonly ReminderReader<UtcDateTimeValues> _reader;
     private readonly ILoggingAdapter _log;
@@ -35,7 +36,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         "database and restart the provider. Procedure: " +
         "https://github.com/akkadotnet/akka.net/blob/dev/src/contrib/reminders/docs/migrations/retry-policy/README.md";
 
-    private const int MaxKeyColumnLength = 255;
+    private const int MaxKeyColumnLength = SqlServerDialect.MaxKeyColumnLength;
     private const int MaxClusteredKeyBytes = 900;
     private const int DueTimeBytes = 8; // DATETIME2 defaults to precision 7.
     private const int MaxCombinedKeyLength = (MaxClusteredKeyBytes - DueTimeBytes) / sizeof(char);
@@ -45,6 +46,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _settings.Validate();
 
+        _timeProvider = system.Scheduler;
         _serialization = system.Serialization;
         _log = Logging.GetLogger(system, GetType());
         _dialect = SqlServerDialect.Instance;
@@ -109,7 +111,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
                 _dialect.AddParameter(cancelCommand, "@ShardRegionName", reminder.Entity.ShardRegionName);
                 _dialect.AddParameter(cancelCommand, "@EntityId", reminder.Entity.EntityId);
                 _dialect.AddParameter(cancelCommand, "@ReminderKey", reminder.Key.Name);
-                _dialect.AddParameter(cancelCommand, "@CompletedAtUtc", DateTimeOffset.UtcNow.UtcDateTime);
+                _dialect.AddParameter(cancelCommand, "@CompletedAtUtc", _timeProvider.Now);
                 await SqlServerDialect.ExecuteUpdateAsync(cancelCommand, cancellationToken);
             }
 
@@ -175,9 +177,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
             {
                 var retry = retries[offset + i];
                 var observed = retry.Observed;
-                _dialect.AddParameter(command, Occurrence.Region[i], observed.Entity.ShardRegionName);
-                _dialect.AddParameter(command, Occurrence.EntityId[i], observed.Entity.EntityId);
-                _dialect.AddParameter(command, Occurrence.Key[i], observed.Key.Name);
+                SqlServerDialect.BindBatchKey(command, i, observed.Entity, observed.Key);
                 _dialect.AddParameter(command, Occurrence.Due[i], observed.DueTimeUtc);
                 _dialect.AddParameter(command, Retry.ExpectedWhen[i], observed.When.ToUniversalTime());
                 _dialect.AddParameter(command, Retry.ExpectedAttempt[i], observed.AttemptCount);
@@ -357,7 +357,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
             _dialect.AddParameter(command, "@ShardRegionName", entity.ShardRegionName);
             _dialect.AddParameter(command, "@EntityId", entity.EntityId);
             _dialect.AddParameter(command, "@ReminderKey", key.Name);
-            _dialect.AddParameter(command, "@CompletedAtUtc", DateTimeOffset.UtcNow.UtcDateTime);
+            _dialect.AddParameter(command, "@CompletedAtUtc", _timeProvider.Now);
             var count = await SqlServerDialect.ExecuteUpdateAsync(command, cancellationToken);
             return count > 0
                 ? new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Success, [key])
@@ -385,7 +385,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
                 selectCommand.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
                 _dialect.AddParameter(selectCommand, "@ShardRegionName", entity.ShardRegionName);
                 _dialect.AddParameter(selectCommand, "@EntityId", entity.EntityId);
-                _dialect.AddParameter(selectCommand, "@Now", DateTimeOffset.UtcNow.UtcDateTime);
+                _dialect.AddParameter(selectCommand, "@Now", _timeProvider.Now);
                 await using var reader = await selectCommand.ExecuteReaderAsync(cancellationToken);
                 var keyOrdinal = reader.GetOrdinal("ReminderKey");
                 while (await reader.ReadAsync(cancellationToken))
@@ -402,7 +402,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
             command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
             _dialect.AddParameter(command, "@ShardRegionName", entity.ShardRegionName);
             _dialect.AddParameter(command, "@EntityId", entity.EntityId);
-            _dialect.AddParameter(command, "@CompletedAtUtc", DateTimeOffset.UtcNow.UtcDateTime);
+            _dialect.AddParameter(command, "@CompletedAtUtc", _timeProvider.Now);
             await command.ExecuteNonQueryAsync(cancellationToken);
 
             return new ReminderProtocol.RemindersCancelled(entity, ReminderCancelResponseCode.Success, cancelledKeys.ToList());
@@ -427,7 +427,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         _dialect.AddParameter(command, "@ShardRegionName", entity.ShardRegionName);
         _dialect.AddParameter(command, "@EntityId", entity.EntityId);
-        _dialect.AddParameter(command, "@Now", DateTimeOffset.UtcNow.UtcDateTime);
+        _dialect.AddParameter(command, "@Now", _timeProvider.Now);
 
         return await _reader.ReadListingAsync(command, take, skip, _hasRetryPolicyColumn, cancellationToken);
     }
@@ -602,9 +602,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
         for (var i = 0; i < count; i++)
         {
             var acknowledgement = acknowledgements[offset + i];
-            _dialect.AddParameter(command, Occurrence.Region[i], acknowledgement.Entity.ShardRegionName);
-            _dialect.AddParameter(command, Occurrence.EntityId[i], acknowledgement.Entity.EntityId);
-            _dialect.AddParameter(command, Occurrence.Key[i], acknowledgement.Key.Name);
+            SqlServerDialect.BindBatchKey(command, i, acknowledgement.Entity, acknowledgement.Key);
             _dialect.AddParameter(command, Occurrence.Due[i], acknowledgement.DueTimeUtc.UtcDateTime);
             _dialect.AddParameter(command, Occurrence.Acked[i], acknowledgement.AckedAt.UtcDateTime);
         }
@@ -675,9 +673,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
     {
         var (serializerId, manifest, payload) = ReminderPayload.Serialize(_serialization, reminder.Message);
 
-        _dialect.AddParameter(command, Occurrence.Region[index], reminder.Entity.ShardRegionName);
-        _dialect.AddParameter(command, Occurrence.EntityId[index], reminder.Entity.EntityId);
-        _dialect.AddParameter(command, Occurrence.Key[index], reminder.Key.Name);
+        SqlServerDialect.BindBatchKey(command, index, reminder.Entity, reminder.Key);
         _dialect.AddParameter(command, Upsert.WhenUtc[index], reminder.When.UtcDateTime);
         _dialect.AddParameter(command, Occurrence.Due[index], reminder.DueTimeUtc.UtcDateTime);
         _dialect.AddParameter(command, Upsert.RepeatIntervalTicks[index], reminder.RepeatInterval?.Ticks ?? (object)DBNull.Value);
@@ -711,9 +707,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
 
                 for (var i = 0; i < chunk.Length; i++)
                 {
-                    _dialect.AddParameter(command, Occurrence.Region[i], chunk[i].Entity.ShardRegionName);
-                    _dialect.AddParameter(command, Occurrence.EntityId[i], chunk[i].Entity.EntityId);
-                    _dialect.AddParameter(command, Occurrence.Key[i], chunk[i].Key.Name);
+                    SqlServerDialect.BindBatchKey(command, i, chunk[i].Entity, chunk[i].Key);
                     _dialect.AddParameter(command, Occurrence.Due[i], chunk[i].DueTimeUtc.UtcDateTime);
                 }
 
@@ -742,9 +736,7 @@ public sealed class SqlServerReminderStorage : IConditionalReminderMutationStora
             for (var i = 0; i < count; i++)
             {
                 var reminder = reminders[offset + i];
-                _dialect.AddParameter(command, Occurrence.Region[i], reminder.Entity.ShardRegionName);
-                _dialect.AddParameter(command, Occurrence.EntityId[i], reminder.Entity.EntityId);
-                _dialect.AddParameter(command, Occurrence.Key[i], reminder.Key.Name);
+                SqlServerDialect.BindBatchKey(command, i, reminder.Entity, reminder.Key);
                 _dialect.AddParameter(command, Occurrence.Due[i], reminder.DueTimeUtc.UtcDateTime);
                 _dialect.AddParameter(command, Occurrence.Delivered[i], reminder.DeliveredAt.UtcDateTime);
                 _dialect.AddParameter(command, Occurrence.AckDeadline[i], reminder.AckDeadline.UtcDateTime);

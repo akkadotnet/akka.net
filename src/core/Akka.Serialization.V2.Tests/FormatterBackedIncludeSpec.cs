@@ -29,7 +29,7 @@ namespace Akka.Serialization.V2.Tests;
 /// </summary>
 public sealed class FormatterBackedIncludeSpec : IAsyncLifetime
 {
-    private const string HintName = "OrdersFormatterSerializer.AkkaSerialization.g.cs";
+    private const string HintName = "FormatterBackedSample.OrdersFormatterSerializer.AkkaSerialization.g.cs";
 
     // MONEY_INCLUDE / MONEY_FORMATTER are replaced per scenario.
     private const string SourceTemplate = """

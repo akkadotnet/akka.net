@@ -1,0 +1,57 @@
+﻿[assembly: System.Reflection.AssemblyMetadata("IsAotCompatible", "True")]
+[assembly: System.Reflection.AssemblyMetadata("IsTrimmable", "True")]
+[assembly: System.Reflection.AssemblyMetadata("RepositoryUrl", "https://github.com/akkadotnet/akka.net")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.Reminders.Benchmarks")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.Reminders.Tests")]
+[assembly: System.Runtime.Versioning.TargetFramework(".NETCoreApp,Version=v10.0", FrameworkDisplayName=".NET 10.0")]
+namespace Akka.Reminders.PostgreSql.Configuration
+{
+    public sealed class PostgreSqlReminderStorageSettings : System.IEquatable<Akka.Reminders.PostgreSql.Configuration.PostgreSqlReminderStorageSettings>
+    {
+        public const string DefaultConfigPath = "akka.reminders.postgresql";
+        public PostgreSqlReminderStorageSettings() { }
+        public bool AutoInitialize { get; init; }
+        public System.TimeSpan CommandTimeout { get; init; }
+        public required string ConnectionString { get; init; }
+        public string SchemaName { get; init; }
+        public string TableName { get; init; }
+        public void Validate() { }
+        public static Akka.Reminders.PostgreSql.Configuration.PostgreSqlReminderStorageSettings Create(Akka.Configuration.Config config, string? connectionString = null) { }
+        public static Akka.Reminders.PostgreSql.Configuration.PostgreSqlReminderStorageSettings Create(string connectionString, string? schemaName = null, string? tableName = null, bool? autoInitialize = default) { }
+    }
+}
+namespace Akka.Reminders.PostgreSql.Hosting
+{
+    public static class PostgreSqlStorageExtensions
+    {
+        public static Akka.Reminders.ReminderConfigurationBuilder WithPostgreSqlStorage(this Akka.Reminders.ReminderConfigurationBuilder builder, Akka.Reminders.PostgreSql.Configuration.PostgreSqlReminderStorageSettings settings) { }
+        public static Akka.Reminders.ReminderConfigurationBuilder WithPostgreSqlStorage(this Akka.Reminders.ReminderConfigurationBuilder builder, System.Func<Akka.Actor.ActorSystem, Akka.Reminders.PostgreSql.Configuration.PostgreSqlReminderStorageSettings> settingsFactory) { }
+        public static Akka.Reminders.ReminderConfigurationBuilder WithPostgreSqlStorage(this Akka.Reminders.ReminderConfigurationBuilder builder, string connectionString, string? schemaName = null, string? tableName = null, bool? autoInitialize = default) { }
+        public static Akka.Reminders.ReminderConfigurationBuilder WithPostgreSqlStorageFromConfig(this Akka.Reminders.ReminderConfigurationBuilder builder, string configPath = "akka.reminders.postgresql", string? connectionString = null) { }
+    }
+}
+namespace Akka.Reminders.PostgreSql
+{
+    public sealed class PostgreSqlReminderStorage : Akka.Reminders.Storage.IConditionalReminderMutationStorage, Akka.Reminders.Storage.IConditionalReminderRetryStorage, Akka.Reminders.Storage.IReminderKeyLimitStorage, Akka.Reminders.Storage.IReminderRetryPolicyStorage, Akka.Reminders.Storage.IReminderStorage
+    {
+        public PostgreSqlReminderStorage(Akka.Reminders.PostgreSql.Configuration.PostgreSqlReminderStorageSettings settings, Akka.Actor.ActorSystem system) { }
+        public System.Threading.Tasks.Task<Akka.Reminders.Storage.AckResult> AcknowledgeReminderAsync(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderKey key, System.DateTimeOffset dueTimeUtc, System.DateTimeOffset ackedAt, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Akka.Reminders.Storage.AckResult>> AcknowledgeRemindersAsync(System.Collections.Generic.IEnumerable<Akka.Reminders.Storage.ReminderAcknowledgement> acknowledgements, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.RemindersCancelled> CancelAllRemindersForEntityAsync(Akka.Reminders.ReminderEntity entity, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.RemindersCancelled> CancelReminderAsync(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderKey key, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<bool> CleanUpCompletedRemindersAsync(System.DateTimeOffset olderThan, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<bool> CommitReminderMutationsAsync(Akka.Reminders.Storage.ReminderMutationBatch mutationBatch, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<int> ExpireRemindersAsync(System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<Akka.Reminders.ScheduledReminder?> GetAwaitingAckReminderAsync(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderKey key, System.DateTimeOffset dueTimeUtc, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<System.DateTimeOffset?> GetNextAwaitingAckDeadlineAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<Akka.Reminders.Storage.PendingRemindersWithSummary> GetNextRemindersAsync(System.DateTimeOffset untilDeadline, System.DateTimeOffset now, Akka.Reminders.Storage.ReminderBatchSize maxCount, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<Akka.Reminders.ReminderOccurrenceStatus?> GetReminderOccurrenceStatusAsync(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderKey key, System.DateTimeOffset dueTimeUtc, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Akka.Reminders.ScheduledReminder>> GetRemindersForEntityAsync(Akka.Reminders.ReminderEntity entity, int take = 10, int skip = 0, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<Akka.Reminders.Storage.ReminderOverview> GetRemindersOverviewAsync(System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Akka.Reminders.ScheduledReminder>> GetTimedOutAckRemindersAsync(System.DateTimeOffset now, Akka.Reminders.Storage.ReminderBatchSize maxCount, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<bool> MarkRemindersAsAwaitingAckAsync(System.Collections.Generic.IEnumerable<Akka.Reminders.Storage.AwaitingAckReminder> reminders, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<bool> MarkRemindersAsCompletedAsync(System.Collections.Generic.IEnumerable<Akka.Reminders.Storage.CompletedReminder> completedReminders, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.ReminderScheduled> ScheduleReminderAsync(Akka.Reminders.ScheduledReminder reminder, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<bool> UpsertReminderOccurrencesAsync(System.Collections.Generic.IEnumerable<Akka.Reminders.ScheduledReminder> reminders, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+}

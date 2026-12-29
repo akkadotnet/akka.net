@@ -104,7 +104,7 @@ namespace Akka.Remote.Artery
         /// </summary>
         /// <remarks>
         /// <para>
-        /// This mirrors the internal <c>Serialization.Serialize(object, IBufferWriter&lt;byte&gt;)</c>
+        /// This mirrors <c>Serialization.Serialize(object, IBufferWriter&lt;byte&gt;)</c>
         /// hook in <c>Serialization.cs</c> (~line 528): find the serializer via
         /// <c>FindSerializerV2For</c>, resolve the manifest via <c>Serialization.ManifestFor</c>, then
         /// call <c>serializer.Serialize(obj, writer)</c>. The difference here is that manifest
@@ -173,6 +173,10 @@ namespace Akka.Remote.Artery
         /// The longest frame body (everything after the length field) this stream may send; the receiver's
         /// limit for it. A longer frame throws <see cref="Akka.Serialization.PayloadSizeExceededException"/>.
         /// </param>
+        /// <param name="remoteMetrics">
+        /// Told the frame body's length, also for a frame that is then refused as too long.
+        /// <see langword="null"/> when <c>akka.remote.log-frame-size-exceeding</c> is off.
+        /// </param>
         /// <returns>
         /// A <see cref="Akka.Serialization.PooledPayloadWriter"/> owning the encoded frame
         /// (<c>[u32 LE frame length][envelope]</c> in <see cref="Akka.Serialization.PooledPayloadWriter.WrittenSpan"/>).
@@ -195,7 +199,8 @@ namespace Akka.Remote.Artery
             Akka.Serialization.PooledPayloadWriter? reuse = null,
             Akka.Actor.ActorPath? senderActorPath = null,
             Akka.Actor.Address? senderAddress = null,
-            bool append = false)
+            bool append = false,
+            RemoteMetricsOn? remoteMetrics = null)
         {
             if (serialization is null)
                 throw new ArgumentNullException(nameof(serialization));
@@ -207,7 +212,7 @@ namespace Akka.Remote.Artery
                 throw new ArgumentNullException(nameof(reuse), "Appending a frame needs the writer to append it to.");
 
             return Akka.Serialization.Serialization.WithTransport(serialization.System,
-                (serialization, originUid, senderPath, recipientPath, message, pool, senderId, recipientId, recipientPathUtf8, reuse, senderActorPath, senderAddress, append, maxFrameLength), static state =>
+                (serialization, originUid, senderPath, recipientPath, message, pool, senderId, recipientId, recipientPathUtf8, reuse, senderActorPath, senderAddress, append, maxFrameLength, remoteMetrics), static state =>
             {
                 // A sender given as a path is formatted into chars on the stack (or, if unusually long, a
                 // rented array) and written from there: no sender path string is built per message.
@@ -275,6 +280,7 @@ namespace Akka.Remote.Artery
                     serializer.Serialize(state.message, writer);
 
                     var frameLength = writer.WrittenCount - bodyStart;
+                    state.remoteMetrics?.LogPayloadBytes(state.message, frameLength);
 
                     // The receiver fails the whole connection on a frame over its limit, so an oversized
                     // frame is refused here, where it costs only its own message (Pekko's Encoder does the

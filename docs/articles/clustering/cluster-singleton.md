@@ -93,13 +93,20 @@ public class Counter : UntypedActor
 }
 ```
 
-Then on every node in the cluster, or every node with a given role, use the `ClusterSingleton` extension to spawn the singleton:
+Then on every node in the cluster, or every node with a given role, start a `ClusterSingletonManager` for the singleton and a `ClusterSingletonProxy` to send messages to it:
 
 ```csharp
-var singleton = ClusterSingleton.Get(system);
-// start if needed and provide a proxy to a named singleton
-var proxy = singleton.Init(SingletonActor.Create(Counter.Props, "GlobalCounter"));
-proxy.Tell(Counter.Increment);
+system.ActorOf(ClusterSingletonManager.Props(
+    singletonProps: Counter.Props,
+    settings: ClusterSingletonManagerSettings.Create(system).WithSingletonName("GlobalCounter")),
+    name: "singletonManagerGlobalCounter");
+
+var proxy = system.ActorOf(ClusterSingletonProxy.Props(
+    singletonManagerPath: "/user/singletonManagerGlobalCounter",
+    settings: ClusterSingletonProxySettings.Create(system).WithSingletonName("GlobalCounter")),
+    name: "singletonProxyGlobalCounter");
+
+proxy.Tell(Counter.Increment.Instance);
 ```
 
 ## An Example

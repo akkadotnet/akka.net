@@ -4,9 +4,9 @@ The [Akka.NET website](https://getakka.net) is frozen on v1.5 until v1.6 stabili
 is the guide for the v1.6 beta until the website catches up. It's current against the `dev`
 branch.
 
-**The v1.6 betas are on NuGet.** `1.6.0-beta1` through `1.6.0-beta10` are published, so the
-`Version="1.6.0-beta*"` references below restore. Pin an exact beta rather than the wildcard if
-you need a reproducible build.
+**The v1.6 release candidate is on NuGet.** `1.6.0-beta1` through `1.6.0-beta10` and
+`1.6.0-rc.1` are published, so the `Version="1.6.0-*"` references below restore. Pin an exact
+version rather than the wildcard if you need a reproducible build.
 
 ## What's in v1.6
 
@@ -46,6 +46,21 @@ Before a rolling upgrade of a live cluster, read every `Wire` row in
 [`BREAKING_CHANGES_V1.6.md`](BREAKING_CHANGES_V1.6.md) - those are the changes that can break
 compatibility between a 1.5 node and a 1.6 node while both are up.
 
+### Upgrading clusters that use DistributedData directly
+
+**Upgrade every node to 1.6 before you turn on `akka.actor.serialization-v2`.** That switch also
+moves the default replicator from `/user/ddataReplicator` to `/system/ddataReplicator`, and 1.5
+nodes only look for it under `/user`. With the switch off, 1.5 and 1.6 nodes replicate to each
+other. Once every node is on 1.6, you can turn it on or off one node at a time: each node forwards
+messages sent to the path it doesn't use. Durable data keeps the same directory.
+
+**From a 1.6 beta or rc.1, keep the switch off until every node is upgraded, or restart the whole
+cluster.** Those builds don't forward, so upgraded nodes with the switch on can't reach their
+replicators. `WriteAll` and `ReadAll` then fail on the upgraded nodes only, which is easy to miss.
+
+This affects apps that use the `DistributedData` extension, `WithDistributedData`, or
+`ExternalShardAllocationStrategy`. Sharding's own replicators don't move.
+
 ### Upgrading durable DistributedData
 
 **Plan a maintenance window for each LMDB directory.** The default packages for 1.5 and
@@ -83,7 +98,7 @@ for supported layouts, recovery after interruption and safe cleanup.
 ## Getting Started with Akka.Hosting
 
 ```xml
-<PackageReference Include="Akka.Hosting" Version="1.6.0-beta*" />
+<PackageReference Include="Akka.Hosting" Version="1.6.0-*" />
 <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
 ```
 
@@ -222,7 +237,7 @@ Full details, including everything not yet supported:
 ## Source-Generated Serializer (Akka.Serialization.V2)
 
 ```xml
-<PackageReference Include="Akka.Serialization.V2" Version="1.6.0-beta*" />
+<PackageReference Include="Akka.Serialization.V2" Version="1.6.0-*" />
 ```
 
 No separate generator package - the generator ships inside `Akka.Serialization.V2` itself and
@@ -273,6 +288,10 @@ akkaBuilder.WithCustomSerializer(OrderSerializer.CreateSerializerDetails);
 
 One message type can belong to only one serializer. The generator's analyzer catches a
 conflict at compile time (for example, two serializers binding the same protocol interface).
+
+When the protocol is ready to ship, [opt in to wire baselines](docs/articles/serialization/source-generated-serialization.md#opt-in-to-wire-baselines).
+The `dotnet akka-wire` tool records the contract for serializer `120001`. After you promote it,
+the generator rejects changes such as renumbering a field or narrowing a shipped integer.
 
 Full details: [Source-Generated MessagePack Serialization](docs/articles/serialization/source-generated-serialization.md).
 

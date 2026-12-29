@@ -69,7 +69,7 @@ public sealed class ReferencedAssemblyImplementorGoldenOutputSpec
         result.CompileDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         result.GeneratorDiagnostics.Should().BeEmpty();
 
-        AssertMatchesGoldenBaseline("OrdersSerializer.AkkaSerialization.g.cs", result);
+        AssertMatchesGoldenBaseline("ReferencedImplementorGolden.AssemblyB.OrdersSerializer.AkkaSerialization.g.cs", result);
     }
 
     [Fact(DisplayName = "Interface-union golden: an interface field discovers implementors on both sides of the assembly boundary, byte-identical to a checked-in baseline")]
@@ -120,7 +120,7 @@ public sealed class ReferencedAssemblyImplementorGoldenOutputSpec
         result.CompileDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         result.GeneratorDiagnostics.Should().BeEmpty();
 
-        AssertMatchesGoldenBaseline("EnvelopeSerializer.AkkaSerialization.g.cs", result);
+        AssertMatchesGoldenBaseline("MarkedUnionGolden.AssemblyB.EnvelopeSerializer.AkkaSerialization.g.cs", result);
     }
 
     [Fact(DisplayName = "Prefix-expansion golden: a ManifestPrefix registration whose closed set spans the assembly boundary emits one construction per member, byte-identical to a checked-in baseline")]
@@ -173,7 +173,7 @@ public sealed class ReferencedAssemblyImplementorGoldenOutputSpec
         // AKKASG042 (info) fires once for the expansion -- expected, not a failure.
         result.GeneratorDiagnostics.Should().OnlyContain(d => d.Id == "AKKASG042");
 
-        AssertMatchesGoldenBaseline("CommsSerializer.AkkaSerialization.g.cs", result);
+        AssertMatchesGoldenBaseline("PrefixExpansionGolden.AssemblyB.CommsSerializer.AkkaSerialization.g.cs", result);
     }
 
     private static void AssertMatchesGoldenBaseline(string hintName, Harness.GeneratorRunResult result)

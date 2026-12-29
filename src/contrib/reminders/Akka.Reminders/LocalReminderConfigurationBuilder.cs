@@ -1,3 +1,5 @@
+#nullable enable
+
 using Akka.Actor;
 using Akka.Reminders.Sharding;
 using Akka.Reminders.Storage;
@@ -5,12 +7,13 @@ using Akka.Reminders.Storage;
 namespace Akka.Reminders;
 
 /// <summary>
-/// Configuration builder for local (non-clustered) reminder functionality, designed for testing scenarios.
+/// Configuration builder for local (non-clustered) reminder functionality.
 /// </summary>
 /// <remarks>
-/// This builder configures reminders without requiring a cluster or ClusterSingleton, making it ideal
-/// for unit and integration tests. The reminder scheduler runs as a regular actor instead of a singleton,
-/// providing instant startup with no bootstrap delays.
+/// This builder configures reminders without requiring a cluster or ClusterSingleton, for single-node,
+/// non-sharded applications and for tests. The reminder scheduler runs as a regular actor instead of a
+/// singleton, providing instant startup with no bootstrap delays. Storage is in-memory, and therefore not
+/// durable, unless you configure it with <c>WithStorage</c>.
 /// </remarks>
 public sealed class LocalReminderConfigurationBuilder
 {
@@ -20,10 +23,10 @@ public sealed class LocalReminderConfigurationBuilder
     private ReminderSettings _settings = new();
 
     /// <summary>
-    /// Registers a shard region that reminders can be delivered to during testing.
+    /// Registers an actor that receives the reminders for a shard region name.
     /// </summary>
     /// <param name="regionName">The name of the shard region (must match the ShardRegionName in reminder entities).</param>
-    /// <param name="region">The actor reference that will receive reminder messages (typically a TestProbe or test actor).</param>
+    /// <param name="region">The actor reference that will receive reminder messages.</param>
     /// <returns>This builder instance for method chaining.</returns>
     public LocalReminderConfigurationBuilder WithShardRegion(string regionName, IActorRef region)
     {
@@ -46,7 +49,7 @@ public sealed class LocalReminderConfigurationBuilder
     }
 
     /// <summary>
-    /// Configures a custom shard region resolver for advanced testing scenarios.
+    /// Configures a custom shard region resolver.
     /// </summary>
     /// <param name="resolver">The custom resolver implementation.</param>
     /// <returns>This builder instance for method chaining.</returns>
@@ -89,6 +92,9 @@ public sealed class LocalReminderConfigurationBuilder
     /// <returns>This builder instance for method chaining.</returns>
     public LocalReminderConfigurationBuilder WithStorage<TStorage>() where TStorage : IReminderStorage, new()
     {
+        if (typeof(TStorage) == typeof(InMemoryReminderStorage))
+            return WithInMemoryStorage();
+
         _storageFactory = _ => new TStorage();
         return this;
     }
@@ -99,7 +105,7 @@ public sealed class LocalReminderConfigurationBuilder
     /// <returns>This builder instance for method chaining.</returns>
     public LocalReminderConfigurationBuilder WithInMemoryStorage()
     {
-        return WithStorage<InMemoryReminderStorage>();
+        return WithStorage(system => new InMemoryReminderStorage(system.Scheduler));
     }
 
     /// <summary>
@@ -156,7 +162,7 @@ public sealed class LocalReminderConfigurationBuilder
 
     internal Func<ActorSystem, IReminderStorage> GetStorageFactory()
     {
-        return _storageFactory ?? (_ => new InMemoryReminderStorage());
+        return _storageFactory ?? (system => new InMemoryReminderStorage(system.Scheduler));
     }
 
     internal Func<ActorSystem,IShardRegionResolver> GetResolver()

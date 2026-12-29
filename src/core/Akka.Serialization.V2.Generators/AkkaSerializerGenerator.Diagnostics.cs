@@ -653,6 +653,31 @@ public sealed partial class AkkaSerializerGenerator
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor InvalidWireBaseline = new(
+        "AKKASG060", "Invalid wire baseline", "{0}",
+        "Akka.Serialization.V2", DiagnosticSeverity.Error, isEnabledByDefault: true,
+        customTags: [WellKnownDiagnosticTags.NotConfigurable]);
+
+    private static readonly DiagnosticDescriptor ShippedWireContractChanged = new(
+        "AKKASG061", "Shipped wire contract changed", "Serializer '{0}' {1}",
+        "Akka.Serialization.V2", DiagnosticSeverity.Error, isEnabledByDefault: true,
+        customTags: [WellKnownDiagnosticTags.NotConfigurable]);
+
+    private static readonly DiagnosticDescriptor UnshippedWireContractOutOfDate = new(
+        "AKKASG062", "Unshipped wire baseline is out of date", "Serializer '{0}' {1}",
+        "Akka.Serialization.V2", DiagnosticSeverity.Error, isEnabledByDefault: true,
+        customTags: [WellKnownDiagnosticTags.NotConfigurable]);
+
+    private static readonly DiagnosticDescriptor UnsupportedWireBaselineShape = new(
+        "AKKASG063", "Wire shape cannot be tracked by the baseline", "The wire baseline does not support {0}",
+        "Akka.Serialization.V2", DiagnosticSeverity.Error, isEnabledByDefault: true,
+        customTags: [WellKnownDiagnosticTags.NotConfigurable]);
+
+    private static readonly DiagnosticDescriptor WireContractSnapshot = new(
+        "AKKASG064", "Wire contract snapshot", "Wire contract available to the inspection tool",
+        "Akka.Serialization.V2", DiagnosticSeverity.Hidden, isEnabledByDefault: true,
+        customTags: [WellKnownDiagnosticTags.NotConfigurable]);
+
     /// <summary>
     /// Resolves a <see cref="DiagnosticKey"/> to the exact <see cref="DiagnosticDescriptor"/> field
     /// above it names, and turns a <see cref="DiagnosticSpec"/> into a real <see cref="Diagnostic"/>

@@ -229,6 +229,7 @@
       <Build Solution="*|x64" Project="false" />
       <Build Solution="*|x86" Project="false" />
     </Project>
+    <Project Path="src/core/Akka.Serialization.Tools/Akka.Serialization.Tools.csproj" />
     <Project Path="src/core/Akka.Serialization.V2.FSharp.Bridge/Akka.Serialization.V2.FSharp.Bridge.csproj" />
     <Project Path="src/core/Akka.Serialization.V2.FSharp.TestTypes/Akka.Serialization.V2.FSharp.TestTypes.fsproj" />
     <Project Path="src/core/Akka.Serialization.V2.Tests/Akka.Serialization.V2.Tests.csproj" />
@@ -288,7 +289,7 @@
   <Folder Name="/Docs/" />
   <Folder Name="/Examples/" />
   <Folder Name="/Examples/AspNetCore/">
-    <Project Path="src/examples/AspNetCore/Samples.Akka.AspNetCore/Samples.Akka.AspNetCore.csproj" />
+    <Project Path="src/examples/AspNetCore/Akka.AspNetCore.MinimalApi/Akka.AspNetCore.MinimalApi.csproj" />
   </Folder>
   <Folder Name="/Examples/Chat/">
     <Project Path="src/examples/Chat/ChatClient/ChatClient.csproj" />

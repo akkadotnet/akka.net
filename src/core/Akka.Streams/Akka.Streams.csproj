@@ -6,6 +6,7 @@
         <PackageTags>$(AkkaPackageTags);reactive;stream</PackageTags>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
     </PropertyGroup>
+    <Import Project="..\Akka.Serialization.V2\Akka.Serialization.V2.targets" />
     <ItemGroup>
         <EmbeddedResource Include="reference.conf" />
         <ProjectReference Include="..\Akka\Akka.csproj" />

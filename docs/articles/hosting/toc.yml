@@ -1,14 +1,26 @@
 - name: Overview
   href: index.md
-- name: The AkkaConfigurationBuilder API
+- name: Lifecycle and Shutdown
+  href: lifecycle.md
+- name: The AkkaConfigurationBuilder
   href: configuration-builder.md
-- name: Dependency Injection Outside and Inside Akka.NET
-  href: dependency-injection.md
-- name: Microsoft.Extensions.Configuration Integration
+- name: Configuration
   href: configuration.md
-- name: Microsoft.Extensions.Logging Integration
+- name: Dependency Injection
+  href: dependency-injection.md
+- name: Logging
   href: logging.md
-- name: OpenTelemetry Trace Correlation
-  href: opentelemetry.md
-- name: Microsoft.Extensions.Diagnostics.HealthChecks Integration
+- name: Testing with Akka.Hosting.TestKit
+  href: ../testing/akka-hosting-testkit.md
+- name: Remoting with Akka.Hosting
+  href: remoting.md
+- name: Clustering with Akka.Hosting
+  href: clustering.md
+- name: Cluster Sharding and Singletons with Akka.Hosting
+  href: cluster-sharding.md
+- name: Persistence with Akka.Hosting
+  href: persistence.md
+- name: Health Checks
   href: health-checks.md
+- name: OpenTelemetry
+  href: opentelemetry.md

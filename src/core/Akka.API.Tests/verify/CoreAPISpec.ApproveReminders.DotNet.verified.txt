@@ -1,0 +1,545 @@
+﻿[assembly: System.Reflection.AssemblyMetadata("IsAotCompatible", "True")]
+[assembly: System.Reflection.AssemblyMetadata("IsTrimmable", "True")]
+[assembly: System.Reflection.AssemblyMetadata("RepositoryUrl", "https://github.com/akkadotnet/akka.net")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.Reminders.Tests")]
+[assembly: System.Runtime.Versioning.TargetFramework(".NETCoreApp,Version=v10.0", FrameworkDisplayName=".NET 10.0")]
+namespace Akka.Reminders
+{
+    public static class AkkaHostingExtensions
+    {
+        public static Akka.Hosting.AkkaConfigurationBuilder WithLocalReminders(this Akka.Hosting.AkkaConfigurationBuilder builder, System.Action<Akka.Reminders.LocalReminderConfigurationBuilder>? configure = null) { }
+        public static Akka.Hosting.AkkaConfigurationBuilder WithReminders(this Akka.Hosting.AkkaConfigurationBuilder builder, string role, System.Action<Akka.Reminders.ReminderConfigurationBuilder>? configure = null) { }
+    }
+    public enum FetchRemindersResponseCode
+    {
+        Success = 0,
+        Error = 1,
+        NotFound = 2,
+    }
+    public interface IReminderClient
+    {
+        Akka.Reminders.ReminderEntity Entity { get; }
+        System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.ReminderAckResponse> AckAsync(Akka.Reminders.ReminderEnvelope envelope, System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.RemindersCancelled> CancelAllRemindersAsync(System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.RemindersCancelled> CancelReminderAsync(Akka.Reminders.ReminderKey key, System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.ReminderOccurrenceStatusResponse> GetOccurrenceStatusAsync(Akka.Reminders.ReminderKey key, System.DateTimeOffset dueTimeUtc, System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.RemindersForEntity> ListRemindersAsync(System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.ReminderNackResponse> NackAsync(Akka.Reminders.ReminderEnvelope envelope, string reason, System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.ReminderScheduled> ScheduleRecurringReminderAsync(Akka.Reminders.ReminderKey key, System.DateTimeOffset firstOccurrence, System.TimeSpan interval, object message, System.TimeSpan? maxDeliveryWindow = default, System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.ReminderScheduled> ScheduleSingleReminderAsync(Akka.Reminders.ReminderKey key, System.DateTimeOffset when, object message, System.TimeSpan? maxDeliveryWindow = default, System.Threading.CancellationToken ct = default);
+    }
+    public interface IReminderCommand : Akka.Reminders.IReminderProtocol { }
+    public interface IReminderProtocol
+    {
+        Akka.Reminders.ReminderEntity Entity { get; }
+    }
+    public interface IReminderQuery : Akka.Reminders.IReminderProtocol { }
+    public interface IReminderResponse : Akka.Reminders.IReminderProtocol { }
+    public interface IReminderRetryPolicyClient : Akka.Reminders.IReminderClient
+    {
+        System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.ReminderScheduled> ScheduleSingleReminderAsync(Akka.Reminders.ReminderKey key, System.DateTimeOffset when, object message, Akka.Reminders.ReminderRetryPolicy retryPolicy, System.TimeSpan? maxDeliveryWindow = default, System.Threading.CancellationToken ct = default);
+    }
+    public interface IReminderWireMessage { }
+    public sealed class LocalReminderConfigurationBuilder
+    {
+        public LocalReminderConfigurationBuilder() { }
+        public Akka.Reminders.LocalReminderConfigurationBuilder WithInMemoryStorage() { }
+        public Akka.Reminders.LocalReminderConfigurationBuilder WithReminderMessage<TMessage>()
+            where TMessage :  notnull { }
+        public Akka.Reminders.LocalReminderConfigurationBuilder WithResolver(System.Func<Akka.Actor.ActorSystem, Akka.Reminders.Sharding.IShardRegionResolver> resolver) { }
+        public Akka.Reminders.LocalReminderConfigurationBuilder WithSettings(Akka.Reminders.ReminderSettings settings) { }
+        [System.Obsolete("Obsolete since v1.6.0. ReminderSettings is immutable; use WithSettings(Func<Remin" +
+            "derSettings, ReminderSettings>) instead.")]
+        public Akka.Reminders.LocalReminderConfigurationBuilder WithSettings(System.Action<Akka.Reminders.ReminderSettings> configure) { }
+        public Akka.Reminders.LocalReminderConfigurationBuilder WithSettings(System.Func<Akka.Reminders.ReminderSettings, Akka.Reminders.ReminderSettings> configure) { }
+        public Akka.Reminders.LocalReminderConfigurationBuilder WithShardRegion(string regionName, Akka.Actor.IActorRef region) { }
+        public Akka.Reminders.LocalReminderConfigurationBuilder WithShardRegions(System.Collections.Generic.IReadOnlyDictionary<string, Akka.Actor.IActorRef> regions) { }
+        public Akka.Reminders.LocalReminderConfigurationBuilder WithStorage(Akka.Reminders.Storage.IReminderStorage storage) { }
+        public Akka.Reminders.LocalReminderConfigurationBuilder WithStorage(System.Func<Akka.Actor.ActorSystem, Akka.Reminders.Storage.IReminderStorage> factory) { }
+        public Akka.Reminders.LocalReminderConfigurationBuilder WithStorage<TStorage>()
+            where TStorage : Akka.Reminders.Storage.IReminderStorage, new () { }
+    }
+    public enum ReminderAckResponseCode
+    {
+        Success = 0,
+        NotFound = 1,
+        Error = 2,
+    }
+    public enum ReminderCancelResponseCode
+    {
+        Success = 0,
+        NotFound = 1,
+        Error = 2,
+    }
+    public sealed class ReminderClientExtension : Akka.Actor.IExtension
+    {
+        public ReminderClientExtension(Akka.Actor.ExtendedActorSystem system) { }
+        public System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.ReminderAckResponse> AckAsync(Akka.Reminders.ReminderEnvelope envelope, System.Threading.CancellationToken ct = default) { }
+        public Akka.Reminders.IReminderClient CreateClient(Akka.Reminders.ReminderEntity entity) { }
+        public Akka.Reminders.IReminderClient CreateClient(string shardRegionName, string entityId) { }
+        public System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.ReminderScheduled> ScheduleRecurringReminderAsync(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderKey key, System.DateTimeOffset firstOccurrence, System.TimeSpan interval, object message, System.TimeSpan? maxDeliveryWindow = default, System.Threading.CancellationToken ct = default) { }
+        public System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.ReminderScheduled> ScheduleRecurringReminderAsync(string shardRegionName, string entityId, Akka.Reminders.ReminderKey key, System.DateTimeOffset firstOccurrence, System.TimeSpan interval, object message, System.TimeSpan? maxDeliveryWindow = default, System.Threading.CancellationToken ct = default) { }
+        public System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.ReminderScheduled> ScheduleSingleReminderAsync(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderKey key, System.DateTimeOffset when, object message, System.TimeSpan? maxDeliveryWindow = default, System.Threading.CancellationToken ct = default) { }
+        public System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.ReminderScheduled> ScheduleSingleReminderAsync(string shardRegionName, string entityId, Akka.Reminders.ReminderKey key, System.DateTimeOffset when, object message, System.TimeSpan? maxDeliveryWindow = default, System.Threading.CancellationToken ct = default) { }
+        public static Akka.Reminders.ReminderClientExtension Get(Akka.Actor.ActorSystem system) { }
+    }
+    public static class ReminderClientExtensions
+    {
+        public static Akka.Reminders.ReminderClientExtension ReminderClient(this Akka.Actor.ActorSystem system) { }
+        public static Akka.Reminders.ReminderClientExtension ReminderClient(this Akka.Actor.IActorContext context) { }
+    }
+    public sealed class ReminderClientProvider : Akka.Actor.ExtensionIdProvider<Akka.Reminders.ReminderClientExtension>
+    {
+        public ReminderClientProvider() { }
+        public override Akka.Reminders.ReminderClientExtension CreateExtension(Akka.Actor.ExtendedActorSystem system) { }
+    }
+    public sealed class ReminderConfigurationBuilder
+    {
+        public ReminderConfigurationBuilder() { }
+        public Akka.Reminders.ReminderConfigurationBuilder WithInMemoryStorage() { }
+        public Akka.Reminders.ReminderConfigurationBuilder WithReminderMessage<TMessage>()
+            where TMessage :  notnull { }
+        public Akka.Reminders.ReminderConfigurationBuilder WithResolver(System.Func<Akka.Actor.ActorSystem, Akka.Reminders.Sharding.IShardRegionResolver> factory) { }
+        public Akka.Reminders.ReminderConfigurationBuilder WithRole(string role) { }
+        public Akka.Reminders.ReminderConfigurationBuilder WithSettings(Akka.Reminders.ReminderSettings settings) { }
+        [System.Obsolete("Obsolete since v1.6.0. ReminderSettings is immutable; use WithSettings(Func<Remin" +
+            "derSettings, ReminderSettings>) instead.")]
+        public Akka.Reminders.ReminderConfigurationBuilder WithSettings(System.Action<Akka.Reminders.ReminderSettings> configure) { }
+        public Akka.Reminders.ReminderConfigurationBuilder WithSettings(System.Func<Akka.Reminders.ReminderSettings, Akka.Reminders.ReminderSettings> configure) { }
+        public Akka.Reminders.ReminderConfigurationBuilder WithStorage(System.Func<Akka.Actor.ActorSystem, Akka.Reminders.Storage.IReminderStorage> factory) { }
+    }
+    public readonly struct ReminderDeadline : System.IEquatable<Akka.Reminders.ReminderDeadline>
+    {
+        public ReminderDeadline(System.DateTimeOffset utcDateTime) { }
+        public bool IsInfinite { get; }
+        public System.DateTimeOffset UtcDateTime { get; }
+        public static Akka.Reminders.ReminderDeadline Infinite { get; }
+        public bool IsExpired() { }
+        public bool IsExpired(System.DateTimeOffset now) { }
+        public System.TimeSpan TimeRemaining() { }
+        public System.TimeSpan TimeRemaining(System.DateTimeOffset now) { }
+    }
+    public readonly struct ReminderEntity : System.IEquatable<Akka.Reminders.ReminderEntity>
+    {
+        public ReminderEntity(string ShardRegionName, string EntityId) { }
+        public string EntityId { get; init; }
+        public string ShardRegionName { get; init; }
+    }
+    public class ReminderEnvelope : Akka.Actor.IWrappedMessage, Akka.Reminders.IReminderWireMessage
+    {
+        public ReminderEnvelope(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderKey key, System.DateTimeOffset dueTimeUtc, Akka.Reminders.ReminderDeadline deadline, object message) { }
+        public Akka.Reminders.ReminderDeadline Deadline { get; }
+        public System.DateTimeOffset DueTimeUtc { get; }
+        public Akka.Reminders.ReminderEntity Entity { get; }
+        public Akka.Reminders.ReminderKey Key { get; }
+        public object Message { get; }
+    }
+    public sealed class ReminderEnvelope<T> : Akka.Reminders.ReminderEnvelope
+    {
+        public ReminderEnvelope(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderKey key, System.DateTimeOffset dueTimeUtc, Akka.Reminders.ReminderDeadline deadline, T message) { }
+        public new T Message { get; }
+    }
+    public readonly struct ReminderKey : System.IEquatable<Akka.Reminders.ReminderKey>
+    {
+        public ReminderKey(string Name) { }
+        public string Name { get; init; }
+    }
+    public static class ReminderMessageTypes
+    {
+        public static bool IsRegistered(System.Type messageType) { }
+        public static void Register<TMessage>()
+            where TMessage :  notnull { }
+    }
+    public enum ReminderNackResponseCode
+    {
+        RetryScheduled = 0,
+        Failed = 1,
+        Expired = 2,
+        NotFound = 3,
+        Error = 4,
+    }
+    public sealed class ReminderOccurrenceStatus : System.IEquatable<Akka.Reminders.ReminderOccurrenceStatus>
+    {
+        public ReminderOccurrenceStatus(Akka.Reminders.ReminderEntity Entity, Akka.Reminders.ReminderKey Key, System.DateTimeOffset DueTimeUtc, System.DateTimeOffset? NextAttemptAtUtc, int AttemptCount, string? LastFailureReason, Akka.Reminders.Storage.ReminderCompletionStatus CompletionStatus, System.DateTimeOffset? DeliveryDeadlineUtc = default, System.DateTimeOffset? DeliveredAtUtc = default, System.DateTimeOffset? AckDeadlineUtc = default, System.DateTimeOffset? CompletedAtUtc = default) { }
+        public System.DateTimeOffset? AckDeadlineUtc { get; init; }
+        public int AttemptCount { get; init; }
+        public System.DateTimeOffset? CompletedAtUtc { get; init; }
+        public Akka.Reminders.Storage.ReminderCompletionStatus CompletionStatus { get; init; }
+        public System.DateTimeOffset? DeliveredAtUtc { get; init; }
+        public System.DateTimeOffset? DeliveryDeadlineUtc { get; init; }
+        public System.DateTimeOffset DueTimeUtc { get; init; }
+        public Akka.Reminders.ReminderEntity Entity { get; init; }
+        public Akka.Reminders.ReminderKey Key { get; init; }
+        public string? LastFailureReason { get; init; }
+        public System.DateTimeOffset? NextAttemptAtUtc { get; init; }
+    }
+    public enum ReminderOccurrenceStatusResponseCode
+    {
+        Success = 0,
+        NotFound = 1,
+        Error = 2,
+    }
+    public static class ReminderProtocol
+    {
+        public sealed class CancelAllReminders : Akka.Reminders.IReminderCommand, Akka.Reminders.IReminderProtocol, Akka.Reminders.IReminderWireMessage, System.IEquatable<Akka.Reminders.ReminderProtocol.CancelAllReminders>
+        {
+            public CancelAllReminders(Akka.Reminders.ReminderEntity Entity) { }
+            public Akka.Reminders.ReminderEntity Entity { get; init; }
+        }
+        public sealed class CancelReminder : Akka.Reminders.IReminderCommand, Akka.Reminders.IReminderProtocol, Akka.Reminders.IReminderWireMessage, System.IEquatable<Akka.Reminders.ReminderProtocol.CancelReminder>
+        {
+            public CancelReminder(Akka.Reminders.ReminderEntity Entity, Akka.Reminders.ReminderKey Key) { }
+            public Akka.Reminders.ReminderEntity Entity { get; init; }
+            public Akka.Reminders.ReminderKey Key { get; init; }
+        }
+        public sealed class GetReminderOccurrenceStatus : Akka.Reminders.IReminderProtocol, Akka.Reminders.IReminderQuery, Akka.Reminders.IReminderWireMessage, System.IEquatable<Akka.Reminders.ReminderProtocol.GetReminderOccurrenceStatus>
+        {
+            public GetReminderOccurrenceStatus(Akka.Reminders.ReminderEntity Entity, Akka.Reminders.ReminderKey Key, System.DateTimeOffset DueTimeUtc) { }
+            public System.DateTimeOffset DueTimeUtc { get; init; }
+            public Akka.Reminders.ReminderEntity Entity { get; init; }
+            public Akka.Reminders.ReminderKey Key { get; init; }
+        }
+        public sealed class GetReminders : Akka.Reminders.IReminderProtocol, Akka.Reminders.IReminderQuery, Akka.Reminders.IReminderWireMessage, System.IEquatable<Akka.Reminders.ReminderProtocol.GetReminders>
+        {
+            public GetReminders(Akka.Reminders.ReminderEntity Entity) { }
+            public Akka.Reminders.ReminderEntity Entity { get; init; }
+        }
+        public sealed class ReminderAck : Akka.Reminders.IReminderCommand, Akka.Reminders.IReminderProtocol, Akka.Reminders.IReminderWireMessage, System.IEquatable<Akka.Reminders.ReminderProtocol.ReminderAck>
+        {
+            public ReminderAck(Akka.Reminders.ReminderEntity Entity, Akka.Reminders.ReminderKey Key, System.DateTimeOffset DueTimeUtc) { }
+            public System.DateTimeOffset DueTimeUtc { get; init; }
+            public Akka.Reminders.ReminderEntity Entity { get; init; }
+            public Akka.Reminders.ReminderKey Key { get; init; }
+        }
+        public sealed class ReminderAckResponse : Akka.Reminders.IReminderProtocol, Akka.Reminders.IReminderResponse, Akka.Reminders.IReminderWireMessage, System.IEquatable<Akka.Reminders.ReminderProtocol.ReminderAckResponse>
+        {
+            public ReminderAckResponse(Akka.Reminders.ReminderEntity Entity, Akka.Reminders.ReminderKey Key, System.DateTimeOffset DueTimeUtc, Akka.Reminders.ReminderAckResponseCode ResponseCode, string? Message = null) { }
+            public System.DateTimeOffset DueTimeUtc { get; init; }
+            public Akka.Reminders.ReminderEntity Entity { get; init; }
+            public Akka.Reminders.ReminderKey Key { get; init; }
+            public string? Message { get; init; }
+            public Akka.Reminders.ReminderAckResponseCode ResponseCode { get; init; }
+        }
+        public sealed class ReminderNack : Akka.Reminders.IReminderCommand, Akka.Reminders.IReminderProtocol, Akka.Reminders.IReminderWireMessage, System.IEquatable<Akka.Reminders.ReminderProtocol.ReminderNack>
+        {
+            public ReminderNack(Akka.Reminders.ReminderEntity Entity, Akka.Reminders.ReminderKey Key, System.DateTimeOffset DueTimeUtc, string Reason) { }
+            public System.DateTimeOffset DueTimeUtc { get; init; }
+            public Akka.Reminders.ReminderEntity Entity { get; init; }
+            public Akka.Reminders.ReminderKey Key { get; init; }
+            public string Reason { get; init; }
+        }
+        public sealed class ReminderNackResponse : Akka.Reminders.IReminderProtocol, Akka.Reminders.IReminderResponse, Akka.Reminders.IReminderWireMessage, System.IEquatable<Akka.Reminders.ReminderProtocol.ReminderNackResponse>
+        {
+            public ReminderNackResponse(Akka.Reminders.ReminderEntity Entity, Akka.Reminders.ReminderKey Key, System.DateTimeOffset DueTimeUtc, Akka.Reminders.ReminderNackResponseCode ResponseCode, int AttemptCount, System.DateTimeOffset? NextAttemptAtUtc = default, string? Message = null) { }
+            public int AttemptCount { get; init; }
+            public System.DateTimeOffset DueTimeUtc { get; init; }
+            public Akka.Reminders.ReminderEntity Entity { get; init; }
+            public Akka.Reminders.ReminderKey Key { get; init; }
+            public string? Message { get; init; }
+            public System.DateTimeOffset? NextAttemptAtUtc { get; init; }
+            public Akka.Reminders.ReminderNackResponseCode ResponseCode { get; init; }
+        }
+        public sealed class ReminderOccurrenceStatusResponse : Akka.Reminders.IReminderProtocol, Akka.Reminders.IReminderResponse, Akka.Reminders.IReminderWireMessage, System.IEquatable<Akka.Reminders.ReminderProtocol.ReminderOccurrenceStatusResponse>
+        {
+            public ReminderOccurrenceStatusResponse(Akka.Reminders.ReminderEntity Entity, Akka.Reminders.ReminderKey Key, System.DateTimeOffset DueTimeUtc, Akka.Reminders.ReminderOccurrenceStatusResponseCode ResponseCode, Akka.Reminders.ReminderOccurrenceStatus? Status = null, string? Message = null) { }
+            public System.DateTimeOffset DueTimeUtc { get; init; }
+            public Akka.Reminders.ReminderEntity Entity { get; init; }
+            public Akka.Reminders.ReminderKey Key { get; init; }
+            public string? Message { get; init; }
+            public Akka.Reminders.ReminderOccurrenceStatusResponseCode ResponseCode { get; init; }
+            public Akka.Reminders.ReminderOccurrenceStatus? Status { get; init; }
+        }
+        public sealed class ReminderScheduled : Akka.Reminders.IReminderProtocol, Akka.Reminders.IReminderResponse, Akka.Reminders.IReminderWireMessage, System.IEquatable<Akka.Reminders.ReminderProtocol.ReminderScheduled>
+        {
+            public ReminderScheduled(Akka.Reminders.ReminderProtocol.ScheduleReminder OriginalCommand, Akka.Reminders.ReminderScheduleResponseCode ResponseCode, string? Message = null) { }
+            public Akka.Reminders.ReminderEntity Entity { get; }
+            public Akka.Reminders.ReminderKey Key { get; }
+            public string? Message { get; init; }
+            public Akka.Reminders.ReminderProtocol.ScheduleReminder OriginalCommand { get; init; }
+            public Akka.Reminders.ReminderScheduleResponseCode ResponseCode { get; init; }
+            public System.DateTimeOffset When { get; }
+        }
+        public sealed class RemindersCancelled : Akka.Reminders.IReminderProtocol, Akka.Reminders.IReminderResponse, Akka.Reminders.IReminderWireMessage, System.IEquatable<Akka.Reminders.ReminderProtocol.RemindersCancelled>
+        {
+            public RemindersCancelled(Akka.Reminders.ReminderEntity Entity, Akka.Reminders.ReminderCancelResponseCode ResponseCode, System.Collections.Generic.IReadOnlyList<Akka.Reminders.ReminderKey> Keys, string? Message = null) { }
+            public Akka.Reminders.ReminderEntity Entity { get; init; }
+            public System.Collections.Generic.IReadOnlyList<Akka.Reminders.ReminderKey> Keys { get; init; }
+            public string? Message { get; init; }
+            public Akka.Reminders.ReminderCancelResponseCode ResponseCode { get; init; }
+        }
+        public sealed class RemindersForEntity : Akka.Reminders.IReminderProtocol, Akka.Reminders.IReminderResponse, Akka.Reminders.IReminderWireMessage, System.IEquatable<Akka.Reminders.ReminderProtocol.RemindersForEntity>
+        {
+            public RemindersForEntity(Akka.Reminders.ReminderEntity Entity, Akka.Reminders.FetchRemindersResponseCode ResponseCode, System.Collections.Generic.IReadOnlyList<Akka.Reminders.ScheduledReminder> Reminders, string? Message = null) { }
+            public Akka.Reminders.ReminderEntity Entity { get; init; }
+            public string? Message { get; init; }
+            public System.Collections.Generic.IReadOnlyList<Akka.Reminders.ScheduledReminder> Reminders { get; init; }
+            public Akka.Reminders.FetchRemindersResponseCode ResponseCode { get; init; }
+        }
+        public sealed class ScheduleReminder : Akka.Reminders.IReminderCommand, Akka.Reminders.IReminderProtocol, Akka.Reminders.IReminderWireMessage, System.IEquatable<Akka.Reminders.ReminderProtocol.ScheduleReminder>
+        {
+            public ScheduleReminder(Akka.Reminders.ReminderEntity Entity, Akka.Reminders.ReminderKey Key, System.DateTimeOffset When, object Message, System.TimeSpan? RepeatInterval = default, System.TimeSpan? MaxDeliveryWindow = default) { }
+            public Akka.Reminders.ReminderEntity Entity { get; init; }
+            public Akka.Reminders.ReminderKey Key { get; init; }
+            public System.TimeSpan? MaxDeliveryWindow { get; init; }
+            public object Message { get; init; }
+            public System.TimeSpan? RepeatInterval { get; init; }
+            public Akka.Reminders.ReminderRetryPolicy RetryPolicy { get; init; }
+            public System.DateTimeOffset When { get; init; }
+            public Akka.Reminders.ScheduledReminder ToScheduledReminder() { }
+        }
+    }
+    public enum ReminderRetryPolicy
+    {
+        UseConfiguredAttemptLimit = 0,
+        UntilAcknowledged = 1,
+    }
+    public static class ReminderRetryPolicyClientExtensions
+    {
+        public static System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.ReminderScheduled> ScheduleSingleReminderAsync(this Akka.Reminders.IReminderClient client, Akka.Reminders.ReminderKey key, System.DateTimeOffset when, object message, Akka.Reminders.ReminderRetryPolicy retryPolicy, System.TimeSpan? maxDeliveryWindow = default, System.Threading.CancellationToken ct = default) { }
+    }
+    public enum ReminderScheduleResponseCode
+    {
+        Success = 0,
+        ShardRegionNotFound = 1,
+        Error = 2,
+        InvalidKey = 3,
+    }
+    public sealed class ReminderSchedulerProxy
+    {
+        public ReminderSchedulerProxy() { }
+    }
+    public sealed class ReminderSettings : System.IEquatable<Akka.Reminders.ReminderSettings>
+    {
+        public static readonly System.TimeSpan DefaultAckTimeout;
+        public ReminderSettings() { }
+        public int AckFlushBatchSize { get; init; }
+        public System.TimeSpan AckTimeout { get; init; }
+        public System.TimeSpan AckTimeoutRedeliveryDelay { get; init; }
+        public System.TimeSpan? DefaultMaxDeliveryWindow { get; init; }
+        public int DeliveryCommitChunkSize { get; init; }
+        public int MaxBatchSize { get; init; }
+        public int MaxDeliveryAttempts { get; init; }
+        public System.TimeSpan MaxRetryBackoff { get; init; }
+        public System.TimeSpan MaxSlippage { get; init; }
+        public System.TimeSpan PruneInterval { get; init; }
+        public System.TimeSpan PruneOlderThan { get; init; }
+        public System.TimeSpan RetryBackoffBase { get; init; }
+        public System.TimeSpan StorageTimeout { get; init; }
+        public void Validate() { }
+    }
+    public sealed class ReminderSetup : Akka.Actor.Setup.Setup
+    {
+        public ReminderSetup() { }
+        public string? Role { get; init; }
+        public Akka.Reminders.ReminderSettings Settings { get; init; }
+        public System.Func<Akka.Actor.ActorSystem, Akka.Reminders.Sharding.IShardRegionResolver> ShardRegionResolverFactory { get; init; }
+        public System.Func<Akka.Actor.ActorSystem, Akka.Reminders.Storage.IReminderStorage> StorageFactory { get; init; }
+        public Akka.Reminders.ReminderSetup WithRole(string role) { }
+        public Akka.Reminders.ReminderSetup WithSettings(Akka.Reminders.ReminderSettings settings) { }
+        public Akka.Reminders.ReminderSetup WithShardRegionResolver(System.Func<Akka.Actor.ActorSystem, Akka.Reminders.Sharding.IShardRegionResolver> resolverFactory) { }
+        public Akka.Reminders.ReminderSetup WithStorage(System.Func<Akka.Actor.ActorSystem, Akka.Reminders.Storage.IReminderStorage> storageFactory) { }
+    }
+    public sealed class ScheduledReminder : System.IEquatable<Akka.Reminders.ScheduledReminder>
+    {
+        public ScheduledReminder(Akka.Reminders.ReminderEntity Entity, Akka.Reminders.ReminderKey Key, System.DateTimeOffset When, object Message, System.TimeSpan? RepeatInterval = default, int AttemptCount = 0, string? LastFailureReason = null, System.TimeSpan? MaxDeliveryWindow = default, System.DateTimeOffset? DeliveryDeadlineUtc = default, System.DateTimeOffset? OccurrenceDueTimeUtc = default) { }
+        public System.DateTimeOffset? AckDeadlineUtc { get; init; }
+        public int AttemptCount { get; init; }
+        public Akka.Reminders.ReminderDeadline Deadline { get; }
+        public System.DateTimeOffset? DeliveryDeadlineUtc { get; init; }
+        public System.DateTimeOffset DueTimeUtc { get; }
+        public Akka.Reminders.ReminderEntity Entity { get; init; }
+        public Akka.Reminders.ReminderKey Key { get; init; }
+        public string? LastFailureReason { get; init; }
+        public System.TimeSpan? MaxDeliveryWindow { get; init; }
+        public object Message { get; init; }
+        public System.DateTimeOffset? OccurrenceDueTimeUtc { get; init; }
+        public System.TimeSpan? RepeatInterval { get; init; }
+        public Akka.Reminders.ReminderRetryPolicy RetryPolicy { get; init; }
+        public System.DateTimeOffset When { get; init; }
+        public Akka.Reminders.ReminderProtocol.ScheduleReminder ToScheduleReminder() { }
+    }
+}
+namespace Akka.Reminders.Serialization
+{
+    public sealed class ReminderSerializer : Akka.Serialization.SerializerWithStringManifest
+    {
+        public ReminderSerializer(Akka.Actor.ExtendedActorSystem system) { }
+        public override int Identifier { get; }
+        public override object FromBinary(byte[] bytes, string manifest) { }
+        public override string Manifest(object o) { }
+        public override byte[] ToBinary(object obj) { }
+    }
+}
+namespace Akka.Reminders.Sharding
+{
+    public sealed class DefaultShardRegionResolver : Akka.Reminders.Sharding.IShardRegionResolver
+    {
+        public DefaultShardRegionResolver(Akka.Actor.ActorSystem system) { }
+        public void DeliverReminder(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderEnvelope envelope, Akka.Actor.IActorRef? sender = null) { }
+        public Akka.Actor.IActorRef? TryResolve(Akka.Reminders.ReminderEntity entity) { }
+    }
+    public interface IShardRegionResolver
+    {
+        void DeliverReminder(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderEnvelope envelope, Akka.Actor.IActorRef? sender = null);
+        Akka.Actor.IActorRef? TryResolve(Akka.Reminders.ReminderEntity entity);
+    }
+    public sealed class TestShardRegionResolver : Akka.Reminders.Sharding.IShardRegionResolver
+    {
+        public TestShardRegionResolver() { }
+        public TestShardRegionResolver(System.Collections.Generic.IReadOnlyDictionary<string, Akka.Actor.IActorRef> shardRegions) { }
+        public System.Collections.Generic.IEnumerable<string> RegisteredRegions { get; }
+        public void DeliverReminder(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderEnvelope envelope, Akka.Actor.IActorRef? sender = null) { }
+        public void RegisterShardRegion(string regionName, Akka.Actor.IActorRef region) { }
+        public Akka.Actor.IActorRef? TryResolve(Akka.Reminders.ReminderEntity entity) { }
+        public bool UnregisterShardRegion(string regionName) { }
+    }
+}
+namespace Akka.Reminders.Storage
+{
+    public sealed class AckResult : System.IEquatable<Akka.Reminders.Storage.AckResult>
+    {
+        public AckResult(Akka.Reminders.ReminderEntity Entity, Akka.Reminders.ReminderKey Key, System.DateTimeOffset DueTimeUtc, Akka.Reminders.Storage.ReminderAckStorageStatus Status, string? ErrorMessage = null) { }
+        public System.DateTimeOffset DueTimeUtc { get; init; }
+        public Akka.Reminders.ReminderEntity Entity { get; init; }
+        public string? ErrorMessage { get; init; }
+        public Akka.Reminders.ReminderKey Key { get; init; }
+        public Akka.Reminders.Storage.ReminderAckStorageStatus Status { get; init; }
+        public bool Success { get; }
+    }
+    public sealed class AwaitingAckReminder : System.IEquatable<Akka.Reminders.Storage.AwaitingAckReminder>
+    {
+        public AwaitingAckReminder(Akka.Reminders.ReminderEntity Entity, Akka.Reminders.ReminderKey Key, System.DateTimeOffset DueTimeUtc, System.DateTimeOffset DeliveredAt, System.DateTimeOffset AckDeadline) { }
+        public System.DateTimeOffset AckDeadline { get; init; }
+        public System.DateTimeOffset DeliveredAt { get; init; }
+        public System.DateTimeOffset DueTimeUtc { get; init; }
+        public Akka.Reminders.ReminderEntity Entity { get; init; }
+        public Akka.Reminders.ReminderKey Key { get; init; }
+    }
+    public sealed class CompletedReminder : System.IEquatable<Akka.Reminders.Storage.CompletedReminder>
+    {
+        public CompletedReminder(Akka.Reminders.ReminderEntity Entity, Akka.Reminders.ReminderKey Key, System.DateTimeOffset DueTimeUtc, System.DateTimeOffset CompletedAt, Akka.Reminders.Storage.ReminderCompletionStatus Status = 1) { }
+        public System.DateTimeOffset CompletedAt { get; init; }
+        public System.DateTimeOffset DueTimeUtc { get; init; }
+        public Akka.Reminders.ReminderEntity Entity { get; init; }
+        public Akka.Reminders.ReminderKey Key { get; init; }
+        public Akka.Reminders.Storage.ReminderCompletionStatus Status { get; init; }
+    }
+    public sealed class ConditionalReminderRetry : System.IEquatable<Akka.Reminders.Storage.ConditionalReminderRetry>
+    {
+        public ConditionalReminderRetry(Akka.Reminders.ScheduledReminder Observed, System.DateTimeOffset When, int AttemptCount, string FailureReason, Akka.Reminders.Storage.ReminderCompletionStatus Status = 0, System.DateTimeOffset? CompletedAt = default) { }
+        public int AttemptCount { get; init; }
+        public System.DateTimeOffset? CompletedAt { get; init; }
+        public string FailureReason { get; init; }
+        public Akka.Reminders.ScheduledReminder Observed { get; init; }
+        public Akka.Reminders.Storage.ReminderCompletionStatus Status { get; init; }
+        public System.DateTimeOffset When { get; init; }
+    }
+    public interface IConditionalReminderMutationStorage : Akka.Reminders.Storage.IReminderStorage { }
+    public interface IConditionalReminderRetryStorage : Akka.Reminders.Storage.IReminderStorage { }
+    public interface IReminderKeyLimitStorage : Akka.Reminders.Storage.IReminderStorage
+    {
+        string? ValidateKey(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderKey key);
+    }
+    public interface IReminderRetryPolicyStorage : Akka.Reminders.Storage.IReminderStorage { }
+    public interface IReminderStorage
+    {
+        System.Threading.Tasks.Task<Akka.Reminders.Storage.AckResult> AcknowledgeReminderAsync(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderKey key, System.DateTimeOffset dueTimeUtc, System.DateTimeOffset ackedAt, System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Akka.Reminders.Storage.AckResult>> AcknowledgeRemindersAsync(System.Collections.Generic.IEnumerable<Akka.Reminders.Storage.ReminderAcknowledgement> acknowledgements, System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.RemindersCancelled> CancelAllRemindersForEntityAsync(Akka.Reminders.ReminderEntity entity, System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.RemindersCancelled> CancelReminderAsync(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderKey key, System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<bool> CleanUpCompletedRemindersAsync(System.DateTimeOffset olderThan, System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<bool> CommitReminderMutationsAsync(Akka.Reminders.Storage.ReminderMutationBatch mutationBatch, System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<int> ExpireRemindersAsync(System.DateTimeOffset now, System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<Akka.Reminders.ScheduledReminder?> GetAwaitingAckReminderAsync(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderKey key, System.DateTimeOffset dueTimeUtc, System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<System.DateTimeOffset?> GetNextAwaitingAckDeadlineAsync(System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<Akka.Reminders.Storage.PendingRemindersWithSummary> GetNextRemindersAsync(System.DateTimeOffset untilDeadline, System.DateTimeOffset now, Akka.Reminders.Storage.ReminderBatchSize maxCount, System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<Akka.Reminders.ReminderOccurrenceStatus?> GetReminderOccurrenceStatusAsync(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderKey key, System.DateTimeOffset dueTimeUtc, System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Akka.Reminders.ScheduledReminder>> GetRemindersForEntityAsync(Akka.Reminders.ReminderEntity entity, int take = 10, int skip = 0, System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<Akka.Reminders.Storage.ReminderOverview> GetRemindersOverviewAsync(System.DateTimeOffset now, System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Akka.Reminders.ScheduledReminder>> GetTimedOutAckRemindersAsync(System.DateTimeOffset now, Akka.Reminders.Storage.ReminderBatchSize maxCount, System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<bool> MarkRemindersAsAwaitingAckAsync(System.Collections.Generic.IEnumerable<Akka.Reminders.Storage.AwaitingAckReminder> reminders, System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<bool> MarkRemindersAsCompletedAsync(System.Collections.Generic.IEnumerable<Akka.Reminders.Storage.CompletedReminder> keys, System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.ReminderScheduled> ScheduleReminderAsync(Akka.Reminders.ScheduledReminder reminder, System.Threading.CancellationToken ct = default);
+        System.Threading.Tasks.Task<bool> UpsertReminderOccurrencesAsync(System.Collections.Generic.IEnumerable<Akka.Reminders.ScheduledReminder> reminders, System.Threading.CancellationToken ct = default);
+    }
+    public sealed class InMemoryReminderStorage : Akka.Reminders.Storage.IConditionalReminderMutationStorage, Akka.Reminders.Storage.IConditionalReminderRetryStorage, Akka.Reminders.Storage.IReminderRetryPolicyStorage, Akka.Reminders.Storage.IReminderStorage
+    {
+        public InMemoryReminderStorage() { }
+        public InMemoryReminderStorage(Akka.Actor.ITimeProvider timeProvider) { }
+        public System.Threading.Tasks.Task<Akka.Reminders.Storage.AckResult> AcknowledgeReminderAsync(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderKey key, System.DateTimeOffset dueTimeUtc, System.DateTimeOffset ackedAt, System.Threading.CancellationToken ct = default) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Akka.Reminders.Storage.AckResult>> AcknowledgeRemindersAsync(System.Collections.Generic.IEnumerable<Akka.Reminders.Storage.ReminderAcknowledgement> acknowledgements, System.Threading.CancellationToken ct = default) { }
+        public System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.RemindersCancelled> CancelAllRemindersForEntityAsync(Akka.Reminders.ReminderEntity entity, System.Threading.CancellationToken ct = default) { }
+        public System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.RemindersCancelled> CancelReminderAsync(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderKey key, System.Threading.CancellationToken ct = default) { }
+        public System.Threading.Tasks.Task<bool> CleanUpCompletedRemindersAsync(System.DateTimeOffset olderThan, System.Threading.CancellationToken ct = default) { }
+        public System.Threading.Tasks.Task<bool> CommitReminderMutationsAsync(Akka.Reminders.Storage.ReminderMutationBatch mutationBatch, System.Threading.CancellationToken ct = default) { }
+        public System.Threading.Tasks.Task<int> ExpireRemindersAsync(System.DateTimeOffset now, System.Threading.CancellationToken ct = default) { }
+        public System.Threading.Tasks.Task<Akka.Reminders.ScheduledReminder?> GetAwaitingAckReminderAsync(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderKey key, System.DateTimeOffset dueTimeUtc, System.Threading.CancellationToken ct = default) { }
+        public System.Threading.Tasks.Task<System.DateTimeOffset?> GetNextAwaitingAckDeadlineAsync(System.Threading.CancellationToken ct = default) { }
+        public System.Threading.Tasks.Task<Akka.Reminders.Storage.PendingRemindersWithSummary> GetNextRemindersAsync(System.DateTimeOffset untilDeadline, System.DateTimeOffset now, Akka.Reminders.Storage.ReminderBatchSize maxCount, System.Threading.CancellationToken ct = default) { }
+        public System.Threading.Tasks.Task<Akka.Reminders.ReminderOccurrenceStatus?> GetReminderOccurrenceStatusAsync(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderKey key, System.DateTimeOffset dueTimeUtc, System.Threading.CancellationToken ct = default) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Akka.Reminders.ScheduledReminder>> GetRemindersForEntityAsync(Akka.Reminders.ReminderEntity entity, int take = 10, int skip = 0, System.Threading.CancellationToken ct = default) { }
+        public System.Threading.Tasks.Task<Akka.Reminders.Storage.ReminderOverview> GetRemindersOverviewAsync(System.DateTimeOffset now, System.Threading.CancellationToken ct = default) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Akka.Reminders.ScheduledReminder>> GetTimedOutAckRemindersAsync(System.DateTimeOffset now, Akka.Reminders.Storage.ReminderBatchSize maxCount, System.Threading.CancellationToken ct = default) { }
+        public System.Threading.Tasks.Task<bool> MarkRemindersAsAwaitingAckAsync(System.Collections.Generic.IEnumerable<Akka.Reminders.Storage.AwaitingAckReminder> reminders, System.Threading.CancellationToken ct = default) { }
+        public System.Threading.Tasks.Task<bool> MarkRemindersAsCompletedAsync(System.Collections.Generic.IEnumerable<Akka.Reminders.Storage.CompletedReminder> completedReminders, System.Threading.CancellationToken ct = default) { }
+        public System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.ReminderScheduled> ScheduleReminderAsync(Akka.Reminders.ScheduledReminder reminder, System.Threading.CancellationToken ct = default) { }
+        public System.Threading.Tasks.Task<bool> UpsertReminderOccurrencesAsync(System.Collections.Generic.IEnumerable<Akka.Reminders.ScheduledReminder> reminders, System.Threading.CancellationToken ct = default) { }
+    }
+    public sealed class PendingRemindersWithSummary : System.IEquatable<Akka.Reminders.Storage.PendingRemindersWithSummary>
+    {
+        public PendingRemindersWithSummary(System.Collections.Generic.IReadOnlyList<Akka.Reminders.ScheduledReminder> Reminders, Akka.Reminders.Storage.ReminderOverview NextOverview) { }
+        public Akka.Reminders.Storage.ReminderOverview NextOverview { get; init; }
+        public System.Collections.Generic.IReadOnlyList<Akka.Reminders.ScheduledReminder> Reminders { get; init; }
+    }
+    public enum ReminderAckStorageStatus
+    {
+        Success = 0,
+        NotFound = 1,
+        Error = 2,
+    }
+    public sealed class ReminderAcknowledgement : System.IEquatable<Akka.Reminders.Storage.ReminderAcknowledgement>
+    {
+        public ReminderAcknowledgement(Akka.Reminders.ReminderEntity Entity, Akka.Reminders.ReminderKey Key, System.DateTimeOffset DueTimeUtc, System.DateTimeOffset AckedAt) { }
+        public System.DateTimeOffset AckedAt { get; init; }
+        public System.DateTimeOffset DueTimeUtc { get; init; }
+        public Akka.Reminders.ReminderEntity Entity { get; init; }
+        public Akka.Reminders.ReminderKey Key { get; init; }
+    }
+    public readonly struct ReminderBatchSize : System.IEquatable<Akka.Reminders.Storage.ReminderBatchSize>
+    {
+        public ReminderBatchSize(int value) { }
+        public int Value { get; }
+    }
+    public enum ReminderCompletionStatus
+    {
+        Pending = 0,
+        Delivered = 1,
+        Failed = 2,
+        Cancelled = 3,
+        AwaitingAck = 4,
+        Expired = 5,
+    }
+    public sealed class ReminderMutationBatch : System.IEquatable<Akka.Reminders.Storage.ReminderMutationBatch>
+    {
+        public ReminderMutationBatch(System.Collections.Generic.IReadOnlyList<Akka.Reminders.ScheduledReminder> PendingUpserts, System.Collections.Generic.IReadOnlyList<Akka.Reminders.Storage.CompletedReminder> CompletedReminders, System.Collections.Generic.IReadOnlyList<Akka.Reminders.Storage.AwaitingAckReminder> AwaitingAckReminders) { }
+        public System.Collections.Generic.IReadOnlyList<Akka.Reminders.Storage.CompletedReminder> ActiveCompletions { get; init; }
+        public System.Collections.Generic.IReadOnlyList<Akka.Reminders.Storage.AwaitingAckReminder> AwaitingAckReminders { get; init; }
+        public System.Collections.Generic.IReadOnlyList<Akka.Reminders.Storage.CompletedReminder> CompletedReminders { get; init; }
+        public System.Collections.Generic.IReadOnlyList<Akka.Reminders.Storage.ConditionalReminderRetry> ConditionalRetries { get; init; }
+        public bool IsEmpty { get; }
+        public System.Collections.Generic.IReadOnlyList<Akka.Reminders.ScheduledReminder> PendingInserts { get; init; }
+        public System.Collections.Generic.IReadOnlyList<Akka.Reminders.ScheduledReminder> PendingUpserts { get; init; }
+        public static Akka.Reminders.Storage.ReminderMutationBatch Empty { get; }
+    }
+    public sealed class ReminderOverview : System.IEquatable<Akka.Reminders.Storage.ReminderOverview>
+    {
+        public ReminderOverview() { }
+        public System.TimeSpan TimeUntilNext { get; init; }
+        public long TotalPendingReminders { get; init; }
+        public static Akka.Reminders.Storage.ReminderOverview Empty { get; }
+        [return: System.Runtime.CompilerServices.TupleElementNames(new string[] {
+                "newOverview",
+                "hasNewerDate"})]
+        public System.ValueTuple<Akka.Reminders.Storage.ReminderOverview, bool> Apply(Akka.Reminders.ScheduledReminder newReminder, System.DateTimeOffset now) { }
+    }
+}

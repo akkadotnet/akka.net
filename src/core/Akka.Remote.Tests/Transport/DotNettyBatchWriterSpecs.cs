@@ -75,6 +75,22 @@ namespace Akka.Remote.Tests.Transport
             s.BatchWriterSettings.MaxExplicitFlushes.Should().NotBe(BatchWriterSettings.DefaultMaxPendingWrites);
         }
 
+        [Fact]
+        public void Bugfix7178_should_use_default_BatchWriterSettings_when_batching_is_not_configured()
+        {
+            Config c = @"
+                akka.remote.dot-netty.tcp-internal{
+                    transport-protocol = tcp
+                    hostname = 127.0.0.1
+                    port = 0
+                }
+            ";
+            var s = DotNettyTransportSettings.Create(c.GetConfig("akka.remote.dot-netty.tcp-internal"));
+
+            s.BatchWriterSettings.EnableBatching.Should().BeTrue();
+            s.BatchWriterSettings.MaxExplicitFlushes.Should().Be(BatchWriterSettings.DefaultMaxPendingWrites);
+        }
+
         /// <summary>
         /// Stay below the write / count and write / byte threshold. Rely on the timer.
         /// </summary>

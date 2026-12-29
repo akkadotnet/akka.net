@@ -6,7 +6,6 @@
 //-----------------------------------------------------------------------
 
 #nullable enable
-using System.Collections.Generic;
 using Akka.Persistence.Embedded.Internal;
 using Microsoft.Data.Sqlite;
 
@@ -70,8 +69,8 @@ namespace Akka.Persistence.Embedded.Journal
             return result is null or System.DBNull ? 0L : (long)result;
         }
 
-        /// <summary>Reads one replay batch.</summary>
-        public List<RawJournalRow> ReadReplayBatch(SqliteConnection connection, string persistenceId, long from, long to, int take)
+        /// <summary>Reads one replay batch. The caller disposes it.</summary>
+        public RawJournalBatch ReadReplayBatch(SqliteConnection connection, string persistenceId, long from, long to, int take)
         {
             using var command = connection.CreateCommand();
             command.CommandText = Replay;
@@ -80,18 +79,23 @@ namespace Akka.Persistence.Embedded.Journal
             command.Parameters.Add("@to", SqliteType.Integer).Value = to;
             command.Parameters.Add("@take", SqliteType.Integer).Value = (long)take;
 
-            var rows = new List<RawJournalRow>();
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
-                rows.Add(ReadRow(reader, hasTagList: false));
-            return rows;
+            return ReadRows(command, hasTagList: false);
         }
 
         /// <summary>
-        /// Reads a row laid out as ordering, created, deleted, persistence_id, sequence_number, message, manifest,
+        /// Reads rows laid out as ordering, created, deleted, persistence_id, sequence_number, message, manifest,
         /// identifier, writer_uuid, [tag list].
         /// </summary>
-        public static RawJournalRow ReadRow(SqliteDataReader reader, bool hasTagList)
+        public static RawJournalBatch ReadRows(SqliteCommand command, bool hasTagList)
+        {
+            var batch = new RawJournalBatch();
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+                batch.Rows.Add(ReadRow(reader, batch.Messages, hasTagList));
+            return batch;
+        }
+
+        private static RawJournalRow ReadRow(SqliteDataReader reader, BlobBuffer messages, bool hasTagList)
         {
             return new RawJournalRow
             {
@@ -100,7 +104,7 @@ namespace Akka.Persistence.Embedded.Journal
                 Deleted = reader.GetInt64(2),
                 PersistenceId = reader.GetString(3),
                 SequenceNr = reader.GetInt64(4),
-                Message = reader.IsDBNull(5) ? System.Array.Empty<byte>() : (byte[])reader.GetValue(5),
+                Message = messages.Read(reader, 5),
                 Manifest = reader.IsDBNull(6) ? null : reader.GetString(6),
                 Identifier = reader.IsDBNull(7) ? null : reader.GetInt64(7),
                 WriterUuid = reader.IsDBNull(8) ? null : reader.GetString(8),

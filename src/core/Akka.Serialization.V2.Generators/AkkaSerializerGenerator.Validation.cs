@@ -77,7 +77,7 @@ public sealed partial class AkkaSerializerGenerator
             .Where(s => s.SerializerId > 0)
             .GroupBy(s => s.SerializerId)
             .Where(group => group.Count() > 1)
-            .ToImmutableDictionary(group => group.Key, group => string.Join(", ", group.Select(s => s.ClassName)));
+            .ToImmutableDictionary(group => group.Key, group => JoinSerializerNames(group.ToList()));
     }
 
     private static ImmutableDictionary<string, string> ComputeDuplicateProtocolBindings(ImmutableArray<SerializerInfo?> serializers)
@@ -88,7 +88,7 @@ public sealed partial class AkkaSerializerGenerator
             .Where(s => !string.IsNullOrEmpty(s.ProtocolTypeFullName))
             .GroupBy(s => s.ProtocolTypeFullName, StringComparer.Ordinal)
             .Where(group => group.Count() > 1)
-            .ToImmutableDictionary(group => group.Key, group => string.Join(", ", group.Select(s => s.ClassName)), StringComparer.Ordinal);
+            .ToImmutableDictionary(group => group.Key, group => JoinSerializerNames(group.ToList()), StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -505,7 +505,7 @@ public sealed partial class AkkaSerializerGenerator
     /// </summary>
     private static bool ValidateClosedGenericRegistrations(SerializerInfo serializer, ImmutableArray<DiagnosticSpec>.Builder diagnostics)
     {
-        if (serializer.ClosedGenericRegistrations.IsDefaultOrEmpty)
+        if (serializer.ClosedGenericRegistrations.IsEmpty)
             return true;
 
         var schemaKeys = new HashSet<TypeKey>();
@@ -705,7 +705,7 @@ public sealed partial class AkkaSerializerGenerator
     private static FieldKind GetDiagnosticKind(FieldInfo field, out TypeMapping deciding)
     {
         deciding = field.Mapping;
-        if (field.Mapping.TypeArguments.IsEmpty || !FindUnusableLeaf(field.Mapping, out var leaf))
+        if (FindUnusableLeaf(field.Mapping) is not { } leaf)
             return field.Mapping.Kind;
 
         deciding = leaf;
@@ -721,22 +721,18 @@ public sealed partial class AkkaSerializerGenerator
     /// <see cref="FieldKind.UnsupportedEnumUnderlyingType"/>. A leaf a formatter resolved is already
     /// <see cref="FieldKind.Formatted"/> by the time validation runs, so it is never found here.
     /// </summary>
-    private static bool FindUnusableLeaf(TypeMapping mapping, out TypeMapping leaf)
+    private static TypeMapping? FindUnusableLeaf(TypeMapping mapping)
     {
         foreach (var argument in mapping.TypeArguments)
         {
             if (argument.Kind is FieldKind.Unsupported or FieldKind.MissingSerializableDefinition or FieldKind.UnsupportedEnumUnderlyingType)
-            {
-                leaf = argument;
-                return true;
-            }
+                return argument;
 
-            if (FindUnusableLeaf(argument, out leaf))
-                return true;
+            if (FindUnusableLeaf(argument) is { } leaf)
+                return leaf;
         }
 
-        leaf = default;
-        return false;
+        return null;
     }
 
     // Walks a mapping and its collection element/key/value mappings, yielding every Object mapping
@@ -966,7 +962,7 @@ public sealed partial class AkkaSerializerGenerator
                 // A collection that already failed on an unusable element/key/value is reported once,
                 // for the whole field (AKKASG003/AKKASG014 above), exactly as when extraction used to
                 // collapse it -- its other, healthy-looking leaves must not add a second diagnostic.
-                if (!field.Mapping.TypeArguments.IsEmpty && FindUnusableLeaf(field.Mapping, out _))
+                if (FindUnusableLeaf(field.Mapping) != null)
                     continue;
 
                 var seenTypeKeys = new HashSet<TypeKey>();

@@ -67,6 +67,6 @@ public sealed class FormatterCollectionCachingSpec
 
         run.Before.GeneratedSources.Should().BeEmpty();
         run.After.GeneratorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
-        run.After.GeneratedSources.Keys.Should().Contain("FormatterPositionsSerializer.AkkaSerialization.g.cs");
+        run.After.GeneratedSources.Keys.Should().Contain("FormatterGolden.FormatterPositionsSerializer.AkkaSerialization.g.cs");
     }
 }

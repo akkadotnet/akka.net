@@ -46,6 +46,7 @@ namespace Akka.Remote.Artery
         private readonly Action<Queue<IOutboundEnvelope>> _onStopHolding;
         private readonly Akka.Actor.Address _localAddress;
         private readonly int _maxFrameLength;
+        private readonly RemoteMetricsOn? _remoteMetrics;
 
         /// <param name="serialization">The sending actor system's serialization extension.</param>
         /// <param name="originUid">The sending system's UID, stamped into every encoded envelope's fixed header.</param>
@@ -94,7 +95,8 @@ namespace Akka.Remote.Artery
             ArrayPool<byte>? pool,
             Action<Queue<IOutboundEnvelope>> onStopHolding,
             Akka.Actor.Address localAddress,
-            int maxFrameLength)
+            int maxFrameLength,
+            RemoteMetricsOn? remoteMetrics = null)
         {
             _serializationProvider = serializationProvider ?? throw new ArgumentNullException(nameof(serializationProvider));
             _originUid = originUid;
@@ -103,6 +105,7 @@ namespace Akka.Remote.Artery
             _pool = pool;
             _onStopHolding = onStopHolding;
             _maxFrameLength = maxFrameLength;
+            _remoteMetrics = remoteMetrics;
             _localAddress = localAddress ?? throw new ArgumentNullException(nameof(localAddress));
             Shape = new FlowShape<IOutboundEnvelope, ReadOnlySequence<byte>>(In, Out);
         }
@@ -225,7 +228,7 @@ namespace Akka.Remote.Artery
                 _writer = ArteryEnvelopeCodec.Encode(
                     _stage._serializationProvider(), _stage._originUid, envelope.SenderPath, envelope.RecipientPath,
                     envelope.Message, _stage._maxFrameLength, _stage._pool, envelope.SenderId, envelope.RecipientId, envelope.RecipientPathUtf8,
-                    _writer, envelope.SenderActorPath, _stage._localAddress, append);
+                    _writer, envelope.SenderActorPath, _stage._localAddress, append, _stage._remoteMetrics);
             }
         }
     }

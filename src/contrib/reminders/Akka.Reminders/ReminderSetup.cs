@@ -1,3 +1,5 @@
+#nullable enable
+
 using Akka.Actor;
 using Akka.Actor.Setup;
 using Akka.Cluster.Sharding;
@@ -17,7 +19,7 @@ public sealed class ReminderSetup : Setup
     public ReminderSetup()
     {
         // Default to in-memory implementations
-        StorageFactory = system => new InMemoryReminderStorage();
+        StorageFactory = system => new InMemoryReminderStorage(system.Scheduler);
         ShardRegionResolverFactory = system => new DefaultShardRegionResolver(system);
         Settings = new ReminderSettings();
     }
