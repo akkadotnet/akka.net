@@ -1608,16 +1608,26 @@ WireContracts/MyApp.OrderSerializer.WireFormat.Unshipped.txt
 ```
 
 The `Akka.Serialization.V2` package adds them to the compilation. Build the project. Each `AKKASG062`
-error ends with one line to paste into Unshipped. For a large serializer, this PowerShell command
-does the pasting:
+error ends with one line to paste into Unshipped. For a large serializer, let a command do the
+pasting. In PowerShell:
 
 ```powershell
 dotnet build |
-    Select-String 'Unshipped\.txt: (.+) \[' |
+    Select-String ' in MyApp\.OrderSerializer\.WireFormat\.Unshipped\.txt: (.+) \[' |
     ForEach-Object { $_.Matches[0].Groups[1].Value } |
     Select-Object -Unique |
     Add-Content WireContracts/MyApp.OrderSerializer.WireFormat.Unshipped.txt
 ```
+
+On Linux or macOS:
+
+```shell
+dotnet build |
+    sed -n 's/.* in MyApp\.OrderSerializer\.WireFormat\.Unshipped\.txt: \(.*\) \[.*/\1/p' |
+    awk '!seen[$0]++' >> WireContracts/MyApp.OrderSerializer.WireFormat.Unshipped.txt
+```
+
+To regenerate Unshipped after more changes, empty the file and run the command again.
 
 Commit both files. If the serializer is already in production, do this on the released source and
 put the lines in Shipped, then make your changes.
@@ -1642,12 +1652,14 @@ order of the lines does not matter.
   `field B 2 = TraceId: String nullable optional`. New messages and union cases still need readers
   deployed before writers.
 * **Breaking changes** to a line in Shipped fail with `AKKASG061`. That covers a changed type,
-  number, manifest or default, a removed entry, and a new required field on a shipped message. Keep
-  the old field and add a new one that is nullable or has a constructor default.
+  number, manifest or default value, a removed entry, and a new required field on a shipped message.
+  Keep the old field and add a new one that is nullable or has a constructor default.
 * **Renames** are safe on the wire, but the generator cannot tell a rename from a reused number, and
   swapping the numbers of two `long` fields would put old data in the wrong fields. It reports
-  `AKKASG061` and prints the line with the new name. If you only renamed the field or message type,
-  put that line in Shipped.
+  `AKKASG061` and prints the line with the new name. If you only renamed the field, tuple element,
+  enum member or message type, put that line in Shipped.
+* **Other changes that keep the bytes** also print the replacement line, with the condition that makes
+  it safe. Examples are adding `#nullable enable` and giving a required field a constructor default.
 * **Enums** are written as numbers, so each enum field has a line for every member, such as
   `enum batch 1 High = 7`. Inserting a member in the middle of an enum without explicit values
   renumbers the ones after it, and the build fails.
@@ -1659,10 +1671,19 @@ When you release, move every line from Unshipped to Shipped and commit.
 * A value written by a handwritten formatter appears as `Formatter<Name>`. The generator checks
   which formatter is used but cannot see the bytes it writes. Cover those with a test that reads
   stored bytes.
+* Members of .NET's own enums, such as `System.DayOfWeek`, are not recorded, because .NET can add
+  members between versions. The field itself is still checked.
 * An envelope field is recorded as `EnvelopePayload`. The serializer of the inner message owns that
   message's contract.
 * The generator trusts the Shipped file. Someone can still edit it together with the code, or delete
   both files to stop the checks, so review changes to `WireContracts` as you would a public API change.
+
+To flag edits to Shipped in a pull request, fetch `main` and run this in CI. It fails when a line
+was changed or removed, which includes genuine renames.
+
+```shell
+! git diff origin/main -- '*.WireFormat.Shipped.txt' | grep -E '^-[^-#]'
+```
 
 ## Diagnostics Reference
 
