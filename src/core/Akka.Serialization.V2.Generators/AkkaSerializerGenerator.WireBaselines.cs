@@ -60,7 +60,7 @@ public sealed partial class AkkaSerializerGenerator
     }
 
     private static void ReportWireBaselineDiagnostics(SourceProductionContext context,
-        ImmutableArray<WireBaselineFile> files, ImmutableArray<ResolvedSerializer> serializers, LocationBag locations)
+        ImmutableArray<WireBaselineFile> files, ImmutableArray<ResolvedSerializer> serializers, LocationBag locations, Compilation compilation)
     {
         if (files.IsEmpty)
             return;
@@ -88,7 +88,7 @@ public sealed partial class AkkaSerializerGenerator
             if (!enrolled && !inspect)
                 continue;
 
-            if (ProjectWireContract(context, serializer, locations) is not { } contract)
+            if (ProjectWireContract(context, serializer, locations, compilation) is not { } contract)
                 continue;
 
             if (inspect)
@@ -193,7 +193,8 @@ public sealed partial class AkkaSerializerGenerator
         {
             if (!current.TryGetValue(entry.Key, out var wire))
                 context.ReportDiagnostic(Diagnostic.Create(ShippedWireContractChanged, entry.Value.Location, serializer,
-                    $"removed shipped entry '{entry.Key}'. Restore the contract"));
+                    $"removed shipped entry '{entry.Key}'. Restore the contract" + (entry.Key.StartsWith("enum ", StringComparison.Ordinal)
+                        ? $". If you only renamed the enum member, change its name in {serializer}{ShippedWireBaselineSuffix}" : "")));
             else if (wire.Value != entry.Value.Value)
                 context.ReportDiagnostic(Diagnostic.Create(ShippedWireContractChanged, WireSourceLocation(wire.Source, locations), serializer,
                     DescribeShippedChange(serializer, entry.Value.Value, wire, current)));

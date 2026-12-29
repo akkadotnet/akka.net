@@ -395,13 +395,15 @@ public sealed partial class AkkaSerializerGenerator : IIncrementalGenerator
         context.RegisterSourceOutput(resolvedSerializers, static (ctx, resolved) => EmitResolvedSerializer(ctx, resolved));
 
         // Only diagnostics depend on baseline files. Editing them should reuse the emitted serializer.
+        // The compilation supplies enum members. Without baseline files this output returns at once.
         var allResolvedSerializers = resolvedSerializers.Collect();
         var wireBaselines = context.AdditionalTextsProvider
             .Where(static file => IsWireBaseline(file.Path))
             .Select(static (file, cancellationToken) => ReadWireBaseline(file, cancellationToken))
             .Collect();
-        context.RegisterSourceOutput(wireBaselines.Combine(allResolvedSerializers).Combine(allLocations),
-            static (ctx, pair) => ReportWireBaselineDiagnostics(ctx, pair.Left.Left, pair.Left.Right, pair.Right));
+        context.RegisterSourceOutput(
+            wireBaselines.Combine(allResolvedSerializers).Combine(allLocations).Combine(context.CompilationProvider),
+            static (ctx, pair) => ReportWireBaselineDiagnostics(ctx, pair.Left.Left.Left, pair.Left.Left.Right, pair.Left.Right, pair.Right));
 
         // Declaration diagnostics also run when there are no serializers. AKKASG058 needs the
         // complete local reachability set to tell which message schemas have a generated writer.

@@ -299,7 +299,28 @@ public sealed class WireProjectionSpec
         contract.Should().Contain("field batch 1 = Items: Int32 default(7)");
         Describe(source.Replace("Priority", "Level")).Should().Be(contract);
         Validate(source.Replace("High = 7", "High = 8"), contract).GeneratorDiagnostics
-            .Should().ContainSingle(d => d.Id == "AKKASG061");
+            .Should().HaveCount(2).And.OnlyContain(d => d.Id == "AKKASG061");
+    }
+
+    [Theory(DisplayName = "Enum members keep their shipped numbers wherever the enum appears in a field")]
+    [InlineData("Priority", "enum batch 1")]
+    [InlineData("Dictionary<string, Priority?>", "enum batch 1[1]")]
+    public void Should_ProtectEnumNumbers_When_MemberIsInsertedOrRenamed(string type, string key)
+    {
+        var source = Source(type, "public enum Priority : byte { Low, High }");
+        var contract = Describe(source);
+        contract.Should().Contain($"{key} Low = 0\n{key} High = 1\n");
+
+        Validate(source.Replace("Low, High", "Low, Medium, High"), contract, $"{key} Medium = 1")
+            .GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG061")
+            .Which.GetMessage(null).Should().Contain($"changed shipped entry '{key} High' from '1' to '2'");
+        Validate(source.Replace("Low, High", "Low, High, Urgent"), contract, $"{key} Urgent = 2")
+            .GeneratorDiagnostics.Should().BeEmpty();
+
+        var renamed = source.Replace("High", "Top");
+        Validate(renamed, contract).GeneratorDiagnostics.Should().Contain(d => d.Id == "AKKASG061"
+            && d.GetMessage(null).Contains("If you only renamed the enum member"));
+        Validate(renamed, contract.Replace(" High", " Top")).GeneratorDiagnostics.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "Handwritten formatters inside collections fail inspection instead of returning a partial contract")]

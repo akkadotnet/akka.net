@@ -1672,6 +1672,10 @@ Renaming a field or a message type is safe on the wire, but the generator cannot
 a reused number. It reports `AKKASG061` and prints the row with the new name. If you only renamed
 the member, put that row in Shipped.
 
+An enum is written as its number. Each enum field therefore has a row for every enum member, such as
+`enum batch 1 High = 7`. Inserting a member in the middle of an enum without explicit values
+renumbers the ones after it, and the build fails.
+
 A compatible addition still needs review. For example, adding an optional trace ID to
 `CumulativeDemand` produces `AKKASG062` until you record the new row.
 

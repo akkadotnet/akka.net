@@ -18,14 +18,14 @@ namespace Akka.Serialization.V2.Generators;
 public sealed partial class AkkaSerializerGenerator
 {
     private static ImmutableArray<WireEntry>? ProjectWireContract(SourceProductionContext context,
-        ResolvedSerializer resolved, LocationBag locations)
+        ResolvedSerializer resolved, LocationBag locations, Compilation compilation)
     {
         var serializer = resolved.Serializer;
         var entries = ImmutableArray.CreateBuilder<WireEntry>();
         var serializerSource = new LocationKey(serializer.Key, string.Empty);
         entries.Add(new WireEntry("serializer-id", "", serializer.SerializerId.ToString(CultureInfo.InvariantCulture), serializerSource));
 
-        var projection = new WireProjection(context, resolved, locations, entries);
+        var projection = new WireProjection(context, resolved, locations, compilation, entries);
         foreach (var member in resolved.TopLevelMessages.Members.OrderBy(m => m.Manifest, StringComparer.Ordinal))
         {
             var message = resolved.ResolvedMessagesByType[member.Key];
@@ -51,7 +51,7 @@ public sealed partial class AkkaSerializerGenerator
     private readonly record struct WireSite(string Key, string Path, LocationKey Source);
 
     private sealed class WireProjection(SourceProductionContext context, ResolvedSerializer resolved,
-        LocationBag locations, ImmutableArray<WireEntry>.Builder entries)
+        LocationBag locations, Compilation compilation, ImmutableArray<WireEntry>.Builder entries)
     {
         private readonly Dictionary<TypeKey, int> _ancestors = new();
         private int _nodes;
@@ -165,6 +165,19 @@ public sealed partial class AkkaSerializerGenerator
                 }
 
                 return framing + "<" + string.Join(",", arguments) + ">";
+            }
+
+            if (mapping.Kind == FieldKind.Enum)
+            {
+                // The wire carries only the number, so record what each number means.
+                var type = compilation.GetTypesByMetadataName(mapping.Key.MetadataName)
+                    .FirstOrDefault(candidate => compilation.IsSymbolAccessibleWithin(candidate, compilation.Assembly));
+                if (type is null)
+                    return Unsupported(site, $"the enum '{mapping.Key.MetadataName}'");
+
+                foreach (var member in type.GetMembers().OfType<IFieldSymbol>().Where(f => f.HasConstantValue))
+                    entries.Add(new WireEntry("enum " + site.Path + " " + member.Name, "",
+                        Convert.ToString(member.ConstantValue, CultureInfo.InvariantCulture)!, site.Source));
             }
 
             return WireType(mapping.Kind) ?? Unsupported(site, $"a '{mapping.Kind}' value");
