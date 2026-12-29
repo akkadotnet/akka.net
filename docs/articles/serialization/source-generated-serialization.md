@@ -1588,9 +1588,122 @@ Manifests are part of that wire contract in both cases. A generated serializer's
 stable, serializer-owned token. It stays stable across calls and across fresh instances. It is
 never the CLR type's name. Changing it is exactly as breaking as changing a field index.
 
+### Opt In to Wire Baselines
+
+You can change a field and update every caller in one pull request. You cannot update a node that is
+still running the previous release, or events that are already in a journal. A wire baseline is a
+text file that records the contract you released, and the generator checks every build against it. It
+works like the Shipped and Unshipped files of PublicApiAnalyzers.
+
+Checks are off until you create the files, so do nothing while you are still designing a serializer.
+
+#### Track a Serializer
+
+Reference `Akka.Serialization.V2` in the C# project and install the matching version of
+`Akka.Serialization.Tools`. Create the tool manifest once per repository and commit it so
+other developers and CI can run `dotnet tool restore`.
+
+```shell
+dotnet new tool-manifest
+dotnet tool install --local Akka.Serialization.Tools --prerelease
+dotnet build -c Release
+dotnet akka-wire describe
+```
+
+Run these commands from the project directory or pass a `.csproj` path after the wire command.
+The tool uses MSBuild and the project's source generators, so use it only on trusted projects.
+Restore dependencies and build project references first. Use `--configuration` to override
+Release. The tool inspects each target framework and checks that proposed changes agree before
+writing either file. Use `--framework net10.0` to select a single target.
+
+`describe` prints contracts without enabling checks. Choose the numeric ID of the serializer
+you want to track. For example, the order serializer in the getting started guide uses ID 120001.
+
+```shell
+dotnet akka-wire init --serializer 120001
+dotnet akka-wire check
+```
+
+Commit both files under `WireContracts/`. The package adds them to the compilation automatically.
+Rename both files if the serializer's fully qualified name changes.
+
+* `MyApp.OrderSerializer.WireFormat.Unshipped.txt` starts with the current contract.
+* `MyApp.OrderSerializer.WireFormat.Shipped.txt` starts empty. For a protocol already in
+  production, run `init` and `promote` on the released source before changing it.
+
+Here is an excerpt from the StreamRefs serializer in Akka.Streams. Manifest `B` is a
+`CumulativeDemand`, and its field 1 is a required 64-bit integer.
+
+```text
+serializer-id = 70
+message B = Akka.Streams.Implementation.StreamRef.CumulativeDemand: map
+field B 1 = SeqNr: Int64 required
+```
+
+In a key such as `field batch 1[0].2`, `[0]` is the element type of field 1 and `.2` is field 2 of
+that element. Dictionary values use `[1]`. Union cases are named by their manifest in braces. The
+order of the lines does not matter.
+
+#### Change a Tracked Serializer
+
+* **Additions** fail with `AKKASG062` until you put the printed line in Unshipped. Lines in Unshipped
+  can still be changed or removed. For example, an optional trace ID on `CumulativeDemand` needs
+  `field B 2 = TraceId: String nullable optional`. New messages and union cases still need readers
+  deployed before writers.
+* **Breaking changes** to a line in Shipped fail with `AKKASG061`. That covers a changed type,
+  number, manifest or default value, a removed entry, and a new required field on a shipped message.
+  Keep the old field and add a new one that is nullable or has a constructor default.
+* **Renames** are safe on the wire, but the generator cannot tell a rename from a reused number, and
+  swapping the numbers of two `long` fields would put old data in the wrong fields. It reports
+  `AKKASG061` and prints the line with the new name. If you only renamed the field, tuple element,
+  enum member or message type, put that line in Shipped.
+* **Other changes that keep the bytes** also print the replacement line, with the condition that makes
+  it safe. Examples are adding `#nullable enable` and giving a required field a constructor default.
+* **Enums** are written as numbers, so each enum field has a line for every member, such as
+  `enum batch 1 High = 7`. Inserting a member in the middle of an enum without explicit values
+  renumbers the ones after it, and the build fails.
+
+Preview and record pending changes, then verify them against the current code.
+
+```shell
+dotnet akka-wire update --dry-run
+dotnet akka-wire update
+dotnet akka-wire check
+```
+
+At release, review the changes and run `dotnet akka-wire promote`. Commit both files together.
+Use `--dry-run` with `init`, `update` or `promote` to preview the diff. When several serializers
+are present, `init` requires `--serializer ID`. Without a selector, `update`, `promote` and
+`check` cover all tracked serializers.
+
+#### What Is Not Checked
+
+* A value written by a handwritten formatter appears as `Formatter<Name>`. The generator checks
+  which formatter is used but cannot see the bytes it writes. Cover those with a test that reads
+  stored bytes.
+* Members of .NET's own enums, such as `System.DayOfWeek`, are not recorded, because .NET can add
+  members between versions. The field itself is still checked.
+* An envelope field is recorded as `EnvelopePayload`. The serializer of the inner message owns that
+  message's contract.
+* The generator trusts the Shipped file. Someone can still edit it together with the code, or delete
+  both files to stop the checks, so review changes to `WireContracts` as you would a public API change.
+
+#### Protect Released Contracts in CI
+
+Keep a separate copy of the released project's `WireContracts` directory. Run the following
+check in CI after the first release.
+
+```shell
+dotnet akka-wire check --against ../release/WireContracts
+```
+
+This checks the current code and Shipped files against every released serializer by numeric
+ID. It catches deleted baselines, edited rows and new required fields written directly into
+Shipped. A rename also fails so a reviewer can verify that the bytes are compatible.
+
 ## Diagnostics Reference
 
-Every id below is a `DiagnosticDescriptor` in `AkkaSerializerGenerator.cs`. Three ids are
+Every id below is a `DiagnosticDescriptor` in the generator. Three ids are
 intentionally absent. **AKKASG030** does not exist. The C# compiler itself already rejects
 duplicate `[AkkaSerializer<T>]` attributes on one class, as `CS0579`: "Duplicate attribute". So the
 generator never needs its own diagnostic for that case. **AKKASG034** does not exist either. It
@@ -1658,6 +1771,11 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG057 | Warning | Member hides an annotated base member | A `new` member without `[AkkaField]` has the name of a base member that has one, so the base member is no longer serialized and its data is dropped. Put `[AkkaField]` on the new member (same index) or rename it. See [Inherited Members](#inherited-members). |
 | AKKASG058 | Warning | [AkkaField] member of a public type is not publicly readable | The type has no generated serializer in its declaring assembly. Make the field or getter public, or generate the serializer there. |
 | AKKASG059 | Warning | Nested value type is not sealed | A field and its unsealed `[AkkaSerializable]` nested value type are declared in this compilation. Seal the nested value type so callers can only assign values the serializer can write. |
+| AKKASG060 | Error | Invalid wire baseline | Supply one shipped and one unshipped file for the serializer. Give every entry a unique key. |
+| AKKASG061 | Error | Shipped wire contract changed | Restore the shipped entry, or make a field added to a shipped message nullable or defaulted. If you only renamed something, put the printed line in Shipped. |
+| AKKASG062 | Error | Unshipped wire baseline is out of date | Add the line printed in the error to Unshipped, or remove the line it says is stale. |
+| AKKASG063 | Error | Wire shape cannot be tracked by the baseline | The contract is too deep or too large to describe. Remove the serializer's baseline files. |
+| AKKASG064 | Hidden | Wire contract snapshot | Carries the resolved contract to `dotnet akka-wire` during inspection. |
 
 ## Limitations Today and Planned Changes
 

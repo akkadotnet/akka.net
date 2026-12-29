@@ -22,6 +22,10 @@ jobs:
       - name: xunit.skip.local.theory
         value: true
     steps:
+      # Wire checks compare the PR merge against its target parent.
+      - ${{ if eq(parameters.name, 'nuget_pack') }}:
+          - checkout: self
+            fetchDepth: 2
       # Hosted Ubuntu agents start with little free space on /, and a full-solution
       # Release build plus the Reminders lane's SQL Server and PostgreSQL containers
       # can fill it. Remove large preinstalled toolchains we never use before building.

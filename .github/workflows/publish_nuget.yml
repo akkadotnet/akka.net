@@ -28,6 +28,11 @@ jobs:
       with:
         ref: refs/tags/${{ env.TAG }}
 
+    # Rows left in Unshipped would let the next change break a contract this release has shipped.
+    - name: Check that every wire baseline row is in Shipped
+      shell: bash
+      run: "! git grep -nE '^[^#]* = ' -- 'src/*.WireFormat.Unshipped.txt'"
+
     - name: Install .NET SDK
       uses: actions/setup-dotnet@v6.1.0
       with:
@@ -41,6 +46,14 @@ jobs:
     - name: Create packages
       shell: pwsh
       run: dotnet pack -c Release -o ./bin/nuget
+
+    # A manual dispatch may check out a tag that predates the wire tool.
+    - name: Verify the packaged serializer and wire tool
+      shell: pwsh
+      run: |
+        if (Test-Path ./scripts/Test-AkkaWire.ps1) {
+          ./scripts/Test-AkkaWire.ps1 -Packages ./bin/nuget
+        }
 
     - name: NuGet login (OIDC)
       uses: NuGet/login@v1
