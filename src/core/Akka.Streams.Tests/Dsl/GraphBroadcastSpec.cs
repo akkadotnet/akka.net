@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -76,11 +77,7 @@ namespace Akka.Streams.Tests.Dsl
                     b.From(source).To(broadcast.In);
                                                                              
                     return new SourceShape<int>(broadcast.Out(0));                                                                         
-                })).RunAggregate(new List<int>(), (list, i) =>                                                                         
-                {                                                                             
-                    list.Add(i);                                                                             
-                    return list;                                                                         
-                }, Materializer);
+                })).RunAggregate(ImmutableList<int>.Empty, (list, i) => list.Add(i), Materializer);
 
                 t.Wait(TimeSpan.FromSeconds(3)).Should().BeTrue();
                 t.Result.Should().BeEquivalentTo(new[] { 1, 2, 3 });
