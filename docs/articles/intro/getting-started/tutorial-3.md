@@ -5,206 +5,175 @@ title: Part 3. Device Groups and Manager
 
 # Part 3: Device Groups and Manager
 
-In this chapter, we will integrate our device actors into a component that manages devices. When a new device comes
-online, there is no actor representing it. We need to be able to ask the device manager component to create a new
-device actor for us if necessary, in the required group (or return a reference to an already existing one).
+In this part you'll fit the device actors into a component that manages them. When a new device comes online, no actor represents it yet. The device manager has to create a device actor in the right group, or hand back the one that already exists.
 
-Since we keep our tutorial system to the bare minimum, we have no actual component that interfaces with the external
-world via some networking protocol. For our exercise, we will just create the API necessary to integrate with such
-a component in the future. In a final system, the steps for connecting a device would look like this:
+The tutorial has no networking layer, so you'll build the API that such a layer would call. In a finished system, connecting a device would look like this:
 
- 1. The device connects through some protocol to our system.
- 2. The component managing network connections accept the connection.
- 3. The ID of the device and the ID of the group that it belongs to is acquired.
- 4. The device manager component is asked to create a group and device actor for the given IDs (or return an existing
-    one).
- 5. The device actor (just been created or located) responds with an acknowledgment, at the same time exposing its
-    `IActorRef` directly (by being the sender of the acknowledgment).
- 6. The networking component now uses the `IActorRef` of the device directly, avoiding going through the component.
+1. The device connects to the system over some protocol.
+2. The component that manages network connections accepts the connection.
+3. That component learns the device's ID and the ID of the group it belongs to.
+4. It asks the device manager to create a group actor and a device actor for those IDs, or to find the existing ones.
+5. The device actor acknowledges the request, and the acknowledgment carries the device actor's `IActorRef`.
+6. From then on, the networking component talks to the device actor directly, without going through the manager.
 
-We are only concerned with steps 4 and 5 now. We will model the device manager component as an actor tree with three
-levels:
+This part covers steps 4 and 5. The device manager component is a tree of actors with three levels:
 
 ![device manager tree](/images/device_manager_tree.png)
 
-* The top level is the supervisor actor representing the component. It is also the entry point to look up or create
-   group and device actors.
-* Device group actors are supervisors of the devices belonging to the group. Apart from supervising the device actors they
-   also provide extra services, like querying the temperature readings from all the devices available.
-* Device actors manage all the interactions with the actual devices, storing temperature readings for example.
+* `DeviceManager` is the top level and the component's entry point. It looks up or creates group and device actors.
+* `DeviceGroup` actors supervise the devices in one group. Part 4 also has them query every device in the group.
+* `Device` actors handle everything to do with one physical device, such as storing its readings.
 
-When designing actor systems one of the main challenges is to decide on the granularity of the actors. For example, it
-would be perfectly possible to have only a single actor maintaining all the groups and devices in `Dictionary`s for
-example. It would be also reasonable to keep the groups as separate actors, but keep device state simply inside
-the group actor.
+## Choosing the Granularity of Actors
 
-We chose this three-layered architecture for the following reasons:
+How big should each actor be? It's one of the main design decisions in any actor system. A single actor could keep every group and device in dictionaries. Or groups could be actors that keep their devices' state themselves.
 
-* Having groups as individual actors:
-  * Allows us to isolate failures happening in a group. If a programmer error would
-     happen in the single actor that keeps all state, it would be all wiped out once that actor is restarted affecting groups that are otherwise non-faulty.
-  * Simplifies the problem of querying all the devices belonging to a group (since it only contains state related
-     to the given group).
-  * Increases the parallelism of the system by allowing to query multiple groups concurrently. Since groups have
-     dedicated actors, all of them can run concurrently.
-* Having devices as individual actors:
-  * Allows us to isolate failures happening in a device actor from the rest of the devices.
-  * Increases the parallelism of collecting temperature readings as actual network connections from different devices
-     can talk to the individual device actors directly, reducing contention points.
+This tutorial uses three levels, for these reasons:
 
-In practice, a system can be organized in multiple ways, all depending on the characteristics of the interactions
-between actors.
+* Groups as separate actors:
+  * A bug in one group only affects that group. If one actor held every group's state, a restart would wipe all of it, including the groups that were working fine.
+  * Querying all of a group's devices is simpler when the group only holds its own state.
+  * Different groups can be queried in parallel, because each group is its own actor.
+* Devices as separate actors:
+  * A failure in one device actor doesn't affect the other devices.
+  * Network connections for different devices can talk to their device actors in parallel, with no single actor in the way.
 
-The following guidelines help to arrive at the right granularity:
+There's no single right answer, but these guidelines help:
 
-* Prefer larger granularity to smaller. Introducing more fine-grained actors than needed causes more problems than
-   it solves.
-* Prefer finer granularity if it enables higher concurrency in the system.
-* Prefer finer granularity if actors need to handle complex conversations with other actors and hence have many
-   states. We will see a very good example for this in the next chapter.
-* Prefer finer granularity if there is too much state to keep around in one place compared to dividing into smaller
-   actors.
-* Prefer finer granularity if the current actor has multiple unrelated responsibilities that can fail and be restored
-   individually.
+* Start with larger actors. More fine-grained actors than you need cause more problems than they solve.
+* Split an actor when doing so lets more work run in parallel.
+* Split an actor when it has complex conversations with other actors and needs many states to handle them. Part 4 has a good example.
+* Split an actor when it holds too much state to keep in one place.
+* Split an actor when it has several unrelated responsibilities that can fail and recover independently.
+
+## The Child-Per-Entity Pattern
+
+`DeviceGroup` and `DeviceManager` both use the child-per-entity pattern. Instead of writing one actor that juggles state for any number of entities, you write an actor that handles exactly one entity and run as many of them as you need. The parent creates a child for each entity ID when the first message for that ID arrives, names the child after the entity, routes later messages for the ID to the same child, and forgets the child when it stops.
+
+Here the entities are devices and groups. The same pattern works for customers, orders, shopping carts or anything else with an ID, and it's what Akka.Cluster.Sharding does across a whole cluster. ["Meet the Top Akka.NET Design Patterns"](https://petabridge.com/blog/top-akkadotnet-design-patterns/) covers it alongside other patterns you'll use often.
+
+> [!WARNING]
+> Under the default `PreRestart()`, a restart stops every child. A `DeviceGroup` that restarts loses all of its devices and their readings, and a `DeviceManager` that restarts takes every group and device with it. Handle expected exceptions inside the message handler so the parent never restarts, and keep state that has to survive in [persistence](xref:persistence-architecture).
 
 ## The Registration Protocol
 
-As the first step, we need to design the protocol for registering a device and create an actor that will be responsible
-for it. This protocol will be provided by the `DeviceManager` component itself because that is the only actor that
-is known up front: device groups and device actors are created on-demand. The steps of registering a device are the following:
+First, design the protocol for registering a device and creating the actor responsible for it. `DeviceManager` provides this protocol, because it's the only actor that exists up front: groups and devices are created on demand. Registering a device takes these steps:
 
- 1. DeviceManager receives the request to track a device for a given group and device.
- 2. If the manager already has an actor for the device group, it forwards the request to it. Otherwise, it first creates
-    a new one and then forwards the request.
- 3. The DeviceGroup receives the request to register an actor for the given device.
- 4. If the group already has an actor for the device, it forwards the request to it. Otherwise, it first creates
-    a new one and then forwards the request.
- 5. The device actor receives the request and acknowledges it to the original sender. Since the device actor is the sender of
-    the acknowledgment, the receiver, i.e. the device, will be able to learn its `IActorRef` and send direct messages to its device actor in the future.
+1. `DeviceManager` receives a request to track a device in a given group.
+2. If the manager already has an actor for that group, it forwards the request to it. Otherwise it creates the group actor first, then forwards the request.
+3. The `DeviceGroup` receives the request to track the device.
+4. If the group already has an actor for that device, it forwards the request to it. Otherwise it creates the device actor first, then forwards the request.
+5. The device actor acknowledges the request to the original sender. The acknowledgment carries the device actor's `IActorRef`, so the sender can message it directly from then on.
 
-Now that the steps are defined, we only need to define the messages that we will use to communicate requests and
-their acknowledgment:
+The protocol needs two messages, the request and its acknowledgment:
 
-[!code-csharp[DeviceManager.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/DeviceManager.cs?name=device-manager-msgs)]
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/DeviceManager.cs?name=device-manager-msgs)]
 
-As you see, in this case, we have not included a request ID field in the messages. Since registration is usually happening
-once, at the component that connects the system to some network protocol, we will usually have no use for the ID.
-Nevertheless, it is a good exercise to add this ID.
+`DeviceRegistered` carries the device actor's reference explicitly. An actor that sends the request could read it from `Sender` when the reply arrives, but a caller using `Ask` only gets the message back, so the reference has to be in the message.
 
-## Add Registration Support to Device Actor
+These messages have no request ID. Registration usually happens once per device, from the component that connects the system to the network, so there's little use for one. Adding it anyway is a good exercise.
 
-We start implementing the protocol from the bottom first. In practice, both a top-down and bottom-up approach can
-work, but in our case, we benefit from the bottom-up approach as it allows us to immediately write tests for the
-new features without mocking out parts.
+## Add Registration Support to the Device Actor
 
-At the bottom of our hierarchy are the `Device` actors. Their job in this registration process is rather simple: just reply to the
-registration request with an acknowledgment to the sender. *We will assume that the sender of the registration
-message is preserved in the upper layers.* We will show you in the next section how this can be achieved.
+Build the protocol from the bottom up. A top-down approach works too, but bottom-up lets you test each new piece right away, without mocking the layers that don't exist yet.
 
-We also add a safeguard against requests that come with a mismatched group or device ID. This is how the resulting
-the code looks like:
+The `Device` actor's part in registration is simple: reply to the request with a `DeviceRegistered` that contains `Self`. Assume for now that the layers above preserve the original sender of the request. The next section shows how.
 
-[!code-csharp[Device.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/Device.cs?name=device-with-register)]
+The device also guards against requests with the wrong group or device ID:
 
-We should not leave features untested, so we immediately write two new test cases, one exercising successful
-registration, the other testing the case when IDs don't match:
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/Device.cs?name=device-with-register)]
+
+Two new tests cover the happy path and the mismatched IDs:
+
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/DeviceSpec.cs?name=device-registration-tests)]
 
 > [!NOTE]
-> We used the `ExpectNoMsg()` helper method from `TestProbe`. This assertion waits until the defined time-limit
-and fails if it receives any messages during this period. If no messages are received during the waiting period the
-assertion passes. It is usually a good idea to keep these timeouts low (but not too low) because they add significant
-test execution time otherwise.
-
-[!code-csharp[DeviceSpec.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/DeviceSpec.cs?name=device-registration-tests)]
+> `ExpectNoMsgAsync()` waits for the time you give it and fails if any message arrives in that window. Every call adds its full wait to the test's run time, so keep these timeouts short, but long enough that a slow message would still be caught.
 
 ## Device Group
 
-We are done with the registration support at the device level, now we have to implement it at the group level. A group
-has more work to do when it comes to registrations. It must either forward the request to an existing child, or it
-should create one. To be able to look up child actors by their device IDs we will use a `Dictionary<string, IActorRef>`.
+Next, implement registration at the group level. A group has more to do: it forwards the request to an existing device actor or creates a new one. To find device actors by ID, it keeps a `Dictionary<string, IActorRef>`.
 
-We also want to keep the original sender of the request so that our device actor can reply directly. This is possible
-by using `Forward` instead of the `Tell` operator. The only difference between the two is that `Forward` keeps the original
-sender while `Tell` always sets the sender to be the current actor. Just like with our device actor, we ensure that we don't
-respond to wrong group IDs:
+The device has to reply to the original sender, not to the group. That's what `Forward` is for. `Forward` passes the message on and keeps the original sender, while `Tell` from inside an actor always makes the current actor the sender. Like the device, the group ignores requests for other groups:
 
-[!code-csharp[DeviceGroup.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/DeviceGroupInProgress.cs?name=device-group-register)]
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/DeviceGroupInProgress.cs?name=device-group-register)]
 
-Just as we did with the device, we test this new functionality. We also test that the actors returned for the two
-different IDs are actually different, and we also attempt to record a temperature reading for each of the devices
-to see if the actors are responding.
+As with the device, test the new code. The test checks that two device IDs get two different actors, and records a temperature on each to make sure they respond:
 
-[!code-csharp[DeviceGroupSpec.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/DeviceGroupSpec.cs?name=device-group-test-registration)]
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/DeviceGroupSpec.cs?name=device-group-test-registration)]
 
-It might be, that a device actor already exists for the registration request. In this case, we would like to use
-the existing actor instead of a new one. We have not tested this yet, so we need to fix this:
+A request for a device that already has an actor should get that existing actor, not a new one:
 
-[!code-csharp[DeviceGroupSpec.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/DeviceGroupSpec.cs?name=device-group-test3)]
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/DeviceGroupSpec.cs?name=device-group-test3)]
 
-So far, we have implemented everything for registering device actors in the group. Devices come and go, however, so
-we will need a way to remove those from the `Dictionary<string, IActorRef>`. We will assume that when a device is removed, its corresponding device actor
-is simply stopped. We need some way for the parent to be notified when one of the device actors are stopped. Unfortunately,
-supervision will not help because it is used for error scenarios, not graceful stopping.
+### Removing Stopped Devices
 
-There is a feature in Akka.NET that is exactly what we need here. It is possible for an actor to *watch* another actor
-and be notified if the other actor is stopped. This feature is called *Death Watch* and it is an important tool for
-any Akka.NET application. Unlike supervision, watching is not limited to parent-child relationships, any actor can watch
-any other actor given its `IActorRef`. After a watched actor stops, the watcher receives a `Terminated(ref)` message
-which also contains the reference to the watched actor. The watcher can either handle this message explicitly or, if
-it does not handle it directly it will fail with a `DeathPactException`. This latter is useful if the actor can no
-longer perform its duties after its collaborator actor has been stopped. In our case, the group should still function
-after one device have been stopped, so we need to handle this message. The steps we need to follow are the following:
+Devices come and go, so the group needs a way to remove stopped device actors from its dictionary. Assume that removing a device means stopping its actor. The group needs to find out when that happens, and supervision won't help, because it handles failures, not normal stops.
 
- 1. Whenever we create a new device actor, we must also watch it.
- 2. When we are notified that a device actor has been stopped we also need to remove it from the `Dictionary<string, IActorRef>` which maps
-    devices to device actors.
+That's the job of Akka.NET's DeathWatch. An actor can watch any other actor it has an `IActorRef` for, not just its children, and it gets a message when the watched actor stops. With `Context.Watch(actor)` that message is `Terminated`. If the watcher doesn't handle `Terminated`, it fails with a `DeathPactException`, which suits an actor that can't do its job once its collaborator is gone. A group should keep working when one device stops, so it handles the message.
 
-Unfortunately, the `Terminated` message contains only the `IActorRef` of the child actor but we do not know
-its ID, which we need to remove it from the map of existing device to device actor mappings. To be able to do this removal, we
-need to introduce another placeholder, `Dictionary<IActorRef, string>`, that allow us to find out the device ID corresponding to a given `IActorRef`. Putting
-this together the result is:
+`Terminated` only carries the stopped actor's `IActorRef`, so to find the device ID you'd need a second dictionary from `IActorRef` back to device ID. `Context.WatchWith(actor, message)` avoids that. It delivers a message of your choosing in place of `Terminated`, so the group watches each device with a `DeviceTerminated` message that already contains the device ID:
 
-[!code-csharp[DeviceGroup.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/DeviceGroupInProgress.cs?name=device-group-remove)]
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/DeviceGroupInProgress.cs?name=device-group-remove)]
 
-So far we have no means to get what devices the group device actor keeps track of and, therefore, we cannot test our
-new functionality yet. To make it testable, we add a new query capability `RequestDeviceList` that simply lists the currently active
-device IDs:
+`DeviceTerminated` is a private nested type, because nobody outside the group should ever send it.
 
-[!code-csharp[DeviceGroup.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/DeviceGroup.cs?name=device-group-full)]
+You could also drop the dictionary entirely: look children up by name with `Context.Child($"device-{id}")` and check the result with `IsNobody()`. This tutorial keeps the dictionary because the group also needs a list of its device IDs, and in part 4 the group gets children that aren't devices.
 
-We almost have everything to test the removal of devices. What is missing is:
+### Listing the Devices
 
-* Stopping a device actor from our test case, from the outside: any actor can be stopped by simply sending a special
-   built-in message, `PoisonPill`, which instructs the actor to stop.
-* Be notified once the device actor is stopped: we can use the *Death Watch* facility for this purpose, too. Thankfully
-   the `TestProbe` has two messages that we can easily use, `Watch()` to watch a specific actor, and `ExpectTerminated`
-   to assert that the watched actor has been terminated.
+There's no way yet to see which devices the group is tracking, so the removal can't be tested. Add a `RequestDeviceList` query that replies with the IDs of the active devices:
 
-We add two more test cases now. In the first, we just test that we get back the list of proper IDs once we have added
-a few devices. The second test case makes sure that the device ID is properly removed after the device actor has
- been stopped:
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/DeviceGroup.cs?name=device-group-full)]
 
-[!code-csharp[DeviceGroupSpec.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/DeviceGroupSpec.cs?name=device-group-list-terminate-test)]
+The reply holds an immutable copy of the IDs. If the group sent its live `Keys` collection, the receiver would be reading a dictionary that the group keeps changing.
+
+To test removal, the test needs two more things:
+
+* A way to stop a device actor from outside. Any actor stops when it receives the built-in `PoisonPill` message.
+* A way to know when the device actor has stopped. A `TestProbe` can use DeathWatch too: `probe.Watch(actor)` watches an actor, and `ExpectTerminatedAsync(actor)` waits for it to stop.
+
+The first test checks that the list contains the right IDs. The second checks that an ID disappears after its device actor stops:
+
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/DeviceGroupSpec.cs?name=device-group-list-terminate-test)]
+
+> [!TIP]
+> In a system with many devices, actors for devices that have gone quiet still take up memory. A device actor can stop itself after a period of inactivity, which is called passivation. Call `Context.SetReceiveTimeout(TimeSpan.FromMinutes(30))` in the device's constructor, and stop when the `ReceiveTimeout` message arrives. The group's `DeviceTerminated` handler removes it, and the next `RequestTrackDevice` for that ID creates a fresh actor.
 
 ## Device Manager
 
-The only part that remains now is the entry point for our device manager component. This actor is very similar to
-the device group actor, with the only difference that it creates device group actors instead of device actors:
+The last piece is the component's entry point. `DeviceManager` works much like `DeviceGroup`, except that it creates group actors instead of device actors:
 
-[!code-csharp[DeviceManager.cs](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/DeviceManager.cs?name=device-manager-full)]
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/DeviceManager.cs?name=device-manager-full)]
 
-We leave tests of the device manager as an exercise as it is very similar to the tests we have written for the group
-actor.
+## Registering the DeviceManager
+
+In part 1 you registered a stub `DeviceManager`. The extension method stays the same, and now it creates the real one:
+
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/IotHost.cs?name=register-device-manager)]
+
+Your `Program.cs` doesn't change. It still calls `AddIotActors()`, and every part of the application that needs the manager asks for `IRequiredActor<DeviceManager>`.
+
+## Testing Through the Host
+
+The tests so far create actors directly with `Sys.ActorOf`, because they test one actor in isolation. `DeviceManager` is different: your application gets it from the host, so test it the same way. `Akka.Hosting.TestKit` builds a real `IHost` for each test, with real dependency injection and no mocks, and runs your `AddIotActors()` extension method inside it:
+
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial3/DeviceManagerSpec.cs?name=device-manager-hosted-test)]
+
+Here's how it works:
+
+* `ConfigureAkka` receives the same `AkkaConfigurationBuilder` your `Program.cs` configures, and calls the same extension method. If someone breaks the manager's registration, this test fails. That's what putting your production configuration under test coverage looks like.
+* The host starts your actors in the background, so you don't create them in the test body. The TestKit waits for every `WithActors` callback to finish before the test body runs, and `await ActorRegistry.GetAsync<DeviceManager>()` gets the actor from the registry, the same way the rest of the application would.
+* Passing `nameof(DeviceManagerSpec)` to the base constructor names the `ActorSystem`, which is why the test can check the device actor's full path: `/user/device-manager/group-home/device-thermostat`, the same tree you designed above.
+
+The TestKit also registers a forwarder to its `TestActor` in the `ActorRegistry`, under the `TestProbe` key. When the actor under test depends on another registered actor, you can register the `TestActor` in that actor's place and assert on the messages it receives. [Testing with Akka.Hosting.TestKit](xref:akka-hosting-testkit) covers that and more.
 
 ## What Is Next?
 
-We have now a hierarchical component for registering and tracking devices and recording measurements. We have seen
-some conversation patterns like:
+You now have a hierarchical component that registers and tracks devices and records their readings. Along the way you've used these conversation patterns:
 
-* Request-respond (for temperature recordings).
-* Delegate-respond (for registration of devices).
-* Create-watch-terminate (for creating the group and device actor as children).
+* Request-respond, for temperature readings.
+* Delegate-respond, for device registration: the manager and group forward the request, and the device replies to the original sender.
+* Create-watch-terminate, for creating group and device actors as children and removing them when they stop.
 
-In the next chapter, we will introduce group query capabilities, which will establish a new conversation pattern of
-scatter-gather. In particular, we will implement the functionality that allows users to query the status of all
-the devices belonging to a group.
+In the next part you'll add group queries, which introduce a new pattern: scatter-gather. You'll build the feature that lets a user read the status of every device in a group.

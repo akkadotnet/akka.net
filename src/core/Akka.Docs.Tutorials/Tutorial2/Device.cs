@@ -5,99 +5,54 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Event;
 
 namespace Tutorials.Tutorial2
 {
-    public static class MainDevice
+    #region device-protocol
+    // command: record a new reading
+    public sealed record RecordTemperature(long RequestId, double Value);
+
+    // event: the reading was recorded
+    public sealed record TemperatureRecorded(long RequestId);
+
+    // query: what is the latest reading?
+    public sealed record ReadTemperature(long RequestId);
+
+    // reply to the query - Value is null until the first reading arrives
+    public sealed record RespondTemperature(long RequestId, double? Value);
+    #endregion
+
+    #region full-device
+    public sealed class Device : ReceiveActor
     {
-        #region full-device
-        public sealed class RecordTemperature
-        {
-            public RecordTemperature(long requestId, double value)
-            {
-                RequestId = requestId;
-                Value = value;
-            }
+        private readonly ILoggingAdapter _log = Context.GetLogger();
+        private readonly string _groupId;
+        private readonly string _deviceId;
+        private double? _lastTemperatureReading;
 
-            public long RequestId { get; }
-            public double Value { get; }
+        public Device(string groupId, string deviceId)
+        {
+            _groupId = groupId;
+            _deviceId = deviceId;
+
+            Receive<RecordTemperature>(rec =>
+            {
+                _log.Info("Recorded temperature reading {Value} with {RequestId}", rec.Value, rec.RequestId);
+                _lastTemperatureReading = rec.Value;
+                Sender.Tell(new TemperatureRecorded(rec.RequestId));
+            });
+
+            Receive<ReadTemperature>(read =>
+                Sender.Tell(new RespondTemperature(read.RequestId, _lastTemperatureReading)));
         }
 
-        public sealed class TemperatureRecorded
-        {
-            public TemperatureRecorded(long requestId)
-            {
-                RequestId = requestId;
-            }
+        protected override void PreStart() =>
+            _log.Info("Device actor {GroupId}-{DeviceId} started", _groupId, _deviceId);
 
-            public long RequestId { get; }
-        }
-
-        public sealed class ReadTemperature
-        {
-            public ReadTemperature(long requestId)
-            {
-                RequestId = requestId;
-            }
-
-            public long RequestId { get; }
-        }
-
-        public sealed class RespondTemperature
-        {
-            public RespondTemperature(long requestId, double? value)
-            {
-                RequestId = requestId;
-                Value = value;
-            }
-
-            public long RequestId { get; }
-            public double? Value { get; }
-        }
-
-        public class Device : UntypedActor
-        {
-            private double? _lastTemperatureReading = null;
-
-            public Device(string groupId, string deviceId)
-            {
-                GroupId = groupId;
-                DeviceId = deviceId;
-            }
-
-            protected override void PreStart() => Log.Info($"Device actor {GroupId}-{DeviceId} started");
-            protected override void PostStop() => Log.Info($"Device actor {GroupId}-{DeviceId} stopped");
-
-            protected ILoggingAdapter Log { get; } = Context.GetLogger();
-            protected string GroupId { get; }
-            protected string DeviceId { get; }
-
-            protected override void OnReceive(object message)
-            {
-                switch (message)
-                {
-                    case RecordTemperature rec:
-                        Log.Info($"Recorded temperature reading {rec.Value} with {rec.RequestId}");
-                        _lastTemperatureReading = rec.Value;
-                        Sender.Tell(new TemperatureRecorded(rec.RequestId));
-                        break;
-                    case ReadTemperature read:
-                        Sender.Tell(new RespondTemperature(read.RequestId, _lastTemperatureReading));
-                        break;
-                }
-            }
-
-            public static Props Props(string groupId, string deviceId) =>
-                Akka.Actor.Props.Create(() => new Device(groupId, deviceId));
-        }
-
-        #endregion
+        protected override void PostStop() =>
+            _log.Info("Device actor {GroupId}-{DeviceId} stopped", _groupId, _deviceId);
     }
+    #endregion
 }

@@ -14,6 +14,7 @@
   "target": [
     "**/*.Tests.csproj",
     "**/**/Akka.Streams.Tests.TCK.csproj",
+    "**/Akka.Docs.Tutorials.csproj",
     "**/.Tests.fsproj"
   ]
 }

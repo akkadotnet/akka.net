@@ -5,187 +5,150 @@ title: Part 2. The Device Actor
 
 # Part 2: The Device Actor
 
-In part 1 we explained how to view actor systems _in the large_, i.e. how components should be represented, how
-actors should be arranged in the hierarchy. In this part, we will look at actors _in the small_ by implementing an
-actor with the most common conversational patterns.
+Part 1 looked at actor systems in the large: how components become actors and where those actors sit in the hierarchy. This part looks at one actor up close. You'll build the actor that represents a device, and pick up the conversation patterns you'll use most often along the way.
 
-In particular, leaving the components aside for a while, we will implement an actor that represents a device. The
-tasks of this actor will be rather simple:
+The device actor has two jobs:
 
-* Collect temperature measurements
-* Report the last measured temperature if asked
+* Record temperature measurements.
+* Report the latest measurement when asked.
 
-When working with objects we usually design our API as _interfaces_, which are basically a collection of abstract
-methods to be filled out by the actual implementation. In the world of actors, the counterpart of interfaces is
-protocols. While it is not possible to formalize general protocols in the programming language, we can formalize
-its most basic elements: The messages.
+## Messages Are the Actor's API
+
+With objects, you describe an API as an interface: a set of methods for the implementation to fill in. You never call methods on an actor, though - you send it messages. So an actor's API is its protocol, the set of messages it accepts and the messages it sends back. C# can't describe a whole protocol, but it can describe the messages, and that's where you should start any actor design.
+
+Most messages fall into one of three groups:
+
+* Commands ask an actor to do something, such as record a temperature.
+* Events report that something already happened, such as a temperature being recorded.
+* Queries ask an actor for information, such as its latest temperature, and expect a reply.
+
+Name each message for what it is. `RecordTemperature`, `TemperatureRecorded` and `ReadTemperature` tell you at a glance which is which. It helps when you read someone else's actor, too: you can see at a glance which messages can change its state and which ones only read it.
+
+### Messages Must Be Immutable
+
+An actor processes one message at a time, so its own fields are safe from other threads. Messages are different. Inside one process, Akka.NET hands the receiver the same object the sender created, without copying it, and the sender can still hold a reference to it. If either side changes the message, the other side sees the change from a different thread, and the thread safety the actor model gives you is gone.
+
+So make every message immutable. C# records with positional parameters work well here: their properties are init-only, and value equality keeps test assertions short. When a message carries a collection, use an immutable one, such as `ImmutableHashSet<T>` or `ImmutableDictionary<TKey, TValue>`.
 
 ## The Query Protocol
 
-Just because a device has been started it does not mean that it immediately has a temperature measurement. Hence, we
-need to account in our protocol for the case in which a temperature is not present. This, fortunately, means that we
-can test the query part of the actor without the write part present, as it can simply report an empty result.
+A device that has just started has no reading yet, and the protocol has to allow for that. It also means you can build and test the query side of the device before the write side exists.
 
-The protocol for obtaining the current temperature from the device actor is rather simple:
+Reading the current temperature takes two steps:
 
- 1. Wait for a request for the current temperature.
- 2. Respond to the request with a reply containing the current temperature or an indication that it is not yet
-    available.
+1. Wait for a request for the current temperature.
+2. Reply with the current temperature, or with an indication that there isn't one yet.
 
-We need two messages, one for the request, and one for the reply. A first attempt could look like this:
+That's two messages, a request and a reply. A first attempt could look like this:
 
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial2/DeviceInProgress.cs?name=read-protocol-1)]
 
-This is a fine approach, but it limits the flexibility of the protocol. To understand why we need to talk
-about message ordering and message delivery guarantees in general.
+`ReadTemperature` carries no data, so one shared instance is enough. `RespondTemperature` holds a `double?`, where `null` means there's no reading yet.
 
-## Message Ordering, Delivery Guarantees
+This works, but it's less flexible than it could be. To see why, you need to know what Akka.NET does and doesn't guarantee about delivering messages.
 
-In order to give some context to the discussion below, consider an application which spans multiple network hosts.
-The basic mechanism for communication is the same whether sending to an actor on the local CLR or to a remote actor,
-but of course, there will be observable differences in the latency of delivery (possibly also depending on the bandwidth
-of the network link and the message size) and the reliability. In the case of a remote message send there are
-more steps involved which means that more can go wrong. Another aspect is that a local send will just pass a
-reference to the message inside the same CLR, without any restrictions on the underlying object which is sent,
-whereas a remote transport will place a limit on the message size.
+## Message Delivery and Ordering
 
-It is also important to keep in mind that while sending inside the same CLR is significantly more reliable, if an
-actor fails due to a programmer error while processing the message, the effect is basically the same as if a remote,
-network request fails due to the remote host crashing while processing the message. Even though in both cases the
-service is recovered after a while (the actor is restarted by its supervisor, the host is restarted by an operator
-or by a monitoring system) individual requests are lost during the crash. **Writing your actors such that every
-message could possibly be lost is the safe, pessimistic bet.**
+A `Tell` looks the same whether the receiving actor is in this process or on another machine. Sending over the network involves more steps, so more can go wrong, and it adds latency and limits how large a message can be. Sending within one process is much more reliable, but not perfect. If an actor crashes while processing a message, that message is lost, just as a request is lost when a server crashes halfway through handling it. In both cases the service recovers (a supervisor restarts the actor, an operator or orchestrator restarts the server), but the individual messages are gone.
 
-These are the rules in Akka.NET for message sends:
+The safe assumption is that any message can be lost, so design your actors that way.
 
-* At-most-once delivery, i.e. no guaranteed delivery.
-* Message ordering is maintained per sender, receiver pair.
+Akka.NET's rules for sending messages are:
 
-### What Does "At-Most-Once" Mean?
-
-When it comes to describing the semantics of a delivery mechanism, there are three basic categories:
-
-* **At-most-once delivery** means that for each message handed to the mechanism, that message is delivered zero or
-   one time; in more casual terms it means that messages may be lost, but never duplicated.
-* **At-least-once delivery** means that for each message handed to the mechanism potentially multiple attempts are made
-   at delivering it, such that at least one succeeds; again, in more casual terms this means that messages may be duplicated but not lost.
-* **Exactly-once delivery** means that for each message handed to the mechanism exactly one delivery is made to
-   the recipient; the message can neither be lost nor duplicated.
-
-The first one is the cheapest, highest performance, least implementation overhead because it can be done in a
-fire-and-forget fashion without keeping the state at the sending end or in the transport mechanism.
-The second one requires retries to counter transport losses, which means keeping the state at the sending end and
-having an acknowledgment mechanism at the receiving end. The third is most expensive, and has consequently worst
-performance: in addition to the second, it requires the state to be kept at the receiving end in order to filter out
-duplicate deliveries.
+* At-most-once delivery: each message arrives once or not at all. Messages can be lost, but never duplicated.
+* Ordering is guaranteed for each sender and receiver pair.
 
 ### Why No Guaranteed Delivery?
 
-At the core of the problem lies the question what exactly this guarantee shall mean, i.e. at which point is
-the delivery considered to be guaranteed:
+There are three common delivery guarantees:
 
- 1. When the message is sent out on the network?
- 2. When the message is received by the other host?
- 3. When the message is put into the target actor's mailbox?
- 4. When the message is starting to be processed by the target actor?
- 5. When the message is processed successfully by the target actor?
+* At-most-once: messages may be lost but are never duplicated. It needs no state on either side, so it's the cheapest and fastest.
+* At-least-once: the sender retries until the message is acknowledged, so messages may be duplicated but aren't lost. The sender has to keep state for every unacknowledged message.
+* Exactly-once: no losses and no duplicates. On top of the sender's state, the receiver has to remember what it has already seen so it can filter out duplicates, which makes this the most expensive option.
 
-Most frameworks/protocols claiming guaranteed delivery actually provide something similar to point 4 and 5. While this
-sounds fair, **is this actually useful?** To understand the implications, consider a simple, practical example:
-A user attempts to place an order and we only want to claim that it has successfully processed once it is actually on
-disk in the database containing orders.
+Cost isn't the only reason Akka.NET picks the first one. A delivery guarantee doesn't answer the question you actually care about. Suppose a user places an order, and you only want to report success once the order is safely in the database. A transport that guarantees delivery can tell you the message reached the order service. It can't tell you whether the host crashed right after, whether validation failed, whether the database was down, or whether a bug threw an exception.
 
-If we rely on the guarantees of such system it will report success as soon as the order has been submitted to the
-internal API that has the responsibility to validate it, process it and put it into the database. Unfortunately,
-immediately after the API has been invoked the following may happen:
-
-* The host can immediately crash.
-* Deserialization can fail.
-* Validation can fail.
-* The database might be unavailable.
-* A programming error might occur.
-
-The problem is that the **guarantee of delivery** does not translate to the **domain level guarantee**. We only want to
-report success once the order has been actually fully processed and persisted. **The only entity that can report
-success is the application itself, since only it has any understanding of the domain guarantees required. No generalized
-framework can figure out the specifics of a particular domain and what is considered a success in that domain**. In
-this particular example, we only want to signal success after a successful database write, where the database acknowledged
-that the order is now safely stored. **For these reasons Akka.NET lifts the responsibilities of guarantees to the application
-itself, i.e. you have to implement them yourself. On the other hand, you are in full control of the guarantees that you want
-to provide**.
+Only your application knows what success means for an order, so only your application can confirm it. Akka.NET leaves delivery guarantees to you, which also means you only pay for the ones you need. When you do need retries and acknowledgments, [Reliable Delivery](xref:reliable-delivery) provides them.
 
 ### Message Ordering
 
-The rule is that for a given pair of actors, messages sent directly from the first to the second will not be
-received out-of-order. The word directly emphasizes that this guarantee only applies when sending with the tell
-operator directly to the final destination, but not when employing mediators.
+For a given pair of actors, messages that the first sends directly to the second arrive in the order they were sent. The guarantee only covers direct sends. Once a message passes through an intermediary, such as another actor that forwards it, the guarantee no longer applies.
 
-If:
+Suppose:
 
-* Actor `A1` sends messages `M1`, `M2`, `M3` to `A2`.
-* Actor `A3` sends messages `M4`, `M5`, `M6` to `A2`.
+* Actor `A1` sends messages `M1`, `M2` and `M3` to `A2`.
+* Actor `A3` sends messages `M4`, `M5` and `M6` to `A2`.
 
-This means that:
+Then:
 
-* If `M1` is delivered it must be delivered before `M2` and `M3`.
-* If `M2` is delivered it must be delivered before `M3`.
-* If `M4` is delivered it must be delivered before `M5` and `M6`.
-* If `M5` is delivered it must be delivered before `M6`.
-* `A2` can see messages from `A1` interleaved with messages from `A3`.
-* Since there is no guaranteed delivery, any of the messages may be dropped, i.e. not arrive at `A2`.
+* If `M1` arrives, it arrives before `M2` and `M3`.
+* If `M2` arrives, it arrives before `M3`.
+* If `M4` arrives, it arrives before `M5` and `M6`.
+* If `M5` arrives, it arrives before `M6`.
+* `A2` may see messages from `A1` interleaved with messages from `A3`.
+* Any of the messages may be lost, since delivery isn't guaranteed.
 
-For the full details on delivery guarantees please refer to the [reference page](xref:message-delivery-reliability).
+[Message Delivery Reliability](xref:message-delivery-reliability) has the full details.
 
-### Revisiting the Query Protocol
+### Dead Letters
 
-There is nothing wrong with our first query protocol but it limits our flexibility. If we want to implement re-sends
-in the actor that queries our device actor (because of timed out requests) or want to query multiple actors it
-can be helpful to put an additional query ID field in the message which helps us correlate requests with responses.
+A message that can't be delivered, because its receiver has stopped or because there was no receiver to begin with, goes to dead letters. Replies are a common case. When code outside an actor calls `Tell` without passing a sender, the receiving actor's `Sender` points at dead letters, and any reply it sends ends up there. Akka.NET logs dead letters, which makes them a useful debugging signal, but nothing retries them.
 
-Hence, we add one more field to our messages, so that an ID can be provided by the requester:
+## Adding a Request ID
+
+Because messages can be lost, a requester may need to send a request again. And a requester that asks several actors at once needs to match each reply to its request. Both get easier when the messages carry an ID:
 
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial2/DeviceInProgress.cs?name=read-protocol-2)]
 
-Our device actor has the responsibility to use the same ID for the response of a given query. Now we can sketch
-our device actor:
+The device copies the request ID into its reply. Here's a first version of the device actor:
 
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial2/DeviceInProgress.cs?name=device-with-read)]
 
-We maintain the current temperature, initially set to `null`, and we simply report it back if queried. We also
-added fields for the ID of the device and the group it belongs to, which we will use later.
+A few things worth pointing out:
 
-We can already write a simple test for this functionality (we are using xUnit but any other test framework can be
-used with the Akka.NET Testkit):
+* The device's IDs come in through its constructor. You'll use them in part 3.
+* `_lastTemperatureReading` starts as `null` and is reported back as is.
+* `Receive<T>` registers a handler for one message type. The device replies with `Sender.Tell(...)`, where `Sender` is the actor that sent the message being processed.
+
+### Tell and Ask
+
+`Tell` deposits a message in the receiver's mailbox and returns. It doesn't wait for the receiver to process the message, or even to start. It's the fastest way to send a message, and it's how actors should normally talk to each other.
+
+`Ask` sends a message and returns a `Task` that completes when the reply arrives. That's what you want at the edge of your system, where code that isn't an actor needs an answer, and part 4 uses it that way. Don't make it the default, though. Every `Ask` creates a temporary actor to receive the reply, which makes it roughly an order of magnitude slower than `Tell`. And an actor that awaits an `Ask` can't process anything else until the reply comes back, so two actors that ask each other can deadlock. When you do use `Ask`, always give it a timeout. ["Why IActorRef.Tell Doesn't Return a Task"](https://petabridge.com/blog/actorref-tell-ask/) goes deeper.
+
+## Testing the Device
+
+Even an actor this small should have a test. The device doesn't depend on the host, so the test creates it directly. It uses the standard Akka.NET TestKit for xUnit v3, `Akka.TestKit.Xunit`, which `Akka.Hosting.TestKit` brings in. Close the class with a `}` after this first test:
 
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial2/DeviceSpec.cs?name=device-read-test)]
 
+Each test gets its own `ActorSystem`, available as `Sys`. `CreateTestProbe()` creates a test actor that records every message it receives, and passing `probe.Ref` as the sender makes the device reply to the probe. `ExpectMsgAsync<T>()` waits for the probe's next message (3 seconds by default) and fails the test if nothing arrives or the message has the wrong type.
+
+> [!NOTE]
+> Use the async TestKit methods, such as `ExpectMsgAsync` and `ExpectNoMsgAsync`. Their synchronous counterparts block a thread while they wait. These tests also use plain xUnit assertions: Akka.NET's own test suites have [moved off FluentAssertions](https://petabridge.com/blog/why-akkadotnet-remove-fluentassertions/).
+
+Part 3 uses `Akka.Hosting.TestKit` for tests that need the host. Isolated actor tests like this one don't.
+
 ## The Write Protocol
 
-As a first attempt, we could model recording the current temperature in the device actor as a single message:
-
-* When a temperature record request is received, update the `currentTemperature` property.
-
-Such a message could possibly look like this:
+Recording a temperature could also be a single message:
 
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial2/DeviceInProgress.cs?name=write-protocol-1)]
 
-The problem with this approach is that the sender of the record temperature message can never be sure if the message
-was processed or not. We have seen that Akka.NET does not guarantee delivery of these messages and leaves it to the
-application to provide success notifications. In our case, we would like to send an acknowledgment to the sender
-once we have updated our last temperature recording, e.g. `TemperatureRecorded`.
-Just like in the case of temperature queries and responses, it is a good idea to include an ID field to provide maximum flexibility.
+The problem is that the sender never finds out whether the device processed it. Akka.NET doesn't guarantee delivery and leaves acknowledgments to the application, so the device should acknowledge each reading with a `TemperatureRecorded` event. As with queries, a request ID in both messages makes the protocol more flexible.
 
-Putting read and write protocol together, the device actor will look like this:
+Here's the device's full protocol:
+
+[!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial2/Device.cs?name=device-protocol)]
+
+And the device actor that implements it:
 
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial2/Device.cs?name=full-device)]
 
-We are also responsible for writing a new test case now, exercising both the read/query and write/record functionality
-together. Note, that your test class should implement Akka.TestKit.XUnit2.TestKit in order to access CreateTestProbe().
+Add a second test inside the `DeviceSpec` class, before its closing brace, to exercise the write and read sides together. Because the messages are records, the test compares whole messages instead of checking fields one by one:
 
 [!code-csharp[Main](../../../../src/core/Akka.Docs.Tutorials/Tutorial2/DeviceSpec.cs?name=device-write-read-test)]
 
 ## What Is Next?
 
-So far, we have started designing our overall architecture, and we wrote our first actor directly corresponding to the
-domain. We now have to create the component that is responsible for maintaining groups of devices and the device
-actors themselves.
+You've sketched the overall architecture and written your first actor that maps directly to the domain. Next you'll build the component that maintains groups of devices and creates the device actors themselves.

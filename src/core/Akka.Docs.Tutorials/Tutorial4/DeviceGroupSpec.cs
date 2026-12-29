@@ -5,53 +5,48 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-using System;
+using System.Threading.Tasks;
 using Akka.Actor;
-using Akka.TestKit.Xunit2;
-using Akka.Util.Internal;
-using FluentAssertions;
 using Xunit;
 
 namespace Tutorials.Tutorial4
 {
-    public static partial class MainDeviceGroup
+    public class DeviceGroupSpec : Akka.TestKit.Xunit.TestKit
     {
-        public class DeviceGroupSpec : TestKit
+        public DeviceGroupSpec(ITestOutputHelper output) : base(output: output)
         {
-            #region group-query-integration-test
-            [Fact]
-            public void DeviceGroup_actor_must_be_able_to_collect_temperatures_from_all_active_devices()
-            {
-                var probe = CreateTestProbe();
-                var groupActor = Sys.ActorOf(DeviceGroup.Props("group"));
-
-                groupActor.Tell(new RequestTrackDevice("group", "device1"), probe.Ref);
-                probe.ExpectMsg<DeviceRegistered>();
-                var deviceActor1 = probe.LastSender;
-
-                groupActor.Tell(new RequestTrackDevice("group", "device2"), probe.Ref);
-                probe.ExpectMsg<DeviceRegistered>();
-                var deviceActor2 = probe.LastSender;
-
-                groupActor.Tell(new RequestTrackDevice("group", "device3"), probe.Ref);
-                probe.ExpectMsg<DeviceRegistered>();
-                var deviceActor3 = probe.LastSender;
-
-                // Check that the device actors are working
-                deviceActor1.Tell(new RecordTemperature(requestId: 0, value: 1.0), probe.Ref);
-                probe.ExpectMsg<TemperatureRecorded>(s => s.RequestId == 0);
-                deviceActor2.Tell(new RecordTemperature(requestId: 1, value: 2.0), probe.Ref);
-                probe.ExpectMsg<TemperatureRecorded>(s => s.RequestId == 1);
-                // No temperature for device3
-
-                groupActor.Tell(new RequestAllTemperatures(0), probe.Ref);
-                probe.ExpectMsg<RespondAllTemperatures>(msg =>
-                  msg.Temperatures["device1"].AsInstanceOf<Temperature>().Value == 1.0 &&
-                  msg.Temperatures["device2"].AsInstanceOf<Temperature>().Value == 2.0 &&
-                  msg.Temperatures["device3"] is TemperatureNotAvailable &&
-                  msg.RequestId == 0);
-            }
-            #endregion
         }
+
+        #region group-query-integration-test
+        [Fact]
+        public async Task DeviceGroup_should_collect_temperatures_from_all_active_devices()
+        {
+            var probe = CreateTestProbe();
+            var groupActor = Sys.ActorOf(Props.Create(() => new DeviceGroup("group")));
+
+            groupActor.Tell(new RequestTrackDevice("group", "device1"), probe.Ref);
+            var deviceActor1 = (await probe.ExpectMsgAsync<DeviceRegistered>()).Device;
+
+            groupActor.Tell(new RequestTrackDevice("group", "device2"), probe.Ref);
+            var deviceActor2 = (await probe.ExpectMsgAsync<DeviceRegistered>()).Device;
+
+            groupActor.Tell(new RequestTrackDevice("group", "device3"), probe.Ref);
+            await probe.ExpectMsgAsync<DeviceRegistered>();
+
+            // record readings for two of the three devices
+            deviceActor1.Tell(new RecordTemperature(RequestId: 0, Value: 1.0), probe.Ref);
+            await probe.ExpectMsgAsync<TemperatureRecorded>();
+            deviceActor2.Tell(new RecordTemperature(RequestId: 1, Value: 2.0), probe.Ref);
+            await probe.ExpectMsgAsync<TemperatureRecorded>();
+
+            groupActor.Tell(new RequestAllTemperatures(RequestId: 0, GroupId: "group"), probe.Ref);
+
+            var response = await probe.ExpectMsgAsync<RespondAllTemperatures>();
+            Assert.Equal(0, response.RequestId);
+            Assert.Equal(new Temperature(1.0), response.Temperatures["device1"]);
+            Assert.Equal(new Temperature(2.0), response.Temperatures["device2"]);
+            Assert.IsType<TemperatureNotAvailable>(response.Temperatures["device3"]);
+        }
+        #endregion
     }
 }
