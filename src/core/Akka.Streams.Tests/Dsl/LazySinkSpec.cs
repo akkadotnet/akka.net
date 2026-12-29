@@ -207,7 +207,7 @@ namespace Akka.Streams.Tests.Dsl
 
                 task.IsFaulted.ShouldBe(true);
                 task.Exception.ShouldNotBe(null);
-                task.Exception.Flatten().InnerException.Should().BeEquivalentTo(matFail);
+                task.Exception.InnerExceptions.Should().ContainSingle().Which.Should().BeSameAs(matFail);
                 return Task.CompletedTask;
             }, Materializer);
         }

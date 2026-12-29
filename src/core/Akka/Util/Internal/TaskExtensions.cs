@@ -118,11 +118,7 @@ namespace Akka.Util.Internal
             {
                 if (t.IsFaulted)
                 {
-                    var exception = t.Exception?.InnerExceptions != null && t.Exception.InnerExceptions.Count == 1
-                        ? t.Exception.InnerExceptions[0]
-                        : t.Exception;
-
-                    f(new Try<Done>(exception));
+                    f(new Try<Done>(t.Exception.UnwrapSingle()));
                 }
                 else if (t.IsCanceled)
                 {
@@ -147,11 +143,7 @@ namespace Akka.Util.Internal
             {
                 if (t.IsFaulted)
                 {
-                    var exception = t.Exception?.InnerExceptions != null && t.Exception.InnerExceptions.Count == 1
-                        ? t.Exception.InnerExceptions[0]
-                        : t.Exception;
-
-                    f(new Try<TSource>(exception));
+                    f(new Try<TSource>(t.Exception.UnwrapSingle()));
                 }
                 else if (t.IsCanceled)
                 {
@@ -163,6 +155,26 @@ namespace Akka.Util.Internal
                 }
             });
         }
+
+        /// <summary>
+        /// Gets the exception a faulted task failed with. A task wraps its failure in an <see cref="AggregateException"/>;
+        /// this returns the single inner exception, or the <see cref="AggregateException"/> itself when it holds several.
+        /// Nested aggregates are not flattened, so an <see cref="AggregateException"/> that was thrown or passed to
+        /// <c>TrySetException</c> comes back as it was.
+        /// </summary>
+        /// <param name="exception">The value of <see cref="Task.Exception"/> for a faulted task.</param>
+        /// <returns>The exception to report as the failure.</returns>
+        internal static Exception UnwrapSingle(this AggregateException exception)
+            => exception.InnerExceptions.Count == 1 ? exception.InnerExceptions[0] : exception;
+
+        /// <summary>
+        /// Gets the exception a faulted or cancelled task completed with: see <see cref="UnwrapSingle"/> for a
+        /// faulted task, and <see cref="GetCancellation"/> for a cancelled one.
+        /// </summary>
+        /// <param name="completed">A task that is faulted or cancelled.</param>
+        /// <returns>The exception to report as the failure.</returns>
+        internal static Exception GetFailure(this Task completed)
+            => completed.IsFaulted ? completed.Exception.UnwrapSingle() : GetCancellation(completed);
 
         /// <summary>
         /// Gets the exception that awaiting a cancelled task throws, which is the one it was cancelled with if it has one.

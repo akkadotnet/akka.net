@@ -138,6 +138,47 @@ namespace Akka.Streams.Tests.Dsl
             }, Materializer);
         }
 
+        // A task that has already failed is handled synchronously, without awaiting it. Both paths must
+        // report the task's own exception, not the AggregateException that Task.Exception wraps it in.
+        [Fact]
+        public async Task A_Flow_with_SelectAsyncUnordered_must_signal_the_failure_of_an_already_failed_task()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var failure = new TestException("err1");
+                var c = this.CreateManualSubscriberProbe<int>();
+                Source.Single(1)
+                    .SelectAsyncUnordered(4, _ => Task.FromException<int>(failure))
+                    .To(Sink.FromSubscriber(c)).Run(Materializer);
+                var sub = await c.ExpectSubscriptionAsync();
+                sub.Request(10);
+                (await c.ExpectErrorAsync()).Should().BeSameAs(failure);
+            }, Materializer);
+        }
+
+        [Fact]
+        public async Task A_Flow_with_SelectAsyncUnordered_must_pass_the_failure_of_an_already_failed_task_to_the_decider()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var failure = new TestException("err3");
+                var decided = new List<Exception>();
+                await Source.From(Enumerable.Range(1, 5))
+                    .SelectAsyncUnordered(4, n => n == 3 ? Task.FromException<int>(failure) : Task.FromResult(n))
+                    .WithAttributes(ActorAttributes.CreateSupervisionStrategy(ex =>
+                    {
+                        decided.Add(ex);
+                        return Akka.Streams.Supervision.Directive.Resume;
+                    }))
+                    .RunWith(this.SinkProbe<int>(), Materializer)
+                    .Request(10)
+                    .ExpectNextUnordered(1, 2, 4, 5)
+                    .ExpectCompleteAsync();
+
+                decided.Should().ContainSingle().Which.Should().BeSameAs(failure);
+            }, Materializer);
+        }
+
 
         [Fact]
         public async Task A_Flow_with_SelectAsyncUnordered_must_signal_task_failure_asap()

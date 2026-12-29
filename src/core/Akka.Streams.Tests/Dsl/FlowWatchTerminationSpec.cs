@@ -45,9 +45,9 @@ namespace Akka.Streams.Tests.Dsl
 
             watchTask.IsFaulted.Should().BeTrue();
             watchTask.Exception.Should().NotBeNull();
-            watchTask.Exception!.Flatten().InnerExceptions
-                .OfType<InvalidOperationException>()
-                .Should().ContainSingle(e => e.Message == boomMessage);
+            watchTask.Exception!.InnerExceptions.Should().ContainSingle()
+                .Which.Should().BeOfType<InvalidOperationException>()
+                .Which.Message.Should().Be(boomMessage);
         }
 
         [Fact]

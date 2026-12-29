@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Akka.Streams.Dsl;
 using Akka.Streams.Stage;
@@ -149,8 +150,55 @@ namespace Akka.Streams.Tests.Dsl
                 // wait until the underlying task is completed
                 await AssertThrowsAsync(() => sourceMatVal, failure).WaitAsync(3.Seconds());
                 await AssertThrowsAsync(() => sinkMatVal, failure).WaitAsync(3.Seconds());
+                AssertFailedWith(sourceMatVal, failure);
+                AssertFailedWith(sinkMatVal, failure);
             }, _materializer);
         }
+
+        [Fact]
+        public async Task TaskSource_must_fail_with_the_underlying_failure_not_an_AggregateException()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var failure = new TestException("foo");
+                var sourcePromise = new TaskCompletionSource<Source<int, string>>();
+                var testProbe = this.CreateSubscriberProbe<int>();
+
+                var sourceMatVal = Source.FromTaskSource(sourcePromise.Task)
+                    .To(Sink.FromSubscriber(testProbe))
+                    .Run(_materializer);
+
+                await testProbe.ExpectSubscriptionAsync();
+                sourcePromise.SetException(failure);
+
+                (await testProbe.ExpectErrorAsync()).Should().BeSameAs(failure);
+                await AssertThrowsAsync(() => sourceMatVal, failure).WaitAsync(3.Seconds());
+                AssertFailedWith(sourceMatVal, failure);
+            }, _materializer);
+        }
+
+        [Fact]
+        public async Task TaskSource_must_fail_with_TaskCanceledException_if_the_underlying_task_is_cancelled()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var testProbe = this.CreateSubscriberProbe<int>();
+
+                var sourceMatVal = Source.FromTaskSource(Task.FromCanceled<Source<int, string>>(new CancellationToken(true)))
+                    .To(Sink.FromSubscriber(testProbe))
+                    .Run(_materializer);
+
+                await testProbe.ExpectSubscriptionAsync();
+                (await testProbe.ExpectErrorAsync()).Should().BeOfType<TaskCanceledException>();
+                await AssertThrowsAsync<TaskCanceledException>(() => sourceMatVal).WaitAsync(3.Seconds());
+                sourceMatVal.Exception!.InnerExceptions.Should().ContainSingle()
+                    .Which.Should().BeOfType<TaskCanceledException>();
+            }, _materializer);
+        }
+
+        // the task holds the failure itself, not AggregateException(failure)
+        private static void AssertFailedWith(Task task, Exception expected)
+            => task.Exception!.InnerExceptions.Should().ContainSingle().Which.Should().BeSameAs(expected);
 
         [LocalFact(SkipLocal = "Racy in AzDo CI/CD")]
         public async Task TaskSource_must_fail_as_the_underlying_task_fails_after_outer_source_materialization()

@@ -622,9 +622,8 @@ namespace Akka.Streams.Tests.IO
                 await AwaitAssertAsync(() =>
                 {
                     result.IsFaulted.Should().BeTrue();
-                    var flattened = result.Exception?.Flatten();
-                    flattened.Should().NotBeNull();
-                    flattened!.InnerExceptions.Should().Contain(e => e is StreamTcpException);
+                    result.Exception!.InnerExceptions.Should().ContainSingle()
+                        .Which.Should().BeAssignableTo<StreamTcpException>();
                 }, TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(200));
 
                 await binding.Result.Unbind().WaitAsync(3.Seconds());
