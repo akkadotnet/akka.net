@@ -1007,7 +1007,7 @@ public abstract class ClusterShardingSpec : MultiNodeClusterShardingSpec<Cluster
             await ExpectMsgAsync(new ShardStopped("1"), TimeSpan.FromSeconds(10), "ShardStopped not received");
 
             //Get the path to where the shard now resides
-            // The ShardRegion answers ShardStopped when the Shard has terminated, but the
+            // The ShardRegion can answer ShardStopped as soon as the entities stop, but the
             // coordinator may not have given the shard a new home yet. Sharding is
             // at-most-once, so the request has to be re-sent, not merely re-awaited.
             // Each attempt gets a fresh probe (a late reply from a previous attempt must
@@ -1130,8 +1130,8 @@ public abstract class ClusterShardingSpec : MultiNodeClusterShardingSpec<Cluster
         await RunOnAsync(async () =>
         {
             // force shard backup
-            // ShardStopped - which released the barrier above - is answered when the Shard
-            // has terminated, but the coordinator may not have re-allocated the shard yet.
+            // ShardStopped releases the barrier above when the entities have stopped,
+            // but the coordinator may not have re-allocated the shard yet.
             // Sharding is at-most-once: re-send until it has. 1s per attempt covers one region
             // retry-interval (1s) plus the restart, so the 5s budget admits four sends.
             IActorRef entity25 = null;

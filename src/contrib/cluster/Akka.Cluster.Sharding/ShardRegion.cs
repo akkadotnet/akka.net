@@ -302,7 +302,8 @@ namespace Akka.Cluster.Sharding
                     remaining.Remove(t.ActorRef);
                     if (remaining.Count == 0)
                     {
-                        replyTo.Tell(new ShardCoordinator.ShardStopped(shard));
+                        // Identify the shard incarnation so a late reply cannot complete a replacement's hand-off.
+                        replyTo.Tell(new ShardCoordinator.ShardStopped(shard), Context.Parent);
                         Context.Stop(Self);
                     }
                 });
@@ -426,7 +427,7 @@ namespace Akka.Cluster.Sharding
         private IImmutableDictionary<IActorRef, ShardId> _shardsByRef = ImmutableDictionary<IActorRef, ShardId>.Empty;
         private IImmutableSet<ShardId> _startingShards = ImmutableHashSet<ShardId>.Empty;
 
-        // the shards that are handing off, and everyone who waits for the answer
+        // An empty set means the entities stopped and we answered, but the shard is still terminating.
         private ImmutableDictionary<IActorRef, ImmutableHashSet<IActorRef>> _handingOff =
             ImmutableDictionary<IActorRef, ImmutableHashSet<IActorRef>>.Empty;
 
@@ -608,8 +609,16 @@ namespace Akka.Cluster.Sharding
                 case ShardInitialized si:
                     InitializeShard(si.ShardId, Sender);
                     return true;
-                case ShardCoordinator.ShardStopped _:
-                    // the answer of a shard that is handing off, passed on when the shard has terminated
+                case ShardCoordinator.ShardStopped stopped:
+                    // PostStop waits for lease release. Once the entities are gone the worker can finish
+                    // without waiting for that operation. Keep buffering until this incarnation terminates.
+                    if (_handingOff.TryGetValue(Sender, out var waiting) && !waiting.IsEmpty
+                        && _shardsByRef[Sender] == stopped.Shard)
+                    {
+                        _handingOff = _handingOff.SetItem(Sender, ImmutableHashSet<IActorRef>.Empty);
+                        foreach (var requester in waiting)
+                            requester.Tell(stopped);
+                    }
                     return true;
                 case ClusterEvent.IClusterDomainEvent cde:
                     HandleClusterEvent(cde);
@@ -1236,12 +1245,18 @@ namespace Akka.Cluster.Sharding
 
                     if (_shards.TryGetValue(shard, out var actorRef))
                     {
-                        // Not forwarded: a shard that is already stopping, for example because it lost its lease, doesn't
-                        // answer, and the RebalanceWorker would wait until the hand-off timeout. So this region answers
-                        // when the shard has terminated.
-                        var requesters = _handingOff.GetValueOrDefault(actorRef, ImmutableHashSet<IActorRef>.Empty);
-                        _handingOff = _handingOff.SetItem(actorRef, requesters.Add(Sender));
-                        actorRef.Tell(message, Self);
+                        if (_handingOff.TryGetValue(actorRef, out var requesters))
+                        {
+                            if (requesters.IsEmpty)
+                                Sender.Tell(new ShardCoordinator.ShardStopped(shard));
+                            else
+                                _handingOff = _handingOff.SetItem(actorRef, requesters.Add(Sender));
+                        }
+                        else
+                        {
+                            _handingOff = _handingOff.Add(actorRef, ImmutableHashSet.Create(Sender));
+                            actorRef.Tell(message, Self);
+                        }
                     }
                     else
                         Sender.Tell(new ShardCoordinator.ShardStopped(shard));
@@ -1476,6 +1491,7 @@ namespace Akka.Cluster.Sharding
                 {
                     _handingOff = _handingOff.Remove(terminated.ActorRef);
                     _log.Debug("{0}: Shard [{1}] handoff complete", _typeName, shard);
+                    // A shard already stopping (e.g. after lease loss) may never process HandOff.
                     foreach (var requester in requesters)
                         requester.Tell(new ShardCoordinator.ShardStopped(shard));
 
