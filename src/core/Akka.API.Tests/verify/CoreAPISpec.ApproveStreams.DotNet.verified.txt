@@ -2395,6 +2395,7 @@ namespace Akka.Streams.Dsl
     public abstract class SubFlow<TOut, TMat, TClosed> : Akka.Streams.Dsl.IFlow<TOut, TMat>
     {
         protected SubFlow() { }
+        public Akka.Streams.Dsl.SubFlow<TOut2, TMat, TClosed> Ask<TOut2>(Akka.Actor.IActorRef actorRef, System.TimeSpan timeout, int parallelism = 2) { }
         public virtual Akka.Streams.Dsl.IFlow<TOut, TMat> ConcatSubstream() { }
         public abstract Akka.Streams.Dsl.IFlow<TOut, TMat2> MapMaterializedValue<TMat2>(System.Func<TMat, TMat2> mapFunc);
         public virtual Akka.Streams.Dsl.IFlow<TOut, TMat> MergeSubstreams() { }
