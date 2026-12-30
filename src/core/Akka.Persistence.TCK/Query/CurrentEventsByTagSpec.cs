@@ -6,6 +6,7 @@
 //-----------------------------------------------------------------------
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Akka.Actor;
@@ -246,6 +247,33 @@ namespace Akka.Persistence.TCK.Query
             Assert.True( probe.ExpectNext().Timestamp > 0 );
             Assert.True( probe.ExpectNext().Timestamp > 0 );
             probe.Cancel();
+        }
+
+        [Fact]
+        public virtual void ReadJournal_query_CurrentEventsByTag_should_include_all_tags_in_EventEnvelope()
+        {
+            if (!SupportsTagsInEventEnvelope) return;
+
+            if (ReadJournal is not ICurrentEventsByTagQuery queries)
+                throw IsTypeException.ForMismatchedType(nameof(ICurrentEventsByTagQuery), ReadJournal?.GetType().Name ?? "null");
+
+            var a = Sys.ActorOf(Query.TestActor.Props("a"));
+
+            a.Tell("a green apple");
+            ExpectMsg("a green apple-done");
+
+            // The tags must not depend on which of them was queried
+            foreach (var tag in new[] { "green", "apple" })
+            {
+                WaitForTagEvents(queries, tag, 1);
+
+                var probe = queries.CurrentEventsByTag(tag, offset: NoOffset())
+                    .RunWith(this.SinkProbe<EventEnvelope>(), Materializer);
+                probe.Request(2);
+                var envelope = ExpectEnvelope(probe, "a", 1L, "a green apple", tag);
+                Assert.Equal(new HashSet<string> { "green", "apple" }, new HashSet<string>(envelope.Tags));
+                probe.ExpectComplete();
+            }
         }
 
         /// <summary>
