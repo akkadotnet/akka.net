@@ -65,15 +65,7 @@ function Test-ProjectContracts([string]$Contracts, [string]$Revision) {
         Expand-Archive -Path $archive -DestinationPath $released
         # A newly enrolled project may have only Unshipped rows until its first release.
         if (Select-String -Path "$released/*.WireFormat.Shipped.txt" -Pattern '^\s*[^#\s]' -Quiet) {
-            # TEMPORARY: remove this check once the change to the baseline format (#9423) is merged.
-            # Until then the base revision can hold baselines in the old format, which the tool does
-            # not read. Only the old format gives a field of a nested type a key below the field
-            # number, such as 'field paid 1.2' or 'field batch 1[0].2'.
-            if (Select-String -Path "$released/*.WireFormat.Shipped.txt" -Pattern '^field \S+ \d+[^\d\s]' -Quiet) {
-                Write-Host "Skipped --against for ${Contracts}: $Revision has baselines in the format from before #9423."
-            } else {
-                $check += @('--against', $released)
-            }
+            $check += @('--against', $released)
         }
         Invoke-WireBuildTest $check -Contains 'Wire contracts verified.'
     } finally {
