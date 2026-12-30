@@ -28,7 +28,8 @@ internal static class Program
         describe  Show the resolved wire contracts, including untracked serializers.
         init      Start tracking one serializer in WireContracts/.
         check     Fail if tracked contracts differ from the current wire format.
-        update    Refresh Unshipped. Fails if a shipped entry changed, even by a rename.
+        update    Refresh Unshipped, and the names of renamed nested types and enums in
+                  Shipped. Fails if a shipped entry changed, even by a renamed field.
         promote   Move reviewed entries from Unshipped into Shipped at release.
 
         Run from a project directory or pass a .csproj path. Restore the project and
@@ -188,6 +189,8 @@ internal static class Program
 
         if (command is "check" or "promote" or "init")
             Validate(diagnostics);
+        foreach (var rename in diagnostics.Where(d => d.Id == "AKKASG065"))
+            Console.WriteLine(rename.GetMessage(CultureInfo.InvariantCulture));
 
         var changes = new List<BaselineChange>();
         var files = project.Baselines.ToDictionary(file => Path.GetFileName(file.Path), StringComparer.Ordinal);
@@ -218,14 +221,22 @@ internal static class Program
                 continue;
             }
 
+            // The generator supplies new Shipped rows after a rename, and the rows still pending.
             var pending = files[prefix + "Unshipped.txt"];
+            var refreshed = snapshot.GetValueOrDefault("shipped");
             if (command == "update")
             {
-                var additions = Rows(schema).Except(Rows(shipped.Content), StringComparer.Ordinal).ToArray();
-                if (!additions.SequenceEqual(Rows(pending.Content)))
-                    changes.Add(ReplaceRows(pending, additions));
+                if (snapshot.GetValueOrDefault("unshipped") is not { } unshipped)
+                    throw new InvalidOperationException($"The generator for '{name}' did not report pending wire entries. " +
+                        "Use matching versions of Akka.Serialization.V2 and Akka.Serialization.Tools.");
+
+                foreach (var (file, rows) in new[] { (shipped, refreshed), (pending, unshipped) })
+                {
+                    if (rows is not null && !Rows(rows).SequenceEqual(Rows(file.Content)))
+                        changes.Add(ReplaceRows(file, Rows(rows)));
+                }
             }
-            else if (command == "promote" && Rows(pending.Content).Any())
+            else if (command == "promote" && (Rows(pending.Content).Any() || refreshed is not null))
             {
                 changes.Add(ReplaceRows(shipped, Rows(schema)));
                 changes.Add(ReplaceRows(pending, []));
@@ -237,7 +248,7 @@ internal static class Program
         if (command == "describe")
             return changes;
         if (against is not null)
-            CheckRelease(project, against, token);
+            CheckRelease(project, against, snapshots, token);
         if (changes.Count == 0)
         {
             Console.WriteLine(command == "check" ? "Wire contracts verified." : "No changes.");
@@ -264,7 +275,8 @@ internal static class Program
 
     // A build cannot tell whether a developer changed both the code and its baseline.
     // Compare by numeric ID so a CLR rename does not discard the released contract.
-    private static void CheckRelease(WireProject project, string directory, CancellationToken token)
+    private static void CheckRelease(WireProject project, string directory, IEnumerable<IReadOnlyDictionary<string, string?>> snapshots,
+        CancellationToken token)
     {
         const string suffix = ".WireFormat.Shipped.txt";
         static string? Identifier(IEnumerable<string> rows) =>
@@ -275,7 +287,7 @@ internal static class Program
             .Where(item => item.Id is not null)
             .ToDictionary(item => item.Id!, item => item.File, StringComparer.Ordinal);
         var reference = new List<Input>();
-        var missing = new List<string>();
+        var released = new List<(string Serializer, string[] Rows, Input File)>();
         foreach (var path in Directory.EnumerateFiles(directory, "*" + suffix).Order(StringComparer.Ordinal))
         {
             token.ThrowIfCancellationRequested();
@@ -291,8 +303,9 @@ internal static class Program
             if (PathComparer.Equals(ResolvedPath(file.Path), ResolvedPath(path)))
                 throw new ArgumentException("--against requires a separate copy of the released wire baselines.");
 
-            missing.AddRange(rows.Except(Rows(file.Content), StringComparer.Ordinal));
-            var name = Path.Combine(directory, Path.GetFileName(file.Path)[..^suffix.Length]);
+            var serializer = Path.GetFileName(file.Path)[..^suffix.Length];
+            released.Add((serializer, rows, file));
+            var name = Path.Combine(directory, serializer);
             reference.Add(new Input(name + suffix, content));
             reference.Add(new Input(name + ".WireFormat.Unshipped.txt", ""));
         }
@@ -301,17 +314,28 @@ internal static class Program
             throw new InvalidOperationException($"No released wire contracts found in '{directory}'.");
 
         // Compare the code with the release itself, so that editing Shipped cannot hide a change. The generator
-        // tells a rename from a swap. AKKASG062 is expected for additions made since the release.
+        // tells a rename from a swap. AKKASG062 is expected for additions made since the release. For each
+        // side, the generator names the current rows that its Shipped covers, so a renamed nested type
+        // matches under either name.
+        IReadOnlyList<Diagnostic> diagnostics;
         try
         {
-            project.Run(reference, token);
+            diagnostics = project.Run(reference.Append(new Input("Akka.WireFormat.Inspect", "tracked")), token);
         }
         catch (InvalidOperationException error)
         {
             throw new InvalidOperationException($"The contract released in '{directory}' has changed.{Environment.NewLine}{error.Message}{Environment.NewLine}" +
-                "A rename also fails here, even if Shipped has the new name, so that a reviewer can confirm it.", error);
+                "A renamed field, enum member or message type also fails here, even if Shipped has the new name, " +
+                "so that a reviewer can confirm it.", error);
         }
 
+        static Dictionary<string, string[]> Covered(IEnumerable<IReadOnlyDictionary<string, string?>> found) => found
+            .Where(p => p.TryGetValue("covered", out var rows) && rows is not null)
+            .ToDictionary(p => p["serializer"]!, p => Rows(p["covered"]!).ToArray(), StringComparer.Ordinal);
+        var releaseCovers = Covered(diagnostics.Where(d => d.Id == "AKKASG064").Select(d => d.Properties));
+        var shippedCovers = Covered(snapshots);
+        var missing = released.SelectMany(release => releaseCovers.GetValueOrDefault(release.Serializer, release.Rows)
+            .Except(shippedCovers.GetValueOrDefault(release.Serializer, Rows(release.File.Content).ToArray()), StringComparer.Ordinal)).ToList();
         if (missing.Count != 0)
             throw new InvalidOperationException($"Released entries are missing from Shipped:{Environment.NewLine}{string.Join(Environment.NewLine, missing)}");
     }
