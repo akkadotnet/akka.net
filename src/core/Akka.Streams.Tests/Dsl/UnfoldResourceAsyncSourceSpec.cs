@@ -928,6 +928,60 @@ namespace Akka.Streams.Tests.Dsl
             }, Materializer);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task A_UnfoldResourceAsyncSource_must_not_leave_an_unobserved_exception_when_a_callback_throws(bool whenRestarting)
+        {
+            var testException = new TestException("thrown");
+            var unobserved = new AtomicBoolean();
+
+            void OnUnobserved(object sender, UnobservedTaskExceptionEventArgs args)
+            {
+                // other tests run at the same time, so only look at the exception of this one
+                if (args.Exception.Flatten().InnerExceptions.Contains(testException))
+                    unobserved.GetAndSet(true);
+            }
+
+            TaskScheduler.UnobservedTaskException += OnUnobserved;
+            try
+            {
+                await this.AssertAllStagesStoppedAsync(async () =>
+                {
+                    var created = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var creates = 0;
+                    var probe = UnfoldResourceAsync<int, string>(
+                            // the second call, made once the resource is closed for a restart, throws
+                            () => Interlocked.Increment(ref creates) == 1 ? created.Task : throw testException,
+                            _ => whenRestarting
+                                ? Task.FromException<Option<int>>(new TestException("read failed"))
+                                : Task.FromResult(Option<int>.None),
+                            _ => whenRestarting ? Task.FromResult(Done.Instance) : throw testException)
+                        .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.RestartingDecider))
+                        .RunWith(this.SinkProbe<int>(), Materializer);
+
+                    // demand first, so that the read runs inside the callback that delivers the resource
+                    await probe.RequestAsync(1);
+                    created.SetResult("resource");
+                    (await probe.ExpectErrorAsync()).Should().BeSameAs(testException);
+                }, Materializer);
+
+                // an unobserved exception is only reported once its task has been finalized
+                for (var i = 0; i < 10 && !unobserved.Value; i++)
+                {
+                    await Task.Delay(20);
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                }
+
+                unobserved.Value.Should().BeFalse();
+            }
+            finally
+            {
+                TaskScheduler.UnobservedTaskException -= OnUnobserved;
+            }
+        }
+
         [Fact]
         public async Task A_UnfoldResourceAsyncSource_must_close_a_resource_that_is_created_after_the_stream_stopped()
         {

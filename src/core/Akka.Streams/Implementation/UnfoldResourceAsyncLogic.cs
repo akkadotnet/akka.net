@@ -215,6 +215,9 @@ internal abstract class UnfoldResourceAsyncLogic<TOut, TSource> : PooledAwaitOut
             if (!result.IsSuccess)
                 LogCloseFailure(result.Failure.Value, log);
         }
+        catch (Exception) // slopwatch-ignore: SW003 thrown by the callback itself, and the interpreter has already failed the stream with it
+        {
+        }
     }
 
     // the logger is taken here because NotifyCreated continues outside the stage, where getting it is not safe
@@ -246,6 +249,9 @@ internal abstract class UnfoldResourceAsyncLogic<TOut, TSource> : PooledAwaitOut
             // to close the resource if it is was opened, to not leak it
             if (resource.IsSuccess)
                 await CloseAfterStop(resource.Success.Value, log).ConfigureAwait(false);
+        }
+        catch (Exception) // slopwatch-ignore: SW003 thrown by the callback itself, and the interpreter has already failed the stream with it
+        {
         }
     }
 }
