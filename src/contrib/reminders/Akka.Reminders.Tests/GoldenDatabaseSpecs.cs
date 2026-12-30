@@ -369,8 +369,8 @@ public abstract class GoldenDatabaseReadSpecs : Akka.Hosting.TestKit.TestKit
         problems.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "Should_AddRetryPolicyAndNullScopeAndKeepEveryRow_When_StorageInitializes")]
-    public async Task Should_AddRetryPolicyAndNullScopeAndKeepEveryRow_When_StorageInitializes()
+    [Fact(DisplayName = "Should_AddRetryPolicyAndDefaultScopeAndKeepEveryRow_When_StorageInitializes")]
+    public async Task Should_AddRetryPolicyAndDefaultScopeAndKeepEveryRow_When_StorageInitializes()
     {
         var ct = TestContext.Current.CancellationToken;
         using var db = GoldenTempDatabase.Create(_provider);
@@ -393,8 +393,8 @@ public abstract class GoldenDatabaseReadSpecs : Akka.Hosting.TestKit.TestKit
             await using var command = connection.CreateCommand();
             command.CommandText = "SELECT COUNT(*) FROM scheduled_reminders WHERE retry_policy <> 0 OR retry_policy IS NULL";
             Convert.ToInt64(await command.ExecuteScalarAsync(ct)).Should().Be(0, "all existing rows keep the configured attempt limit");
-            command.CommandText = "SELECT COUNT(*) FROM scheduled_reminders WHERE scope IS NOT NULL";
-            Convert.ToInt64(await command.ExecuteScalarAsync(ct)).Should().Be(0, "the migration leaves existing rows unscoped");
+            command.CommandText = "SELECT COUNT(*) FROM scheduled_reminders WHERE scope IS NULL OR scope <> 'default'";
+            Convert.ToInt64(await command.ExecuteScalarAsync(ct)).Should().Be(0, "existing rows belong to the default scheduler");
         }
         schemaAfter.Indexes.Should().BeEquivalentTo(schemaBefore.Indexes.Append("ix_scheduled_reminders_scope_due"));
 

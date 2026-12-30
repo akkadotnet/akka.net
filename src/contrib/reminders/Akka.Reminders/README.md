@@ -230,7 +230,8 @@ builder.WithReminders("reminder-host", reminders => reminders
 
 Configure the same roles and regions on every node. Each child role must be
 unique, be a valid actor name without wildcards, and fit in 255 characters.
-Each region can appear only once. Names are case-sensitive.
+The child role `default` is reserved. Each region can appear only once.
+Names are case-sensitive.
 
 A proxy-only node can omit storage credentials.
 
@@ -240,8 +241,9 @@ builder.WithReminders("reminder-host", reminders => reminders
     .WithScheduler(role: "notify-node", shardRegions: ["emails", "sms"]));
 ```
 
-Every host needs the same storage configuration and a shard region or proxy
-for each target it serves. The settings and factories apply to all schedulers.
+The settings and factories in one `WithReminders` call apply to every role
+hosted on that node. All eligible hosts for a role must reach the same reminder
+data and have a shard region or proxy for each target they serve.
 Only eligible nodes instantiate storage and the resolver, once per hosted role.
 Custom storage must return a fresh `IScopedReminderStorage` per invocation.
 For tests, `WithInMemoryStorage()` gives each scheduler its own volatile store.
@@ -251,10 +253,11 @@ acknowledgements (including `AckAsync(envelope)`) follow the entity's region.
 If a mapped singleton is unavailable, its calls retain the normal proxy
 buffering and timeout behavior. Other singletons continue independently.
 
-All SQL schedulers use one table. New child rows store their role in `scope`.
-Default and legacy rows use `NULL` and follow the region mapping. A replacement
-of the same occurrence preserves its scope. Drain or migrate scoped rows before
-changing a role or moving its regions.
+SQL schedulers can share one table. Existing rows and inserts that omit
+`scope` get `'default'`. New occurrences for mapped regions store the child role.
+Changing a mapping or replacing an occurrence preserves its stored scope.
+Keep the previous scheduler and its region proxies running until its work
+drains, or migrate the affected rows before retiring it.
 
 **Upgrade safety.** Older schedulers scan every row, including rows with a
 scope. Running one alongside the new child schedulers can cause duplicate

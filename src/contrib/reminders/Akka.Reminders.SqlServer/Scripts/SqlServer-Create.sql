@@ -49,7 +49,7 @@ BEGIN
         Payload VARBINARY(MAX) NOT NULL,
         AttemptCount INT NOT NULL DEFAULT 0,
         RetryPolicy INT NOT NULL DEFAULT 0,
-        [Scope] NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NULL,
+        [Scope] NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL DEFAULT N''default'',
         LastFailureReason NVARCHAR(MAX) NULL,
         MaxDeliveryWindowTicks BIGINT NULL,
         DeliveryDeadlineUtc DATETIME2 NULL,

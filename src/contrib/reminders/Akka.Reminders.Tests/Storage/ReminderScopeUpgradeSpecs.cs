@@ -22,7 +22,7 @@ public sealed class ReminderScopeUpgradeSpecs
             var key = new ReminderKey("work");
             var legacy = new ScheduledReminder(new ReminderEntity("invoices", "42"), key, due, "old");
             var named = new ScheduledReminder(new ReminderEntity("pay'ments", "42"), key, due.AddSeconds(1), "new");
-            var other = new ScheduledReminder(new ReminderEntity("alerts", "42"), key, due, "default");
+            var other = new ScheduledReminder(new ReminderEntity("alerts", "42"), key, due.AddSeconds(2), "default");
 
             IReminderStorage Open(bool auto) =>
                 SqlIdentifierSpecs.CreateStorage(provider, connectionString, system, null, "scheduled_reminders", auto);
@@ -41,7 +41,15 @@ public sealed class ReminderScopeUpgradeSpecs
                 Assert.True(await Open(true).UpsertReminderOccurrencesAsync([legacy], ct));
                 command.CommandText = provider switch
                 {
-                    "SqlServer" => $"DROP INDEX IX_ScopeDue ON {table}; ALTER TABLE {table} DROP COLUMN [Scope];",
+                    "SqlServer" => $"""
+                        DROP INDEX IX_ScopeDue ON {table};
+                        DECLARE @constraint sysname;
+                        SELECT @constraint = dc.name FROM sys.default_constraints dc
+                        JOIN sys.columns c ON dc.parent_object_id = c.object_id AND dc.parent_column_id = c.column_id
+                        WHERE dc.parent_object_id = OBJECT_ID('{table}') AND c.name = 'Scope';
+                        EXEC('ALTER TABLE {table} DROP CONSTRAINT [' + @constraint + ']');
+                        ALTER TABLE {table} DROP COLUMN [Scope];
+                        """,
                     "MySql" => $"ALTER TABLE {table} DROP INDEX ix_scope_due, DROP COLUMN scope;",
                     "Sqlite" => $"DROP INDEX ix_scheduled_reminders_scope_due; ALTER TABLE {table} DROP COLUMN scope;",
                     _ => $"ALTER TABLE {table} DROP COLUMN scope;"
@@ -61,21 +69,32 @@ public sealed class ReminderScopeUpgradeSpecs
 
                 var billing = Scoped(auto, "billing");
                 var fallback = Scoped(auto, null);
+                Assert.Equal(1, (await fallback.GetRemindersOverviewAsync(due, ct)).TotalPendingReminders);
+                Assert.Equal(0, (await billing.GetRemindersOverviewAsync(due, ct)).TotalPendingReminders);
+                command.CommandText = $"SELECT {column} FROM {table}";
+                Assert.Equal("default", await command.ExecuteScalarAsync(ct));
+
+                // An upsert of an existing occurrence preserves its owner, even via a new route.
                 Assert.True(await billing.UpsertReminderOccurrencesAsync([legacy with { Message = "updated" }, named], ct));
                 Assert.True(await fallback.UpsertReminderOccurrencesAsync([other], ct));
-                command.CommandText = $"SELECT COUNT(*) FROM {table} WHERE {column} IS NULL";
+                command.CommandText = $"SELECT COUNT(*) FROM {table} WHERE {column} = 'default'";
                 Assert.Equal(2, Convert.ToInt64(await command.ExecuteScalarAsync(ct)));
-                command.CommandText = $"SELECT {column} FROM {table} WHERE {column} IS NOT NULL";
-                Assert.Equal("billing", await command.ExecuteScalarAsync(ct));
+                command.CommandText = $"SELECT COUNT(*) FROM {table} WHERE {column} = 'billing'";
+                Assert.Equal(1, Convert.ToInt64(await command.ExecuteScalarAsync(ct)));
 
                 var now = due.AddMinutes(1);
-                var page = await billing.GetNextRemindersAsync(now, now, new ReminderBatchSize(1), ct);
+                Assert.Equal(2, (await Open(false).GetRemindersOverviewAsync(now, ct)).TotalPendingReminders);
+                var page = await fallback.GetNextRemindersAsync(now, now, new ReminderBatchSize(1), ct);
                 Assert.Equal("updated", Assert.Single(page.Reminders).Message);
                 Assert.Equal(1, page.NextOverview.TotalPendingReminders);
-                Assert.Equal(named.When - now, page.NextOverview.TimeUntilNext);
-                var defaults = await fallback.GetNextRemindersAsync(now, now, new ReminderBatchSize(10), ct);
-                Assert.Equal("default", Assert.Single(defaults.Reminders).Message);
-                Assert.Equal(0, defaults.NextOverview.TotalPendingReminders);
+                Assert.Equal(other.When - now, page.NextOverview.TimeUntilNext);
+                var mapped = await billing.GetNextRemindersAsync(now, now, new ReminderBatchSize(10), ct);
+                Assert.Equal("new", Assert.Single(mapped.Reminders).Message);
+                Assert.Equal(0, mapped.NextOverview.TotalPendingReminders);
+
+                // Reconfiguring or restarting a scheduler must not rewrite existing rows.
+                Assert.Equal(0, (await Scoped(auto, "accounts").GetRemindersOverviewAsync(now, ct)).TotalPendingReminders);
+                Assert.Equal(1, (await Scoped(auto, "billing").GetRemindersOverviewAsync(now, ct)).TotalPendingReminders);
 
                 var deadline = now.AddMinutes(1);
                 Assert.True(await billing.MarkRemindersAsAwaitingAckAsync(

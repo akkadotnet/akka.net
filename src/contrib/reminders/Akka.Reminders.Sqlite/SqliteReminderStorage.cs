@@ -200,7 +200,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
             {
                 var count = Math.Min(MaxUpsertedRemindersPerStatement, remindersList.Count - offset);
                 await using var command = CreateCommand(connection, transaction);
-                _scope?.BindWrite(command);
+                _scope?.Bind(command);
                 command.CommandText = _dialect.GetBatchUpsertRemindersSql(_settings.TableName, count, insertIfAbsent, _hasRetryPolicyColumn, _scope?.IsNamed == true);
                 command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
 
@@ -235,7 +235,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         _dialect.AddParameter(command, "@UntilDeadline", untilDeadline.UtcDateTime);
         _dialect.AddParameter(command, "@Now", now.UtcDateTime);
-        _scope?.BindScan(command);
+        _scope?.Bind(command);
         var page = await _reader.ReadBatchAsync(command, ReminderScan.Due, maxCount.Value, now,
             _hasRetryPolicyColumn, cancellationToken);
         if (page.Failed is not null)
@@ -275,7 +275,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
         await connection.OpenAsync(cancellationToken);
 
         await using var command = connection.CreateCommand();
-        _scope?.BindScan(command);
+        _scope?.Bind(command);
         command.CommandText = _dialect.GetExpireRemindersSql(_settings.TableName, _scope);
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         _dialect.AddParameter(command, "@Now", now.UtcDateTime);
@@ -292,7 +292,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
         await connection.OpenAsync(cancellationToken);
 
         await using var command = connection.CreateCommand();
-        _scope?.BindScan(command);
+        _scope?.Bind(command);
         command.CommandText = _dialect.GetOverviewAggregateSql(_settings.TableName, _scope);
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         _dialect.AddParameter(command, "@Now", now.UtcDateTime);
@@ -330,7 +330,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
             await connection.OpenAsync(cancellationToken);
 
             await using var command = connection.CreateCommand();
-            _scope?.BindScan(command);
+            _scope?.Bind(command);
             command.CommandText = _dialect.GetCleanupSql(_settings.TableName, _scope);
             command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
             _dialect.AddParameter(command, "@OlderThan", olderThan.UtcDateTime);
@@ -486,7 +486,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
         await using var command = connection.CreateCommand();
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         _dialect.AddParameter(command, "@Now", now.UtcDateTime);
-        _scope?.BindScan(command);
+        _scope?.Bind(command);
         var page = await _reader.ReadBatchAsync(command, ReminderScan.TimedOut, maxCount.Value, now,
             _hasRetryPolicyColumn, cancellationToken);
         return page.Reminders;
@@ -534,7 +534,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
         await connection.OpenAsync(cancellationToken);
 
         await using var command = connection.CreateCommand();
-        _scope?.BindScan(command);
+        _scope?.Bind(command);
         command.CommandText = $"SELECT MIN(ack_deadline_utc) FROM {SqliteDialect.QuoteIdentifier(_settings.TableName)} WHERE {_scope?.Predicate}completion_status = 'AwaitingAck' AND is_completed = 0;";
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
 
@@ -711,7 +711,7 @@ public sealed class SqliteReminderStorage : IConditionalReminderMutationStorage,
             {
                 if (!hasScope)
                 {
-                    command.CommandText = $"ALTER TABLE {tableName} ADD COLUMN scope TEXT NULL;";
+                    command.CommandText = $"ALTER TABLE {tableName} ADD COLUMN scope TEXT NOT NULL DEFAULT 'default';";
                     await command.ExecuteNonQueryAsync(cancellationToken);
                     hasScope = true;
                 }

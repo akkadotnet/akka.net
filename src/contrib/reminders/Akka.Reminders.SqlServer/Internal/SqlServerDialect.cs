@@ -62,7 +62,7 @@ internal sealed class SqlServerDialect
                     Payload VARBINARY(MAX) NOT NULL,
                     AttemptCount INT NOT NULL DEFAULT 0,
                     RetryPolicy INT NOT NULL DEFAULT 0,
-                    [Scope] NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NULL,
+                    [Scope] NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL DEFAULT N'default',
                     LastFailureReason NVARCHAR(MAX) NULL,
                     MaxDeliveryWindowTicks BIGINT NULL,
                     DeliveryDeadlineUtc DATETIME2 NULL,
@@ -92,7 +92,7 @@ internal sealed class SqlServerDialect
                 ALTER TABLE {fullTableName} ADD RetryPolicy INT NOT NULL DEFAULT 0;
 
             IF COL_LENGTH({QuoteLiteral(fullTableName)}, 'Scope') IS NULL
-                ALTER TABLE {fullTableName} ADD [Scope] NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NULL;
+                ALTER TABLE {fullTableName} ADD [Scope] NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL DEFAULT N'default';
 
             IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID({QuoteLiteral(fullTableName)})
                            AND name = N'IX_ScopeDue')

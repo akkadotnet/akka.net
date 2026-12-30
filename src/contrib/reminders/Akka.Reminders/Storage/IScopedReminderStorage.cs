@@ -6,9 +6,10 @@ namespace Akka.Reminders.Storage;
 public interface IScopedReminderStorage : IReminderStorage
 {
     /// <summary>
-    /// Called once before first use. A named scheduler writes its scope and scans its regions,
-    /// including legacy rows with a null scope. The default scheduler writes null and excludes
-    /// the listed regions. Apply this ownership rule to polling, retries, expiry and cleanup.
+    /// Called once before first use. A named scheduler writes its role on new occurrences.
+    /// A null scope selects the default scheduler, which stores "default". The regions describe
+    /// routing for new commands. Polling, retries, expiry and cleanup follow the stored scope.
+    /// Configuring a scheduler must preserve ownership of existing occurrences.
     /// </summary>
     void ConfigureScope(string? scope, IReadOnlyCollection<string> shardRegions);
 }

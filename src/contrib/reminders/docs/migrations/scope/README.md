@@ -1,8 +1,9 @@
 # Scheduler scope migration
 
-This upgrade adds a nullable `scope` column (`Scope` on SQL Server) and a
-due-work index to the existing reminder table. The occurrence key, region
-name, completion status and wire format stay unchanged. There is no backfill.
+This upgrade adds `scope NOT NULL DEFAULT 'default'` (`Scope` on SQL Server)
+and a scoped due-work index to the existing reminder table. Keep the original
+due-work index for older schedulers. The occurrence key, region name,
+completion status and wire format stay unchanged.
 
 With `AutoInitialize` enabled, the SQL providers upgrade the table on first
 use. Allow the storage account to alter the table and create indexes. On
@@ -19,12 +20,20 @@ configured schema and table.
 
 ## Ownership and compatibility
 
-A new occurrence for a mapped region stores the child role. Unmapped
-occurrences and existing rows keep a null scope. A null row is processed
-by the child assigned to its region, or by the default scheduler if the
-region is unmapped. Updates preserve ownership. A non-null row requires
-both the matching role and region. Drain or migrate these rows before
-renaming a role, moving a mapped region, or removing its scheduler.
+The database assigns `'default'` to existing rows and inserts that omit
+`scope`. This value is reserved, regardless of the default singleton's
+cluster role. New occurrences for a mapped region store its child role.
+
+Mappings route incoming commands. Polling, retries, expiry and cleanup use
+the scope stored on each occurrence. Neither starting a scheduler nor
+updating an existing occurrence changes that scope.
+
+For example, if you map `invoices` to `billing`, the default scheduler keeps
+delivering existing `invoices` reminders. The `billing` scheduler delivers new
+occurrences. Keep the previous owner and its region or proxy available until
+its work drains. To retire it earlier, stop the affected schedulers and
+explicitly migrate the relevant rows, including completed occurrences that
+might be scheduled again. Use the same mapping on every node.
 
 The additive schema accepts writes from older versions. An older scheduler
 still scans the entire table for deliveries, retries, expiry and cleanup.

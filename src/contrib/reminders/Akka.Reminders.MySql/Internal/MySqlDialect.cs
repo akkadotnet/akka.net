@@ -54,7 +54,7 @@ internal sealed class MySqlDialect
                 payload LONGBLOB NOT NULL,
                 attempt_count INTEGER NOT NULL DEFAULT 0,
                 retry_policy INTEGER NOT NULL DEFAULT 0,
-                scope VARCHAR(255) NULL,
+                scope VARCHAR(255) NOT NULL DEFAULT 'default',
                 last_failure_reason TEXT NULL,
                 max_delivery_window_ticks BIGINT NULL,
                 delivery_deadline_utc BIGINT NULL,
@@ -127,16 +127,21 @@ internal sealed class MySqlDialect
             """).ToString();
     }
 
+    // MySQL can prefer ix_due for ordered reads and walk another scheduler's entire backlog.
+    // Use a fixed alias so a configured table name never appears inside an optimizer hint.
+    private static string DueIndexHint(SqlSchedulerScope? scope) =>
+        scope == null ? "" : "/*+ INDEX(r ix_scope_due) */ ";
+
     public string GetSelectDueRemindersSql(int maxCount, SqlSchedulerScope? scope = null)
     {
         if (maxCount < 1)
             throw new ArgumentOutOfRangeException(nameof(maxCount), "maxCount must be greater than or equal to 1.");
 
         return $"""
-            SELECT shard_region_name, entity_id, reminder_key, when_utc, due_time_utc, repeat_interval_ticks,
+            SELECT {DueIndexHint(scope)}shard_region_name, entity_id, reminder_key, when_utc, due_time_utc, repeat_interval_ticks,
                    serializer_id, manifest, payload, attempt_count, retry_policy, last_failure_reason,
                    max_delivery_window_ticks, delivery_deadline_utc
-            FROM {Table}
+            FROM {Table} AS r
             WHERE {scope?.Predicate}is_completed = FALSE
               AND completion_status = 'Pending'
               AND when_utc <= @UntilDeadline
@@ -214,8 +219,8 @@ internal sealed class MySqlDialect
     public string GetOverviewAggregateSql(SqlSchedulerScope? scope = null)
     {
         return $"""
-            SELECT COUNT(*) AS total_count, MIN(when_utc) AS next_when_utc
-            FROM {Table}
+            SELECT {DueIndexHint(scope)}COUNT(*) AS total_count, MIN(when_utc) AS next_when_utc
+            FROM {Table} AS r
             WHERE {scope?.Predicate}is_completed = FALSE
               AND completion_status = 'Pending'
               AND (delivery_deadline_utc IS NULL OR delivery_deadline_utc > @Now OR repeat_interval_ticks IS NOT NULL);
@@ -225,8 +230,8 @@ internal sealed class MySqlDialect
     public string GetNextReminderTimeSql(SqlSchedulerScope? scope = null)
     {
         return $"""
-            SELECT when_utc
-            FROM {Table}
+            SELECT {DueIndexHint(scope)}when_utc
+            FROM {Table} AS r
             WHERE {scope?.Predicate}is_completed = FALSE
               AND completion_status = 'Pending'
               AND (delivery_deadline_utc IS NULL OR delivery_deadline_utc > @Now OR repeat_interval_ticks IS NOT NULL)

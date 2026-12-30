@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS scheduled_reminders (
     payload BLOB NOT NULL,
     attempt_count INTEGER NOT NULL DEFAULT 0,
     retry_policy INTEGER NOT NULL DEFAULT 0,
-    scope TEXT NULL,
+    scope TEXT NOT NULL DEFAULT 'default',
     last_failure_reason TEXT NULL,
     max_delivery_window_ticks INTEGER NULL,
     delivery_deadline_utc TEXT NULL,

@@ -146,9 +146,10 @@ public sealed class ReminderSchedulerConfigurationSpecs
     [InlineData("a/b")]
     [InlineData("a b")]
     [InlineData("*")]
+    [InlineData("default")]
     public void Should_RejectInvalidRole_When_RoutingByRegion(string role)
     {
-        Assert.Throws<ConfigurationException>(() => Builder().WithReminders("default", s => s.WithScheduler(role, "a")));
+        Assert.Throws<ConfigurationException>(() => Builder().WithReminders("host", s => s.WithScheduler(role, "a")));
     }
 
     [Fact(DisplayName = "Single and local registrations reject region routing in either order")]

@@ -229,7 +229,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
             {
                 var count = Math.Min(MaxUpsertedRemindersPerStatement, remindersList.Count - offset);
                 await using var command = CreateCommand(connection, transaction);
-                _scope?.BindWrite(command);
+                _scope?.Bind(command);
                 command.CommandText = _dialect.GetBatchUpsertRemindersSql(_settings.SchemaName, _settings.TableName, count, insertIfAbsent, _hasRetryPolicyColumn, _scope?.IsNamed == true);
                 command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
 
@@ -260,7 +260,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         _dialect.AddParameter(command, "@UntilDeadline", TruncateToMicroseconds(untilDeadline));
         _dialect.AddParameter(command, "@Now", TruncateToMicroseconds(now));
-        _scope?.BindScan(command);
+        _scope?.Bind(command);
         var page = await _reader.ReadBatchAsync(command, ReminderScan.Due, maxCount.Value, TruncateToMicroseconds(now),
             _hasRetryPolicyColumn, cancellationToken);
         if (page.Failed is not null)
@@ -296,7 +296,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        _scope?.BindScan(command);
+        _scope?.Bind(command);
         command.CommandText = _dialect.GetExpireRemindersSql(_settings.SchemaName, _settings.TableName, _scope);
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         _dialect.AddParameter(command, "@Now", TruncateToMicroseconds(now));
@@ -309,7 +309,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        _scope?.BindScan(command);
+        _scope?.Bind(command);
         command.CommandText = _dialect.GetOverviewAggregateSql(_settings.SchemaName, _settings.TableName, _scope);
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         _dialect.AddParameter(command, "@Now", TruncateToMicroseconds(now));
@@ -341,7 +341,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
             await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
             await connection.OpenAsync(cancellationToken);
             await using var command = connection.CreateCommand();
-            _scope?.BindScan(command);
+            _scope?.Bind(command);
             command.CommandText = _dialect.GetCleanupSql(_settings.SchemaName, _settings.TableName, _scope);
             command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
             _dialect.AddParameter(command, "@OlderThan", TruncateToMicroseconds(olderThan));
@@ -472,7 +472,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         await using var command = connection.CreateCommand();
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         _dialect.AddParameter(command, "@Now", TruncateToMicroseconds(now));
-        _scope?.BindScan(command);
+        _scope?.Bind(command);
         var page = await _reader.ReadBatchAsync(command, ReminderScan.TimedOut, maxCount.Value, TruncateToMicroseconds(now),
             _hasRetryPolicyColumn, cancellationToken);
         return page.Reminders;
@@ -518,7 +518,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        _scope?.BindScan(command);
+        _scope?.Bind(command);
         command.CommandText = $"SELECT MIN(ack_deadline_utc) FROM {PostgreSqlDialect.QualifyTableName(_settings.SchemaName, _settings.TableName)} WHERE {_scope?.Predicate}completion_status = 'AwaitingAck' AND is_completed = FALSE;";
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         var result = await command.ExecuteScalarAsync(cancellationToken);

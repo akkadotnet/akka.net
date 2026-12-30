@@ -80,7 +80,7 @@ internal sealed class PostgreSqlDialect
                 payload BYTEA NOT NULL,
                 attempt_count INTEGER NOT NULL DEFAULT 0,
                 retry_policy INTEGER NOT NULL DEFAULT 0,
-                scope VARCHAR(255) NULL,
+                scope VARCHAR(255) NOT NULL DEFAULT 'default',
                 last_failure_reason TEXT NULL,
                 max_delivery_window_ticks BIGINT NULL,
                 delivery_deadline_utc TIMESTAMP WITH TIME ZONE NULL,
@@ -95,7 +95,7 @@ internal sealed class PostgreSqlDialect
 
             ALTER TABLE {fullTableName} ADD COLUMN IF NOT EXISTS retry_policy INTEGER NOT NULL DEFAULT 0;
 
-            ALTER TABLE {fullTableName} ADD COLUMN IF NOT EXISTS scope VARCHAR(255) NULL;
+            ALTER TABLE {fullTableName} ADD COLUMN IF NOT EXISTS scope VARCHAR(255) NOT NULL DEFAULT 'default';
 
             CREATE INDEX IF NOT EXISTS {QuoteDerivedIdentifier($"ix_{tableName}_scope_due")}
             ON {fullTableName} (scope, when_utc)

@@ -224,7 +224,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
             {
                 var count = Math.Min(MaxUpsertedRemindersPerStatement, reminders.Count - offset);
                 await using var command = CreateCommand(connection, transaction);
-                _scope?.BindWrite(command);
+                _scope?.Bind(command);
                 command.CommandText = _dialect.GetBatchUpsertRemindersSql(count, insertIfAbsent, _scope?.IsNamed == true);
 
                 for (var i = 0; i < count; i++)
@@ -255,7 +255,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         await using var command = CreateCommand(connection, null);
         _dialect.AddParameter(command, "@UntilDeadline", untilDeadline);
         _dialect.AddParameter(command, "@Now", now);
-        _scope?.BindScan(command);
+        _scope?.Bind(command);
         var page = await _reader.ReadBatchAsync(command, ReminderScan.Due, maxCount.Value, now,
             includeRetryPolicy: true, cancellationToken);
         if (page.Failed is not null)
@@ -294,7 +294,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
         await using var command = CreateCommand(connection, null);
-        _scope?.BindScan(command);
+        _scope?.Bind(command);
         command.CommandText = _dialect.GetExpireRemindersSql(_scope);
         _dialect.AddParameter(command, "@Now", now);
         return await command.ExecuteNonQueryAsync(cancellationToken);
@@ -307,7 +307,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
         await using var command = CreateCommand(connection, null);
-        _scope?.BindScan(command);
+        _scope?.Bind(command);
         command.CommandText = _dialect.GetOverviewAggregateSql(_scope);
         _dialect.AddParameter(command, "@Now", now);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -339,7 +339,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
             await using var connection = CreateConnection();
             await connection.OpenAsync(cancellationToken);
             await using var command = CreateCommand(connection, null);
-            _scope?.BindScan(command);
+            _scope?.Bind(command);
             command.CommandText = _dialect.GetCleanupSql(_scope);
             _dialect.AddParameter(command, "@OlderThan", olderThan);
             await command.ExecuteNonQueryAsync(cancellationToken);
@@ -478,7 +478,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         await connection.OpenAsync(cancellationToken);
         await using var command = CreateCommand(connection, null);
         _dialect.AddParameter(command, "@Now", now);
-        _scope?.BindScan(command);
+        _scope?.Bind(command);
         var page = await _reader.ReadBatchAsync(command, ReminderScan.TimedOut, maxCount.Value, now,
             includeRetryPolicy: true, cancellationToken);
         return page.Reminders;
@@ -525,7 +525,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
         await using var command = CreateCommand(connection, null);
-        _scope?.BindScan(command);
+        _scope?.Bind(command);
         command.CommandText = $"SELECT MIN(ack_deadline_utc) FROM {_dialect.Table} WHERE {_scope?.Predicate}completion_status = 'AwaitingAck' AND is_completed = FALSE;";
         var result = await command.ExecuteScalarAsync(cancellationToken);
 
@@ -641,7 +641,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
             if (!hasScope && _settings.AutoInitialize)
             {
                 command.CommandText = $"""
-                    ALTER TABLE {_dialect.Table} ADD COLUMN scope VARCHAR(255) NULL,
+                    ALTER TABLE {_dialect.Table} ADD COLUMN scope VARCHAR(255) NOT NULL DEFAULT 'default',
                         ADD INDEX ix_scope_due (scope, is_completed, completion_status, when_utc);
                     """;
                 try

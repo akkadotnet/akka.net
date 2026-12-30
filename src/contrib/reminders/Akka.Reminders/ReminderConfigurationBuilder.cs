@@ -22,13 +22,15 @@ public sealed class ReminderConfigurationBuilder
 
     /// <summary>
     /// Runs a singleton on nodes with the specified role for the given shard regions.
-    /// The role is also the persisted scope. Other regions use the default WithReminders role.
+    /// The role is also the persisted scope. The value "default" is reserved for unmapped regions.
     /// All schedulers share the configured settings, resolver factory and storage factory.
     /// </summary>
     public ReminderConfigurationBuilder WithScheduler(string role, params string[] shardRegions)
     {
         if (string.IsNullOrWhiteSpace(role) || role.Length > 255 || !ActorPath.IsValidPathElement(role) || role.Contains('*'))
             throw new ConfigurationException($"Invalid reminder scheduler role '{role}'. Use a valid actor name of up to 255 characters without wildcards.");
+        if (role == "default")
+            throw new ConfigurationException("The scope 'default' is reserved for the default reminder scheduler.");
         if (Schedulers.Any(s => s.Role == role))
             throw new ConfigurationException($"Reminder scheduler role '{role}' is already registered.");
         ArgumentNullException.ThrowIfNull(shardRegions);

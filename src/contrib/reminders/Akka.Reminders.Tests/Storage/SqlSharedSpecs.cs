@@ -14,24 +14,47 @@ namespace Akka.Reminders.Tests.Storage;
 
 public sealed class SqlSharedSpecs
 {
-    [Theory(DisplayName = "Scoped scans reuse parameter names and bind the marker expected by the driver")]
-    [InlineData(true, "Scope", "Region0", "Region1")]
-    [InlineData(false, "@Scope", "@Region0", "@Region1")]
-    public void Should_ReuseScopeParameters_When_BindingRepeatedScans(
-        bool bindWithoutPrefix, string scopeName, string firstRegion, string secondRegion)
+    [Theory(DisplayName = "Scoped queries bind only the persisted role with the marker expected by the driver")]
+    [InlineData(true, "Scope")]
+    [InlineData(false, "@Scope")]
+    public void Should_BindOnlyScope_When_PollingMultipleRegions(bool bindWithoutPrefix, string scopeName)
     {
-        var scope = new SqlSchedulerScope("billing", ["invoices", "payments"], bindWithoutPrefix: bindWithoutPrefix);
-        Assert.Contains("scope = @Scope", scope.Predicate);
-        Assert.Contains("IN (@Region0, @Region1)", scope.Predicate);
+        string[] regions = ["invoices", "payments"];
+        var named = new SqlSchedulerScope("billing", regions, bindWithoutPrefix: bindWithoutPrefix);
+        Assert.Equal("scope = @Scope AND ", named.Predicate);
+        using var billing = new SqliteCommand();
+        named.Bind(billing);
+        var parameter = Assert.Single(billing.Parameters.Cast<SqliteParameter>());
+        Assert.Equal(scopeName, parameter.ParameterName);
+        Assert.Equal("billing", parameter.Value);
 
-        using var first = new SqliteCommand();
-        using var second = new SqliteCommand();
-        scope.BindScan(first);
-        scope.BindScan(second);
-        Assert.Equal(new[] { scopeName, firstRegion, secondRegion },
-            first.Parameters.Cast<SqliteParameter>().Select(p => p.ParameterName));
-        for (var i = 0; i < first.Parameters.Count; i++)
-            Assert.Same(first.Parameters[i].ParameterName, second.Parameters[i].ParameterName);
+        var fallback = new SqlSchedulerScope(null, regions, bindWithoutPrefix: bindWithoutPrefix);
+        Assert.Equal("scope = 'default' AND ", fallback.Predicate);
+        using var defaults = new SqliteCommand();
+        fallback.Bind(defaults);
+        Assert.Empty(defaults.Parameters);
+    }
+
+    [Fact(DisplayName = "MySQL only requests the scoped due index on upgraded tables")]
+    public void Should_HintScopedIndex_When_PollingMigratedMySqlTables()
+    {
+        var dialect = new MySqlDialect("custom_reminders");
+        string[] Queries(SqlSchedulerScope? scope) =>
+        [
+            dialect.GetSelectDueRemindersSql(100, scope),
+            dialect.GetOverviewAggregateSql(scope),
+            dialect.GetNextReminderTimeSql(scope)
+        ];
+
+        Assert.All(Queries(null), sql => Assert.DoesNotContain("ix_scope_due", sql));
+        foreach (var scope in new[] { new SqlSchedulerScope(null, []), new SqlSchedulerScope("billing", ["invoices"]) })
+        {
+            Assert.All(Queries(scope), sql =>
+            {
+                Assert.Contains("/*+ INDEX(r ix_scope_due) */", sql);
+                Assert.Contains("FROM `custom_reminders` AS r", sql);
+            });
+        }
     }
 
     [Fact(DisplayName = "Should_BoundEntityQueries_When_ListingAPage")]

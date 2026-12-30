@@ -5,12 +5,9 @@ using System.Data.Common;
 
 namespace Akka.Reminders.Sql.Shared;
 
-// Region assignments only come from configuration. Bind their values like any other user input.
 internal sealed class SqlSchedulerScope
 {
-    private readonly string[] _regions;
-    private readonly BatchParameter _regionNames;
-    private readonly string _scopeName;
+    private readonly string _parameterName;
     private readonly string? _scope;
     internal string Predicate { get; }
     internal bool IsNamed => _scope != null;
@@ -18,47 +15,26 @@ internal sealed class SqlSchedulerScope
     internal SqlSchedulerScope(string? scope, IReadOnlyCollection<string> regions,
         bool pascalCase = false, bool bindWithoutPrefix = false)
     {
-        _regions = regions.ToArray();
-        _regionNames = new BatchParameter(bindWithoutPrefix ? "Region" : "@Region", _regions.Length);
-        _scopeName = bindWithoutPrefix ? "Scope" : "@Scope";
+        if (scope == "default")
+            throw new ArgumentException("Pass null to configure the default scheduler.", nameof(scope));
+        if (scope != null && regions.Count == 0)
+            throw new ArgumentException("A named scheduler must own at least one region.", nameof(regions));
+
         _scope = scope;
+        _parameterName = bindWithoutPrefix ? "Scope" : "@Scope";
         var column = pascalCase ? "[Scope]" : "scope";
-        var region = pascalCase ? "ShardRegionName COLLATE Latin1_General_100_BIN2" : "shard_region_name";
-        if (_regions.Length == 0)
-        {
-            if (scope != null)
-                throw new ArgumentException("A named scheduler must own at least one region.", nameof(regions));
-            Predicate = $"{column} IS NULL AND ";
+        Predicate = IsNamed ? $"{column} = @Scope AND " : $"{column} = 'default' AND ";
+    }
+
+    internal void Bind(DbCommand command)
+    {
+        if (_scope == null)
             return;
-        }
 
-        // Legacy rows have no scope. Only the current owner of their region may pick them up.
-        var parameters = string.Join(", ", Enumerable.Range(0, _regions.Length)
-            .Select(i => bindWithoutPrefix ? "@" + _regionNames[i] : _regionNames[i]));
-        Predicate = scope == null
-            ? $"{column} IS NULL AND {region} NOT IN ({parameters}) AND "
-            : $"({column} = @Scope OR {column} IS NULL) AND {region} IN ({parameters}) AND ";
-    }
-
-    internal void BindScan(DbCommand command)
-    {
-        BindWrite(command);
-        for (var i = 0; i < _regions.Length; i++)
-            Bind(command, _regionNames[i], _regions[i]);
-    }
-
-    internal void BindWrite(DbCommand command)
-    {
-        if (_scope != null)
-            Bind(command, _scopeName, _scope);
-    }
-
-    private static void Bind(DbCommand command, string name, string value)
-    {
         var parameter = command.CreateParameter();
-        parameter.ParameterName = name;
+        parameter.ParameterName = _parameterName;
         parameter.DbType = DbType.String;
-        parameter.Value = value;
+        parameter.Value = _scope;
         command.Parameters.Add(parameter);
     }
 
