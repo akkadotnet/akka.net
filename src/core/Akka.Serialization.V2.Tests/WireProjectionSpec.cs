@@ -59,15 +59,14 @@ public sealed class WireProjectionSpec
             new TextFile("Events.EventSerializer.WireFormat.Shipped.txt", shipped),
             new TextFile("Events.EventSerializer.WireFormat.Unshipped.txt", pending));
 
-    [Fact(DisplayName = "Nested collection contracts depend on framing, field numbers and field names, independent of CLR type names")]
-    public void Should_KeepSameContract_When_CollectionImplementationAndNestedTypesChangeNames()
+    [Fact(DisplayName = "Nested collection contracts depend on framing, field numbers and field names, independent of the collection types")]
+    public void Should_KeepSameContract_When_CollectionImplementationChanges()
     {
         var contract = Describe(Source("Dictionary<string, Item[]>?", Item));
         contract.Should().Be("serializer-id = 130007\nmessage batch = Events.Batch: map\n" +
-            "field batch 1 = Items: Map<String,Array<Map?>> nullable optional\n" +
-            "field batch 1[1][0].2 = Value: Int32 required\n");
-        var renamed = Item.Replace("Item", "Row");
-        Describe(Source("IReadOnlyDictionary<string, List<Row>>?", renamed)).Should().Be(contract);
+            "field batch 1 = Items: Map<String,Array<Type<Events.Item>?>> nullable optional\n" +
+            "type Events.Item = Map\nfield Events.Item 2 = Value: Int32 required\n");
+        Describe(Source("IReadOnlyDictionary<string, List<Item>>?", Item)).Should().Be(contract);
     }
 
     [Theory(DisplayName = "Changing an inner type, tuple position, nullability or collection framing breaks the contract")]
@@ -116,7 +115,7 @@ public sealed class WireProjectionSpec
         GeneratorTestHarness.RunWithAdditionalTexts(source,
                 new TextFile("System.Events.EventSerializer.WireFormat.Shipped.txt", ""),
                 new TextFile("System.Events.EventSerializer.WireFormat.Unshipped.txt", ""))
-            .GeneratorDiagnostics.Should().ContainSingle(d => d.GetMessage(null).EndsWith("enum batch 1 High = 7"));
+            .GeneratorDiagnostics.Should().ContainSingle(d => d.GetMessage(null).EndsWith("enum System.Events.Priority High = 7"));
     }
 
     [Fact(DisplayName = "Changing a reference element annotation leaves its nil encoding intact")]
@@ -167,7 +166,7 @@ public sealed class WireProjectionSpec
     {
         var shipped = Describe(Source("Item[]", Item));
         var expanded = Item.Replace("int Value", "int Value, [property: AkkaField(3)] long Offset");
-        const string key = "field batch 1[0].3";
+        const string key = "field Events.Item 3";
         Validate(Source("Item[]", expanded), shipped, key + " = Offset: Int64 required")
             .GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG061" && d.GetMessage(null).Contains(key));
 
@@ -177,7 +176,7 @@ public sealed class WireProjectionSpec
 
         Validate(Source("Item[]", Item.Replace("int Value", "long Value")), shipped)
             .GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG061" &&
-                d.GetMessage(null).Contains("field batch 1[0].2") && d.Location.GetLineSpan().Path == "Source.cs");
+                d.GetMessage(null).Contains("field Events.Item 2") && d.Location.GetLineSpan().Path == "Source.cs");
     }
 
     [Fact(DisplayName = "Renaming a field is not mistaken for a swap when a sibling type has a field of the old name")]
@@ -191,7 +190,7 @@ public sealed class WireProjectionSpec
         var shipped = Describe(Source("Dictionary<string, (Item, Other)>", pair));
         Validate(Source("Dictionary<string, (Item, Other)>", pair.Replace("Item([property: AkkaField(2)] int Value", "Item([property: AkkaField(2)] int Total")), shipped)
             .GeneratorDiagnostics.Should().ContainSingle().Which.GetMessage(null)
-            .Should().Contain("If you only renamed it, write 'field batch 1[1][0].2 = Total: Int32 required'");
+            .Should().Contain("If you only renamed it, write 'field Events.Item 2 = Total: Int32 required'");
     }
 
     [Fact(DisplayName = "A new optional subtree may contain required keys of its own")]
@@ -200,8 +199,9 @@ public sealed class WireProjectionSpec
         var initial = Source("int", Item);
         var extended = initial.Replace("int Items", "int Items, [property: AkkaField(2)] Item? Metadata");
         Validate(extended, Describe(initial), """
-            field batch 2 = Metadata: Map nullable optional
-            field batch 2.2 = Value: Int32 required
+            field batch 2 = Metadata: Type<Events.Item> nullable optional
+            type Events.Item = Map
+            field Events.Item 2 = Value: Int32 required
             """).GeneratorDiagnostics.Should().BeEmpty();
     }
 
@@ -220,8 +220,8 @@ public sealed class WireProjectionSpec
         var original = Source("IChoice[]", union + number + empty);
         var contract = Describe(original);
         contract.Should().Contain("Array<Union>");
-        contract.Should().Contain("case batch 1[0]{a%2Cb} = Events.Empty: Map");
-        contract.Should().Contain("field batch 1[0]{n}.1 = Value: Int32 required");
+        contract.Should().Contain("case batch 1[0]{a%2Cb} = Events.Empty: Type<Events.Empty>");
+        contract.Should().Contain("field Events.Number 1 = Value: Int32 required");
         Describe(Source("IChoice[]", union + empty + number)).Should().Be(contract);
         Validate(original.Replace("int Value", "long Value"), contract).GeneratorDiagnostics
             .Should().ContainSingle(d => d.Id == "AKKASG061");
@@ -229,7 +229,7 @@ public sealed class WireProjectionSpec
             .Should().ContainSingle(d => d.Id == "AKKASG061" && d.GetMessage(null).Contains("case batch 1[0]{a%2Cb}"));
     }
 
-    [Fact(DisplayName = "New top-level and field union cases allow required payloads until the cases ship")]
+    [Fact(DisplayName = "New top-level and field union cases allow required payloads until their types ship")]
     public void Should_ProtectEachCaseOnlyAfterPromotion_When_UnionAlreadyShipped()
     {
         const string original = """
@@ -251,16 +251,17 @@ public sealed class WireProjectionSpec
         const string shipped = """
             serializer-id = 130007
             message choice = Events.Choice: Union
-            case choice{e} = Events.Empty: Map
+            case choice{e} = Events.Empty: Type<Events.Empty>
             message holder = Events.Holder: map
             field holder 1 = Items: Array<Union> nullable optional
-            case holder 1[0]{e} = Events.Empty: Map
+            case holder 1[0]{e} = Events.Empty: Type<Events.Empty>
+            type Events.Empty = Map
             """;
         const string cases = """
-            case choice{n} = Events.Number: Map
-            field choice{n}.1 = Value: Int32 required
-            case holder 1[0]{n} = Events.Number: Map
-            field holder 1[0]{n}.1 = Value: Int32 required
+            case choice{n} = Events.Number: Type<Events.Number>
+            case holder 1[0]{n} = Events.Number: Type<Events.Number>
+            type Events.Number = Map
+            field Events.Number 1 = Value: Int32 required
             """;
         var extended = original.Replace("Choice(Empty)", "Choice(Empty, Number)");
         ValidateUnion(original, shipped).Should().BeEmpty();
@@ -269,15 +270,14 @@ public sealed class WireProjectionSpec
 
         const string promoted = shipped + "\n" + cases;
         ValidateUnion(extended, promoted).Should().BeEmpty();
-        ValidateUnion(original, promoted).Should().HaveCount(4).And.OnlyContain(d => d.Id == "AKKASG061");
+        // Both cases, and the type they share once.
+        ValidateUnion(original, promoted).Should().HaveCount(3).And.OnlyContain(d => d.Id == "AKKASG061");
         ValidateUnion(extended.Replace("int Value", "long Value"), promoted)
-            .Should().HaveCount(2).And.OnlyContain(d => d.Id == "AKKASG061");
+            .Should().ContainSingle(d => d.Id == "AKKASG061").Which.GetMessage(null).Should().Contain("(used by 2 messages)");
 
         var required = extended.Replace("int Value", "int Value, [property: AkkaField(2)] int Extra");
-        ValidateUnion(required, promoted, """
-            field choice{n}.2 = Extra: Int32 required
-            field holder 1[0]{n}.2 = Extra: Int32 required
-            """).Should().HaveCount(2).And.OnlyContain(d => d.Id == "AKKASG061");
+        ValidateUnion(required, promoted, "field Events.Number 2 = Extra: Int32 required")
+            .Should().ContainSingle(d => d.Id == "AKKASG061");
     }
 
     private static ImmutableArray<Diagnostic> ValidateUnion(string source, string shipped, string pending = "")
@@ -298,7 +298,7 @@ public sealed class WireProjectionSpec
         return diagnostics;
     }
 
-    [Fact(DisplayName = "Recursive maps refer to the enclosing wire shape and still check its other fields")]
+    [Fact(DisplayName = "Recursive maps refer to their own record and still check its other fields")]
     public void Should_StopAtBackEdge_When_MessageIsRecursive()
     {
         const string node = """
@@ -306,7 +306,7 @@ public sealed class WireProjectionSpec
             public sealed record Node([property: AkkaField(1)] Node? Next, [property: AkkaField(2)] int Value);
             """;
         var contract = Describe(Source("Node", node));
-        contract.Should().Contain("field batch 1.1 = Next: Ref<1> nullable optional");
+        contract.Should().Contain("field Events.Node 1 = Next: Type<Events.Node> nullable optional");
         Validate(Source("Node", node.Replace("int Value", "long Value")), contract)
             .GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG061");
     }
@@ -321,37 +321,38 @@ public sealed class WireProjectionSpec
         var source = Source("IProtocol[]", leaf);
         var contract = Describe(source);
         contract.Should().Contain("field batch 1 = Items: Array<Union>");
-        contract.Should().Contain("case batch 1[0]{batch} = Events.Batch: Ref<1>");
-        contract.Should().Contain("case batch 1[0]{leaf} = Events.Leaf: Map");
-        contract.Should().Contain("field batch 1[0]{leaf}.2 = Sequence: Int64 required");
-        contract.Should().Contain("field leaf 2 = Sequence: Int64 required");
+        contract.Should().Contain("case batch 1[0]{batch} = Events.Batch: Type<batch>");
+        contract.Should().Contain("case batch 1[0]{leaf} = Events.Leaf: Type<leaf>");
+        contract.Should().Contain("field leaf 2 = Sequence: Int64 required").And.NotContain("{leaf}.2");
         Validate(source, contract).GeneratorDiagnostics.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "Enum defaults use the underlying value without a CLR cast")]
+    [Fact(DisplayName = "Enum defaults use the underlying value without a CLR cast, and an enum rename is reported once")]
     public void Should_KeepEnumNumber_When_EnumIsRenamed()
     {
         const string definition = "public enum Priority { High = 7 }";
         var source = Source("Priority", definition).Replace("Priority Items", "Priority Items = Priority.High");
         var contract = Describe(source);
-        contract.Should().Contain("field batch 1 = Items: Int32 default(7)");
-        Describe(source.Replace("Priority", "Level")).Should().Be(contract);
+        contract.Should().Contain("field batch 1 = Items: Enum<Events.Priority> default(7)");
+        Validate(source.Replace("Priority", "Level"), contract).GeneratorDiagnostics.Should().ContainSingle().Which.GetMessage(null)
+            .Should().Contain("renamed shipped enum 'Events.Priority' to 'Events.Level'");
         Validate(source.Replace("High = 7", "High = 8"), contract).GeneratorDiagnostics
             .Should().HaveCount(2).And.OnlyContain(d => d.Id == "AKKASG061");
     }
 
     [Theory(DisplayName = "Enum members keep their shipped numbers wherever the enum appears in a field")]
-    [InlineData("Priority", "enum batch 1")]
-    [InlineData("Dictionary<string, Priority?>", "enum batch 1[1]")]
-    public void Should_ProtectEnumNumbers_When_MemberIsInsertedOrRenamed(string type, string key)
+    [InlineData("Priority")]
+    [InlineData("Dictionary<string, Priority?>")]
+    public void Should_ProtectEnumNumbers_When_MemberIsInsertedOrRenamed(string type)
     {
+        const string key = "enum Events.Priority";
         var source = Source(type, "public enum Priority : byte { Low, High }");
         var contract = Describe(source);
         contract.Should().Contain($"{key} Low = 0\n{key} High = 1\n");
 
         Validate(source.Replace("Low, High", "Low, Medium, High"), contract, $"{key} Medium = 1")
             .GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG061")
-            .Which.GetMessage(null).Should().Contain($"changed shipped entry '{key} High' from '1' to '2'");
+            .Which.GetMessage(null).Should().Contain($"changed shipped entry '{key} High' (used by 1 message) from '1' to '2'");
         Validate(source.Replace("Low, High", "Low, High, Urgent"), contract, $"{key} Urgent = 2")
             .GeneratorDiagnostics.Should().BeEmpty();
 
@@ -359,7 +360,7 @@ public sealed class WireProjectionSpec
         Validate(renamed, contract).GeneratorDiagnostics.Should().ContainSingle().Which.GetMessage(null)
             .Should().Contain($"If you only renamed the enum member, write '{key} Top = 1' in its place");
         Validate(source.Replace("Low, High", "Low"), contract).GeneratorDiagnostics.Should().ContainSingle()
-            .Which.GetMessage(null).Should().EndWith($"removed shipped entry '{key} High'. Restore the contract");
+            .Which.GetMessage(null).Should().EndWith($"removed shipped entry '{key} High' (used by 1 message). Restore the contract");
         Validate(renamed, contract.Replace(" High", " Top")).GeneratorDiagnostics.Should().BeEmpty();
     }
 

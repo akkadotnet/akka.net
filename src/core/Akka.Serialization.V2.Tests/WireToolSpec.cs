@@ -292,7 +292,7 @@ public sealed class WireToolSpec : IDisposable
         Run("check", source: source);
         var shipped = Measurement + "Shipped.txt";
         var original = File.ReadAllText(shipped);
-        original.Should().Contain("field value 3 = Range: Tuple<Int64,Int64>(Low,High) required").And.Contain("enum value 4 Mile = 1");
+        original.Should().Contain("field value 3 = Range: Tuple<Int64,Int64>(Low,High) required").And.Contain("enum Metrics.Unit Mile = 1");
         var released = _root.CreateSubdirectory("Released").FullName;
         File.Copy(shipped, Path.Combine(released, Path.GetFileName(shipped)));
 
@@ -300,7 +300,7 @@ public sealed class WireToolSpec : IDisposable
         foreach (var command in new[] { "check", "update", "promote" })
         {
             Assert.Throws<InvalidOperationException>(() => Run(command, source: renamed)).Message.Should()
-                .Contain("'field value 1 = Start: Int64 required'").And.Contain("(Least,High)").And.Contain("'enum value 4 Yard = 1'");
+                .Contain("'field value 1 = Start: Int64 required'").And.Contain("(Least,High)").And.Contain("'enum Metrics.Unit Yard = 1'");
             File.ReadAllText(shipped).Should().Be(original);
         }
 
@@ -316,6 +316,54 @@ public sealed class WireToolSpec : IDisposable
         Run("check", source: swapped);
         Assert.Throws<InvalidOperationException>(() => Run("check", source: swapped, against: released))
             .Message.Should().Contain("'From' is now 'field value 2', so existing data would be read into the wrong place");
+    }
+
+    [Fact(DisplayName = "Should migrate rc.2 baselines once, keep their comments and refuse other commands until then")]
+    public void Should_RewriteBaselines_When_MigratingTheRc2Format()
+    {
+        const string source = WireSharedRecordSpec.Shop;
+        var prefix = Path.Combine(Contracts, "Shop.OrderSerializer.WireFormat.");
+        Directory.CreateDirectory(Contracts);
+        File.WriteAllText(prefix + "Shipped.txt", "# Released in 1.0.\n" + WireSharedRecordSpec.Rc2Contract);
+        File.WriteAllText(prefix + "Unshipped.txt", "# Record additions here.\n");
+
+        foreach (var command in new[] { "check", "update", "promote" })
+            Assert.Throws<InvalidOperationException>(() => Run(command, source: source)).Message.Should().Contain("dotnet akka-wire migrate");
+
+        Run("migrate", source: source);
+        File.ReadAllText(prefix + "Shipped.txt").Should().Be("# Released in 1.0.\n" + WireSharedRecordSpec.Contract);
+        File.ReadAllText(prefix + "Unshipped.txt").Should().Be("# Record additions here.\n");
+        Run("check", source: source);
+        Run("migrate", source: source);
+        File.ReadAllText(prefix + "Shipped.txt").Should().Be("# Released in 1.0.\n" + WireSharedRecordSpec.Contract);
+    }
+
+    [Fact(DisplayName = "Should check a migrated project against a release that still has the rc.2 format")]
+    public void Should_CompareWithRc2Release_When_WorkingTreeIsMigrated()
+    {
+        const string source = WireSharedRecordSpec.Shop;
+        var prefix = Path.Combine(Contracts, "Shop.OrderSerializer.WireFormat.");
+        Directory.CreateDirectory(Contracts);
+        File.WriteAllText(prefix + "Shipped.txt", WireSharedRecordSpec.Contract);
+        File.WriteAllText(prefix + "Unshipped.txt", "");
+        var released = _root.CreateSubdirectory("Released").FullName;
+        File.WriteAllText(Path.Combine(released, "Shop.OrderSerializer.WireFormat.Shipped.txt"), WireSharedRecordSpec.Rc2Contract);
+        Run("check", source: source, against: released);
+
+        // A change to both the code and Shipped passes the build, but not the release.
+        var changed = source.Replace("long Amount", "int Amount");
+        File.WriteAllText(prefix + "Shipped.txt", WireSharedRecordSpec.Contract.Replace("Amount: Int64", "Amount: Int32"));
+        Run("check", source: changed);
+        Assert.Throws<InvalidOperationException>(() => Run("check", source: changed, against: released))
+            .Message.Should().Contain("has changed").And.Contain("AKKASG061");
+
+        // So does moving a released row back to Unshipped.
+        const string row = "field Shop.Address 3 = Floor: Int32 default(0)";
+        File.WriteAllText(prefix + "Shipped.txt", WireSharedRecordSpec.Contract.Replace(row + "\n", ""));
+        File.WriteAllText(prefix + "Unshipped.txt", row + "\n");
+        Run("check", source: source);
+        Assert.Throws<InvalidOperationException>(() => Run("check", source: source, against: released))
+            .Message.Should().Contain("missing from Shipped").And.Contain(row);
     }
 
     [Fact(DisplayName = "Should leave warnings to the build when a project treats them as errors")]

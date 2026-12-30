@@ -30,6 +30,8 @@ internal static class Program
         check     Fail if tracked contracts differ from the current wire format.
         update    Refresh Unshipped. Fails if a shipped entry changed, even by a rename.
         promote   Move reviewed entries from Unshipped into Shipped at release.
+        migrate   Rewrite baselines from 1.6.0-rc.2, which repeat nested types and enums
+                  at each use, so that each is recorded once. Keeps every shipped entry.
 
         Run from a project directory or pass a .csproj path. Restore the project and
         build its dependencies first. The default configuration is Release.
@@ -38,7 +40,7 @@ internal static class Program
         Use check --all to require a baseline for every generated serializer in the project.
         For CI, check --against DIRECTORY also verifies every previously shipped
         serializer against a trusted WireContracts directory from a prior release.
-        Pass --dry-run to init, update or promote to preview changes without writing.
+        Pass --dry-run to init, update, promote or migrate to preview changes without writing.
         """;
 
     private static async Task<int> Main(string[] args)
@@ -75,7 +77,7 @@ internal static class Program
         }
 
         var command = args[0];
-        if (command is not ("init" or "describe" or "check" or "update" or "promote"))
+        if (command is not ("init" or "describe" or "check" or "update" or "promote" or "migrate"))
             throw new ArgumentException(Usage);
 
         string? path = null;
@@ -88,7 +90,7 @@ internal static class Program
         for (var i = 1; i < args.Length; i++)
         {
             var argument = args[i];
-            if (argument == "--dry-run" && !preview && command is "init" or "update" or "promote")
+            if (argument == "--dry-run" && !preview && command is "init" or "update" or "promote" or "migrate")
                 preview = true;
             else if (argument == "--serializer" && selector is null)
             {
@@ -168,7 +170,7 @@ internal static class Program
     {
         token.ThrowIfCancellationRequested();
         var filter = selector ?? (requireAll || command is "describe" or "init" ? "*" : "tracked");
-        var request = new Input("Akka.WireFormat.Inspect", filter);
+        var request = new Input("Akka.WireFormat.Inspect", command == "migrate" ? "migrate:" + filter : filter);
         var diagnostics = project.Run(project.Baselines.Append(request), token);
         var snapshots = diagnostics.Where(d => d.Id == "AKKASG064")
             .Select(d => d.Properties).OrderBy(p => p["serializer"], StringComparer.Ordinal).ToArray();
@@ -186,7 +188,7 @@ internal static class Program
             d.Id != "AKKASG062" || selectedName is null ||
             !d.Properties.TryGetValue("serializer", out var name) || name == selectedName));
 
-        if (command is "check" or "promote" or "init")
+        if (command is "check" or "promote" or "init" or "migrate")
             Validate(diagnostics);
 
         var changes = new List<BaselineChange>();
@@ -219,7 +221,15 @@ internal static class Program
             }
 
             var pending = files[prefix + "Unshipped.txt"];
-            if (command == "update")
+            if (command == "migrate" && snapshot.TryGetValue("shipped", out var migrated))
+            {
+                foreach (var (file, rows) in new[] { (shipped, migrated!), (pending, snapshot["unshipped"]!) })
+                {
+                    if (!Rows(rows).SequenceEqual(Rows(file.Content)))
+                        changes.Add(ReplaceRows(file, Rows(rows)));
+                }
+            }
+            else if (command == "update")
             {
                 var additions = Rows(schema).Except(Rows(shipped.Content), StringComparer.Ordinal).ToArray();
                 if (!additions.SequenceEqual(Rows(pending.Content)))
@@ -252,6 +262,12 @@ internal static class Program
         {
             var old = Rows(before?.Content ?? "").ToArray();
             var current = Rows(after.Content).ToArray();
+            if (command == "migrate")
+            {
+                Console.WriteLine($"{Path.GetFileName(after.Path)}: {old.Length} -> {current.Length} entries");
+                continue;
+            }
+
             Console.WriteLine(Path.GetFileName(after.Path));
             foreach (var line in old.Except(current))
                 Console.WriteLine("- " + line);
@@ -275,7 +291,7 @@ internal static class Program
             .Where(item => item.Id is not null)
             .ToDictionary(item => item.Id!, item => item.File, StringComparer.Ordinal);
         var reference = new List<Input>();
-        var missing = new List<string>();
+        var released = new List<(string Serializer, string[] Rows, Input File)>();
         foreach (var path in Directory.EnumerateFiles(directory, "*" + suffix).Order(StringComparer.Ordinal))
         {
             token.ThrowIfCancellationRequested();
@@ -291,8 +307,9 @@ internal static class Program
             if (PathComparer.Equals(ResolvedPath(file.Path), ResolvedPath(path)))
                 throw new ArgumentException("--against requires a separate copy of the released wire baselines.");
 
-            missing.AddRange(rows.Except(Rows(file.Content), StringComparer.Ordinal));
-            var name = Path.Combine(directory, Path.GetFileName(file.Path)[..^suffix.Length]);
+            var serializer = Path.GetFileName(file.Path)[..^suffix.Length];
+            released.Add((serializer, rows, file));
+            var name = Path.Combine(directory, serializer);
             reference.Add(new Input(name + suffix, content));
             reference.Add(new Input(name + ".WireFormat.Unshipped.txt", ""));
         }
@@ -301,10 +318,12 @@ internal static class Program
             throw new InvalidOperationException($"No released wire contracts found in '{directory}'.");
 
         // Compare the code with the release itself, so that editing Shipped cannot hide a change. The generator
-        // tells a rename from a swap. AKKASG062 is expected for additions made since the release.
+        // tells a rename from a swap. AKKASG062 is expected for additions made since the release. A release
+        // in the format of 1.6.0-rc.2 is checked as that version did, and gives the compact rows it became.
+        IReadOnlyList<Diagnostic> diagnostics;
         try
         {
-            project.Run(reference, token);
+            diagnostics = project.Run(reference.Append(new Input("Akka.WireFormat.Inspect", "migrate:tracked")), token);
         }
         catch (InvalidOperationException error)
         {
@@ -312,6 +331,10 @@ internal static class Program
                 "A rename also fails here, even if Shipped has the new name, so that a reviewer can confirm it.", error);
         }
 
+        var migrated = diagnostics.Where(d => d.Id == "AKKASG064" && d.Properties.ContainsKey("shipped"))
+            .ToDictionary(d => d.Properties["serializer"]!, d => Rows(d.Properties["shipped"]!).ToArray(), StringComparer.Ordinal);
+        var missing = released.SelectMany(release => migrated.GetValueOrDefault(release.Serializer, release.Rows)
+            .Except(Rows(release.File.Content), StringComparer.Ordinal)).ToList();
         if (missing.Count != 0)
             throw new InvalidOperationException($"Released entries are missing from Shipped:{Environment.NewLine}{string.Join(Environment.NewLine, missing)}");
     }

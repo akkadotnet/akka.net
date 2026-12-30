@@ -23,5 +23,8 @@ Use `dotnet akka-wire check --all` to require a baseline for every generated ser
 the project. In CI, add `--against DIRECTORY` to compare with a trusted copy of the previous
 release's wire contracts.
 
+Baselines written by version 1.6.0-rc.2 repeat each nested type and enum at every use. Run
+`dotnet akka-wire migrate` once to record each of them once. It keeps every shipped entry.
+
 Run `dotnet akka-wire --help` for all options. Only inspect trusted projects because the tool
 executes their build targets and source generators.
