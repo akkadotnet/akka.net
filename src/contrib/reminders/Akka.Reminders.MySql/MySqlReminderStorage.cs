@@ -632,10 +632,11 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
                 await command.ExecuteNonQueryAsync(cancellationToken);
             }
 
-            command.CommandText = """
+            const string scopeProbe = """
                 SELECT COUNT(*) FROM information_schema.columns
                 WHERE table_schema = DATABASE() AND table_name = @TableName AND column_name = 'scope';
                 """;
+            command.CommandText = scopeProbe;
             _dialect.AddParameter(command, "@TableName", _settings.TableName);
             var hasScope = Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken)) > 0;
             if (!hasScope && _settings.AutoInitialize)
@@ -648,9 +649,12 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
                 {
                     await command.ExecuteNonQueryAsync(cancellationToken);
                 }
-                catch (MySqlException ex) when (ex.Number == 1060)
+                catch (MySqlException ex) when (ex.ErrorCode == MySqlErrorCode.DuplicateFieldName)
                 {
-                    // Another scheduler added the column after the probe.
+                    // Another scheduler may have added the column after our first probe.
+                    command.CommandText = scopeProbe;
+                    if (Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken)) == 0)
+                        throw;
                 }
                 hasScope = true;
             }
