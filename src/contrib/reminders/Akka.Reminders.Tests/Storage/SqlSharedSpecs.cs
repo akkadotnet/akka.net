@@ -14,6 +14,26 @@ namespace Akka.Reminders.Tests.Storage;
 
 public sealed class SqlSharedSpecs
 {
+    [Theory(DisplayName = "Scoped scans reuse parameter names and bind the marker expected by the driver")]
+    [InlineData(true, "Scope", "Region0", "Region1")]
+    [InlineData(false, "@Scope", "@Region0", "@Region1")]
+    public void Should_ReuseScopeParameters_When_BindingRepeatedScans(
+        bool bindWithoutPrefix, string scopeName, string firstRegion, string secondRegion)
+    {
+        var scope = new SqlSchedulerScope("billing", ["invoices", "payments"], bindWithoutPrefix: bindWithoutPrefix);
+        Assert.Contains("scope = @Scope", scope.Predicate);
+        Assert.Contains("IN (@Region0, @Region1)", scope.Predicate);
+
+        using var first = new SqliteCommand();
+        using var second = new SqliteCommand();
+        scope.BindScan(first);
+        scope.BindScan(second);
+        Assert.Equal(new[] { scopeName, firstRegion, secondRegion },
+            first.Parameters.Cast<SqliteParameter>().Select(p => p.ParameterName));
+        for (var i = 0; i < first.Parameters.Count; i++)
+            Assert.Same(first.Parameters[i].ParameterName, second.Parameters[i].ParameterName);
+    }
+
     [Fact(DisplayName = "Should_BoundEntityQueries_When_ListingAPage")]
     public void Should_BoundEntityQueries_When_ListingAPage()
     {

@@ -62,6 +62,7 @@ internal sealed class SqlServerDialect
                     Payload VARBINARY(MAX) NOT NULL,
                     AttemptCount INT NOT NULL DEFAULT 0,
                     RetryPolicy INT NOT NULL DEFAULT 0,
+                    [Scope] NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NULL,
                     LastFailureReason NVARCHAR(MAX) NULL,
                     MaxDeliveryWindowTicks BIGINT NULL,
                     DeliveryDeadlineUtc DATETIME2 NULL,
@@ -89,10 +90,17 @@ internal sealed class SqlServerDialect
 
             IF COL_LENGTH({QuoteLiteral(fullTableName)}, 'RetryPolicy') IS NULL
                 ALTER TABLE {fullTableName} ADD RetryPolicy INT NOT NULL DEFAULT 0;
+
+            IF COL_LENGTH({QuoteLiteral(fullTableName)}, 'Scope') IS NULL
+                ALTER TABLE {fullTableName} ADD [Scope] NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NULL;
+
+            IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID({QuoteLiteral(fullTableName)})
+                           AND name = N'IX_ScopeDue')
+                EXEC({QuoteLiteral($"CREATE INDEX IX_ScopeDue ON {fullTableName} ([Scope], WhenUtc) WHERE IsCompleted = 0 AND CompletionStatus = 'Pending'")});
             """;
     }
 
-    public string GetBatchUpsertRemindersSql(string schemaName, string tableName, int count, bool insertIfAbsent = false, bool includeRetryPolicy = true)
+    public string GetBatchUpsertRemindersSql(string schemaName, string tableName, int count, bool insertIfAbsent = false, bool includeRetryPolicy = true, bool scoped = false)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
         var retryPolicyColumn = includeRetryPolicy ? "RetryPolicy, " : "";
@@ -134,15 +142,15 @@ internal sealed class SqlServerDialect
                 INSERT (ShardRegionName, EntityId, ReminderKey, WhenUtc, DueTimeUtc, RepeatIntervalTicks,
                         SerializerId, Manifest, Payload, AttemptCount, {retryPolicyColumn}LastFailureReason,
                         MaxDeliveryWindowTicks, DeliveryDeadlineUtc,
-                        IsCompleted, CompletedAtUtc, CompletionStatus, DeliveredAtUtc, AckDeadlineUtc)
+                        IsCompleted, CompletedAtUtc, CompletionStatus, DeliveredAtUtc, AckDeadlineUtc{(scoped ? ", [Scope]" : "")})
                 VALUES (source.ShardRegionName, source.EntityId, source.ReminderKey, source.WhenUtc, source.DueTimeUtc,
                         source.RepeatIntervalTicks, source.SerializerId, source.Manifest, source.Payload,
                         source.AttemptCount, {(includeRetryPolicy ? "source.RetryPolicy, " : "")}source.LastFailureReason, source.MaxDeliveryWindowTicks,
-                        source.DeliveryDeadlineUtc, 0, NULL, 'Pending', NULL, NULL);
+                        source.DeliveryDeadlineUtc, 0, NULL, 'Pending', NULL, NULL{(scoped ? ", @Scope" : "")});
             """;
     }
 
-    public string GetSelectDueRemindersSql(string schemaName, string tableName, int maxCount, bool includeRetryPolicy = true)
+    public string GetSelectDueRemindersSql(string schemaName, string tableName, int maxCount, bool includeRetryPolicy = true, SqlSchedulerScope? scope = null)
     {
         if (maxCount < 1)
             throw new ArgumentOutOfRangeException(nameof(maxCount), "maxCount must be greater than or equal to 1.");
@@ -155,7 +163,7 @@ internal sealed class SqlServerDialect
                    SerializerId, Manifest, Payload, AttemptCount, {retryPolicyColumn}LastFailureReason,
                    MaxDeliveryWindowTicks, DeliveryDeadlineUtc
             FROM {fullTableName}
-            WHERE IsCompleted = 0
+            WHERE {scope?.Predicate}IsCompleted = 0
               AND CompletionStatus = 'Pending'
               AND WhenUtc <= @UntilDeadline
               AND (DeliveryDeadlineUtc IS NULL OR DeliveryDeadlineUtc > @Now OR RepeatIntervalTicks IS NOT NULL)
@@ -214,7 +222,7 @@ internal sealed class SqlServerDialect
             """;
     }
 
-    public string GetExpireRemindersSql(string schemaName, string tableName)
+    public string GetExpireRemindersSql(string schemaName, string tableName, SqlSchedulerScope? scope = null)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
 
@@ -225,7 +233,7 @@ internal sealed class SqlServerDialect
                 CompletionStatus = 'Expired',
                 DeliveredAtUtc = NULL,
                 AckDeadlineUtc = NULL
-            WHERE IsCompleted = 0
+            WHERE {scope?.Predicate}IsCompleted = 0
               AND DeliveryDeadlineUtc IS NOT NULL
               AND DeliveryDeadlineUtc <= @Now
               AND (CompletionStatus <> 'Pending' OR RepeatIntervalTicks IS NULL);
@@ -233,38 +241,38 @@ internal sealed class SqlServerDialect
             """;
     }
 
-    public string GetCleanupSql(string schemaName, string tableName)
+    public string GetCleanupSql(string schemaName, string tableName, SqlSchedulerScope? scope = null)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
 
         return $"""
             DELETE FROM {fullTableName}
-            WHERE IsCompleted = 1
+            WHERE {scope?.Predicate}IsCompleted = 1
               AND CompletedAtUtc < @OlderThan;
             """;
     }
 
-    public string GetOverviewAggregateSql(string schemaName, string tableName)
+    public string GetOverviewAggregateSql(string schemaName, string tableName, SqlSchedulerScope? scope = null)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
 
         return $"""
             SELECT COUNT(*) AS TotalCount, MIN(WhenUtc) AS NextWhenUtc
             FROM {fullTableName}
-            WHERE IsCompleted = 0
+            WHERE {scope?.Predicate}IsCompleted = 0
               AND CompletionStatus = 'Pending'
               AND (DeliveryDeadlineUtc IS NULL OR DeliveryDeadlineUtc > @Now OR RepeatIntervalTicks IS NOT NULL);
             """;
     }
 
-    public string GetNextReminderTimeSql(string schemaName, string tableName)
+    public string GetNextReminderTimeSql(string schemaName, string tableName, SqlSchedulerScope? scope = null)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
 
         return $"""
             SELECT WhenUtc
             FROM {fullTableName}
-            WHERE IsCompleted = 0
+            WHERE {scope?.Predicate}IsCompleted = 0
               AND CompletionStatus = 'Pending'
               AND (DeliveryDeadlineUtc IS NULL OR DeliveryDeadlineUtc > @Now OR RepeatIntervalTicks IS NOT NULL)
             ORDER BY WhenUtc ASC
@@ -352,7 +360,7 @@ internal sealed class SqlServerDialect
             """;
     }
 
-    public string GetTimedOutAckRemindersSql(string schemaName, string tableName, int maxCount, bool includeRetryPolicy = true)
+    public string GetTimedOutAckRemindersSql(string schemaName, string tableName, int maxCount, bool includeRetryPolicy = true, SqlSchedulerScope? scope = null)
     {
         if (maxCount < 1)
             throw new ArgumentOutOfRangeException(nameof(maxCount), "maxCount must be greater than or equal to 1.");
@@ -365,7 +373,7 @@ internal sealed class SqlServerDialect
                    SerializerId, Manifest, Payload, AttemptCount, {retryPolicyColumn}LastFailureReason,
                    MaxDeliveryWindowTicks, DeliveryDeadlineUtc, AckDeadlineUtc
             FROM {fullTableName}
-            WHERE CompletionStatus = 'AwaitingAck'
+            WHERE {scope?.Predicate}CompletionStatus = 'AwaitingAck'
               AND IsCompleted = 0
               AND AckDeadlineUtc <= @Now
             ORDER BY AckDeadlineUtc ASC;

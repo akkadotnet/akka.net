@@ -18,8 +18,17 @@ namespace Akka.Reminders.MySql;
 /// <summary>
 /// MySQL implementation of <see cref="IReminderStorage"/>.
 /// </summary>
-public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, IConditionalReminderRetryStorage, IReminderRetryPolicyStorage, IReminderKeyLimitStorage
+public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, IConditionalReminderRetryStorage, IReminderRetryPolicyStorage, IReminderKeyLimitStorage, IScopedReminderStorage
 {
+    private SqlSchedulerScope? _scope;
+
+    void IScopedReminderStorage.ConfigureScope(string? scope, IReadOnlyCollection<string> shardRegions)
+    {
+        if (_initialized || _scope != null)
+            throw new InvalidOperationException("Configure a fresh storage instance per scheduler.");
+        _scope = new SqlSchedulerScope(scope, shardRegions, bindWithoutPrefix: true);
+    }
+
     private readonly MySqlReminderStorageSettings _settings;
     private readonly MySqlDialect _dialect;
     private readonly Lazy<string> _connectionString;
@@ -43,10 +52,10 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         _log = Logging.GetLogger(system, GetType());
         _dialect = new MySqlDialect(settings.TableName);
         _reader = new ReminderReader<MySqlValues>(_serialization, _log,
-            limit => _dialect.GetSelectDueRemindersSql(limit),
-            limit => _dialect.GetTimedOutAckRemindersSql(limit),
-            _dialect.GetOverviewAggregateSql(),
-            _dialect.GetNextReminderTimeSql(),
+            limit => _dialect.GetSelectDueRemindersSql(limit, _scope),
+            limit => _dialect.GetTimedOutAckRemindersSql(limit, _scope),
+            () => _dialect.GetOverviewAggregateSql(_scope),
+            () => _dialect.GetNextReminderTimeSql(_scope),
             (command, skip) => _dialect.AddParameter(command, "@Skip", skip));
         _mutations = new MutationWriter(_log, UpsertReminderOccurrencesAsync, ApplyConditionalRetriesAsync,
             MarkRemindersAsCompletedAsync, MarkRemindersAsAwaitingAckAsync);
@@ -215,7 +224,8 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
             {
                 var count = Math.Min(MaxUpsertedRemindersPerStatement, reminders.Count - offset);
                 await using var command = CreateCommand(connection, transaction);
-                command.CommandText = _dialect.GetBatchUpsertRemindersSql(count, insertIfAbsent);
+                _scope?.BindWrite(command);
+                command.CommandText = _dialect.GetBatchUpsertRemindersSql(count, insertIfAbsent, _scope?.IsNamed == true);
 
                 for (var i = 0; i < count; i++)
                 {
@@ -245,6 +255,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         await using var command = CreateCommand(connection, null);
         _dialect.AddParameter(command, "@UntilDeadline", untilDeadline);
         _dialect.AddParameter(command, "@Now", now);
+        _scope?.BindScan(command);
         var page = await _reader.ReadBatchAsync(command, ReminderScan.Due, maxCount.Value, now,
             includeRetryPolicy: true, cancellationToken);
         if (page.Failed is not null)
@@ -283,7 +294,8 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
         await using var command = CreateCommand(connection, null);
-        command.CommandText = _dialect.GetExpireRemindersSql();
+        _scope?.BindScan(command);
+        command.CommandText = _dialect.GetExpireRemindersSql(_scope);
         _dialect.AddParameter(command, "@Now", now);
         return await command.ExecuteNonQueryAsync(cancellationToken);
     }
@@ -295,7 +307,8 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
         await using var command = CreateCommand(connection, null);
-        command.CommandText = _dialect.GetOverviewAggregateSql();
+        _scope?.BindScan(command);
+        command.CommandText = _dialect.GetOverviewAggregateSql(_scope);
         _dialect.AddParameter(command, "@Now", now);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
 
@@ -326,7 +339,8 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
             await using var connection = CreateConnection();
             await connection.OpenAsync(cancellationToken);
             await using var command = CreateCommand(connection, null);
-            command.CommandText = _dialect.GetCleanupSql();
+            _scope?.BindScan(command);
+            command.CommandText = _dialect.GetCleanupSql(_scope);
             _dialect.AddParameter(command, "@OlderThan", olderThan);
             await command.ExecuteNonQueryAsync(cancellationToken);
             return true;
@@ -464,6 +478,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         await connection.OpenAsync(cancellationToken);
         await using var command = CreateCommand(connection, null);
         _dialect.AddParameter(command, "@Now", now);
+        _scope?.BindScan(command);
         var page = await _reader.ReadBatchAsync(command, ReminderScan.TimedOut, maxCount.Value, now,
             includeRetryPolicy: true, cancellationToken);
         return page.Reminders;
@@ -510,7 +525,8 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
         await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
         await using var command = CreateCommand(connection, null);
-        command.CommandText = $"SELECT MIN(ack_deadline_utc) FROM {_dialect.Table} WHERE completion_status = 'AwaitingAck' AND is_completed = FALSE;";
+        _scope?.BindScan(command);
+        command.CommandText = $"SELECT MIN(ack_deadline_utc) FROM {_dialect.Table} WHERE {_scope?.Predicate}completion_status = 'AwaitingAck' AND is_completed = FALSE;";
         var result = await command.ExecuteScalarAsync(cancellationToken);
 
         return result is long next
@@ -598,7 +614,7 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
     private async Task EnsureInitializedAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!_settings.AutoInitialize || _initialized)
+        if (_initialized)
             return;
 
         await _initLock.WaitAsync(cancellationToken);
@@ -610,8 +626,35 @@ public sealed class MySqlReminderStorage : IConditionalReminderMutationStorage, 
             await using var connection = CreateConnection();
             await connection.OpenAsync(cancellationToken);
             await using var command = CreateCommand(connection, null);
-            command.CommandText = _dialect.GetCreateTableSql();
-            await command.ExecuteNonQueryAsync(cancellationToken);
+            if (_settings.AutoInitialize)
+            {
+                command.CommandText = _dialect.GetCreateTableSql();
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            command.CommandText = """
+                SELECT COUNT(*) FROM information_schema.columns
+                WHERE table_schema = DATABASE() AND table_name = @TableName AND column_name = 'scope';
+                """;
+            _dialect.AddParameter(command, "@TableName", _settings.TableName);
+            var hasScope = Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken)) > 0;
+            if (!hasScope && _settings.AutoInitialize)
+            {
+                command.CommandText = $"""
+                    ALTER TABLE {_dialect.Table} ADD COLUMN scope VARCHAR(255) NULL,
+                        ADD INDEX ix_scope_due (scope, is_completed, completion_status, when_utc);
+                    """;
+                try
+                {
+                    await command.ExecuteNonQueryAsync(cancellationToken);
+                }
+                catch (MySqlException ex) when (ex.Number == 1060)
+                {
+                    // Another scheduler added the column after the probe.
+                }
+                hasScope = true;
+            }
+            _scope = SqlSchedulerScope.Resolve(_scope, hasScope);
             _initialized = true;
         }
         finally

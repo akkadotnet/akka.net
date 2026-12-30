@@ -101,6 +101,7 @@ namespace Akka.Reminders
             where TMessage :  notnull { }
         public Akka.Reminders.ReminderConfigurationBuilder WithResolver(System.Func<Akka.Actor.ActorSystem, Akka.Reminders.Sharding.IShardRegionResolver> factory) { }
         public Akka.Reminders.ReminderConfigurationBuilder WithRole(string role) { }
+        public Akka.Reminders.ReminderConfigurationBuilder WithScheduler(string role, params string[] shardRegions) { }
         public Akka.Reminders.ReminderConfigurationBuilder WithSettings(Akka.Reminders.ReminderSettings settings) { }
         [System.Obsolete("Obsolete since v1.6.0. ReminderSettings is immutable; use WithSettings(Func<Remin" +
             "derSettings, ReminderSettings>) instead.")]
@@ -461,6 +462,10 @@ namespace Akka.Reminders.Storage
         System.Threading.Tasks.Task<bool> MarkRemindersAsCompletedAsync(System.Collections.Generic.IEnumerable<Akka.Reminders.Storage.CompletedReminder> keys, System.Threading.CancellationToken ct = default);
         System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.ReminderScheduled> ScheduleReminderAsync(Akka.Reminders.ScheduledReminder reminder, System.Threading.CancellationToken ct = default);
         System.Threading.Tasks.Task<bool> UpsertReminderOccurrencesAsync(System.Collections.Generic.IEnumerable<Akka.Reminders.ScheduledReminder> reminders, System.Threading.CancellationToken ct = default);
+    }
+    public interface IScopedReminderStorage : Akka.Reminders.Storage.IReminderStorage
+    {
+        void ConfigureScope(string? scope, System.Collections.Generic.IReadOnlyCollection<string> shardRegions);
     }
     public sealed class InMemoryReminderStorage : Akka.Reminders.Storage.IConditionalReminderMutationStorage, Akka.Reminders.Storage.IConditionalReminderRetryStorage, Akka.Reminders.Storage.IReminderRetryPolicyStorage, Akka.Reminders.Storage.IReminderStorage
     {

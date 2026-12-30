@@ -29,6 +29,7 @@ Akka.Reminders provides a reliable way to schedule reminders (time-delayed messa
   - [Managing the schema with EF Core migrations](#managing-the-schema-with-ef-core-migrations)
 - [Quick Start](#quick-start)
 - [Configuration](#configuration)
+  - [One scheduler per role](#one-scheduler-per-role)
   - [SQL Server Storage](#sql-server-storage)
   - [PostgreSQL Storage](#postgresql-storage)
   - [MySQL Storage](#mysql-storage)
@@ -210,6 +211,55 @@ public class MyEntityActor : ReceiveActor
 ```
 
 ## Configuration
+
+### One scheduler per role
+
+Use `WithScheduler` to give a set of shard regions its own cluster singleton.
+The role selects eligible hosts and identifies that scheduler in storage.
+The outer `WithReminders` role handles every region without an explicit mapping.
+
+```csharp
+using Akka.Reminders;
+using Akka.Reminders.PostgreSql.Hosting;
+
+builder.WithReminders("reminder-host", reminders => reminders
+    .WithPostgreSqlStorage(connectionString)
+    .WithScheduler(role: "billing-node", shardRegions: ["invoices", "payments"])
+    .WithScheduler(role: "notify-node", shardRegions: ["emails", "sms"]));
+```
+
+Configure the same roles and regions on every node. Each child role must be
+unique, be a valid actor name without wildcards, and fit in 255 characters.
+Each region can appear only once. Names are case-sensitive.
+
+A proxy-only node can omit storage credentials.
+
+```csharp
+builder.WithReminders("reminder-host", reminders => reminders
+    .WithScheduler(role: "billing-node", shardRegions: ["invoices", "payments"])
+    .WithScheduler(role: "notify-node", shardRegions: ["emails", "sms"]));
+```
+
+Every host needs the same storage configuration and a shard region or proxy
+for each target it serves. The settings and factories apply to all schedulers.
+Only eligible nodes instantiate storage and the resolver, once per hosted role.
+Custom storage must return a fresh `IScopedReminderStorage` per invocation.
+For tests, `WithInMemoryStorage()` gives each scheduler its own volatile store.
+
+Clients keep addressing the entity. Scheduling, cancellation, queries and
+acknowledgements (including `AckAsync(envelope)`) follow the entity's region.
+If a mapped singleton is unavailable, its calls retain the normal proxy
+buffering and timeout behavior. Other singletons continue independently.
+
+All SQL schedulers use one table. New child rows store their role in `scope`.
+Default and legacy rows use `NULL` and follow the region mapping. A replacement
+of the same occurrence preserves its scope. Drain or migrate scoped rows before
+changing a role or moving its regions.
+
+**Upgrade safety.** Older schedulers scan every row, including rows with a
+scope. Running one alongside the new child schedulers can cause duplicate
+delivery. The [scope migration guide](https://github.com/akkadotnet/akka.net/blob/dev/src/contrib/reminders/docs/migrations/scope/README.md)
+covers automatic initialization, manual SQL and compatibility.
 
 ### SQL Server Storage
 

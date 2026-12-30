@@ -1,6 +1,7 @@
 #nullable enable
 
 using Akka.Actor;
+using Akka.Configuration;
 using Akka.Reminders.Sharding;
 using Akka.Reminders.Storage;
 
@@ -15,6 +16,34 @@ public sealed class ReminderConfigurationBuilder
     private Func<ActorSystem, IShardRegionResolver>? _resolverFactory;
     private ReminderSettings _settings = new();
     private string? _role;
+
+    internal List<RoleScheduler> Schedulers { get; } = [];
+    internal bool HasStorage => _storageFactory != null;
+
+    /// <summary>
+    /// Runs a singleton on nodes with the specified role for the given shard regions.
+    /// The role is also the persisted scope. Other regions use the default WithReminders role.
+    /// All schedulers share the configured settings, resolver factory and storage factory.
+    /// </summary>
+    public ReminderConfigurationBuilder WithScheduler(string role, params string[] shardRegions)
+    {
+        if (string.IsNullOrWhiteSpace(role) || role.Length > 255 || !ActorPath.IsValidPathElement(role) || role.Contains('*'))
+            throw new ConfigurationException($"Invalid reminder scheduler role '{role}'. Use a valid actor name of up to 255 characters without wildcards.");
+        if (Schedulers.Any(s => s.Role == role))
+            throw new ConfigurationException($"Reminder scheduler role '{role}' is already registered.");
+        ArgumentNullException.ThrowIfNull(shardRegions);
+        if (shardRegions.Length == 0 || shardRegions.Any(string.IsNullOrWhiteSpace))
+            throw new ConfigurationException("WithScheduler requires at least one shard region and no blank names.");
+
+        var assigned = Schedulers.SelectMany(s => s.Regions).ToHashSet();
+        foreach (var region in shardRegions)
+        {
+            if (!assigned.Add(region))
+                throw new ConfigurationException($"Shard region '{region}' is assigned more than once.");
+        }
+        Schedulers.Add(new RoleScheduler(role, shardRegions.ToArray()));
+        return this;
+    }
 
     /// <summary>
     /// Configures the storage backend using a factory function.

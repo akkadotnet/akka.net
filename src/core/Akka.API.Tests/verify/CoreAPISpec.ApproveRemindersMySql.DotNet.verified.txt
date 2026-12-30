@@ -31,7 +31,7 @@ namespace Akka.Reminders.MySql.Hosting
 }
 namespace Akka.Reminders.MySql
 {
-    public sealed class MySqlReminderStorage : Akka.Reminders.Storage.IConditionalReminderMutationStorage, Akka.Reminders.Storage.IConditionalReminderRetryStorage, Akka.Reminders.Storage.IReminderKeyLimitStorage, Akka.Reminders.Storage.IReminderRetryPolicyStorage, Akka.Reminders.Storage.IReminderStorage
+    public sealed class MySqlReminderStorage : Akka.Reminders.Storage.IConditionalReminderMutationStorage, Akka.Reminders.Storage.IConditionalReminderRetryStorage, Akka.Reminders.Storage.IReminderKeyLimitStorage, Akka.Reminders.Storage.IReminderRetryPolicyStorage, Akka.Reminders.Storage.IReminderStorage, Akka.Reminders.Storage.IScopedReminderStorage
     {
         public MySqlReminderStorage(Akka.Reminders.MySql.Configuration.MySqlReminderStorageSettings settings, Akka.Actor.ActorSystem system) { }
         public System.Threading.Tasks.Task<Akka.Reminders.Storage.AckResult> AcknowledgeReminderAsync(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderKey key, System.DateTimeOffset dueTimeUtc, System.DateTimeOffset ackedAt, System.Threading.CancellationToken cancellationToken = default) { }

@@ -17,8 +17,17 @@ namespace Akka.Reminders.PostgreSql;
 /// <summary>
 /// PostgreSQL implementation of <see cref="IReminderStorage"/>.
 /// </summary>
-public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStorage, IConditionalReminderRetryStorage, IReminderRetryPolicyStorage, IReminderKeyLimitStorage
+public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStorage, IConditionalReminderRetryStorage, IReminderRetryPolicyStorage, IReminderKeyLimitStorage, IScopedReminderStorage
 {
+    private SqlSchedulerScope? _scope;
+
+    void IScopedReminderStorage.ConfigureScope(string? scope, IReadOnlyCollection<string> shardRegions)
+    {
+        if (_initialized || _scope != null)
+            throw new InvalidOperationException("Configure a fresh storage instance per scheduler.");
+        _scope = new SqlSchedulerScope(scope, shardRegions, bindWithoutPrefix: true);
+    }
+
     private readonly PostgreSqlReminderStorageSettings _settings;
     private readonly PostgreSqlDialect _dialect;
     private readonly MutationWriter _mutations;
@@ -53,10 +62,10 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         _log = Logging.GetLogger(system, GetType());
         _dialect = PostgreSqlDialect.Instance;
         _reader = new ReminderReader<UtcDateTimeValues>(_serialization, _log,
-            limit => _dialect.GetSelectDueRemindersSql(_settings.SchemaName, _settings.TableName, limit, _hasRetryPolicyColumn),
-            limit => _dialect.GetTimedOutAckRemindersSql(_settings.SchemaName, _settings.TableName, limit, _hasRetryPolicyColumn),
-            _dialect.GetOverviewAggregateSql(_settings.SchemaName, _settings.TableName),
-            _dialect.GetNextReminderTimeSql(_settings.SchemaName, _settings.TableName),
+            limit => _dialect.GetSelectDueRemindersSql(_settings.SchemaName, _settings.TableName, limit, _hasRetryPolicyColumn, _scope),
+            limit => _dialect.GetTimedOutAckRemindersSql(_settings.SchemaName, _settings.TableName, limit, _hasRetryPolicyColumn, _scope),
+            () => _dialect.GetOverviewAggregateSql(_settings.SchemaName, _settings.TableName, _scope),
+            () => _dialect.GetNextReminderTimeSql(_settings.SchemaName, _settings.TableName, _scope),
             (command, skip) => _dialect.AddParameter(command, "@Skip", skip));
         _mutations = new MutationWriter(_log, UpsertReminderOccurrencesAsync, ApplyConditionalRetriesAsync,
             MarkRemindersAsCompletedAsync, MarkRemindersAsAwaitingAckAsync, NormalizeCompletedReminder);
@@ -220,7 +229,8 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
             {
                 var count = Math.Min(MaxUpsertedRemindersPerStatement, remindersList.Count - offset);
                 await using var command = CreateCommand(connection, transaction);
-                command.CommandText = _dialect.GetBatchUpsertRemindersSql(_settings.SchemaName, _settings.TableName, count, insertIfAbsent, _hasRetryPolicyColumn);
+                _scope?.BindWrite(command);
+                command.CommandText = _dialect.GetBatchUpsertRemindersSql(_settings.SchemaName, _settings.TableName, count, insertIfAbsent, _hasRetryPolicyColumn, _scope?.IsNamed == true);
                 command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
 
                 for (var i = 0; i < count; i++)
@@ -250,6 +260,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         _dialect.AddParameter(command, "@UntilDeadline", TruncateToMicroseconds(untilDeadline));
         _dialect.AddParameter(command, "@Now", TruncateToMicroseconds(now));
+        _scope?.BindScan(command);
         var page = await _reader.ReadBatchAsync(command, ReminderScan.Due, maxCount.Value, TruncateToMicroseconds(now),
             _hasRetryPolicyColumn, cancellationToken);
         if (page.Failed is not null)
@@ -285,7 +296,8 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = _dialect.GetExpireRemindersSql(_settings.SchemaName, _settings.TableName);
+        _scope?.BindScan(command);
+        command.CommandText = _dialect.GetExpireRemindersSql(_settings.SchemaName, _settings.TableName, _scope);
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         _dialect.AddParameter(command, "@Now", TruncateToMicroseconds(now));
         return await command.ExecuteNonQueryAsync(cancellationToken);
@@ -297,7 +309,8 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = _dialect.GetOverviewAggregateSql(_settings.SchemaName, _settings.TableName);
+        _scope?.BindScan(command);
+        command.CommandText = _dialect.GetOverviewAggregateSql(_settings.SchemaName, _settings.TableName, _scope);
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         _dialect.AddParameter(command, "@Now", TruncateToMicroseconds(now));
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -328,7 +341,8 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
             await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
             await connection.OpenAsync(cancellationToken);
             await using var command = connection.CreateCommand();
-            command.CommandText = _dialect.GetCleanupSql(_settings.SchemaName, _settings.TableName);
+            _scope?.BindScan(command);
+            command.CommandText = _dialect.GetCleanupSql(_settings.SchemaName, _settings.TableName, _scope);
             command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
             _dialect.AddParameter(command, "@OlderThan", TruncateToMicroseconds(olderThan));
             await command.ExecuteNonQueryAsync(cancellationToken);
@@ -458,6 +472,7 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         await using var command = connection.CreateCommand();
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         _dialect.AddParameter(command, "@Now", TruncateToMicroseconds(now));
+        _scope?.BindScan(command);
         var page = await _reader.ReadBatchAsync(command, ReminderScan.TimedOut, maxCount.Value, TruncateToMicroseconds(now),
             _hasRetryPolicyColumn, cancellationToken);
         return page.Reminders;
@@ -503,7 +518,8 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
         await using var connection = _dialect.CreateConnection(_settings.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT MIN(ack_deadline_utc) FROM {PostgreSqlDialect.QualifyTableName(_settings.SchemaName, _settings.TableName)} WHERE completion_status = 'AwaitingAck' AND is_completed = FALSE;";
+        _scope?.BindScan(command);
+        command.CommandText = $"SELECT MIN(ack_deadline_utc) FROM {PostgreSqlDialect.QualifyTableName(_settings.SchemaName, _settings.TableName)} WHERE {_scope?.Predicate}completion_status = 'AwaitingAck' AND is_completed = FALSE;";
         command.CommandTimeout = (int)_settings.CommandTimeout.TotalSeconds;
         var result = await command.ExecuteScalarAsync(cancellationToken);
 
@@ -609,13 +625,18 @@ public sealed class PostgreSqlReminderStorage : IConditionalReminderMutationStor
                 await command.ExecuteNonQueryAsync(cancellationToken);
             }
             command.CommandText = """
-                SELECT EXISTS (SELECT 1 FROM information_schema.columns
-                    WHERE table_schema = @SchemaName AND table_name = @TableName AND column_name = 'retry_policy');
+                SELECT COUNT(*) FILTER (WHERE column_name = 'retry_policy') > 0,
+                       COUNT(*) FILTER (WHERE column_name = 'scope') > 0
+                FROM information_schema.columns
+                WHERE table_schema = @SchemaName AND table_name = @TableName;
                 """;
             _dialect.AddParameter(command, "@SchemaName", _settings.SchemaName);
             _dialect.AddParameter(command, "@TableName", _settings.TableName);
-            _hasRetryPolicyColumn = (bool)(await command.ExecuteScalarAsync(cancellationToken)
-                ?? throw new InvalidOperationException("The reminder schema probe returned no result."));
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+                throw new InvalidOperationException("The reminder schema probe returned no result.");
+            _hasRetryPolicyColumn = reader.GetBoolean(0);
+            _scope = SqlSchedulerScope.Resolve(_scope, reader.GetBoolean(1));
             if (!_hasRetryPolicyColumn)
                 _log.Warning(RetryPolicyUpgradeInstructions);
             _initialized = true;
