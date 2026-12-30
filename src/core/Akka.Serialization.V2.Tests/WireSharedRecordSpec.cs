@@ -143,7 +143,7 @@ public sealed class WireSharedRecordSpec
             """);
         // Price has the same fields as Money, but the baseline names the type each field uses.
         Validate(switched, Contract).GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG061")
-            .Which.GetMessage(null).Should().Contain("changed 'field Shop.Line 3' to name 'Shop.Price' in place of shipped type 'Shop.Money', which is still in use");
+            .Which.GetMessage(null).Should().Contain("in place of shipped type 'Shop.Money', which is still in use: 'field Shop.Line 3 = Tax: Type<Shop.Price> required'");
 
         // Shipped that names Price must also hold Price.
         var accepted = Contract.Replace("Tax: Type<Shop.Money>", "Tax: Type<Shop.Price>");
@@ -178,26 +178,68 @@ public sealed class WireSharedRecordSpec
             .Should().ContainSingle(d => d.Id == "AKKASG061").Which.GetMessage(null).Should().Contain($"'{key}'");
     }
 
-    [Theory(DisplayName = "A type whose lines now name two types, or a name that is taken, fails once and says why it is not a rename")]
-    [InlineData("Price", 1, "removed shipped type 'Shop.Money', and 'field Shop.Line 2', 'field Shop.Line 3', 'field Shop.Refunded 1', " +
-        "'field history 2', 'field paid 1', 'field placed 2' now name 'Shop.Fee' and 'Shop.Price'")]
-    [InlineData("Cash", 3, "changed 'field Shop.Line 2', 'field Shop.Refunded 1', 'field history 2', 'field paid 1', 'field placed 2' " +
-        "to name 'Shop.Cash' in place of shipped type 'Shop.Money', which is still in use")]
-    public void Should_FailOnce_When_RenameCannotBePaired(string name, int count, string expected)
+    private const string ShippedFile = "Shop.OrderSerializer.WireFormat.Shipped.txt";
+
+    // Price: Money split into Price and Fee, which have its fields. Cash: Money renamed to Cash, and a new Money with
+    // other fields takes the old name and one of its fields. The rest switch to a type or enum whose lines differ.
+    private static string Unpaired(string change) => change switch
     {
-        // Price: Money split into Price and Fee, which have its fields. Cash: Money renamed to Cash, and a new Money
-        // with other fields takes the old name and one of its fields.
-        var source = name == "Price"
-            ? Shop.Replace("Money Tax", "Fee Tax").Replace("Money Amount, [property: AkkaField(2)] Currency Currency) : IOrderEvent",
-                    "Fee Amount, [property: AkkaField(2)] Currency Currency) : IOrderEvent").Replace("<string, Money>", "<string, Fee>")
-                .Replace("Money", "Price").Replace("namespace Shop;", "namespace Shop;\n[AkkaSerializable]\npublic readonly record struct " +
-                    "Fee([property: AkkaField(1)] long Amount, [property: AkkaField(2)] Currency Currency);")
-            : Shop.Replace("Money", "Cash").Replace("Cash Tax", "Money Tax").Replace("namespace Shop;",
-                "namespace Shop;\n[AkkaSerializable]\npublic readonly record struct Money([property: AkkaField(1)] string Code);");
-        var errors = Validate(source, Contract).GeneratorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        "Price" => Shop.Replace("Money Tax", "Fee Tax").Replace("Money Amount, [property: AkkaField(2)] Currency Currency) : IOrderEvent",
+                "Fee Amount, [property: AkkaField(2)] Currency Currency) : IOrderEvent").Replace("<string, Money>", "<string, Fee>")
+            .Replace("Money", "Price").Replace("namespace Shop;", "namespace Shop;\n[AkkaSerializable]\npublic readonly record struct " +
+                "Fee([property: AkkaField(1)] long Amount, [property: AkkaField(2)] Currency Currency);"),
+        "Cash" => Shop.Replace("Money", "Cash").Replace("Cash Tax", "Money Tax").Replace("namespace Shop;",
+            "namespace Shop;\n[AkkaSerializable]\npublic readonly record struct Money([property: AkkaField(1)] string Code);"),
+        "required" => Shop.Replace("Money Tax", "Fee Tax").Replace("namespace Shop;", "namespace Shop;\n[AkkaSerializable]\npublic readonly " +
+            "record struct Fee([property: AkkaField(1)] long Amount, [property: AkkaField(2)] Currency Currency, [property: AkkaField(3)] long Extra);"),
+        "shape" => Shop.Replace("Money Tax", "Fee Tax").Replace("namespace Shop;", "namespace Shop;\n[AkkaSerializable]\npublic readonly " +
+            "record struct Fee([property: AkkaField(1)] long Amount, [property: AkkaField(2)] string Note);"),
+        "enum" => Shop.Replace("Currency Currency) : IOrderEvent", "Coin Currency) : IOrderEvent")
+            .Replace("namespace Shop;", "namespace Shop;\npublic enum Coin { USD = 0, EUR = 5, GBP = 2 }"),
+        _ => Shop.Replace(" Money ", " Address ").Replace("<string, Money>", "<string, Address>")
+            .Replace("[AkkaSerializable]\npublic readonly record struct Money([property: AkkaField(1)] long Amount, [property: AkkaField(2)] Currency Currency);\n", "")
+            .Replace("int Floor = 0)", "int Floor = 0, [property: AkkaField(4)] string? Note = null)"),
+    };
+
+    [Theory(DisplayName = "A type whose lines now name types with the same lines, which is not taken as a rename, fails once and says how to accept it")]
+    [InlineData("Price", 1, "field Shop.Line 2 = Price: Type<Shop.Price> required", "field Shop.Line 3 = Tax: Type<Shop.Fee> required")]
+    [InlineData("Cash", 3, "field Shop.Line 2 = Price: Type<Shop.Cash> required", "field paid 1 = Amount: Type<Shop.Cash> required")]
+    public void Should_FailOnce_When_RenameCannotBePairedAndTheLinesAreTheSame(string change, int count, string line, string other)
+    {
+        var errors = Validate(Unpaired(change), Contract).GeneratorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
         errors.Should().HaveCount(count).And.OnlyContain(d => d.Id == "AKKASG061");
-        errors.Should().ContainSingle(d => d.GetMessage(null).Contains("not taken as a rename")).Which.GetMessage(null).Should()
-            .Contain(expected).And.Contain("write ").And.Contain("by hand");
+        errors.Should().ContainSingle(d => d.GetMessage(null).Contains(ShippedFile)).Which.GetMessage(null).Should()
+            .Contain($"'{line}'").And.Contain($"'{other}'");
+    }
+
+    [Theory(DisplayName = "A type whose lines now name a type or enum with other lines shows each line that differs and gives no way to accept it")]
+    [InlineData("required", "field Shop.Fee 3 = Extra: Int64 required")]
+    [InlineData("shape", "field Shop.Fee 2 = Note: String reject-null required")]
+    [InlineData("enum", "enum Shop.Coin EUR = 5")]
+    [InlineData("shipped", "field Shop.Address 4 = Note: String nullable optional")]
+    public void Should_ShowEachLine_When_RenameCannotBePairedAndTheLinesDiffer(string change, string line)
+    {
+        // shipped: Money is deleted, its fields switch to the shipped Address, and Address gains a field.
+        var errors = Validate(Unpaired(change), Contract).GeneratorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        errors.Should().Contain(d => d.Id == "AKKASG062" && d.Location.GetLineSpan().Path.EndsWith(".cs") && d.GetMessage(null).EndsWith(": " + line))
+            .And.NotContain(d => d.GetMessage(null).Contains(ShippedFile));
+    }
+
+    [Fact(DisplayName = "Following the advice for a type split into two with the same lines passes the build")]
+    public void Should_Pass_When_SplitIsAcceptedAsAdvised()
+    {
+        var split = Unpaired("Price");
+        var message = Validate(split, Contract).GeneratorDiagnostics.Single().GetMessage(null);
+        var written = System.Text.RegularExpressions.Regex.Matches(message, "'([^']+ = [^']+)'").Select(match => match.Groups[1].Value)
+            .ToDictionary(line => line.Substring(0, line.IndexOf(" = ")));
+        var lines = Contract.Split('\n').Where(line => line.Length > 0).ToArray();
+        bool IsMoney(string line) => line.StartsWith("type Shop.Money ") || line.StartsWith("field Shop.Money ");
+        var shipped = lines.Where(line => !IsMoney(line))
+            .Select(line => written.TryGetValue(line.Substring(0, line.IndexOf(" = ")), out var now) ? now : line)
+            .Concat(lines.Where(IsMoney).Select(line => line.Replace("Shop.Money", "Shop.Fee")))
+            .Concat(lines.Where(IsMoney).Select(line => line.Replace("Shop.Money", "Shop.Price")));
+        written.Should().HaveCount(6);
+        Validate(split, string.Concat(shipped.Select(line => line + "\n"))).GeneratorDiagnostics.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "A type and an enum that shipped with the same name are renamed apart")]

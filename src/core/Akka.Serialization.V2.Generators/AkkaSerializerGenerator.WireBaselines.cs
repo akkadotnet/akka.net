@@ -310,25 +310,49 @@ public sealed partial class AkkaSerializerGenerator
                 Break(WireSourceLocation(wire.Source, locations), DescribeShippedChange(serializer, value, wire, current, usage.Of(key)));
         }
 
-        // Rows that named one record now name others, and it is not a rename. Report it once, with the rows
-        // that differ only by that name, and leave the rows of the new records to that report too.
+        // Rows that named one record now name others, and it is not a rename. When each record they now name
+        // has the old record's lines under its own name, nothing on the wire changed: report it once, and leave
+        // the rows of new records to that report. Otherwise show the lines that differ.
         var held = new HashSet<string>(StringComparer.Ordinal);
         foreach (var record in moved.Keys.OrderBy(record => record, StringComparer.Ordinal))
         {
             var rows = explained[record].OrderBy(row => row, StringComparer.Ordinal).ToArray();
             var gone = removed.Contains(record);
-            if (!gone && rows.Length == 0)
+            var (kind, name) = (record.Substring(0, 5), RecordOf(record));
+            if (rows.Length == 0)
+            {
+                if (gone)
+                    Break(FirstLine(record), $"removed shipped {kind}'{name}' and every entry under it. Restore the contract");
                 continue;
-            held.UnionWith(moved[record]);
-            var (kind, name, one) = (record.Substring(0, 5), RecordOf(record), moved[record].Count == 1);
-            var names = string.Join(" and ", moved[record].Select(target => $"'{RecordOf(target)}'"));
-            var lines = string.Join(", ", rows.Select(row => $"'{row}'"));
-            Break(gone ? FirstLine(record) : WireSourceLocation(current[rows[0]].Source, locations),
-                (gone ? $"removed shipped {kind}'{name}', and {(rows.Length == 0 ? "lines that named it" : lines)} now name {names}. "
-                    : $"changed {lines} to name {names} in place of shipped {kind}'{name}', which is still in use. ") +
-                "This is not taken as a rename. No name of a nested type or enum goes on the wire, so if " + (one ? names : "each of " + names) +
-                $" has the lines that '{name}' had, write {(one ? "its" : "their")} lines and the changed lines in {serializer}{ShippedWireBaselineSuffix} " +
-                "by hand. Otherwise restore the contract");
+            }
+
+            var targets = moved[record];
+            var names = string.Join(" and ", targets.Select(target => $"'{RecordOf(target)}'"));
+            var lines = string.Join(", ", rows.Select(row => $"'{current[row].BaselineLine}'"));
+            var change = (gone ? $"removed shipped {kind}'{name}', and lines that named it now name {names}: {lines}. "
+                : $"changed lines to name {names} in place of shipped {kind}'{name}', which is still in use: {lines}. ") + "This is not taken as a rename";
+            var location = gone ? FirstLine(record) : WireSourceLocation(current[rows[0]].Source, locations);
+            var differences = targets.Select(target => (Target: target, Lines: Differences(record, target)))
+                .Where(pair => pair.Lines.Length > 0).ToArray();
+            if (differences.Length > 0)
+            {
+                Break(location, change + ", and " + string.Join("; ", differences.Select(pair =>
+                    $"the lines of '{RecordOf(pair.Target)}' differ from those of '{name}': {string.Join(", ", pair.Lines)}")) + ". Restore the contract");
+                continue;
+            }
+
+            var added = targets.Where(target => !shipped.Keys.Any(key => IsRecordRow(key) && RecordId(RenameKey(key, keys)) == target)).ToArray();
+            held.UnionWith(added);
+            var steps = new List<string> { "write the lines above in place of the old ones" };
+            if (added.Length > 0)
+                steps.Add($"copy the shipped lines of '{name}' under the name{(added.Length == 1 ? "" : "s")} " +
+                    string.Join(" and ", added.Select(target => $"'{RecordOf(target)}'")));
+            if (gone)
+                steps.Add($"delete the lines of '{name}'");
+            Break(location, change + $". {(targets.Count == 1 ? names + " has" : "Each of " + names + " has")} the shipped lines of '{name}' " +
+                "under its own name, and no name of a nested type or enum goes on the wire, so the bytes are the same. If you meant this, in " +
+                $"{serializer}{ShippedWireBaselineSuffix} " + string.Join(", ", steps.Take(steps.Count - 1)) +
+                (steps.Count > 1 ? " and " : "") + steps[steps.Count - 1] + ". Otherwise restore the contract");
         }
 
         foreach (var entry in unshipped)
@@ -378,6 +402,26 @@ public sealed partial class AkkaSerializerGenerator
             }
 
             return null;
+        }
+
+        // The current lines of target that are not the shipped lines of record under target's name, and the
+        // shipped lines of record that target lacks.
+        string[] Differences(string record, string target)
+        {
+            var map = new Dictionary<string, string>(StringComparer.Ordinal) { [record] = RecordOf(target) };
+            var was = new Dictionary<string, (string Line, string Value)>(StringComparer.Ordinal);
+            foreach (var entry in shipped.Where(entry => RecordId(RenameKey(entry.Key, keys)) == record))
+            {
+                var isCase = entry.Key.StartsWith("case ", StringComparison.Ordinal);
+                var value = RenameValue(RenameValue(RenameValue(entry.Value.Value, renames, isCase), promoted, isCase: false), map, isCase);
+                was.Add(RenameKey(RenameKey(entry.Key, keys), map), (entry.Key + WireBaselineSeparator + entry.Value.Value, value));
+            }
+
+            var now = current.Values.Where(row => RecordId(row.Key) == target).ToArray();
+            return now.Where(row => !was.TryGetValue(row.Key, out var old) || old.Value != row.Value).OrderBy(row => row.Key, StringComparer.Ordinal)
+                .Select(row => was.TryGetValue(row.Key, out var old) ? $"'{row.BaselineLine}' in place of '{old.Line}'" : $"'{row.BaselineLine}' is new")
+                .Concat(was.Where(pair => now.All(row => row.Key != pair.Key)).OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                    .Select(pair => $"'{pair.Value.Line}' is gone")).ToArray();
         }
     }
 
