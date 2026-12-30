@@ -20,7 +20,9 @@ public sealed class WireSharedRecordSpec
 {
     // A domain built from small shared types: Money and Currency appear at many sites, the union
     // cases share nested types, and the Country of a shipment's party sits six levels deep.
-    internal const string Shop = """
+    // A raw literal has the line endings of the checkout (CRLF on Windows). The generator and the tool write
+    // \n, and tests compare and edit these two as text, so both are normalised.
+    internal static readonly string Shop = """
         #nullable enable
         using System.Collections.Generic;
         using Akka.Serialization.V2;
@@ -55,9 +57,9 @@ public sealed class WireSharedRecordSpec
 
         [AkkaSerializer<IOrderProtocol>("orders", 130010)]
         public sealed partial class OrderSerializer : AkkaSerializer;
-        """;
+        """.ReplaceLineEndings("\n");
 
-    internal const string Contract = """
+    internal static readonly string Contract = """
         serializer-id = 130010
         message history = Shop.History: map
         field history 1 = Events: Array<Union> reject-null required
@@ -98,7 +100,7 @@ public sealed class WireSharedRecordSpec
         enum Shop.Currency EUR = 1
         enum Shop.Currency GBP = 2
 
-        """;
+        """.ReplaceLineEndings("\n");
 
     private static Harness.GeneratorRunResult Validate(string source, string shipped, string pending = "", string serializer = "Shop.OrderSerializer") =>
         GeneratorTestHarness.RunWithAdditionalTexts(source,
