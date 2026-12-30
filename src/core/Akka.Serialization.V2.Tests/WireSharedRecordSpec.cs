@@ -6,7 +6,6 @@
 
 #nullable enable
 
-using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using Akka.Serialization.V2.Tests.Harness;
@@ -101,125 +100,6 @@ public sealed class WireSharedRecordSpec
 
         """;
 
-    // Written by the 1.6.0-rc.2 generator for the same source.
-    internal const string Rc2Contract = """
-        serializer-id = 130010
-        message history = Shop.History: map
-        field history 1 = Events: Array<Union> reject-null required
-        case history 1[0]{paid} = Shop.OrderPaid: Map
-        field history 1[0]{paid}.1 = Amount: Map required
-        field history 1[0]{paid}.1.1 = Amount: Int64 required
-        field history 1[0]{paid}.1.2 = Currency: Int32 required
-        enum history 1[0]{paid}.1.2 USD = 0
-        enum history 1[0]{paid}.1.2 EUR = 1
-        enum history 1[0]{paid}.1.2 GBP = 2
-        field history 1[0]{paid}.2 = Payer: Map reject-null required
-        field history 1[0]{paid}.2.1 = Name: String reject-null required
-        field history 1[0]{paid}.2.2 = Address: Map reject-null required
-        field history 1[0]{paid}.2.2.1 = Street: String reject-null required
-        field history 1[0]{paid}.2.2.2 = Country: Int32 required
-        enum history 1[0]{paid}.2.2.2 US = 1
-        enum history 1[0]{paid}.2.2.2 DE = 49
-        enum history 1[0]{paid}.2.2.2 GB = 44
-        field history 1[0]{paid}.2.2.3 = Floor: Int32 default(0)
-        case history 1[0]{placed} = Shop.OrderPlaced: Map
-        field history 1[0]{placed}.1 = Shipment: Map reject-null required
-        field history 1[0]{placed}.1.1 = To: Map reject-null required
-        field history 1[0]{placed}.1.1.1 = Name: String reject-null required
-        field history 1[0]{placed}.1.1.2 = Address: Map reject-null required
-        field history 1[0]{placed}.1.1.2.1 = Street: String reject-null required
-        field history 1[0]{placed}.1.1.2.2 = Country: Int32 required
-        enum history 1[0]{placed}.1.1.2.2 US = 1
-        enum history 1[0]{placed}.1.1.2.2 DE = 49
-        enum history 1[0]{placed}.1.1.2.2 GB = 44
-        field history 1[0]{placed}.1.1.2.3 = Floor: Int32 default(0)
-        field history 1[0]{placed}.1.2 = Lines: Array<Map?> reject-null required
-        field history 1[0]{placed}.1.2[0].1 = Sku: String reject-null required
-        field history 1[0]{placed}.1.2[0].2 = Price: Map required
-        field history 1[0]{placed}.1.2[0].2.1 = Amount: Int64 required
-        field history 1[0]{placed}.1.2[0].2.2 = Currency: Int32 required
-        enum history 1[0]{placed}.1.2[0].2.2 USD = 0
-        enum history 1[0]{placed}.1.2[0].2.2 EUR = 1
-        enum history 1[0]{placed}.1.2[0].2.2 GBP = 2
-        field history 1[0]{placed}.1.2[0].3 = Tax: Map required
-        field history 1[0]{placed}.1.2[0].3.1 = Amount: Int64 required
-        field history 1[0]{placed}.1.2[0].3.2 = Currency: Int32 required
-        enum history 1[0]{placed}.1.2[0].3.2 USD = 0
-        enum history 1[0]{placed}.1.2[0].3.2 EUR = 1
-        enum history 1[0]{placed}.1.2[0].3.2 GBP = 2
-        field history 1[0]{placed}.2 = Total: Map required
-        field history 1[0]{placed}.2.1 = Amount: Int64 required
-        field history 1[0]{placed}.2.2 = Currency: Int32 required
-        enum history 1[0]{placed}.2.2 USD = 0
-        enum history 1[0]{placed}.2.2 EUR = 1
-        enum history 1[0]{placed}.2.2 GBP = 2
-        case history 1[0]{refunded} = Shop.Refunded: Map
-        field history 1[0]{refunded}.1 = Amount: Map required
-        field history 1[0]{refunded}.1.1 = Amount: Int64 required
-        field history 1[0]{refunded}.1.2 = Currency: Int32 required
-        enum history 1[0]{refunded}.1.2 USD = 0
-        enum history 1[0]{refunded}.1.2 EUR = 1
-        enum history 1[0]{refunded}.1.2 GBP = 2
-        field history 1[0]{refunded}.2 = Currency: Int32 required
-        enum history 1[0]{refunded}.2 USD = 0
-        enum history 1[0]{refunded}.2 EUR = 1
-        enum history 1[0]{refunded}.2 GBP = 2
-        field history 2 = Balances: Map<String,Map> reject-null required
-        field history 2[1].1 = Amount: Int64 required
-        field history 2[1].2 = Currency: Int32 required
-        enum history 2[1].2 USD = 0
-        enum history 2[1].2 EUR = 1
-        enum history 2[1].2 GBP = 2
-        message paid = Shop.OrderPaid: map
-        field paid 1 = Amount: Map required
-        field paid 1.1 = Amount: Int64 required
-        field paid 1.2 = Currency: Int32 required
-        enum paid 1.2 USD = 0
-        enum paid 1.2 EUR = 1
-        enum paid 1.2 GBP = 2
-        field paid 2 = Payer: Map reject-null required
-        field paid 2.1 = Name: String reject-null required
-        field paid 2.2 = Address: Map reject-null required
-        field paid 2.2.1 = Street: String reject-null required
-        field paid 2.2.2 = Country: Int32 required
-        enum paid 2.2.2 US = 1
-        enum paid 2.2.2 DE = 49
-        enum paid 2.2.2 GB = 44
-        field paid 2.2.3 = Floor: Int32 default(0)
-        message placed = Shop.OrderPlaced: map
-        field placed 1 = Shipment: Map reject-null required
-        field placed 1.1 = To: Map reject-null required
-        field placed 1.1.1 = Name: String reject-null required
-        field placed 1.1.2 = Address: Map reject-null required
-        field placed 1.1.2.1 = Street: String reject-null required
-        field placed 1.1.2.2 = Country: Int32 required
-        enum placed 1.1.2.2 US = 1
-        enum placed 1.1.2.2 DE = 49
-        enum placed 1.1.2.2 GB = 44
-        field placed 1.1.2.3 = Floor: Int32 default(0)
-        field placed 1.2 = Lines: Array<Map?> reject-null required
-        field placed 1.2[0].1 = Sku: String reject-null required
-        field placed 1.2[0].2 = Price: Map required
-        field placed 1.2[0].2.1 = Amount: Int64 required
-        field placed 1.2[0].2.2 = Currency: Int32 required
-        enum placed 1.2[0].2.2 USD = 0
-        enum placed 1.2[0].2.2 EUR = 1
-        enum placed 1.2[0].2.2 GBP = 2
-        field placed 1.2[0].3 = Tax: Map required
-        field placed 1.2[0].3.1 = Amount: Int64 required
-        field placed 1.2[0].3.2 = Currency: Int32 required
-        enum placed 1.2[0].3.2 USD = 0
-        enum placed 1.2[0].3.2 EUR = 1
-        enum placed 1.2[0].3.2 GBP = 2
-        field placed 2 = Total: Map required
-        field placed 2.1 = Amount: Int64 required
-        field placed 2.2 = Currency: Int32 required
-        enum placed 2.2 USD = 0
-        enum placed 2.2 EUR = 1
-        enum placed 2.2 GBP = 2
-
-        """;
-
     private static Harness.GeneratorRunResult Validate(string source, string shipped, string pending = "", string serializer = "Shop.OrderSerializer") =>
         GeneratorTestHarness.RunWithAdditionalTexts(source,
             new TextFile(serializer + ".WireFormat.Shipped.txt", shipped),
@@ -228,17 +108,6 @@ public sealed class WireSharedRecordSpec
     private static string Describe(string source, string id = "130010") =>
         GeneratorTestHarness.RunWithAdditionalTexts(source, new TextFile("Akka.WireFormat.Inspect", id))
             .GeneratorDiagnostics.Single(d => d.Id == "AKKASG064").Properties["schema"]!;
-
-    private static Migration Migrate(string source, string shipped, string pending = "", string serializer = "Shop.OrderSerializer", string id = "130010")
-    {
-        var result = GeneratorTestHarness.RunWithAdditionalTexts(source, new TextFile("Akka.WireFormat.Inspect", "migrate:" + id),
-            new TextFile(serializer + ".WireFormat.Shipped.txt", shipped),
-            new TextFile(serializer + ".WireFormat.Unshipped.txt", pending));
-        return new(result.GeneratorDiagnostics.Single(d => d.Id == "AKKASG064").Properties,
-            result.GeneratorDiagnostics.Where(d => d.Id == "AKKASG061").ToArray());
-    }
-
-    private sealed record Migration(ImmutableDictionary<string, string?> Properties, Diagnostic[] Breaks);
 
     [Fact(DisplayName = "Each nested type and enum is recorded once, however many fields and union cases use it")]
     public void Should_RecordEachTypeAndEnumOnce_When_ManyFieldsShareThem()
@@ -409,114 +278,24 @@ public sealed class WireSharedRecordSpec
             .And.Contain($"case {t}Reordered{{Move}} = {t}Reordered+Move: Type<{t}Reordered+Move>\n")
             .And.Contain($"field {t}Reordered+Move 1 = dx: Int32 required\n").And.Contain($"type {t}Original+Stop = Map\n");
         Validate(FSharpProbe, contract, serializer: "Probe.ProbeSerializer").GeneratorDiagnostics.Should().BeEmpty();
-
-        // 1.6.0-rc.2 wrote each case out under the field that used it, so the names never met.
-        const string rc2 = """
-            serializer-id = 130099
-            message m = Probe.M: map
-            field m 1 = A: Union reject-null required
-            case m 1{Move} = Move: Map
-            field m 1{Move}.1 = dx: Int32 required
-            field m 1{Move}.2 = dy: Int32 required
-            case m 1{Stop} = Stop: Map
-            field m 2 = B: Union reject-null required
-            case m 2{Move} = Move: Map
-            field m 2{Move}.1 = dx: Int32 required
-            field m 2{Move}.2 = dy: Int32 required
-            case m 2{Stop} = Stop: Map
-            """;
-        var migrated = Migrate(FSharpProbe, rc2, serializer: "Probe.ProbeSerializer", id: "130099");
-        migrated.Breaks.Should().BeEmpty();
-        migrated.Properties["shipped"].Should().Be(contract);
     }
 
-    private const string Zed = """
-        using Akka.Serialization.V2;
-        namespace Z;
-        public interface IZ;
-        public enum Kind { }
-        [AkkaSerializable(Manifest = "z")]
-        public sealed record Zed([property: AkkaField(1)] Kind K) : IZ;
-        [AkkaSerializer<IZ>("z", 130098)]
-        public sealed partial class ZSerializer : AkkaSerializer;
-        """;
-
-    [Fact(DisplayName = "An rc.2 baseline whose only enum has no members still asks for migration")]
-    public void Should_AskForMigration_When_Rc2EnumHasNoMembers()
+    [Fact(DisplayName = "A type that shipped with earlier messages protects its fields, while a type only new messages use does not")]
+    public void Should_ProtectOnlyShippedTypes_When_BaselineIsPartlyShipped()
     {
-        const string rc2 = "serializer-id = 130098\nmessage z = Z.Zed: map\nfield z 1 = K: Int32 required\n";
-        Validate(Zed, rc2, serializer: "Z.ZSerializer").GeneratorDiagnostics.Should().ContainSingle()
-            .Which.GetMessage(null).Should().Contain("Run 'dotnet akka-wire migrate'");
-
-        var migrated = Migrate(Zed, rc2, serializer: "Z.ZSerializer", id: "130098");
-        migrated.Breaks.Should().BeEmpty();
-        var shipped = migrated.Properties["shipped"]!;
-        shipped.Should().Contain("field z 1 = K: Enum<Z.Kind> required");
-
-        // The enum shipped with no members, so the members it gains are additions.
-        Validate(Zed.Replace("Kind { }", "Kind { A = 0 }"), shipped, "enum Z.Kind A = 0", serializer: "Z.ZSerializer")
-            .GeneratorDiagnostics.Should().BeEmpty();
-    }
-
-    [Theory(DisplayName = "Any one row in the rc.2 format asks for migration, at the file that holds it")]
-    [InlineData("field paid 3 = Note: Map optional")]
-    [InlineData("field paid 2.3 = Note: String optional")]
-    [InlineData("enum paid 1.2 JPY = 3")]
-    [InlineData("enum history{x}.1 A = 0")]
-    [InlineData("case history 1[0]{voided} = Shop.Voided: Map")]
-    public void Should_AskForMigrationAtTheFile_When_OneRowHasTheRc2Format(string row)
-    {
-        var diagnostic = Validate(Shop, Contract, row).GeneratorDiagnostics.Should().ContainSingle().Which;
-        diagnostic.Id.Should().Be("AKKASG060");
-        diagnostic.GetMessage(null).Should().Contain("format of 1.6.0-rc.2");
-        diagnostic.Location.GetLineSpan().Path.Should().Be("Shop.OrderSerializer.WireFormat.Unshipped.txt");
-    }
-
-    [Fact(DisplayName = "A baseline in the rc.2 format asks for migration instead of failing at every row")]
-    public void Should_AskForMigration_When_BaselineHasTheRc2Format()
-    {
-        var diagnostic = Validate(Shop, Rc2Contract).GeneratorDiagnostics.Should().ContainSingle().Which;
-        diagnostic.GetMessage(null).Should().Contain("format of 1.6.0-rc.2").And.Contain("Run 'dotnet akka-wire migrate'");
-        diagnostic.Location.GetLineSpan().Path.Should().Be("Shop.OrderSerializer.WireFormat.Shipped.txt");
-        Validate(Shop, "", Rc2Contract).GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG060");
-    }
-
-    [Fact(DisplayName = "Migrating an rc.2 baseline of unchanged code ships exactly the compact contract")]
-    public void Should_ShipTheSameContract_When_MigratingUnchangedCode()
-    {
-        var migrated = Migrate(Shop, Rc2Contract);
-        migrated.Breaks.Should().BeEmpty();
-        migrated.Properties["shipped"].Should().Be(Contract);
-        migrated.Properties["unshipped"].Should().BeEmpty();
-    }
-
-    [Fact(DisplayName = "Migrating cannot hide an incompatible change made before the migration")]
-    public void Should_RefuseToMigrate_When_CodeBreaksTheRc2Contract()
-    {
-        var migrated = Migrate(Shop.Replace("long Amount", "int Amount"), Rc2Contract);
-        migrated.Breaks.Should().NotBeEmpty();
-        migrated.Properties.Should().NotContainKey("shipped");
-    }
-
-    [Fact(DisplayName = "Migrating keeps unreleased rows pending and every released row shipped")]
-    public void Should_KeepPendingRowsPending_When_MigratingPartlyShippedBaseline()
-    {
-        // History and the optional Cents field came after the release.
-        var released = string.Concat(Rc2Contract.Split('\n').Where(line => !line.Contains(" history")).Select(line => line + "\n")).Trim() + "\n";
+        // History, and with it Refunded, came after the release, and so did the optional Cents field.
+        var shipped = Describe(Shop.Replace("Balances) : IOrderProtocol;", "Balances);"));
         var source = Shop.Replace("Currency Currency);", "Currency Currency, [property: AkkaField(3)] long? Cents);");
-        var migrated = Migrate(source, released);
-        var shipped = migrated.Properties["shipped"]!;
-        var pending = migrated.Properties["unshipped"]!;
-        shipped.Should().Contain("type Shop.Money = Map").And.NotContain("history").And.NotContain("Shop.Refunded").And.NotContain("Cents");
-        pending.Should().Contain("message history").And.Contain("type Shop.Refunded = Map").And.Contain("field Shop.Money 3 = Cents");
-        Validate(source, shipped, pending).GeneratorDiagnostics.Should().BeEmpty();
+        var released = shipped.Split('\n').ToHashSet();
+        string Pending(string code) => string.Concat(Describe(code).Split('\n').Where(line => !released.Contains(line)).Select(line => line + "\n"));
+        shipped.Should().Contain("type Shop.Money = Map").And.NotContain("history").And.NotContain("Shop.Refunded");
+        Validate(source, shipped, Pending(source)).GeneratorDiagnostics.Should().BeEmpty();
 
-        // Money shipped with the earlier messages, while Refunded is used only by the new History.
         var required = source.Replace("long? Cents", "long Cents");
-        Validate(required, shipped, pending.Replace("Int64 nullable optional", "Int64 required"))
-            .GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG061" && d.GetMessage(null).Contains("'type Shop.Money'"));
+        Validate(required, shipped, Pending(required)).GeneratorDiagnostics
+            .Should().ContainSingle(d => d.Id == "AKKASG061" && d.GetMessage(null).Contains("'type Shop.Money'"));
         var refund = source.Replace("Currency Currency) : IOrderEvent", "Currency Currency, [property: AkkaField(3)] int Reason) : IOrderEvent");
-        Validate(refund, shipped, pending + "field Shop.Refunded 3 = Reason: Int32 required\n").GeneratorDiagnostics.Should().BeEmpty();
+        Validate(refund, shipped, Pending(refund)).GeneratorDiagnostics.Should().BeEmpty();
     }
 
     private sealed class TextFile(string path, string text) : AdditionalText

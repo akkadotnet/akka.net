@@ -12,7 +12,6 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using Microsoft.CodeAnalysis;
@@ -25,12 +24,10 @@ public sealed partial class AkkaSerializerGenerator
     private const string ShippedWireBaselineSuffix = ".WireFormat.Shipped.txt";
     private const string UnshippedWireBaselineSuffix = ".WireFormat.Unshipped.txt";
     private const string InspectionRequest = "Akka.WireFormat.Inspect";
-    private const string MigrationRequest = "migrate:";
     private const string WireBaselineSeparator = " = ";
     private const string WireNameSeparator = ": ";
 
     private static readonly Regex RecordNames = new(@"(?<=\b(?:Type|Enum|Formatter))<(?>[^<>]+|(?<open><)|(?<-open>>))*(?(open)(?!))>");
-    private static readonly Regex ExpandedShape = new(@"\bMap\b(?!<)|\bRef<");
 
     private sealed record WireBaselineFile(string Serializer, bool IsShipped, string Path, SourceText? Text)
     {
@@ -41,10 +38,8 @@ public sealed partial class AkkaSerializerGenerator
     private sealed record BaselineEntry(string Value, Location Location);
 
     // Scope groups the rows whose names must stay distinct: the fields of one message, the cases of
-    // one union, the members of one enum, or the serializer's messages. NewKey is the compact key of
-    // a row projected in the expanded rc.2 format.
-    private sealed record WireEntry(string Key, string Name, string Shape, LocationKey Source, string Scope = "",
-        string? RequiredBy = null, string? NewKey = null)
+    // one union, the members of one enum, or the serializer's messages.
+    private sealed record WireEntry(string Key, string Name, string Shape, LocationKey Source, string Scope = "", string? RequiredBy = null)
     {
         public string Value => Name.Length == 0 ? Shape : Name + WireNameSeparator + Shape;
         public string BaselineLine => Key + WireBaselineSeparator + Value;
@@ -75,9 +70,7 @@ public sealed partial class AkkaSerializerGenerator
 
         // Only the tool supplies an in-memory request. Use one projection for both inspection
         // and diagnostics so an inspection can never change the compatibility decision.
-        var request = files.FirstOrDefault(file => Path.GetFileName(file.Path) == InspectionRequest)?.Text?.ToString();
-        var migrate = request?.StartsWith(MigrationRequest, StringComparison.Ordinal) == true;
-        var filter = migrate ? request!.Substring(MigrationRequest.Length) : request;
+        var filter = files.FirstOrDefault(file => Path.GetFileName(file.Path) == InspectionRequest)?.Text?.ToString();
         var tracked = files.Where(file => Path.GetFileName(file.Path) != InspectionRequest)
             .ToLookup(file => file.Serializer, StringComparer.Ordinal);
         var unmatched = new HashSet<string>(tracked.Select(group => group.Key), StringComparer.Ordinal);
@@ -109,16 +102,7 @@ public sealed partial class AkkaSerializerGenerator
             {
                 var (shipped, unshipped) = pair;
                 var current = contract.ToDictionary(row => row.Key, StringComparer.Ordinal);
-                if ((ExpandedRow(shipped, current) ?? ExpandedRow(unshipped, current)) is { } expanded)
-                {
-                    if (!migrate)
-                        context.ReportDiagnostic(Diagnostic.Create(InvalidWireBaseline, expanded,
-                            $"Serializer '{name}' has wire baselines in the format of 1.6.0-rc.2, which repeats each nested type and enum " +
-                            "at every use. Run 'dotnet akka-wire migrate' to rewrite both files. Migrating keeps every shipped entry"));
-                    else if (MigrateWireBaselines(context, name, serializer, shipped, unshipped, contract, locations, compilation) is { } migrated)
-                        properties = properties?.Add("shipped", migrated.Shipped).Add("unshipped", migrated.Unshipped).Add("covered", migrated.Shipped);
-                }
-                else if (HoldsNamedRecords(context, name, shipped, unshipped, current)
+                if (HoldsNamedRecords(context, name, shipped, unshipped, current)
                          && CompareWireBaselines(context, name, shipped, unshipped, current, locations) is var comparison && properties is not null)
                 {
                     // For the tool: the rows that Shipped covers, the rows still pending, and Shipped with new names.
@@ -221,33 +205,6 @@ public sealed partial class AkkaSerializerGenerator
         return valid ? entries : null;
     }
 
-    // 1.6.0-rc.2 wrote a nested type out at each use: a field key below another field, an enum member
-    // keyed by the field that uses it, or a union case whose payload follows in place. It also wrote an
-    // enum field as Int32, which shows only when the enum has no members to list. Returns the first such row.
-    private static Location? ExpandedRow(Dictionary<string, BaselineEntry> entries, Dictionary<string, WireEntry> current)
-    {
-        BaselineEntry? first = null;
-        foreach (var entry in entries)
-        {
-            var parts = entry.Key.Split(' ');
-            var value = entry.Value.Value;
-            var expanded = parts[0] switch
-            {
-                "field" => parts.Length != 3 || !parts[2].All(char.IsDigit) || IsExpandedShape(SplitWireValue(value).Type)
-                    || current.TryGetValue(entry.Key, out var row) && row.Value != value && WithoutEnumNames(row.Value) == value
-                    && RecordReferences(row.Shape).All(name => !current.Keys.Any(key => key.StartsWith("enum " + name + " ", StringComparison.Ordinal))),
-                "enum" => parts.Length != 3 || parts[1].IndexOf('{') >= 0,
-                "case" => SplitWireValue(value).Type is var payload && !payload.StartsWith("Type<", StringComparison.Ordinal)
-                    && !payload.StartsWith("Formatter<", StringComparison.Ordinal),
-                _ => false
-            };
-            if (expanded && (first is null || entry.Value.Location.SourceSpan.Start < first.Location.SourceSpan.Start))
-                first = entry.Value;
-        }
-
-        return first?.Location;
-    }
-
     // Each record that a shipped row names must be shipped too, or a change to it would go unchecked.
     // An enum has no line of its own, so an enum that shipped with no members passes while Unshipped
     // holds every member it has gained.
@@ -274,57 +231,16 @@ public sealed partial class AkkaSerializerGenerator
         return complete;
     }
 
-    private static bool IsExpandedShape(string type) =>
-        (type.IndexOf("Map", StringComparison.Ordinal) >= 0 || type.IndexOf("Ref<", StringComparison.Ordinal) >= 0)
-        && ExpandedShape.IsMatch(WithoutTupleNames(RecordNames.Replace(type, "<>")));
-
-    // Check the old files exactly as 1.6.0-rc.2 did, then ship each compact row that a shipped row became.
-    private static (string Shipped, string Unshipped)? MigrateWireBaselines(SourceProductionContext context, string name,
-        ResolvedSerializer serializer, Dictionary<string, BaselineEntry> shipped, Dictionary<string, BaselineEntry> unshipped,
-        ImmutableArray<WireEntry> contract, LocationBag locations, Compilation compilation)
-    {
-        if (ProjectWireContract(context, serializer, locations, compilation, legacy: true) is not { } expanded
-            || !CompareWireBaselines(context, name, shipped, unshipped, expanded.ToDictionary(row => row.Key, StringComparer.Ordinal), locations, compact: false).Compatible)
-            return null;
-
-        var released = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var row in expanded)
-        {
-            if (shipped.ContainsKey(row.Key))
-                released.Add(row.NewKey ?? row.Key);
-        }
-
-        // A shipped row that names a record ships the record too, so none of its fields can become required.
-        var heads = contract.Where(row => row.Key.StartsWith("message ", StringComparison.Ordinal) || row.Key.StartsWith("type ", StringComparison.Ordinal))
-            .ToDictionary(row => RecordOf(row.Key), row => row.Key, StringComparer.Ordinal);
-        foreach (var row in contract)
-        {
-            if (!released.Contains(row.Key))
-                continue;
-            foreach (var record in RecordReferences(row.Shape))
-            {
-                if (heads.TryGetValue(record, out var head))
-                    released.Add(head);
-            }
-        }
-
-        var newShipped = new StringBuilder();
-        var newUnshipped = new StringBuilder();
-        foreach (var row in contract)
-            (released.Contains(row.Key) ? newShipped : newUnshipped).Append(row.BaselineLine).Append('\n');
-        return (newShipped.ToString(), newUnshipped.ToString());
-    }
-
     // Released holds the current keys that Shipped covers. Renames maps the old name of each renamed
     // nested type or enum to its new one.
     private sealed record WireComparison(bool Compatible, HashSet<string> Released, Dictionary<string, string> Renames);
 
-    // Compact rows also name the records of nested types and enums, so a removed record is reported once
+    // Rows name the records of nested types and enums, so a removed record is reported once
     // instead of at each of its rows. No name of a nested type or enum goes on the wire, so a rename is
     // compatible: its rows are compared under the new name, and only an info asks to refresh Shipped.
     private static WireComparison CompareWireBaselines(SourceProductionContext context, string serializer,
         Dictionary<string, BaselineEntry> shipped, Dictionary<string, BaselineEntry> unshipped,
-        Dictionary<string, WireEntry> current, LocationBag locations, bool compact = true)
+        Dictionary<string, WireEntry> current, LocationBag locations)
     {
         var compatible = true;
         void Break(Location location, string message)
@@ -333,12 +249,11 @@ public sealed partial class AkkaSerializerGenerator
             context.ReportDiagnostic(Diagnostic.Create(ShippedWireContractChanged, location, serializer, message));
         }
 
-        var usage = new WireUsage(current, compact);
+        var usage = new WireUsage(current);
         var renames = new Dictionary<string, string>(StringComparer.Ordinal);
         var promoted = new Dictionary<string, string>(StringComparer.Ordinal);
         var removed = new HashSet<string>(StringComparer.Ordinal);
-        if (compact)
-            FindChangedRecords(shipped, current, renames, promoted, removed);
+        FindChangedRecords(shipped, current, renames, promoted, removed);
         foreach (var rename in renames.OrderBy(rename => rename.Key, StringComparer.Ordinal))
         {
             var head = current.TryGetValue("type " + rename.Value, out var type) ? type
@@ -395,7 +310,7 @@ public sealed partial class AkkaSerializerGenerator
 
         foreach (var entry in unshipped)
         {
-            if (compact && !current.ContainsKey(entry.Key))
+            if (!current.ContainsKey(entry.Key))
                 context.ReportDiagnostic(Diagnostic.Create(UnshippedWireContractOutOfDate, entry.Value.Location,
                     ImmutableDictionary<string, string?>.Empty.Add("serializer", serializer), serializer,
                     $"no longer has '{entry.Key}'. Run 'dotnet akka-wire update', or remove its line from {serializer}{UnshippedWireBaselineSuffix}"));
@@ -409,8 +324,6 @@ public sealed partial class AkkaSerializerGenerator
             if (wire.RequiredBy is { } record && shippedRecords.Contains(record))
                 Break(WireSourceLocation(wire.Source, locations),
                     $"added required '{wire.Key}' to shipped '{record}'{usage.Of(wire.Key)}. Make the field nullable or supply a constructor default");
-            else if (!compact)
-                continue;
             else if (!unshipped.TryGetValue(wire.Key, out var entry))
                 context.ReportDiagnostic(Diagnostic.Create(UnshippedWireContractOutOfDate, WireSourceLocation(wire.Source, locations),
                     ImmutableDictionary<string, string?>.Empty.Add("serializer", serializer), serializer,
@@ -494,7 +407,7 @@ public sealed partial class AkkaSerializerGenerator
     // "type Name" for a nested type or top-level message, "enum Name" for an enum.
     private static string RecordId(string key) => RecordKind(key) + RecordOf(key);
 
-    // The record a compact key belongs to: a manifest, nested type or enum name. None contains a space or a brace.
+    // The record a key belongs to: a manifest, nested type or enum name. None contains a space or a brace.
     private static string RecordOf(string key)
     {
         var start = key.IndexOf(' ') + 1;
@@ -541,14 +454,14 @@ public sealed partial class AkkaSerializerGenerator
     }
 
     // Counts the top-level messages that reach a nested type or enum, for diagnostics only.
-    private sealed class WireUsage(Dictionary<string, WireEntry> current, bool compact)
+    private sealed class WireUsage(Dictionary<string, WireEntry> current)
     {
         private Dictionary<string, HashSet<string>>? _users;
 
         public string Of(string key)
         {
             var record = RecordOf(key);
-            if (!compact || !key.StartsWith("enum ", StringComparison.Ordinal) && !current.ContainsKey("type " + record))
+            if (!key.StartsWith("enum ", StringComparison.Ordinal) && !current.ContainsKey("type " + record))
                 return "";
 
             if (_users is null)

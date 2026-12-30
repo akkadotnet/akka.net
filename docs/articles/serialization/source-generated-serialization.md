@@ -1660,6 +1660,20 @@ A top-level message is named by its manifest, as are union cases, in braces. In 
 union case is named after its union, as in `Shop.Command+Move`, so two unions can share a case name.
 The order of the lines does not matter.
 
+> [!NOTE]
+> The format changed after 1.6.0-rc.2, which wrote a nested type or enum again at each use. The
+> generator does not read baselines in that format, and the build fails. A baseline with only flat
+> messages is the same in both. To regenerate the files from the current code, empty each
+> `WireContracts/*.WireFormat.Shipped.txt` file and run:
+>
+> ```shell
+> dotnet akka-wire update
+> dotnet akka-wire promote
+> ```
+>
+> `update` writes the whole contract to Unshipped and `promote` moves it to Shipped. Run it on code
+> that matches your last release, or move the lines you have not released back to Unshipped.
+
 #### Change a Tracked Serializer
 
 * **Additions** fail with `AKKASG062` until you put the printed line in Unshipped. Lines in Unshipped
@@ -1706,23 +1720,6 @@ are present, `init` requires `--serializer ID`. Without a selector, `update`, `p
 `check` cover all tracked serializers. Use `dotnet akka-wire check --all` to fail if any generated
 serializer in the project is untracked. You can combine `--all` with `--against` in CI.
 
-#### Upgrade Baselines from 1.6.0-rc.2
-
-Version 1.6.0-rc.2 wrote a nested type or enum out again at every field that used it. A baseline
-with only flat messages is still valid. For any other, the build fails with `AKKASG060` and asks you
-to migrate:
-
-```shell
-dotnet akka-wire migrate
-dotnet akka-wire check
-```
-
-`migrate` rewrites every tracked serializer in the project, so it takes no `--serializer`. It first
-checks both files against the code as 1.6.0-rc.2 did. If a shipped entry no longer matches, it fails
-with `AKKASG061` and writes nothing. Otherwise it rewrites both files: everything that was shipped
-stays in Shipped, and pending entries stay in Unshipped. Comments are kept. Running it again changes
-nothing.
-
 #### What Is Not Checked
 
 * A value written by a handwritten formatter appears as `Formatter<Name>`. The generator checks
@@ -1746,11 +1743,10 @@ dotnet akka-wire check --against ../release/WireContracts
 ```
 
 This checks the current code and Shipped files against every released serializer by numeric
-ID. The released copy can still use the format of 1.6.0-rc.2. It catches deleted baselines, edited
-lines, released lines moved to Unshipped, and new required fields written directly into Shipped. A
-renamed field, enum member or message type also fails, so a reviewer can verify that the bytes are
-compatible. A renamed nested type or enum passes, with either name in Shipped, except against a
-release in the format of 1.6.0-rc.2 when the type is a union case: that format names the case's type.
+ID. It catches deleted baselines, edited lines, released lines moved to Unshipped, and new required
+fields written directly into Shipped. A renamed field, enum member or message type also fails, so a
+reviewer can verify that the bytes are compatible. A renamed nested type or enum passes, with either
+name in Shipped.
 
 ## Diagnostics Reference
 
@@ -1822,7 +1818,7 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG057 | Warning | Member hides an annotated base member | A `new` member without `[AkkaField]` has the name of a base member that has one, so the base member is no longer serialized and its data is dropped. Put `[AkkaField]` on the new member (same index) or rename it. See [Inherited Members](#inherited-members). |
 | AKKASG058 | Warning | [AkkaField] member of a public type is not publicly readable | The type has no generated serializer in its declaring assembly. Make the field or getter public, or generate the serializer there. |
 | AKKASG059 | Warning | Nested value type is not sealed | A field and its unsealed `[AkkaSerializable]` nested value type are declared in this compilation. Seal the nested value type so callers can only assign values the serializer can write. |
-| AKKASG060 | Error | Invalid wire baseline | Supply one shipped and one unshipped file for the serializer. Give every entry a unique key. Keep the lines of every nested type and enum that Shipped names. For baselines written by 1.6.0-rc.2, run `dotnet akka-wire migrate`. |
+| AKKASG060 | Error | Invalid wire baseline | Supply one shipped and one unshipped file for the serializer. Give every entry a unique key. Keep the lines of every nested type and enum that Shipped names. |
 | AKKASG061 | Error | Shipped wire contract changed | Restore the shipped entry, or make a field added to a shipped message nullable or defaulted. If you only renamed something, put the printed line in Shipped. |
 | AKKASG062 | Error | Unshipped wire baseline is out of date | Add the line printed in the error to Unshipped, or remove the line it says is stale. |
 | AKKASG063 | Error | Wire shape cannot be tracked by the baseline | The contract is too deep or too large to describe, or a nested type's full name equals a manifest. Rename the type, or remove the serializer's baseline files. |

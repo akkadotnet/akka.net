@@ -318,49 +318,22 @@ public sealed class WireToolSpec : IDisposable
             .Message.Should().Contain("'From' is now 'field value 2', so existing data would be read into the wrong place");
     }
 
-    [Fact(DisplayName = "Should migrate rc.2 baselines once, keep their comments and refuse other commands until then")]
-    public void Should_RewriteBaselines_When_MigratingTheRc2Format()
+    [Theory(DisplayName = "Should fail against the release when a released row moves back to Unshipped, with or without a rename")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Should_FailAgainstRelease_When_ReleasedRowMovesToUnshipped(bool rename)
     {
-        const string source = WireSharedRecordSpec.Shop;
-        var prefix = Path.Combine(Contracts, "Shop.OrderSerializer.WireFormat.");
-        Directory.CreateDirectory(Contracts);
-        File.WriteAllText(prefix + "Shipped.txt", "# Released in 1.0.\n" + WireSharedRecordSpec.Rc2Contract);
-        File.WriteAllText(prefix + "Unshipped.txt", "# Record additions here.\n");
-
-        foreach (var command in new[] { "check", "update", "promote" })
-            Assert.Throws<InvalidOperationException>(() => Run(command, source: source)).Message.Should().Contain("dotnet akka-wire migrate");
-
-        Run("migrate", source: source);
-        File.ReadAllText(prefix + "Shipped.txt").Should().Be("# Released in 1.0.\n" + WireSharedRecordSpec.Contract);
-        File.ReadAllText(prefix + "Unshipped.txt").Should().Be("# Record additions here.\n");
-        Run("check", source: source);
-        Run("migrate", source: source);
-        File.ReadAllText(prefix + "Shipped.txt").Should().Be("# Released in 1.0.\n" + WireSharedRecordSpec.Contract);
-    }
-
-    [Fact(DisplayName = "Should check a migrated project against a release that still has the rc.2 format")]
-    public void Should_CompareWithRc2Release_When_WorkingTreeIsMigrated()
-    {
-        const string source = WireSharedRecordSpec.Shop;
-        var prefix = Path.Combine(Contracts, "Shop.OrderSerializer.WireFormat.");
-        Directory.CreateDirectory(Contracts);
-        File.WriteAllText(prefix + "Shipped.txt", WireSharedRecordSpec.Contract);
-        File.WriteAllText(prefix + "Unshipped.txt", "");
-        var released = _root.CreateSubdirectory("Released").FullName;
-        File.WriteAllText(Path.Combine(released, "Shop.OrderSerializer.WireFormat.Shipped.txt"), WireSharedRecordSpec.Rc2Contract);
-        Run("check", source: source, against: released);
-
-        // A change to both the code and Shipped passes the build, but not the release.
-        var changed = source.Replace("long Amount", "int Amount");
-        File.WriteAllText(prefix + "Shipped.txt", WireSharedRecordSpec.Contract.Replace("Amount: Int64", "Amount: Int32"));
-        Run("check", source: changed);
-        Assert.Throws<InvalidOperationException>(() => Run("check", source: changed, against: released))
-            .Message.Should().Contain("has changed").And.Contain("AKKASG061");
-
-        // So does moving a released row back to Unshipped.
+        var source = rename ? WireSharedRecordSpec.Shop.Replace("Money", "Cash") : WireSharedRecordSpec.Shop;
+        var shipped = rename ? WireSharedRecordSpec.Contract.Replace("Shop.Money", "Shop.Cash") : WireSharedRecordSpec.Contract;
         const string row = "field Shop.Address 3 = Floor: Int32 default(0)";
-        File.WriteAllText(prefix + "Shipped.txt", WireSharedRecordSpec.Contract.Replace(row + "\n", ""));
+        var prefix = Path.Combine(Contracts, "Shop.OrderSerializer.WireFormat.");
+        Directory.CreateDirectory(Contracts);
+        File.WriteAllText(prefix + "Shipped.txt", shipped.Replace(row + "\n", ""));
         File.WriteAllText(prefix + "Unshipped.txt", row + "\n");
+        var released = _root.CreateSubdirectory("Released").FullName;
+        File.WriteAllText(Path.Combine(released, "Shop.OrderSerializer.WireFormat.Shipped.txt"), WireSharedRecordSpec.Contract);
+
+        // The build cannot tell that the row was released, so only the release catches it.
         Run("check", source: source);
         Assert.Throws<InvalidOperationException>(() => Run("check", source: source, against: released))
             .Message.Should().Contain("missing from Shipped").And.Contain(row);
@@ -426,13 +399,6 @@ public sealed class WireToolSpec : IDisposable
     {
         await Assert.ThrowsAsync<ArgumentException>(() =>
             WireTool.ExecuteAsync(arguments.Split(' '), TestContext.Current.CancellationToken));
-    }
-
-    [Fact(DisplayName = "Should migrate every tracked serializer at once")]
-    public async Task Should_RejectSerializer_When_Migrating()
-    {
-        (await Assert.ThrowsAsync<ArgumentException>(() => WireTool.ExecuteAsync(["migrate", "--serializer", "130001"],
-            TestContext.Current.CancellationToken))).Message.Should().Contain("Omit --serializer");
     }
 
     public void Dispose() => _root.Delete(recursive: true);
