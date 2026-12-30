@@ -72,6 +72,19 @@ public sealed class MySqlDialectSpecs
         Assert.DoesNotContain("t.completion_status IN", complete);
     }
 
+    [Fact(DisplayName = "Should_ReuseOnlyMatchingRetrySql_When_GuardsShareABatchSize")]
+    public void Should_ReuseOnlyMatchingRetrySql_When_GuardsShareABatchSize()
+    {
+        var dialect = new MySqlDialect("reminders");
+        RetryGuard[] guards = [RetryGuard.Pending, RetryGuard.Legacy, RetryGuard.AwaitingAck, RetryGuard.Migrated];
+        foreach (var guard in guards)
+        {
+            var sql = dialect.GetBatchConditionalRetriesSql(8, guard);
+            Assert.EndsWith($"AND {BatchSql.RetryPredicate(guard)};", sql);
+            Assert.Same(sql, dialect.GetBatchConditionalRetriesSql(8, guard));
+        }
+    }
+
     [Fact(DisplayName = "Should_IsolateTablesAndCounts_When_ReusingBatchSql")]
     public void Should_IsolateTablesAndCounts_When_ReusingBatchSql()
     {

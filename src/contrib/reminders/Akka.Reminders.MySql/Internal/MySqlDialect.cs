@@ -13,7 +13,10 @@ internal sealed class MySqlDialect
     private readonly string _rowAlias;
     private readonly BatchSql _upserts;
     private readonly BatchSql _inserts;
-    private readonly BatchSql[] _retries;
+    private readonly BatchSql _legacyRetries;
+    private readonly BatchSql _migratedRetries;
+    private readonly BatchSql _pendingRetries;
+    private readonly BatchSql _awaitingAckRetries;
     private readonly BatchSql _completions;
     private readonly BatchSql _activeCompletions;
     private readonly BatchSql _versionedCompletions;
@@ -28,8 +31,10 @@ internal sealed class MySqlDialect
         _rowAlias = tableName.Equals("incoming", StringComparison.OrdinalIgnoreCase) ? "incoming_row" : "incoming";
         _upserts = new BatchSql((sql, count) => BuildBatchUpsertRemindersSql(sql, count, insertIfAbsent: false));
         _inserts = new BatchSql((sql, count) => BuildBatchUpsertRemindersSql(sql, count, insertIfAbsent: true));
-        _retries = Enum.GetValues<RetryGuard>()
-            .Select(guard => new BatchSql((sql, count) => BuildBatchConditionalRetriesSql(sql, count, guard))).ToArray();
+        _legacyRetries = CreateRetryBatch(RetryGuard.Legacy);
+        _migratedRetries = CreateRetryBatch(RetryGuard.Migrated);
+        _pendingRetries = CreateRetryBatch(RetryGuard.Pending);
+        _awaitingAckRetries = CreateRetryBatch(RetryGuard.AwaitingAck);
         _completions = new BatchSql((sql, count) => BuildBatchMarkCompletedSql(sql, count, activeOnly: false));
         _versionedCompletions = new BatchSql((sql, count) => BuildBatchMarkCompletedSql(sql, count, activeOnly: false, checkRevision: true));
         _activeCompletions = new BatchSql((sql, count) => BuildBatchMarkCompletedSql(sql, count, activeOnly: true));
@@ -152,9 +157,16 @@ internal sealed class MySqlDialect
     }
 
     public string GetBatchConditionalRetriesSql(int count, RetryGuard guard = RetryGuard.Legacy)
-        => _retries[(int)guard].Get(count);
+        => guard switch
+        {
+            RetryGuard.Legacy => _legacyRetries.Get(count),
+            RetryGuard.Migrated => _migratedRetries.Get(count),
+            RetryGuard.Pending => _pendingRetries.Get(count),
+            RetryGuard.AwaitingAck => _awaitingAckRetries.Get(count),
+            _ => throw new ArgumentOutOfRangeException(nameof(guard), guard, null)
+        };
 
-    private string BuildBatchConditionalRetriesSql(StringBuilder sql, int count, RetryGuard guard)
+    private BatchSql CreateRetryBatch(RetryGuard guard) => new((sql, count) =>
     {
         if (BatchSql.UsesRevision(guard))
             JoinOccurrences(sql, count, true, (Retry.When, "when"), (Retry.Attempt, "attempt"),
@@ -176,7 +188,7 @@ internal sealed class MySqlDialect
             WHERE t.is_completed = FALSE
               AND {BatchSql.RetryPredicate(guard)};
             """).ToString();
-    }
+    });
 
     public string GetBatchMarkCompletedSql(int count, bool activeOnly = false, bool checkRevision = false)
         => (activeOnly ? _activeCompletions : checkRevision ? _versionedCompletions : _completions).Get(count);
