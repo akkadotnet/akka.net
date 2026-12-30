@@ -9,10 +9,10 @@ With `AutoInitialize` enabled, the SQL providers upgrade the table on first
 use. Allow the storage account to alter the table and create indexes. On
 large tables, plan for the cost of building the index.
 
-With `AutoInitialize` disabled, the single scheduler can still use an older
-table. `WithScheduler` requires the new column. Apply the script for your
-provider before starting scoped schedulers. Adjust identifiers for your
-configured schema and table.
+With `AutoInitialize` disabled, apply the script for your provider before
+starting any scheduler, including a single default scheduler. Adjust identifiers
+for your configured schema and table. Check [retry policy](../retry-policy/README.md)
+and [revision](../revision/README.md) as well.
 
 - [PostgreSQL](postgresql.sql) and [SQL Server](sql-server.sql) check for existing objects.
 - [SQLite](sqlite.sql) is a one-time migration. Check `PRAGMA table_info(scheduled_reminders)` first.

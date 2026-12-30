@@ -1,3 +1,5 @@
+#nullable enable
+
 using Akka.Actor;
 using Akka.Reminders.Storage;
 using Akka.TestKit;
@@ -20,9 +22,10 @@ public partial class ReminderSchedulerTimingSpecs
     }
 
     [Theory(DisplayName = "Should_RetryDelivery_When_CommitLandedButReportedFailure (#151)")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Should_RetryDelivery_When_CommitLandedButReportedFailure(bool throws)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Should_RetryDelivery_When_CommitLandedButReportedFailure(bool throws, bool versioned)
     {
         var storage = new FailableReminderStorage(new InMemoryReminderStorage());
         FailNextCommitAfterApplying(storage, throws);
@@ -30,6 +33,8 @@ public partial class ReminderSchedulerTimingSpecs
         var key = new ReminderKey("ambiguous");
         var due = VirtualTime.Now.AddSeconds(5);
         await ScheduleAsync(scheduler, entity, key, due, interval: null);
+        if (versioned)
+            await storage.UpsertReminderOccurrencesAsync([new ScheduledReminder(entity, key, due, "payload") { Revision = 1 }], Ct);
 
         // The reminder comes due. The commit lands (AwaitingAck) but reports failure, so nothing is sent.
         VirtualTime.Advance(TimeSpan.FromSeconds(5));

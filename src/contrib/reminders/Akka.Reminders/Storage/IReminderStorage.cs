@@ -104,7 +104,11 @@ public sealed record CompletedReminder(
     ReminderKey Key,
     DateTimeOffset DueTimeUtc,
     DateTimeOffset CompletedAt,
-    ReminderCompletionStatus Status = ReminderCompletionStatus.Delivered);
+    ReminderCompletionStatus Status = ReminderCompletionStatus.Delivered)
+{
+    /// <summary>Revision of the pending occurrence observed by the scheduler, when available.</summary>
+    public long? ExpectedRevision { get; init; }
+}
 
 /// <summary>
 /// Tracks a reminder that has been delivered but is awaiting acknowledgement from the recipient.
@@ -120,12 +124,16 @@ public sealed record AwaitingAckReminder(
     ReminderKey Key,
     DateTimeOffset DueTimeUtc,
     DateTimeOffset DeliveredAt,
-    DateTimeOffset AckDeadline);
+    DateTimeOffset AckDeadline)
+{
+    /// <summary>Revision of the pending occurrence observed by the scheduler, when available.</summary>
+    public long? ExpectedRevision { get; init; }
+}
 
 /// <summary>
 /// Updates the timing and attempt metadata of an observed occurrence, optionally completing it.
-/// With an acknowledgement deadline, the occurrence must still be AwaitingAck with that deadline.
-/// Otherwise it must still be Pending with the observed scheduled time and attempt count.
+/// The occurrence must still be in its observed state (Pending or AwaitingAck) and at its observed
+/// revision. For legacy rows, compare the acknowledgement deadline or the scheduled time and attempt count.
 /// </summary>
 /// <param name="Observed">The occurrence as read before deciding to retry.</param>
 /// <param name="When">The new scheduled time, or the observed time for a terminal attempt.</param>
@@ -157,8 +165,17 @@ public sealed record ReminderMutationBatch(
     /// <summary>Complete occurrences only while Pending or AwaitingAck; absent and terminal rows are unchanged.</summary>
     public IReadOnlyList<CompletedReminder> ActiveCompletions { get; init; } = [];
 
-    /// <summary>Apply retries only to occurrences that still match the observed attempt. A mismatch is a successful no-op.</summary>
+    /// <summary>
+    /// Apply retries only to matching attempts. A stale versioned pending retry rejects the batch
+    /// so any recurring successor rolls back too. Stale acknowledgement retries are skipped.
+    /// </summary>
     public IReadOnlyList<ConditionalReminderRetry> ConditionalRetries { get; init; } = [];
+
+    // Only evaluated on failure. A rejected pending revision means the entire batch rolled back.
+    internal bool ChecksPendingRevision =>
+        AwaitingAckReminders.Any(r => r.ExpectedRevision.HasValue) ||
+        CompletedReminders.Any(r => r.ExpectedRevision.HasValue) ||
+        ConditionalRetries.Any(r => r.Observed.Revision.HasValue && !r.Observed.AckDeadlineUtc.HasValue);
 
     public bool IsEmpty => PendingUpserts.Count == 0 && CompletedReminders.Count == 0 && AwaitingAckReminders.Count == 0
                            && PendingInserts.Count == 0 && ActiveCompletions.Count == 0 && ConditionalRetries.Count == 0;

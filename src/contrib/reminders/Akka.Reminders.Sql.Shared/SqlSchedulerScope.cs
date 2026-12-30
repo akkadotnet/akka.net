@@ -7,10 +7,13 @@ namespace Akka.Reminders.Sql.Shared;
 
 internal sealed class SqlSchedulerScope
 {
+    internal static readonly SqlSchedulerScope Default = new(null, []);
+    internal static readonly SqlSchedulerScope UnprefixedDefault = new(null, [], bindWithoutPrefix: true);
+    internal static readonly SqlSchedulerScope PascalCaseDefault = new(null, [], pascalCase: true);
+
     private readonly string _parameterName;
     private readonly string? _scope;
     internal string Predicate { get; }
-    internal bool IsNamed => _scope != null;
 
     internal SqlSchedulerScope(string? scope, IReadOnlyCollection<string> regions,
         bool pascalCase = false, bool bindWithoutPrefix = false)
@@ -23,27 +26,23 @@ internal sealed class SqlSchedulerScope
         _scope = scope;
         _parameterName = bindWithoutPrefix ? "Scope" : "@Scope";
         var column = pascalCase ? "[Scope]" : "scope";
-        Predicate = IsNamed ? $"{column} = @Scope AND " : $"{column} = 'default' AND ";
+        Predicate = scope != null ? $"{column} = @Scope AND " : $"{column} = 'default' AND ";
     }
 
     internal void Bind(DbCommand command)
     {
-        if (_scope == null)
-            return;
+        if (_scope != null)
+            BindValue(command, _scope);
+    }
 
+    internal void BindInsert(DbCommand command) => BindValue(command, _scope ?? "default");
+
+    private void BindValue(DbCommand command, string value)
+    {
         var parameter = command.CreateParameter();
         parameter.ParameterName = _parameterName;
         parameter.DbType = DbType.String;
-        parameter.Value = _scope;
+        parameter.Value = value;
         command.Parameters.Add(parameter);
-    }
-
-    internal static SqlSchedulerScope? Resolve(SqlSchedulerScope? configured, bool hasColumn, bool pascalCase = false)
-    {
-        if (hasColumn)
-            return configured ?? new SqlSchedulerScope(null, [], pascalCase);
-        if (configured != null)
-            throw new InvalidOperationException("WithScheduler requires the scope column. Enable AutoInitialize or apply the SQL migration in docs/migrations/scope.");
-        return null;
     }
 }

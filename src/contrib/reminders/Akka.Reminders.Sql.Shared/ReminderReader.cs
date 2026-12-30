@@ -23,7 +23,8 @@ internal readonly struct UtcDateTimeValues : IReminderValues
 internal enum ReminderScan
 {
     Due,
-    TimedOut
+    TimedOut,
+    Listing
 }
 
 internal readonly record struct ReminderPage(List<ScheduledReminder> Reminders, int Skipped,
@@ -39,12 +40,12 @@ internal sealed class ReminderReader<TValues>(Akka.Serialization.Serialization s
     Func<string> aggregateSql, Func<string> nextTimeSql, Action<DbCommand, int> bindSkip, bool pascalCase = false)
     where TValues : struct, IReminderValues
 {
-    // The available columns and scheduler scope are established on first storage use.
+    // The scheduler scope is established on first storage use.
     private readonly Lazy<string> _aggregateSql = new(aggregateSql);
     private readonly Lazy<string> _nextTimeSql = new(nextTimeSql);
 
     internal async Task<ReminderPage> ReadBatchAsync(DbCommand command, ReminderScan scan, int maxCount,
-        DateTimeOffset now, bool includeRetryPolicy, CancellationToken cancellationToken)
+        DateTimeOffset now, CancellationToken cancellationToken)
     {
         var timedOut = scan == ReminderScan.TimedOut;
         var selectSql = timedOut ? timedOutSql : dueSql;
@@ -62,7 +63,7 @@ internal sealed class ReminderReader<TValues>(Akka.Serialization.Serialization s
             if (!await reader.ReadAsync(cancellationToken))
                 break;
 
-            var columns = new ReminderColumns(reader, includeRetryPolicy, timedOut, pascalCase);
+            var columns = new ReminderColumns(reader, scan, pascalCase);
             var rows = 0;
             var widen = false;
             do
@@ -92,7 +93,10 @@ internal sealed class ReminderReader<TValues>(Akka.Serialization.Serialization s
                     widen = true;
                     if (!timedOut && ex.DeliveryDeadlineUtc <= now)
                     {
-                        var row = new CompletedReminder(ex.Entity, ex.Key, ex.DueTimeUtc, now, ReminderCompletionStatus.Failed);
+                        var row = new CompletedReminder(ex.Entity, ex.Key, ex.DueTimeUtc, now, ReminderCompletionStatus.Failed)
+                        {
+                            ExpectedRevision = TValues.ReadInt64(reader, columns.Revision)
+                        };
                         log.Error(ex, "Marking reminder occurrence {0} as Failed", row);
                         (failed ??= []).Add(row);
                     }
@@ -144,7 +148,7 @@ internal sealed class ReminderReader<TValues>(Akka.Serialization.Serialization s
     }
 
     internal async Task<IReadOnlyList<ScheduledReminder>> ReadListingAsync(DbCommand command, int take,
-        int skip, bool includeRetryPolicy, CancellationToken cancellationToken)
+        int skip, CancellationToken cancellationToken)
     {
         // An unreadable row does not consume an offset. Limit the prefix on the server,
         // then widen it only when the page is short and more rows may exist.
@@ -162,7 +166,8 @@ internal sealed class ReminderReader<TValues>(Akka.Serialization.Serialization s
             var remainingSkip = skip;
             limitParameter.Value = limit;
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            var columns = new ReminderColumns(reader, includeRetryPolicy, pascalCase: pascalCase);
+            // Entity listings omit the scheduler's concurrency token.
+            var columns = new ReminderColumns(reader, ReminderScan.Listing, pascalCase);
             var rows = 0;
             while (reminders.Count < take && await reader.ReadAsync(cancellationToken))
             {
@@ -194,9 +199,9 @@ internal sealed class ReminderReader<TValues>(Akka.Serialization.Serialization s
         return reminders;
     }
 
-    internal ScheduledReminder ReadAwaitingAck(IDataRecord reader, bool includeRetryPolicy)
+    internal ScheduledReminder ReadAwaitingAck(IDataRecord reader)
     {
-        var columns = new ReminderColumns(reader, includeRetryPolicy, includeAckDeadline: true, pascalCase: pascalCase);
+        var columns = new ReminderColumns(reader, ReminderScan.TimedOut, pascalCase);
         var identity = ReadIdentity(reader, in columns);
         return ReadReminderFromReader(reader, in columns, in identity);
     }
@@ -233,9 +238,8 @@ internal sealed class ReminderReader<TValues>(Akka.Serialization.Serialization s
             deliveryDeadlineUtc,
             identity.DueTimeUtc)
         {
-            RetryPolicy = columns.RetryPolicy >= 0
-                ? (ReminderRetryPolicy)TValues.ReadInt32(reader, columns.RetryPolicy)
-                : default,
+            Revision = columns.Revision >= 0 ? TValues.ReadInt64(reader, columns.Revision) : null,
+            RetryPolicy = (ReminderRetryPolicy)TValues.ReadInt32(reader, columns.RetryPolicy),
             AckDeadlineUtc = columns.AckDeadline >= 0 ? ReadNullableTimestamp(reader, columns.AckDeadline) : null
         };
     }

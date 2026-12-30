@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS reminders.scheduled_reminders (
     attempt_count INTEGER NOT NULL DEFAULT 0,
     retry_policy INTEGER NOT NULL DEFAULT 0,
     scope VARCHAR(255) NOT NULL DEFAULT 'default',
+    revision BIGINT NOT NULL DEFAULT 0,
     last_failure_reason TEXT NULL,
     max_delivery_window_ticks BIGINT NULL,
     delivery_deadline_utc TIMESTAMP WITH TIME ZONE NULL,

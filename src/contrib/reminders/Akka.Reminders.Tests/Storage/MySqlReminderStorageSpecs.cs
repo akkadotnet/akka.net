@@ -23,7 +23,7 @@ public sealed class MySqlFixture : IAsyncLifetime
     public ValueTask DisposeAsync() => _container.DisposeAsync();
 }
 
-public sealed class MySqlReminderStorageSpecs(MySqlFixture fixture) : SqlReminderStorageSpecBase, IClassFixture<MySqlFixture>
+public sealed class MySqlReminderStorageSpecs(MySqlFixture fixture) : DistributedReminderStorageSpecBase, IClassFixture<MySqlFixture>
 {
     private readonly ActorSystem _system = ActorSystem.Create("mysql-reminders");
     private readonly MySqlReminderStorageSettings _settings = MySqlReminderStorageSettings.Create(
@@ -193,6 +193,63 @@ public sealed class MySqlReminderStorageSpecs(MySqlFixture fixture) : SqlReminde
         }
 
         Assert.Equal(await DefinitionAsync("scheduled_reminders"), await DefinitionAsync(_settings.TableName));
+    }
+
+    [Fact(DisplayName = "Manual MySQL retry policy migration preserves existing reminders")]
+    public async Task Should_PreserveReminders_When_ManuallyAddingRetryPolicy()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var row = CreateTestReminder(when: WholeSecondNow());
+        Assert.True(await Storage!.UpsertReminderOccurrencesAsync([row], ct));
+        await using var connection = new MySqlConnection(_settings.ConnectionString);
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"ALTER TABLE `{_settings.TableName}` DROP COLUMN retry_policy;";
+        await command.ExecuteNonQueryAsync(ct);
+
+        var storage = new MySqlReminderStorage(_settings with { AutoInitialize = false }, _system);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => storage.GetRemindersOverviewAsync(row.When, ct));
+        Assert.Contains("retry_policy", error.Message);
+        var script = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "RetryPolicyMigrations", "mysql.sql"), ct);
+        command.CommandText = script.Replace("`scheduled_reminders`", $"`{_settings.TableName}`");
+        await command.ExecuteNonQueryAsync(ct);
+        var existing = Assert.Single((await storage.GetNextRemindersAsync(row.When, row.When, new ReminderBatchSize(1), ct)).Reminders);
+        Assert.Equal(row.Key, existing.Key);
+        Assert.Equal(ReminderRetryPolicy.UseConfiguredAttemptLimit, existing.RetryPolicy);
+    }
+
+    [Fact(DisplayName = "Concurrent MySQL schedulers can initialize the same legacy reminder table")]
+    public async Task Should_AddScopeAndRevisionOnce_When_SchedulersInitializeConcurrently()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var now = WholeSecondNow();
+        var row = CreateTestReminder(when: now);
+        Assert.True(await Storage!.UpsertReminderOccurrencesAsync([row], ct));
+        await using var connection = new MySqlConnection(_settings.ConnectionString);
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"ALTER TABLE `{_settings.TableName}` DROP INDEX ix_scope_due, DROP COLUMN retry_policy, DROP COLUMN scope, DROP COLUMN revision;";
+        await command.ExecuteNonQueryAsync(ct);
+
+        var manual = new MySqlReminderStorage(_settings with { AutoInitialize = false }, _system);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => manual.GetRemindersOverviewAsync(now, ct));
+        Assert.Contains("retry_policy", error.Message);
+        Assert.Contains("scope", error.Message);
+        Assert.Contains("revision", error.Message);
+
+        var readers = Enumerable.Range(0, 4).Select(_ =>
+        {
+            var store = new MySqlReminderStorage(_settings, _system);
+            return store.GetNextRemindersAsync(now, now, new ReminderBatchSize(1), ct);
+        });
+        var results = await Task.WhenAll(readers);
+        Assert.All(results, result => Assert.Equal(0L, Assert.Single(result.Reminders).Revision));
+        command.CommandText = $"SELECT scope, revision, retry_policy FROM `{_settings.TableName}`;";
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        Assert.True(await reader.ReadAsync(ct));
+        Assert.Equal("default", reader.GetString(0));
+        Assert.Equal(0L, reader.GetInt64(1));
+        Assert.Equal(0, reader.GetInt32(2));
     }
 
     [Fact(DisplayName = "Should_LeaveMissingTableAbsent_When_AutoInitializeIsDisabled")]

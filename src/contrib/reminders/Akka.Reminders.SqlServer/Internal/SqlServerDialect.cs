@@ -12,22 +12,23 @@ internal sealed class SqlServerDialect
 {
     public static readonly SqlServerDialect Instance = new();
 
-    private static readonly BatchSql Upserts = BatchSql.UpsertRows(true);
-    private static readonly BatchSql LegacyUpserts = BatchSql.UpsertRows(false);
+    private SqlServerDialect() { }
+
+    private static readonly BatchSql Upserts = BatchSql.UpsertRows();
     private static readonly BatchSql Completions = OccurrenceRows();
     private static readonly BatchSql AwaitingAck = OccurrenceRows(Occurrence.Delivered, Occurrence.AckDeadline);
+    private static readonly BatchSql VersionedCompletions = OccurrenceRows(Occurrence.Revision);
+    private static readonly BatchSql VersionedAwaitingAck = OccurrenceRows(Occurrence.Delivered, Occurrence.AckDeadline, Occurrence.Revision);
     private static readonly BatchSql Acknowledgements = OccurrenceRows(Occurrence.Acked);
 
-    private static BatchSql OccurrenceRows(params BatchParameter[] timestamps)
+    private static BatchSql OccurrenceRows(params BatchParameter[] fields)
         => BatchSql.Rows((sql, i) =>
         {
             sql.Append($"({Occurrence.Region[i]}, {Occurrence.EntityId[i]}, {Occurrence.Key[i]}, {Occurrence.Due[i]}");
-            foreach (var timestamp in timestamps)
-                sql.Append($", {timestamp[i]}");
+            foreach (var field in fields)
+                sql.Append($", {field[i]}");
             sql.Append(')');
         });
-
-    private SqlServerDialect() { }
 
     internal static string QualifyTableName(string schemaName, string tableName)
         => $"{QuoteIdentifier(schemaName)}.{QuoteIdentifier(tableName)}";
@@ -63,6 +64,7 @@ internal sealed class SqlServerDialect
                     AttemptCount INT NOT NULL DEFAULT 0,
                     RetryPolicy INT NOT NULL DEFAULT 0,
                     [Scope] NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL DEFAULT N'default',
+                    Revision BIGINT NOT NULL DEFAULT 0,
                     LastFailureReason NVARCHAR(MAX) NULL,
                     MaxDeliveryWindowTicks BIGINT NULL,
                     DeliveryDeadlineUtc DATETIME2 NULL,
@@ -91,6 +93,9 @@ internal sealed class SqlServerDialect
             IF COL_LENGTH({QuoteLiteral(fullTableName)}, 'RetryPolicy') IS NULL
                 ALTER TABLE {fullTableName} ADD RetryPolicy INT NOT NULL DEFAULT 0;
 
+            IF COL_LENGTH({QuoteLiteral(fullTableName)}, 'Revision') IS NULL
+                ALTER TABLE {fullTableName} ADD Revision BIGINT NOT NULL DEFAULT 0;
+
             IF COL_LENGTH({QuoteLiteral(fullTableName)}, 'Scope') IS NULL
                 ALTER TABLE {fullTableName} ADD [Scope] NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL DEFAULT N'default';
 
@@ -100,22 +105,22 @@ internal sealed class SqlServerDialect
             """;
     }
 
-    public string GetBatchUpsertRemindersSql(string schemaName, string tableName, int count, bool insertIfAbsent = false, bool includeRetryPolicy = true, bool scoped = false)
+    public string GetBatchUpsertRemindersSql(string schemaName, string tableName, int count, bool insertIfAbsent = false)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
-        var retryPolicyColumn = includeRetryPolicy ? "RetryPolicy, " : "";
-        var values = (includeRetryPolicy ? Upserts : LegacyUpserts).Get(count);
+        var values = Upserts.Get(count);
 
         var whenMatched = insertIfAbsent ? "" : $"""
             WHEN MATCHED THEN
                 UPDATE SET
+                    Revision = target.Revision + 1,
                     WhenUtc = source.WhenUtc,
                     RepeatIntervalTicks = source.RepeatIntervalTicks,
                     SerializerId = source.SerializerId,
                     Manifest = source.Manifest,
                     Payload = source.Payload,
                     AttemptCount = source.AttemptCount,
-                    {(includeRetryPolicy ? "RetryPolicy = source.RetryPolicy," : "")}
+                    RetryPolicy = source.RetryPolicy,
                     LastFailureReason = source.LastFailureReason,
                     MaxDeliveryWindowTicks = source.MaxDeliveryWindowTicks,
                     DeliveryDeadlineUtc = source.DeliveryDeadlineUtc,
@@ -131,7 +136,7 @@ internal sealed class SqlServerDialect
             USING (VALUES
                 {values}
             ) AS source(ShardRegionName, EntityId, ReminderKey, WhenUtc, DueTimeUtc, RepeatIntervalTicks,
-                        SerializerId, Manifest, Payload, AttemptCount, {retryPolicyColumn}LastFailureReason,
+                        SerializerId, Manifest, Payload, AttemptCount, RetryPolicy, LastFailureReason,
                         MaxDeliveryWindowTicks, DeliveryDeadlineUtc)
             ON target.ShardRegionName = source.ShardRegionName
                AND target.EntityId = source.EntityId
@@ -140,30 +145,29 @@ internal sealed class SqlServerDialect
             {whenMatched}
             WHEN NOT MATCHED THEN
                 INSERT (ShardRegionName, EntityId, ReminderKey, WhenUtc, DueTimeUtc, RepeatIntervalTicks,
-                        SerializerId, Manifest, Payload, AttemptCount, {retryPolicyColumn}LastFailureReason,
+                        SerializerId, Manifest, Payload, AttemptCount, RetryPolicy, LastFailureReason,
                         MaxDeliveryWindowTicks, DeliveryDeadlineUtc,
-                        IsCompleted, CompletedAtUtc, CompletionStatus, DeliveredAtUtc, AckDeadlineUtc{(scoped ? ", [Scope]" : "")})
+                        IsCompleted, CompletedAtUtc, CompletionStatus, DeliveredAtUtc, AckDeadlineUtc, [Scope], Revision)
                 VALUES (source.ShardRegionName, source.EntityId, source.ReminderKey, source.WhenUtc, source.DueTimeUtc,
                         source.RepeatIntervalTicks, source.SerializerId, source.Manifest, source.Payload,
-                        source.AttemptCount, {(includeRetryPolicy ? "source.RetryPolicy, " : "")}source.LastFailureReason, source.MaxDeliveryWindowTicks,
-                        source.DeliveryDeadlineUtc, 0, NULL, 'Pending', NULL, NULL{(scoped ? ", @Scope" : "")});
+                        source.AttemptCount, source.RetryPolicy, source.LastFailureReason, source.MaxDeliveryWindowTicks,
+                        source.DeliveryDeadlineUtc, 0, NULL, 'Pending', NULL, NULL, @Scope, 1);
             """;
     }
 
-    public string GetSelectDueRemindersSql(string schemaName, string tableName, int maxCount, bool includeRetryPolicy = true, SqlSchedulerScope? scope = null)
+    public string GetSelectDueRemindersSql(string schemaName, string tableName, int maxCount, SqlSchedulerScope scope)
     {
         if (maxCount < 1)
             throw new ArgumentOutOfRangeException(nameof(maxCount), "maxCount must be greater than or equal to 1.");
 
         var fullTableName = QualifyTableName(schemaName, tableName);
-        var retryPolicyColumn = includeRetryPolicy ? "RetryPolicy, " : "";
 
         return $"""
             SELECT TOP ({maxCount}) ShardRegionName, EntityId, ReminderKey, WhenUtc, DueTimeUtc, RepeatIntervalTicks,
-                   SerializerId, Manifest, Payload, AttemptCount, {retryPolicyColumn}LastFailureReason,
-                   MaxDeliveryWindowTicks, DeliveryDeadlineUtc
+                   SerializerId, Manifest, Payload, AttemptCount, RetryPolicy, LastFailureReason,
+                   MaxDeliveryWindowTicks, DeliveryDeadlineUtc, Revision
             FROM {fullTableName}
-            WHERE {scope?.Predicate}IsCompleted = 0
+            WHERE {scope.Predicate}IsCompleted = 0
               AND CompletionStatus = 'Pending'
               AND WhenUtc <= @UntilDeadline
               AND (DeliveryDeadlineUtc IS NULL OR DeliveryDeadlineUtc > @Now OR RepeatIntervalTicks IS NOT NULL)
@@ -171,14 +175,29 @@ internal sealed class SqlServerDialect
             """;
     }
 
-    public string GetBatchConditionalRetriesSql(string schemaName, string tableName, int count)
+    public string GetBatchConditionalRetriesSql(string schemaName, string tableName, int count, RetryGuard guard = RetryGuard.Legacy)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
-        var values = BatchSql.RetryRows.Get(count);
+        var expected = BatchSql.UsesRevision(guard) ? "expected_revision" : "expected_when, expected_attempt, expected_ack";
+        var values = (BatchSql.UsesRevision(guard) ? BatchSql.VersionedRetryRows : BatchSql.RetryRows).Get(count);
+
+        const string legacy = """
+            ((t.CompletionStatus = 'AwaitingAck' AND t.AckDeadlineUtc = v.expected_ack)
+             OR (t.CompletionStatus = 'Pending' AND v.expected_ack IS NULL
+                 AND t.WhenUtc = v.expected_when AND t.AttemptCount = v.expected_attempt))
+            """;
+        var predicate = guard switch
+        {
+            RetryGuard.Pending => "t.CompletionStatus = 'Pending' AND t.Revision = v.expected_revision",
+            RetryGuard.AwaitingAck => "t.CompletionStatus = 'AwaitingAck' AND t.Revision = v.expected_revision",
+            RetryGuard.Migrated => "t.Revision = 0 AND " + legacy,
+            _ => legacy
+        };
 
         return $"""
             UPDATE t
-            SET WhenUtc = v.retry_at,
+            SET Revision = t.Revision + 1,
+                WhenUtc = v.retry_at,
                 AttemptCount = v.retry_attempt,
                 LastFailureReason = v.reason,
                 CompletionStatus = v.status,
@@ -187,20 +206,19 @@ internal sealed class SqlServerDialect
                 DeliveredAtUtc = NULL,
                 AckDeadlineUtc = NULL
             FROM {fullTableName} AS t
-            INNER JOIN (VALUES {values}) AS v(region, entity, reminder, due, expected_when, expected_attempt, expected_ack, retry_at, retry_attempt, reason, status, completed_at)
+            INNER JOIN (VALUES {values}) AS v(region, entity, reminder, due, {expected}, retry_at, retry_attempt, reason, status, completed_at)
                 ON t.ShardRegionName = v.region AND t.EntityId = v.entity
               AND t.ReminderKey = v.reminder AND t.DueTimeUtc = v.due
               AND t.IsCompleted = 0
-              AND ((t.CompletionStatus = 'AwaitingAck' AND t.AckDeadlineUtc = v.expected_ack)
-                   OR (t.CompletionStatus = 'Pending' AND v.expected_ack IS NULL
-                       AND t.WhenUtc = v.expected_when AND t.AttemptCount = v.expected_attempt));
+              AND {predicate};
+            {CaptureRowCount}
             """;
     }
 
-    public string GetBatchMarkCompletedSql(string schemaName, string tableName, int count, bool activeOnly = false)
+    public string GetBatchMarkCompletedSql(string schemaName, string tableName, int count, bool activeOnly = false, bool checkRevision = false)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
-        var values = Completions.Get(count);
+        var values = (checkRevision ? VersionedCompletions : Completions).Get(count);
 
         return $"""
             UPDATE t
@@ -212,17 +230,18 @@ internal sealed class SqlServerDialect
             FROM {fullTableName} t
             INNER JOIN (VALUES
                 {values}
-            ) AS v(ShardRegionName, EntityId, ReminderKey, DueTimeUtc)
+            ) AS v(ShardRegionName, EntityId, ReminderKey, DueTimeUtc{(checkRevision ? ", ExpectedRevision" : "")})
             ON t.ShardRegionName = v.ShardRegionName
                AND t.EntityId = v.EntityId
                AND t.ReminderKey = v.ReminderKey
                AND t.DueTimeUtc = v.DueTimeUtc
+               {(checkRevision ? "AND t.Revision = v.ExpectedRevision AND t.IsCompleted = 0 AND t.CompletionStatus = 'Pending'" : "")}
             {(activeOnly ? "WHERE t.CompletionStatus IN ('Pending', 'AwaitingAck')" : "")};
             {CaptureRowCount}
             """;
     }
 
-    public string GetExpireRemindersSql(string schemaName, string tableName, SqlSchedulerScope? scope = null)
+    public string GetExpireRemindersSql(string schemaName, string tableName, SqlSchedulerScope scope)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
 
@@ -233,7 +252,7 @@ internal sealed class SqlServerDialect
                 CompletionStatus = 'Expired',
                 DeliveredAtUtc = NULL,
                 AckDeadlineUtc = NULL
-            WHERE {scope?.Predicate}IsCompleted = 0
+            WHERE {scope.Predicate}IsCompleted = 0
               AND DeliveryDeadlineUtc IS NOT NULL
               AND DeliveryDeadlineUtc <= @Now
               AND (CompletionStatus <> 'Pending' OR RepeatIntervalTicks IS NULL);
@@ -241,38 +260,38 @@ internal sealed class SqlServerDialect
             """;
     }
 
-    public string GetCleanupSql(string schemaName, string tableName, SqlSchedulerScope? scope = null)
+    public string GetCleanupSql(string schemaName, string tableName, SqlSchedulerScope scope)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
 
         return $"""
             DELETE FROM {fullTableName}
-            WHERE {scope?.Predicate}IsCompleted = 1
+            WHERE {scope.Predicate}IsCompleted = 1
               AND CompletedAtUtc < @OlderThan;
             """;
     }
 
-    public string GetOverviewAggregateSql(string schemaName, string tableName, SqlSchedulerScope? scope = null)
+    public string GetOverviewAggregateSql(string schemaName, string tableName, SqlSchedulerScope scope)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
 
         return $"""
             SELECT COUNT(*) AS TotalCount, MIN(WhenUtc) AS NextWhenUtc
             FROM {fullTableName}
-            WHERE {scope?.Predicate}IsCompleted = 0
+            WHERE {scope.Predicate}IsCompleted = 0
               AND CompletionStatus = 'Pending'
               AND (DeliveryDeadlineUtc IS NULL OR DeliveryDeadlineUtc > @Now OR RepeatIntervalTicks IS NOT NULL);
             """;
     }
 
-    public string GetNextReminderTimeSql(string schemaName, string tableName, SqlSchedulerScope? scope = null)
+    public string GetNextReminderTimeSql(string schemaName, string tableName, SqlSchedulerScope scope)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
 
         return $"""
             SELECT WhenUtc
             FROM {fullTableName}
-            WHERE {scope?.Predicate}IsCompleted = 0
+            WHERE {scope.Predicate}IsCompleted = 0
               AND CompletionStatus = 'Pending'
               AND (DeliveryDeadlineUtc IS NULL OR DeliveryDeadlineUtc > @Now OR RepeatIntervalTicks IS NOT NULL)
             ORDER BY WhenUtc ASC
@@ -316,14 +335,13 @@ internal sealed class SqlServerDialect
             """;
     }
 
-    public string GetFetchRemindersSql(string schemaName, string tableName, bool includeRetryPolicy = true, bool paged = true)
+    public string GetFetchRemindersSql(string schemaName, string tableName, bool paged = true)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
-        var retryPolicyColumn = includeRetryPolicy ? "RetryPolicy, " : "";
 
         return $"""
             SELECT {(paged ? "TOP (@Limit) " : "")}ShardRegionName, EntityId, ReminderKey, WhenUtc, DueTimeUtc, RepeatIntervalTicks,
-                   SerializerId, Manifest, Payload, AttemptCount, {retryPolicyColumn}LastFailureReason,
+                   SerializerId, Manifest, Payload, AttemptCount, RetryPolicy, LastFailureReason,
                    MaxDeliveryWindowTicks, DeliveryDeadlineUtc
             FROM {fullTableName}
             WHERE ShardRegionName = @ShardRegionName
@@ -336,10 +354,10 @@ internal sealed class SqlServerDialect
             """;
     }
 
-    public string GetBatchMarkAsAwaitingAckSql(string schemaName, string tableName, int count)
+    public string GetBatchMarkAsAwaitingAckSql(string schemaName, string tableName, int count, bool checkRevision = false)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
-        var values = AwaitingAck.Get(count);
+        var values = (checkRevision ? VersionedAwaitingAck : AwaitingAck).Get(count);
 
         return $"""
             UPDATE t
@@ -349,31 +367,31 @@ internal sealed class SqlServerDialect
             FROM {fullTableName} t
             INNER JOIN (VALUES
                 {values}
-            ) AS v(ShardRegionName, EntityId, ReminderKey, DueTimeUtc, DeliveredAtUtc, AckDeadlineUtc)
+            ) AS v(ShardRegionName, EntityId, ReminderKey, DueTimeUtc, DeliveredAtUtc, AckDeadlineUtc{(checkRevision ? ", ExpectedRevision" : "")})
             ON t.ShardRegionName = v.ShardRegionName
                AND t.EntityId = v.EntityId
                AND t.ReminderKey = v.ReminderKey
                AND t.DueTimeUtc = v.DueTimeUtc
             WHERE t.IsCompleted = 0
-              AND t.CompletionStatus = 'Pending';
+              AND t.CompletionStatus = 'Pending'
+              {(checkRevision ? "AND t.Revision = v.ExpectedRevision" : "")};
             {CaptureRowCount}
             """;
     }
 
-    public string GetTimedOutAckRemindersSql(string schemaName, string tableName, int maxCount, bool includeRetryPolicy = true, SqlSchedulerScope? scope = null)
+    public string GetTimedOutAckRemindersSql(string schemaName, string tableName, int maxCount, SqlSchedulerScope scope)
     {
         if (maxCount < 1)
             throw new ArgumentOutOfRangeException(nameof(maxCount), "maxCount must be greater than or equal to 1.");
 
         var fullTableName = QualifyTableName(schemaName, tableName);
-        var retryPolicyColumn = includeRetryPolicy ? "RetryPolicy, " : "";
 
         return $"""
             SELECT TOP ({maxCount}) ShardRegionName, EntityId, ReminderKey, WhenUtc, DueTimeUtc, RepeatIntervalTicks,
-                   SerializerId, Manifest, Payload, AttemptCount, {retryPolicyColumn}LastFailureReason,
-                   MaxDeliveryWindowTicks, DeliveryDeadlineUtc, AckDeadlineUtc
+                   SerializerId, Manifest, Payload, AttemptCount, RetryPolicy, LastFailureReason,
+                   MaxDeliveryWindowTicks, DeliveryDeadlineUtc, AckDeadlineUtc, Revision
             FROM {fullTableName}
-            WHERE {scope?.Predicate}CompletionStatus = 'AwaitingAck'
+            WHERE {scope.Predicate}CompletionStatus = 'AwaitingAck'
               AND IsCompleted = 0
               AND AckDeadlineUtc <= @Now
             ORDER BY AckDeadlineUtc ASC;

@@ -19,6 +19,30 @@ public sealed class ReminderConfigurationBuilder
 
     internal List<RoleScheduler> Schedulers { get; } = [];
     internal bool HasStorage => _storageFactory != null;
+    internal bool DistributedWritesEnabled { get; private set; }
+    internal TimeSpan? DistributedWriteRefreshInterval { get; private set; }
+
+    /// <summary>
+    /// Persists scheduling and cancellation requests through one local writer. The singleton
+    /// still handles delivery and acknowledgements.
+    /// </summary>
+    /// <remarks>
+    /// Enable on every node that can host a scheduler singleton so polling and due-time
+    /// hints continue to work after failover. Other nodes can omit this option to send
+    /// writes through the singleton proxy. Requires <see cref="IDistributedReminderStorage"/>
+    /// such as PostgreSQL, MySQL or SQL Server. SQLite and in-memory storage are unsupported.
+    /// </remarks>
+    /// <param name="refreshInterval">How often an idle scheduler checks for missed writes.
+    /// Defaults to five seconds. Successful schedules also send a best-effort due-time hint.</param>
+    public ReminderConfigurationBuilder WithDistributedWrites(TimeSpan? refreshInterval = null)
+    {
+        var interval = refreshInterval ?? TimeSpan.FromSeconds(5);
+        if (interval <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(refreshInterval), "The refresh interval must be positive.");
+        DistributedWritesEnabled = true;
+        DistributedWriteRefreshInterval = interval;
+        return this;
+    }
 
     /// <summary>
     /// Runs a singleton on nodes with the specified role for the given shard regions.

@@ -18,6 +18,8 @@ public sealed class MySqlDialectSpecs
 
         Check(dialect.GetBatchUpsertRemindersSql(writes), writes * 14);
         Check(dialect.GetBatchConditionalRetriesSql(writes), writes * 12);
+        Check(dialect.GetBatchConditionalRetriesSql(writes, RetryGuard.AwaitingAck), writes * 10);
+        Assert.Contains("revision = `reminders`.revision + 1", dialect.GetBatchUpsertRemindersSql(writes));
         Check(dialect.GetBatchMarkCompletedSql(updates), updates * 4);
         Check(dialect.GetBatchMarkAsAwaitingAckSql(updates), updates * 6);
         Check(dialect.GetBatchAcknowledgeRemindersSql(updates), updates * 5);
@@ -92,7 +94,7 @@ public sealed class MySqlDialectSpecs
         var dialect = new MySqlDialect("shared");
         var reference = new MySqlDialect("shared");
         var counts = new[] { 1, 9, 100, 113, 120 };
-        var expected = counts.Select(reference.GetBatchConditionalRetriesSql).ToArray();
+        var expected = counts.Select(count => reference.GetBatchConditionalRetriesSql(count)).ToArray();
 
         Parallel.For(0, 100, i =>
         {

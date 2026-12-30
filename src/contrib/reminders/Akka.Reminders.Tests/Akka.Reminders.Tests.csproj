@@ -57,6 +57,9 @@
     <None Include="..\docs\migrations\scope\*.sql"
           Link="ScopeMigrations\%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\docs\migrations\revision\*.sql"
+          Link="RevisionMigrations\%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\docs\migrations\retry-policy\*.sql"
           Link="RetryPolicyMigrations\%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" />

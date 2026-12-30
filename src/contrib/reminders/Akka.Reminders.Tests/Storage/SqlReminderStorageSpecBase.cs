@@ -7,6 +7,66 @@ namespace Akka.Reminders.Tests.Storage;
 
 public abstract class SqlReminderStorageSpecBase : ReminderStorageSpecBase
 {
+    [Fact(DisplayName = "Singleton delivery, expiry and retries reject a payload-only replacement")]
+    public async Task Should_ProtectNewPayload_When_SingletonReadIsStale()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var now = WholeSecondNow();
+        var original = CreateTestReminder(when: now, message: "one");
+        var store = Storage!;
+        async Task<ScheduledReminder> ReadAsync() =>
+            Assert.Single((await store.GetNextRemindersAsync(now, now, new ReminderBatchSize(1), ct)).Reminders);
+
+        Assert.True(await store.UpsertReminderOccurrencesAsync([original], ct));
+        var first = await ReadAsync();
+        Assert.Equal(1L, first.Revision);
+        var claim = new AwaitingAckReminder(first.Entity, first.Key, now, now, now.AddMinutes(1))
+            { ExpectedRevision = first.Revision };
+        var expiry = new CompletedReminder(first.Entity, first.Key, now, now, ReminderCompletionStatus.Expired)
+            { ExpectedRevision = first.Revision };
+        var retry = new ConditionalReminderRetry(first, now.AddMinutes(1), 1, "stale");
+        Assert.True(await store.UpsertReminderOccurrencesAsync([original with { Message = "two" }], ct));
+
+        Assert.False(await store.CommitReminderMutationsAsync(new ReminderMutationBatch([], [], [claim]), ct));
+        Assert.False(await store.CommitReminderMutationsAsync(new ReminderMutationBatch([], [expiry], []), ct));
+        Assert.False(await store.CommitReminderMutationsAsync(ReminderMutationBatch.Empty with { ConditionalRetries = [retry] }, ct));
+        var current = await ReadAsync();
+        Assert.Equal("two", current.Message);
+        Assert.Equal(2L, current.Revision);
+        Assert.True(await store.CommitReminderMutationsAsync(ReminderMutationBatch.Empty with
+        {
+            ConditionalRetries = [retry with { Observed = current, When = now }]
+        }, ct));
+        Assert.Equal(3L, (await ReadAsync()).Revision);
+    }
+
+    [Fact(DisplayName = "Ack retries skip a replacement even when it has the same ack deadline")]
+    public async Task Should_SkipStaleRetry_When_AckDeadlineIsReused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var now = WholeSecondNow();
+        var row = CreateTestReminder(when: now);
+        var store = Storage!;
+        var claim = new AwaitingAckReminder(row.Entity, row.Key, now, now, now.AddSeconds(1));
+        Assert.True(await store.CommitReminderMutationsAsync(new ReminderMutationBatch([row], [], [claim]), ct));
+        var first = Assert.Single(await store.GetTimedOutAckRemindersAsync(now.AddSeconds(2), new ReminderBatchSize(1), ct));
+        Assert.Equal(1L, first.Revision);
+        Assert.True(await store.CommitReminderMutationsAsync(
+            new ReminderMutationBatch([row with { Message = "replacement" }], [], [claim]), ct));
+        var retry = new ConditionalReminderRetry(first, now.AddMinutes(1), 1, "timeout");
+        Assert.True(await store.CommitReminderMutationsAsync(ReminderMutationBatch.Empty with { ConditionalRetries = [retry] }, ct));
+        var current = await store.GetAwaitingAckReminderAsync(row.Entity, row.Key, now, ct);
+        Assert.NotNull(current);
+        Assert.Equal("replacement", current.Message);
+        Assert.Equal(2L, current.Revision);
+        Assert.True(await store.CommitReminderMutationsAsync(ReminderMutationBatch.Empty with
+        {
+            ConditionalRetries = [retry with { Observed = current }]
+        }, ct));
+        var pending = await store.GetNextRemindersAsync(retry.When, retry.When, new ReminderBatchSize(1), ct);
+        Assert.Equal(3L, Assert.Single(pending.Reminders).Revision);
+    }
+
     [Fact(DisplayName = "Should_CancelBeforeWriting_When_StorageAlreadyInitialized")]
     public async Task Should_CancelBeforeWriting_When_StorageAlreadyInitialized()
     {

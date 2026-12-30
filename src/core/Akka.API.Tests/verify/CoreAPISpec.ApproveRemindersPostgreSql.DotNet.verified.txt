@@ -32,7 +32,7 @@ namespace Akka.Reminders.PostgreSql.Hosting
 }
 namespace Akka.Reminders.PostgreSql
 {
-    public sealed class PostgreSqlReminderStorage : Akka.Reminders.Storage.IConditionalReminderMutationStorage, Akka.Reminders.Storage.IConditionalReminderRetryStorage, Akka.Reminders.Storage.IReminderKeyLimitStorage, Akka.Reminders.Storage.IReminderRetryPolicyStorage, Akka.Reminders.Storage.IReminderStorage, Akka.Reminders.Storage.IScopedReminderStorage
+    public sealed class PostgreSqlReminderStorage : Akka.Reminders.Storage.IConditionalReminderMutationStorage, Akka.Reminders.Storage.IConditionalReminderRetryStorage, Akka.Reminders.Storage.IDistributedReminderStorage, Akka.Reminders.Storage.IReminderKeyLimitStorage, Akka.Reminders.Storage.IReminderRetryPolicyStorage, Akka.Reminders.Storage.IReminderStorage, Akka.Reminders.Storage.IScopedReminderStorage
     {
         public PostgreSqlReminderStorage(Akka.Reminders.PostgreSql.Configuration.PostgreSqlReminderStorageSettings settings, Akka.Actor.ActorSystem system) { }
         public System.Threading.Tasks.Task<Akka.Reminders.Storage.AckResult> AcknowledgeReminderAsync(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderKey key, System.DateTimeOffset dueTimeUtc, System.DateTimeOffset ackedAt, System.Threading.CancellationToken cancellationToken = default) { }

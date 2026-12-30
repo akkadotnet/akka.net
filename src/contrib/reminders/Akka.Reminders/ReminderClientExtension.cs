@@ -9,12 +9,13 @@ namespace Akka.Reminders;
 
 /// <summary>
 /// <see cref="IExtension"/> for creating <see cref="IReminderClient"/> instances
-/// that communicate with the reminder scheduler singleton.
+/// that route commands to the appropriate reminder scheduler or local writer.
 /// </summary>
 public sealed class ReminderClientExtension : IExtension
 {
     private readonly IReadOnlyDictionary<string, IActorRef>? _proxiesByRegion;
     private readonly Lazy<IActorRef> _schedulerProxy;
+    private readonly IActorRef? _writer;
 
     public ReminderClientExtension(ExtendedActorSystem system)
     {
@@ -23,6 +24,7 @@ public sealed class ReminderClientExtension : IExtension
         {
             var routes = ReminderSchedulerRoutes.GetOrCreate(system, setup.Value);
             _proxiesByRegion = routes.ByRegion;
+            _writer = routes.Writer;
             _schedulerProxy = new Lazy<IActorRef>(routes.Default);
             return;
         }
@@ -49,7 +51,7 @@ public sealed class ReminderClientExtension : IExtension
     /// <returns>A client instance bound to the specified entity.</returns>
     public IReminderClient CreateClient(ReminderEntity entity)
     {
-        return new ReminderClient(ResolveProxy(entity), entity);
+        return new ReminderClient(ResolveProxy(entity), entity, _writer);
     }
 
     private IActorRef ResolveProxy(ReminderEntity entity)
@@ -79,10 +81,10 @@ public sealed class ReminderClientExtension : IExtension
     private static readonly TimeSpan AckTimeout = TimeSpan.FromSeconds(15);
 
     /// <summary>
-    /// Helper method to send a command to the scheduler proxy with error handling.
+    /// Sends a command to the configured writer or scheduler proxy with error handling.
     /// Uses <paramref name="timeout"/> for the Ask call; defaults to 5 seconds when not specified.
     /// </summary>
-    private async Task<TResponse> SendToSchedulerAsync<TCommand, TResponse>(
+    private async Task<TResponse> SendAsync<TCommand, TResponse>(
         TCommand command,
         CancellationToken ct,
         Func<string, TResponse> errorFactory,
@@ -90,7 +92,10 @@ public sealed class ReminderClientExtension : IExtension
     {
         try
         {
-            var response = await ResolveProxy(command.Entity).Ask<TResponse>(
+            var target = _writer != null && command is ReminderProtocol.ScheduleReminder
+                ? _writer
+                : ResolveProxy(command.Entity);
+            var response = await target.Ask<TResponse>(
                 command,
                 timeout ?? TimeSpan.FromSeconds(5),
                 ct);
@@ -137,7 +142,7 @@ public sealed class ReminderClientExtension : IExtension
             message,
             RepeatInterval: null,
             MaxDeliveryWindow: maxDeliveryWindow);
-        var response = await SendToSchedulerAsync<ReminderProtocol.ScheduleReminder, ReminderProtocol.ReminderScheduled>(
+        var response = await SendAsync<ReminderProtocol.ScheduleReminder, ReminderProtocol.ReminderScheduled>(
             command,
             ct,
             errorMessage => new ReminderProtocol.ReminderScheduled(
@@ -213,7 +218,7 @@ public sealed class ReminderClientExtension : IExtension
             message,
             RepeatInterval: interval,
             MaxDeliveryWindow: maxDeliveryWindow);
-        var response = await SendToSchedulerAsync<ReminderProtocol.ScheduleReminder, ReminderProtocol.ReminderScheduled>(
+        var response = await SendAsync<ReminderProtocol.ScheduleReminder, ReminderProtocol.ReminderScheduled>(
             command,
             ct,
             errorMessage => new ReminderProtocol.ReminderScheduled(
@@ -275,7 +280,7 @@ public sealed class ReminderClientExtension : IExtension
         CancellationToken ct = default)
     {
         var command = new ReminderProtocol.ReminderAck(envelope.Entity, envelope.Key, envelope.DueTimeUtc);
-        return SendToSchedulerAsync<ReminderProtocol.ReminderAck, ReminderProtocol.ReminderAckResponse>(
+        return SendAsync<ReminderProtocol.ReminderAck, ReminderProtocol.ReminderAckResponse>(
             command,
             ct,
             errorMessage => new ReminderProtocol.ReminderAckResponse(

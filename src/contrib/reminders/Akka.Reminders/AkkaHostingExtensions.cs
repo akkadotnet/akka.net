@@ -54,7 +54,7 @@ public static partial class AkkaHostingExtensions
         reminderBuilder.WithRole(role);
         configure?.Invoke(reminderBuilder);
 
-        if (reminderBuilder.Schedulers.Count != 0)
+        if (reminderBuilder.Schedulers.Count != 0 || reminderBuilder.DistributedWritesEnabled)
             return AddRoleSchedulers(builder, role, reminderBuilder);
 
         EnsureNoRoleSchedulers(builder);

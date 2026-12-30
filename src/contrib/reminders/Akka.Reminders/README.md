@@ -96,7 +96,31 @@ The links above show the current source. Use the script from the package version
 For example, after applying the SQL Server script with its default names, configure storage with
 `WithSqlServerStorage(connectionString, autoInitialize: false)`.
 
-For existing tables missing the retry policy column, follow the [upgrade instructions](https://github.com/akkadotnet/akka.net/blob/dev/src/contrib/reminders/docs/migrations/retry-policy/README.md). Creation scripts do not upgrade existing tables.
+All SQL providers require the [retry policy](../docs/migrations/retry-policy/README.md),
+[scope](../docs/migrations/scope/README.md) and [revision](../docs/migrations/revision/README.md)
+columns, even with a single scheduler and distributed writes disabled.
+With `AutoInitialize = true`, the provider adds missing columns on first use.
+With `AutoInitialize = false`, apply any missing migrations before deploying.
+The provider checks the table on first use and reports missing columns.
+Creation scripts are for new tables only.
+
+### SQL revision checks
+
+PostgreSQL, MySQL, SQL Server and SQLite track a revision for each reminder
+occurrence, including when the singleton handles every write. New occurrences
+start at `1`. Replacing an occurrence or retrying it increments the revision,
+even if only the payload changed.
+
+The scheduler reads the revision with each pending or awaiting-ack occurrence.
+It checks the expected state and revision in the same SQL update that claims,
+expires or retries the occurrence. If a pending occurrence changed, storage
+rolls back the batch, including any recurring successors. The scheduler then
+reads the current rows before delivery. An acknowledgement retry that lost
+a race with an ack, cancellation or replacement is skipped.
+
+Existing rows start at `0` and retain the legacy retry checks until their
+first replacement or retry. See the [revision migration guide](../docs/migrations/revision/README.md)
+for rolling upgrade considerations.
 
 ## Quick Start
 
@@ -250,7 +274,7 @@ For tests, `WithInMemoryStorage()` gives each scheduler its own volatile store.
 
 Clients keep addressing the entity. Scheduling, cancellation, queries and
 acknowledgements (including `AckAsync(envelope)`) follow the entity's region.
-If a mapped singleton is unavailable, its calls retain the normal proxy
+By default, if a mapped singleton is unavailable, its calls retain the normal proxy
 buffering and timeout behavior. Other singletons continue independently.
 
 SQL schedulers can share one table. Existing rows and inserts that omit
@@ -263,6 +287,58 @@ drains, or migrate the affected rows before retiring it.
 scope. Running one alongside the new child schedulers can cause duplicate
 delivery. The [scope migration guide](https://github.com/akkadotnet/akka.net/blob/dev/src/contrib/reminders/docs/migrations/scope/README.md)
 covers automatic initialization, manual SQL and compatibility.
+
+### Distributed writes (opt-in)
+
+Use `WithDistributedWrites` when callers need to schedule or cancel reminders
+during a singleton handoff. It works with the default scheduler alone or with
+`WithScheduler` mappings. PostgreSQL, MySQL and SQL Server support this option.
+SQLite and in-memory storage reject it at startup. Custom providers must
+implement `IDistributedReminderStorage`.
+
+```csharp
+builder.WithReminders("reminder-host", reminders => reminders
+    .WithPostgreSqlStorage(connectionString)
+    .WithDistributedWrites(refreshInterval: TimeSpan.FromSeconds(5)));
+```
+
+**Enable `WithDistributedWrites` on every node that can host a scheduler
+singleton**, including standby nodes for each role. If a node takes over
+without this setting, it reads storage at startup but ignores due-time hints
+and skips periodic polling. While idle, it can miss reminders scheduled
+after that initial read.
+
+On nodes that only call the scheduler, enable it to write locally or omit
+it to keep using the singleton proxies without database access. All writers
+and scheduler hosts must share the same durable database, table, serializers,
+scheduling settings and region mappings.
+
+The existing client sends schedules, replacements and cancellations to one
+local actor per actor system. It processes one write at a time across all
+roles and replies as soon as storage returns. The writer has no delivery
+queue or shard resolver. The singleton checks region reachability at delivery
+time, so a successful local write does not validate the target region.
+
+After a successful schedule or replacement, the writer sends the due time
+to the owning singleton as a best-effort hint. An earlier due time moves
+the next fetch forward without an extra storage query. Cancellations send
+no hint. If a timer fires for a cancelled reminder, the singleton checks
+storage and finds no work for that reminder.
+
+Each fetch refreshes the singleton's pending count and next due time. When
+the next fetch is more than five seconds away (the default interval), the
+same timer wakes the singleton to refresh its overview, even when idle. If a hint
+is lost, a near-term reminder may arrive late or miss a short delivery
+window. Shorter intervals increase database traffic. Queries,
+acknowledgements, retries and delivery still require the singleton.
+
+Upgrade all direct writers before enabling this option. Older writers can
+replace a row without changing its revision.
+
+A cancellation or replacement after the delivery transaction commits cannot
+recall an in-flight message. Keep handlers idempotent. Upgrade scheduler hosts
+before enabling local writes on other nodes so they can check for concurrent
+changes, handle notifications and poll for missed changes.
 
 ### SQL Server Storage
 
@@ -719,7 +795,7 @@ var status = await client.GetOccurrenceStatusAsync(
 ```
 
 The status query returns terminal rows until normal pruning removes them.
-Official storage providers support status queries without a schema migration.
+Status queries require no additional columns beyond the standard reminder schema.
 
 For 0.7 recurring reminders, custom storage providers must implement `IConditionalReminderMutationStorage` and
 honor the insert-only successors and active-only completions in `ReminderMutationBatch` atomically. Existing
@@ -847,12 +923,8 @@ exist: it does not understand their policy and can exhaust their attempts.
 
 Built-in SQL providers add an integer retry-policy column, defaulting existing rows to zero
 (`UseConfiguredAttemptLimit`). With `AutoInitialize = true`, the provider adds it automatically.
-With initialization disabled, an older schema continues to support the existing bounded behavior;
-the provider logs a warning with an upgrade link. An explicit `UntilAcknowledged` request returns
-an error until the column exists, so it cannot silently receive a bounded guarantee.
-
-For manually managed databases, follow the [upgrade procedure and standalone SQL scripts](../docs/migrations/retry-policy/README.md).
-Recreate the provider after applying the script: schema capability is cached per instance.
+With initialization disabled, apply the [retry policy migration](../docs/migrations/retry-policy/README.md)
+before starting any SQL provider, even if all reminders use the configured attempt limit.
 
 Custom storage providers must preserve `ScheduledReminder.RetryPolicy` through scheduling, mutation
 commits and every occurrence read, respect retry times even inside read-ahead slippage, and implement `IReminderRetryPolicyStorage`. Unsupported providers
@@ -1063,7 +1135,7 @@ To test this behavior on the JIT before you publish, turn the switch off in your
 ### Message Flow
 
 1. Entity actor requests reminder via `IReminderClient`
-2. Request routed to ReminderScheduler singleton (via cluster singleton proxy)
+2. The client routes the request to the singleton proxy or, with distributed writes, to the local writer
 3. Reminder persisted to storage backend
 4. Scheduler tracks next due reminder time
 5. When due, the scheduler persists the occurrence's delivery state (and any next recurring occurrence) before sending

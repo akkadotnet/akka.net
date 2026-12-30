@@ -448,6 +448,9 @@ public sealed record ScheduledReminder(
     DateTimeOffset? DeliveryDeadlineUtc = null,
     DateTimeOffset? OccurrenceDueTimeUtc = null)
 {
+    /// <summary>Storage revision from a pending or awaiting-ack read. Zero denotes a legacy row and null an unversioned read.</summary>
+    public long? Revision { get; init; }
+
     /// <summary>Delivery retry policy, persisted with the occurrence.</summary>
     public ReminderRetryPolicy RetryPolicy { get; init; }
 

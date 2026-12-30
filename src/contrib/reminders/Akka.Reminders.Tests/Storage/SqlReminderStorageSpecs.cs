@@ -14,7 +14,7 @@ namespace Akka.Reminders.Tests.Storage;
 
 [Collection("SqlServer")]
 public sealed class SqlServerReminderStorageSpecs(MsSqlContainerFixture database)
-    : SqlReminderStorageSpecBase, IClassFixture<MsSqlContainerFixture>
+    : DistributedReminderStorageSpecBase, IClassFixture<MsSqlContainerFixture>
 {
     private readonly ActorSystem _system = ActorSystem.Create("test-system");
     private readonly string _table = $"r_{Guid.NewGuid():N}";
@@ -217,7 +217,7 @@ public sealed class PostgreSqlContainerFixture : IAsyncLifetime
 
 [Collection("PostgreSQL")]
 public sealed class PostgreSqlReminderStorageSpecs(PostgreSqlContainerFixture database)
-    : SqlReminderStorageSpecBase, IClassFixture<PostgreSqlContainerFixture>
+    : DistributedReminderStorageSpecBase, IClassFixture<PostgreSqlContainerFixture>
 {
     private readonly ActorSystem _system = ActorSystem.Create("test-system");
     private readonly string _table = $"r_{Guid.NewGuid():N}";

@@ -56,7 +56,8 @@ public sealed class ReminderScopeUpgradeSpecs
                 };
                 await command.ExecuteNonQueryAsync(ct);
 
-                Assert.Equal(1, (await Open(false).GetRemindersOverviewAsync(due, ct)).TotalPendingReminders);
+                var missing = await Assert.ThrowsAsync<InvalidOperationException>(() => Open(false).GetRemindersOverviewAsync(due, ct));
+                Assert.Contains("scope", missing.Message);
                 var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                     Scoped(false, "billing").GetRemindersOverviewAsync(due, ct));
                 Assert.Contains("scope", error.Message);

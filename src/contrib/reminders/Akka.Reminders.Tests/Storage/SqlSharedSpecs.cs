@@ -33,20 +33,23 @@ public sealed class SqlSharedSpecs
         using var defaults = new SqliteCommand();
         fallback.Bind(defaults);
         Assert.Empty(defaults.Parameters);
+        fallback.BindInsert(defaults);
+        var inserted = Assert.Single(defaults.Parameters.Cast<SqliteParameter>());
+        Assert.Equal(scopeName, inserted.ParameterName);
+        Assert.Equal("default", inserted.Value);
     }
 
-    [Fact(DisplayName = "MySQL only requests the scoped due index on upgraded tables")]
+    [Fact(DisplayName = "MySQL requests the scoped due index for both default and named schedulers")]
     public void Should_HintScopedIndex_When_PollingMigratedMySqlTables()
     {
         var dialect = new MySqlDialect("custom_reminders");
-        string[] Queries(SqlSchedulerScope? scope) =>
+        string[] Queries(SqlSchedulerScope scope) =>
         [
             dialect.GetSelectDueRemindersSql(100, scope),
             dialect.GetOverviewAggregateSql(scope),
             dialect.GetNextReminderTimeSql(scope)
         ];
 
-        Assert.All(Queries(null), sql => Assert.DoesNotContain("ix_scope_due", sql));
         foreach (var scope in new[] { new SqlSchedulerScope(null, []), new SqlSchedulerScope("billing", ["invoices"]) })
         {
             Assert.All(Queries(scope), sql =>
@@ -77,18 +80,17 @@ public sealed class SqlSharedSpecs
         }
     }
 
-    [Theory(DisplayName = "Should_ResolveOnlyProjectedColumns_When_ColumnOrderAndSchemaVary")]
+    [Theory(DisplayName = "Should_ResolveOnlyProjectedColumns_When_ColumnOrderAndQueryVary")]
     [InlineData(false, false, false)]
-    [InlineData(false, true, false)]
     [InlineData(false, false, true)]
     [InlineData(false, true, true)]
     [InlineData(true, false, false)]
-    [InlineData(true, true, false)]
     [InlineData(true, false, true)]
     [InlineData(true, true, true)]
-    public void Should_ResolveOnlyProjectedColumns_When_ColumnOrderAndSchemaVary(
-        bool pascalCase, bool retryPolicy, bool ackDeadline)
+    public void Should_ResolveOnlyProjectedColumns_When_ColumnOrderAndQueryVary(
+        bool pascalCase, bool ackDeadline, bool revision)
     {
+        var scan = ackDeadline ? ReminderScan.TimedOut : revision ? ReminderScan.Due : ReminderScan.Listing;
         using var table = new DataTable();
         if (ackDeadline)
             table.Columns.Add(pascalCase ? "AckDeadlineUtc" : "ack_deadline_utc");
@@ -102,13 +104,14 @@ public sealed class SqlSharedSpecs
                 "max_delivery_window_ticks", "delivery_deadline_utc"];
         foreach (var name in names)
             table.Columns.Add(name);
-        if (retryPolicy)
-            table.Columns.Add(pascalCase ? "RetryPolicy" : "retry_policy");
+        var revisionIndex = revision ? table.Columns.Add(pascalCase ? "Revision" : "revision").Ordinal : -1;
+        table.Columns.Add(pascalCase ? "RetryPolicy" : "retry_policy");
 
         using var reader = table.CreateDataReader();
-        var columns = new ReminderColumns(reader, retryPolicy, ackDeadline, pascalCase);
+        var columns = new ReminderColumns(reader, scan, pascalCase);
+        Assert.Equal(revisionIndex, columns.Revision);
         Assert.Equal(ackDeadline ? 0 : -1, columns.AckDeadline);
-        Assert.Equal(retryPolicy ? reader.FieldCount - 1 : -1, columns.RetryPolicy);
+        Assert.Equal(reader.FieldCount - 1, columns.RetryPolicy);
         Assert.Equal(names, new[] { columns.Payload, columns.Key, columns.EntityId, columns.Due, columns.Region,
             columns.When, columns.RepeatInterval, columns.SerializerId, columns.Manifest, columns.AttemptCount,
             columns.LastFailureReason, columns.MaxWindow, columns.DeliveryDeadline }.Select(reader.GetName));
@@ -131,8 +134,8 @@ public sealed class SqlSharedSpecs
         const int updates = SqlBatchParameters.MaxRemindersPerStatusUpdate;
         var dialect = PostgreSqlDialect.Instance;
         AssertNames(dialect.GetBatchUpsertRemindersSql("s", "t", writes), writes * 14);
-        AssertNames(dialect.GetBatchUpsertRemindersSql("s", "t", writes, includeRetryPolicy: false), writes * 13);
         AssertNames(dialect.GetBatchConditionalRetriesSql("s", "t", writes), writes * 12);
+        AssertNames(dialect.GetBatchConditionalRetriesSql("s", "t", writes, RetryGuard.Pending), writes * 10);
         AssertNames(dialect.GetBatchMarkCompletedSql("s", "t", updates), updates * 4);
         AssertNames(dialect.GetBatchAcknowledgeRemindersSql("s", "t", updates), updates * 5);
         AssertNames(dialect.GetBatchMarkAsAwaitingAckSql("s", "t", updates), updates * 6);
@@ -144,23 +147,19 @@ public sealed class SqlSharedSpecs
         }
     }
 
-    [Fact(DisplayName = "Should_KeepCachedRowsSeparate_When_SchemaOrBatchSizeChanges")]
-    public void Should_KeepCachedRowsSeparate_When_SchemaOrBatchSizeChanges()
+    [Fact(DisplayName = "Should_ReuseCachedRows_When_ParameterMarkersVary")]
+    public void Should_ReuseCachedRows_When_ParameterMarkersVary()
     {
-        var current = BatchSql.UpsertRows(includeRetryPolicy: true);
-        var legacy = BatchSql.UpsertRows(includeRetryPolicy: false);
-        var bareCurrent = BatchSql.UpsertRows(includeRetryPolicy: true, bindWithoutPrefix: true);
-        var bareLegacy = BatchSql.UpsertRows(includeRetryPolicy: false, bindWithoutPrefix: true);
+        var current = BatchSql.UpsertRows();
+        var bareCurrent = BatchSql.UpsertRows(bindWithoutPrefix: true);
         foreach (var count in new[] { 1, 8, 60, 100, 120 })
         {
             var rows = current.Get(count);
             Assert.Same(rows, current.Get(count));
             Assert.Equal(rows, bareCurrent.Get(count));
-            Assert.Equal(legacy.Get(count), bareLegacy.Get(count));
             Assert.StartsWith("(@a0, @b0, @c0, @e0, @d0, ", rows);
             Assert.Contains($"@j{count - 1}, @k{count - 1}, @l{count - 1}", rows);
             Assert.DoesNotContain($"@i{count},", rows);
-            Assert.DoesNotContain("@k", legacy.Get(count));
         }
     }
 
@@ -193,27 +192,28 @@ public sealed class SqlSharedSpecs
         Assert.True(seen.Add(first with { Entity = new ReminderEntity("region", "other") }));
     }
 
-    [Fact(DisplayName = "Should_IsolateTablesAndLegacyColumns_When_BatchesAreBuiltConcurrently")]
-    public void Should_IsolateTablesAndLegacyColumns_When_BatchesAreBuiltConcurrently()
+    [Fact(DisplayName = "Should_IsolateTables_When_BatchesAreBuiltConcurrently")]
+    public void Should_IsolateTables_When_BatchesAreBuiltConcurrently()
     {
         Parallel.For(0, 96, i =>
         {
-            var schema = $"schema_{i}";
+            var schemaName = $"schema_{i}";
             var table = $"table_{i}";
-            var current = i % 2 == 0;
             var count = i % 3 == 0 ? 1 : 60;
             string[] statements =
             [
-                PostgreSqlDialect.Instance.GetBatchUpsertRemindersSql(schema, table, count, includeRetryPolicy: current),
-                SqlServerDialect.Instance.GetBatchUpsertRemindersSql(schema, table, count, includeRetryPolicy: current),
-                SqliteDialect.Instance.GetBatchUpsertRemindersSql(table, count, includeRetryPolicy: current)
+                PostgreSqlDialect.Instance.GetBatchUpsertRemindersSql(schemaName, table, count),
+                SqlServerDialect.Instance.GetBatchUpsertRemindersSql(schemaName, table, count),
+                SqliteDialect.Instance.GetBatchUpsertRemindersSql(table, count)
             ];
-            Assert.Contains(schema, statements[0]);
-            Assert.Contains(schema, statements[1]);
+            Assert.Contains(schemaName, statements[0]);
+            Assert.Contains(schemaName, statements[1]);
             foreach (var sql in statements)
             {
                 Assert.Contains(table, sql);
-                Assert.Equal(current, sql.Contains("@k0"));
+                Assert.Contains("@k0", sql);
+                Assert.Contains("revision", sql, StringComparison.OrdinalIgnoreCase);
+                Assert.Contains("@Scope", sql);
                 Assert.Contains($"@i{count - 1},", sql);
                 Assert.DoesNotContain($"@i{count},", sql);
             }
