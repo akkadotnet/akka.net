@@ -52,7 +52,7 @@ public sealed partial class AkkaSerializerGenerator
             var shape = projection.TopLevel(message, site);
             if (shape is null)
                 return null;
-            entries.Insert(position, new WireEntry(site.Key, WireTypeName(member.Key), shape, source, "message"));
+            entries.Insert(position, new WireEntry(site.Key, legacy ? LegacyWireTypeName(member.Key) : WireTypeName(member.Key), shape, source, "message"));
         }
 
         return projection.Finish() ? entries.ToImmutable() : null;
@@ -215,7 +215,7 @@ public sealed partial class AkkaSerializerGenerator
                     var payload = Message(message, child, depth + 1);
                     if (payload is null)
                         return null;
-                    _rows.Insert(position, new WireEntry(child.Key, WireTypeName(member.Key), payload, source, "case " + site.Path,
+                    _rows.Insert(position, new WireEntry(child.Key, legacy ? LegacyWireTypeName(member.Key) : WireTypeName(member.Key), payload, source, "case " + site.Path,
                         NewKey: legacy ? "case " + child.CompactPath : null));
                 }
 
@@ -298,13 +298,31 @@ public sealed partial class AkkaSerializerGenerator
 
     // A handwritten formatter owns its bytes, so the name is all the generator can compare.
     private static string WireFormatter(FormatterInfo formatter) =>
-        "Formatter<" + WireTypeName(formatter.FormatterTypeKey) + ">";
+        "Formatter<" + LegacyWireTypeName(formatter.FormatterTypeKey) + ">";
 
+    // An F# union case is keyed "Union|Case", or "Union+Case|Case" when the case has fields and so a
+    // nested class. Either way it is named "Union+Case", as the CLR names a nested class, so that two
+    // unions can share a case name.
     private static string WireTypeName(TypeKey type)
     {
-        // Formatter keys start with an assembly identity, whose version changes with every release.
-        var name = type.MetadataName.Substring(type.MetadataName.IndexOf('|') + 1);
+        var name = type.MetadataName;
+        var bar = name.IndexOf('|');
+        if (bar >= 0)
+        {
+            var union = name.Substring(0, bar);
+            var nested = "+" + name.Substring(bar + 1);
+            name = union.EndsWith(nested, StringComparison.Ordinal) ? union : union + nested;
+        }
+
         return type.TypeArguments.IsEmpty ? name : name + "<" + string.Join(",", type.TypeArguments.Select(WireTypeName)) + ">";
+    }
+
+    // Formatter keys start with an assembly identity, whose version changes with every release. The
+    // 1.6.0-rc.2 format also named an F# union case by the case alone.
+    private static string LegacyWireTypeName(TypeKey type)
+    {
+        var name = type.MetadataName.Substring(type.MetadataName.IndexOf('|') + 1);
+        return type.TypeArguments.IsEmpty ? name : name + "<" + string.Join(",", type.TypeArguments.Select(LegacyWireTypeName)) + ">";
     }
 
     private static string WireDefault(FieldKind kind, string literal)

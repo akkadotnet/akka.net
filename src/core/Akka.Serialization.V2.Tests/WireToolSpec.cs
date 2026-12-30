@@ -366,6 +366,38 @@ public sealed class WireToolSpec : IDisposable
             .Message.Should().Contain("missing from Shipped").And.Contain(row);
     }
 
+    [Fact(DisplayName = "Should keep CI green for a renamed nested type, and refresh its name in Shipped on update")]
+    public void Should_AcceptRenameAgainstRelease_When_NestedTypeIsRenamed()
+    {
+        var renamed = WireSharedRecordSpec.Shop.Replace("Money", "Cash");
+        var refreshed = WireSharedRecordSpec.Contract.Replace("Shop.Money", "Shop.Cash");
+        var prefix = Path.Combine(Contracts, "Shop.OrderSerializer.WireFormat.");
+        Directory.CreateDirectory(Contracts);
+        File.WriteAllText(prefix + "Shipped.txt", WireSharedRecordSpec.Contract);
+        File.WriteAllText(prefix + "Unshipped.txt", "");
+        var released = _root.CreateSubdirectory("Released").FullName;
+        File.WriteAllText(Path.Combine(released, "Shop.OrderSerializer.WireFormat.Shipped.txt"), WireSharedRecordSpec.Contract);
+
+        // Shipped still has the old name: the build and the release check both pass.
+        Run("check", source: renamed, against: released);
+        Run("update", source: renamed);
+        File.ReadAllText(prefix + "Shipped.txt").Should().Be(refreshed);
+        File.ReadAllText(prefix + "Unshipped.txt").Should().BeEmpty();
+        Run("check", source: renamed, against: released);
+
+        // Promote also writes the new name, even with nothing pending.
+        File.WriteAllText(prefix + "Shipped.txt", WireSharedRecordSpec.Contract);
+        Run("promote", source: renamed);
+        File.ReadAllText(prefix + "Shipped.txt").Should().Contain("type Shop.Cash = Map").And.NotContain("Shop.Money");
+
+        // A real change that comes with the rename still fails, even when Shipped has it.
+        var changed = renamed.Replace("long Amount", "int Amount");
+        File.WriteAllText(prefix + "Shipped.txt", refreshed.Replace("Amount: Int64", "Amount: Int32"));
+        Run("check", source: changed);
+        Assert.Throws<InvalidOperationException>(() => Run("check", source: changed, against: released))
+            .Message.Should().Contain("AKKASG061").And.Contain("'field Shop.Cash 1'");
+    }
+
     [Fact(DisplayName = "Should leave warnings to the build when a project treats them as errors")]
     public void Should_IgnoreEscalatedWarnings_When_InspectingAProject()
     {
@@ -394,6 +426,13 @@ public sealed class WireToolSpec : IDisposable
     {
         await Assert.ThrowsAsync<ArgumentException>(() =>
             WireTool.ExecuteAsync(arguments.Split(' '), TestContext.Current.CancellationToken));
+    }
+
+    [Fact(DisplayName = "Should migrate every tracked serializer at once")]
+    public async Task Should_RejectSerializer_When_Migrating()
+    {
+        (await Assert.ThrowsAsync<ArgumentException>(() => WireTool.ExecuteAsync(["migrate", "--serializer", "130001"],
+            TestContext.Current.CancellationToken))).Message.Should().Contain("Omit --serializer");
     }
 
     public void Dispose() => _root.Delete(recursive: true);

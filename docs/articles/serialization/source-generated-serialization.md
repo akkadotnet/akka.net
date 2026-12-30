@@ -1656,8 +1656,9 @@ enum Shop.Currency EUR = 1
 ```
 
 A top-level message is named by its manifest, as are union cases, in braces. In a key such as
-`case history 1[0]{paid}`, `[0]` is the element type of field 1. Dictionary values use `[1]`. The
-order of the lines does not matter.
+`case history 1[0]{paid}`, `[0]` is the element type of field 1. Dictionary values use `[1]`. An F#
+union case is named after its union, as in `Shop.Command+Move`, so two unions can share a case name.
+The order of the lines does not matter.
 
 #### Change a Tracked Serializer
 
@@ -1669,12 +1670,22 @@ order of the lines does not matter.
   number, manifest or default value, a removed entry, and a new required field on a shipped message or
   nested type. Keep the old field and add a new one that is nullable or has a constructor default. A
   change to a nested type or enum fails once, with the number of messages that use it.
-* **Renames** are safe on the wire, but the generator cannot tell a rename from a reused number, and
-  swapping the numbers of two `long` fields would put old data in the wrong fields. It reports
-  `AKKASG061` and prints the line with the new name. If you only renamed the field, tuple element,
-  enum member or message type, put that line in Shipped. Nested types and enums have no name on the
-  wire, but the baseline uses their CLR names. If you rename one or move it to another namespace, the
-  build fails once and tells you which name to replace throughout Shipped.
+* **Renames** of a field, tuple element, enum member or message type are safe on the wire, but the
+  generator cannot tell a rename from a reused number, and swapping the numbers of two `long` fields
+  would put old data in the wrong fields. It reports `AKKASG061` and prints the line with the new
+  name. If you only renamed it, put that line in Shipped.
+* **Nested types and enums** have no name on the wire, so you can rename one or move it to another
+  namespace. The generator finds the new name through the shipped lines that use the type, and
+  compares the type's lines under that name. The build passes with either name in Shipped, and the
+  `AKKASG065` info asks you to run `dotnet akka-wire update`, which writes the new name. A rename
+  that comes with a real change still fails at the changed line. A field that switches to another
+  type that has already shipped fails, even if both types have the same fields. If you delete a type
+  and add a new one with the same lines in its place, that counts as a rename: no name is on the
+  wire, so old data reads into the new type the same way. Splitting one type into two, or merging
+  two into one, fails: put the new lines in Shipped by hand once you have checked them.
+* **A nested type that joins the protocol** by becoming a top-level message keeps its shipped fields.
+  Only its `message` line is new, and it goes in Unshipped. Removing a shipped manifest still fails,
+  even if the type is still used inside another message.
 * **Other changes that keep the bytes** also print the replacement line, with the condition that makes
   it safe. Examples are adding `#nullable enable` and giving a required field a constructor default.
 * **Enums** are written as numbers, so each enum has a line for every member, such as
@@ -1706,9 +1717,11 @@ dotnet akka-wire migrate
 dotnet akka-wire check
 ```
 
-`migrate` first checks both files against the code as 1.6.0-rc.2 did. If a shipped entry no longer
-matches, it fails with `AKKASG061` and writes nothing. Otherwise it rewrites both files: everything
-that was shipped stays in Shipped, and pending entries stay in Unshipped. Comments are kept.
+`migrate` rewrites every tracked serializer in the project, so it takes no `--serializer`. It first
+checks both files against the code as 1.6.0-rc.2 did. If a shipped entry no longer matches, it fails
+with `AKKASG061` and writes nothing. Otherwise it rewrites both files: everything that was shipped
+stays in Shipped, and pending entries stay in Unshipped. Comments are kept. Running it again changes
+nothing.
 
 #### What Is Not Checked
 
@@ -1719,8 +1732,9 @@ that was shipped stays in Shipped, and pending entries stay in Unshipped. Commen
   members between versions. The field itself is still checked.
 * An envelope field is recorded as `EnvelopePayload`. The serializer of the inner message owns that
   message's contract.
-* The generator trusts the Shipped file. Someone can still edit it together with the code, or delete
-  both files to stop the checks, so review changes to `WireContracts` as you would a public API change.
+* The generator trusts the Shipped file. It checks that Shipped holds every nested type and enum
+  that its lines name, but someone can still edit it together with the code, or delete both files to
+  stop the checks, so review changes to `WireContracts` as you would a public API change.
 
 #### Protect Released Contracts in CI
 
@@ -1732,8 +1746,11 @@ dotnet akka-wire check --against ../release/WireContracts
 ```
 
 This checks the current code and Shipped files against every released serializer by numeric
-ID. The released copy can still use the format of 1.6.0-rc.2. It catches deleted baselines, edited rows and new required fields written directly into
-Shipped. A rename also fails so a reviewer can verify that the bytes are compatible.
+ID. The released copy can still use the format of 1.6.0-rc.2. It catches deleted baselines, edited
+lines, released lines moved to Unshipped, and new required fields written directly into Shipped. A
+renamed field, enum member or message type also fails, so a reviewer can verify that the bytes are
+compatible. A renamed nested type or enum passes, with either name in Shipped, except against a
+release in the format of 1.6.0-rc.2 when the type is a union case: that format names the case's type.
 
 ## Diagnostics Reference
 
@@ -1805,11 +1822,12 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG057 | Warning | Member hides an annotated base member | A `new` member without `[AkkaField]` has the name of a base member that has one, so the base member is no longer serialized and its data is dropped. Put `[AkkaField]` on the new member (same index) or rename it. See [Inherited Members](#inherited-members). |
 | AKKASG058 | Warning | [AkkaField] member of a public type is not publicly readable | The type has no generated serializer in its declaring assembly. Make the field or getter public, or generate the serializer there. |
 | AKKASG059 | Warning | Nested value type is not sealed | A field and its unsealed `[AkkaSerializable]` nested value type are declared in this compilation. Seal the nested value type so callers can only assign values the serializer can write. |
-| AKKASG060 | Error | Invalid wire baseline | Supply one shipped and one unshipped file for the serializer. Give every entry a unique key. For baselines written by 1.6.0-rc.2, run `dotnet akka-wire migrate`. |
-| AKKASG061 | Error | Shipped wire contract changed | Restore the shipped entry, or make a field added to a shipped message nullable or defaulted. If you only renamed something, put the printed line in Shipped, or replace the type's old name throughout Shipped. |
+| AKKASG060 | Error | Invalid wire baseline | Supply one shipped and one unshipped file for the serializer. Give every entry a unique key. Keep the lines of every nested type and enum that Shipped names. For baselines written by 1.6.0-rc.2, run `dotnet akka-wire migrate`. |
+| AKKASG061 | Error | Shipped wire contract changed | Restore the shipped entry, or make a field added to a shipped message nullable or defaulted. If you only renamed something, put the printed line in Shipped. |
 | AKKASG062 | Error | Unshipped wire baseline is out of date | Add the line printed in the error to Unshipped, or remove the line it says is stale. |
 | AKKASG063 | Error | Wire shape cannot be tracked by the baseline | The contract is too deep or too large to describe, or a nested type's full name equals a manifest. Rename the type, or remove the serializer's baseline files. |
 | AKKASG064 | Hidden | Wire contract snapshot | Carries the resolved contract to `dotnet akka-wire` during inspection. |
+| AKKASG065 | Info | Shipped wire baseline uses an old name | A nested type or enum was renamed. The bytes are the same. Run `dotnet akka-wire update` to write the new name in Shipped. |
 
 ## Limitations Today and Planned Changes
 
