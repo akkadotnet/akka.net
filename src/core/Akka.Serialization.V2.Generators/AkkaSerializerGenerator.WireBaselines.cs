@@ -28,7 +28,9 @@ public sealed partial class AkkaSerializerGenerator
     private const string WireNameSeparator = ": ";
     private const string EmptyEnum = "Empty";
 
-    private static readonly Regex RecordNames = new(@"(?<=\b(?:Type|Enum|Formatter))<(?>[^<>]+|(?<open><)|(?<-open>>))*(?(open)(?!))>");
+    // Consume the entire balanced token, including any generic arguments. Formatter names are
+    // opaque, so a type name inside one is never a reference to another baseline record.
+    private static readonly Regex RecordNames = new(@"\b(?<kind>Type|Enum|Formatter)<(?<name>(?>[^<>]+|(?<open><)|(?<-open>>))*(?(open)(?!)))>");
 
     private sealed record WireBaselineFile(string Serializer, bool IsShipped, string Path, SourceText? Text)
     {
@@ -562,37 +564,45 @@ public sealed partial class AkkaSerializerGenerator
         return key.Substring(0, start) + name + key.Substring(start + RecordOf(key).Length);
     }
 
-    // A record's name appears inside Type<> or Enum<>, in a generic argument, and as a union case's CLR name.
+    private static string? ReferencedRecord(Match match) => match.Groups["kind"].Value switch
+    {
+        "Type" => "type " + match.Groups["name"].Value,
+        "Enum" => "enum " + match.Groups["name"].Value,
+        _ => null
+    };
+
+    // Only the shape contains references. In particular, a string default may contain arbitrary
+    // baseline text. Replace each original token once, even if the new name contains the old one.
     private static string RenameValue(string value, Dictionary<string, string> renames, bool isCase)
     {
-        foreach (var rename in renames)
+        if (renames.Count == 0 || value.IndexOf('<') < 0)
+            return value;
+
+        var (name, shape, qualifiers) = SplitWireValue(value);
+        var renamed = RecordNames.Replace(shape, match =>
         {
-            var (old, isEnum) = (rename.Key.Substring(5), rename.Key.StartsWith("enum ", StringComparison.Ordinal));
-            for (var start = value.IndexOf(old, StringComparison.Ordinal); start >= 0;
-                 start = value.IndexOf(old, start + 1, StringComparison.Ordinal))
-            {
-                var end = start + old.Length;
-                var opens = start == 0 ? isCase && !isEnum
-                    : value[start - 1] is '<' or ',' && !Follows(isEnum ? "Type<" : "Enum<");
-                if (opens && (end == value.Length || value[end] is '>' or ',' or ':'))
-                    value = value.Substring(0, start) + rename.Value + value.Substring(end);
+            if (ReferencedRecord(match) is not { } record || !renames.TryGetValue(record, out var replacement))
+                return match.Value;
 
-                bool Follows(string prefix) => start >= prefix.Length && string.CompareOrdinal(value, start - prefix.Length, prefix, 0, prefix.Length) == 0;
-            }
-        }
+            // A nested union case also spells out its CLR name before the payload reference.
+            // Promotion changes the reference to a manifest but keeps that CLR name.
+            if (isCase && record == "type " + name)
+                name = replacement;
+            return match.Groups["kind"].Value + "<" + replacement + ">";
+        });
 
-        return value;
+        return (name.Length == 0 ? "" : name + WireNameSeparator) + renamed + qualifiers;
     }
 
-    private static IEnumerable<string> RecordReferences(string shape) => RecordIds(shape).Select(record => record.Substring(5));
-
-    // The records a value names, in order, as "type Name" for Type<Name> and "enum Name" for Enum<Name>.
     private static IEnumerable<string> RecordIds(string value)
     {
-        foreach (Match match in RecordNames.Matches(value))
+        if (value.IndexOf('<') < 0)
+            yield break;
+
+        foreach (Match match in RecordNames.Matches(SplitWireValue(value).Type))
         {
-            if (value[match.Index - 1] != 'r') // Formatter<...> names a formatter, not a record.
-                yield return (value[match.Index - 1] == 'm' ? "enum " : "type ") + match.Value.Substring(1, match.Length - 2);
+            if (ReferencedRecord(match) is { } record)
+                yield return record;
         }
     }
 
@@ -612,8 +622,9 @@ public sealed partial class AkkaSerializerGenerator
                 _users = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
                 foreach (var row in current.Values)
                 {
-                    foreach (var used in RecordReferences(row.Shape))
+                    foreach (var reference in RecordIds(row.Value))
                     {
+                        var used = RecordOf(reference);
                         if (!_users.TryGetValue(used, out var users))
                             _users.Add(used, users = new HashSet<string>(StringComparer.Ordinal));
                         users.Add(RecordOf(row.Key));

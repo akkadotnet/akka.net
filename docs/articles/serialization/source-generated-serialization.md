@@ -1601,7 +1601,9 @@ Checks are off until you create the files, so do nothing while you are still des
 
 Reference `Akka.Serialization.V2` in the C# project and install the matching version of
 `Akka.Serialization.Tools`. Create the tool manifest once per repository and commit it so
-other developers and CI can run `dotnet tool restore`.
+other developers and CI can run `dotnet tool restore`. If `update` fails with "did not report
+pending wire entries", check that the tool and the project's `Akka.Serialization.V2` package
+have matching versions, then restore and rebuild.
 
 ```shell
 dotnet new tool-manifest
@@ -1737,8 +1739,9 @@ serializer in the project is untracked. You can combine `--all` with `--against`
 #### What Is Not Checked
 
 * A value written by a handwritten formatter appears as `Formatter<Name>`. The generator checks
-  which formatter is used but cannot see the bytes it writes. Cover those with a test that reads
-  stored bytes.
+  the full formatter type, including generic arguments. For example, renaming `Money` to `Cash`
+  still requires review if it changes `Codec<Money>` to `Codec<Cash>`. The generator cannot see
+  the bytes a formatter writes. Cover those with a test that reads stored bytes.
 * Members of .NET's own enums, such as `System.DayOfWeek`, are not recorded, because .NET can add
   members between versions. The field itself is still checked.
 * An envelope field is recorded as `EnvelopePayload`. The serializer of the inner message owns that

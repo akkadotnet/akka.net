@@ -226,7 +226,11 @@ internal static class Program
             var refreshed = snapshot.GetValueOrDefault("shipped");
             if (command == "update")
             {
-                foreach (var (file, rows) in new[] { (shipped, refreshed), (pending, snapshot.GetValueOrDefault("unshipped")) })
+                if (snapshot.GetValueOrDefault("unshipped") is not { } unshipped)
+                    throw new InvalidOperationException($"The generator for '{name}' did not report pending wire entries. " +
+                        "Use matching versions of Akka.Serialization.V2 and Akka.Serialization.Tools.");
+
+                foreach (var (file, rows) in new[] { (shipped, refreshed), (pending, unshipped) })
                 {
                     if (rows is not null && !Rows(rows).SequenceEqual(Rows(file.Content)))
                         changes.Add(ReplaceRows(file, Rows(rows)));

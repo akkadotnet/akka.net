@@ -7,6 +7,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -369,6 +370,133 @@ public sealed class WireToolSpec : IDisposable
         Run("check", source: changed);
         Assert.Throws<InvalidOperationException>(() => Run("check", source: changed, against: released))
             .Message.Should().Contain("AKKASG061").And.Contain("'field Shop.Cash 1'");
+    }
+
+    private const string RenameSource = """
+        #nullable enable
+        using System.Collections.Generic;
+        using Akka.Serialization.V2;
+        namespace Events;
+
+        public interface IProtocol;
+        [AkkaSerializable]
+        public sealed record Item([property: AkkaField(2)] int Value);
+        [AkkaSerializable(Manifest = "batch")]
+        public sealed record Batch([property: AkkaField(1)] Item Items) : IProtocol;
+        [AkkaSerializer<IProtocol>("events", 130007)]
+        public sealed partial class EventSerializer : AkkaSerializer;
+        """;
+
+    private void AssertBreakingRename(string original, string changed)
+    {
+        Run("init", source: original);
+        Run("promote", source: original);
+        Assert.Throws<InvalidOperationException>(() => Run("update", source: changed))
+            .Message.Should().Contain("AKKASG061").And.Contain("field batch 2");
+
+        // Even if Shipped is replaced along with the code, the release copy must catch the change.
+        var released = Path.Combine(_root.FullName, "Released");
+        Directory.Move(Contracts, released);
+        Run("init", source: changed);
+        Run("promote", source: changed);
+        Assert.Throws<InvalidOperationException>(() => Run("check", source: changed, against: released))
+            .Message.Should().Contain("AKKASG061").And.Contain("field batch 2");
+    }
+
+    [Fact(DisplayName = "A string default may contain type and enum tokens even during a rename")]
+    public void Should_PreserveDefault_When_DefaultLooksLikeAReference()
+    {
+        const string literal = "Type<example> Enum<Events.Item> <Events.Item>";
+        var source = RenameSource.Replace(" Items)", $" Items, [property: AkkaField(2)] string Text = \"{literal}\")");
+        Run("init", source: source);
+        Run("promote", source: source);
+        var renamed = source.Replace("record Item(", "record Product(").Replace("Item Items", "Product Items");
+        Run("update", source: renamed);
+        Run("check", source: renamed);
+        File.ReadAllText(Directory.GetFiles(Contracts, "*.Shipped.txt").Single()).Should().Contain(literal);
+    }
+
+    [Fact(DisplayName = "A rename cannot change a shipped string default")]
+    public void Should_RejectNewDefault_When_NestedTypeIsRenamed()
+    {
+        var original = RenameSource.Replace(" Items)", " Items, [property: AkkaField(2)] string Text = \"<Events.Item>\")");
+        var changed = original.Replace("record Item(", "record Product(").Replace("Item Items", "Product Items")
+            .Replace("Events.Item", "Events.Product");
+        AssertBreakingRename(original, changed);
+    }
+
+    [Fact(DisplayName = "An enum rename cannot change the element type of another field")]
+    public void Should_RejectNewElementType_When_EnumMatchesScalarName()
+    {
+        var original = RenameSource.Replace("namespace Events;", "public enum String { A }")
+            .Replace("Item Items)", "String Items, [property: AkkaField(2)] List<string> Tags)");
+        var changed = original.Replace("String", "Int32").Replace("List<string>", "List<int>");
+        AssertBreakingRename(original, changed);
+    }
+
+    [Fact(DisplayName = "An enum reference is replaced once when its new name contains its old name")]
+    public void Should_ReplaceOnce_When_OldEnumIsAGenericArgument()
+    {
+        var original = RenameSource.Replace("namespace Events;", """
+            namespace Events;
+            public enum Status { A }
+            public static class Codes<T> { public enum Kind { A } }
+            """).Replace("Item Items", "Status Items");
+        Run("init", source: original);
+        Run("promote", source: original);
+        var changed = original.Replace("Status Items", "Codes<Status>.Kind Items");
+        Run("update", source: changed);
+        Run("check", source: changed);
+        File.ReadAllText(Directory.GetFiles(Contracts, "*.Shipped.txt").Single()).Should()
+            .Contain("Items: Enum<Events.Codes`1+Kind<Events.Status>> required");
+    }
+
+    [Fact(DisplayName = "A nested type rename must preserve the identity check on a closed formatter")]
+    public void Should_RejectNewFormatter_When_GenericArgumentIsRenamed()
+    {
+        const string definitions = """
+            using MessagePack;
+            using SerializerFoundation;
+            namespace Events;
+            public sealed record Token(int Value);
+            public sealed class Codec<T> : IAkkaMessagePackFormatter<Token>
+            {
+                public void Write(ref BufferWriterWriteBuffer writer, Token value) => writer.WriteInt32(value.Value);
+                public Token Read(ref MessagePackReader reader) => new(reader.ReadInt32());
+                public int SizeOf(Token value) => Akka.Serialization.SerializerV2.UnknownSize;
+            }
+            """;
+        var original = RenameSource.Replace("namespace Events;", definitions)
+            .Replace("Item Items)", "Item Items, [property: AkkaField(2)] Token Last)")
+            .Replace("[AkkaSerializer<IProtocol>", "[AkkaSerializerFormatter<Token, Codec<Item>>] [AkkaSerializer<IProtocol>");
+        var changed = original.Replace("record Item(", "record Product(").Replace("Item Items", "Product Items")
+            .Replace("Codec<Item>", "Codec<Product>");
+        AssertBreakingRename(original, changed);
+    }
+
+    [Fact(DisplayName = "Update reports a version mismatch when an older generator omits pending rows")]
+    public void Should_RejectUpdate_When_GeneratorOnlyReportsSchema()
+    {
+        var compilation = CSharpCompilation.Create("Legacy", references: GeneratorTestHarness.BaseReferences,
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var driver = CSharpGeneratorDriver.Create(new LegacySnapshotGenerator().AsSourceGenerator());
+        var project = new WireProject(compilation, driver,
+            [new WireProject.Input(Measurement + "Shipped.txt", ""), new WireProject.Input(Measurement + "Unshipped.txt", "")]);
+        Assert.Throws<InvalidOperationException>(() => WireTool.PrepareChanges(project, _root.FullName,
+            "update", null, TestContext.Current.CancellationToken)).Message.Should().Contain("matching versions");
+    }
+
+    private sealed class LegacySnapshotGenerator : IIncrementalGenerator
+    {
+        public void Initialize(IncrementalGeneratorInitializationContext context) =>
+            context.RegisterSourceOutput(context.CompilationProvider, static (output, _) =>
+            {
+                var descriptor = new DiagnosticDescriptor("AKKASG064", "Snapshot", "Snapshot",
+                    "Akka.Serialization.V2", DiagnosticSeverity.Hidden, isEnabledByDefault: true);
+                var properties = ImmutableDictionary<string, string?>.Empty.Add("serializer", "Metrics.MeasurementSerializer")
+                    .Add("id", "130001").Add("schema", "serializer-id = 130001\n");
+                output.ReportDiagnostic(Diagnostic.Create(descriptor, Location.None, properties));
+            });
     }
 
     [Fact(DisplayName = "Should leave warnings to the build when a project treats them as errors")]
